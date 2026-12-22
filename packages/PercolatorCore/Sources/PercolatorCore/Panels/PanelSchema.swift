@@ -78,6 +78,11 @@ enum PanelSchema {
                     ],
                     "The verbs the panel's buttons may run: a click on any other is refused. [] declares none; the program itself isn't limited.",
                     maxItems: 32),
+                "context": list(
+                    enumeration(
+                        PanelContextField.allCases.map(\.rawValue),
+                        "sessions: the project's sessions (context.sessions); tabs: the session's open tabs (context.tabs)."),
+                    "Percolator state the program reads on stdin; each reruns the tab when it changes. Read-only.", maxItems: 16),
             ],
             required: ["panelAPI", "title", "run", "capabilities"])
         root.add(header(file: manifestFile, title: "Percolator panel.json"))
@@ -97,7 +102,9 @@ enum PanelSchema {
                     "Paths in the session's checkout whose changes rerun the tab.", maxItems: PanelRefreshSpec.maxWatchPaths),
                 "on": list(
                     enumeration(
-                        PanelRefreshSpec.Event.allCases.map(\.rawValue), "git: the session's git state changed; agent: an agent finished a turn."),
+                        PanelRefreshSpec.Event.allCases.map(\.rawValue),
+                        "git: the session's git state changed; agent: an agent finished a turn; "
+                            + "sessions: a session of the project changed; tabs: the session's tabs changed."),
                     "Session events that rerun the tab."),
             ]),
             "prop": object(

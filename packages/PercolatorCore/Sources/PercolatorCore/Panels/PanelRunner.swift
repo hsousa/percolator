@@ -2,13 +2,18 @@ import Foundation
 import PercolatorProtocol
 
 /// Where a panel runs: the session and checkout its tab is in. Goes to the program as `context` on stdin and as
-/// `PERCOLATOR_*` environment variables.
+/// `PERCOLATOR_*` environment variables. `sessions` and `tabs` (#1479) are on stdin only, and only when the manifest's
+/// `context` declares them.
 struct PanelContext: Sendable, Equatable {
     var host: HostID
     var project: Project
     var session: Session
     var checkout: URL
     var branch: String?
+    /// The project's sessions (`PanelContextField.sessions`); nil when not declared.
+    var sessions: [Session]?
+    /// `PanelContextField.tabs` is declared: the session's open tabs go in.
+    var tabs = false
 
     /// The project's `origin` remote, else its first.
     var repo: String? {
@@ -25,6 +30,16 @@ struct PanelContext: Sendable, Equatable {
         ]
         if let repo { object["repo"] = .string(repo) }
         if let branch { object["branch"] = .string(branch) }
+        if let sessions {
+            let listed = PanelContextState.sessions(sessions, current: session.id, in: project)
+            object["sessions"] = .array(listed.entries)
+            if listed.truncated { object["sessionsTruncated"] = .bool(true) }
+        }
+        if tabs {
+            let listed = PanelContextState.tabs(of: session)
+            object["tabs"] = .array(listed.entries)
+            if listed.truncated { object["tabsTruncated"] = .bool(true) }
+        }
         return .object(object)
     }
 

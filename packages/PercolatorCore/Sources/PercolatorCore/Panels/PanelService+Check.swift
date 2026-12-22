@@ -66,7 +66,7 @@ extension PanelService {
                         panel: definition.name, path: definition.folder.path, hash: hash, changed: approved != nil, capabilities: manifest.capabilities))
             }
         }
-        let context = PanelContext(host: hostID, project: project, session: session, checkout: checkout, branch: Self.branch(of: session))
+        let context = await context(manifest: manifest, session: session, project: project, checkout: checkout)
         let runner = runner
         // Checked after the awaits above: `stop()` may have run during them, and it waits only for the checks it holds.
         guard !stopped else { throw ProtocolError(code: .unsupported, message: "Percolator is stopping") }

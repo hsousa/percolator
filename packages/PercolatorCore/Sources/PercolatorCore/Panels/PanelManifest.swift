@@ -28,6 +28,14 @@ struct PanelManifest: Sendable, Equatable {
     /// `capabilities` as written (trimmed, duplicates dropped): the effectful verbs its clicks may run (#1478). Required:
     /// `[]` declares none.
     var capabilities: [String] = []
+    /// `context` as written (trimmed, duplicates dropped): the Percolator state the program reads (#1479).
+    var context: [String] = []
+
+    /// The `context` fields this Percolator knows.
+    var contextFields: Set<PanelContextField> { Set(context.compactMap(PanelContextField.init(rawValue:))) }
+
+    /// Names in `context` this Percolator has no field for: ignored, warned by `panel.check`.
+    var unknownContext: [String] { context.filter { PanelContextField(rawValue: $0) == nil } }
 
     /// What a run gets as `props`: each declared one's default, or its value set in Settings (`saved`) where that fits, then
     /// the tab's `own` by key.
@@ -63,6 +71,9 @@ struct PanelManifest: Sendable, Equatable {
         manifest.capabilities = try parseCapabilities(object["capabilities"])
         if case .string(let symbol)? = object["symbol"] { manifest.symbol = clean(symbol, limit: 100) }
         manifest.refresh = try PanelRefreshSpec.parse(object["refresh"])
+        manifest.context = try parseContext(object["context"])
+        // Reading a field reruns on its event, whether or not `refresh.on` names it.
+        manifest.refresh.on.formUnion(manifest.contextFields.map(\.event))
         if let timeout = object["timeout"] {
             guard case .number(let seconds) = timeout, seconds.isFinite, seconds > 0 else {
                 throw .invalid("panel.json's timeout is a number of seconds above 0")
@@ -106,6 +117,22 @@ struct PanelManifest: Sendable, Equatable {
         for item in items {
             guard let name = item.stringValue.flatMap({ clean($0, limit: 100) }) else {
                 throw .invalid("panel.json's capabilities is a list of verb names")
+            }
+            if !names.contains(name) { names.append(name) }
+        }
+        return names
+    }
+
+    /// `context`: an optional list of field names (<= 16, each <= 100 characters), duplicates dropped.
+    private static func parseContext(_ value: JSONValue?) throws(PanelManifestError) -> [String] {
+        guard let value, value != .null else { return [] }
+        guard case .array(let items) = value, items.count <= 16 else {
+            throw .invalid("panel.json's context is a list of names (sessions, tabs)")
+        }
+        var names: [String] = []
+        for item in items {
+            guard let name = item.stringValue.flatMap({ clean($0, limit: 100) }) else {
+                throw .invalid("panel.json's context is a list of names (sessions, tabs)")
             }
             if !names.contains(name) { names.append(name) }
         }

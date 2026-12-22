@@ -171,6 +171,13 @@ if [[ $# -gt 0 && ( "$1" == "BrowserHost" || "$1" == "--host" ) ]]; then
   run_browser_host
   exit $?
 fi
+# A verify lane of affected-packages.sh with its own script: as a `swift test` arg it would run (and fail) every package.
+for argument in "$@"; do
+  if [[ "$argument" == --website ]]; then
+    echo "test.sh: --website isn't a lane of this script; run scripts/website.sh build" >&2
+    exit 2
+  fi
+done
 packages=(PercolatorProtocol PercolatorSlots PercolatorCore PercolatorClient PercolatorUI ProjectFormatCheck)
 # Shared with the iOS app (ADR 0002): each lane also builds the package for iOS.
 ios_packages=(PercolatorProtocol PercolatorClient PercolatorUI)

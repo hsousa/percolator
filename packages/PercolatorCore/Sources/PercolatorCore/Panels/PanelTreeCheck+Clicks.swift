@@ -18,8 +18,8 @@ extension PanelTreeCheck {
         }
     }
 
-    /// The author's mistakes about `capabilities` (#1478), for `panel.check` and the last run: names this Percolator has no
-    /// verb for, then each verb a click in `tree` (or its `then`) would run that the manifest doesn't declare, by name.
+    /// The author's mistakes about `capabilities` (#1478) and `context` (#1479), for `panel.check` and the last run: names
+    /// this Percolator has no verb or context field for, then each verb a click in `tree` (or its `then`) would run that the manifest doesn't declare, by name.
     static func capabilityWarnings(_ tree: PanelTree, manifest: PanelManifest) -> [String] {
         var found = Clickable()
         found.add(tree)
@@ -28,6 +28,7 @@ extension PanelTreeCheck {
         let allowed = manifest.allowed
         let undeclared = Set(verbs.compactMap { PanelCommand.Verb(rawValue: $0.verb) }.filter { $0.needsCapability && !allowed.contains($0) })
         return manifest.unknownCapabilities.map { "panel.json's capabilities names \($0), which this Percolator has no verb for" }
+            + manifest.unknownContext.map { "panel.json's context names \($0), which this Percolator doesn't provide" }
             + undeclared.map(\.rawValue).sorted().map { "The tree runs \($0), which panel.json's capabilities doesn't declare: clicking it fails" }
     }
 }

@@ -2,7 +2,7 @@ import Foundation
 import PercolatorProtocol
 
 /// A manifest's `refresh` (#1418, ADR 0050): a number of seconds (the interval), or
-/// `{"every": s, "hidden": "backoff|always|paused", "watch": ["relative/path"], "on": ["git", "agent"]}`. Absent: the
+/// `{"every": s, "hidden": "backoff|always|paused", "watch": ["relative/path"], "on": ["git", "agent", "sessions", "tabs"]}`. Absent: the
 /// tab reruns only when opened, on toolbar changes and when its panel's folder changes.
 struct PanelRefreshSpec: Sendable, Equatable {
     /// The shortest interval: a smaller `every` is raised to it.
@@ -15,6 +15,11 @@ struct PanelRefreshSpec: Sendable, Equatable {
         case git
         /// An agent of the session finished a turn.
         case agent
+        /// A session of the project was added, archived or renamed, or its branch, status or an agent's status changed
+        /// (#1479; implied by `context: ["sessions"]`).
+        case sessions
+        /// The session's tabs changed: opened, closed, moved or retitled (#1479; implied by `context: ["tabs"]`).
+        case tabs
     }
 
     var every: Duration?
@@ -58,7 +63,7 @@ struct PanelRefreshSpec: Sendable, Equatable {
             }
         }
         if let on = object["on"] {
-            guard case .array(let entries) = on else { throw .invalid("panel.json's refresh.on is a list of events (git, agent)") }
+            guard case .array(let entries) = on else { throw .invalid("panel.json's refresh.on is a list of events (git, agent, sessions, tabs)") }
             // A name this daemon doesn't know (a newer panel's) is ignored: the rest still apply.
             spec.on = Set(entries.compactMap { $0.stringValue.flatMap(Event.init(rawValue:)) })
         }

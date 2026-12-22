@@ -63,7 +63,9 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
 - Stdin: one JSON object `{event: {kind}, state, props, context}`; `kind` is `open` (first view or open), `state`
   (`panel.setState` changed the values), `reload` (a file changed under a watched panels folder, or the person approved
   the panel) or `refresh` (the panel's own `refresh`: timer, watched path, session event). `context`: `host`, `project {id, name, path}`, `session {id, name}`, `path` (checkout), `branch`,
-  `repo` (the `origin` remote's URL, else the first). Environment: the daemon's base environment plus `PERCOLATOR_HOST`,
+  `repo` (the `origin` remote's URL, else the first); with `panel.json` `context` (#1479, `PanelContextState`, unknown
+  names ignored and warned): `sessions` (non-archived, newest `lastActivityAt` first, <= 200 + `sessionsTruncated`) and
+  `tabs` (effective layout, main/bottom/side, <= 100 + `tabsTruncated`; no selection: per client), stdin only, no env. Environment: the daemon's base environment plus `PERCOLATOR_HOST`,
   `PERCOLATOR_PROJECT`, `PERCOLATOR_PROJECT_ID`, `PERCOLATOR_PROJECT_PATH`, `PERCOLATOR_SESSION_ID`, `PERCOLATOR_PATH`,
   `PERCOLATOR_BRANCH`, `PERCOLATOR_REPO`, `PERCOLATOR_PANEL`, `PERCOLATOR_PANEL_DIR`, `PERCOLATOR_PANEL_CACHE` (the
   panel's own writable folder, `<home>/panel-cache/host|project-<id>/<name>`, 0700). A program never writes into its
@@ -108,7 +110,11 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
 - `refresh` in `panel.json`: a number (the interval, seconds) or `{every, hidden, watch, on}`. `every` is clamped to
   10 s ... 1 day; `hidden` is `backoff` (default), `always` or `paused`; `watch` is <= 16 checkout-relative paths (no
   `..`, not absolute; `.` = the checkout; a folder covers everything under it); `on` lists session events: `git` (the
-  session's `GitSummary` changed) and `agent` (an agent's turn left `running`); unknown event names are ignored. Any
+  session's `GitSummary` changed), `agent` (an agent's turn left `running`), `tabs` (the session's `context.tabs` entries
+  changed) and `sessions` (a session of the project differs from its `PanelContextState.digest` as this
+  tab's last run was given it, `PanelSessionsGiven`, `lastActivity` excluded; `session.removed` counts, as does any
+  change while a run reads them; an archived one it wasn't given is no change); a `context` field
+  implies its event; unknown event names are ignored. Any
   other mistake is the manifest's error. No `refresh`: the tab reruns only on open, toolbar changes and panel edits.
 - Mode and interval in force (#1429): the override of the panel's scope, else the manifest's `hidden`/`every`. Host
   and bundled panels: host settings `panels.refresh|every.<name>` (global `config.json` `panels.refresh|every`,

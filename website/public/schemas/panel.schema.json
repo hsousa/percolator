@@ -99,10 +99,12 @@
         "on" : {
           "description" : "Session events that rerun the tab.",
           "items" : {
-            "description" : "git: the session's git state changed; agent: an agent finished a turn.",
+            "description" : "git: the session's git state changed; agent: an agent finished a turn; sessions: a session of the project changed; tabs: the session's tabs changed.",
             "enum" : [
               "git",
-              "agent"
+              "agent",
+              "sessions",
+              "tabs"
             ],
             "type" : "string"
           },
@@ -148,6 +150,19 @@
         "type" : "string"
       },
       "maxItems" : 32,
+      "type" : "array"
+    },
+    "context" : {
+      "description" : "Percolator state the program reads on stdin; each reruns the tab when it changes. Read-only.",
+      "items" : {
+        "description" : "sessions: the project's sessions (context.sessions); tabs: the session's open tabs (context.tabs).",
+        "enum" : [
+          "sessions",
+          "tabs"
+        ],
+        "type" : "string"
+      },
+      "maxItems" : 16,
       "type" : "array"
     },
     "panelAPI" : {

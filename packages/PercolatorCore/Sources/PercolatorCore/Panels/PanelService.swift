@@ -64,6 +64,10 @@ actor PanelService {
         var refresh: PanelRefreshSpec?
         /// Whose overrides apply to it (#1429): the host's for a host or bundled panel, its project's for a project one.
         var scope: PanelScope = .host
+        /// The project of the session the tab is in, once it ran (for the project-wide `sessions` event, #1479).
+        var projectID: ProjectID?
+        /// The project's sessions as its last run was given them, for a tab listening to `sessions`.
+        var sessionsGiven = PanelSessionsGiven()
         /// The watch on the manifest's `refresh.watch` paths, and what it covers (canonical checkout + paths).
         var pathWatch: (any FileWatchHandle)?
         var pathWatchKey: [String] = []
@@ -93,8 +97,8 @@ actor PanelService {
     private(set) var overrides = PanelOverrideSet()
     /// Each panel's last run (a tab's or a check's), per scope and name (#1429); memory only.
     var lastRuns: [PanelScope: [String: PanelLastRun]] = [:]
-    /// Each followed session's git summary and running agents, to tell its `git` and `agent` events.
-    private var lastSeen: [SessionID: (git: GitSummary?, running: Set<AgentID>)] = [:]
+    /// Each followed session's git summary, running agents and tabs, to tell its `git`, `agent` and `tabs` events.
+    private var lastSeen: [SessionID: Seen] = [:]
     private var followers: [Task<Void, Never>] = []
     private var watches: [String: any FileWatchHandle] = [:]
     /// Set by `stop()`: nothing runs or is watched after it.
@@ -139,6 +143,7 @@ actor PanelService {
                 for await sequenced in events {
                     switch sequenced.event {
                     case .sessionUpserted(let session): await self?.sessionChanged(session)
+                    case .sessionRemoved(let removed): await self?.sessionRemoved(removed)
                     case .hostSettingsUpdated(let settings): await self?.setOverrides(settings: settings)
                     default: break
                     }
@@ -365,9 +370,17 @@ actor PanelService {
             }
         }
         let scope = PanelScope(definition, in: project.id)
+        entries[target.tabID]?.projectID = project.id
+        entries[target.tabID]?.sessionsGiven.reset()
         setRefresh(target.tabID, panel: definition.name, scope: scope, spec: manifest.refresh, checkout: checkout)
         await update(target.tabID) { $0.approval = nil; $0.running = true }
-        let context = PanelContext(host: hostID, project: project, session: session, checkout: checkout, branch: Self.branch(of: session))
+        // Read after `setRefresh`: a change from here on reruns the tab.
+        let context = await context(manifest: manifest, session: session, project: project, checkout: checkout)
+        if manifest.refresh.on.contains(.sessions) {
+            let sessions = if let given = context.sessions { given } else { await store.sessions(in: project.id) }
+            guard isCurrent(target.tabID, generation) else { return .notRun(Self.superseded) }
+            entries[target.tabID]?.sessionsGiven.record(sessions, in: project)
+        }
         let started = Self.instant(clock)
         do {
             // Read at the start of the run: a value set during it runs the tab again (`setOverrides`).
@@ -698,27 +711,69 @@ actor PanelService {
         for target in stale { schedule(target, trigger: .reload) }
     }
 
+    /// What a followed session was at its last upsert.
+    private struct Seen {
+        var git: GitSummary?
+        var running: Set<AgentID>
+        var tabs: [JSONValue]
+
+        init(_ session: Session) {
+            git = session.git
+            running = Set(session.agents.filter { $0.turn == .running }.map(\.id))
+            tabs = PanelContextState.tabs(of: session).entries
+        }
+    }
+
     /// A session changed: its tabs listening to `git` rerun when its git summary did, those listening to `agent` when one
-    /// of its agents finished a turn. Only sessions with a panel tab are followed; the first sight only records one.
+    /// of its agents finished a turn, those listening to `tabs` when its tabs did. Only sessions with a panel tab are
+    /// followed; the first sight only records one. Tabs of the project listening to `sessions` rerun when it differs from
+    /// what their last run was given (`PanelSessionsGiven`).
     func sessionChanged(_ session: Session) {
-        let running = Set(session.agents.filter { $0.turn == .running }.map(\.id))
+        sessionsChanged(in: session.projectID, session.id, to: session)
+        let now = Seen(session)
         let last = lastSeen[session.id]
         let followed = session.status != .archived && entries.values.contains { $0.view.sessionID == session.id }
-        lastSeen[session.id] = followed ? (session.git, running) : nil
+        lastSeen[session.id] = followed ? now : nil
         guard let last, followed else { return }
         var events: Set<PanelRefreshSpec.Event> = []
         if last.git != session.git { events.insert(.git) }
-        if !last.running.subtracting(running).isEmpty { events.insert(.agent) }
+        if !last.running.subtracting(now.running).isEmpty { events.insert(.agent) }
+        if last.tabs != now.tabs { events.insert(.tabs) }
         guard !events.isEmpty else { return }
         for (id, entry) in entries where entry.view.sessionID == session.id {
             if let spec = entry.refresh, !spec.on.isDisjoint(with: events) { scheduler.trigger(id) }
         }
     }
 
+    /// A session whose creation failed is gone without an upsert: tabs listening to `sessions` rerun if they were given it.
+    func sessionRemoved(_ removed: SessionRemoved) {
+        sessionsChanged(in: removed.projectID, removed.sessionID, to: nil)
+    }
+
+    /// The `sessions` event (#1479), for each tab of the project listening to it that was given something else.
+    private func sessionsChanged(in project: ProjectID, _ id: SessionID, to session: Session?) {
+        for (tab, entry) in entries where entry.projectID == project && entry.refresh?.on.contains(.sessions) == true {
+            if entries[tab]?.sessionsGiven.changed(id, to: session) == true { scheduler.trigger(tab) }
+        }
+    }
+
+    /// A run's `context`: where it runs, plus the state its manifest's `context` declares (#1479).
+    /// `session` may have been read a while ago: its tabs are read again here.
+    func context(manifest: PanelManifest, session: Session, project: Project, checkout: URL) async -> PanelContext {
+        var context = PanelContext(host: hostID, project: project, session: session, checkout: checkout, branch: Self.branch(of: session))
+        let fields = manifest.contextFields
+        if fields.contains(.sessions) { context.sessions = await store.sessions(in: project.id) }
+        if fields.contains(.tabs) {
+            context.tabs = true
+            context.session = await store.session(session.id) ?? session
+        }
+        return context
+    }
+
     /// Starts following `session` (its tab runs): its next upsert is compared with what it is now.
     private func follow(_ session: Session) {
         guard lastSeen[session.id] == nil else { return }
-        lastSeen[session.id] = (session.git, Set(session.agents.filter { $0.turn == .running }.map(\.id)))
+        lastSeen[session.id] = Seen(session)
     }
 
     /// The scheduler asks for a run: now, or once the run in flight is over.

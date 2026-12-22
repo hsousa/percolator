@@ -1,0 +1,1 @@
+INTERNAL: Panels can read the project's sessions and the session's open tabs (panel.json context) and rerun when they change; test.sh refuses --website. (#1479)

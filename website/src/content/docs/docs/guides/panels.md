@@ -8,6 +8,7 @@ covers:
   - packages/PercolatorCore/Sources/PercolatorCore/Panels/PanelRefreshSpec.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Panels/PanelRefreshScheduler.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Panels/PanelRunner.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Panels/PanelContextState.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Panels/PanelCatalog.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Panels/PanelCommand.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Panels/PanelSchema.swift
@@ -119,6 +120,7 @@ Open **Hello** from the palette. If the program fails, the tab says why and show
 | `props` | no | Inputs and their defaults, such as `{"state": "open"}`; see [Props](#props). |
 | `refresh` | no | When an open tab reruns on its own; see [Refresh](#refresh). |
 | `words` | no | Extra words the palette matches, up to 32. |
+| `context` | no | Percolator state the program reads: `["sessions"]`, `["tabs"]` or both; see [Sessions and tabs](#sessions-and-tabs). |
 
 Unknown keys are ignored, so `$schema` is free for your editor. The program runs in the session's folder (its
 checkout); find your own files through `PERCOLATOR_PANEL_DIR`.
@@ -193,6 +195,34 @@ Standard input is one JSON object:
   the same on every device.
 - `props` are the manifest's defaults, then the values set in Settings, then the tab's own; see [Props](#props).
 - `context` describes where the tab is. `repo` is the `origin` remote, else the first one.
+
+### Sessions and tabs
+
+A panel such as "My sessions" or an agent dashboard can read Percolator's own state instead of working it out. List
+what it needs in `panel.json`'s `context`, and only those fields are added to `context`:
+
+```json
+{
+  "panelAPI": 1,
+  "title": "My sessions",
+  "run": ["percolator-panels", "sessions.js"],
+  "capabilities": ["session.open"],
+  "context": ["sessions", "tabs"]
+}
+```
+
+- `sessions`: the project's sessions that aren't archived, most recently active first, at most 200 (past that,
+  `sessionsTruncated` is `true`). Each has `id`, `name`, `status`, `branch` (when there is one), `path` (its folder),
+  `current` (`true` for the tab's own session), `lastActivity` (an ISO 8601 time) and `agents`, each with `id`,
+  `provider` and `status` (`running`, `waiting` or `idle`).
+- `tabs`: the session's open tabs in order, at most 100 (past that, `tabsTruncated` is `true`). Each has `id`, `kind`
+  (`agent`, `terminal`, `browser`, `preview`, `panel`, `diff`, `files`, …), `region` (`main`, `bottom` or `side`) and,
+  when it has one, `title`. Which tab is selected differs per device, so it isn't there.
+
+Each one also reruns the tab when it changes: `sessions` when a session of the project is added, archived or renamed, or
+its branch, status or an agent's status changes (not for activity alone); `tabs` when a tab opens, closes, moves or
+changes its title. These follow the same rules for hidden tabs as `on` in [Refresh](#refresh). The state is read-only:
+a panel still acts only through its buttons.
 
 The same facts are in the environment: `PERCOLATOR_HOST`, `PERCOLATOR_PROJECT`, `PERCOLATOR_PROJECT_ID`,
 `PERCOLATOR_PROJECT_PATH`, `PERCOLATOR_SESSION_ID`, `PERCOLATOR_PATH`, `PERCOLATOR_BRANCH`, `PERCOLATOR_REPO`,
@@ -359,7 +389,9 @@ of:
 `every` is between 10 seconds and a day. `hidden` says what happens while the tab isn't on screen: `backoff` (the
 default; the wait doubles up to 30 minutes, and showing the tab reruns it at once if it is stale), `always` or `paused`.
 `watch` lists up to 16 paths in the session's folder whose changes rerun the tab (`.` is the whole folder). `on` reruns
-the tab when the session's git state changes (`git`) or an agent finishes a turn (`agent`).
+the tab when the session's git state changes (`git`), an agent finishes a turn (`agent`), a session of the project
+changes (`sessions`) or the session's tabs change (`tabs`); the last two come with `context`
+([Sessions and tabs](#sessions-and-tabs)).
 
 While a rerun you caused (a toolbar change, **Refresh** or **Retry**) takes more than a moment, a small spinner shows
 at the toolbar's trailing edge, or in the tab's top corner when it has no toolbar. Reruns on their own show none.

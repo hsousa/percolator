@@ -1,0 +1,1 @@
+NEW mac: The toolbar title shows the project's icon beside the session's name. (#1511)

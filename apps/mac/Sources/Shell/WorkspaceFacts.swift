@@ -18,9 +18,14 @@ struct WorkspaceFacts: Equatable {
     let sessionID: SessionID
     let projectID: ProjectID
     let layout: SessionLayout
-    /// The window's title and subtitle: `<session> – <project>`.
+    /// The window's title and subtitle: the session, then `<project> · <branch>` (read by accessibility, not drawn).
     let title: String
     let subtitle: String
+    /// The worktree's branch, drawn under the toolbar title (#1511); nil for a root session or a detached HEAD.
+    let branch: String?
+    /// The project's mark, as its sidebar tile draws it (#1511): leads the toolbar title.
+    let projectIcon: PercolatorUI.ProjectIcon
+    let projectTint: String?
     private let tabs: [LayoutRegion: [Tab]]
 
     init(session: Session, projects: [Project]) {
@@ -29,6 +34,9 @@ struct WorkspaceFacts: Equatable {
         sessionID = session.id
         projectID = session.projectID
         self.layout = layout
+        branch = SettingsModel.branch(of: session)
+        projectIcon = PercolatorUI.ProjectIcon(resolved: project?.settings?.effectiveIcon)
+        projectTint = ProjectTint.shown(project?.settings)
         if let project {
             let model = SettingsModel(session: session, project: project)
             (title, subtitle) = (model.title, model.subtitle)

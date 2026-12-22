@@ -88,6 +88,31 @@ import Testing
         #expect(facts.subtitle.isEmpty)
     }
 
+    /// #1511: the toolbar title's mark is the sidebar tile's: the project's resolved icon and shown tint.
+    @Test func theProjectMarkIsTheSidebarTiles() {
+        var project = Self.project
+        #expect(WorkspaceFacts(session: Self.session(), projects: [project]).projectIcon == .default)
+        project.settings = ProjectSettings(
+            entries: [.tint: ProjectSettingEntry(user: .string("#112233"))], resolvedIcon: .symbol("hammer"))
+        let facts = WorkspaceFacts(session: Self.session(), projects: [project])
+        #expect(facts.projectIcon == PercolatorUI.ProjectIcon(resolved: project.settings?.effectiveIcon))
+        #expect(facts.projectIcon == .symbol("hammer"))
+        #expect(facts.projectTint == ProjectTint.shown(project.settings))
+        #expect(facts.projectTint == "#112233")
+        #expect(facts != Self.facts(Self.session()), "a new icon redraws the title")
+        #expect(WorkspaceFacts(session: Self.session(), projects: []).projectIcon == .default, "without its project, the default tile")
+    }
+
+    /// #1511: the toolbar draws the branch alone (the mark stands for the project); the window's subtitle keeps the
+    /// project's name, which accessibility reads.
+    @Test func theToolbarsSecondLineIsTheBranchAndTheWindowsSubtitleKeepsTheProject() {
+        #expect(Self.facts(Self.session()).branch == nil, "a root session has no second line")
+        var worktree = Self.session()
+        worktree.workspace = .worktree(path: "/tmp/wt", branch: "fix-login", baseRef: "main", owned: true)
+        #expect(Self.facts(worktree).branch == "fix-login")
+        #expect(Self.facts(worktree).subtitle == "demo · fix-login")
+    }
+
     // MARK: AgentSurfaceInputs
 
     static func inputs(_ session: Session, store: DaemonStore, agent: AgentID = core, startError: String? = nil) -> AgentSurfaceInputs {

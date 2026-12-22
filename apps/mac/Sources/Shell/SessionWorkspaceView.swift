@@ -132,7 +132,7 @@ struct SessionWorkspaceView: View {
         // Not `toolbar(id:)`: a customizable toolbar crashes AppKit on macOS 27 when a session is selected (#173).
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                ToolbarTitle(facts: facts, titles: host.titleReveals)
+                ToolbarTitle(facts: facts, titles: host.titleReveals, icons: host.projectIcons)
             }
             .sharedBackgroundVisibility(.hidden)
             // The controls stay at the trailing edge, the title at the leading one.
@@ -325,23 +325,27 @@ struct SessionWorkspaceView: View {
     }
 }
 
-/// The toolbar's title (#1501): the session's name, typing in as the window title does, then its subtitle, one line.
+/// The toolbar's title (#1501): the project's tile (#1511), then the session's name, typing in as the window title does,
+/// over its branch. The tile stands for the project; its name is only in the window's own subtitle.
 private struct ToolbarTitle: View {
     let facts: WorkspaceFacts
     let titles: TitleRevealCenter
+    let icons: ProjectIconCache
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.textMotion) private var textMotion
 
     var body: some View {
         let animated = Motion.animatesText(reduceMotion: reduceMotion, textMotion: textMotion)
-        // Title over subtitle, as the window's own title draws them.
-        VStack(alignment: .leading, spacing: 0) {
-            Text(titles.title(for: facts.sessionID, name: facts.title, animated: animated))
-                .font(.headline)
-            if !facts.subtitle.isEmpty {
-                Text(facts.subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+        HStack(spacing: Spacing.s) {
+            mark
+            VStack(alignment: .leading, spacing: 0) {
+                Text(titles.title(for: facts.sessionID, name: facts.title, animated: animated))
+                    .font(.headline)
+                if let branch = facts.branch {
+                    Text(branch)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .lineLimit(1)
@@ -350,6 +354,14 @@ private struct ToolbarTitle: View {
         .padding(.horizontal, Spacing.xs)
         // The window's own title already says it (accessibility reads that).
         .accessibilityHidden(true)
+    }
+
+    /// The sidebar row's tile, at its size.
+    private var mark: some View {
+        let icon = facts.projectIcon
+        let data: Data? = if case .image(let token) = icon { icons.image(for: facts.projectID, token: token) } else { nil }
+        return ProjectTile(icon: icon, tint: facts.projectTint, image: data.map { ProjectTileImage(project: facts.projectID, data: $0) })
+            .environment(\.sidebarGeometry, .macTile(side: SidebarMetrics.tile))
     }
 }
 

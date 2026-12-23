@@ -158,10 +158,12 @@ A new tab opens where its kind belongs. A tab that is already open stays where i
 
 Drag a tab to move it between regions. Toggle the side region with Toggle Side Region (`⌥⌘S`) and the bottom region with Toggle Bottom Region (`⌘J`). Next Tab and Previous Tab are `⌥⌘]` and `⌥⌘[`.
 
-To close a tab, point at the selected tab of the region with keyboard focus: its icon turns into a close button. Hold `⌘` to get the button on any other tab you point at, or middle-click the tab. A session's main agent tab can't be closed.
+To close a tab, point at the selected tab of the region with keyboard focus: its icon turns into a close button. Hold `⌘` to get the button on any other tab you point at, or middle-click the tab. `⌘W` closes the tab you are in, and `⇧⌘W` closes the window. A session's main agent tab can't be closed. Closing the tab of another agent asks first while that agent is working; the agent keeps working either way.
+
+Reopen Closed Tab (`⇧⌘T`) brings back the last tab you closed in this window's session, in the same place. A browser tab comes back on its last page. A terminal comes back as a new shell, or a new run of its preset, because closing it ended its process. The list of closed tabs is forgotten when you quit.
 
 The region with keyboard focus has the tinted tab bar; in the others, tab titles and the underline are grey, and icons keep their colors. Click in a region to focus it, or move with `⌃⌘` and an arrow key: `⌃⌘←` and `⌃⌘→` between the left regions and the side region, `⌃⌘↑` and `⌃⌘↓` between the main and bottom regions. A hidden region is skipped with a beep.
 
 Each Mac keeps its own tab selection, window sizes and sidebar state. The layout of tabs itself belongs to the session, so another device sees the same tabs.
 
-New tabs: New Terminal (`⌘T`), New Browser Tab, New Simulator Tab, Show Diff (`⌘D`), Show Files (`⇧⌘E`) and Show Tasks. See [Browser and simulator](/percolator/docs/guides/browser-and-simulator/).
+New tabs: Open… (`⌘T`, in the region you are in), New Terminal, New Browser Tab, New Simulator Tab, Show Diff (`⌘D`), Show Files (`⇧⌘E`) and Show Tasks. See [Browser and simulator](/percolator/docs/guides/browser-and-simulator/).

@@ -38,9 +38,9 @@ final class LayoutRevealUITests: PercolatorUITestCase {
     func testARevealedTabIsSelectedAndTheComposerKeepsFocus() async throws {
         let (home, tool) = try await start()
         // Two terminals in the bottom region: the second one opened is selected.
-        app.typeKey("t", modifierFlags: .command)
+        newTerminal()
         XCTAssertTrue(element("terminal-surface").waitForExistence(timeout: 30))
-        app.typeKey("t", modifierFlags: .command)
+        newTerminal()
         let twoTabs = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 2"), object: terminalTabs)
         XCTAssertEqual(XCTWaiter().wait(for: [twoTabs], timeout: 30), .completed, "two terminal tabs never showed")
 

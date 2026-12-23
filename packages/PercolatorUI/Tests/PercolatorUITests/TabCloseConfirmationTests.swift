@@ -45,4 +45,15 @@ import Testing
         #expect(Set(kinds.map(\.message)).count == 2)
         #expect(kinds.allSatisfy { !$0.title.isEmpty && !$0.confirmLabel.isEmpty })
     }
+
+    /// #1535: where ⇧⌘T brings the tab back, only a working agent's asks, and says so.
+    @Test func aTabThatCanReopenAsksOnlyWhileItsAgentWorks() throws {
+        #expect(TabCloseConfirmation(closing: .agent(Self.agent), in: Self.session(), canReopen: true) == nil)
+        for status in [SessionStatus.running, .waiting] {
+            let asked = try #require(TabCloseConfirmation(closing: .agent(Self.agent), in: Self.session(status: status), canReopen: true))
+            #expect(asked.kind == .workingAgent)
+            #expect(asked.message.contains("keeps working") && asked.message.contains("Reopen Closed Tab"))
+            #expect(!asked.message.contains("can't"))
+        }
+    }
 }

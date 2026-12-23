@@ -24,10 +24,15 @@ import Testing
         #expect(item("reload-page", in: plugin) == nil, "disabled: no browser has focus")
     }
 
-    @Test func theShortcutShownIsTheOneActiveInTheContext() {
-        #expect(item("new-browser-tab", in: plugin(.session))?.shortcut == nil)
-        #expect(item("new-browser-tab", in: plugin(.browser))?.shortcut == "⌘T")
-        #expect(item("new-terminal", in: plugin(.browser))?.shortcut == nil)
+    @Test func theShortcutShownIsTheOneActiveInTheContext() throws {
+        let registry = try AppCommandRegistry([
+            AppCommand(id: "page", title: "Page", shortcut: CommandShortcut("y"), shortcutScope: .browserFocused) { _ in },
+            AppCommand(id: "rest", title: "Rest", shortcut: CommandShortcut("y"), shortcutScope: .notBrowserFocused) { _ in },
+        ])
+        #expect(item("page", in: plugin(.session, registry: registry))?.shortcut == nil)
+        #expect(item("page", in: plugin(.browser, registry: registry))?.shortcut == "⌘Y")
+        #expect(item("rest", in: plugin(.session, registry: registry))?.shortcut == "⌘Y")
+        #expect(item("rest", in: plugin(.browser, registry: registry))?.shortcut == nil)
     }
 
     @Test func thePaletteItselfIsNotARow() {

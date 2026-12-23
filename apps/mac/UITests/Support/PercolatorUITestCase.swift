@@ -84,6 +84,14 @@ class PercolatorUITestCase: XCTestCase {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
+    /// Session ▸ New Terminal (no shortcut: ⌘T is Open…, #1535).
+    func newTerminal() {
+        app.menuBars.menuBarItems["Session"].click()
+        let item = app.menuBars.menuItems["New Terminal"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "no New Terminal in the Session menu")
+        item.click()
+    }
+
     /// Opens the toolbar's + (#1428): the palette in its Open… scope.
     func openAddPalette(file: StaticString = #filePath, line: UInt = #line) {
         let add = element("toolbar-add")

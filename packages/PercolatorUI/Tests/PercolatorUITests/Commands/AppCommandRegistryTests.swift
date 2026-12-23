@@ -21,6 +21,11 @@ import Testing
     func goToLine() { entries.append("goToLine") }
     func find(_ action: EditorFindAction) { entries.append("find \(action)") }
     func toggleWrapLines() { entries.append("toggleWrapLines") }
+    func openTab() { entries.append("openTab") }
+    func closeTab() { entries.append("closeTab") }
+    func closeWindow() { entries.append("closeWindow") }
+    func closeAllWindows() { entries.append("closeAllWindows") }
+    func reopenClosedTab() { entries.append("reopenClosedTab") }
     func newTerminal() { entries.append("newTerminal") }
     func newBrowserTab() { entries.append("newBrowserTab") }
     func newSimulatorTab() { entries.append("newSimulatorTab") }
@@ -59,8 +64,9 @@ extension CommandContext {
         Set(registry.commands.filter { $0.isEnabled(context) }.map(\.id))
     }
 
+    static let closeCommands: Set<String> = ["close-tab", "close-window", "close-all-windows"]
     static let sessionCommands: Set<String> = [
-        "new-terminal", "new-browser-tab", "new-simulator-tab", "show-diff", "show-files", "toggle-bottom-region",
+        "open-tab", "new-terminal", "new-browser-tab", "new-simulator-tab", "show-diff", "show-files", "toggle-bottom-region",
         "toggle-side-region", "next-tab", "previous-tab", "focus-region-left", "focus-region-right", "focus-region-up",
         "focus-region-down",
     ]
@@ -76,13 +82,13 @@ extension CommandContext {
         let groups = registry.menu(.session).map { $0.map { "\($0.title(.session)) \($0.shortcut?.displayText ?? "-")" } }
         #expect(groups == [
             ["Command Palette… ⌘K", "Search Transcript… ⌘F", "Search Panel ⌘F", "Go to Line… ⌘L"],
-            ["Rename Session… -", "Run Setup Again -", "New Terminal ⌘T", "New Browser Tab ⌘T", "New Simulator Tab -", "Show Diff ⌘D",
+            ["Rename Session… -", "Run Setup Again -", "Open… ⌘T", "New Terminal -", "New Browser Tab -", "New Simulator Tab -", "Show Diff ⌘D",
              "Show Files ⇧⌘E", "Show Tasks -"],
             ["Open Location ⌘L", "Reload Page ⌘R", "Copy Page URL ⇧⌘C", "Open Page in Default Browser ⌥⌘O",
              "Show Web Inspector ⌥⌘I"],
             ["Toggle Bottom Region ⌘J", "Toggle Side Region ⌥⌘S", "Focus Region to the Left ⌃⌘←", "Focus Region to the Right ⌃⌘→",
              "Focus Region Above ⌃⌘↑", "Focus Region Below ⌃⌘↓"],
-            ["Next Tab ⌥⌘]", "Previous Tab ⌥⌘["],
+            ["Next Tab ⌥⌘]", "Previous Tab ⌥⌘[", "Reopen Closed Tab ⇧⌘T"],
             ["Back ⌘[", "Forward ⌘]", "Next Session ⇧⌘]", "Previous Session ⇧⌘["],
             (1 ... 9).map { "Session \($0) ⌘\($0)" },
         ])
@@ -219,15 +225,15 @@ extension CommandContext {
     // MARK: Enablement
 
     @Test func withNoWindowOnlyAppWideCommandsAreEnabled() {
-        #expect(enabled(in: CommandContext()) == ["new-window", "add-host"])
+        #expect(enabled(in: CommandContext()) == Self.closeCommands.union(["new-window", "add-host"]))
     }
 
     @Test func aWindowWithoutASessionEnablesNewSessionAndThePalette() {
-        #expect(enabled(in: .window) == ["new-window", "add-host", "new-session", "command-palette"])
+        #expect(enabled(in: .window) == Self.closeCommands.union(["new-window", "add-host", "new-session", "command-palette"]))
     }
 
     @Test func aSessionEnablesItsCommandsButNotTheBrowsers() {
-        let window: Set = ["new-window", "add-host", "new-session", "command-palette"]
+        let window = Self.closeCommands.union(["new-window", "add-host", "new-session", "command-palette"])
         #expect(enabled(in: .session) == window.union(Self.sessionCommands))
     }
 
@@ -285,12 +291,34 @@ extension CommandContext {
 
     // MARK: Shortcuts
 
-    @Test func commandTOpensATerminalUnlessABrowserHasFocus() throws {
-        let terminal = try command("new-terminal"), browser = try command("new-browser-tab")
-        #expect(registry.activeShortcut(for: terminal, in: .session)?.displayText == "⌘T")
-        #expect(registry.activeShortcut(for: browser, in: .session) == nil)
-        #expect(registry.activeShortcut(for: terminal, in: .browser) == nil)
-        #expect(registry.activeShortcut(for: browser, in: .browser)?.displayText == "⌘T")
+    /// #1535: one ⌘T whatever has focus; New Terminal and New Browser Tab keep no shortcut.
+    @Test(arguments: [CommandContext.session, .browser, .editor, .agent])
+    func commandTIsOpenEverywhere(context: CommandContext) throws {
+        #expect(registry.activeShortcut(for: try command("open-tab"), in: context)?.displayText == "⌘T")
+        #expect(try command("open-tab").isEnabled(context))
+        for id in ["new-terminal", "new-browser-tab"] { #expect(registry.activeShortcut(for: try command(id), in: context) == nil) }
+        #expect(try !command("open-tab").isEnabled(.window))
+        #expect(try !command("open-tab").inPalette, "the palette has its own Open… row")
+    }
+
+    /// #1535: ⌘W is live in every window (Settings has no session): the target picks the tab or the window.
+    @Test func theCloseCommandsNameWhatTheyClose() throws {
+        let close = registry.menu(.close).map { $0.map { "\($0.title(.session)) \($0.shortcut?.displayText ?? "-")" } }
+        #expect(close == [["Close Tab ⌘W", "Close Window ⇧⌘W", "Close All Windows ⌥⌘W"]])
+        #expect(try command("close-tab").title(CommandContext()) == "Close")
+        for id in ["close-tab", "close-window", "close-all-windows"] {
+            #expect(try command(id).isEnabled(CommandContext()) && !command(id).inPalette)
+        }
+        let log = CommandLog()
+        for id in ["open-tab", "close-tab", "close-window", "close-all-windows", "reopen-closed-tab"] { try command(id).run(log) }
+        #expect(log.entries == ["openTab", "closeTab", "closeWindow", "closeAllWindows", "reopenClosedTab"])
+    }
+
+    @Test func reopenIsLiveOnlyWithAClosedTab() throws {
+        var context = CommandContext.session
+        #expect(try !command("reopen-closed-tab").isEnabled(context))
+        context.canReopenTab = true
+        #expect(try command("reopen-closed-tab").isEnabled(context))
     }
 
     @Test(arguments: [CommandContext(), .window, .session, .browser, .editor, .agent])

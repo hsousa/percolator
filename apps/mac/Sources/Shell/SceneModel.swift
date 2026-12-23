@@ -304,6 +304,10 @@ final class SceneModel {
     var diffReviews: [SessionID: DiffReviewState] = [:]
     /// A preview's Reveal in Files Tab (#476) for this window's open Files tab, by session: one-shot, the tab clears it.
     var filesReveals: [SessionID: String] = [:]
+    /// The tabs closed in this window, for Reopen Closed Tab (#1535, transient).
+    var closedTabs = ClosedTabs()
+    /// Tabs closed whose session event hasn't arrived, by session: never closed twice, nor given the focus.
+    @ObservationIgnored var closingTabs: [SessionID: Set<Surface>] = [:]
     /// Remote media tabs (#317) on screen in this window, counted per tab (a tab moved between regions appears in the
     /// new place before it leaves the old one).
     private var shownMediaTabs: [BrowserTabID: Int] = [:]
@@ -647,6 +651,8 @@ final class SceneModel {
         pendingStored.removeAll()
         diffReviews.removeAll()
         filesReveals.removeAll()
+        closedTabs = ClosedTabs()
+        closingTabs.removeAll()
         confirmingRemoveProject = nil
         removeProjectKept = nil
         confirmingArchive = nil
@@ -846,6 +852,9 @@ final class SceneModel {
         state = state.reconciled(with: sessions).reconciled(withParents: sessions.map(\.id))
         pruneStartErrors(keeping: sessions)
         pruneDiffReviews(keeping: sessions)
+        var closed = closedTabs
+        closed.prune(keeping: sessions)
+        if closed != closedTabs { closedTabs = closed }
     }
 
     /// Drops the Diff reviews of sessions gone or archived. A live session's stays even while its Diff tab is closed:

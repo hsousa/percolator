@@ -30,7 +30,7 @@ final class WorkspaceUITests: PercolatorUITestCase {
         let transcript = app.scrollViews["transcript"].firstMatch
         let reply = transcript.staticTexts.matching(NSPredicate(format: "value CONTAINS 'Hello from Claude'")).firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 20))
-        app.typeKey("t", modifierFlags: .command)
+        newTerminal()
         let terminalTab = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'tab-terminal:'")).firstMatch
         XCTAssertTrue(terminalTab.waitForExistence(timeout: 20)) // the first terminal captures the shell environment
@@ -79,7 +79,7 @@ final class WorkspaceUITests: PercolatorUITestCase {
         app.typeText("typed after the arrow")
         XCTAssertTrue((composer.value as? String ?? "").contains("typed after the arrow"), "the composer has the keyboard")
 
-        app.typeKey("t", modifierFlags: .command)
+        newTerminal()
         let terminalTab = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'tab-terminal:'")).firstMatch
         XCTAssertTrue(terminalTab.waitForExistence(timeout: 20)) // the first terminal captures the shell environment
@@ -151,7 +151,7 @@ final class WorkspaceUITests: PercolatorUITestCase {
         let seed = try await launchAndSelectHome()
         XCTAssertTrue(element("tab-agent:\(seed.sessions[0].agents[0].id)").waitForExistence(timeout: 10))
         XCTAssertFalse(element("bottom-region").exists, "no terminals: collapsed by default")
-        app.typeKey("t", modifierFlags: .command)
+        newTerminal()
         let terminalTab = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'tab-terminal:'")).firstMatch
         XCTAssertTrue(terminalTab.waitForExistence(timeout: 20)) // the first terminal captures the shell environment (HOME is the temp home)

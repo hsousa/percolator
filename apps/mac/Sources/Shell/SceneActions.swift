@@ -40,6 +40,31 @@ struct SceneActions {
         Task { await workspace.openTerminal(in: session) }
     }
 
+    /// Where ⌘T's Open… aims (#1535); nil: no session.
+    var focusedDestination: PaletteDestination? {
+        current.map { PaletteDestination(region: scene.focusedRegion(in: $0.id, layout: $0.effectiveLayout)) }
+    }
+
+    /// ⌘W with `key` as the key window (#1535): the focused region's shown tab; the main agent's, or a sheet up: a beep.
+    /// False: no regions there (no session shown, Settings, another window), so the window itself is to close.
+    func closeTab(key: NSWindow?) -> Bool {
+        guard let session = current, let focus = scene.regionFocus, let window = focus.window else { return false }
+        guard key == nil || key === window || key?.sheetParent === window else { return false }
+        guard !focus.isBlocked, let surface = scene.focusedSurface(in: session), session.canClose(surface) else {
+            beep()
+            return true
+        }
+        workspace.requestClose(surface, in: session)
+        return true
+    }
+
+    var canReopenTab: Bool { current.map { scene.closedTabs.canReopen(in: $0, closing: scene.closingTabs[$0.id] ?? []) } ?? false }
+
+    func reopenClosedTab() {
+        guard let session = current else { return }
+        Task { await workspace.reopenClosedTab(in: session) }
+    }
+
     func toggleBottom() {
         guard let session = current else { return }
         let collapsed = !session.effectiveLayout.bottomCollapsed
@@ -107,8 +132,7 @@ struct SceneActions {
         Task { await workspace.openTasks(agent: agent, in: session) }
     }
 
-    /// The browser tab with keyboard focus in this window's session, if any: ⌘T then opens a browser tab and the browser
-    /// commands are enabled.
+    /// The browser tab with keyboard focus in this window's session, if any: the browser commands are enabled.
     var focusedBrowser: BrowserTabID? {
         guard let session = current, case .browser(let id)? = scene.focusedSurface(in: session) else { return nil }
         return id
@@ -201,6 +225,7 @@ struct SceneActions {
                 focusedTextPreview.map { options.wraps(tab: $0.tab.description, path: $0.path) }
             })
         context.canRunSetup = canRunSetup
+        context.canReopenTab = canReopenTab
         context.panelSearchFocused = focusedPanel?.hasSearch ?? false
         return context
     }
@@ -306,6 +331,27 @@ struct SceneActions {
 
     func renameSession() { actions?.renameSession() }
     func runSetup() { actions?.runSetup() }
+
+    /// ⌘T (#1535): the focused region's +.
+    func openTab() {
+        guard let actions, let destination = actions.focusedDestination else { return }
+        PaletteLauncher.toggle(
+            app: app, scene: actions.scene, window: NSApp.keyWindow, target: self, scope: OpenPalettePlugin.scope.id,
+            destination: destination)
+    }
+
+    func closeTab() {
+        if actions?.closeTab(key: NSApp.keyWindow) != true { closeWindow() }
+    }
+
+    /// `performClose` beeps by itself where a window can't close.
+    func closeWindow() { NSApp.keyWindow?.performClose(nil) }
+
+    func closeAllWindows() {
+        for window in NSApp.windows where window.isVisible && window.styleMask.contains(.closable) { window.performClose(nil) }
+    }
+
+    func reopenClosedTab() { actions?.reopenClosedTab() }
     func newTerminal() { actions?.newTerminal() }
     func newBrowserTab() { actions?.newBrowserTab() }
     func newSimulatorTab() { actions?.newSimulatorTab() }

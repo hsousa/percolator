@@ -614,7 +614,7 @@ struct ShellView: View {
         let shown = shown.flatMap { host in scene.selectedSession.map { HostSession(host: host.ref, session: $0) } }
         return IOSCommandTarget(
             shell: paletteShell, shown: shown, togglePalette: togglePalette, newSession: { openNewSession(in: nil) },
-            goToLine: { openGoToLine() })
+            goToLine: { openGoToLine() }, openTab: { openTabPalette() })
     }
 
     /// ✎, ⌘N or a project header's `+` (#1083): the palette on New Session (on `project` when named) for the shown host.

@@ -136,7 +136,7 @@ struct SessionWorkspaceView: View {
             ToolbarItem(placement: .primaryAction) {
                 // Everything openable, panels too, with where it goes (#1428).
                 Button("Add", systemImage: "plus") { openTabPalette?() }
-                .help("Open a tab or panel (⌘T for a terminal, or a browser tab while one has focus; ⌘D for the diff; ⇧⌘E for files)")
+                .help("Open a tab or panel (⌘T for the focused region; ⌘D for the diff; ⇧⌘E for files)")
                 .accessibilityIdentifier("toolbar-add")
             }
             ToolbarItem(placement: .primaryAction) {

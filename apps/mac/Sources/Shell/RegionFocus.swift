@@ -11,6 +11,8 @@ typealias WorkspaceRegion = LayoutRegion
 @MainActor protocol RegionFocusing: AnyObject {
     /// A sheet holds the window's keyboard: no region can take it.
     var isBlocked: Bool { get }
+    /// The window whose regions these are.
+    var window: NSWindow? { get }
     /// Gives the keyboard to the focused surface (`SceneModel.focusedSurface`) once the window has drawn it.
     func followFocus()
 }

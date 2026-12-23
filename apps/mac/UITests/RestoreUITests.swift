@@ -89,8 +89,8 @@ final class RestoreUITests: PercolatorUITestCase {
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
         try await waitForWindowCopy(containing: [feature])
 
-        // Closing the only window (⌘W) leaves the app running with no window state worth restoring.
-        app.typeKey("w", modifierFlags: .command)
+        // Closing the only window (⇧⌘W) leaves the app running with no window state worth restoring.
+        app.typeKey("w", modifierFlags: [.command, .shift])
         let file = daemon.home.appending(path: "windows.json")
         for _ in 0..<100 {
             if let text = try? String(contentsOf: file, encoding: .utf8), !text.contains(feature) { break }

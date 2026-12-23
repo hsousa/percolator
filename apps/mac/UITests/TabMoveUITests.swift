@@ -178,7 +178,7 @@ final class TabMoveUITests: PercolatorUITestCase {
     /// (g) A drop on a body hosting a live terminal (NSView) reaches the workspace's destination.
     func testADropOnATerminalBodyMovesTheTabThere() async throws {
         let session = try await launchWithDiff()
-        app.typeKey("t", modifierFlags: .command)
+        newTerminal()
         let terminalTab = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tab-terminal:'")).firstMatch
         XCTAssertTrue(terminalTab.waitForExistence(timeout: 20))
         let panel = element("bottom-region")
@@ -342,7 +342,7 @@ final class TabMoveUITests: PercolatorUITestCase {
     /// A terminal moved by the menu keeps its shell: the scrollback is there and typing still reaches it.
     func testAMovedTerminalStaysLive() async throws {
         let session = try await launchWithDiff()
-        app.typeKey("t", modifierFlags: .command)
+        newTerminal()
         let terminalTab = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tab-terminal:'")).firstMatch
         XCTAssertTrue(terminalTab.waitForExistence(timeout: 30))
         let surface = element("terminal-surface")

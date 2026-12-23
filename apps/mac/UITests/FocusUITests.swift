@@ -18,7 +18,7 @@ final class FocusUITests: PercolatorUITestCase {
         XCTAssertTrue(element("session-row-a").waitForExistence(timeout: 20))
         element("session-row-a").click()
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
-        app.typeKey("t", modifierFlags: .command)
+        newTerminal()
         XCTAssertTrue(element("terminal-surface").waitForExistence(timeout: 30))
     }
 

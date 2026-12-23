@@ -39,7 +39,7 @@ final class TerminalFontUITests: PercolatorUITestCase {
         element("session-row-a").click()
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
 
-        app.typeKey("t", modifierFlags: .command)
+        newTerminal()
         XCTAssertTrue(element("terminal-surface").waitForExistence(timeout: 30))
 
         openSettings(tab: "General", pane: "settings-terminal-font-size")

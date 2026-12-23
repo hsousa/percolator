@@ -9,7 +9,7 @@ final class TerminalUITests: PercolatorUITestCase {
         selectRoot(timeout: 20)
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
 
-        app.typeKey("t", modifierFlags: .command)
+        newTerminal()
         let surface = element("terminal-surface")
         XCTAssertTrue(surface.waitForExistence(timeout: 30)) // the first terminal captures the shell environment
 

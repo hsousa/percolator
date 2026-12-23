@@ -11,7 +11,7 @@ import UIKit
     nonisolated static func supported(multipleScenes: Bool) -> Set<String> {
         let always: Set<String> = [
             "add-host", "command-palette", "new-session", "new-terminal", "show-diff", "show-files", "rename-session",
-            "new-simulator-tab", "new-browser-tab", "show-tasks", "go-to-line",
+            "new-simulator-tab", "new-browser-tab", "show-tasks", "go-to-line", "open-tab",
         ]
         return multipleScenes ? always.union(["new-window"]) : always
     }
@@ -33,16 +33,19 @@ import UIKit
     private let palette: @MainActor () -> Void
     private let openNewSession: @MainActor () -> Void
     private let openGoToLine: @MainActor () -> Void
+    private let openTabPalette: @MainActor () -> Void
 
     init(
         shell: PaletteShell, shown: HostSession?, togglePalette: @escaping @MainActor () -> Void,
-        newSession: @escaping @MainActor () -> Void, goToLine: @escaping @MainActor () -> Void = {}
+        newSession: @escaping @MainActor () -> Void, goToLine: @escaping @MainActor () -> Void = {},
+        openTab: @escaping @MainActor () -> Void = {}
     ) {
         self.shell = shell
         self.shown = shown
         palette = togglePalette
         openNewSession = newSession
         openGoToLine = goToLine
+        openTabPalette = openTab
     }
 
     /// The shown session's editor (#1173): what Go to Line acts on.
@@ -84,6 +87,8 @@ import UIKit
         return IOSNewSession.page(shell: shell, requested: nil, on: host)
     }
 
+    /// ⌘T (#1535): the title menu's New Tab.
+    func openTab() { openTabPalette() }
     func newTerminal() { open(.terminal) }
     func openDiff() { open(.diff) }
     func openFiles() { open(.files) }
@@ -106,6 +111,10 @@ import UIKit
 
     // Unsupported on iOS (`supported`): never called. Run Setup Again is the palette's "This Session" row there.
     func runSetup() {}
+    func closeTab() {}
+    func closeWindow() {}
+    func closeAllWindows() {}
+    func reopenClosedTab() {}
     func searchTranscript() {}
     func searchPanel() {}
     func find(_ action: EditorFindAction) {}

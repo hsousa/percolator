@@ -41,7 +41,7 @@ final class ComposerTypeAheadUITests: PercolatorUITestCase {
     /// A terminal held focus; a click on the agent's reply moves the person back to the agent.
     func testTypingAfterClickingTheReplyWhileATerminalHadFocusGoesToTheComposer() async throws {
         let (_, _, reply) = try await sendHelloAndWait()
-        app.typeKey("t", modifierFlags: .command)
+        newTerminal()
         let terminalTab = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tab-terminal:'")).firstMatch
         XCTAssertTrue(terminalTab.waitForExistence(timeout: 20))
         let panel = element("bottom-region")

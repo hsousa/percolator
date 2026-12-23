@@ -69,7 +69,10 @@ Useful actions, all in the Session menu or the command palette (`⌘K`):
 
 | Action | Shortcut |
 | --- | --- |
-| New Terminal | `⌘T` |
+| Open a tab in the focused region | `⌘T` |
+| Close Tab | `⌘W` |
+| Reopen Closed Tab | `⇧⌘T` |
+| Close Window | `⇧⌘W` |
 | Show Diff | `⌘D` |
 | Show Files | `⇧⌘E` |
 | Next Session / Previous Session | `⇧⌘]` / `⇧⌘[` |
@@ -77,7 +80,7 @@ Useful actions, all in the Session menu or the command palette (`⌘K`):
 
 The palette also finds sessions, files, settings and every transcript by typing.
 
-To open any tab, including the session's panels, click the toolbar's **+** (on iPhone and iPad, **New Tab** in the title menu), or the **+** at the end of a region's tab bar to open it in that region, or type "open" in the palette and choose **Open…**. Typing a tab or panel name in the palette (such as "diff" or "my issues") finds it too and opens it in its usual place. Open… lists everything the session can open. The chip in the field says where the tab goes, and its symbol shows that place: **Auto** (its usual place), **Tab**, **Side** or **Bottom**. Press `⇥` or tap the chip to change it, or press `⌘K` on a row to pick **Open in Tab**, **Side** or **Bottom** for that one. A panel may ask for some inputs first, with their values filled in.
+To open any tab, including the session's panels, click the toolbar's **+** (on iPhone and iPad, **New Tab** in the title menu), or the **+** at the end of a region's tab bar to open it in that region (`⌘T` does this for the region you are in), or type "open" in the palette and choose **Open…**. Typing a tab or panel name in the palette (such as "diff" or "my issues") finds it too and opens it in its usual place. Open… lists everything the session can open. The chip in the field says where the tab goes, and its symbol shows that place: **Auto** (its usual place), **Tab**, **Side** or **Bottom**. Press `⇥` or tap the chip to change it, or press `⌘K` on a row to pick **Open in Tab**, **Side** or **Bottom** for that one. A panel may ask for some inputs first, with their values filled in.
 
 ## Next steps
 

@@ -292,24 +292,107 @@ struct WorkspaceActions {
         }
     }
 
+    /// The person closes a tab (⌘W, its close button, middle click, its menu): at once, or asks first (the window's
+    /// alert) while its agent works.
+    func requestClose(_ surface: Surface, in session: Session) {
+        if let confirmation = TabCloseConfirmation(closing: surface, in: session, canReopen: true) {
+            scene.closeConfirmation = confirmation
+        } else {
+            Task { await close(surface, in: session) }
+        }
+    }
+
     /// Closes a tab; the last tab of a shown bottom/side region collapses it (`TabClose`). A terminal is closed through
     /// `terminal.close` (its tab goes with it), so its region collapses in a second `layout.apply` after that answer;
-    /// every other tab closes and collapses in one batch.
+    /// every other tab closes and collapses in one batch. A shown tab hands over to its neighbour first (#1535), so the
+    /// next ⌘W closes that one; a closed tab is kept for Reopen Closed Tab.
     func close(_ surface: Surface, in session: Session) async {
+        guard scene.closingTabs[session.id, default: []].insert(surface).inserted else { return }
+        let closing = scene.closingTabs[session.id] ?? []
         // Planned on the store's current copy: another tab may have left the region since the view's copy.
-        let layout = (store.session(session.id) ?? session).effectiveLayout
+        let session = store.session(session.id) ?? session
+        // Without the tabs already on their way out, or closing a region's last two would leave it open and empty.
+        var layout = session.effectiveLayout
+        for region in LayoutRegion.allCases {
+            layout.setSurfaces(layout.surfaces(in: region).filter { $0 == surface || !closing.contains($0) }, in: region)
+        }
+        let closed = ClosedTab(closing: surface, in: session)
+        let handedOver = handOver(surface, in: session)
         do {
             if case .terminal(let id) = surface {
                 let emptied = TabClose.emptiedRegion(removing: surface, from: layout)
                 try await store.closeTerminal(id)
+                if let closed { scene.closedTabs.add(closed, in: session.id) }
                 if let emptied { _ = try await store.applyLayout(TabClose.emptying(emptied), to: session.id) }
             } else {
                 let ops = TabClose.ops(closing: surface, in: layout)
-                guard !ops.isEmpty else { return }
+                guard !ops.isEmpty else { return scene.didClose(surface, in: session.id) }
                 _ = try await store.applyLayout(ops, to: session.id)
+                if let closed { scene.closedTabs.add(closed, in: session.id) }
             }
+            scene.finishClosing(surface, in: session.id, store: store)
         } catch {
+            scene.didClose(surface, in: session.id)
+            // Still open: shown again, unless the person went on to another tab.
+            if let handedOver, let current = store.session(session.id), scene.selection(in: current)[handedOver.region] == handedOver.to {
+                if handedOver.hadFocus { scene.select(surface, in: current) } else { scene.state.select(surface, in: current) }
+            }
             scene.errorMessage = ErrorMessage.text(for: error)
+        }
+    }
+
+    /// Shows the neighbour of `surface` when `surface` is its region's shown tab, with the focus if it had it. Nil: not
+    /// shown, or no tab left there.
+    private func handOver(_ surface: Surface, in session: Session) -> (region: LayoutRegion, to: Surface, hadFocus: Bool)? {
+        let layout = session.effectiveLayout
+        guard let region = layout.region(of: surface), scene.selection(in: session)[region] == surface,
+              let next = TabClose.neighbour(of: surface, in: layout, closing: scene.closingTabs[session.id] ?? []) else { return nil }
+        let hadFocus = scene.focusedSurface(in: session) == surface
+        if hadFocus { scene.select(next, in: session) } else { scene.state.select(next, in: session) }
+        return (region, next, hadFocus)
+    }
+
+    /// Reopen Closed Tab (#1535): the last tab this window closed in `session` that can come back, at its place (its region
+    /// shown), selected and focused. A refusal shows in the window's alert and forgets the tab; a lost connection keeps it,
+    /// unless its record was made already (a second try would make another terminal).
+    func reopenClosedTab(in session: Session) async {
+        let session = store.session(session.id) ?? session
+        guard let closed = scene.closedTabs.takeLast(in: session, closing: scene.closingTabs[session.id] ?? []) else { return }
+        let wasOpen = Set(LayoutRegion.allCases.flatMap(session.effectiveLayout.surfaces)).subtracting(scene.closingTabs[session.id] ?? [])
+        let isSurface = if case .surface = closed.content { true } else { false }
+        var isMade = false
+        let reveal: [LayoutOp] = closed.region == .main ? [] : [.setCollapsed(closed.region, false)]
+        do {
+            let surface = try await open(closed, in: session)
+            isMade = !isSurface
+            // The daemon answered with a tab already open (another anchor of the same local page): shown, never moved.
+            if wasOpen.contains(surface) { return await show(surface, in: store.session(session.id) ?? session) }
+            scene.didClose(surface, in: session.id)
+            // Its record may precede the session's event.
+            scene.willOpen(surface, in: closed.region, session: session.id)
+            let place: LayoutOp = isSurface
+                ? .openTab(surface, in: closed.region, at: closed.index) : .moveTab(surface, to: closed.region, at: closed.index)
+            let updated = try await store.applyLayout([place] + reveal, to: session.id)
+            scene.select(surface, in: updated)
+        } catch {
+            if !(error is ProtocolError), !isMade { scene.closedTabs.add(closed, in: session.id) }
+            scene.errorMessage = ErrorMessage.text(for: error)
+        }
+    }
+
+    /// The tab `closed` opens as: a record the daemon makes again, or the surface itself (opened by its layout op).
+    private func open(_ closed: ClosedTab, in session: Session) async throws -> Surface {
+        switch closed.content {
+        case .surface(let surface): return surface
+        case .browser(let url): return .browser(try await store.openBrowser(session: session.id, url: url, region: closed.region))
+        case .preview(let path): return .preview(try await store.openPreviewTab(session: session.id, path: path, region: closed.region).id)
+        case .simulator(let udid): return .simulator(try await store.openSimulatorTab(session: session.id, udid: udid, region: closed.region))
+        case .terminal(let preset): return .terminal(try await store.openTerminal(session: session.id, preset: preset).id)
+        case .panel(let name, let props, let state):
+            let tab = try await store.openPanel(session: session.id, panel: name, props: props, region: closed.region)
+            // The panel is back without its toolbar's values at worst.
+            if let state, !state.isEmpty { try? await store.setPanelState(session: session.id, tab: tab.id, state: state) }
+            return .panel(tab.id)
         }
     }
 

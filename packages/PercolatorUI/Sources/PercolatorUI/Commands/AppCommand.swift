@@ -46,8 +46,7 @@ public struct CommandShortcut: Hashable, Sendable {
     }
 }
 
-/// When a command's shortcut is live: ⌘T is New Terminal, or New Browser Tab while a browser tab has focus; ⌘L is Open
-/// Location in a browser tab, Go to Line in a text preview (#1171).
+/// When a command's shortcut is live: ⌘L is Open Location in a browser tab, Go to Line in a text preview (#1171).
 public enum ShortcutScope: Hashable, Sendable {
     case always, browserFocused, notBrowserFocused, agentFocused, editorFocused, panelSearchFocused
 
@@ -103,6 +102,8 @@ public struct CommandContext: Hashable, Sendable {
     public var canRenameSession: Bool
     /// The window's session can run its worktree setup again (#1374, `DaemonStore.canRunSetup`).
     public var canRunSetup = false
+    /// This window closed a tab of its session that can open again (#1535).
+    public var canReopenTab = false
     /// "Show/Hide Web Inspector" for the focused tab; nil = the default title.
     public var webInspectorTitle: String?
     /// Back / Forward have a visited selection to go to (#367).
@@ -161,6 +162,14 @@ public struct CommandContext: Hashable, Sendable {
     func find(_ action: EditorFindAction)
     /// View ▸ Wrap Lines: flips the focused text preview's wrap (#1172).
     func toggleWrapLines()
+    /// Open… aimed at the focused region (#1535).
+    func openTab()
+    /// ⌘W (#1535): the focused region's shown tab, or the key window where there is none.
+    func closeTab()
+    func closeWindow()
+    func closeAllWindows()
+    /// The last tab this window closed in its session, where it was (#1535).
+    func reopenClosedTab()
     func newTerminal()
     func newBrowserTab()
     func newSimulatorTab()
@@ -189,6 +198,8 @@ public struct CommandContext: Hashable, Sendable {
 public enum AppMenu: Hashable, Sendable {
     /// File's new-item group.
     case file
+    /// File's Close group (#1535), in place of the system's Close.
+    case close
     case session
     /// Edit ▸ Find (#1171): the app has no stock text-editing commands.
     case find

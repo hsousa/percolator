@@ -3,7 +3,7 @@ import Foundation
 extension AppCommandRegistry {
     /// The app's commands, in menu order (File's new-item group, then the Session menu).
     public static let builtIn: AppCommandRegistry = {
-        do { return try AppCommandRegistry(fileCommands + sessionCommands + findCommands + viewCommands) } catch {
+        do { return try AppCommandRegistry(fileCommands + closeCommands + sessionCommands + findCommands + viewCommands) } catch {
             fatalError("built-in commands conflict: \(error)")
         }
     }()
@@ -25,6 +25,22 @@ extension AppCommandRegistry {
             AppCommand(
                 id: "add-host", title: text("Add Host…"), keywords: ["pair", "remote", "mac"], symbol: "server.rack",
                 shortcut: CommandShortcut("h", [.command, .shift]), menu: MenuPlacement(.file, group: 1)) { $0.addHost() },
+        ]
+    }
+
+    /// File ▸ Close (#1535). Always enabled: Settings and the other windows have no context, the target finds the key window.
+    private static var closeCommands: [AppCommand] {
+        let menu = MenuPlacement(.close, group: 0)
+        return [
+            AppCommand(
+                id: "close-tab", title: { $0.hasSession ? text("Close Tab") : text("Close") }, shortcut: CommandShortcut("w"),
+                menu: menu, inPalette: false, run: { $0.closeTab() }),
+            AppCommand(
+                id: "close-window", title: text("Close Window"), shortcut: CommandShortcut("w", [.command, .shift]),
+                menu: menu, inPalette: false) { $0.closeWindow() },
+            AppCommand(
+                id: "close-all-windows", title: text("Close All Windows"), shortcut: CommandShortcut("w", [.command, .option]),
+                menu: menu, inPalette: false) { $0.closeAllWindows() },
         ]
     }
 
@@ -59,13 +75,16 @@ extension AppCommandRegistry {
                 id: "run-setup", title: text("Run Setup Again"), keywords: ["worktree", "install", "setup"], symbol: "wrench.and.screwdriver",
                 menu: menu(1), inPalette: false, accessibilityID: "menu-run-setup", isEnabled: { $0.canRunSetup },
                 run: { $0.runSetup() }),
+            // Not a palette row: the palette's own Open… is (#1428).
             AppCommand(
-                id: "new-terminal", title: text("New Terminal"), keywords: ["shell"], symbol: "terminal",
-                shortcut: CommandShortcut("t"), shortcutScope: .notBrowserFocused, menu: menu(1), isEnabled: session
+                id: "open-tab", title: text("Open…"), symbol: "plus", shortcut: CommandShortcut("t"), menu: menu(1),
+                inPalette: false, isEnabled: session) { $0.openTab() },
+            AppCommand(
+                id: "new-terminal", title: text("New Terminal"), keywords: ["shell"], symbol: "terminal", menu: menu(1), isEnabled: session
             ) { $0.newTerminal() },
             AppCommand(
                 id: "new-browser-tab", title: text("New Browser Tab"), keywords: ["web"], symbol: "globe",
-                shortcut: CommandShortcut("t"), shortcutScope: .browserFocused, menu: menu(1), isEnabled: session
+                menu: menu(1), isEnabled: session
             ) { $0.newBrowserTab() },
             AppCommand(
                 id: "new-simulator-tab", title: text("New Simulator Tab"), keywords: ["ios", "iphone"], symbol: "iphone",
@@ -127,6 +146,10 @@ extension AppCommandRegistry {
             AppCommand(
                 id: "previous-tab", title: text("Previous Tab"), symbol: "chevron.left",
                 shortcut: CommandShortcut("[", [.command, .option]), menu: menu(4), isEnabled: session) { $0.cycleTab(-1) },
+            AppCommand(
+                id: "reopen-closed-tab", title: text("Reopen Closed Tab"), keywords: ["undo", "restore"], symbol: "arrow.uturn.backward",
+                shortcut: CommandShortcut("t", [.command, .shift]), menu: menu(4),
+                isEnabled: { $0.hasSession && $0.canReopenTab }, run: { $0.reopenClosedTab() }),
             AppCommand(
                 id: "go-back", title: text("Back"), keywords: ["history", "previous"], symbol: "chevron.backward",
                 shortcut: CommandShortcut("["), menu: menu(5), isEnabled: { $0.hasWindow && $0.canGoBack }, run: { $0.goBack() }),

@@ -62,4 +62,13 @@ public enum TabClose {
               layout.surfaces(in: region) == [surface] else { return nil }
         return region
     }
+
+    /// The tab that takes `surface`'s place when it closes while shown: the next one in its region, else the previous,
+    /// `closing` ones (their close is on its way) skipped. Nil: none left there.
+    public static func neighbour(of surface: Surface, in layout: SessionLayout, closing: Set<Surface> = []) -> Surface? {
+        guard let region = layout.region(of: surface) else { return nil }
+        let tabs = layout.surfaces(in: region)
+        guard let index = tabs.firstIndex(of: surface) else { return nil }
+        return tabs[(index + 1)...].first { !closing.contains($0) } ?? tabs[..<index].last { !closing.contains($0) }
+    }
 }

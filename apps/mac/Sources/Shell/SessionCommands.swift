@@ -33,6 +33,10 @@ struct SessionCommands: Commands {
         CommandGroup(replacing: .newItem) {
             CommandMenuItems(registry: registry, menu: .file, target: target)
         }
+        // The system's Close (⌘W, ⌥⌘W) lives in this group (#1535).
+        CommandGroup(replacing: .saveItem) {
+            CommandMenuItems(registry: registry, menu: .close, target: target)
+        }
         CommandGroup(after: .pasteboard) {
             Divider()
             Menu("Find") { CommandMenuItems(registry: registry, menu: .find, target: target) }

@@ -1,0 +1,2 @@
+NEW mac: Command-T opens Open… for the region you are in, Command-W closes the tab, Shift-Command-W closes the window and Shift-Command-T reopens the last closed tab. New Terminal and New Browser Tab no longer have a shortcut. (#1535)
+NEW ios: With a keyboard, Command-T opens the New Tab list. New Terminal no longer has a shortcut. (#1535)

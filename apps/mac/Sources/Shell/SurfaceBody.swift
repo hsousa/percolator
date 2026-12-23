@@ -30,7 +30,7 @@ struct SurfaceBody: View {
         case nil:
             ContentUnavailableView(
                 "No Open Tabs", systemImage: "rectangle.dashed",
-                description: Text("Press ⌘D for the diff or ⌘T for a terminal.")
+                description: Text("Press ⌘T to open a tab or ⌘D for the diff.")
             )
             .emptyStateFill()
         case .agent(let id)?:

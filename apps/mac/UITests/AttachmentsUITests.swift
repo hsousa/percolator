@@ -151,7 +151,7 @@ final class AttachmentsUITests: PercolatorUITestCase {
     func testPasteWhileTheTerminalHasFocusIsNotTheComposers() async throws {
         try await start()
         element("composer-field").click()
-        app.typeKey("t", modifierFlags: .command)
+        newTerminal()
         let terminal = element("terminal-surface")
         XCTAssertTrue(terminal.waitForExistence(timeout: 30))
         XCTAssertTrue(element("composer-field").exists, "the composer stays shown above the bottom region")

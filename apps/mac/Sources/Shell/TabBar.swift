@@ -212,14 +212,9 @@ struct TabBar: View {
         Task { [actions] in await actions.moveTab(surface, to: region, before: nil, in: session) }
     }
 
-    /// Closes at once, or asks first (the window's alert) when closing would lose an agent's tab.
     private func requestClose(_ surface: Surface) {
         guard let session = current else { return }
-        if let confirmation = TabCloseConfirmation(closing: surface, in: session) {
-            scene.closeConfirmation = confirmation
-        } else {
-            Task { await actions.close(surface, in: session) }
-        }
+        actions.requestClose(surface, in: session)
     }
 }
 

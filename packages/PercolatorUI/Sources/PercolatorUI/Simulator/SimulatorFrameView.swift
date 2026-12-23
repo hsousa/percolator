@@ -161,18 +161,15 @@ struct SimulatorFramedScreen<Screen: View>: View {
         let drawing = SimulatorFrameDrawing.make(layout: layout, showsFrame: showsFrame, imageLoaded: image != nil,
                                                  deviceName: deviceName)
         let value = SimulatorFrameDrawing.accessibilityValue(drawing, layout: layout)
-        let stationary = fold.map { $0.geometry.stationaryHalf } ?? CGRect(origin: .zero, size: layout.body.size)
         ZStack(alignment: .topLeading) {
             // Always this one view (fold or not): the picture's platform view must never be rebuilt.
             device(layout: layout, drawing: drawing, image: image, value: value) { screen() }
-                .mask(alignment: .topLeading) { Self.maskRect(stationary) }
                 .modifier(SimulatorFoldEffect(bend: fold?.bend ?? 0, target: fold?.bend ?? 0, half: .stationary,
                                               geometry: fold?.geometry, screenCorners: layout.screenCorners))
             if let fold {
                 device(layout: layout, drawing: drawing, image: image, value: value) {
                     if let mirror { mirror } else { Color.black }
                 }
-                .mask(alignment: .topLeading) { Self.maskRect(fold.geometry.movingHalf) }
                 .modifier(SimulatorFoldEffect(bend: fold.bend, target: fold.bend, half: .moving, geometry: fold.geometry,
                                               screenCorners: layout.screenCorners))
                 .accessibilityHidden(true)
@@ -189,10 +186,6 @@ struct SimulatorFramedScreen<Screen: View>: View {
         .frame(width: group.available.width, height: group.available.height)
         .task(id: showsFrame ? allFrames.map(\.id) + [frame?.id ?? "-"] : nil) { await load() }
         .onChange(of: drawing == .image ? layout.activeFrameID : nil, initial: true) { _, id in onDrawnImage?(id) }
-    }
-
-    private static func maskRect(_ rect: CGRect) -> some View {
-        Rectangle().frame(width: max(rect.width, 0), height: max(rect.height, 0)).offset(x: rect.minX, y: rect.minY)
     }
 
     /// One drawing of the device (bezel or PNG around `picture`) at the upright layout.
@@ -269,9 +262,10 @@ struct SimulatorFramedScreen<Screen: View>: View {
     }
 }
 
-/// One half turned about the hinge in perspective by its share of the fold's `bend` (`SimulatorFold.bends`,
+/// The device masked to one half (`SimulatorFold.Geometry.drawnRect`: the stationary one goes on a little under the
+/// moving one, so no line shows at the hinge) and turned about the hinge in perspective by its share of the fold's `bend` (`SimulatorFold.bends`,
 /// `transform`); the moving half also goes black past upright (its back) and blurs while it moves. Eases with `bend`;
-/// `target` is where it is headed (blur reference). No geometry: nothing. The shade darkens the drawn device itself
+/// `target` is where it is headed (blur reference). No geometry: the whole device, as is. The shade darkens the drawn device itself
 /// (`brightness`: transparent canvas around the PNG stays clear) and lays black over the screen (the picture is a
 /// platform view the filter may not reach), clipped to the half.
 struct SimulatorFoldEffect: ViewModifier, Animatable {
@@ -293,7 +287,14 @@ struct SimulatorFoldEffect: ViewModifier, Animatable {
         let tilt = moving ? bends.moving : bends.stationary
         let shade = SimulatorFold.shade(bend: tilt)
         let screen = geometry.screen, region = geometry.rect(half)
+        // nil without a fold: the mask fills the content (always this one mask, the picture is never rebuilt).
+        let drawn = self.geometry?.drawnRect(half, bend: bend)
         content
+            .mask(alignment: .topLeading) {
+                Rectangle()
+                    .frame(width: drawn.map { max($0.width, 0) }, height: drawn.map { max($0.height, 0) })
+                    .offset(x: drawn?.minX ?? 0, y: drawn?.minY ?? 0)
+            }
             .brightness(-shade)
             .overlay(alignment: .topLeading) {
                 SimulatorScreenShape(corners: screenCorners)

@@ -32,6 +32,9 @@ enum SimulatorFold {
     static let maxClosedScale: CGFloat = 4
     /// The viewer's distance in units of the body's long side (perspective strength).
     static let viewerDistance: CGFloat = 3
+    /// How far (points) the stationary half is drawn on under the moving one (`Geometry.drawnRect`): a full pixel at
+    /// `SimulatorZoom.minScale` on a 1x display.
+    static let seamOverlap: CGFloat = 4
 
     /// What is drawn: the screen and the moving panel's bend (0 = flat, 180 = folded over; the cover is always 180).
     struct Drawn: Equatable, Sendable {
@@ -161,6 +164,20 @@ enum SimulatorFold {
         var stationaryHalf: CGRect { movesFirst ? secondHalf : firstHalf }
 
         func rect(_ half: Half) -> CGRect { half == .moving ? movingHalf : stationaryHalf }
+
+        /// The part of the body `half` is drawn from at the fold's `bend`. The halves can't just meet at the hinge: off
+        /// the pixel grid both edges are antialiased and what is behind the device shows as a line. The stationary half
+        /// goes on `seamOverlap` under the moving one, shrinking to nothing as that swings upright and uncovers it.
+        func drawnRect(_ half: Half, bend: Double) -> CGRect {
+            let rect = rect(half)
+            guard half == .stationary else { return rect }
+            let overlap = SimulatorFold.seamOverlap * max(0, CGFloat(cos(SimulatorFold.bends(bend).moving * .pi / 180)))
+            let shift = movesFirst ? overlap : 0
+            return switch axis {
+            case .horizontal: CGRect(x: rect.minX, y: rect.minY - shift, width: rect.width, height: rect.height + overlap)
+            case .vertical: CGRect(x: rect.minX - shift, y: rect.minY, width: rect.width + overlap, height: rect.height)
+            }
+        }
 
         /// The half an upright point is on (the hinge line counts as the second).
         func half(of point: CGPoint) -> Half {

@@ -1,0 +1,1 @@
+FIXED: An unfolded iPhone Duo simulator no longer shows a line down its middle. (#1555)

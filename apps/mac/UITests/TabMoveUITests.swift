@@ -87,12 +87,23 @@ final class TabMoveUITests: PercolatorUITestCase {
         let session = try await launchWithDiff(extra: [.openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)])
         XCTAssertTrue(element("side-region").waitForExistence(timeout: 10))
         assertNoOverlay("while idle")
-        drag(tabTitle("diff"), to: tabTitle("files").coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)))
+        // The tab, not its title: a short tab's middle is near its title's start.
+        drag(tabTitle("diff"), to: element("tab-files").coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)))
         let layout = try await waitForLayout("Diff moved to the side", of: session) { $0.side.contains(.diff) }
         XCTAssertFalse(layout.main.contains(.diff))
         XCTAssertEqual(layout.side, [.diff, .files], "a drop on the first tab's leading part lands before it")
         assertSelectedTab("tab-diff", in: "side-region")
         assertNoOverlay("after the drop")
+    }
+
+    /// The focused region's selected tab drags by its icon, where its close button is.
+    func testTheSelectedTabDragsByItsIcon() async throws {
+        let session = try await launchWithDiff(extra: [.openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)])
+        tabTitle("diff").click()
+        let close = element("tab-close-diff")
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "the focused tab has no close button")
+        drag(close, to: tabTitle("files").coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
+        try await waitForLayout("Diff in the side", of: session) { $0.side.contains(.diff) && !$0.main.contains(.diff) }
     }
 
     /// (b) A drop on the trailing part of another region's last tab lands after it.
@@ -311,6 +322,8 @@ final class TabMoveUITests: PercolatorUITestCase {
     func testClosingTheLastSideTabClosesTheSide() async throws {
         let session = try await launchWithDiff(extra: [.openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)])
         XCTAssertTrue(element("side-region").waitForExistence(timeout: 10))
+        // Only the focused region's selected tab has the close button without ⌘.
+        element("tab-files").click()
         let close = element("tab-close-files")
         if close.waitForExistence(timeout: 5) {
             element("tab-close-files").click()

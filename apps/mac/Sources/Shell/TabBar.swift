@@ -4,8 +4,8 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// A region's tab bar: reorderable tabs with a close button, the same in every region (main, bottom, side). A drop
-/// only sends layout ops; the order changes when the daemon's `session.upserted` arrives.
+/// A region's tab bar: reorderable tabs whose icon turns into a close button (`TabCloseReveal`), the same in every region
+/// (main, bottom, side). A drop only sends layout ops; the order changes when the daemon's `session.upserted` arrives.
 ///
 /// Tab drag (#265): every tab drags (`dragContainer`, a `TabDragPayload`: session + surface); the
 /// drag session's phases begin and end `SceneModel.tabDrag`. A drop (own tab or another region's, through the reorder
@@ -41,7 +41,7 @@ struct TabBar: View {
         let payloads = surfaces.map { TabDragPayload(session: facts.sessionID, surface: $0) }
         ScrollViewReader { proxy in
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 2) {
+            HStack(spacing: 0) {
                 // Over the payloads themselves: the reorder container matches its items by `TabDragPayload` identity.
                 ForEach(payloads) { payload in
                     // The ZStack is load-bearing (#860): on macOS 27.0 a drag lift traps in SwiftUI ("Unexpected
@@ -226,7 +226,13 @@ struct TabBar: View {
 struct TabItem: View {
     /// The widest a tab gets (#355): a longer title truncates at the tail, its full text in the tooltip.
     static let maxWidth: CGFloat = 200
-    @State private var isHovered = false
+    /// The underline's inset: neighbours' underlines are twice this apart.
+    private static let underlineInset: CGFloat = 3
+    /// The close button's circle, centred on the icon it replaces.
+    private static let closeSide: CGFloat = 20
+    @State private var reveal = TabCloseReveal()
+    @State private var commandKey = CommandKeyMonitor()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appearsActive) private var appearsActive
 
     let surface: Surface
@@ -252,7 +258,16 @@ struct TabItem: View {
         .padding(.horizontal, Spacing.m)
         .frame(height: TabDropFrames.stripHeight)
         .background { look }
-        .onHover { isHovered = $0 }
+        .onHover { isHovered in
+            reveal.hovered(isHovered)
+            if isHovered { commandKey.start { reveal.isCommandDown = $0 } } else { commandKey.stop() }
+        }
+        // A ⌘ released in another app (⌘⇥) never reaches the monitor.
+        .onChange(of: appearsActive) { _, isActive in
+            if isActive { commandKey.refresh() } else { reveal.isCommandDown = false }
+        }
+        .onChange(of: isTinted) { _, isTinted in reveal.tintChanged(isTinted: isTinted) }
+        .onDisappear { commandKey.stop() }
         .help(presentation.title)
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
@@ -279,19 +294,24 @@ struct TabItem: View {
             isSelected && isRegionFocused ? String(localized: "Focused") : nil, isLoading: isLoading)))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(named: "Select Tab", select)
+        // Without ⌘ only the tinted tab has the close button.
+        .accessibilityActions { if isCloseable { Button("Close Tab", action: close) } }
     }
 
     /// The tab bar of the region with keyboard focus, in the active window, is the only tinted one (#1502); the others are
     /// grey throughout.
     private var isLit: Bool { isRegionFocused && appearsActive }
 
+    /// The one tab in the window with the accent underline.
+    private var isTinted: Bool { isSelected && isLit }
+
     /// A 2 pt line on the bar's hairline (#1501): under the selected tab accent, grey in an unfocused region; lighter grey
     /// under the pointer.
     @ViewBuilder
     private var look: some View {
-        if isSelected || isHovered {
+        if isSelected || reveal.isHovered {
             Capsule().fill(!isSelected ? AnyShapeStyle(.tertiary) : isLit ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary)).frame(height: 2)
-                .padding(.horizontal, Spacing.s)
+                .padding(.horizontal, Self.underlineInset)
                 .frame(maxHeight: .infinity, alignment: .bottom)
         }
     }
@@ -312,15 +332,10 @@ struct TabItem: View {
 
     private var content: some View {
         HStack(spacing: Spacing.s) {
-            if let favicon = presentation.favicon.flatMap(TabFavicon.image) {
-                Image(nsImage: favicon)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 14, height: 14)
-                    .saturation(isLit ? 1 : 0)
-            } else {
-                TabLoadingIcon(isLoading: isLoading, color: symbolColor) { Image(systemName: presentation.symbol) }
-            }
+            icon
+                .opacity(showsClose ? 0 : 1)
+                .overlay { closeButton }
+                .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsClose)
             // Sized by its semibold (selected) form either way, so selecting a tab never shifts the tab bar.
             title(.semibold)
                 .hidden()
@@ -328,13 +343,63 @@ struct TabItem: View {
             if let badge = presentation.badge {
                 PanelTabBadgeView(badge: badge)
             }
-            if isCloseable {
-                Button("Close Tab", systemImage: "xmark", action: close)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .controlSize(.small)
-                    .accessibilityIdentifier("tab-close-\(surface.id)")
+        }
+    }
+
+    @ViewBuilder
+    private var icon: some View {
+        if let favicon = presentation.favicon.flatMap(TabFavicon.image) {
+            Image(nsImage: favicon)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 14, height: 14)
+                .saturation(isLit ? 1 : 0)
+        } else {
+            TabLoadingIcon(isLoading: isLoading, color: symbolColor) { Image(systemName: presentation.symbol) }
+        }
+    }
+
+    private var showsClose: Bool { isCloseable && reveal.showsClose(isTinted: isTinted) }
+
+    /// Takes the icon's place. On the tinted tab only its look hides otherwise, so the button stays there for
+    /// VoiceOver; on another tab it is there only while it shows, so a click on the icon selects the tab.
+    /// A tap gesture, not a `Button`: a button takes the press, and the tab must still drag by its icon.
+    private var closeButton: some View {
+        ZStack {
+            if isCloseable && (isTinted || showsClose) {
+                ZStack {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(isLit ? .primary : .secondary)
+                        .frame(width: Self.closeSide, height: Self.closeSide)
+                        .background(.quaternary.opacity(reveal.isOverIcon ? 1 : 0), in: .circle)
+                        .opacity(showsClose ? 1 : 0)
+                }
+                .contentShape(.circle)
+                .onTapGesture(perform: closeClicked)
+                .help("Close Tab")
+                .accessibilityElement()
+                .accessibilityLabel("Close Tab")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(.default, close)
+                .accessibilityIdentifier("tab-close-\(surface.id)")
             }
+        }
+        .frame(width: Self.closeSide, height: Self.closeSide)
+        .contentShape(.rect)
+        .onHover { reveal.overIcon($0) }
+    }
+
+    /// Reads the click itself: ⌘ may have been released where the monitor didn't see it.
+    private func closeClicked() {
+        let event = NSApp.currentEvent
+        let isMouse = event?.type == .leftMouseUp || event?.type == .leftMouseDown
+        let click = reveal.click(
+            isTinted: isTinted, isCommandDown: NSEvent.modifierFlags.contains(.command), isRepeat: isMouse && (event?.clickCount ?? 1) > 1
+        )
+        switch click {
+        case .close: close()
+        case .select: select()
+        case .ignore: break
         }
     }
 

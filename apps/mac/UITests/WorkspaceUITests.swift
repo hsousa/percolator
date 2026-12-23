@@ -118,6 +118,27 @@ final class WorkspaceUITests: PercolatorUITestCase {
         waitUntilGone("tab-diff")
     }
 
+    /// Another tab's icon selects it, a double-click included; with ⌘ held it is the close button.
+    func testAnotherTabsIconSelectsItAndClosesItWithCommand() async throws {
+        let seed = try await launchAndSelectHome()
+        let agentTab = "tab-agent:\(seed.sessions[0].agents[0].id)"
+        app.typeKey("d", modifierFlags: .command)
+        assertSelected("tab-diff")
+        element(agentTab).click()
+        assertSelected(agentTab)
+        let icon = element("tab-diff").coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 15, dy: 0))
+        icon.doubleClick()
+        assertSelected("tab-diff")
+        element(agentTab).click()
+        assertSelected(agentTab)
+        XCUIElement.perform(withKeyModifiers: .command) {
+            icon.hover()
+            XCTAssertTrue(element("tab-close-diff").waitForExistence(timeout: 5), "⌘ shows no close button")
+            icon.click()
+        }
+        waitUntilGone("tab-diff")
+    }
+
     /// The session's main agent tab is permanent: it has no close button.
     func testTheMainAgentTabHasNoCloseButton() async throws {
         let seed = try await launchAndSelectHome()

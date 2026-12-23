@@ -1,0 +1,1 @@
+NEW mac: Tabs are more compact: the close button takes the icon's place when you hover the active tab. Hold ⌘ to show it on any other tab you point at. (#1546)

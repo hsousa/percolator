@@ -46,4 +46,8 @@ import Testing
     @Test func aShortTitleKeepsItsNaturalWidth() {
         #expect(width(of: .files) < TabItem.maxWidth - 40)
     }
+
+    @Test func aCloseableTabIsAsWideAsAnyOther() {
+        #expect(width(of: .files, closeable: true) == width(of: .files, closeable: false))
+    }
 }

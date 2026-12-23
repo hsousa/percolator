@@ -68,6 +68,7 @@ final class PreviewTabUITests: PercolatorUITestCase {
         XCTAssertTrue(waitGone(element("preview-deleted-banner")), "the deleted banner stayed")
 
         // Close: the tab leaves the window and the daemon's layout.
+        element("tab-\(surfaceID)").click()
         element("tab-close-\(surfaceID)").click()
         XCTAssertTrue(waitGone(element("tab-\(surfaceID)")), "the preview tab stayed")
         let home = seed.root.id

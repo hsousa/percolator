@@ -170,6 +170,7 @@ final class SimulatorUITests: PercolatorUITestCase {
         }
 
         // Closing the tab (device detached with its view) drops the record.
+        element("tab-simulator:\(tab.id)").click()
         element("tab-close-simulator:\(tab.id)").click()
         _ = try await daemon.poll("the tab record is gone", timeout: .seconds(10)) {
             try await self.daemon.sessions().first { $0.id == home }?.simulatorTabs == nil ? true : nil

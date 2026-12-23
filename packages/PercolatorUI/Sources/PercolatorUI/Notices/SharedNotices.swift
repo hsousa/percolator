@@ -52,6 +52,16 @@ extension DaemonRestartPresentation {
             actions: details + actions.map { Notice.Action(id: $0.noticeID, title: $0.title, help: $0.help, isDestructive: $0.isDestructive) })
     }
 
+    /// While a drain holds new work and still waits: "Studio restarts when its agents are idle. New prompts wait until
+    /// then." For clients that can't control the daemon (iOS): nothing to press.
+    public static func holdingNotice(_ drain: DaemonDrain?, hostName: String, host: HostRef) -> Notice? {
+        guard let drain, drain.holds, !drain.isIdle else { return nil }
+        let title = drain.action == .quit
+            ? String(localized: "\(hostName) quits when its agents are idle. New prompts wait until then.", bundle: #bundle)
+            : String(localized: "\(hostName) restarts when its agents are idle. New prompts wait until then.", bundle: #bundle)
+        return Notice(.daemonHolding, .info, host: host, symbol: "clock.arrow.circlepath", title: title)
+    }
+
     /// The action a card's button stands for.
     public func action(noticeID: String) -> Action? { actions.first { $0.noticeID == noticeID } }
 }
@@ -88,6 +98,11 @@ extension TrustReviewText {
         Notice(
             .trust, .warning, host: host, symbol: "lock.shield.fill", title: banner(status),
             actions: [.init(id: reviewID, title: String(localized: "Review…", bundle: #bundle))])
+    }
+
+    /// The same for a client without a trust review (iOS): what waits and what that costs, nothing to press.
+    public static func readOnlyNotice(_ status: ProjectTrustStatus, host: HostRef) -> Notice {
+        Notice(.trustReadOnly, .warning, host: host, symbol: "lock.shield.fill", title: banner(status))
     }
 }
 

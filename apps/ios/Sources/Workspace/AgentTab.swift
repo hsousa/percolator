@@ -39,25 +39,12 @@ struct AgentTab: View {
     @State private var pickErrors: [AgentID: String] = [:]
     @Environment(\.openURL) private var openURL
     @Environment(\.forkFromHere) private var forkFromHere
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let agentSession = lease.session(for: agentID, from: scope.agentSessions)
         // No `.id`: kept across agents (ADR 0016); a replaced store is a new scope, which `SessionWorkspace` keys.
         surface(agentSession)
-            // The host holds new prompts until it restarts (#1248): say so where they are typed.
-            .safeAreaInset(edge: .top, spacing: 0) {
-                let notice = DaemonRestartPresentation.holdingNotice(scope.store.drain, hostName: scope.connection.name)
-                VStack(spacing: 0) {
-                    if let notice {
-                        DaemonHoldingNotice(notice)
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-                    // The session's checkout's unapproved commands or Claude files, and what that costs (#1271).
-                    TrustNotice(scope: TrustScope(projectID: session.projectID, sessionID: session.id), trust: scope.trust)
-                }
-                .animation(Motion.toggle(reduceMotion: reduceMotion), value: notice)
-            }
+            .safeAreaInset(edge: .top, spacing: 0) { AgentTabNotices(session: session, scope: scope) }
             // Held while in a window, never by `onAppear`/`onDisappear` (#1194: a destination pushed as the popped one
             // goes gets a disappear and no appear after, and its hidden session stopped publishing its requests). Back in
             // one without a body pass: the lease released on leaving is taken again.
@@ -170,6 +157,28 @@ struct AgentTab: View {
                 }
             }
         )
+    }
+}
+
+/// The host's and the session's notices above the agent (#1541), both read-only: the host holds new prompts until it
+/// restarts (#1248), and the checkout's unapproved commands or Claude files and what that costs (#1271). A leaf, so a
+/// drain update re-runs only it.
+private struct AgentTabNotices: View {
+    let session: Session
+    let scope: HostScope
+
+    private var trustScope: TrustScope { TrustScope(projectID: session.projectID, sessionID: session.id) }
+
+    var body: some View {
+        let host = scope.connection.ref
+        let trust = scope.trust.needsReview(trustScope) ? scope.trust.status(for: trustScope) : nil
+        let notices = [
+            DaemonRestartPresentation.holdingNotice(scope.store.drain, hostName: scope.connection.name, host: host),
+            trust.map { TrustReviewText.readOnlyNotice($0, host: host) },
+        ]
+        NoticeStack(notices.compactMap { $0.map { NoticeItem($0) } }, scope: session.id)
+            .noticeSpace()
+            .task(id: trustScope) { await scope.trust.refresh(trustScope) }
     }
 }
 

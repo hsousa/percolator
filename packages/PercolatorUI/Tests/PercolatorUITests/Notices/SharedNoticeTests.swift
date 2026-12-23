@@ -38,6 +38,32 @@ import Testing
         #expect(notice.severity == .warning && !notice.isEvent && notice.actions.map(\.id) == ["trust-review-button"])
     }
 
+    @Test func aClientWithoutAReviewOnlyReadsWhatWaits() {
+        let status = TrustFileBodyTests.status(.untrusted, commands: 1)
+        let notice = TrustReviewText.readOnlyNotice(status, host: Self.remote)
+        #expect(notice.kind.rawValue == "trust-notice" && notice.kind.level == .session && notice.host == Self.remote)
+        #expect(notice.severity == .warning && !notice.isEvent && notice.actions.isEmpty)
+        #expect(notice.title == TrustReviewText.banner(status))
+    }
+
+    /// The phone's agent tab with both: the warning shows, the pending restart waits behind it.
+    @Test func whatWaitsForReviewComesBeforeAHoldingRestart() throws {
+        let trust = TrustReviewText.readOnlyNotice(TrustFileBodyTests.status(.untrusted, commands: 1), host: Self.remote)
+        let drain = DaemonDrain(action: .restart, blockers: [DrainBlocker(kind: .turn, sessionID: DaemonRestartPresentationTests.known)], holdsNewWork: true)
+        let holding = try #require(DaemonRestartPresentation.holdingNotice(drain, hostName: "Studio", host: Self.remote))
+        #expect(NoticeArrangement([holding, trust], settled: []).notices.map(\.kind) == [.trustReadOnly, .daemonHolding])
+    }
+
+    /// The phone's sessions list with all three.
+    @Test func aHostsNoticesGoByWhatTheyCost() throws {
+        let conflict = try #require(HostStateModel.hostIDConflict(name: "Studio").conflictNotice(host: Self.remote, device: "iPhone"))
+        let problem = DatabaseProblemPresentation(DatabaseProblem(reason: .openFailed), hostName: "Studio").notice(host: Self.remote)
+        let drain = DaemonDrain(action: .quit, blockers: [DrainBlocker(kind: .turn, sessionID: DaemonRestartPresentationTests.known)], holdsNewWork: true)
+        let holding = try #require(DaemonRestartPresentation.holdingNotice(drain, hostName: "Studio", host: Self.remote))
+        let arrangement = NoticeArrangement([holding, conflict, problem], settled: [])
+        #expect(arrangement.notices.map(\.kind) == [.databaseProblem, .hostIDConflict, .daemonHolding] && arrangement.moreCount == 2)
+    }
+
     @Test func aScreenRunIsAnEventThatWaitsForItsSetUp() {
         let notice = VMScreenRunNotice.notice(host: .local)
         #expect(notice.isEvent && !notice.leavesByItself && notice.dismissID == "vm-screen-run-dismiss")

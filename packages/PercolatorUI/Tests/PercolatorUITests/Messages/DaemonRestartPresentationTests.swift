@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorClient
 import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
@@ -115,16 +116,19 @@ import Testing
         #expect(update.details.map(\.text) == ["Restarting when idle holds new prompts until the daemon restarts."])
     }
 
-    @Test func theHoldingNoticeShowsOnlyWhileADrainHoldsAndWaits() {
-        let holding = DaemonDrain(action: .restart, blockers: [DrainBlocker(kind: .turn, sessionID: Self.known)], holdsNewWork: true)
-        #expect(DaemonRestartPresentation.holdingNotice(holding, hostName: "Studio")
-            == "Studio restarts when its agents are idle. New prompts wait until then.")
-        let older = DaemonDrain(action: .quit, blockers: [DrainBlocker(kind: .turn, sessionID: Self.known)])
-        #expect(DaemonRestartPresentation.holdingNotice(older, hostName: "Studio")
+    @Test func theHoldingNoticeShowsOnlyWhileADrainHoldsAndWaits() throws {
+        let host = HostRef.remote("studio")
+        func holding(_ drain: DaemonDrain?) -> Notice? { DaemonRestartPresentation.holdingNotice(drain, hostName: "Studio", host: host) }
+        let turn = DrainBlocker(kind: .turn, sessionID: Self.known)
+        let restart = try #require(holding(DaemonDrain(action: .restart, blockers: [turn], holdsNewWork: true)))
+        #expect(restart.title == "Studio restarts when its agents are idle. New prompts wait until then.")
+        // Read-only and a condition: a paired device can't cancel it, and it shows at once.
+        #expect(restart.kind.rawValue == "daemon-holding-notice" && restart.kind.level == .host && restart.host == host)
+        #expect(restart.severity == .info && restart.actions.isEmpty && !restart.isEvent && !restart.waitsToShow)
+        #expect(holding(DaemonDrain(action: .quit, blockers: [turn]))?.title
             == "Studio quits when its agents are idle. New prompts wait until then.")
-        let released = DaemonDrain(action: .restart, blockers: [DrainBlocker(kind: .turn, sessionID: Self.known)], holdsNewWork: false)
-        #expect(DaemonRestartPresentation.holdingNotice(released, hostName: "Studio") == nil)
-        #expect(DaemonRestartPresentation.holdingNotice(DaemonDrain(action: .restart, blockers: [], holdsNewWork: true), hostName: "Studio") == nil)
-        #expect(DaemonRestartPresentation.holdingNotice(nil, hostName: "Studio") == nil)
+        #expect(holding(DaemonDrain(action: .restart, blockers: [turn], holdsNewWork: false)) == nil)
+        #expect(holding(DaemonDrain(action: .restart, blockers: [], holdsNewWork: true)) == nil)
+        #expect(holding(nil) == nil)
     }
 }

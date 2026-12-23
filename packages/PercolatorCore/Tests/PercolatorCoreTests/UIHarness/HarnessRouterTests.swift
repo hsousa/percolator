@@ -226,6 +226,15 @@ private struct Boom: Error, CustomStringConvertible {
         #expect(await fixtures.started == [FixtureSpec(panel: .init(name: "prs", title: "Pull requests", tree: #"{"panelAPI":1}"#))])
     }
 
+    /// #1541: the project's committed `.percolator.json`.
+    @Test func aCommittedConfigIsDecoded() async {
+        let fixtures = FakeFixtures()
+        let body = Data(#"{"committedConfig":"{\"terminals\":[]}"}"#.utf8)
+        let response = await HarnessRouter(fixtures: fixtures).handle(HarnessRequest(method: "POST", path: "/daemons", body: body))
+        #expect(response.status == 200)
+        #expect(await fixtures.started == [FixtureSpec(committedConfig: #"{"terminals":[]}"#)])
+    }
+
     @Test func emptyBodyAndMissingKeysTakeTheDefaults() async {
         let fixtures = FakeFixtures()
         let router = HarnessRouter(fixtures: fixtures)
@@ -267,6 +276,8 @@ private struct Boom: Error, CustomStringConvertible {
         "{\"panel\":{\"name\":\"prs\",\"title\":\"\(String(repeating: "x", count: 65))\",\"tree\":\"{}\"}}",
         "{\"panel\":{\"name\":\"prs\",\"title\":\"T\",\"tree\":\"{\\\"a\\\":\\\"\(String(repeating: "x", count: 65_536))\\\"}\"}}",
         #"{"panel":{"name":"prs","title":"T"}}"#,
+        // #1541: a committed config is a JSON object.
+        #"{"committedConfig":"[]"}"#, #"{"committedConfig":"nope"}"#,
     ])
     func badSpecsAreRefusedWithoutStarting(body: String) async {
         let fixtures = FakeFixtures()

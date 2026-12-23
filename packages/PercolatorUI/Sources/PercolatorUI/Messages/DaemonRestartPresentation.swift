@@ -137,13 +137,4 @@ public struct DaemonRestartPresentation: Equatable, Sendable {
             )
         }
     }
-
-    /// While a drain holds new work and still waits: "Studio restarts when its agents are idle. New prompts wait until
-    /// then." Clients that can't control the daemon (iOS) show it; nil otherwise.
-    public static func holdingNotice(_ drain: DaemonDrain?, hostName: String) -> String? {
-        guard let drain, drain.holds, !drain.isIdle else { return nil }
-        return drain.action == .quit
-            ? String(localized: "\(hostName) quits when its agents are idle. New prompts wait until then.", bundle: #bundle)
-            : String(localized: "\(hostName) restarts when its agents are idle. New prompts wait until then.", bundle: #bundle)
-    }
 }

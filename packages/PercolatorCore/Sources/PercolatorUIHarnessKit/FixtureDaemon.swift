@@ -230,7 +230,9 @@ actor FixtureDaemon {
         }
         var groupRepos: [URL] = []
         for name in spec.group?.projects ?? [] { groupRepos.append(try await makeRepo(name)) }
-        let repo = try await makeRepo(spec.project, files: spec.fakeClaudeTurn == .fileLinks ? FixtureSpec.FakeTurn.fileLinksFiles : [:])
+        var files = spec.fakeClaudeTurn == .fileLinks ? FixtureSpec.FakeTurn.fileLinksFiles : [:]
+        if let config = spec.committedConfig { files[".percolator.json"] = Data(config.utf8) }
+        let repo = try await makeRepo(spec.project, files: files)
         try Self.leaveChanged(spec.changedFiles, in: repo)
         for name in spec.folders { _ = try await makeRepo(name) }
         if let panel = spec.panel { try Self.writePanel(panel, home: home) }

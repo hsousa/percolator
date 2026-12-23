@@ -55,8 +55,8 @@ How-it-works and id lists for shared UI. Invariants: `packages/PercolatorUI/AGEN
 - One shows, the others behind `<top kind>-more` ("N more"), which expands them in place. Order: severity (error, warning, info), then window > host > session, then declaration.
 - A host's `.connection` notice hides that host's other notices; those inside regions through `\.hidesHostNotices`. Other hosts' stay.
 - Progress with no button waits 1 s (`NoticeTimer`); anything else shows at once. Only events (`isEvent`) have a dismiss button; an info event with no button leaves after 20 s.
-- Places: window, host and session = above the regions on chrome (Mac `WindowNotices`); tab content = top of the region; agent = above the composer (`AgentNotices`). A card takes its own space, never floats over content, has no border; severity colours only the symbol.
-- Not notices: empty states, `HostStateView`, inline form and composer replies, the "Something went wrong" alert. iOS strips: #1541.
+- Places: window, host and session = above the regions on chrome (Mac `WindowNotices`), on iOS the top inset of the sessions list and the agent tab (`ios-app.md` Notice cards); tab content = top of the region; agent = above the composer (`AgentNotices`). A card takes its own space, never floats over content, has no border; severity colours only the symbol.
+- Not notices: empty states, `HostStateView`, inline form and composer replies, the "Something went wrong" alert; on iOS also `DemoBar` and `PushBanner`.
 
 ## Sidebar geometry
 

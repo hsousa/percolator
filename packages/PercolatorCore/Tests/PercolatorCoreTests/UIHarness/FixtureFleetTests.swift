@@ -386,6 +386,25 @@ import PercolatorMCPKit
         #expect(await fleet.stop(info.id))
     }
 
+    /// `committedConfig` (#1541): what the project's own config asks to run waits for approval in its root session.
+    @Test func aCommittedConfigWaitsForApproval() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(
+            project: "app", committedConfig: #"{"terminals":[{"name":"build","command":"make"}]}"#))
+        let daemon = try #require(await fleet.daemon(info.id))
+        let (client, welcome) = try await DaemonClient.connect(socketPath: await daemon.socket, clientKind: .test)
+        let project = try #require(welcome.snapshot.projects.first)
+        guard case let .projectTrust(status) = try await client.request(.projectTrust(ProjectTrustTarget(projectID: project.id))) else {
+            Issue.record("expected the trust status")
+            return
+        }
+        #expect(status.state == .untrusted && status.items.count == 1)
+        await client.close()
+        #expect(await fleet.stop(info.id))
+    }
+
     /// `turnInEverySession` (#796): every live session's agent has run the turn, not only the root's (a session switch
     /// between two transcripts), its prompt naming the session (which transcript shows tells them apart); without it the
     /// later sessions start empty.

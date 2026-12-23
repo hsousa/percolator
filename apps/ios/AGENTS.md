@@ -14,7 +14,7 @@ Design: `docs/adr/0002-ios-client-architecture.md`. Read `docs/internals/ios-app
 - Palette/New Session: shared `PaletteModel` + PercolatorUI views; here glue only. New Session = palette only via `IOSNewSession.page`, never a second palette. Row menu Fork per cheap `mayFork`, never `canFork` in a body. New host/project setting = a `Section` in `HostSettingsPage`/`ProjectSettingsPage`, never a route.
 - Approval sheets: each its OWN `.sheet(item:)` from `ShellView`; Deny = default, not swipeable.
 - Push/notifications: glue only (rules `docs/internals/push.md`). `PercolatorNotify` extension depends on Client + Protocol only (~24 MB budget): never PercolatorUI.
-- Restart notice (`daemon-holding-notice`) is read-only: a remote can't shutdown/cancel.
+- Notice cards are read-only (`daemon-holding-notice`: a remote can't shutdown/cancel; `trust-notice`: no review here).
 - Demo: a real host connecting ends it (`endDemoIfPaired`), never at `addHost`; the demo host never asks for push.
 - Pairing: `PairHostSheet` only draws `PairingSheetModel`; own `.sheet(item:)`; `.onOpenURL` never pairs by itself; closing while pairing = `cancel()` (half-added host removed). Debug `StandInScanner` compiled out of Release.
 - a11y ids: an id on a `Section` replaces its rows' ids (put on header); toolbar buttons drop `accessibilityValue`. Id lists: internals and `docs/internals/ui.md`.

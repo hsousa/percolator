@@ -45,15 +45,15 @@ struct SessionsList: View {
             if showsState {
                 HostStateContent(host: host, hosts: hosts, state: header.state, device: device)
             } else {
-                list(conflict: conflictText(header.state))
+                list(state: header.state)
             }
         }
         .navigationTitle(header.name)
         .navigationSubtitle(header.status)
     }
 
-    /// `conflict`: the duplicate-host-id warning, shown above the sessions (they stay: the host is connected).
-    private func list(conflict: String?) -> some View {
+    /// `state`: a duplicate host id is a notice above the sessions (they stay: the host is connected).
+    private func list(state: HostStateModel) -> some View {
         let store = host.store
         let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let model = SidebarModel(
@@ -129,29 +129,10 @@ struct SessionsList: View {
             }
         }
         .accessibilityIdentifier("sessions.list")
-        // Outside the list's id: an id on the container replaces the bars' own (`daemon-holding-notice`).
+        // Outside the list's id: an id on the container replaces the cards' own.
         .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
-                if let conflict {
-                    Label(conflict, systemImage: "exclamationmark.triangle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(.statusWaiting)
-                        .padding(.horizontal, Spacing.l)
-                        .padding(.vertical, Spacing.s)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.bar)
-                        .accessibilityIdentifier("host-id-conflict")
-                }
-                if let problem, placement == .notice {
-                    DatabaseProblemNotice(problem).background(.bar)
-                }
-                // The host waits to restart and holds new prompts (#1248): read-only here (a paired device can't stop it).
-                if let notice = DaemonRestartPresentation.holdingNotice(store.drain, hostName: host.name) {
-                    DaemonHoldingNotice(notice)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
-            }
-            .animation(Motion.toggle(reduceMotion: reduceMotion), value: store.drain)
+            NoticeStack(notices(state: state, problem: placement == .notice ? problem : nil), insets: Self.noticeInsets)
+                .noticeSpace()
         }
         .confirmationDialog(
             detaching?.title ?? "", isPresented: Binding(get: { detaching != nil }, set: { if !$0 { detaching = nil } }),
@@ -169,6 +150,9 @@ struct SessionsList: View {
             Text(errorText ?? "")
         }
     }
+
+    /// The rows start right below the card: air on both sides of it.
+    private static let noticeInsets = EdgeInsets(top: Spacing.s, leading: Spacing.l, bottom: Spacing.s, trailing: Spacing.l)
 
     private var rowActions: SessionRowActions {
         SessionRowActions(
@@ -197,9 +181,14 @@ struct SessionsList: View {
         }
     }
 
-    private func conflictText(_ state: HostStateModel) -> String? {
-        if case .hostIDConflict = state { return state.detail(device: device) }
-        return nil
+    /// The host's notices (#1541). None while its state replaces the list: they go with it.
+    private func notices(state: HostStateModel, problem: DatabaseProblemPresentation?) -> [NoticeItem] {
+        [
+            state.conflictNotice(host: host.ref, device: device),
+            problem?.notice(host: host.ref),
+            // The host waits to restart and holds new prompts (#1248): read-only here (a paired device can't stop it).
+            DaemonRestartPresentation.holdingNotice(host.store.drain, hostName: host.name, host: host.ref),
+        ].compactMap { $0.map { NoticeItem($0) } }
     }
 
     /// The list's organizing layer (#509): the sort menu, the group sheet and its alert.

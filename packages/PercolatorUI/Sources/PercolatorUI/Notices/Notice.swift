@@ -12,8 +12,12 @@ public enum NoticeKind: String, CaseIterable, Sendable {
     // Host: the one the window shows.
     case databaseProblem = "database-problem-notice"
     case hostIDConflict = "host-id-conflict"
+    /// The host waits to restart and holds new prompts, for a client that can't control its daemon (iOS).
+    case daemonHolding = "daemon-holding-notice"
     // Session.
     case trust = "trust-banner"
+    /// The same without a review, for a client that has none (iOS).
+    case trustReadOnly = "trust-notice"
     // Region: inside a tab's surface.
     case providerUnavailable = "provider-unavailable-banner"
     case startError = "composer-start-error-notice"
@@ -36,8 +40,8 @@ public enum NoticeKind: String, CaseIterable, Sendable {
     public var level: Level {
         switch self {
         case .connection, .personUnverified, .daemonRestart, .vmScreenRun: .window
-        case .databaseProblem, .hostIDConflict: .host
-        case .trust: .session
+        case .databaseProblem, .hostIDConflict, .daemonHolding: .host
+        case .trust, .trustReadOnly: .session
         case .providerUnavailable, .startError, .modelProblem, .limit, .terminalExited, .terminalRestored, .browserSiteData,
              .preview, .filesRoot, .panelRun, .panelAction: .region
         }

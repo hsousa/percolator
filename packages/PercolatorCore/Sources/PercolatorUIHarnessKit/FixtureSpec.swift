@@ -48,6 +48,9 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
     /// root session.
     public var panel: Panel?
 
+    /// #1541: the project's committed `.percolator.json` (a JSON object's text): what it asks to run waits for approval.
+    public var committedConfig: String?
+
     public struct Panel: Codable, Equatable, Sendable {
         public static let maxTreeBytes = 64 * 1024
 
@@ -162,8 +165,10 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
     public init(
         project: String = "demo", sessions: [String] = ["main"], group: Group? = nil, archived: [String] = [],
         fakeClaudeTurn: FakeTurn? = nil, turnInEverySession: Bool = false, folders: [String] = [], slotJob: SlotJob? = nil,
-        changedFiles: [String] = [], child: Child? = nil, panel: Panel? = nil
+        changedFiles: [String] = [], child: Child? = nil, panel: Panel? = nil,
+        committedConfig: String? = nil
     ) {
+        self.committedConfig = committedConfig
         self.panel = panel
         self.child = child
         self.changedFiles = changedFiles
@@ -190,6 +195,7 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         slotJob = try container.decodeIfPresent(SlotJob.self, forKey: .slotJob)
         child = try container.decodeIfPresent(Child.self, forKey: .child)
         panel = try container.decodeIfPresent(Panel.self, forKey: .panel)
+        committedConfig = try container.decodeIfPresent(String.self, forKey: .committedConfig)
     }
 
     /// The prompt the fixture sends `session`'s agent (nil without a turn). #796: with `turnInEverySession` it names the
@@ -204,7 +210,7 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
     /// 1...`maxGroupProjects` projects likewise, none named as `project`; `archived` names later sessions, each once; a
     /// `slotJob` label of 1-64 characters, at most `SlotJob.maxLines` lines; a `child` only with `fakeClaudeTurn`, named
     /// as no session or project is, its changed files as `changedFiles`; a `panel` named by the same rules, titled 1-64
-    /// characters, its tree a JSON object of at most `Panel.maxTreeBytes`.
+    /// characters, its tree a JSON object of at most `Panel.maxTreeBytes`; a `committedConfig` that is a JSON object.
     public var problem: String? {
         if let reason = Self.nameProblem(project) { return "project: \(reason)" }
         guard (1...Self.maxSessions).contains(sessions.count) else { return "sessions: 1...\(Self.maxSessions) names" }
@@ -220,7 +226,13 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
             guard (1...64).contains(slotJob.label.count) else { return "slotJob label: 1-64 characters" }
             guard slotJob.lines.count <= SlotJob.maxLines else { return "slotJob lines: at most \(SlotJob.maxLines)" }
         }
-        return foldersProblem ?? Self.changedFilesProblem(changedFiles) ?? childProblem ?? panelProblem
+        return foldersProblem ?? Self.changedFilesProblem(changedFiles) ?? childProblem ?? panelProblem ?? committedConfigProblem
+    }
+
+    private var committedConfigProblem: String? {
+        guard let committedConfig else { return nil }
+        let isObject = (try? JSONSerialization.jsonObject(with: Data(committedConfig.utf8))) is [String: Any]
+        return isObject ? nil : "committedConfig: a JSON object"
     }
 
     private var panelProblem: String? {

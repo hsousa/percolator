@@ -11,7 +11,7 @@ public struct DatabaseProblemPresentation: Equatable, Sendable {
     public enum Placement: Equatable, Sendable {
         /// `DatabaseProblemEmptyState`, over the empty list.
         case emptyState
-        /// `DatabaseProblemNotice`, above a list with rows.
+        /// `notice(host:)`, in the place for notices, while the list has rows.
         case notice
     }
 

@@ -49,6 +49,9 @@ struct FixtureSpec: Encodable {
         var tree: String
     }
 
+    /// #1541: the project's committed `.percolator.json`: what it asks to run waits for approval.
+    var committedConfig: String?
+
     enum FakeTurn: String, Encodable {
         /// "Say hello to the phone" -> "Hello from Claude."
         case text

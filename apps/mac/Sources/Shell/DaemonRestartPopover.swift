@@ -21,7 +21,7 @@ extension DaemonRestartPresentation {
     }
 }
 
-/// What the notice's and the popover's buttons do; a refusal is the window's alert.
+/// What the notice's buttons do; a refusal is the window's alert.
 @MainActor struct DaemonRestartActions {
     let store: DaemonStore
     let scene: SceneModel
@@ -44,7 +44,7 @@ extension DaemonRestartPresentation {
     }
 }
 
-/// Where the popover hangs: under the notice's Details… button; without it (another notice took the place) from the
+/// Where the popover hangs: under the notice's info button; without it (another notice took the place) from the
 /// middle of the notices' edge, so an open popover never closes for that.
 struct DaemonRestartPopoverAnchor: View {
     let anchor: Anchor<CGRect>?
@@ -64,8 +64,8 @@ struct DaemonRestartPopoverAnchor: View {
     }
 }
 
-/// The busy sessions (open one, stop its turn), the hold toggle, Restart Now and Cancel (`DaemonRestartPresentation`
-/// decides what shows). Reads the live presentation: it stays open while the drain changes.
+/// The busy sessions (open one, stop its turn) and the hold toggle (`DaemonRestartPresentation` decides what shows); Restart
+/// Now and Cancel are on the notice. Reads the live presentation: it stays open while the drain changes.
 private struct DaemonRestartPopover: View {
     @Environment(AppModel.self) private var app
     @Environment(SceneModel.self) private var scene
@@ -97,12 +97,6 @@ private struct DaemonRestartPopover: View {
                     .help(DaemonRestartPresentation.Hold.help)
                     .accessibilityIdentifier("daemon-restart-hold")
             }
-            if !presentation.actions.isEmpty {
-                HStack {
-                    Spacer()
-                    ForEach(presentation.actions, id: \.title) { action in actionButton(action) }
-                }
-            }
         }
         .padding(Spacing.l)
         .frame(width: 360)
@@ -131,22 +125,6 @@ private struct DaemonRestartPopover: View {
                     .help("Stop this session's turn")
                     .accessibilityIdentifier("daemon-restart-stop-\(row.sessionID.local)")
             }
-        }
-    }
-
-    @ViewBuilder private func actionButton(_ action: DaemonRestartPresentation.Action) -> some View {
-        switch action {
-        case .cancel:
-            Button(action.title) { actions.perform(action) }
-                .accessibilityIdentifier("daemon-restart-cancel")
-        case .restartWhenIdle:
-            Button(action.title) { actions.perform(action) }
-                .help(action.help ?? "")
-                .accessibilityIdentifier("daemon-restart-when-idle")
-        case .stopNow:
-            Button(action.title, role: .destructive) { actions.perform(action) }
-                .help(action.help ?? "")
-                .accessibilityIdentifier("daemon-restart-now")
         }
     }
 

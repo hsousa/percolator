@@ -95,12 +95,13 @@ import Testing
         #expect(DaemonRestartPresentation.Row(sessionID: Self.known, name: "n", detail: "d", stopAgent: nil).id == Self.known)
     }
 
-    /// The card's buttons have their own ids (the popover's are on screen with them) and map back to the actions.
+    /// The card's buttons have ids that map back to the actions.
     @Test func theNoticeOffersDetailsAndTheActions() throws {
         let waiting = try #require(present(DaemonDrain(action: .restart, blockers: [DrainBlocker(kind: .turn, sessionID: Self.known)], holdsNewWork: false)))
         let notice = waiting.notice(host: .local)
         #expect(notice.kind == .daemonRestart && notice.severity == .info && !notice.isEvent && notice.title == waiting.summary)
         #expect(notice.actions.map(\.id) == [DaemonRestartPresentation.detailsID, "daemon-restart-notice-cancel", "daemon-restart-notice-now"])
+        #expect(notice.actions.map(\.symbol) == ["info.circle", nil, nil] && notice.actions[0].title == "Details")
         #expect(waiting.action(noticeID: "daemon-restart-notice-now") == .stopNow(title: "Restart Now"))
         #expect(waiting.action(noticeID: DaemonRestartPresentation.detailsID) == nil)
         // What Restart Now ends is said on the button and its confirmation.

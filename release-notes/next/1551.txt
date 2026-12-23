@@ -1,0 +1,2 @@
+FIXED mac: The daemon restart notice's popover no longer repeats its buttons. (#1551)
+INTERNAL ios: Notice actions can be drawn as a bare symbol. (#1551)

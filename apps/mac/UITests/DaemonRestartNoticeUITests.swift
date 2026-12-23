@@ -1,7 +1,7 @@
 import PercolatorProtocol
 import XCTest
 
-/// A daemon waiting to restart (#1248) is a notice above the regions (#1513): the window stays usable, Details… opens a popover
+/// A daemon waiting to restart (#1248) is a notice above the regions (#1513): the window stays usable, its info button opens a popover
 /// that names the busy session and retargets the hold, and Cancel gives the restart up. The fake `claude` keeps its first
 /// turn running until interrupted (`installQueueFakeClaude`).
 final class DaemonRestartNoticeUITests: PercolatorUITestCase {
@@ -60,7 +60,10 @@ final class DaemonRestartNoticeUITests: PercolatorUITestCase {
         XCTAssertTrue(held)
         XCTAssertTrue(wait(hold, "value == 1"), "the toggle never showed the daemon's hold\n\(app.debugDescription)")
 
-        element("daemon-restart-cancel").click()
+        // The actions are on the notice only.
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(wait(popover, "exists == false"), "Esc left the popover open")
+        element("daemon-restart-notice-cancel").click()
         XCTAssertTrue(wait(notice, "exists == false"), "the notice stayed after Cancel")
         let gone = try await daemon.poll("the drain ended", timeout: .seconds(20)) { try await daemon.drain() == nil ? true : nil }
         XCTAssertTrue(gone)

@@ -85,6 +85,8 @@ public struct Notice: Equatable, Sendable, Identifiable {
 
         public var id: String
         public var title: String
+        /// Drawn bare (no bezel) in place of the title, which stays its tooltip (without `help`) and accessibility label.
+        public var symbol: String?
         public var help: String?
         public var choices: [Choice]?
         public var isDisabled: Bool
@@ -94,11 +96,12 @@ public struct Notice: Equatable, Sendable, Identifiable {
         public var isDestructive: Bool
 
         public init(
-            id: String, title: String, help: String? = nil, choices: [Choice]? = nil, isDisabled: Bool = false, isBusy: Bool = false,
+            id: String, title: String, symbol: String? = nil, help: String? = nil, choices: [Choice]? = nil, isDisabled: Bool = false, isBusy: Bool = false,
             isDestructive: Bool = false
         ) {
             self.id = id
             self.title = title
+            self.symbol = symbol
             self.help = help
             self.choices = choices
             self.isDisabled = isDisabled

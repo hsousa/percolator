@@ -266,7 +266,7 @@ private struct NoticeRow: View {
             ForEach(notice.actions) { action in
                 button(action)
                     .disabled(action.isDisabled || action.isBusy)
-                    .help(action.help ?? "")
+                    .help(action.help ?? (action.symbol == nil ? "" : action.title))
                     .accessibilityIdentifier(action.id)
                     .anchorPreference(key: NoticeActionAnchors.self, value: .bounds) { [action.id: $0] }
             }
@@ -286,9 +286,20 @@ private struct NoticeRow: View {
                 Text(verbatim: action.title)
             }
             .menuStyle(.button)
+        } else if let symbol = action.symbol, !action.isBusy {
+            // The bare symbol, like the dismiss button: no bezel.
+            Button(role: action.isDestructive ? .destructive : nil) { item?.perform(action.id, nil) } label: {
+                Image(systemName: symbol).font(BarSymbol.font).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: action.title))
         } else {
             Button(role: action.isDestructive ? .destructive : nil) { item?.perform(action.id, nil) } label: {
-                if action.isBusy { ProgressView().controlSize(.small) } else { Text(verbatim: action.title) }
+                if action.isBusy {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Text(verbatim: action.title)
+                }
             }
         }
     }

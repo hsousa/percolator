@@ -1,8 +1,8 @@
 import Foundation
 import PercolatorProtocol
 
-/// A restart the daemon waits to make (#494, #1248) as a notice (`notice(host:)`) and its popover: one row per busy
-/// session (open it, stop its turn), the hold toggle and the actions. Also an older daemon's update the person hasn't
+/// A restart the daemon waits to make (#494, #1248) as a notice (`notice(host:)`, which has the actions) and its
+/// popover: one row per busy session (open it, stop its turn) and the hold toggle. Also an older daemon's update the person hasn't
 /// asked for yet (`DaemonStore.olderDaemonUpdatePending`). Pure; wording shared with `DaemonDrainMessage`.
 public struct DaemonRestartPresentation: Equatable, Sendable {
     /// One busy session.

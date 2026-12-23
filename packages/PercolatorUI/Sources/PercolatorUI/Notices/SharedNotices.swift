@@ -41,10 +41,10 @@ extension BrowserSiteClearModel.Notice {
 extension DaemonRestartPresentation {
     public static let detailsID = "daemon-restart-details"
 
-    /// The pending restart as a card: Details… opens the popover, which has the busy sessions and the hold toggle.
+    /// The pending restart as a card: its info button opens the popover, which has the busy sessions and the hold toggle.
     public func notice(host: HostRef) -> Notice {
         let details = rows.isEmpty && hold == nil ? [] : [
-            Notice.Action(id: Self.detailsID, title: String(localized: "Details…", bundle: #bundle))
+            Notice.Action(id: Self.detailsID, title: String(localized: "Details", bundle: #bundle), symbol: "info.circle")
         ]
         return Notice(
             .daemonRestart, .info, host: host, symbol: "arrow.clockwise.circle.fill", title: summary, titleID: "daemon-restart-title",
@@ -57,7 +57,6 @@ extension DaemonRestartPresentation {
 }
 
 extension DaemonRestartPresentation.Action {
-    /// Not the popover's ids: both can be on screen.
     var noticeID: String {
         switch self {
         case .restartWhenIdle: "daemon-restart-notice-when-idle"

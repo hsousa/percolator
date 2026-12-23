@@ -127,7 +127,7 @@ private struct WindowNotices: View {
                 if id == DaemonRestartPresentation.detailsID {
                     scene.showsDaemonRestartPopover.toggle()
                 } else if let action = restart.action(noticeID: id), action.isDestructive {
-                    // Always on screen, unlike the popover's: one click never ends running work.
+                    // Always on screen: one click never ends running work.
                     confirmingStop = action
                 } else if let action = restart.action(noticeID: id) {
                     DaemonRestartActions(store: local, scene: scene).perform(action)

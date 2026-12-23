@@ -1,7 +1,7 @@
 import PercolatorProtocol
 import XCTest
 
-/// A booted simulator's popover (#1308) over `FakeSimulator`'s two booted devices, both outside Percolator.
+/// A booted simulator's detail beside the queue (#1308, #1378) over `FakeSimulator`'s two booted devices, both outside Percolator.
 final class BuildQueueSimulatorDetailUITests: PercolatorUITestCase {
     override func makeDaemon() throws -> TestDaemon { try TestDaemon(simulators: true) }
 
@@ -9,9 +9,7 @@ final class BuildQueueSimulatorDetailUITests: PercolatorUITestCase {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
 
-        let queue = element("footer-queue")
-        XCTAssertTrue(queue.waitForExistence(timeout: 30))
-        if (queue.value as? String) != "Expanded" { queue.click() }
+        openBuildQueue()
         let row = element("build-queue-sim-\(FakeSimulator.booted)")
         XCTAssertTrue(row.waitForExistence(timeout: 30))
         row.click()
@@ -20,6 +18,7 @@ final class BuildQueueSimulatorDetailUITests: PercolatorUITestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 10), "clicking the row didn't open its detail")
         XCTAssertEqual(text(title), "iPhone 17 Pro")
         XCTAssertTrue(element("slot-simulator-shutdown").exists)
+        XCTAssertTrue(row.exists, "the list went away with a detail open")
         XCTAssertTrue(element("slot-simulator-picture").waitForExistence(timeout: 15), "no still of the screen")
         XCTAssertEqual(text(element("slot-simulator-app")), "com.example.game (foreground)")
         XCTAssertFalse(element("slot-simulator-session").exists, "an outside device has no session")
@@ -41,14 +40,12 @@ final class BuildQueueSimulatorDetailUITests: PercolatorUITestCase {
         XCTAssertEqual(try daemon.fakeSimulatorValue(FakeSimulator.booted, "state"), "Shutdown")
     }
 
-    /// The popover closes itself when its device leaves the inventory.
+    /// The detail goes when its device leaves the inventory; the queue stays open.
     func testTheDetailClosesWhenTheDeviceGoes() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
 
-        let queue = element("footer-queue")
-        XCTAssertTrue(queue.waitForExistence(timeout: 30))
-        if (queue.value as? String) != "Expanded" { queue.click() }
+        openBuildQueue()
         let row = element("build-queue-sim-\(FakeSimulator.duo)")
         XCTAssertTrue(row.waitForExistence(timeout: 30))
         row.click()
@@ -56,6 +53,7 @@ final class BuildQueueSimulatorDetailUITests: PercolatorUITestCase {
 
         try daemon.shutDownFakeSimulator(FakeSimulator.duo)
         waitUntilGone("slot-simulator-title", timeout: 30)
+        XCTAssertTrue(element("build-queue-popover").exists, "the queue closed with the detail")
     }
 
     private func text(_ element: XCUIElement) -> String {

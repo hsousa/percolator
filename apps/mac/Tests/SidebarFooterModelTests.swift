@@ -62,9 +62,8 @@ import Testing
 
     @Test func noPoolsHideTheQueueCard() {
         #expect(!SidebarFooterModel.showsQueue(.empty))
-        #expect(!SidebarFooterModel.showsScroll(rows: [], snapshot: .empty))
         let snapshot = SlotSnapshot(revision: 1, pools: [SlotPool(name: "xcode", budget: 1, used: 0)], jobs: [])
-        #expect(SidebarFooterModel.showsScroll(rows: [], snapshot: snapshot))
+        #expect(SidebarFooterModel.showsQueue(snapshot))
     }
 
     @Test func aConnectedHostShowsCardsAndAReplacedOneOnlyTheHostRow() {

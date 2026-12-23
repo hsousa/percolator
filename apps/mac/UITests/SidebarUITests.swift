@@ -101,14 +101,11 @@ final class SidebarUITests: PercolatorUITestCase {
         XCTAssertTrue(queue.waitForExistence(timeout: 20))
         let running = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS '1 running'"), object: queue)
         XCTAssertEqual(XCTWaiter().wait(for: [running], timeout: 20), .completed, "the queue card is \"\(queue.label)\"")
-        XCTAssertEqual(queue.value as? String, "Collapsed")
-        queue.click()
-        let expanded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Expanded'"), object: queue)
-        XCTAssertEqual(XCTWaiter().wait(for: [expanded], timeout: 5), .completed)
+        openBuildQueue()
         XCTAssertTrue(element("slots-pool-xcode").waitForExistence(timeout: 5))
     }
 
-    /// An expanded queue scrolls inside the footer's height cap instead of pushing the session list out. (The harness
+    /// The queue opens in a popover (#1378): the footer keeps its height and the session list its room. (The harness
     /// has no small-window launch option, so this runs at the default window size with enough sessions to matter.)
     func testTheFooterNeverCoversTheList() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "a", "b", "c", "d"])
@@ -121,11 +118,14 @@ final class SidebarUITests: PercolatorUITestCase {
         }
         let queue = element("footer-queue")
         XCTAssertTrue(queue.waitForExistence(timeout: 20))
-        // Select a row near the bottom first: expanding the queue must scroll it back into view.
         element("session-row-d").click()
+        let footer = element("sidebar-footer")
+        let before = footer.frame
+        openBuildQueue()
+        XCTAssertEqual(footer.frame.height, before.height, accuracy: 0.5, "opening the queue resized the footer")
+        // The card's second click closes it (the popover closes on the press: the click must not reopen it).
         queue.click()
-        let expanded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Expanded'"), object: queue)
-        XCTAssertEqual(XCTWaiter().wait(for: [expanded], timeout: 5), .completed)
+        waitUntilGone("build-queue-popover", timeout: 5)
         let selected = element("session-row-d")
         let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: selected)
         XCTAssertEqual(XCTWaiter().wait(for: [visible], timeout: 5), .completed, "the selected row is covered by the footer")

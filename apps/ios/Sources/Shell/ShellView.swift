@@ -484,8 +484,8 @@ struct ShellView: View {
             }
         }
         ToolbarItem(placement: .bottomBar) { settingsButton }
-        // #708: beside Settings while the shown host's queue has pools to meter (`BuildQueueCard.isVisible`).
-        if let scope = shownScope, BuildQueueCard.isVisible(scope.slots.shown) {
+        // #708: beside Settings while the shown host's queue has pools to meter (`BuildQueueSummary.isVisible`).
+        if let scope = shownScope, BuildQueueSummary.isVisible(scope.slots.shown) {
             ToolbarItem(placement: .bottomBar) {
                 Button("Build Queue", systemImage: "hammer") { sheet = .buildQueue(scope.ref) }
                     .badge(SlotQueueSummary(snapshot: scope.slots.shown).badgeCount)

@@ -134,8 +134,9 @@ private struct SlotSimulatorStill: View {
     }
 }
 
-/// A queue row's simulator details in a popover (`slot-simulator-popover`): header, details, figures with charts and the
-/// actions (`slot-simulator-open-session|keep|shutdown`). `dismiss` closes it before an action that leaves it or asks.
+/// A queue row's simulator details in the queue's popover (`slot-simulator-popover`): header, details, figures with charts and the
+/// actions (`slot-simulator-open-session|keep|shutdown`). `dismiss` closes the popover before Open in
+/// Session; Shut Down leaves it open (its question shows over it).
 public struct SlotSimulatorPopover: View {
     private let udid: String
     private let slots: SlotQueue
@@ -229,10 +230,10 @@ public struct SlotSimulatorPopover: View {
             }
             if section.support.shutDown, let shutDown = section.onShutDown {
                 Button(String(localized: "Shut Down", bundle: #bundle), role: .destructive) {
-                    dismiss()
                     shutDown(device)
                 }
                 .foregroundStyle(.red)
+                .disabled(section.isShuttingDown(device))
                 .accessibilityIdentifier("slot-simulator-shutdown")
             }
         }

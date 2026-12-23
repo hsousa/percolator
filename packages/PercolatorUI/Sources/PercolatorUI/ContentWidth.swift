@@ -30,9 +30,11 @@ public enum ContentWidth {
     public static let simulatorPicker: CGFloat = 300
     /// The Save a Copy sheet of a read-only file (#1175): a folder list and a name field.
     public static let saveCopySheet: CGFloat = 460
-    /// A queue row's job popover (`SlotJobPopover`, #746): the job window's layout at a little over its minimum width.
+    /// The build queue popover's list (`BuildQueuePopover`, #1378); a row's detail adds its own width beside it.
+    public static let buildQueueList: CGFloat = 320
+    /// A queue row's job detail (`SlotJobPopover`, #746): the job window's layout at a little over its minimum width.
     public static let slotJobPopover: CGFloat = 600
-    /// A queue row's simulator popover (`SlotSimulatorPopover`, #1308).
+    /// A queue row's simulator detail (`SlotSimulatorPopover`, #1308).
     public static let slotSimulatorPopover: CGFloat = 360
     /// The command palette panel (⌘K), at most; narrower over a narrow window.
     public static let palette: CGFloat = 640

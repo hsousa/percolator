@@ -10,9 +10,8 @@ final class BuildQueueSimulatorUITests: PercolatorUITestCase {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
 
-        let queue = element("footer-queue")
-        XCTAssertTrue(queue.waitForExistence(timeout: 30), "the card doesn't show with only simulators booted")
-        if (queue.value as? String) != "Expanded" { queue.click() }
+        let card = openBuildQueue()
+        XCTAssertTrue(card.label.contains("2 simulators"), "card label: \(card.label)")
         let row = element("build-queue-sim-\(FakeSimulator.booted)")
         XCTAssertTrue(row.waitForExistence(timeout: 30))
         XCTAssertTrue(row.label.hasPrefix("iPhone 17 Pro, outside Percolator, Outside"), "row label: \(row.label)")

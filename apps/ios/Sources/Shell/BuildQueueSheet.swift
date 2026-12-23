@@ -210,7 +210,7 @@ struct BuildQueueSheet: View {
                     onOpen: { path.append(.job($0.id)) })
                     .simulators(simulators)
             } header: {
-                Text(verbatim: BuildQueueCard.summaryText(for: snapshot, entries: scope.slotLinger.entries))
+                Text(verbatim: BuildQueueSummary.text(for: snapshot, entries: scope.slotLinger.entries))
                     .monospacedDigit()
                     .accessibilityIdentifier("build-queue-summary")
             }

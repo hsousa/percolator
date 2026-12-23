@@ -12,10 +12,10 @@ import SwiftUI
 /// section shows its rows, "Jobs · n" and "Simulators · n" each head their rows.
 /// Re-reads the clock every 30 s for the ages. With `maxListHeight` the rows scroll past it (the meters stay), jobs and
 /// simulators each on their own (`SlotQueueListMetrics.split`).
-/// Clicking a row (or its Show Details action) opens `detail` in a popover anchored to it (the footer card), else calls
-/// `onOpen` (the menu bar helper opens the job's window); `onDetailShown`/`onDetailHidden` report the job whose popover
-/// shows (hidden also when the list goes away with one open).
-public struct SlotQueueList<Detail: View>: View {
+/// Clicking a row (or its Show Details action) calls `onOpen` (a simulator's: `SlotSimulatorSection.onOpen`): the footer's
+/// popover shows the detail beside the list and marks the row (`selection(_:)`), the menu bar helper opens the job's
+/// window, iOS pushes.
+public struct SlotQueueList: View {
     private let pools: [SlotPool]
     private let entries: [SlotQueueEntry]
     private let sessionName: (SessionID) -> String?
@@ -23,13 +23,9 @@ public struct SlotQueueList<Detail: View>: View {
     private let onRunNext: ((SlotJob) -> Void)?
     private let onCancel: ((SlotJob) -> Void)?
     private let onOpen: ((SlotJob) -> Void)?
-    private let detail: ((SlotJob) -> Detail)?
-    private let onDetailShown: (String) -> Void
-    private let onDetailHidden: (String) -> Void
     private let maxListHeight: CGFloat?
     private var simulatorSection: SlotSimulatorSection?
-    @State private var openJob: String?
-    @State private var openSimulator: String?
+    private var selection: BuildQueuePresentation.Selection?
     @State private var jobsHeight: CGFloat = 0
     @State private var simulatorsHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -39,8 +35,7 @@ public struct SlotQueueList<Detail: View>: View {
     public init(
         pools: [SlotPool], entries: [SlotQueueEntry], sessionName: @escaping (SessionID) -> String?,
         projectTile: @escaping (SlotJob) -> SlotProjectTile, onRunNext: ((SlotJob) -> Void)?, onCancel: ((SlotJob) -> Void)?,
-        maxListHeight: CGFloat? = nil, onDetailShown: @escaping (String) -> Void = { _ in },
-        onDetailHidden: @escaping (String) -> Void = { _ in }, detail: ((SlotJob) -> Detail)?
+        onOpen: ((SlotJob) -> Void)? = nil, maxListHeight: CGFloat? = nil
     ) {
         self.pools = pools
         self.entries = entries
@@ -48,11 +43,8 @@ public struct SlotQueueList<Detail: View>: View {
         self.projectTile = projectTile
         self.onRunNext = onRunNext
         self.onCancel = onCancel
+        self.onOpen = onOpen
         self.maxListHeight = maxListHeight
-        self.onDetailShown = onDetailShown
-        self.onDetailHidden = onDetailHidden
-        self.detail = detail
-        onOpen = nil
     }
 
     /// The host's booted simulators; nil draws none.
@@ -62,21 +54,16 @@ public struct SlotQueueList<Detail: View>: View {
         return list
     }
 
+    /// The row whose detail shows beside the list.
+    public func selection(_ selection: BuildQueuePresentation.Selection?) -> Self {
+        var list = self
+        list.selection = selection
+        return list
+    }
+
     public var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             content(now: context.date)
-        }
-        .onChange(of: openJob) { old, new in
-            if let old { onDetailHidden(old) }
-            if let new { onDetailShown(new) }
-        }
-        .onDisappear { if let openJob { onDetailHidden(openJob) } }
-        // A popover hangs off its row: once the row is gone, so is the presentation (never reopened by itself).
-        .onChange(of: entries.map(\.id)) { _, ids in
-            if let openJob, !ids.contains(openJob) { self.openJob = nil }
-        }
-        .onChange(of: simulatorSection?.simulators.map(\.udid)) { _, udids in
-            if let openSimulator, udids?.contains(openSimulator) != true { self.openSimulator = nil }
         }
     }
 
@@ -101,27 +88,19 @@ public struct SlotQueueList<Detail: View>: View {
                 section(height: heights.jobs, measured: $jobsHeight) {
                     ForEach(entries) { row($0, now: now).transition(.opacity) }
                 }
+                .slotRowsOutset()
             }
             if let booted {
                 header(Text("Simulators · \(booted.simulators.count)", bundle: #bundle))
                 section(height: heights.simulators, measured: $simulatorsHeight) {
                     ForEach(booted.simulators) { simulatorRow($0, in: booted).transition(.opacity) }
                 }
-                // The rows' hover highlight reaches `Spacing.xs` past the jobs' edges.
-                .padding(.horizontal, Self.highlightOutset)
+                .slotRowsOutset()
             }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: entries.map(\.id))
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: meters.map(\.id))
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: simulatorSection?.simulators.map(\.udid))
-    }
-
-    private static var highlightOutset: CGFloat {
-        #if os(macOS)
-        -Spacing.xs
-        #else
-        0
-        #endif
     }
 
     private func header(_ text: Text) -> some View {
@@ -132,7 +111,7 @@ public struct SlotQueueList<Detail: View>: View {
     @ViewBuilder private func section(
         height: CGFloat, measured: Binding<CGFloat>, @ViewBuilder rows content: () -> some View
     ) -> some View {
-        let rows = VStack(alignment: .leading, spacing: Spacing.m) { content() }
+        let rows = VStack(alignment: .leading, spacing: SlotQueueListMetrics.rowSpacing) { content() }
         if maxListHeight != nil {
             SlotCappedRows(height: height, measured: measured) { rows }
         } else {
@@ -146,38 +125,12 @@ public struct SlotQueueList<Detail: View>: View {
         return SlotQueueRow(
             job: entry.job, presentation: presentation, tile: projectTile(entry.job),
             onRunNext: finished ? nil : onRunNext, onCancel: finished ? nil : onCancel,
-            onOpen: detail != nil ? { openJob = $0.id } : onOpen
+            onOpen: onOpen, isSelected: selection == .job(entry.id)
         )
-        .popover(isPresented: presented(entry.id), opening: .trailing) {
-            if let detail { detail(entry.job) }
-        }
     }
 
-    @ViewBuilder private func simulatorRow(_ simulator: BootedSimulator, in section: SlotSimulatorSection) -> some View {
-        let udid = simulator.udid
-        if let detail = section.detail {
-            SlotSimulatorRow(simulator, in: section, isOpen: openSimulator == udid) { openSimulator = udid }
-                .popover(
-                    isPresented: Binding(
-                        get: { openSimulator == udid },
-                        set: { shown in
-                            if shown { openSimulator = udid } else if openSimulator == udid { openSimulator = nil }
-                        }),
-                    opening: .trailing
-                ) {
-                    detail(simulator) { openSimulator = nil }
-                }
-        } else {
-            SlotSimulatorRow(simulator, in: section)
-        }
-    }
-
-    private func presented(_ id: String) -> Binding<Bool> {
-        Binding(
-            get: { openJob == id },
-            set: { shown in
-                if shown { openJob = id } else if openJob == id { openJob = nil }
-            })
+    private func simulatorRow(_ simulator: BootedSimulator, in section: SlotSimulatorSection) -> some View {
+        SlotSimulatorRow(simulator, in: section, isOpen: selection == .simulator(simulator.udid))
     }
 
     /// One `GridRow` per pool: name | bar | "used of budget", so every pool's bar has the same x and width. The bar is
@@ -255,32 +208,20 @@ private struct SlotCappedRows<Rows: View>: View {
     }
 }
 
-extension SlotQueueList where Detail == EmptyView {
-    /// Rows open nothing in place: a click calls `onOpen` (the menu bar helper opens the job's window).
-    public init(
-        pools: [SlotPool], entries: [SlotQueueEntry], sessionName: @escaping (SessionID) -> String?,
-        projectTile: @escaping (SlotJob) -> SlotProjectTile, onRunNext: ((SlotJob) -> Void)?, onCancel: ((SlotJob) -> Void)?,
-        onOpen: ((SlotJob) -> Void)? = nil, maxListHeight: CGFloat? = nil
-    ) {
-        self.pools = pools
-        self.entries = entries
-        self.sessionName = sessionName
-        self.projectTile = projectTile
-        self.onRunNext = onRunNext
-        self.onCancel = onCancel
-        self.onOpen = onOpen
-        detail = nil
-        onDetailShown = { _ in }
-        onDetailHidden = { _ in }
-        self.maxListHeight = maxListHeight
-    }
-}
-
 /// The scrolling heights of the jobs and the booted simulators. Pure.
 enum SlotQueueListMetrics {
-    /// Past this the rows scroll (jobs and simulators together), so the session list keeps the sidebar.
+    /// Past this the rows scroll (jobs and simulators together), so the popover stays on screen.
     static let listMaxHeight: CGFloat = 260
     static let fadeHeight: CGFloat = 24
+    /// How far a row's highlight reaches past its content. It is part of the row (clicks, hover, the scroller's clip),
+    /// taken back from the gap between rows and the list's edges, so the content sits as without it. iOS draws none.
+    #if os(macOS)
+    static let rowInset = CGSize(width: Spacing.s, height: Spacing.xs)
+    #else
+    static let rowInset = CGSize.zero
+    #endif
+    /// Between two rows' highlights; their content stays `Spacing.m` apart.
+    static let rowSpacing: CGFloat = Spacing.m - 2 * rowInset.height
 
     /// Each takes its rows' height up to half of `budget` (3 rows of 6), plus whatever the other leaves unused. Takes
     /// only measured heights, so the result moves continuously with them and never shrinks as rows are added.
@@ -290,6 +231,18 @@ enum SlotQueueListMetrics {
         let jobs = max(jobs, 0), simulators = max(simulators, 0)
         let half = budget / 2
         return (min(jobs, max(half, budget - simulators)), min(simulators, max(half, budget - jobs)))
+    }
+}
+
+extension View {
+    /// A queue row's room for its highlight; before the row's `contentShape`.
+    func slotRowInset() -> some View {
+        padding(.horizontal, SlotQueueListMetrics.rowInset.width).padding(.vertical, SlotQueueListMetrics.rowInset.height)
+    }
+
+    /// Keeps the rows' content on the edges of what is around the list.
+    fileprivate func slotRowsOutset() -> some View {
+        padding(.horizontal, -SlotQueueListMetrics.rowInset.width).padding(.vertical, -SlotQueueListMetrics.rowInset.height)
     }
 }
 
@@ -311,6 +264,8 @@ private struct SlotQueueRow: View {
     let onRunNext: ((SlotJob) -> Void)?
     let onCancel: ((SlotJob) -> Void)?
     let onOpen: ((SlotJob) -> Void)?
+    /// Its detail shows beside the list.
+    let isSelected: Bool
     @State private var hovering = false
     @FocusState private var focus: Action?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -345,6 +300,7 @@ private struct SlotQueueRow: View {
             }
             if showsRunNext { runNextButton }
         }
+        .slotRowInset()
         .contentShape(Rectangle())
         // The row's own buttons take their clicks first; anywhere else opens the job's details.
         .onTapGesture { if let onOpen { act { onOpen(job) } } }
@@ -353,6 +309,7 @@ private struct SlotQueueRow: View {
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: revealed)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: presentation.accessibilityLabel))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("slots-row-\(presentation.id)")
         .accessibilityActions {
             if let onOpen {
@@ -365,6 +322,10 @@ private struct SlotQueueRow: View {
                 Button(String(localized: "Cancel Job", bundle: #bundle)) { onCancel(job) }
             }
         }
+        #if os(macOS)
+        // As a simulator row's.
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.12)).opacity(isSelected ? 1 : 0))
+        #endif
     }
 
     /// The state glyph; with a Cancel action, the Cancel button over it while revealed.

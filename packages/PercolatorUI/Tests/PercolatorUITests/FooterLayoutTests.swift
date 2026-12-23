@@ -88,13 +88,42 @@ import Testing
 
     @Test func buildQueueCardWithoutPoolsDrawsNothing() {
         let empty = SlotSnapshot(revision: 1, pools: [], jobs: [])
-        #expect(!BuildQueueCard.isVisible(empty))
-        let view = BuildQueueCard(snapshot: empty, entries: [], sessionName: { _ in nil }, projectTile: Self.tile, onRunNext: { _ in }, onCancel: { _ in })
-        let size = NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: 260, height: 400))
-        #expect(size.height == 0, "empty card is \(size)")
-        let full = BuildQueueCard(snapshot: SlotSnapshot(revision: 1, pools: [SlotPool(name: "xcode", budget: 4, used: 1)], jobs: []),
-                                  entries: [], sessionName: { _ in nil }, projectTile: Self.tile, onRunNext: { _ in }, onCancel: { _ in })
-        #expect(NSHostingController(rootView: full).sizeThatFits(in: CGSize(width: 260, height: 400)).height > 0)
+        #expect(!BuildQueueSummary.isVisible(empty))
+        #expect(Self.cardHeight(empty) == 0)
+        let idle = SlotSnapshot(revision: 1, pools: [SlotPool(name: "xcode", budget: 4, used: 1)], jobs: [])
+        #expect(Self.cardHeight(idle) > 0)
+    }
+
+    private static func cardHeight(_ snapshot: SlotSnapshot) -> CGFloat {
+        let card = BuildQueueCard(
+            snapshot: snapshot, entries: SlotQueueEntry.live(snapshot.jobs), sessionName: { _ in "a session with quite a long name" },
+            projectTile: tile, presentation: .constant(BuildQueuePresentation()), popover: { EmptyView() })
+        return NSHostingController(rootView: card).sizeThatFits(in: CGSize(width: 220, height: 2000)).height
+    }
+
+    /// One to four lines (#1378): two running jobs and "+n running" are the most it draws, whatever is queued or booted.
+    @Test func theQueueCardsHeightIsBounded() {
+        func height(running: Int, waiting: Int = 0) -> CGFloat {
+            let jobs = (0..<running).map { SlotPresentationTests.job("r\($0)", state: .running, admittedAgo: 60) }
+                + (0..<waiting).map { SlotPresentationTests.job("w\($0)", state: .waiting, position: $0 + 1) }
+            return Self.cardHeight(SlotSnapshot(revision: 1, pools: [SlotPool(name: "xcode", budget: 4, used: 1)], jobs: jobs))
+        }
+        let heights = (0...3).map { height(running: $0) }
+        #expect(zip(heights, heights.dropFirst()).allSatisfy { $0 < $1 }, "heights \(heights)")
+        #expect(height(running: 30, waiting: 30) == heights[3])
+        #expect(height(running: 0, waiting: 30) == heights[0])
+        #expect(heights[3] < 100, "four lines take \(heights[3])")
+    }
+
+    /// A selected row's detail widens the popover beside the list, which keeps its width.
+    @Test func aSelectionWidensThePopover() {
+        func size(_ selection: BuildQueuePresentation.Selection?) -> CGSize {
+            let view = BuildQueuePopover(selection: selection) { Text(verbatim: "list") } detail: { _ in Color.clear.frame(width: 300, height: 400) }
+            return NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: 2000, height: 2000))
+        }
+        let list = size(nil), both = size(.job("a"))
+        #expect(list.width == ContentWidth.buildQueueList && list.height < 100)
+        #expect(both.width >= list.width + 300 && both.width < list.width + 310 && both.height == 400, "with detail \(both)")
     }
 
     static func tile(_ job: SlotJob) -> SlotProjectTile { SlotProjectTile(project: nil, name: job.project, icon: .default, tint: nil) }
@@ -127,23 +156,21 @@ import Testing
         }
     }
 
-    /// A list whose rows open a detail popover (the footer card) draws the same rows as one that opens windows.
-    @Test func aListWithADetailPopoverDrawsTheSameRows() {
-        let pools = [SlotPool(name: "xcode", budget: 4, used: 1)]
+    /// Marking the selected row (the footer's popover) moves nothing.
+    @Test func aSelectedRowKeepsTheListsHeight() {
         let entries = SlotQueueEntry.live([
             SlotPresentationTests.job("xcode:1", state: .running, admittedAgo: 60), SlotPresentationTests.job("xcode:2", state: .waiting, position: 1),
         ])
-        let plain = SlotQueueList(pools: pools, entries: entries, sessionName: { _ in "s" }, projectTile: Self.tile, onRunNext: { _ in }, onCancel: { _ in })
-        let detailed = SlotQueueList(
-            pools: pools, entries: entries, sessionName: { _ in "s" }, projectTile: Self.tile, onRunNext: { _ in }, onCancel: { _ in },
-            detail: { (job: SlotJob) in Text(verbatim: job.id) })
+        let plain = SlotQueueList(
+            pools: [SlotPool(name: "xcode", budget: 4, used: 1)], entries: entries, sessionName: { _ in "s" }, projectTile: Self.tile,
+            onRunNext: { _ in }, onCancel: { _ in }, onOpen: { _ in })
         let size = CGSize(width: 260, height: 800)
         let a = NSHostingController(rootView: plain).sizeThatFits(in: size).height
-        let b = NSHostingController(rootView: detailed).sizeThatFits(in: size).height
-        #expect(a > 40 && abs(a - b) < 0.5, "plain \(a) vs detailed \(b)")
+        let b = NSHostingController(rootView: plain.selection(.job("xcode:1"))).sizeThatFits(in: size).height
+        #expect(a > 40 && abs(a - b) < 0.5, "plain \(a) vs selected \(b)")
     }
 
-    /// The footer card lists every job and scrolls past `listMaxHeight`: its height stops growing there however long
+    /// The footer's popover lists every job and scrolls past `listMaxHeight`: its height stops growing there however long
     /// the queue gets. Without a cap (the menu bar, which scrolls its own) every job adds a row.
     @Test func aCappedListStopsGrowingAtItsCap() async {
         let pools = [SlotPool(name: "xcode", budget: 4, used: 1)]
@@ -152,7 +179,7 @@ import Testing
                 + (0..<waiting).map { SlotPresentationTests.job("xcode:w\($0)", state: .waiting, position: $0 + 1) }
             let list = SlotQueueList(
                 pools: pools, entries: SlotQueueEntry.live(jobs), sessionName: { _ in "snt-1" }, projectTile: Self.tile,
-                onRunNext: { _ in }, onCancel: { _ in }, maxListHeight: capped ? SlotQueueListMetrics.listMaxHeight : nil)
+                onRunNext: { _ in }, onCancel: { _ in }, maxListHeight: capped ? BuildQueueSummary.listMaxHeight : nil)
             let controller = NSHostingController(rootView: list)
             controller.view.frame = CGRect(x: 0, y: 0, width: 260, height: 2000)
             controller.view.layoutSubtreeIfNeeded()
@@ -250,17 +277,17 @@ import Testing
 
     @Test func buildQueueSummaryText() {
         let pool = SlotPool(name: "xcode", budget: 4, used: 0)
-        #expect(BuildQueueCard.summaryText(for: SlotSnapshot(revision: 1, pools: [pool], jobs: [])) == "Idle")
+        #expect(BuildQueueSummary.text(for: SlotSnapshot(revision: 1, pools: [pool], jobs: [])) == "Idle")
         let jobs = [SlotPresentationTests.job("a", state: .running), SlotPresentationTests.job("b", state: .running), SlotPresentationTests.job("c", state: .waiting, position: 1)]
-        #expect(BuildQueueCard.summaryText(for: SlotSnapshot(revision: 1, pools: [pool], jobs: jobs)) == "2 running · 1 waiting")
+        #expect(BuildQueueSummary.text(for: SlotSnapshot(revision: 1, pools: [pool], jobs: jobs)) == "2 running · 1 waiting")
         // Nothing queued, but a failure still lingers: the collapsed card says so (#746); a success doesn't.
         let idle = SlotSnapshot(revision: 1, pools: [pool], jobs: [])
         let failed = SlotQueueEntry(job: SlotPresentationTests.job("x", state: .running), finish: .exit(65), finishedAt: SlotPresentationTests.now)
         let succeeded = SlotQueueEntry(job: SlotPresentationTests.job("y", state: .running), finish: .exit(0), finishedAt: SlotPresentationTests.now)
-        #expect(BuildQueueCard.summaryText(for: idle, entries: [failed]) == "1 failed")
-        #expect(BuildQueueCard.summaryText(for: idle, entries: [failed, failed, succeeded]) == "2 failed")
-        #expect(BuildQueueCard.summaryText(for: idle, entries: [succeeded]) == "Idle")
-        #expect(BuildQueueCard.summaryText(for: SlotSnapshot(revision: 1, pools: [pool], jobs: jobs), entries: [failed]) == "2 running · 1 waiting")
+        #expect(BuildQueueSummary.text(for: idle, entries: [failed]) == "1 failed")
+        #expect(BuildQueueSummary.text(for: idle, entries: [failed, failed, succeeded]) == "2 failed")
+        #expect(BuildQueueSummary.text(for: idle, entries: [succeeded]) == "Idle")
+        #expect(BuildQueueSummary.text(for: SlotSnapshot(revision: 1, pools: [pool], jobs: jobs), entries: [failed]) == "2 running · 1 waiting")
     }
 
     // MARK: Harness

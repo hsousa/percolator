@@ -13,9 +13,10 @@ public enum SidebarFooterMetrics {
     /// The session list always keeps at least this much.
     public static let minListHeight: CGFloat = 132
 
-    /// The footer's height for `content` in a sidebar `sidebar` tall: its content, capped at `maxFraction` of the
-    /// sidebar and so the list keeps `minListHeight`; never negative.
-    public static func height(content: CGFloat, sidebar: CGFloat) -> CGFloat {
-        min(content, max(0, min(sidebar * maxFraction, sidebar - minListHeight)))
+    /// The providers' scroll height for `content` over a queue card `queue` tall, in a sidebar `sidebar` tall: the
+    /// content, capped so both stay within `maxFraction` of the sidebar and the list keeps `minListHeight`. The queue
+    /// card never shrinks or scrolls (#1378); never negative.
+    public static func providersHeight(content: CGFloat, queue: CGFloat, sidebar: CGFloat) -> CGFloat {
+        min(content, max(0, min(sidebar * maxFraction, sidebar - minListHeight) - queue))
     }
 }

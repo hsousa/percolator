@@ -1,0 +1,2 @@
+NEW mac: Click the sidebar's build queue to see every job and its details. (#1378)
+INTERNAL ios: The build queue sheet shares the reworked queue list. (#1378)

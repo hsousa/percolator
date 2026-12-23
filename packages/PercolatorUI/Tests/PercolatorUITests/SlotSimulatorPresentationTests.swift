@@ -156,15 +156,15 @@ import Testing
 
     @MainActor @Test func theCardShowsAndCountsWithOnlySimulators() {
         let only = SlotSnapshot(revision: 1, pools: [], jobs: [], simulators: [Self.sim("a", .live), Self.sim("b", .idle)])
-        #expect(BuildQueueCard.isVisible(only))
-        #expect(BuildQueueCard.summaryText(for: only) == "Idle · 2 sims")
+        #expect(BuildQueueSummary.isVisible(only))
+        #expect(BuildQueueSummary.text(for: only) == "Idle · 2 sims")
         let none = SlotSnapshot(revision: 1, pools: [], jobs: [], simulators: [])
-        #expect(!BuildQueueCard.isVisible(none))
-        #expect(!BuildQueueCard.isVisible(.empty))
-        #expect(BuildQueueCard.summaryText(for: none) == "Idle")
+        #expect(!BuildQueueSummary.isVisible(none))
+        #expect(!BuildQueueSummary.isVisible(.empty))
+        #expect(BuildQueueSummary.text(for: none) == "Idle")
         let busy = SlotSnapshot(
             revision: 1, pools: [], jobs: [SlotPresentationTests.job("a", state: .running)], simulators: [Self.sim("a", .live)])
-        #expect(BuildQueueCard.summaryText(for: busy) == "1 running · 0 waiting · 1 sim")
+        #expect(BuildQueueSummary.text(for: busy) == "1 running · 0 waiting · 1 sim")
     }
 
     @MainActor @Test func theSectionIsAbsentWhenUntrackedOrNoneIsBooted() {
@@ -206,6 +206,25 @@ import Testing
         await actions.keep(SlotSimulatorPresentationTests.sim("kept", .idle))
         #expect(source.kept == ["kept 30"])
         #expect(errors.all.isEmpty)
+    }
+
+    /// The detail stays open while its device goes down (#1378): a second Shut Down is not sent.
+    @Test func aShutdownInFlightIsNotAskedAgain() async {
+        let source = FakeSlotSource(), errors = Errors()
+        let (gate, answer) = AsyncStream.makeStream(of: Void.self)
+        source.holdShutdowns(until: gate)
+        let actions = Self.actions(source, errors: errors)
+        let idle = SlotSimulatorPresentationTests.sim("idle", .idle)
+        let first = Task { await actions.requestShutDown(idle, usedBy: nil) }
+        #expect(await waitFor { source.shutDown == ["idle"] })
+        #expect(actions.shutdownsInFlight == ["idle"])
+        await actions.requestShutDown(idle, usedBy: nil)
+        #expect(source.shutDown == ["idle"], "asked twice")
+        answer.finish()
+        await first.value
+        #expect(actions.shutdownsInFlight.isEmpty)
+        await actions.requestShutDown(idle, usedBy: nil)
+        #expect(source.shutDown == ["idle", "idle"], "a refused or finished one can be asked again")
     }
 
     @Test func refusalsAreReported() async {

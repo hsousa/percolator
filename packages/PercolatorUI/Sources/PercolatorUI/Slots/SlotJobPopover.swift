@@ -2,8 +2,8 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// A queue row's job details in a popover (#746, `slot-job-popover`): the job window's `SlotJobDetailView` at a fixed
-/// size, over a `SlotJobWindowModel` whose lease on the job's timeline (the `slots.follow`) lives while the popover shows.
+/// A queue row's job details in the queue's popover (#746, `slot-job-popover`): the job window's `SlotJobDetailView` at a fixed
+/// size, over a `SlotJobWindowModel` whose lease on the job's timeline (the `slots.follow`) lives while it shows.
 /// Footer actions: Show Session (`slot-job-show-session`, only for a job with a session) and Open in Window
 /// (`slot-job-open-window`, pins a long run).
 public struct SlotJobPopover: View {
@@ -15,6 +15,7 @@ public struct SlotJobPopover: View {
     private let onOpenJob: (String) -> Void
     private let onOpenReport: ((String) -> Void)?
     private let waitReason: @MainActor () -> SlotWaitReason?
+    private let width: CGFloat
     @State private var model: SlotJobWindowModel?
 
     /// `registry` nil: the host is gone (the unavailable state). `onOpenJob` opens a parent or child run's window;
@@ -22,8 +23,10 @@ public struct SlotJobPopover: View {
     public init(
         id: SlotJobWindowID, registry: SlotTimelineRegistry?, source: @escaping @MainActor () -> (any SlotTimelineSource)?,
         onOpenWindow: @escaping () -> Void, onShowSession: (() -> Void)?, onOpenJob: @escaping (String) -> Void,
-        onOpenReport: ((String) -> Void)?, waitReason: @escaping @MainActor () -> SlotWaitReason? = { nil }
+        onOpenReport: ((String) -> Void)?, waitReason: @escaping @MainActor () -> SlotWaitReason? = { nil },
+        width: CGFloat = ContentWidth.slotJobPopover
     ) {
+        self.width = width
         self.waitReason = waitReason
         self.id = id
         self.registry = registry
@@ -40,7 +43,7 @@ public struct SlotJobPopover: View {
             Divider()
             actions
         }
-        .frame(width: ContentWidth.slotJobPopover, height: SlotJobPopoverMetrics.height)
+        .frame(width: width, height: SlotJobPopoverMetrics.height)
         .onAppear {
             if model == nil { model = SlotJobWindowModel(id: id, registry: registry, source: source) }
             // Shown again after a disappear: the same model takes its lease back (`open` is a no-op while held).
@@ -86,7 +89,7 @@ public struct SlotJobPopover: View {
     }
 }
 
-/// The job popover's height (its width is `ContentWidth.slotJobPopover`): the job window's minimum plus the actions.
+/// The job popover's height (its width is `ContentWidth.slotJobPopover`, less on a small screen): the job window's minimum plus the actions.
 enum SlotJobPopoverMetrics {
     static let height: CGFloat = 460
 }

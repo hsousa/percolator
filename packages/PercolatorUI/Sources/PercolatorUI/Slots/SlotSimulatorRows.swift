@@ -15,9 +15,9 @@ public struct SlotSimulatorSection {
     public let onShowSession: (@MainActor (BootedSimulator) -> Void)?
     public let onShutDown: (@MainActor (BootedSimulator) -> Void)?
     public let onKeep: (@MainActor (BootedSimulator) -> Void)?
-    /// A row's click opens this in a popover anchored to it (the footer card); the closure closes it.
-    public var detail: (@MainActor (BootedSimulator, _ dismiss: @escaping @MainActor () -> Void) -> AnyView)?
-    /// Else a click (iOS: a tap, with a chevron) calls this; nil with `detail` nil, rows open nothing.
+    /// Its shutdown was asked and not answered yet: the detail's Shut Down is disabled.
+    public var isShuttingDown: @MainActor (BootedSimulator) -> Bool = { _ in false }
+    /// A row's click (iOS: a tap, with a chevron) calls this; nil: rows open nothing.
     public var onOpen: (@MainActor (BootedSimulator) -> Void)?
 
     /// Nil while the daemon tracks no simulators or none is booted. `onShowSession` is offered only for a simulator with
@@ -48,7 +48,7 @@ public struct SlotSimulatorSection {
 /// project tile and the device with its project beside it, over the reason chip, the session and (Mac) the memory. On
 /// the Mac hovering or focusing shows ✕ (`build-queue-sim-shutdown-<udid>`) in place of the glyph. iOS: the memory sits
 /// in the subtitle and the row's swipe actions are the host's. The context menu is the same on both. A click opens the detail
-/// (`SlotSimulatorSection.detail|onOpen`; iOS shows a chevron). Its own `TimelineView` ticks the chip.
+/// (`SlotSimulatorSection.onOpen`; iOS shows a chevron). Its own `TimelineView` ticks the chip.
 public struct SlotSimulatorRow: View {
     /// The project tile's size on line 1 (a job row's).
     static let tileSize: CGFloat = 14
@@ -57,24 +57,18 @@ public struct SlotSimulatorRow: View {
 
     private let simulator: BootedSimulator
     private let section: SlotSimulatorSection
-    /// Its detail popover shows.
+    /// Its detail shows beside the list.
     private let isOpen: Bool
     private let onClick: (@MainActor () -> Void)?
     @State private var hovering = false
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init(_ simulator: BootedSimulator, in section: SlotSimulatorSection) {
-        var onClick: (@MainActor () -> Void)?
-        if let open = section.onOpen { onClick = { open(simulator) } }
-        self.init(simulator, in: section, isOpen: false, onClick: onClick)
-    }
-
-    init(_ simulator: BootedSimulator, in section: SlotSimulatorSection, isOpen: Bool, onClick: (@MainActor () -> Void)?) {
+    public init(_ simulator: BootedSimulator, in section: SlotSimulatorSection, isOpen: Bool = false) {
         self.simulator = simulator
         self.section = section
         self.isOpen = isOpen
-        self.onClick = onClick
+        if let open = section.onOpen { onClick = { open(simulator) } } else { onClick = nil }
     }
 
     public var body: some View {
@@ -130,6 +124,7 @@ public struct SlotSimulatorRow: View {
             }
             #endif
         }
+        .slotRowInset()
         .contentShape(Rectangle())
         // The ✕ takes its click first; anywhere else opens the details.
         .onTapGesture {
@@ -141,13 +136,13 @@ public struct SlotSimulatorRow: View {
         .contextMenu { menu }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: presentation.accessibilityLabel))
+        .accessibilityAddTraits(isOpen ? .isSelected : [])
         .accessibilityIdentifier("build-queue-sim-\(presentation.id)")
         .accessibilityActions {
             if let onClick { Button(String(localized: "Show Details", bundle: #bundle)) { onClick() } }
             menu
         }
         #if os(macOS)
-        .padding(.horizontal, Spacing.xs)
         .background(
             RoundedRectangle(cornerRadius: 6)
                 .fill(isOpen ? AnyShapeStyle(Color.accentColor.opacity(0.12)) : AnyShapeStyle(.quaternary))

@@ -189,10 +189,17 @@ import Testing
         #expect(rows[0].fiveHour == nil)
     }
 
-    @Test func footerHeightCap() {
-        #expect(SidebarFooterMetrics.height(content: 100, sidebar: 800) == 100)
-        #expect(SidebarFooterMetrics.height(content: 900, sidebar: 800) == 360)
-        #expect(SidebarFooterMetrics.height(content: 900, sidebar: 200) == 68)
-        #expect(SidebarFooterMetrics.height(content: 900, sidebar: 100) == 0)
+    @Test func providersHeightCap() {
+        func height(_ content: CGFloat, queue: CGFloat = 0, sidebar: CGFloat) -> CGFloat {
+            SidebarFooterMetrics.providersHeight(content: content, queue: queue, sidebar: sidebar)
+        }
+        #expect(height(100, sidebar: 800) == 100)
+        #expect(height(900, sidebar: 800) == 360)
+        #expect(height(900, sidebar: 200) == 68)
+        #expect(height(900, sidebar: 100) == 0)
+        // The queue card takes its height first (#1378): only the providers give way.
+        #expect(height(100, queue: 80, sidebar: 800) == 100)
+        #expect(height(900, queue: 80, sidebar: 800) == 280)
+        #expect(height(900, queue: 80, sidebar: 200) == 0)
     }
 }

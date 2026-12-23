@@ -8,6 +8,7 @@ covers:
   - packages/PercolatorSlots/Sources/xcslot/ShimCommand.swift
   - packages/PercolatorSlots/Sources/xcslot/StatusCommand.swift
   - packages/PercolatorSlots/Sources/xcslot/Watchdog.swift
+  - apps/mac/Sources/Shell/FooterBuildQueue.swift
   - apps/mac/Sources/Settings/BuildQueuePane.swift
   - apps/mac/Sources/Settings/SimulatorsPane.swift
   - apps/mac/Sources/Settings/BuildQueuePaneModel.swift
@@ -33,7 +34,9 @@ A few details you may notice:
 
 ## Check the queue
 
-The build queue card at the bottom of the sidebar shows what is running and waiting. It appears while the queue has something to show. Point at a job to stop it or choose **Run next**. Settings > Build queue > **Recent runs** lists finished runs.
+The build queue card at the bottom of the sidebar counts what is running and waiting and the simulators that are booted, and names the first two running jobs. It appears while the queue has something to show.
+
+Click the card to open the whole queue. Point at a job to stop it or choose **Run next**. Click a job or a simulator to see its details beside the list, and click it again to hide them. Settings > Build queue > **Recent runs** lists finished runs.
 
 From a terminal that Percolator started, run:
 
@@ -82,7 +85,7 @@ Settings > Simulators has these controls:
 | Keep at most | The number of booted simulators Percolator keeps. Over it, the least recently used idle ones shut down. Auto is one per 8 GB of memory, at least 4. Off removes the cap. Simulators started outside Percolator count toward it but are never shut down. |
 | Shut down idle session simulators after | Minutes a booted simulator sits unused before it is shut down. The default is 20. Enter 0 to never shut them down. |
 
-Under memory pressure, idle simulators shut down first so builds can run. Booted simulators also show in the build queue card, where you can shut one down or keep it.
+Under memory pressure, idle simulators shut down first so builds can run. Booted simulators also show in the queue the card opens, where you can shut one down or keep it.
 
 A simulator an agent leaves for you stays booted for 30 minutes after it reports or notifies you.
 

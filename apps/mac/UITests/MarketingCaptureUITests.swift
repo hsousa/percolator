@@ -244,16 +244,16 @@ final class MarketingCaptureUITests: XCTestCase {
         settle(2)
         capture(window, "diff", appearance, screen: true)
 
-        // Build queue: the sidebar footer card, expanded.
+        // Build queue: the sidebar footer card's popover.
         let queue = element("footer-queue")
         XCTAssertTrue(queue.waitForExistence(timeout: 10), "no build queue card")
-        if (queue.value as? String) != "Expanded" { queue.click() }
-        let expanded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Expanded'"), object: queue)
-        XCTAssertEqual(XCTWaiter().wait(for: [expanded], timeout: 5), .completed, "the queue card didn't expand")
+        queue.click()
+        XCTAssertTrue(element("build-queue-popover").waitForExistence(timeout: 10), "the card didn't open the queue")
         parkPointer(window)
         settle(1)
         capture(window, "queue", appearance)
-        queue.click()
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(element("build-queue-popover").waitForNonExistence(timeout: 5), "Esc didn't close the queue")
 
         // Browser: Plant Therapist's page in its session's browser tab.
         select("Persist Fern Feelings")

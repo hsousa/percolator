@@ -15,26 +15,24 @@ enum SidebarFooterModel {
 
     static func showsProviders(rows: [FooterAccountRow]) -> Bool { !rows.isEmpty }
     /// The one visibility rule for the queue card (`BuildQueueCard` hides itself by it too).
-    static func showsQueue(_ snapshot: SlotSnapshot) -> Bool { BuildQueueCard.isVisible(snapshot) }
+    static func showsQueue(_ snapshot: SlotSnapshot) -> Bool { BuildQueueSummary.isVisible(snapshot) }
     /// A host's queue model/view is keyed by its queue, so a host switch never reuses the previous host's.
     static func queueIdentity(_ slots: SlotQueue) -> ObjectIdentifier { ObjectIdentifier(slots) }
-    /// The scroll area exists only while at least one card has something to show.
-    static func showsScroll(rows: [FooterAccountRow], snapshot: SlotSnapshot) -> Bool {
-        showsProviders(rows: rows) || showsQueue(snapshot)
-    }
     /// A remote that isn't connected shows only the host row.
     static func showsCards(replacesContent: Bool) -> Bool { !replacesContent }
 }
 
-/// The sidebar's pinned footer (`sidebar-footer`): the host row, then the providers and build queue cards in a scroll
-/// area capped at `SidebarFooterMetrics.maxFraction` of the sidebar, over a material backing.
+/// The sidebar's pinned footer (`sidebar-footer`): the host row, the providers card, then the compact build queue card.
+/// Only the providers scroll, in what the queue card leaves of `SidebarFooterMetrics.maxFraction` of the sidebar (#1378).
 struct SidebarFooter: View {
     let scene: SceneModel
     let host: HostScope
     let sidebarHeight: CGFloat
-    /// Called with the scroll area's height whenever it changes (0 without cards).
+    /// Called with the providers' height whenever it changes by itself (0 without cards). Never for the queue card's lines:
+    /// they come and go with every build, and the list would jump to its selection each time (#1378).
     var onHeightChange: (CGFloat) -> Void = { _ in }
-    @State private var contentHeight: CGFloat = 0
+    @State private var providersContent: CGFloat = 0
+    @State private var queueHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -42,41 +40,46 @@ struct SidebarFooter: View {
         let rows = SidebarFooterModel.rows(
             accounts: host.store.accounts, usage: host.store.usage, providers: host.store.providers, now: Date()
         )
-        let scrolls = cards && SidebarFooterModel.showsScroll(rows: rows, snapshot: host.slots.shown)
-        let height = scrolls ? SidebarFooterMetrics.height(content: contentHeight, sidebar: sidebarHeight) : 0
+        let queue = SidebarFooterModel.showsQueue(host.slots.shown)
+        let providers = SidebarFooterMetrics.providersHeight(
+            content: providersContent, queue: queue ? queueHeight : 0, sidebar: sidebarHeight)
+        let revealing = cards ? SidebarFooterMetrics.providersHeight(content: providersContent, queue: 0, sidebar: sidebarHeight) : 0
         VStack(spacing: 0) {
             HostFooterRow(scene: scene)
-            if scrolls {
+            if cards {
                 ScrollView {
-                    VStack(spacing: 0) {
-                        FooterProvidersCard(store: host.store)
-                        FooterBuildQueue(host: host, scene: scene, topSpacing: rows.isEmpty ? 0 : Spacing.s)
-                            .id(SidebarFooterModel.queueIdentity(host.slots))
-                    }
-                    .padding(.horizontal, Spacing.m)
-                    .padding(.bottom, Spacing.m)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured in
-                        // The first measurement (from 0) sets the height without animating.
-                        if contentHeight > 0 {
-                            withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { contentHeight = measured }
-                        } else {
-                            contentHeight = measured
-                        }
-                    }
+                    FooterProvidersCard(store: host.store)
+                        .padding(.horizontal, Spacing.m)
+                        .padding(.bottom, rows.isEmpty ? 0 : queue ? Spacing.s : Spacing.m)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measure($0, into: $providersContent) }
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 // Content that fits never scrolls, so a resize in flight can't nudge it.
-                .scrollDisabled(contentHeight <= height + 1)
-                .frame(height: height)
+                .scrollDisabled(providersContent <= providers + 1)
+                .frame(height: providers)
+                FooterBuildQueue(host: host, scene: scene)
+                    .id(SidebarFooterModel.queueIdentity(host.slots))
+                    .padding(.horizontal, Spacing.m)
+                    .padding(.bottom, queue ? Spacing.m : 0)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measure($0, into: $queueHeight) }
             }
         }
         // A card in the chrome's gutters, as a region is (#1501); opaque, so the rows the list scrolls under it hide.
         .regionCard()
         .padding(RegionCard.gutter)
         .windowCorners(leading: true, trailing: false)
-        .onChange(of: height) { onHeightChange(height) }
+        .onChange(of: revealing) { onHeightChange(revealing) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sidebar-footer")
+    }
+
+    /// The first measurement (from 0) sets the height without animating.
+    private func measure(_ measured: CGFloat, into height: Binding<CGFloat>) {
+        if height.wrappedValue > 0 {
+            withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { height.wrappedValue = measured }
+        } else {
+            height.wrappedValue = measured
+        }
     }
 }
 

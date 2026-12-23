@@ -24,7 +24,7 @@ final class SlotJobWindowUITests: PercolatorUITestCase {
         waitFor(output, label: line, timeout: 10)
     }
 
-    /// A queue row opens the job's details in a popover (#746) that follows its output live; when the job ends its row
+    /// A queue row opens the job's details beside the queue (#746, #1378), which follow its output live; when the job ends its row
     /// lingers with the exit under the still-open popover, and Open in Window pins it in a window.
     func testAQueueRowOpensAPopoverThatFollowsTheJobAndOutlivesItsExit() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
@@ -34,10 +34,10 @@ final class SlotJobWindowUITests: PercolatorUITestCase {
             slotHome: daemon.slotHome, ticket: job, label: "build", worktree: worktree, lines: ["Compiling Feature.swift"])
 
         launchApp()
-        let queue = element("footer-queue")
-        XCTAssertTrue(queue.waitForExistence(timeout: 20))
-        if (queue.value as? String) != "Expanded" { queue.click() }
-        clickInFooter("slots-row-\(job.id)")
+        openBuildQueue()
+        let row = element("slots-row-\(job.id)")
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.click()
 
         let popover = element("slot-job-popover")
         XCTAssertTrue(popover.waitForExistence(timeout: 15), "clicking the queue row opened no job popover")
@@ -60,7 +60,6 @@ final class SlotJobWindowUITests: PercolatorUITestCase {
         XCTAssertTrue(exit.waitForExistence(timeout: 15), "no exit footer after the exit event")
         waitFor(exit, label: "Failed · exit 65")
         _ = try await daemon.poll("the job to leave the queue", timeout: .seconds(15)) { job.process.isRunning ? nil : true }
-        let row = element("slots-row-\(job.id)")
         waitFor(row, label: "failed with exit 65")
         XCTAssertTrue(popover.exists, "the popover closed when its job finished")
 

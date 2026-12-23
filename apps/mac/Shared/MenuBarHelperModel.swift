@@ -83,7 +83,7 @@ final class MenuBarHelperModel {
 
     static func queueLine(for snapshot: SlotSnapshot) -> String? {
         guard snapshot.simulators?.isEmpty == false else { return SlotQueueSummary(snapshot: snapshot).line }
-        return BuildQueueCard.summaryText(for: snapshot)
+        return BuildQueueSummary.text(for: snapshot)
     }
 
     /// Asks first for an in-use or outside one (the daemon never does). `usedBy`: its session's name.

@@ -13,6 +13,8 @@ public final class SlotQueueActions {
     public var stopping: SlotJob?
     /// A simulator whose Shut Down needs the confirmation.
     public var shuttingDown: SlotSimulatorShutdownRequest?
+    /// The simulators asked to shut down and not answered yet: another ask changes nothing.
+    public private(set) var shutdownsInFlight: Set<String> = []
     @ObservationIgnored private let onError: @MainActor (String) -> Void
 
     public init(slots: SlotQueue, onError: @escaping @MainActor (String) -> Void) {
@@ -59,6 +61,8 @@ public final class SlotQueueActions {
     }
 
     private func shutDown(_ udid: String) async {
+        guard shutdownsInFlight.insert(udid).inserted else { return }
+        defer { shutdownsInFlight.remove(udid) }
         do { try await slots.shutDownSimulator(udid) } catch { onError(ErrorMessage.text(for: error)) }
     }
 

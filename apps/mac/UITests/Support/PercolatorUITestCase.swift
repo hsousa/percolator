@@ -356,10 +356,13 @@ class PercolatorUITestCase: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: timeout), .completed, "\(identifier) is not \(on ? "on" : "off")")
     }
 
-    /// Clicks `identifier`, an element in the sidebar footer's scroll area, scrolling the footer until it is hittable.
-    /// (The scroll loop is a no-op when the target is already hittable and fails loudly via the `isHittable` assertion otherwise.)
-    func clickInFooter(_ identifier: String) {
-        clickScrolling(identifier, in: "sidebar-footer", deltaY: -120)
+    /// Opens the build queue popover from the footer's compact card (#1378) and returns the card.
+    @discardableResult func openBuildQueue(timeout: TimeInterval = 30) -> XCUIElement {
+        let card = element("footer-queue")
+        XCTAssertTrue(card.waitForExistence(timeout: timeout), "no build queue card")
+        card.click()
+        XCTAssertTrue(element("build-queue-popover").waitForExistence(timeout: 10), "the card didn't open the queue")
+        return card
     }
 
     /// Clicks `identifier`, scrolling `container` by `deltaY` per step (negative = down, positive = up) until it is

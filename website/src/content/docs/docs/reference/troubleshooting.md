@@ -87,7 +87,7 @@ To free space yourself, open a project's disk usage (**Show Disk Usage**) to see
 
 Percolator runs builds and tests from all agents through one [build queue](/percolator/docs/guides/build-queue/), so a build may wait for others to finish.
 
-1. Open the build queue card at the bottom of the sidebar to see what is ahead of it.
+1. Click the build queue card at the bottom of the sidebar to see what is ahead of it.
 2. Stop a job you do not need, or choose **Run next** on yours.
 3. In Settings > Build queue, raise the limits if your Mac has room.
 4. In a terminal Percolator started, `xcslot status` shows the same picture.

@@ -14,6 +14,7 @@ final class FakeSlotSource: SlotSource, Sendable {
         var shutDown: [String] = []
         var kept: [String] = []
         var failure: ProtocolError?
+        var shutdownGate: AsyncStream<Void>?
     }
 
     private let initial: SlotSnapshot
@@ -29,6 +30,9 @@ final class FakeSlotSource: SlotSource, Sendable {
     var kept: [String] { state.withLock { $0.kept } }
 
     func fail(with error: ProtocolError) { state.withLock { $0.failure = error } }
+
+    /// Shutdowns are not answered until `gate` finishes.
+    func holdShutdowns(until gate: AsyncStream<Void>) { state.withLock { $0.shutdownGate = gate } }
 
     func push(_ snapshot: SlotSnapshot) {
         _ = state.withLock { $0.continuation }?.yield(snapshot)
@@ -69,6 +73,7 @@ final class FakeSlotSource: SlotSource, Sendable {
             state.shutDown.append(udid)
             return state.failure
         }
+        if let gate = state.withLock({ $0.shutdownGate }) { for await _ in gate {} }
         if let failure { throw failure }
     }
 

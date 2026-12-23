@@ -119,7 +119,7 @@ struct MenuBarContent: View {
                     onRunNext: { job in Task { await model.runNext(job) } },
                     onCancel: nil,
                     onOpen: { job in opener.open(slotJob: job.id) },
-                    maxListHeight: BuildQueueCard.listMaxHeight
+                    maxListHeight: BuildQueueSummary.listMaxHeight
                 )
                 .simulators(simulators)
                 .menuInset()

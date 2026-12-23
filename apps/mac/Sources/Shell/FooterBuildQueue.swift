@@ -1,89 +1,156 @@
+import AppKit
 import PercolatorClient
 import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// The footer's build queue: `BuildQueueCard` over the host's queue (rows from `HostScope.slotLinger`), each row's
-/// popover a `SlotJobPopover` on the host's timelines, with the stop confirmation for a running job; booted simulators
-/// below the jobs, each opening a `SlotSimulatorPopover`, with the shut down confirmation (ADR 0044). Reads `slots.shown`,
-/// never `snapshot` (the open popover does).
+/// The footer's build queue: the compact `BuildQueueCard` over the host's queue, and its popover (#1378): the whole queue
+/// (rows from `HostScope.slotLinger`) with the selected row's detail beside it, a `SlotJobPopover` on the host's timelines
+/// or a `SlotSimulatorPopover` (ADR 0044). The stop and shut down questions show over the popover, so declining returns to
+/// the list. Reads `slots.shown`, never `snapshot` (the simulator detail does).
 struct FooterBuildQueue: View {
     @State private var model: SlotQueueActions
+    @State private var presentation = BuildQueuePresentation()
+    /// The card's trailing edge in the window, and the screen beside it when a detail opens.
+    @State private var cardTrailing: CGFloat = 0
+    @State private var room: CGFloat = .infinity
     private let scene: SceneModel
-    /// Space above the card while it shows (0 when it is the first card or hidden).
-    private let topSpacing: CGFloat
     private let host: HostScope
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(host: HostScope, scene: SceneModel, topSpacing: CGFloat = 0) {
-        self.topSpacing = topSpacing
+    init(host: HostScope, scene: SceneModel) {
         self.host = host
         self.scene = scene
         _model = State(initialValue: SlotQueueActions(slots: host.slots, onError: { [weak scene] in scene?.errorMessage = $0 }))
     }
 
     var body: some View {
-        let store = host.store
-        // The dialog hangs off this always-present container, never off the card (which hides itself without pools).
+        // The observers hang off this always-present container, never off the card (which hides itself without pools).
         VStack(spacing: 0) {
             BuildQueueCard(
-                snapshot: model.slots.shown,
-                entries: host.slotLinger.entries,
-                sessionName: { [store] in store.session($0)?.name },
-                projectTile: { [store, icons = host.projectIcons] job in
-                    SlotProjectTile.resolve(
-                        job: job, sessionProject: job.sessionID.flatMap { store.session($0)?.projectID }, projects: store.projects,
-                        imageData: { icons.image(for: $0, token: $1) })
-                },
-                onRunNext: { job in Task { await model.runNext(job) } },
-                onCancel: { job in Task { await model.requestCancel(job) } },
-                detail: { job in AnyView(popover(job)) },
-                onDetailShown: { [linger = host.slotLinger] in linger.retain($0) },
-                onDetailHidden: { [linger = host.slotLinger] in linger.release($0) },
-                simulators: simulators
-            )
-            .padding(.top, SidebarFooterModel.showsQueue(model.slots.shown) ? topSpacing : 0)
+                snapshot: model.slots.shown, entries: host.slotLinger.entries, sessionName: sessionName, projectTile: projectTile,
+                presentation: $presentation
+            ) {
+                questions(BuildQueuePopover(selection: presentation.selection) { list } detail: { detail($0) })
+            }
         }
-        .confirmationDialog("Stop this running job?", item: $model.stopping) { job in
-            Button("Stop Job", role: .destructive) { Task { await model.confirmStop(job) } }
-                .accessibilityIdentifier("slots-stop-confirm")
-            Button("Cancel", role: .cancel) {}
-                .accessibilityIdentifier("slots-stop-cancel")
-        } message: { job in
-            // Named as its row is (#596).
-            let name = SlotJobPresentation.title(job, sessionName: job.sessionID.flatMap { store.session($0)?.name })
-            Text("\(name) · \(job.shortLabel). Its build or test run is stopped.")
-        }
-        .alert(
-            Text(verbatim: model.shuttingDown?.prompt.title ?? ""), isPresented: shutDownShown, presenting: model.shuttingDown
-        ) { request in
-            Button("Cancel", role: .cancel) {}
-                .accessibilityIdentifier("sim-shutdown-cancel")
-            Button("Shut Down", role: .destructive) { Task { await model.confirmShutDown(request) } }
-                .accessibilityIdentifier("sim-shutdown-confirm")
-        } message: { request in
-            if let message = request.prompt.message { Text(verbatim: message) }
-        }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxX } action: { cardTrailing = $0 }
         .onChange(of: model.slots.shown) { reconcile() }
         .onChange(of: model.slots.isLive) { reconcile() }
+        .onChange(of: host.slotLinger.entries.map(\.id)) { reconcile() }
+        // An open job's row outlives its exit (`SlotQueueLinger.retain`).
+        .onChange(of: shownJob) { old, new in
+            if let old { host.slotLinger.release(old) }
+            if let new { host.slotLinger.retain(new) }
+        }
+        .onDisappear { if let shownJob { host.slotLinger.release(shownJob) } }
+        // A question left open goes with the popover, never back with the next one.
+        .onChange(of: presentation.isOpen) { _, isOpen in
+            guard !isOpen else { return }
+            model.stopping = nil
+            model.shuttingDown = nil
+        }
+    }
+
+    private var shownJob: String? {
+        if case .job(let id) = presentation.selection { id } else { nil }
+    }
+
+    private var sessionName: (SessionID) -> String? {
+        { [store = host.store] in store.session($0)?.name }
+    }
+
+    private var projectTile: (SlotJob) -> SlotProjectTile {
+        { [store = host.store, icons = host.projectIcons] job in
+            SlotProjectTile.resolve(
+                job: job, sessionProject: job.sessionID.flatMap { store.session($0)?.projectID }, projects: store.projects,
+                imageData: { icons.image(for: $0, token: $1) })
+        }
+    }
+
+    private var list: some View {
+        var simulators = simulators
+        simulators?.onOpen = { select(.simulator($0.udid)) }
+        return SlotQueueList(
+            pools: model.slots.shown.pools, entries: host.slotLinger.entries, sessionName: sessionName, projectTile: projectTile,
+            onRunNext: { job in Task { await model.runNext(job) } },
+            onCancel: { job in Task { await model.requestCancel(job) } },
+            onOpen: { select(.job($0.id)) },
+            maxListHeight: BuildQueueSummary.listMaxHeight
+        )
+        .simulators(simulators)
+        .selection(presentation.selection)
+    }
+
+    private func select(_ row: BuildQueuePresentation.Selection) {
+        // The popover never becomes the main window: that is the card's.
+        if let window = NSApp.mainWindow, let screen = window.screen {
+            room = screen.visibleFrame.maxX - window.frame.minX - cardTrailing
+        }
+        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { presentation.select(row) }
+    }
+
+    @ViewBuilder private func detail(_ selection: BuildQueuePresentation.Selection) -> some View {
+        switch selection {
+        case .job(let id):
+            if let job = host.slotLinger.entries.first(where: { $0.id == id })?.job { jobDetail(job) }
+        case .simulator(let udid):
+            if let simulators {
+                SlotSimulatorPopover(
+                    udid: udid, slots: model.slots, section: simulators, sessionName: sessionName,
+                    source: { [weak store = host.store] in store?.client }, dismiss: { presentation.close() })
+            }
+        }
+    }
+
+    private func questions(_ content: some View) -> some View {
+        content
+            .confirmationDialog("Stop this running job?", item: $model.stopping) { job in
+                Button("Stop Job", role: .destructive) { Task { await model.confirmStop(job) } }
+                    .accessibilityIdentifier("slots-stop-confirm")
+                Button("Cancel", role: .cancel) {}
+                    .accessibilityIdentifier("slots-stop-cancel")
+            } message: { job in
+                // Named as its row is (#596).
+                let name = SlotJobPresentation.title(job, sessionName: job.sessionID.flatMap(sessionName))
+                Text("\(name) · \(job.shortLabel). Its build or test run is stopped.")
+            }
+            .alert(
+                Text(verbatim: model.shuttingDown?.prompt.title ?? ""), isPresented: shutDownShown, presenting: model.shuttingDown
+            ) { request in
+                Button("Cancel", role: .cancel) {}
+                    .accessibilityIdentifier("sim-shutdown-cancel")
+                Button("Shut Down", role: .destructive) { Task { await model.confirmShutDown(request) } }
+                    .accessibilityIdentifier("sim-shutdown-confirm")
+            } message: { request in
+                if let message = request.prompt.message { Text(verbatim: message) }
+            }
     }
 
     private var shutDownShown: Binding<Bool> {
         Binding(get: { model.shuttingDown != nil }, set: { if !$0 { model.shuttingDown = nil } })
     }
 
-    private func reconcile() { model.reconcile(snapshot: model.slots.shown, isLive: model.slots.isLive) }
+    private func reconcile() {
+        let shown = model.slots.shown
+        model.reconcile(snapshot: shown, isLive: model.slots.isLive)
+        presentation.reconcile(
+            isVisible: SidebarFooterModel.showsQueue(shown), jobs: host.slotLinger.entries.map(\.id),
+            simulators: shown.simulators?.map(\.udid) ?? [])
+    }
 
     private var simulators: SlotSimulatorSection? {
         let store = host.store, icons = host.projectIcons
         let owner: @MainActor (BootedSimulator) -> SlotSimulatorOwner? = {
             SlotSimulatorOwner.resolve($0, store: store, imageData: { icons.image(for: $0, token: $1) })
         }
-        let section = SlotSimulatorSection(
+        var section = SlotSimulatorSection(
             snapshot: model.slots.shown, total: model.slots.simulatorFootprint, owner: owner,
             support: SlotSimulatorSupport(peerVersion: store.link?.welcome.protocolVersion),
             onShowSession: { [scene] device in
                 guard let session = device.sessionID.flatMap({ store.session($0) }) else { return }
+                presentation.close()
                 scene.selectedSessionID = session.id
                 Task { await WorkspaceActions(store: store, scene: scene).openSimulator(udid: device.udid, in: session) }
             },
@@ -92,19 +159,11 @@ struct FooterBuildQueue: View {
                 Task { await model.requestShutDown(device, usedBy: user) }
             },
             onKeep: { [model] device in Task { await model.keep(device) } })
-        // The popover acts through the same closures as the rows.
-        guard let section else { return nil }
-        var opening = section
-        let source: @MainActor () -> (any SlotSimulatorDetailSource)? = { [weak store] in store?.client }
-        opening.detail = { [slots = model.slots] device, dismiss in
-            AnyView(SlotSimulatorPopover(
-                udid: device.udid, slots: slots, section: section, sessionName: { [store] in store.session($0)?.name },
-                source: source, dismiss: dismiss))
-        }
-        return opening
+        section?.isShuttingDown = { [model] in model.shutdownsInFlight.contains($0.udid) }
+        return section
     }
 
-    private func popover(_ job: SlotJob) -> some View {
+    private func jobDetail(_ job: SlotJob) -> some View {
         let ref = host.ref, store = host.store
         return SlotJobPopover(
             id: SlotJobWindowID(host: ref, jobID: job.id), registry: host.slotTimelines, source: { [weak store] in store?.client },
@@ -113,11 +172,13 @@ struct FooterBuildQueue: View {
             onShowSession: SlotQueueActions.shownSession(job) { store.session($0) != nil }.map { _ in
                 { [scene, weak store] in
                     guard let store, let id = SlotQueueActions.shownSession(job, isKnown: { store.session($0) != nil }) else { return }
+                    presentation.close()
                     scene.selectedSessionID = id
                 }
             },
             onOpenJob: { [app] id in app.openSlotJob(SlotJobWindowID(host: ref, jobID: id)) },
             onOpenReport: ref == .local && !app.options.isUITesting ? { SlotJobWindow.reveal($0) } : nil,
-            waitReason: { [slots = model.slots] in SlotWaitReason.of(jobID: job.id, in: slots.shown) })
+            waitReason: { [slots = model.slots] in SlotWaitReason.of(jobID: job.id, in: slots.shown) },
+            width: BuildQueuePopoverMetrics.jobDetailWidth(room: room))
     }
 }

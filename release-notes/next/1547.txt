@@ -1,0 +1,1 @@
+FIXED: Build data of extra worktrees a session made is cleaned up. (#1547)

@@ -6,8 +6,9 @@
   // (the person's choice; apps/mac/UITests/AGENTS.md).
   "uiTests": {"screen": false},
   // What the daemon prunes in every checkout (#807, ADR 0017). Run output mirrors scripts/retention.sh (same stamp, same
-  // keep counts: its defaults); a builder's own scratch lives while its `.running` pid does. Stale coverage builds,
-  // indexes and profiles go after 14 days untouched (each build rewrites their `debug` link and `.lock`). Never the plain
+  // keep counts: its defaults); a builder's own scratch lives while its `.running` pid does. Stale coverage builds
+  // (~12 GB a checkout) go after 3 days untouched, indexes and profiles after 14 (each build rewrites their `debug` link
+  // and `.lock`). Mac release builds: the newest two (~3 GB each; a promotion downloads a beta that's gone). Never the plain
   // build, `.build/vm-derived`, `.build/perf/DerivedData`. tests/test-gc.sh checks each glob is git-ignored.
   "disk": {"disposable": [
     {"glob": ".build/vm-results/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-*", "keep": 5},
@@ -15,11 +16,12 @@
     {"glob": ".build/perf/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-*.trace", "keep": 5},
     {"glob": ".build/perf/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-*.trace.log", "keep": 5},
     {"glob": ".build/capture/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-*", "keep": 3},
+    {"glob": "build/release/[0-9]*", "keep": 2},
     {"glob": ".build/bench/*/work", "olderThanDays": 1},
-    {"glob": "packages/*/.build/coverage", "olderThanDays": 14},
+    {"glob": "packages/*/.build/coverage", "olderThanDays": 3},
     {"glob": "packages/*/.build/index-build", "olderThanDays": 14},
     {"glob": "packages/*/.build/diff-coverage", "olderThanDays": 14},
-    {"glob": "tools/*/.build/coverage", "olderThanDays": 14},
+    {"glob": "tools/*/.build/coverage", "olderThanDays": 3},
     {"glob": "tools/*/.build/index-build", "olderThanDays": 14},
     {"glob": "tools/*/.build/diff-coverage", "olderThanDays": 14}
   ]}

@@ -54,12 +54,33 @@ import Testing
         #expect(box.store.derivedData.entries().isEmpty)
     }
 
-    @Test func theCheckoutVariableNamesTheCheckout() async throws {
+    @Test func theCheckoutVariableNamesTheCheckoutOfAFolderWithoutGit() async throws {
         let box = try CLISandbox()
-        let wt = try checkout(box, "wt")
         let session = try checkout(box, "session")
-        #expect(try await build(box, in: wt, env: ["XCSLOT_CHECKOUT": session.path]) == 0)
+        let plain = box.dir.appending(path: "plain")
+        try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+        #expect(try await build(box, in: plain, env: ["XCSLOT_CHECKOUT": session.path]) == 0)
         #expect(box.store.derivedData.entries().map(\.checkout) == [SimAPI.canonical(session.path)])
+    }
+
+    /// A session builds a throwaway worktree beside its own checkout or nested in it: reclaimed once that worktree is
+    /// gone, while the session's checkout lives on.
+    @Test(arguments: ["baseline", "session/.claude/worktrees/x"])
+    func aSessionsBuildInAnotherCheckoutIsReclaimedWithThatCheckout(_ name: String) async throws {
+        let box = try CLISandbox()
+        let session = try checkout(box, "session")
+        let other = try checkout(box, name)
+        #expect(try await build(box, in: other, env: ["XCSLOT_CHECKOUT": session.path]) == 0)
+        let entry = try #require(box.store.derivedData.entries().first)
+        #expect(entry.checkout == SimAPI.canonical(other.path))
+        let folder = try materialize(entry, workspace: other.path + "/App.xcodeproj")
+
+        try FileManager.default.removeItem(at: other)
+        let (status, _) = try await box.run(
+            ["derived-data", "delete", "--json", "--gone"],
+            env: ["XCSLOT_DERIVED_DATA_ROOT": box.dir.appending(path: "DerivedData").path])
+        #expect(status == 0)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
 
     @Test func insideDeletesByWorkspaceWithoutARecord() async throws {

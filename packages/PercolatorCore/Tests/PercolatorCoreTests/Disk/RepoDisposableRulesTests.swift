@@ -86,10 +86,15 @@ import Testing
         for package in ["PercolatorCore", "PercolatorUI"] {
             let old = package == "PercolatorCore"
             for name in ["coverage", "index-build", "diff-coverage"] {
-                try make("packages/\(package)/.build/\(name)", daysAgo: old ? 20 : 3)
+                try make("packages/\(package)/.build/\(name)", daysAgo: old ? 20 : 2)
             }
             try make("packages/\(package)/.build/arm64-apple-macosx", daysAgo: 90)
         }
+        // Coverage builds go sooner than indexes and profiles.
+        for name in ["coverage", "index-build", "diff-coverage"] { try make("packages/PercolatorClient/.build/\(name)", daysAgo: 4) }
+        // Mac release builds: the two newest stay, like everything else in there.
+        for (version, age) in [("26.5", 9.0), ("26.6-beta.1", 6), ("26.6-beta.4", 1)] { try make("build/release/\(version)", daysAgo: age) }
+        for name in ["SourcePackages", "SourcePackages-ios", "archives", "logs", "ios-26.5"] { try make("build/release/\(name)", daysAgo: 90) }
         try make("tools/ProjectFormatCheck/.build/index-build", daysAgo: 20)
         try make("tools/ProjectFormatCheck/.build/coverage", daysAgo: 20)
         try make("tools/ProjectFormatCheck/.build/arm64-apple-macosx", daysAgo: 90)
@@ -102,6 +107,8 @@ import Testing
         #expect(deleted == ([
             ".build/vm-results/20261102-101010-vm2",
             ".build/bench/20261101-101010/work",
+            "build/release/26.5",
+            "packages/PercolatorClient/.build/coverage",
             "packages/PercolatorCore/.build/coverage",
             "packages/PercolatorCore/.build/diff-coverage",
             "packages/PercolatorCore/.build/index-build",
@@ -112,6 +119,9 @@ import Testing
             ".build/vm-results/20261101-101010-vm1", ".build/vm-results/notes", ".build/perf/20261101-101010-idle.txt",
             ".build/perf/DerivedData", ".build/vm-derived", ".build/bench/20261101-101010/logs",
             "packages/PercolatorCore/.build/arm64-apple-macosx", "packages/PercolatorUI/.build/coverage",
+            "packages/PercolatorClient/.build/index-build", "packages/PercolatorClient/.build/diff-coverage",
+            "build/release/26.6-beta.1", "build/release/26.6-beta.4", "build/release/SourcePackages",
+            "build/release/SourcePackages-ios", "build/release/archives", "build/release/logs", "build/release/ios-26.5",
             "tools/ProjectFormatCheck/.build/arm64-apple-macosx",
         ] {
             #expect(fileManager.fileExists(atPath: repo.appending(path: kept).path), "\(kept)")

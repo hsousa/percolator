@@ -28,10 +28,12 @@ enum DerivedDataCommand {
         return changes.failed.isEmpty ? ExitCode.ok : ExitCode.failure
     }
 
-    /// Records where a queued `xcodebuild` builds, for the checkout it runs for (`XCSLOT_CHECKOUT`, else the cwd's).
+    /// Records where a queued `xcodebuild` builds, for the checkout it runs in: the cwd's own (a session may build a
+    /// second worktree, whose workspace never lies inside `XCSLOT_CHECKOUT`), else `XCSLOT_CHECKOUT`.
     static func record(_ probe: BuildState.Probe?, identity: WorkspaceIdentity, environment: [String: String]) {
         guard case .xcode? = probe else { return }
-        let checkout = environment["XCSLOT_CHECKOUT"].flatMap { $0.isEmpty ? nil : Paths.canonical($0) } ?? identity.worktree
+        let named = environment["XCSLOT_CHECKOUT"].flatMap { $0.isEmpty ? nil : Paths.canonical($0) }
+        let checkout = WorkspaceIdentity.isCheckoutRoot(identity.worktree) ? identity.worktree : named ?? identity.worktree
         DerivedDataAPI.record(probe, checkout: checkout, context: context(environment))
     }
 

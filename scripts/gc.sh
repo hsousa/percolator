@@ -6,7 +6,7 @@
 #   --dry-run   remove nothing, print what a real run would
 #   --days N    DerivedData untouched for N days is stale (default 14; 0 = all of it)
 # What the daemon doesn't cover (#807). Inside worktrees it prunes per the root .percolator.json disk.disposable (run
-# output past retention, bench scratch, coverage builds, indexes and profiles untouched for 14 days) and deletes
+# output and release builds past retention, bench scratch, stale coverage builds, indexes and profiles) and deletes
 # DerivedData whose workspace is gone (#802); this script never touches a worktree's files but for:
 #   --worktree: <package>/.build/diff-coverage (the coverage profile; the branch is done). Nothing else.
 # Machine-wide:

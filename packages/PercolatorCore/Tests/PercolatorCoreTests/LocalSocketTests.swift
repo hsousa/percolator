@@ -122,16 +122,19 @@ import PercolatorClient
     @Test func aConsumerTooFarBehindEndsTheFrames() async throws {
         let (transport, client) = try Self.pair(frameCapacity: 1)
         defer { close(client) }
+        // Bounded: a transport that wrongly stays open fails the read below instead of blocking its thread for good.
+        var limit = timeval(tv_sec: 30, tv_usec: 0)
+        try #require(setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size)) == 0)
         for _ in 0..<3 { try Self.write(Self.ping, to: client) }
         try await transport.start()
-        // One frame may go straight to a waiting consumer and one may queue; the third can't.
+        // Nobody takes a frame before the socket is closed (the peer reads EOF): one queues, the next can't. A consumer
+        // running meanwhile may keep up, and then nothing overflows.
+        var byte: UInt8 = 0
+        try #require(read(client, &byte, 1) == 0)
         var frames = transport.frames.makeAsyncIterator()
         await #expect(throws: FramedConnectionError.receiveBufferOverflow) {
             for _ in 0..<3 { _ = try await frames.next() }
         }
-        // The socket is closed with it: the peer reads EOF.
-        var byte: UInt8 = 0
-        #expect(read(client, &byte, 1) == 0)
     }
 
     @Test func aCancelBeforeTheStartFailsTheStartAndEndsTheFrames() async throws {

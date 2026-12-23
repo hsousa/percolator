@@ -175,6 +175,69 @@ final class PanelSettingsUITests: PercolatorUITestCase {
         XCTAssertTrue(waitGone(approve), "the approval stayed after approving")
     }
 
+    /// #1430: a bundled panel is customized, told that the bundled one changed, compared, kept, and reset. The older
+    /// version is made by editing the origin the copy remembers.
+    func testABundledPanelIsCustomizedComparedAndReset() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let copy = daemon.home.appending(path: "panels/my-issues", directoryHint: .isDirectory)
+        let origin = daemon.home.appending(path: "panel-origins/my-issues/panel.json")
+        launchApp()
+        openSettings(tab: "Panels", pane: "panels-pane")
+        let row = element("panel-settings-row-my-issues")
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "the bundled panel isn't listed")
+        row.click()
+        let customize = element("panel-settings-customize")
+        XCTAssertTrue(customize.waitForExistence(timeout: 10), "a bundled panel's page has no Customize")
+        let folder = element("panel-settings-folder")
+        XCTAssertTrue(text(of: folder).contains("bundled-panels/my-issues"), "the page doesn't say where the bundled panel is")
+        attach("bundled panel")
+        customize.click()
+        let reset = element("panel-settings-reset-bundled")
+        XCTAssertTrue(reset.waitForExistence(timeout: 10), "the copy's page has no Reset to Bundled")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copy.appending(path: "panel.json").path), "nothing was copied")
+        XCTAssertFalse(element("panel-settings-compare").exists, "Compare shows with nothing to compare")
+        XCTAssertTrue(text(of: folder).hasSuffix("/panels/my-issues"), "the page doesn't show the copy's folder")
+        XCTAssertEqual(app.state, .runningForeground, "Customize left Settings")
+        attach("customized")
+
+        try String(contentsOf: origin, encoding: .utf8).replacingOccurrences(of: "My issues", with: "Old issues")
+            .write(to: origin, atomically: true, encoding: .utf8)
+        element("settings-back").click()
+        // Once the list has reloaded: the row moves to the host's section.
+        let told = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "panel-settings-row-my-issues", "Bundled version updated"))
+            .firstMatch
+        XCTAssertTrue(told.waitForExistence(timeout: 10), "the list doesn't say the bundled version changed")
+        told.click()
+        let outdated = element("panel-settings-outdated")
+        XCTAssertTrue(outdated.waitForExistence(timeout: 10), "the page doesn't say the bundled version changed")
+        attach("bundled version updated")
+        element("panel-settings-compare").click()
+        XCTAssertTrue(element("panel-compare-file-panel.json").waitForExistence(timeout: 10), "the changed file isn't listed")
+        attach("compare")
+        XCTAssertFalse(element("panel-compare-file-my-issues.js").exists, "an unchanged file is listed")
+        element("panel-compare-keep").click()
+        XCTAssertTrue(waitGone(outdated), "Keep Mine left the notice")
+
+        reset.click()
+        let confirm = app.buttons["Reset to Bundled"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Reset to Bundled didn't ask")
+        confirm.click()
+        XCTAssertTrue(customize.waitForExistence(timeout: 10), "the bundled panel isn't back")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path), "the copy is still there")
+    }
+
+    private func text(of element: XCUIElement) -> String {
+        (element.value as? String).flatMap { $0.isEmpty ? nil : $0 } ?? element.label
+    }
+
+    /// The whole screen: Settings is its own window, with the sheet over it.
+    private func attach(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     private func waitGone(_ element: XCUIElement, timeout: TimeInterval = 10) -> Bool {
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
         return XCTWaiter().wait(for: [gone], timeout: timeout) == .completed

@@ -77,6 +77,14 @@ enum PanelFake {
         ((try? String(contentsOf: data.appending(path: "runs"), encoding: .utf8)) ?? "").split(separator: "\n").count
     }
 
+    /// A Trash in `folder`: what is thrown away moves there under its name.
+    static func trash(into folder: URL) -> @Sendable (URL) throws -> Void {
+        { url in
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: url, to: folder.appending(path: url.lastPathComponent))
+        }
+    }
+
     static func title(_ tree: PanelTree?) -> String? {
         guard case .empty(let empty)? = tree?.body else { return nil }
         return empty.title

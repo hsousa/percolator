@@ -214,6 +214,14 @@ public enum Request: Sendable, Equatable {
     case panelList(PanelListParams)
     /// `panel.catalog` (213, #1429): the panels one scope of the host defines, for Settings. Result: .panels.
     case panelCatalog(PanelCatalogParams)
+    /// `panel.customize` (224, #1430): copies a bundled panel to the host. Person only. Result: .panels (the copy).
+    case panelCustomize(PanelBundledParams)
+    /// `panel.compare` (224, #1430): what changed in the bundled panel since its copy. Person only. Result: .panelComparison.
+    case panelCompare(PanelBundledParams)
+    /// `panel.keepCustomized` (224, #1430): the bundled change was seen, the copy stays. Person only. Result: .accepted.
+    case panelKeepCustomized(PanelKeepCustomizedParams)
+    /// `panel.resetToBundled` (224, #1430): the host's copy goes to the Trash. Person only. Result: .accepted.
+    case panelResetToBundled(PanelBundledParams)
     /// `panel.check` (209, #1426): one run of a panel without a tab; never a verb. Result: .panelChecked.
     case panelCheck(PanelCheckParams)
     /// `panel.render.answer` (211, #1427, ADR 0052): a Mac app's picture for the `panel.render` it was sent. Person only.
@@ -496,6 +504,10 @@ public enum Request: Sendable, Equatable {
         case .panelRefresh: "panel.refresh"
         case .panelList: "panel.list"
         case .panelCatalog: "panel.catalog"
+        case .panelCustomize: "panel.customize"
+        case .panelCompare: "panel.compare"
+        case .panelKeepCustomized: "panel.keepCustomized"
+        case .panelResetToBundled: "panel.resetToBundled"
         case .panelCheck: "panel.check"
         case .panelRenderAnswer: "panel.render.answer"
         case .portsSubscribe: "ports.subscribe"
@@ -705,6 +717,10 @@ public enum Request: Sendable, Equatable {
         case .panelRefresh(let target): try container.encode(target, forKey: key)
         case .panelList(let params): try container.encode(params, forKey: key)
         case .panelCatalog(let params): try container.encode(params, forKey: key)
+        case .panelCustomize(let params): try container.encode(params, forKey: key)
+        case .panelCompare(let params): try container.encode(params, forKey: key)
+        case .panelKeepCustomized(let params): try container.encode(params, forKey: key)
+        case .panelResetToBundled(let params): try container.encode(params, forKey: key)
         case .panelCheck(let params): try container.encode(params, forKey: key)
         case .panelRenderAnswer(let params): try container.encode(params, forKey: key)
         case .portsSubscribe(let params), .portsUnsubscribe(let params): try container.encode(params, forKey: key)
@@ -895,6 +911,10 @@ public enum Request: Sendable, Equatable {
         case "panel.refresh": .panelRefresh(try container.decode(PanelTabTarget.self, forKey: key))
         case "panel.list": .panelList(try container.decode(PanelListParams.self, forKey: key))
         case "panel.catalog": .panelCatalog(try container.decode(PanelCatalogParams.self, forKey: key))
+        case "panel.customize": .panelCustomize(try container.decode(PanelBundledParams.self, forKey: key))
+        case "panel.compare": .panelCompare(try container.decode(PanelBundledParams.self, forKey: key))
+        case "panel.keepCustomized": .panelKeepCustomized(try container.decode(PanelKeepCustomizedParams.self, forKey: key))
+        case "panel.resetToBundled": .panelResetToBundled(try container.decode(PanelBundledParams.self, forKey: key))
         case "panel.check": .panelCheck(try container.decode(PanelCheckParams.self, forKey: key))
         case "panel.render.answer": .panelRenderAnswer(try container.decode(PanelRenderAnswerParams.self, forKey: key))
         case "ports.subscribe": .portsSubscribe(try container.decode(SessionTarget.self, forKey: key))
@@ -1119,6 +1139,8 @@ public enum Response: Sendable, Equatable {
     case panels([PanelInfo])
     /// `panel.check`'s answer. Added in 209 (#1426).
     case panelChecked(PanelCheckResult)
+    /// Added in 224 (#1430): `panel.compare`.
+    case panelComparison(PanelComparison)
     case accounts([Account])
     case account(Account)
     /// `account.login`'s answer: Claude's sign-in link (http or https), for the client to open.
@@ -1228,6 +1250,7 @@ public enum Response: Sendable, Equatable {
         case .panelActed(let value): try put("panelActed", value)
         case .panels(let value): try put("panels", value)
         case .panelChecked(let value): try put("panelChecked", value)
+        case .panelComparison(let value): try put("panelComparison", value)
         case .accounts(let value): try put("accounts", value)
         case .account(let value): try put("account", value)
         case .accountLoginURL(let value): try put("accountLoginURL", value)
@@ -1323,6 +1346,7 @@ public enum Response: Sendable, Equatable {
         case "panelActed": .panelActed(try container.decode(PanelActed.self, forKey: key))
         case "panels": .panels(try container.decode([PanelInfo].self, forKey: key))
         case "panelChecked": .panelChecked(try container.decode(PanelCheckResult.self, forKey: key))
+        case "panelComparison": .panelComparison(try container.decode(PanelComparison.self, forKey: key))
         case "accounts": .accounts(try container.decode([Account].self, forKey: key))
         case "account": .account(try container.decode(Account.self, forKey: key))
         case "accountLoginURL": .accountLoginURL(try container.decode(String.self, forKey: key))

@@ -479,6 +479,11 @@ import PercolatorProtocol
             // #1429: Settings > Panels and approving from there are the person's.
             .panelCatalog(PanelCatalogParams()),
             .panelCatalog(PanelCatalogParams(projectID: project)),
+            // #1430: copying, keeping and removing the person's panels is theirs.
+            .panelCustomize(PanelBundledParams(panel: "prs")),
+            .panelCompare(PanelBundledParams(panel: "prs")),
+            .panelKeepCustomized(PanelKeepCustomizedParams(panel: "prs", version: "v")),
+            .panelResetToBundled(PanelBundledParams(panel: "prs")),
             .panelTrust(PanelTrustParams(projectID: project, panel: "prs", hash: "h")),
             // #1419: a rerun is the person's menu item or Retry; the agent tools (#1426) check panels their own way.
             .panelRefresh(PanelTabTarget(sessionID: rig.mine.id, tabID: PanelTabID(host: rig.mine.id.host, local: "pn"))),
@@ -585,7 +590,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 208
+    static let kindCount = 212
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -792,6 +797,10 @@ import PercolatorProtocol
         case .panelCheck: 204
         case .panelRenderAnswer: 205
         case .panelCatalog: 206
+        case .panelCustomize: 208
+        case .panelCompare: 209
+        case .panelKeepCustomized: 210
+        case .panelResetToBundled: 211
         case .daemonCancelDrain: 138
         case .slotsFollow: 139
         case .slotsUnfollow: 140

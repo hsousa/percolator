@@ -17,6 +17,8 @@ public enum PersonOnly: Hashable, Sendable {
              .sessionDetach, .heldMessageAnswer: .answer
         // #1416 (ADR 0050): a panel click may run a verb; only the person's own click does.
         case .panelAct: .answer
+        // #1430: they put, keep or trash the person's own panel. `panel.compare` only reads.
+        case .panelCustomize, .panelKeepCustomized, .panelResetToBundled: .answer
         case .pairingApprove: .approvable(summary: "Pair a new device with this Mac")
         case .invitationCreate: .approvable(summary: "Create an invitation to pair a device")
         case .remoteConfigure: .approvable(summary: "Change remote access")

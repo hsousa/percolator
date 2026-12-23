@@ -711,7 +711,7 @@ public final class Daemon: Sendable {
         let bundled = await BlockingIO.runToCompletion { BundledPanels.root(paths: paths, source: BundledPanels.source()) }
         let scriptRunner: @Sendable () -> URL? = { BundledExecutable.locate(PanelRunner.scriptRunnerName) }
         let panels = PanelService(
-            store: store, catalog: PanelCatalog(bundled: bundled, host: paths.panels),
+            store: store, catalog: PanelCatalog(bundled: bundled, host: paths.panels), origins: paths.panelOrigins,
             runner: PanelRunner(cacheRoot: paths.panelCache, scriptRunner: scriptRunner, environment: environment), hostID: hostID)
         await panels.start(visibility: visibility, hub: hub)
         return panels

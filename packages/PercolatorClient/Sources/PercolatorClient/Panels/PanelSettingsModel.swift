@@ -11,6 +11,8 @@ public final class PanelSettingsModel {
     /// Nil = nothing of the host's to list.
     public typealias HostCatalog = @MainActor () async throws -> [PanelInfo]?
     public typealias Approve = @MainActor (_ panel: String, _ hash: String) async throws -> Void
+    public typealias Customize = @MainActor (_ panel: String) async throws -> PanelInfo
+    public typealias Reset = @MainActor (_ panel: String) async throws -> Void
     public typealias SetSetting = @MainActor (_ key: String, _ value: HostSettingValue) async throws -> Void
 
     public let scope: PanelSettingsPresentation.Scope
@@ -28,16 +30,21 @@ public final class PanelSettingsModel {
     @ObservationIgnored private let hostCatalog: HostCatalog
     @ObservationIgnored private let approve: Approve
     @ObservationIgnored private let setSetting: SetSetting
+    @ObservationIgnored private let sendCustomize: Customize
+    @ObservationIgnored private let sendReset: Reset
 
     public init(
         scope: PanelSettingsPresentation.Scope, catalog: @escaping Catalog, hostCatalog: @escaping HostCatalog = { nil },
-        approve: @escaping Approve, setSetting: @escaping SetSetting
+        approve: @escaping Approve, setSetting: @escaping SetSetting,
+        customize: @escaping Customize = { _ in throw ClientError.unexpectedResponse }, reset: @escaping Reset = { _ in throw ClientError.unexpectedResponse }
     ) {
         self.scope = scope
         self.catalog = catalog
         self.hostCatalog = hostCatalog
         self.approve = approve
         self.setSetting = setSetting
+        sendCustomize = customize
+        sendReset = reset
     }
 
     /// `listsHostPanels`: whether a project's page also lists the host's (the list does, one panel's page doesn't).
@@ -54,7 +61,8 @@ public final class PanelSettingsModel {
                 guard let project else { throw ProtocolError(code: .invalidRequest, message: "Only a project's panels need approval") }
                 try await store.trustPanel(project: project, panel: panel, hash: hash)
             },
-            setSetting: { key, value in try await store.setHostSetting(key, value) })
+            setSetting: { key, value in try await store.setHostSetting(key, value) },
+            customize: { try await store.customizePanel($0) }, reset: { try await store.resetPanelToBundled($0) })
     }
 
     /// The panel `name` of the last answer.
@@ -92,6 +100,24 @@ public final class PanelSettingsModel {
         do {
             try await approve(approval.panel, approval.hash)
         } catch {
+            await load()
+            throw error
+        }
+        await load()
+    }
+
+    /// Copies the bundled `panel` to the host (#1430), then lists again: its page is the copy's.
+    public func customize(_ panel: String) async throws {
+        do { _ = try await sendCustomize(panel) } catch {
+            await load()
+            throw error
+        }
+        await load()
+    }
+
+    /// Moves the host's copy to the Trash (#1430), then lists again: the bundled panel is back.
+    public func resetToBundled(_ panel: String) async throws {
+        do { try await sendReset(panel) } catch {
             await load()
             throw error
         }

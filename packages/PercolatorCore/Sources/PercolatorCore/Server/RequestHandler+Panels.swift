@@ -65,6 +65,8 @@ extension RequestHandler {
             // A bare handler (tests) lists nothing, like `panel.list`.
             guard let panels else { return .panels([]) }
             return .panels(try await panels.catalog(params.projectID))
+        case .panelCustomize, .panelCompare, .panelKeepCustomized, .panelResetToBundled:
+            return try await handlePanelCustomize(request)
         case .panelCheck(let params):
             guard let panels else { return .failure(ProtocolError(code: .unsupported, message: "This host's Percolator can't run panels")) }
             return .panelChecked(try await panels.check(params))
@@ -76,6 +78,19 @@ extension RequestHandler {
         default:
             return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a panel request"))
         }
+    }
+
+    /// Customize and what follows from it (#1430): person only, tools are denied by `allows`'s default.
+    private func handlePanelCustomize(_ request: Request) async throws -> Response {
+        guard let panels else { return .failure(ProtocolError(code: .unsupported, message: "This host's Percolator can't run panels")) }
+        switch request {
+        case .panelCustomize(let params): return .panels([try await panels.customize(params.panel)])
+        case .panelCompare(let params): return .panelComparison(try await panels.compare(params.panel))
+        case .panelKeepCustomized(let params): try await panels.keepCustomized(params)
+        case .panelResetToBundled(let params): try await panels.resetToBundled(params.panel)
+        default: return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't about a bundled panel"))
+        }
+        return .accepted
     }
 
     /// `session.archive`; the panel runs of the sessions it archived (children too) stop (#1417).

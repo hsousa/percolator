@@ -24,7 +24,7 @@ import Testing
             let watching = FakeWatching()
             let clock = ManualClock()
             let panels = PanelService(
-                store: f.store, catalog: PanelCatalog(bundled: nil, host: f.paths.panels),
+                store: f.store, catalog: PanelCatalog(bundled: nil, host: f.paths.panels), origins: f.paths.panelOrigins,
                 runner: PanelRunner(environment: PanelFake.environment(data)), hostID: ManagerFixture.host, watching: watching,
                 clock: clock, coalesce: .zero)
             let handler = RequestHandler(

@@ -77,12 +77,12 @@ import Testing
     }
 
     /// The window's detail column (what the app shows for a selected session) once its bodies have settled.
-    func hosted() async -> Hosted {
-        let session = Self.session()
+    func hosted(_ session: Session = Self.session(), prepare: (AppModel) -> Void = { _ in }) async -> Hosted {
         let link = Link(session: session)
         let app = AppModel(options: F.options(), hosts: F.hosts(local: Connector(link: link)))
         app.hosts.startAll()
         #expect(await F.eventually { app.store.session(session.id) != nil })
+        prepare(app)
         let scene = SceneModel()
         scene.selectedSessionID = session.id
         let probe = BodyProbe()
@@ -129,6 +129,24 @@ import Testing
         await push(ticked, to: hosted)
         #expect(probe.count(.workspace) == workspace)
         #expect(probe.count(.tabBar(.main)) == main)
+        await hosted.close()
+    }
+
+    /// #1430: a loaded panel tab's menu (Customize…) names its panel only at the click.
+    @Test func aContextUsageUpsertReRunsNoTabBarWithALoadedPanel() async {
+        var session = Self.session()
+        let tab = PanelTabID(host: Self.host, local: "pn")
+        session.panelTabs = [PanelTab(id: tab, panel: "my-issues")]
+        session.layout = SessionLayout(main: [.agent(Self.agent), .panel(tab)], bottom: [.diff], bottomCollapsed: true)
+        let key = PanelTabKey(session: session.id, tab: tab)
+        let hosted = await hosted(session) { _ = $0.local.panelTabs.acquire(key) }
+        let probe = hosted.probe
+        let main = probe.count(.tabBar(.main))
+        var ticked = session
+        ticked.agents[0].context = ContextUsage(usedTokens: 1200, windowTokens: 200_000)
+        await push(ticked, to: hosted)
+        #expect(probe.count(.tabBar(.main)) == main)
+        hosted.app.local.panelTabs.release(key)
         await hosted.close()
     }
 

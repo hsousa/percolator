@@ -96,6 +96,8 @@ public final class PanelTabModel {
 
     public let key: PanelTabKey
     public private(set) var view: PanelView? { didSet { syncLoading() } }
+    /// The view's `customization`, apart: the tab's menu reads it without waking on every view (#1430).
+    public private(set) var customization: PanelCustomization?
     public private(set) var phase: Phase = .loading { didSet { syncLoading() } }
     public private(set) var selection: Set<String> = []
     /// The last failed act or state change, until dismissed or the next one.
@@ -335,6 +337,7 @@ public final class PanelTabModel {
     private func apply(_ view: PanelView) {
         let previous = self.view?.updatedAt
         self.view = view
+        if customization != view.customization { customization = view.customization }
         if unanswered { unanswered = false }
         if phase != .live { phase = .live }
         let runEnded = runSeen && !view.running

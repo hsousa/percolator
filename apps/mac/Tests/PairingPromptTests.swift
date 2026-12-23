@@ -259,6 +259,21 @@ enum PairingFixtures {
         #expect(scene.saveCopy == nil && scene.sheet(pairing: false) == nil)
     }
 
+    /// #1430: a panel's Compare sheet and Reset to Bundled question keep the prompt away and go with the host.
+    @Test func thePanelCompareSheetAndResetQuestionBlockThePromptAndGoWithTheHost() {
+        let scene = SceneModel()
+        let model = PanelCompareModel(panel: "prs", compare: { PanelComparison(panel: "prs", version: "v", files: []) }, keep: { _ in })
+        scene.panelCompare = model
+        #expect(scene.sheet(pairing: false) == .panelCompare && scene.hasOtherPresentation)
+        #expect(!scene.canPresentPairing(showingPairing: false))
+        scene.panelCompare = nil
+        scene.confirmingPanelReset = "prs"
+        #expect(scene.hasOtherPresentation && !scene.canPresentPairing(showingPairing: false))
+        scene.panelCompare = model
+        scene.selectHost(.remote("studio"))
+        #expect(scene.panelCompare == nil && scene.confirmingPanelReset == nil)
+    }
+
     @Test func aWindowShowingAnotherSheetCantPresentThePrompt() {
         let scene = SceneModel()
         #expect(scene.canPresentPairing(showingPairing: false))

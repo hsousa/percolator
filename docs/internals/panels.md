@@ -154,6 +154,30 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   `panels.projects.<local id>`. Overrides of panels that no longer exist stay until removed from Settings (clients
   list them as "Settings for missing panels").
 
+## Customize (#1430)
+
+- `PanelCopy` copies a panel folder into any panels folder: staged as `.<name>.copy-<uuid>` beside its place, hash-checked
+  against the source, then `renamex_np(RENAME_EXCL)` (`replacing`: `RENAME_SWAP`, never a moment without the entry). Links
+  stay links, a FIFO/socket/device is refused, limits are `PanelFolderHash`'s. #1476 adds targets on top.
+- `panel.customize` copies `bundled-panels/<name>` to `<home>/panel-origins/<name>` (the version it came from), then to
+  `panels/<name>`: cut short, it leaves an origin nothing uses, never a copy without one. Both folders get the same new id in
+  the extended attribute `com.butitworks.percolator.panel-copy` (`PanelCopy.mark(of:)`, no part of `PanelFolderHash`).
+- `PanelCustomizer.customization(of:)` compares names and bytes, never modes: no origin with the copy's mark (or one without
+  `panel.json`) = `replaced`, equal = `customized`, else `outdated`; nil when no bundled panel has the name. The copy's own
+  edits never count.
+- Origins are never pruned: one left behind matches no panel made later under the name, a copy that was away (moved, an
+  unmounted volume, the Trash) finds it again, and the next Customize of the name replaces it. A folder recreated by a tool
+  that drops extended attributes (a git checkout) reads `replaced`.
+- `PanelCustomizer` runs one operation at a time (its lock): a copy and its origin change together.
+- `panel.compare` = `PanelDiff` origin -> bundled, in memory (no git); its `version` digests the bundled files, and
+  `panel.keepCustomized` takes only the version in force (the daemon may have been updated under an open sheet).
+- `panel.customize|keepCustomized|resetToBundled` are the person's alone (`PersonOnly.answer`); `panel.compare` only reads.
+- `panel.resetToBundled` moves the copy to the Trash (`trashItem`, a fake in tests); a refused Trash
+  changes nothing. Customize and reset rerun the panel's tabs themselves: the panels folder may not have existed to be
+  watched. Keep Mine only updates `PanelView.customization`.
+- Clients offer by `PanelSettingsPresentation.bundledActions`: the host's Settings page (both apps) and the Mac tab's menu (from
+  the tab's model, so only once it has shown).
+
 ## Actions (#1424)
 
 - Each click is `panel.act` with its `PanelUserInput` and a `key` (the clicked control's id: `panel-action-<owner>-<n>`,

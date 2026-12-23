@@ -132,6 +132,23 @@ import PercolatorProtocol
         await model.stop()
     }
 
+    /// #1430: the tab's menu follows how the panel stands to the bundled one.
+    @Test func customizationFollowsTheView() async throws {
+        let source = FakeSource()
+        var view = Self.view(try Self.listTree())
+        view.customization = .bundled
+        source.answer = .success(view)
+        let model = await started(source)
+        #expect(model.customization == .bundled)
+        view.customization = .outdated
+        source.emit(view)
+        await waitUntil { model.customization == .outdated }
+        view.customization = nil
+        source.emit(view)
+        await waitUntil { model.customization == nil }
+        await model.stop()
+    }
+
     @Test func anEventBeforeTheAnswerWinsOverIt() async throws {
         let source = FakeSource()
         let newer = Self.view(try Self.tree(#"{"panelAPI":1,"body":{"kind":"empty","title":"New"}}"#), at: 5)

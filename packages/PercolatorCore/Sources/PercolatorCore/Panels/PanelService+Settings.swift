@@ -60,15 +60,18 @@ extension PanelService {
             checkout = Self.rootCheckout(of: found)
         }
         let catalog = catalog
-        let found = await BlockingIO.runToCompletion { [checkout] () -> [(PanelDefinition, PanelSource?, String?)] in
-            catalog.scope(checkout: checkout).map { definition, shadows in
-                (definition, shadows, definition.source == .project ? try? PanelFolderHash.hash(of: definition.folder) : nil)
+        let customizer = customizer
+        let found = await BlockingIO.runToCompletion { [checkout] () -> [(PanelDefinition, PanelSource?, String?, PanelCustomization?)] in
+            return catalog.scope(checkout: checkout).map { definition, shadows in
+                (definition, shadows, definition.source == .project ? try? PanelFolderHash.hash(of: definition.folder) : nil,
+                 customizer.customization(of: definition))
             }
         }
         let scope: PanelScope = project.map { .project($0.id) } ?? .host
-        return found.map { definition, shadows, hash in
+        return found.map { definition, shadows, hash, customization in
             var info = PanelInfo(name: definition.name, source: PanelInfo.Source(rawValue: definition.source.rawValue), folder: definition.folder.path)
             info.shadows = shadows.flatMap { PanelInfo.Source(rawValue: $0.rawValue) }
+            info.customization = customization
             switch definition.manifest {
             case .success(let manifest):
                 info.title = manifest.title

@@ -56,6 +56,8 @@ struct RootView: View {
                 DiskReclaimSheet(model: model) { scene.diskReclaim = nil }
             case .saveCopy(let request):
                 SaveCopySheet(model: request.model, saved: { path in savedCopy(path, of: request) }, cancel: { scene.saveCopy = nil })
+            case .panelCompare(let model):
+                PanelCompareSheet(model: model) { _ in if scene.panelCompare === model { scene.panelCompare = nil } }
             case .personApproval(let model):
                 PersonApprovalSheet(model: model)
             }
@@ -178,7 +180,29 @@ struct RootView: View {
         } message: { kept in
             Text(kept.message)
         }
+        // Reset to Bundled… (a panel tab's menu, #1430).
+        .confirmationDialog(
+            Text(verbatim: PanelSettingsPresentation.resetTitle(scene.confirmingPanelReset ?? "")), isPresented: panelResetBinding,
+            titleVisibility: .visible, presenting: scene.confirmingPanelReset
+        ) { panel in
+            Button("Reset to Bundled", role: .destructive) { resetPanel(panel) }.accessibilityIdentifier("panel-reset-confirm")
+            Button("Cancel", role: .cancel) { scene.confirmingPanelReset = nil }
+        } message: { _ in
+            Text(verbatim: PanelSettingsPresentation.resetMessage)
+        }
         .providerLossAlert(scene: scene, app: app)
+    }
+
+    private var panelResetBinding: Binding<Bool> {
+        Binding(get: { scene.confirmingPanelReset != nil }, set: { if !$0 { scene.confirmingPanelReset = nil } })
+    }
+
+    private func resetPanel(_ panel: String) {
+        scene.confirmingPanelReset = nil
+        let store = host.store
+        Task {
+            do { try await store.resetPanelToBundled(panel) } catch { scene.errorMessage = ErrorMessage.text(for: error) }
+        }
     }
 
     private var detachBinding: Binding<Bool> {
@@ -231,6 +255,7 @@ struct RootView: View {
                 case .trustReview: return scene.trustReview.map(WindowSheetItem.trustReview)
                 case .diskReclaim: return scene.diskReclaim.map(WindowSheetItem.diskReclaim)
                 case .saveCopy: return scene.saveCopy.map(WindowSheetItem.saveCopy)
+                case .panelCompare: return scene.panelCompare.map(WindowSheetItem.panelCompare)
                 case .addHost: return .addHost
                 // Last: never over another sheet (they wait behind them, kept by `SceneSideEffects`).
                 case nil: return personApprovalItem
@@ -242,6 +267,7 @@ struct RootView: View {
                 case .trustReview: scene.trustReview = nil
                 case .diskReclaim: scene.diskReclaim = nil
                 case .saveCopy: scene.saveCopy = nil
+                case .panelCompare: scene.panelCompare = nil
                 case .addHost: scene.showsAddHost = false
                 case .pairing, nil: break
                 }
@@ -631,6 +657,7 @@ private enum WindowSheetItem: Identifiable {
     case addHost
     case diskReclaim(DiskReclaimModel)
     case saveCopy(SceneModel.SaveCopyRequest)
+    case panelCompare(PanelCompareModel)
     case personApproval(PersonApprovalSheetModel)
 
     var id: String {
@@ -640,6 +667,7 @@ private enum WindowSheetItem: Identifiable {
         case .addHost: "add-host"
         case .diskReclaim(let model): "disk-reclaim-\(model.id)"
         case .saveCopy(let request): "save-copy-\(request.id)"
+        case .panelCompare(let model): "panel-compare-\(ObjectIdentifier(model))"
         case .personApproval(let model): "person-approval-\(model.request.id)"
         }
     }

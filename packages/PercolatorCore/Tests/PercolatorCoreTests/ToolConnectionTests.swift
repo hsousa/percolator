@@ -58,7 +58,7 @@ import PercolatorClient
             manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, files: fileService, hostID: ManagerFixture.host,
             gate: .test, browser: browser, panels: panelData.map { data in
                 PanelService(
-                    store: f.store, catalog: PanelCatalog(bundled: nil, host: f.paths.panels),
+                    store: f.store, catalog: PanelCatalog(bundled: nil, host: f.paths.panels), origins: f.paths.panelOrigins,
                     runner: PanelRunner(environment: PanelFake.environment(data)), hostID: ManagerFixture.host, watching: FakeWatching())
             }
         )

@@ -69,7 +69,7 @@ public struct DiffFileView: View {
                     .padding(.trailing, Spacing.m)
             }
         }
-        .background { DiffLineBackgrounds(kinds: rows.map(\.background)) }
+        .background { DiffLineBackgrounds(kinds: rows.map(\.background), lineHeight: height) }
     }
 
     /// The gutter column: each row's old and new numbers right-aligned in `digits` columns and its marker; a hunk header's
@@ -233,13 +233,13 @@ struct DiffLineBackgrounds: View {
     }
 
     let kinds: [Kind]
+    /// The columns' exact line height, never a share of the space: an always-shown scroll bar under the code adds to that.
+    let lineHeight: CGFloat
 
     var body: some View {
         Canvas { context, size in
-            guard !kinds.isEmpty else { return }
-            let height = size.height / CGFloat(kinds.count)
             for (index, kind) in kinds.enumerated() {
-                let band = Path(CGRect(x: 0, y: CGFloat(index) * height, width: size.width, height: height))
+                let band = Path(CGRect(x: 0, y: CGFloat(index) * lineHeight, width: size.width, height: lineHeight))
                 switch kind {
                 case .hunkHeader: context.fill(band, with: .style(.quaternary.opacity(0.4)))
                 case .line(.context): continue

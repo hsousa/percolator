@@ -1,0 +1,2 @@
+INTERNAL: Panels: Customize a bundled panel, then compare or reset it when it changes. (#1430)
+FIXED mac: Diffs: the line colors stay on their lines when scroll bars always show. (#1430)

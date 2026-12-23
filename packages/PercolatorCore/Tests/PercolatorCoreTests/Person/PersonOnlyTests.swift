@@ -26,6 +26,15 @@ import PercolatorProtocol
         #expect(PersonOnly.candidate(.panelSetState(PanelSetStateParams(sessionID: session, tabID: tab, state: [:]))) == nil)
     }
 
+    /// #1430: these put, keep or trash the person's own panel, so a process an agent started never does; comparing only reads.
+    @Test func changingACustomizedPanelIsThePersons() {
+        let panel = PanelBundledParams(panel: "prs")
+        #expect(PersonOnly.candidate(.panelCustomize(panel)) == .answer)
+        #expect(PersonOnly.candidate(.panelKeepCustomized(PanelKeepCustomizedParams(panel: "prs", version: "v"))) == .answer)
+        #expect(PersonOnly.candidate(.panelResetToBundled(panel)) == .answer)
+        #expect(PersonOnly.candidate(.panelCompare(panel)) == nil)
+    }
+
     /// #1417: approving a project panel lets its program run, like trusting a project's commands: approvable, never open.
     @Test func approvingAProjectPanelIsThePersons() {
         let session = SessionID(host: Self.agent.host, local: "s")

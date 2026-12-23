@@ -83,6 +83,45 @@ extension DaemonStore {
         }
     }
 
+    /// `panel.customize` (#1430): copies the bundled `panel` to the host, answering the copy. Its open tabs rerun. Only ever
+    /// from the person's own click or tap, as the three below.
+    public func customizePanel(_ panel: String) async throws -> PanelInfo {
+        switch try await send(.panelCustomize(PanelBundledParams(panel: panel))) {
+        case .panels(let panels):
+            guard let copy = panels.first else { throw ClientError.unexpectedResponse }
+            return copy
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
+    /// `panel.compare` (#1430): what changed in the bundled `panel` since the host's copy was made.
+    public func comparePanel(_ panel: String) async throws -> PanelComparison {
+        switch try await send(.panelCompare(PanelBundledParams(panel: panel))) {
+        case .panelComparison(let comparison): return comparison
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
+    /// `panel.keepCustomized` (#1430): the bundled `panel` at `version` was seen, the copy stays.
+    public func keepCustomizedPanel(_ panel: String, version: String) async throws {
+        try await sendPlain(.panelKeepCustomized(PanelKeepCustomizedParams(panel: panel, version: version)))
+    }
+
+    /// `panel.resetToBundled` (#1430): the host's `panel` goes to the host's Trash and the bundled one is back.
+    public func resetPanelToBundled(_ panel: String) async throws {
+        try await sendPlain(.panelResetToBundled(PanelBundledParams(panel: panel)))
+    }
+
+    private func sendPlain(_ request: Request) async throws {
+        switch try await send(request) {
+        case .accepted: return
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
     /// `panel.refresh` (#1419): rerun the tab now (the panel menu's Refresh, the error banner's Retry). Only ever from the
     /// person's own click or tap.
     public func refreshPanel(session: SessionID, tab: PanelTabID) async throws {

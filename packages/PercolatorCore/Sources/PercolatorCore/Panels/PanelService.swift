@@ -86,6 +86,7 @@ actor PanelService {
 
     let store: StateStore
     let catalog: PanelCatalog
+    let customizer: PanelCustomizer
     let runner: PanelRunner
     let hostID: HostID
     private let watching: any FileWatching
@@ -112,14 +113,15 @@ actor PanelService {
     private let log = Logger(subsystem: "dev.percolator.daemon", category: "panels")
 
     init(
-        store: StateStore, catalog: PanelCatalog, runner: PanelRunner, hostID: HostID,
+        store: StateStore, catalog: PanelCatalog, origins: URL, runner: PanelRunner, hostID: HostID,
         watching: any FileWatching = FSEventsWatching(latency: 0.2, youthRescans: nil), now: @escaping @Sendable () -> Date = Date.init,
         clock: any Clock<Duration> = ContinuousClock(), coalesce: Duration = PanelRefreshScheduler.defaultCoalesce,
-        renderers: PanelRenderers? = nil
+        renderers: PanelRenderers? = nil, trash: @escaping @Sendable (URL) throws -> Void = PanelCustomizer.moveToTrash
     ) {
         self.renderers = renderers ?? PanelRenderers(clock: clock)
         self.store = store
         self.catalog = catalog
+        customizer = PanelCustomizer(catalog: catalog, origins: origins, trash: trash)
         self.runner = runner
         self.hostID = hostID
         self.watching = watching
@@ -259,6 +261,26 @@ actor PanelService {
         }
     }
 
+    /// Reruns every tab of `panel` that has run (its folder came or went, #1430).
+    func rerun(panel: String) async {
+        for target in await targets(of: panel) { schedule(target, trigger: .reload) }
+    }
+
+    /// What the tabs of `panel` offer changed without a run.
+    func updateCustomization(of panel: String, from: PanelCustomization, to: PanelCustomization) async {
+        for target in await targets(of: panel) {
+            await update(target.tabID) { if $0.customization == from { $0.customization = to } }
+        }
+    }
+
+    private func targets(of panel: String) async -> [PanelTabTarget] {
+        var targets: [PanelTabTarget] = []
+        for target in entries.values.map({ PanelTabTarget(sessionID: $0.view.sessionID, tabID: $0.view.tabID) }) {
+            if (try? await store.panelTab(target.tabID, in: target.sessionID))?.panel == panel { targets.append(target) }
+        }
+        return targets.filter { entries[$0.tabID] != nil }
+    }
+
     /// Stops every run (returning once each program is gone) and watch, and refuses new ones (daemon stop).
     func stop() async {
         stopped = true
@@ -332,13 +354,15 @@ actor PanelService {
         let (session, project, checkout) = place
         follow(session)
         let catalog = catalog
-        let lookup = await BlockingIO.runToCompletion { () -> (PanelDefinition?, String?) in
-            guard let definition = catalog.definition(named: tab.panel, checkout: checkout) else { return (nil, nil) }
-            guard definition.source == .project else { return (definition, nil) }
-            return (definition, try? PanelFolderHash.hash(of: definition.folder))
+        let customizer = customizer
+        let lookup = await BlockingIO.runToCompletion { () -> (PanelDefinition?, String?, PanelCustomization?) in
+            guard let definition = catalog.definition(named: tab.panel, checkout: checkout) else { return (nil, nil, nil) }
+            guard definition.source == .project else { return (definition, nil, customizer.customization(of: definition)) }
+            return (definition, try? PanelFolderHash.hash(of: definition.folder), nil)
         }
         guard isCurrent(target.tabID, generation) else { return .notRun(Self.superseded) }
         watch(roots: catalog.roots(checkout: checkout).map(\.0), for: target.tabID)
+        entries[target.tabID]?.view.customization = lookup.2
         guard let definition = lookup.0 else {
             setRefresh(target.tabID, panel: nil, scope: .host, spec: nil, checkout: checkout)
             describe(target.tabID, folder: nil, problem: .notFound)

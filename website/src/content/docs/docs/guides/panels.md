@@ -16,6 +16,8 @@ covers:
   - packages/PercolatorProtocol/Sources/PercolatorProtocol/PanelComponents.swift
   - packages/PercolatorCore/Sources/PercolatorMCPKit/PanelTools.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Panels/BundledPanels.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Panels/PanelCustomizer.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/Panels/PanelCompareSheet.swift
   - packages/PercolatorCore/Sources/PercolatorPanelsKit/**
   - packages/PercolatorCore/BundledPanels/**
 ---
@@ -69,9 +71,22 @@ look at the issue. Change both prompts in **Settings > Panels > My issues**, und
 `{url}` are replaced. The text filter narrows the list as you type, matching any part of a word in the title, number,
 repository, author or labels.
 
-My issues is an ordinary [JavaScript panel](#javascript-panels). To change it, copy its folder,
-`~/.percolator/bundled-panels/my-issues`, to `~/.percolator/panels/my-issues` and edit the copy. Your copy replaces the
-bundled one. It also makes a good starting point for a panel over another tool's command line.
+My issues is an ordinary [JavaScript panel](#javascript-panels), so you can [customize it](#customize-a-bundled-panel). It
+also makes a good starting point for a panel over another tool's command line.
+
+## Customize a bundled panel
+
+To change a bundled panel, choose **Customize** on its page in **Settings > Panels**, or in its tab's context menu on the
+Mac. Percolator copies its folder to `~/.percolator/panels` under the same name, and your copy replaces the bundled one
+everywhere, open tabs included. Its settings carry over. The panel's page then shows your copy's folder: edit the files
+there.
+
+Updates to Percolator never touch your copy. When the bundled panel changes, the panel's page and tab menu say **Bundled
+version updated**. **Compare** shows what changed in the bundled panel, not your own edits, so you can bring over what
+you want. **Keep Mine** hides the notice until the bundled panel changes again.
+
+**Reset to Bundled** moves your copy to the Trash of the Mac it is on and brings the bundled panel back. It also works for
+a copy you made by hand, but Percolator can't compare one of those.
 
 ## A first panel
 

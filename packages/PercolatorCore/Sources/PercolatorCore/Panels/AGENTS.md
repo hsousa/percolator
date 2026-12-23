@@ -22,5 +22,9 @@ Read `docs/internals/panels.md` Runner, Props, Refresh and Actions before changi
   + script, `run: ["percolator-panels", "<x>.js"]`), never Swift; `BundledPanelsTests` runs every one. Bundled panels run
   as host panels: no approval, host-scope overrides. `percolator-panels` in `run[0]` is ONLY the runner beside the
   daemon (`PanelRunner.command`), never a PATH lookup.
+- Customize (#1430): `PanelCopy` = the ONE copy of a panel folder (staged, renamed whole, never over an existing entry);
+  `PanelCustomizer` alone writes `<home>/panel-origins`. Never put the origin in the copy, never delete a host panel (Trash
+  only). `panel.customize|compare|keepCustomized|resetToBundled` are tool-denied. Read `docs/internals/panels.md` Customize
+  before changing them.
 - Schema (#1431): a new tree field or kind, verb or `panel.json` key needs its `PanelSchema` entry and a `PERCOLATOR_RECORD_SCHEMAS=1` run of `PanelSchemaTests` (the website's copies); the authoring guide (`website/.../guides/panels.md`) says it. Never hand-edit a schema file.
 - Context state (#1479): `panel.json` `context` adds read-only fields to stdin only (never env, never a write path or token). A new field = a `PanelContextField` case with its refresh `Event`, a bound (`PanelContextState.max*` + `…Truncated`), its `PanelSchema` entry and guide text. A tab's `sessions` rerun is judged against what its OWN last run was given (`PanelSessionsGiven` in its entry), never a shared record; state is read after `setRefresh`.

@@ -214,6 +214,7 @@ public enum PanelSettingsPresentation {
         if let shadows = info.shadows, info.source != .bundled {
             parts.append(shadows == .bundled ? "Replaces the bundled one" : "Replaces This Mac's")
         }
+        if !inProject, info.customization == .outdated { parts.append(outdatedTitle) }
         if inProject {
             parts.append(projectSummary(info.name, scope: scope, settings: settings))
         } else if info.error == nil {
@@ -221,6 +222,36 @@ public enum PanelSettingsPresentation {
         }
         return parts.joined(separator: " · ")
     }
+
+    // MARK: Customize (#1430)
+
+    /// A customized panel whose bundled one changed since: its row, page and tab menu say so.
+    public static let outdatedTitle = "Bundled version updated"
+
+    /// What a panel's page and tab menu offer for how it stands to the bundled one.
+    public enum BundledAction: Hashable, Sendable { case customize, compare, reset }
+
+    public static func bundledActions(_ customization: PanelCustomization?) -> [BundledAction] {
+        switch customization {
+        case nil: []
+        case .bundled: [.customize]
+        case .replaced, .customized: [.reset]
+        case .outdated: [.compare, .reset]
+        }
+    }
+
+    /// The page's words below those actions: what they do, before the click.
+    public static func bundledNote(_ customization: PanelCustomization) -> String {
+        switch customization {
+        case .bundled: "Customize makes a copy in your panels folder that you can edit. Percolator then uses your copy instead of the bundled panel, until you reset it."
+        case .replaced: "This panel replaces the bundled one of the same name."
+        case .customized: "This is your copy of the bundled panel. Edit the files in its folder to change it."
+        case .outdated: "The bundled panel changed since you customized it. Your copy stays as it is."
+        }
+    }
+
+    public static func resetTitle(_ panel: String) -> String { "Reset \u{201C}\(panel)\u{201D} to the bundled panel?" }
+    public static let resetMessage = "Your copy moves to the Trash on the Mac it is on. Its settings stay."
 
     /// What a project sets for a host panel: `1 prop, refresh set here`.
     static func projectSummary(_ panel: String, scope: Scope, settings: HostSettings?) -> String {

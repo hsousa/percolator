@@ -56,16 +56,52 @@ struct PanelTabSurface: View {
     }
 }
 
-/// The panel menu of a panel tab's context menu (#1419): Refresh, and Reveal Source for This Mac's panels.
+/// The panel menu of a panel tab's context menu (#1419): Refresh, Reveal Source for This Mac's panels, and Customize,
+/// Compare and Reset to Bundled (#1430), known once the tab has shown.
 @MainActor
 struct PanelTabMenu {
     /// Nil from a daemon that doesn't know `panel.refresh` (older, inside the protocol window).
     let refresh: (() -> Void)?
     let revealSource: (() -> Void)?
+    let bundledActions: [PanelSettingsPresentation.BundledAction]
+    let performBundled: (PanelSettingsPresentation.BundledAction) -> Void
+
+    var isEmpty: Bool { refresh == nil && revealSource == nil && bundledActions.isEmpty }
+
+    static func title(_ action: PanelSettingsPresentation.BundledAction) -> LocalizedStringKey {
+        switch action {
+        case .customize: "Customize"
+        case .compare: "Compare with Bundled Version…"
+        case .reset: "Reset to Bundled…"
+        }
+    }
+
+    /// Customize runs at once; the others ask in the window.
+    private static func perform(_ action: PanelSettingsPresentation.BundledAction, panel: String, host: HostScope, scene: SceneModel) {
+        let store = host.store
+        switch action {
+        case .customize:
+            Task {
+                do {
+                    _ = try await store.customizePanel(panel)
+                } catch {
+                    scene.errorMessage = ErrorMessage.text(for: error)
+                }
+            }
+        case .compare: scene.panelCompare = PanelCompareModel(store: store, panel: panel)
+        case .reset: scene.confirmingPanelReset = panel
+        }
+    }
 
     init?(surface: Surface, sessionID: SessionID, host: HostScope, scene: SceneModel) {
         guard case .panel(let tabID) = surface else { return nil }
         let store = host.store
+        let model = host.panelTabs.existing(PanelTabKey(session: sessionID, tab: tabID))
+        bundledActions = PanelSettingsPresentation.bundledActions(model?.customization)
+        // The name is read at the click: `tab` reads the session, which the tab bar's body never does (#634).
+        performBundled = { action in
+            if let panel = model?.tab?.panel { Self.perform(action, panel: panel, host: host, scene: scene) }
+        }
         refresh = store.supports(method: "panel.refresh") ? {
             Task {
                 do { try await host.panelRefresher.refresh(PanelTabKey(session: sessionID, tab: tabID)) } catch { scene.errorMessage = ErrorMessage.text(for: error) }

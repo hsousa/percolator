@@ -262,9 +262,11 @@ You rarely edit these by hand. **Settings > Panels** lists the panels on a host:
 `~/.percolator/panels`, noting a bundled panel that one of yours replaces. A project's own panels, from
 `.percolator/panels` in its folder, are under **Panels** in the project's settings, where you can also approve one that
 waits for approval. Below them are the host's panels as that project uses them: set a prop or the refresh there and only
-that project changes. A host panel's page names the projects with their own settings for it. Each panel's page lists what its buttons can do (its
+that project changes. A host panel's page names the projects with their own settings for it. Each panel's page shows where it comes from and where its folder is, lists what its buttons can do (its
 [capabilities](/percolator/docs/guides/panels/#capabilities)), edits its props, sets how it refreshes while hidden and how
-often, shows its last run with its output and any warnings, and shows where its folder is.
+often, and shows its last run with its output and any warnings. A bundled panel's page also has
+**Customize**, and your copy's page **Compare** and **Reset to Bundled**; see
+[Customize a bundled panel](/percolator/docs/guides/panels/#customize-a-bundled-panel).
 
 Choosing Default or **Reset to Default** (in a project, This Mac's or **Reset to This Mac's**) removes the key, and removing a project removes its `projects` entry. Settings for a panel that was
 removed or renamed are kept: the Panels page lists them under **Settings for missing panels**, with Remove.

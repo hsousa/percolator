@@ -306,11 +306,13 @@ public struct PanelView: Codable, Hashable, Sendable {
     /// Each click in progress or failed, by its `PanelActParams.key`; nil = none. Malformed entries are dropped. Added in
     /// 207 (#1424).
     public var acts: [String: PanelActState]?
+    /// How the panel stands to the bundled one of its name (#1430), as the tab's last run found it. Added in 224.
+    public var customization: PanelCustomization?
 
     public init(
         sessionID: SessionID, tabID: PanelTabID, tree: PanelTree? = nil, running: Bool = false, error: PanelRunError? = nil,
         updatedAt: Date? = nil, approval: PanelApproval? = nil, folder: String? = nil, problem: PanelProblem? = nil,
-        acts: [String: PanelActState]? = nil
+        acts: [String: PanelActState]? = nil, customization: PanelCustomization? = nil
     ) {
         self.sessionID = sessionID
         self.tabID = tabID
@@ -322,9 +324,10 @@ public struct PanelView: Codable, Hashable, Sendable {
         self.folder = folder
         self.problem = problem
         self.acts = acts
+        self.customization = customization
     }
 
-    private enum CodingKeys: String, CodingKey { case sessionID, tabID, tree, running, error, updatedAt, approval, folder, problem, acts }
+    private enum CodingKeys: String, CodingKey { case sessionID, tabID, tree, running, error, updatedAt, approval, folder, problem, acts, customization }
 
     /// Tolerant: a tree, error or date that doesn't decode reads nil, a missing `running` false.
     public init(from decoder: any Decoder) throws {
@@ -339,6 +342,7 @@ public struct PanelView: Codable, Hashable, Sendable {
         folder = container.lossy(forKey: .folder)
         problem = container.lossy(forKey: .problem)
         acts = container.decodeLossyActs(forKey: .acts)
+        customization = container.lossy(forKey: .customization)
     }
 }
 

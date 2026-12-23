@@ -72,6 +72,10 @@ public struct ProtocolFeature: Hashable, Sendable {
         ProtocolFeature(method: "panel.render.answer", since: 211),
         ProtocolFeature(method: "panel.catalog", since: 213),
         ProtocolFeature(method: "simulator.pointer", since: 223),
+        ProtocolFeature(method: "panel.customize", since: 224),
+        ProtocolFeature(method: "panel.compare", since: 224),
+        ProtocolFeature(method: "panel.keepCustomized", since: 224),
+        ProtocolFeature(method: "panel.resetToBundled", since: 224),
     ]
 
     /// Whether a peer speaking `peerVersion` knows `method`: true for any method without an entry in `table`.

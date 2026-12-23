@@ -104,7 +104,7 @@ enum BundledPanels {
     }
 
     /// A shipped panel's files by name; a subfolder or symlink in it is skipped, too many or too big is an error.
-    private static func regularFiles(in folder: URL) throws -> [String: Data] {
+    static func regularFiles(in folder: URL) throws -> [String: Data] {
         var files: [String: Data] = [:]
         for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) where name != ".DS_Store" {
             let file = folder.appending(path: name, directoryHint: .notDirectory)

@@ -53,12 +53,14 @@ public struct PanelInfo: Codable, Hashable, Sendable {
     public var propFields: [PanelProp]?
     /// The value in force of every declared prop: the one set in Settings, else the default (#1486). Added in 218.
     public var propValues: [String: JSONValue]?
+    /// `panel.catalog` only: how the panel stands to the bundled one of its name (#1430). Added in 224.
+    public var customization: PanelCustomization?
 
     public init(
         name: String, title: String? = nil, symbol: String? = nil, source: Source?, folder: String, error: String? = nil,
         needsApproval: Bool = false, props: [String: JSONValue]? = nil, shadows: Source? = nil, refresh: PanelRefreshInfo? = nil,
         lastRun: PanelLastRun? = nil, approval: PanelApproval? = nil, capabilities: [String]? = nil, propFields: [PanelProp]? = nil,
-        propValues: [String: JSONValue]? = nil
+        propValues: [String: JSONValue]? = nil, customization: PanelCustomization? = nil
     ) {
         self.name = name
         self.title = title
@@ -75,11 +77,12 @@ public struct PanelInfo: Codable, Hashable, Sendable {
         self.capabilities = capabilities
         self.propFields = propFields
         self.propValues = propValues
+        self.customization = customization
     }
 
     private enum CodingKeys: String, CodingKey {
         case name, title, symbol, source, folder, error, needsApproval, props, shadows, refresh, lastRun, approval, capabilities, propFields
-        case propValues
+        case propValues, customization
     }
 
     /// Tolerant: an unknown source and malformed optional fields read nil, a missing `needsApproval` false.
@@ -100,6 +103,7 @@ public struct PanelInfo: Codable, Hashable, Sendable {
         capabilities = container.lossy(forKey: .capabilities)
         propFields = container.decodeLossyList(PanelProp.self, forKey: .propFields)
         propValues = container.lossy(forKey: .propValues)
+        customization = container.lossy(forKey: .customization)
     }
 }
 

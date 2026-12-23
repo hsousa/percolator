@@ -24,7 +24,9 @@ import PercolatorProtocol
             let watching = FakeWatching()
             let panels = PanelService(
                 store: f.store, catalog: PanelCatalog(bundled: bundled ? f.temp.url.appending(path: "bundled", directoryHint: .isDirectory) : nil, host: f.paths.panels),
-                runner: PanelRunner(environment: PanelFake.environment(data)), hostID: ManagerFixture.host, watching: watching)
+                origins: f.paths.panelOrigins,
+                runner: PanelRunner(environment: PanelFake.environment(data)), hostID: ManagerFixture.host, watching: watching,
+                trash: PanelFake.trash(into: f.temp.url.appending(path: "trash", directoryHint: .isDirectory)))
             let handler = RequestHandler(
                 manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, files: FileService(store: f.store, clock: ManualClock()),
                 hostID: ManagerFixture.host, gate: .test, panels: panels,

@@ -126,10 +126,11 @@ public struct PanelSettingsRowLabel: View {
     }
 }
 
-/// One panel's Settings page (#1429, `panel-settings-detail`): the approval it waits for (project panels), its
-/// props (`PanelPropsSections`), the refresh while hidden and interval overrides (host settings; Default removes them), its last run with Show Output, and where
-/// it lives (Reveal in Finder on This Mac, else Copy Path). A host panel in a project (#1516) shows its source, props and
-/// refresh only: the rest is the host's. Reads its own catalog on appear.
+/// One panel's Settings page (#1429, `panel-settings-detail`): the approval it waits for (project panels), what it is and
+/// where it lives, on the host's page with Customize, Compare and Reset to Bundled (#1430), its props (`PanelPropsSections`),
+/// the refresh while hidden and interval overrides (host settings; Default removes them), and its last run with Show Output.
+/// A host panel in a project (#1516) shows its source, props and refresh only: the rest is the host's. Reads its own catalog
+/// on appear.
 public struct PanelSettingsDetail: View {
     let name: String
     let store: DaemonStore
@@ -138,6 +139,8 @@ public struct PanelSettingsDetail: View {
     let reveal: ((String) -> Void)?
     @State private var model: PanelSettingsModel
     @State private var showsOutput = false
+    @State private var comparing: PanelCompareModel?
+    @State private var confirmsReset = false
 
     /// `reveal`: shows the folder in Finder (This Mac's only); nil offers Copy Path.
     public init(
@@ -182,16 +185,7 @@ public struct PanelSettingsDetail: View {
                     .accessibilityIdentifier("panel-settings-approve")
             }
         }
-        Section {
-            LabeledContent(loc("Source")) { Text(verbatim: sourceText(info)) }
-            if let error = info.error {
-                Text(verbatim: error).foregroundStyle(.red).accessibilityIdentifier("panel-settings-error")
-            }
-            if model.scope == .host,
-               let note = PanelSettingsPresentation.projectsNote(info.name, projects: store.projects, settings: store.hostSettings) {
-                Text(verbatim: note).foregroundStyle(.secondary).accessibilityIdentifier("panel-settings-projects-note")
-            }
-        }
+        about(info)
         if !inProject, let lines = PanelCapabilityText.lines(info.capabilities) {
             Section {
                 ForEach(lines) { line in
@@ -203,9 +197,84 @@ public struct PanelSettingsDetail: View {
         }
         PanelPropsSections(info: info, model: model, settings: store.hostSettings, editable: editable, run: run)
         if info.error == nil { refresh(info) }
-        if !inProject {
-            lastRun(info)
-            folder(info)
+        if !inProject { lastRun(info) }
+    }
+
+    /// What the panel is, where it came from and where it lives (Reveal in Finder on This Mac, else Copy Path), with what
+    /// the host's page offers for a bundled one (#1430).
+    private func about(_ info: PanelInfo) -> some View {
+        let customization = model.scope == .host ? info.customization : nil
+        return Section {
+            LabeledContent(loc("Source")) { Text(verbatim: sourceText(info)) }
+            if !inProject {
+                LabeledContent(loc("Folder")) {
+                    Text(verbatim: info.folder)
+                        .textSelection(.enabled)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                        .accessibilityIdentifier("panel-settings-folder")
+                }
+            }
+            if let error = info.error {
+                Text(verbatim: error).foregroundStyle(.red).accessibilityIdentifier("panel-settings-error")
+            }
+            if model.scope == .host,
+               let note = PanelSettingsPresentation.projectsNote(info.name, projects: store.projects, settings: store.hostSettings) {
+                Text(verbatim: note).foregroundStyle(.secondary).accessibilityIdentifier("panel-settings-projects-note")
+            }
+            if customization == .outdated {
+                Label {
+                    Text(verbatim: PanelSettingsPresentation.outdatedTitle).accessibilityIdentifier("panel-settings-outdated")
+                } icon: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                }
+            }
+            if !inProject { folderButton(info) }
+            bundledButtons(info, PanelSettingsPresentation.bundledActions(customization)).disabled(!editable)
+        } footer: {
+            if let customization {
+                Text(verbatim: PanelSettingsPresentation.bundledNote(customization)).accessibilityIdentifier("panel-settings-bundled-note")
+            }
+        }
+        .sheet(item: $comparing) { compare in
+            PanelCompareSheet(model: compare) { kept in
+                comparing = nil
+                if kept { Task { await model.load() } }
+            }
+        }
+    }
+
+    @ViewBuilder private func folderButton(_ info: PanelInfo) -> some View {
+        if let reveal {
+            Button(loc("Reveal in Finder")) { reveal(info.folder) }.accessibilityIdentifier("panel-settings-reveal")
+        } else {
+            Button(loc("Copy Path")) { PlatformServices.copyText(info.folder) }.accessibilityIdentifier("panel-settings-copy-path")
+        }
+    }
+
+    /// Customize, or Compare and Reset to Bundled (#1430).
+    @ViewBuilder private func bundledButtons(_ info: PanelInfo, _ actions: [PanelSettingsPresentation.BundledAction]) -> some View {
+        if actions.contains(.customize) {
+            Button(loc("Customize")) { run { [model] in try await model.customize(info.name) } }
+                .accessibilityIdentifier("panel-settings-customize")
+        }
+        if actions.contains(.compare) {
+            Button(loc("Compare…")) { comparing = PanelCompareModel(store: store, panel: info.name) }
+                .accessibilityIdentifier("panel-settings-compare")
+        }
+        if actions.contains(.reset) {
+            Button(loc("Reset to Bundled…"), role: .destructive) { confirmsReset = true }
+                .accessibilityIdentifier("panel-settings-reset-bundled")
+                .confirmationDialog(
+                    Text(verbatim: PanelSettingsPresentation.resetTitle(PanelSettingsPresentation.title(of: info))),
+                    isPresented: $confirmsReset, titleVisibility: .visible
+                ) {
+                    Button(loc("Reset to Bundled"), role: .destructive) { run { [model] in try await model.resetToBundled(info.name) } }
+                        .accessibilityIdentifier("panel-reset-confirm")
+                    Button(loc("Cancel"), role: .cancel) {}
+                } message: {
+                    Text(verbatim: PanelSettingsPresentation.resetMessage)
+                }
         }
     }
 
@@ -213,23 +282,6 @@ public struct PanelSettingsDetail: View {
     private var inProject: Bool {
         if case .hostPanel = model.scope { return true }
         return false
-    }
-
-    private func folder(_ info: PanelInfo) -> some View {
-        Section {
-            Text(verbatim: info.folder)
-                .textSelection(.enabled)
-                .lineLimit(2)
-                .truncationMode(.middle)
-                .accessibilityIdentifier("panel-settings-folder")
-            if let reveal {
-                Button(loc("Reveal in Finder")) { reveal(info.folder) }.accessibilityIdentifier("panel-settings-reveal")
-            } else {
-                Button(loc("Copy Path")) { PlatformServices.copyText(info.folder) }.accessibilityIdentifier("panel-settings-copy-path")
-            }
-        } header: {
-            Text(loc("Folder"))
-        }
     }
 
     private func refresh(_ info: PanelInfo) -> some View {

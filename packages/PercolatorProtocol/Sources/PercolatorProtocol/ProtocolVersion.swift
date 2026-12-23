@@ -334,7 +334,10 @@ public enum ProtocolVersion {
 ///      + host setting keys `panels.project.<id>.host.refresh|every.<name>` and `panels.project.<id>.host.props.<panel>.<prop>`
 /// 223: `simulator.pointer` (`SimulatorPointerParams`, person only) -> `accepted`: mouse input for an iPad simulator's own
 ///      pointer, offered with the worker capability `pointer` (#1544)
-    public static let current = 223
+/// 224: Customize a bundled panel (#1430): `panel.customize|compare|resetToBundled` (`PanelBundledParams`) and
+///      `panel.keepCustomized` (`PanelKeepCustomizedParams`), all person only; result kind `panelComparison`
+///      (`PanelComparison`, `PanelFileChange`); `PanelInfo.customization` and `PanelView.customization` (optional, lossy)
+    public static let current = 224
     /// The first version whose Mac app draws `panel.render` (#1427, ADR 0052).
     public static let panelRender = 211
     /// The first version whose daemon takes a project's own values for host and bundled panels (#1516).

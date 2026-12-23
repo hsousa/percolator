@@ -10,10 +10,10 @@ Per-simulator worker supervised by the daemon (`Simulators/AGENTS.md`, `SimWorke
 - A new capability needs: probe, name in `Capabilities.names`, optional `reason.*`, and the daemon side.
 
 ## Invariants (every change)
-- Op worst cases (`fold` 41 s, `hello` 50 s, HID deadlines, AX compile/spawn) must stay under the daemon's `SimWorkerTimeouts`; changing either side re-checks `budgetsCoverTheWorkersOwnWorstCase`.
+- Op worst cases (`fold` 41 s, `hello` 55 s, HID deadlines, AX compile/spawn) must stay under the daemon's `SimWorkerTimeouts`; changing either side re-checks `budgetsCoverTheWorkersOwnWorstCase`.
 - Frames are always the PORTRAIT surface; ring header orientation is ALWAYS 0; touch/uiTree coords are in the DISPLAYED orientation. The worker cannot read device orientation (restarts portrait): the daemon replays it.
 - Ring readers MUST check `fstat size >= totalSize`; writer uses dlsym'd `__shm_open` (variadic). Publish order (seq odd -> copy -> seq even -> orientation -> latest -> frameCounter) is load-bearing.
-- HID: legacy `SimDeviceLegacyHIDClient`/Indigo builders do NOTHING (use the remote-HID feature lookup); deallocate the mach send right on every path; digitizer target = plain screen id. A failed text send releases pressed keys in reverse.
+- HID: legacy `SimDeviceLegacyHIDClient`/Indigo builders do NOTHING (use the remote-HID feature lookup); the pointer (`Pointer/`) lives as long as its connection, never send `removeService`; deallocate the mach send right on every path; digitizer target = plain screen id. A failed text send releases pressed keys in reverse.
 - AX helper: `dlsym` names carry ONE leading underscore; resolve all symbols before any write; colorFilter ordering is load-bearing.
 - Fold pose reads are never awaited by a look; foldable rotate never uses Purple.
 

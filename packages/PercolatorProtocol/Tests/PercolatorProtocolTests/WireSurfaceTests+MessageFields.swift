@@ -1474,6 +1474,7 @@ extension WireSurfaceTests {
         220: messageFieldSurfaces219,
         221: messageFieldSurfaces219,
         222: messageFieldSurfaces222,
+        223: messageFieldSurfaces223,
     ]
 
     @Test func currentVersionMatchesItsPinnedMessageFields() throws {
@@ -1569,6 +1570,8 @@ extension WireSurfaceTests {
             "SimulatorDeviceParams": keys(SimulatorDeviceParams(sessionID: Self.session.id, udid: "U")),
             "SimulatorControlParams": keys(SimulatorControlParams(sessionID: Self.session.id, udid: "U", setting: .appearance, value: "dark")),
             "SimulatorTouch": keys(SimulatorTouch(phase: .down, x: 0.5, y: 0.5, pointer: 0)),
+            "SimulatorPointerParams": keys(SimulatorPointerParams(sessionID: Self.session.id, udid: "U", events: [.begin])),
+            "SimulatorPointerEvent": keys(SimulatorPointerEvent(kind: .move, x: 1, y: 1, dx: 1, dy: 1, phase: .began, buttons: 1)),
             "SimulatorInputParams": keys(SimulatorInputParams(sessionID: Self.session.id, udid: "U", seq: 1,
                                                               events: [SimulatorTouch(phase: .down, x: 0.5, y: 0.5, pointer: 0)])),
             "SimulatorScreenshotParams": keys(SimulatorScreenshotParams(sessionID: Self.session.id, udid: "U", attachTo: Self.agent)),

@@ -1,0 +1,2 @@
+NEW mac: Use your mouse as the pointer on an iPad simulator, with hover, right-click and scroll. Turn on Pointer below the simulator and move your mouse over the screen. (#1544)
+INTERNAL ios: Shared simulator code gains the pointer request; the iPhone and iPad apps don't offer it. (#1544)

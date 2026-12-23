@@ -99,15 +99,17 @@ public struct SimulatorToolbarState: Equatable, Sendable {
     public var home, lock, rotate, screenshot, controls: Bool
     /// The device has two screens (`SimulatorDeviceState.foldable == true`): the bottom bar shows the poses and hinge.
     public var foldable: Bool
+    /// The device has a pointer of its own the mouse can drive (an iPad): the Mac's bottom bar shows Pointer.
+    public var pointer: Bool
     /// The pose buttons and hinge are enabled: the worker runs and advertises `fold`.
     public var pose: Bool
     /// The hinge the daemon reports (nil = unknown).
     public var hinge: Double?
 
     public init(home: Bool, lock: Bool, rotate: Bool, screenshot: Bool, controls: Bool,
-                foldable: Bool = false, pose: Bool = false, hinge: Double? = nil) {
+                foldable: Bool = false, pose: Bool = false, hinge: Double? = nil, pointer: Bool = false) {
         self.home = home; self.lock = lock; self.rotate = rotate; self.screenshot = screenshot; self.controls = controls
-        self.foldable = foldable; self.pose = pose; self.hinge = hinge
+        self.foldable = foldable; self.pose = pose; self.hinge = hinge; self.pointer = pointer
     }
 
     /// Booted + attached + worker running: home/lock need "hid", rotate needs "rotation", pose needs "fold" on a foldable.
@@ -121,7 +123,8 @@ public struct SimulatorToolbarState: Equatable, Sendable {
         return SimulatorToolbarState(
             home: capabilities.contains("hid"), lock: capabilities.contains("hid"), rotate: capabilities.contains("rotation"),
             screenshot: booted, controls: booted,
-            foldable: foldable, pose: foldable && capabilities.contains("fold"), hinge: foldable ? state?.hinge : nil)
+            foldable: foldable, pose: foldable && capabilities.contains("fold"), hinge: foldable ? state?.hinge : nil,
+            pointer: capabilities.contains("hid") && capabilities.contains("pointer"))
     }
 }
 

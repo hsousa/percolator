@@ -7,6 +7,7 @@ covers:
   - packages/PercolatorProtocol/Sources/PercolatorProtocol/Layout.swift
   - packages/PercolatorProtocol/Sources/PercolatorProtocol/OpeningRegion.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Browser/BrowserHostTransport.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/Simulator/SimulatorPointerInput.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Browser/BrowserStillSender.swift
 ---
 
@@ -45,6 +46,8 @@ Percolator keeps one browser profile per Mac, and agents use the same browser. A
 ## iOS simulator tabs
 
 A simulator tab shows an iOS simulator inside the session. Percolator draws the device in Xcode's own frame. The buttons on the frame work: click the home, power and volume buttons to press them on the device. You can rotate the device, and foldable devices show their folded poses.
+
+On an iPad simulator you can use your mouse as the iPad's pointer. Turn on **Pointer** below the device: while your mouse is over the screen, it moves the iPad's own pointer, with hover, click, right-click and scroll. Turn it off to use your mouse as a finger again. This works on the Mac app only.
 
 Each checkout gets its own simulators, so two sessions never boot, install on or erase each other's. Test runs that name a simulator use the checkout's private copy. A session can use several simulators at once.
 

@@ -22,6 +22,9 @@ struct SimulatorInputLayer: NSViewRepresentable {
     var onPan: @MainActor (CGSize) -> Void = { _ in }
     var onMagnify: @MainActor (CGFloat, CGPoint) -> Void = { _, _ in }
     var onZoomKey: @MainActor (SimulatorZoomKey) -> Void = { _ in }
+    /// The bottom bar's Pointer is on (#1544): the device's own pointer follows the mouse, which is never a finger.
+    var usesPointer = false
+    var sendPointer: @MainActor (SimulatorPointerEvent) -> Void = { _ in }
 
     init(pixelSize: CGSize, orientationDegrees: Int, isEnabled: Bool, isSettling: Bool = false,
          send: @escaping @MainActor (SimulatorTouch) -> Void,
@@ -48,6 +51,14 @@ struct SimulatorInputLayer: NSViewRepresentable {
         return copy
     }
 
+    /// While `isOn`, the mouse drives the device's own pointer instead of a finger.
+    func pointing(_ isOn: Bool, send: @escaping @MainActor (SimulatorPointerEvent) -> Void) -> Self {
+        var copy = self
+        copy.usesPointer = isOn
+        copy.sendPointer = send
+        return copy
+    }
+
     func makeNSView(context: Context) -> SimulatorInputView {
         let view = SimulatorInputView()
         updateNSView(view, context: context)
@@ -57,6 +68,8 @@ struct SimulatorInputLayer: NSViewRepresentable {
     func updateNSView(_ view: SimulatorInputView, context: Context) {
         view.pixelSize = pixelSize
         view.orientationDegrees = orientationDegrees
+        view.pointer.send = sendPointer
+        view.usesPointer = usesPointer
         view.isEnabled = isEnabled
         view.isSettling = isSettling
         view.send = send
@@ -81,6 +94,7 @@ final class SimulatorInputView: NSView {
     /// New gestures start only while enabled; a started one always ends with its `up`.
     var isEnabled = false {
         didSet {
+            updatePointer()
             guard !isEnabled, oldValue else { return }
             if window?.firstResponder === self { window?.makeFirstResponder(nil) }
         }
@@ -106,6 +120,20 @@ final class SimulatorInputView: NSView {
     /// ⌘= / ⌘- / ⌘0 while focused.
     var onZoomKey: @MainActor (SimulatorZoomKey) -> Void = { _ in }
 
+    var usesPointer = false {
+        didSet {
+            guard usesPointer != oldValue else { return }
+            if usesPointer { liftTouches() }
+            updatePointer()
+        }
+    }
+    var pointer = SimulatorPointerInput()
+    private var tracked: (area: NSTrackingArea, view: NSView)?
+    /// The mouse is over something drawn on the picture (controls sheet, toast, zoom hint): it is the Mac's there.
+    private var isCovered = false {
+        didSet { if isCovered != oldValue { window?.invalidateCursorRects(for: self) } }
+    }
+
     /// The mouse drag's last touch, nil when no button is down over the picture.
     private var dragging: SimulatorTouch?
     /// A ⌘-drag's last point (view coordinates): it pans, no touch.
@@ -123,6 +151,51 @@ final class SimulatorInputView: NSView {
     func disposition(for event: NSEvent) -> SimulatorKeyMapping.Disposition {
         guard isEnabled else { return .passThrough }
         return SimulatorKeyMapping.disposition(characters: event.characters, keyCode: event.keyCode, modifiers: event.modifierFlags)
+    }
+
+    /// Movement is tracked on the window's content view, never on this one: SwiftUI places the picture by moving a view
+    /// around it, and AppKit leaves a tracking area behind then (a strip along two edges got no events).
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard tracked == nil, let content = window?.contentView else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self)
+        content.addTrackingArea(area)
+        tracked = (area, content)
+    }
+
+    private func untrack() {
+        tracked.map { $0.view.removeTrackingArea($0.area) }
+        tracked = nil
+    }
+
+    private func updatePointer() {
+        pointer.isOn = usesPointer && isEnabled
+        window?.invalidateCursorRects(for: self)
+    }
+
+    /// Where the Mac's cursor makes way for the iPad's: AppKit brings it back anywhere else.
+    var pointerRect: CGRect? {
+        guard pointer.isOn, !isCovered else { return nil }
+        if hitMap != nil { return bounds }
+        return SimulatorInputMapping.contentRect(viewSize: bounds.size, pixelSize: pixelSize, orientationDegrees: orientationDegrees)
+    }
+
+    override func resetCursorRects() {
+        if let pointerRect { addCursorRect(pointerRect, cursor: SimulatorPointerInput.cursor) }
+    }
+
+    /// Mid-animation the mapping is wrong; outside the picture only a drag goes on, along its edge.
+    private func pointerPoint(_ event: NSEvent) -> CGPoint? {
+        if isSettling { return nil }
+        if pointer.buttons != 0 { return normalized(event, clamping: true) }
+        return isCovered ? nil : normalized(event, clamping: false)
+    }
+
+    /// Tracking areas see through what lies above them.
+    private func isCovered(at event: NSEvent) -> Bool {
+        guard let content = window?.contentView else { return false }
+        let point = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+        return content.hitTest(point) !== self
     }
 
     override func keyDown(with event: NSEvent) {
@@ -161,13 +234,40 @@ final class SimulatorInputView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         if isEnabled, window?.firstResponder !== self { window?.makeFirstResponder(self) }
+        isCovered = false
         liftScroll()
         if event.modifierFlags.contains(.command) {
             panning = convert(event.locationInWindow, from: nil)
             return
         }
+        if usesPointer {
+            return pointer.button(SimulatorPointerEvent.primaryButton, down: true, at: pointerPoint(event))
+        }
         guard isEnabled, !isSettling, let point = normalized(event, clamping: false) else { return }
         emit(.down, at: point)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        // The whole window's movement arrives here.
+        guard pointer.isOn, normalized(event, clamping: false) != nil else { return }
+        isCovered = isCovered(at: event)
+        pointer.move(to: pointerPoint(event))
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard pointer.isOn else { return super.rightMouseDown(with: event) }
+        isCovered = false
+        pointer.button(SimulatorPointerEvent.secondaryButton, down: true, at: pointerPoint(event))
+    }
+
+    override func rightMouseDragged(with event: NSEvent) {
+        guard pointer.isOn else { return super.rightMouseDragged(with: event) }
+        pointer.move(to: pointerPoint(event))
+    }
+
+    override func rightMouseUp(with event: NSEvent) {
+        guard pointer.isOn else { return super.rightMouseUp(with: event) }
+        pointer.button(SimulatorPointerEvent.secondaryButton, down: false, at: pointerPoint(event))
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -177,6 +277,7 @@ final class SimulatorInputView: NSView {
             onPan(CGSize(width: location.x - last.x, height: location.y - last.y))
             return
         }
+        if usesPointer { return pointer.move(to: pointerPoint(event)) }
         guard dragging != nil, let point = normalized(event, clamping: true) else { return }
         emit(.move, at: point)
     }
@@ -186,18 +287,25 @@ final class SimulatorInputView: NSView {
             panning = nil
             return
         }
+        if usesPointer { return pointer.button(SimulatorPointerEvent.primaryButton, down: false, at: pointerPoint(event)) }
         guard dragging != nil else { return }
         let point = normalized(event, clamping: true) ?? dragging.map { CGPoint(x: $0.x, y: $0.y) } ?? .zero
         emit(.up, at: point)
     }
 
     override func scrollWheel(with event: NSEvent) {
+        // Line-based wheels report small steps: scale them to points like the system does for scroll views.
+        let step: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10
+        if pointer.isOn {
+            // Clicks and scrolls reach this view only where nothing covers it.
+            isCovered = false
+            return pointer.scroll(dx: event.scrollingDeltaX * step, dy: event.scrollingDeltaY * step,
+                                  phase: event.phase, momentum: event.momentumPhase, at: pointerPoint(event))
+        }
         // iOS decelerates by itself from the lift's velocity: momentum events add nothing.
         guard event.momentumPhase.isEmpty else { return }
         let ended = event.phase.contains(.ended) || event.phase.contains(.cancelled)
         let location = convert(event.locationInWindow, from: nil)
-        // Line-based wheels report small steps: scale them to points like the system does for scroll views.
-        let step: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10
         let delta = CGVector(dx: event.scrollingDeltaX * step, dy: event.scrollingDeltaY * step)
         if pansOnScroll, !scroll.isOpen {
             // Content follows the fingers, as in a scroll view.
@@ -230,14 +338,20 @@ final class SimulatorInputView: NSView {
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
+        untrack()
         if newWindow == nil {
             liftAll()
             if window?.firstResponder === self { window?.makeFirstResponder(nil) }
         }
     }
 
-    /// Ends every open gesture (the view goes away): the device never keeps a finger down.
+    /// Ends every open gesture (the view goes away): the device never keeps a finger or its pointer down.
     func liftAll() {
+        if pointer.isOn { pointer.end() }
+        liftTouches()
+    }
+
+    private func liftTouches() {
         if let last = dragging { emit(.up, at: CGPoint(x: last.x, y: last.y)) }
         panning = nil
         liftScroll()

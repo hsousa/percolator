@@ -57,8 +57,10 @@ actor SimulatorService {
     /// Last applied input `seq` per (connection, session, udid): each client tab numbers its own batches from 1, so one
     /// counter never swallows another's. Dropped with the udid (attach/detach/shutdown) or the connection (`connectionEnded`).
     private var lastInputSeq: [InputKey: UInt64] = [:]
+    /// The hold whose tab shows each device's own pointer (`SimulatorService+Pointer`).
+    var pointerOwners: [String: HoldKey] = [:]
     /// Last queued input batch per udid: each batch awaits its predecessor, so batches never interleave across awaits.
-    private var inputTail: [String: Task<Void, any Error>] = [:]
+    var inputTail: [String: Task<Void, any Error>] = [:]
     private var pendingBatches: [String: Int] = [:]
     /// The worker's frame ring per udid, from its last `ringStart` reply. The service unlinks the name whenever it
     /// forgets a ring whose worker may be gone (detach, shutdown, a replaced or failed ring on a dead worker).
@@ -380,6 +382,7 @@ actor SimulatorService {
     func release(_ params: SimulatorDeviceParams, holder: UUID) async throws {
         let hold = HoldKey(connection: holder, session: params.sessionID)
         guard holders[params.udid]?.contains(hold) == true else { return }
+        endPointer(udid: params.udid) { $0 == hold }
         dropHold(hold, udid: params.udid)
         if holders[params.udid] == nil {
             await retire(params.udid)
@@ -902,8 +905,8 @@ actor SimulatorService {
         // The outstanding `axStatus` is left to land (token kept): cancelling it would leave the serial worker busy with
         // nothing pending in front of the next request (a wedge signal), and AX unread for a warm re-attach.
         axRechecks.removeValue(forKey: udid)?.cancel()
+        // `inputTail` stays with the worker: a pointer's queued `end` must not reach it after a re-attached client's `begin`.
         clearInputSeq(udid: udid)
-        inputTail[udid] = nil
         let onDetach = onDetach, budget = ringStopBudgetValue, stopClock = ringStopClock
         let settle = Task {
             await onDetach?(udid)
@@ -956,6 +959,8 @@ actor SimulatorService {
         forgetWarm(udid)
         holders[udid] = nil
         attaching[udid] = nil
+        // A live pointer goes with the worker.
+        pointerOwners[udid] = nil
         // Forgotten before the hook's await: a lane opened meanwhile finds no ring, an in-flight ringStart is dropped.
         workerTokens[udid] = nil
         let ring = rings.removeValue(forKey: udid)
@@ -1009,6 +1014,7 @@ actor SimulatorService {
         lastInputSeq = lastInputSeq.filter { $0.key.connection != connection }
         var detached = false
         for udid in holders.filter({ $0.value.contains { $0.connection == connection } }).keys.sorted() {
+            endPointer(udid: udid) { $0.connection == connection }
             holders[udid] = holders[udid]?.filter { $0.connection != connection }
             if holders[udid]?.isEmpty == true { holders[udid] = nil }
             guard holders[udid] == nil else { continue }
@@ -1076,6 +1082,7 @@ actor SimulatorService {
         rings.removeAll()
         if let onDetach { for udid in registry.udids { await onDetach(udid) } }
         lastInputSeq.removeAll()
+        pointerOwners.removeAll()
         inputTail.removeAll()
         workerCapabilities.removeAll()
         folds.removeAll()

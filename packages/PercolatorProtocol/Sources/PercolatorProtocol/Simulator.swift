@@ -186,6 +186,53 @@ public struct SimulatorInputParams: Codable, Hashable, Sendable {
     }
 }
 
+/// One mouse event for an iPad simulator's own pointer (`simulator.pointer`). Added in 223 (#1544).
+public struct SimulatorPointerEvent: Codable, Hashable, Sendable {
+    /// `begin` gives the device a pointer, `end` removes it; the others need a `begin` first.
+    public enum Kind: String, Codable, Hashable, Sendable, CaseIterable { case begin, move, buttons, scroll, end }
+    /// Where a finger scroll on a trackpad is; a mouse wheel's step has none.
+    public enum ScrollPhase: String, Codable, Hashable, Sendable, CaseIterable { case began, changed, ended }
+    /// `buttons` bits.
+    public static let primaryButton = 1
+    public static let secondaryButton = 2
+    /// The daemon refuses a larger `dx` or `dy`, either way.
+    public static let maxDelta = 10_000.0
+
+    public var kind: Kind
+    /// `move`: where the pointer goes, normalised 0...1 in the displayed orientation.
+    public var x: Double?
+    public var y: Double?
+    /// `scroll`: how far the content moves, in points.
+    public var dx: Double?
+    public var dy: Double?
+    public var phase: ScrollPhase?
+    /// `buttons`: every button held from now on.
+    public var buttons: Int?
+
+    public init(kind: Kind, x: Double? = nil, y: Double? = nil, dx: Double? = nil, dy: Double? = nil, phase: ScrollPhase? = nil,
+                buttons: Int? = nil) {
+        self.kind = kind; self.x = x; self.y = y; self.dx = dx; self.dy = dy; self.phase = phase; self.buttons = buttons
+    }
+
+    public static let begin = SimulatorPointerEvent(kind: .begin)
+    public static let end = SimulatorPointerEvent(kind: .end)
+    public static func move(x: Double, y: Double) -> Self { Self(kind: .move, x: x, y: y) }
+    public static func scroll(dx: Double, dy: Double, phase: ScrollPhase? = nil) -> Self {
+        Self(kind: .scroll, dx: dx, dy: dy, phase: phase)
+    }
+    public static func buttons(_ held: Int) -> Self { Self(kind: .buttons, buttons: held) }
+}
+
+/// No `seq`: a client sends one batch at a time.
+public struct SimulatorPointerParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var udid: String
+    public var events: [SimulatorPointerEvent]
+    public init(sessionID: SessionID, udid: String, events: [SimulatorPointerEvent]) {
+        self.sessionID = sessionID; self.udid = udid; self.events = events
+    }
+}
+
 public struct SimulatorScreenshotParams: Codable, Hashable, Sendable {
     public var sessionID: SessionID
     public var udid: String

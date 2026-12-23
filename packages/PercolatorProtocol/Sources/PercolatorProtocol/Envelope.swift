@@ -305,6 +305,7 @@ public enum Request: Sendable, Equatable {
     case simulatorDetach(SimulatorDeviceParams)
     case simulatorControl(SimulatorControlParams)
     case simulatorInput(SimulatorInputParams)
+    case simulatorPointer(SimulatorPointerParams)
     case simulatorScreenshot(SimulatorScreenshotParams)
     /// Simulator client UI (#290), added in 67. `simulator.subscribe` answers `.accepted`, then `simulator` envelopes until
     /// `simulator.unsubscribe`; `simulator.openTab` answers `.simulatorTab`; the rest `.accepted`.
@@ -550,6 +551,7 @@ public enum Request: Sendable, Equatable {
         case .simulatorDetach: "simulator.detach"
         case .simulatorControl: "simulator.control"
         case .simulatorInput: "simulator.input"
+        case .simulatorPointer: "simulator.pointer"
         case .simulatorScreenshot: "simulator.screenshot"
         case .simulatorSubscribe: "simulator.subscribe"
         case .simulatorUnsubscribe: "simulator.unsubscribe"
@@ -746,6 +748,7 @@ public enum Request: Sendable, Equatable {
              .simulatorDetach(let params): try container.encode(params, forKey: key)
         case .simulatorControl(let params): try container.encode(params, forKey: key)
         case .simulatorInput(let params): try container.encode(params, forKey: key)
+        case .simulatorPointer(let params): try container.encode(params, forKey: key)
         case .simulatorScreenshot(let params): try container.encode(params, forKey: key)
         case .simulatorSubscribe(let params), .simulatorUnsubscribe(let params): try container.encode(params, forKey: key)
         case .simulatorRecover(let params), .simulatorErase(let params): try container.encode(params, forKey: key)
@@ -947,6 +950,7 @@ public enum Request: Sendable, Equatable {
         case "simulator.detach": .simulatorDetach(try container.decode(SimulatorDeviceParams.self, forKey: key))
         case "simulator.control": .simulatorControl(try container.decode(SimulatorControlParams.self, forKey: key))
         case "simulator.input": .simulatorInput(try container.decode(SimulatorInputParams.self, forKey: key))
+        case "simulator.pointer": .simulatorPointer(try container.decode(SimulatorPointerParams.self, forKey: key))
         case "simulator.screenshot": .simulatorScreenshot(try container.decode(SimulatorScreenshotParams.self, forKey: key))
         case "simulator.subscribe": .simulatorSubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "simulator.unsubscribe": .simulatorUnsubscribe(try container.decode(SessionTarget.self, forKey: key))

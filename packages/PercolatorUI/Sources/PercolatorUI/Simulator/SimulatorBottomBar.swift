@@ -72,7 +72,7 @@ struct SimulatorBottomBarModel: Equatable, Sendable {
     }
 }
 
-/// The simulator's bottom glass capsule (#353), mirroring the physical device: Home, Lock, Rotate, then on a foldable a
+/// The simulator's bottom glass capsule (#353), mirroring the physical device: Home, Lock, Rotate, Pointer on an iPad, then on a foldable a
 /// divider, the pose buttons and the hinge (inline slider + readout when wide; compact: `simulator-pose-hinge` opens a
 /// popover with the same control, closed when `pose` turns off; value shown/hidden). `pose` turning off resets the hinge
 /// model (nothing pending is sent). Icon-only buttons carry `.help` + accessibility label.
@@ -80,6 +80,9 @@ struct SimulatorBottomBar: View {
     let state: SimulatorToolbarState
     let layout: SimulatorBottomBarLayout
     let actions: SimulatorSurfaceActions
+    /// The mouse drives the device's own pointer (#1544), offered only on a device that has one; nil on a host without
+    /// a mouse (iOS).
+    var usesPointer: Binding<Bool>?
     @State private var hinge = SimulatorHingeModel()
     @State private var showsHinge = false
 
@@ -92,6 +95,15 @@ struct SimulatorBottomBar: View {
                                     id: item.control.identifier, enabled: item.enabled, width: model.iconWidth) {
                     perform(item.control)
                 }
+            }
+            if state.pointer, let usesPointer {
+                SimulatorIconButton(systemImage: "cursorarrow", title: Text("Pointer", bundle: #bundle), id: "simulator-pointer",
+                                    enabled: true, help: Text("Use your mouse as the iPad's pointer", bundle: #bundle),
+                                    width: model.iconWidth) {
+                    usesPointer.wrappedValue.toggle()
+                }
+                .background(Capsule().fill(Color.accentColor.opacity(usesPointer.wrappedValue ? 0.2 : 0)))
+                .accessibilityAddTraits(usesPointer.wrappedValue ? .isSelected : [])
             }
             if let hingeKind = model.hinge {
                 Divider().frame(height: 20)

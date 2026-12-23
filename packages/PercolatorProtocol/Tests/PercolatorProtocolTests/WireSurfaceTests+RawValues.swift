@@ -2456,6 +2456,7 @@ extension WireSurfaceTests {
         220: simulatorRawValues219,
         221: simulatorRawValues219,
         222: simulatorRawValues219,
+        223: simulatorRawValues223,
     ]
 
     @Test func currentVersionMatchesItsPinnedSimulatorRawValues() {
@@ -2466,6 +2467,8 @@ extension WireSurfaceTests {
             "BootedSimulatorReason": BootedSimulatorReason.allCases.map(\.rawValue),
             "SimulatorBootState": SimulatorBootState.allCases.map(\.rawValue),
             "SimulatorTouch.Phase": SimulatorTouch.Phase.allCases.map(\.rawValue),
+            "SimulatorPointerEvent.Kind": SimulatorPointerEvent.Kind.allCases.map(\.rawValue),
+            "SimulatorPointerEvent.ScrollPhase": SimulatorPointerEvent.ScrollPhase.allCases.map(\.rawValue),
             "SimulatorButton": SimulatorButton.allCases.map(\.rawValue),
             "SimulatorFrameScreen": SimulatorFrameScreen.allCases.map(\.rawValue),
             "SimulatorWorkerStatus": SimulatorWorkerStatus.allCases.map(\.rawValue),

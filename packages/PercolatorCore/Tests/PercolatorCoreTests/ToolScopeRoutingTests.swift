@@ -267,7 +267,7 @@ import PercolatorProtocol
         let rig = try await Self.rig()
         defer { rig.f.temp.remove() }
         let simulatorSamples = Self.simulatorSamples(rig.mine.id, agent: nil)
-        #expect(simulatorSamples.count == 25)
+        #expect(simulatorSamples.count == 26)
         // Every simulator kind of `samples` is among them (none missed).
         let kinds = Set(Self.samples(rig).filter { $0.method.hasPrefix("simulator.") }.map(Self.kind(of:)))
         #expect(kinds == Set(simulatorSamples.map(Self.kind(of:))))
@@ -554,6 +554,7 @@ import PercolatorProtocol
             .simulatorDetach(device),
             .simulatorControl(SimulatorControlParams(sessionID: session, udid: "UDID", setting: .appearance, value: "dark")),
             .simulatorInput(SimulatorInputParams(sessionID: session, udid: "UDID", seq: 1, events: [])),
+            .simulatorPointer(SimulatorPointerParams(sessionID: session, udid: "UDID", events: [.begin])),
             .simulatorScreenshot(SimulatorScreenshotParams(sessionID: session, udid: "UDID", attachTo: agent)),
             .simulatorSubscribe(SessionTarget(sessionID: session)),
             .simulatorUnsubscribe(SessionTarget(sessionID: session)),
@@ -584,7 +585,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 207
+    static let kindCount = 208
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -729,6 +730,7 @@ import PercolatorProtocol
         case .simulatorDetach: 91
         case .simulatorControl: 92
         case .simulatorInput: 93
+        case .simulatorPointer: 207
         case .simulatorScreenshot: 94
         case .hostSetSetting: 95
         case .simulatorSubscribe: 96

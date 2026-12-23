@@ -287,6 +287,7 @@ New action: declare ONLY in `MessageActions.actions(for:context:)` per `MessageK
 - Read `docs/internals/ui.md` Simulator before changing zoom, ids, overlay priority, the screenshot toast, the device group or touch mapping.
 - Fold (#292): read `docs/internals/simulator-picture.md` before changing zoom, fold drawing, bends, the mirror, pending, `RingRenderer` or the iOS twins.
 - Overlays only via `SimulatorOverlay.make`; attachFailed from an explicit `attachError`, never `attachment == nil`. Screenshot toast rules pure in `SimulatorToastFullResolution`, never truncated.
+- Pointer (#1544, Mac only; bottom-bar toggle, worker capability `pointer`): while on, the device's pointer is where the mouse is over the picture (`SimulatorPointerInput`, normalised positions; no capture), the Mac's cursor is invisible through a cursor rect (never `NSCursor.hide`), and nothing is a touch. ⌘-drag still pans; scroll goes to the device even zoomed in. Toggle off, input disabled and the view going send `end`; `session.pointerFailures` turns it off. Plain movement is tracked on the window's content view: a tracking area on the picture's own view stays behind when SwiftUI's `.position` moves the picture, which left dead strips along two edges.
 - iOS (#294): `SimulatorTabController` shared (app bits: `SimulatorScreenshotPlatform`); UIKit twins `*+iOS.swift` (lane only); touch = `RemoteViewer/TouchGestureTracker` (every lane viewer's; no source types).
 
 ## Browser (`Browser/`)

@@ -447,6 +447,7 @@ extension Request {
              .simulatorDetach(let params): params.sessionID
         case .simulatorControl(let params): params.sessionID
         case .simulatorInput(let params): params.sessionID
+        case .simulatorPointer(let params): params.sessionID
         case .simulatorScreenshot(let params): params.sessionID
         case .simulatorSubscribe(let target), .simulatorUnsubscribe(let target): target.sessionID
         case .simulatorRecover(let params), .simulatorErase(let params): params.sessionID
@@ -473,6 +474,7 @@ extension Request {
         switch self {
         case .simulatorAttach(let params), .simulatorRecover(let params), .simulatorUITree(let params): params.udid
         case .simulatorInput(let params): params.udid
+        case .simulatorPointer(let params): params.udid
         case .simulatorButton(let params): params.udid
         case .simulatorRotate(let params): params.udid
         case .simulatorText(let params): params.udid

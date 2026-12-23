@@ -219,6 +219,11 @@ final class TestDaemon: @unchecked Sendable {
         try Data().write(to: url)
     }
 
+    /// `udid`'s worker offers a pointer, as an iPad's does (before the attach).
+    func enableFakePointer(_ udid: String) throws {
+        try Data().write(to: FakeSimulator.stateDirectory(in: home).appending(path: "\(udid).pointer-on"))
+    }
+
     /// Writes `udid` into `xcslot`'s `sims.json` as `worktree`'s own simulator, as `xcslot sim register` would (no
     /// `name`: the daemon's idle shutdown leaves it alone). Replaces the whole registry.
     func registerSimulator(_ udid: String, worktree: String) throws {

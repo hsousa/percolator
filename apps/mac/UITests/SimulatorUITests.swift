@@ -214,6 +214,90 @@ final class SimulatorUITests: PercolatorUITestCase {
         }
     }
 
+    /// Pointer (#1544): offered only by a device with one. On, the device's pointer follows the mouse over the picture
+    /// without a click, a click presses its button and is no touch; off, a click is a finger again.
+    func testPointerFollowsTheMouseOverThePicture() async throws {
+        try daemon.enableFakeFramebuffer(FakeSimulator.booted)
+        try daemon.enableFakePointer(FakeSimulator.booted)
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        openSimulatorTab(picking: FakeSimulator.booted)
+        let toggle = element("simulator-pointer")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        toggle.click()
+        XCTAssertTrue(toggle.isSelected)
+        try await waitForPointer("the device gets its pointer") { $0 == ["begin"] }
+
+        let picture = element("simulator-surface").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        picture.hover()
+        try await waitForPointer("it follows the mouse") { $0.contains("move") }
+        XCTAssertFalse(try pointerEvents().contains("buttons 1"))
+        picture.click()
+        try await waitForPointer("a click is the device's") { $0.contains("buttons 1") && $0.contains("buttons 0") }
+        XCTAssertTrue(try touches().isEmpty)
+
+        toggle.click()
+        try await waitForPointer("off, the pointer goes") { $0.last == "end" }
+        picture.click()
+        _ = try await daemon.poll("the mouse is a finger again", timeout: .seconds(10)) { try self.touches().isEmpty ? nil : true }
+        XCTAssertEqual(try pointerEvents().last, "end")
+    }
+
+    /// The iPad's pointer follows the mouse to every edge of the picture (#1544): it once stopped short of the bottom and
+    /// right ones, by as much as the device's frame is wide there.
+    func testPointerReachesEveryEdgeOfThePicture() async throws {
+        try daemon.enableFakeFramebuffer(FakeSimulator.booted)
+        try daemon.enableFakePointer(FakeSimulator.booted)
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        openSimulatorTab(picking: FakeSimulator.booted)
+        let toggle = element("simulator-pointer")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        toggle.click()
+        try await waitForPointer("the device gets its pointer") { $0 == ["begin"] }
+
+        let surface = element("simulator-surface")
+        let middle = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        // Two points tell how the picture is scaled.
+        let first = try await devicePoint(hovering: middle, "the middle")
+        let second = try await devicePoint(hovering: middle.withOffset(CGVector(dx: 40, dy: 40)), "40 pt on")
+        let width = 40 / (second.x - first.x), height = 40 / (second.y - first.y)
+        for target in [CGPoint(x: 0.5, y: 0.99), CGPoint(x: 0.98, y: 0.5), CGPoint(x: 0.5, y: 0.01), CGPoint(x: 0.02, y: 0.5)] {
+            let offset = CGVector(dx: (target.x - first.x) * width, dy: (target.y - first.y) * height)
+            let reached = try await devicePoint(hovering: middle.withOffset(offset), "\(target)")
+            XCTAssertEqual(reached.x, target.x, accuracy: 0.02, "towards \(target)")
+            XCTAssertEqual(reached.y, target.y, accuracy: 0.02, "towards \(target)")
+        }
+    }
+
+    /// Where the device's pointer goes when the mouse moves to `place`.
+    private func devicePoint(hovering place: XCUICoordinate, _ name: String) async throws -> CGPoint {
+        let before = try pointerPlaces().count
+        place.hover()
+        // The hover's last move, once no more come.
+        var last = before
+        _ = try await daemon.poll("the device's pointer to reach \(name)", timeout: .seconds(10)) {
+            let count = try self.pointerPlaces().count
+            defer { last = count }
+            return count > before && count == last ? true : nil
+        }
+        return try XCTUnwrap(pointerPlaces().last)
+    }
+
+    private func pointerPlaces() throws -> [CGPoint] {
+        (try daemon.fakeSimulatorValue(FakeSimulator.booted, "pointer-at") ?? "").split(separator: "\n").compactMap { line in
+            let parts = line.split(separator: " ").compactMap { Double($0) }
+            return parts.count == 2 ? CGPoint(x: parts[0], y: parts[1]) : nil
+        }
+    }
+
+    private func pointerEvents() throws -> [String] {
+        (try daemon.fakeSimulatorValue(FakeSimulator.booted, "pointer") ?? "").split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    private func waitForPointer(_ what: String, _ matches: @escaping ([String]) -> Bool) async throws {
+        _ = try await daemon.poll(what, timeout: .seconds(10)) { try matches(self.pointerEvents()) ? true : nil }
+    }
+
     /// The fake worker's `text` calls so far: one `T:<text>|K:<keys>` line each.
     private func recordedTextCalls() throws -> [(text: String, keys: String)] {
         guard let raw = try daemon.fakeSimulatorValue(FakeSimulator.booted, "text") else { return [] }

@@ -372,6 +372,15 @@ public struct SimulatorSurface: View {
     @State private var pinchBase: SimulatorZoom?
     @State private var dragBase: SimulatorZoom?
     @State private var zoomHintDismissed = false
+    /// The bottom bar's Pointer (#1544; per tab, never saved, off once the device has none).
+    @State private var usesPointer = false
+    private var pointerToggle: Binding<Bool>? {
+        #if os(macOS)
+        $usesPointer
+        #else
+        nil
+        #endif
+    }
     /// What a foldable is drawn as (#292), eased through `SimulatorFold.plan`.
     @State private var foldDriver = SimulatorFoldDriver(perform: SimulatorSurface.performFold)
     /// Each foldable screen's turn when last lit (`SimulatorFold.remember`): a swinging screen keeps it.
@@ -439,7 +448,8 @@ public struct SimulatorSurface: View {
                     // Before the top bar's column, so an open controls sheet draws over it.
                     if chrome == .inPane {
                         SimulatorBottomBar(state: model.toolbar,
-                                           layout: .make(width: barWidth, foldable: model.toolbar.foldable), actions: actions)
+                                           layout: .make(width: barWidth, foldable: model.toolbar.foldable), actions: actions,
+                                           usesPointer: pointerToggle)
                             .padding(Spacing.m)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomBarHeight = $0 }
                             .frame(maxHeight: .infinity, alignment: .bottom)
@@ -517,6 +527,7 @@ public struct SimulatorSurface: View {
         // Another device: back to fit.
         .onChange(of: session.key.udid) {
             zoom = .fit
+            usesPointer = false
             screenDegrees = [:]
             // Another device is drawn from scratch (never planned from the last device's pose).
             foldDriver.update(to: nil, reduceMotion: reduceMotion)
@@ -531,6 +542,9 @@ public struct SimulatorSurface: View {
         .onChange(of: model.toolbar.controls) { _, enabled in
             controls = controls.whenEnabled(enabled)
         }
+        .onChange(of: model.toolbar.pointer) { _, offered in if !offered { usesPointer = false } }
+        // The device refused or lost its pointer: the mouse is a finger again.
+        .onChange(of: session.pointerFailures) { usesPointer = false }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("simulator-surface")
         .alert(Text("Erase content and settings?", bundle: #bundle), isPresented: $confirmErase) {
@@ -710,6 +724,9 @@ public struct SimulatorSurface: View {
                          zoom = zoom.zoomed(by: factor, anchor: anchor, content: zoomFrame.content, area: zoomFrame.area)
                      },
                      onZoomKey: { key in zoomKey(key) })
+            #if os(macOS)
+            .pointing(usesPointer) { [session] event in session.send(event) }
+            #endif
             .accessibilityHidden(true)
         }
     }

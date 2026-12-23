@@ -47,6 +47,9 @@ public final class SimulatorSession {
     /// Last attach refusal (e.g. fused worker), cleared by a success.
     public private(set) var attachError: String?
 
+    /// Bumps when the device's pointer was lost (a refused or failed event): the view stops pointing.
+    public private(set) var pointerFailures = 0
+
     @ObservationIgnored private let provider: @MainActor () -> (any SimulatorSource)?
     @ObservationIgnored private let backoff: Backoff
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
@@ -79,6 +82,12 @@ public final class SimulatorSession {
     }
     /// The connection the input numbering belongs to.
     @ObservationIgnored private weak var inputConnection: (any SimulatorSource)?
+    /// Mouse events for the device's own pointer (`simulator.pointer`).
+    @ObservationIgnored private lazy var pointer = SimulatorPointerQueue { [weak self] events in
+        await self?.deliverPointer(events) ?? false
+    } onFailure: { [weak self] in
+        self?.pointerFailures += 1
+    }
     /// Set by `stop` once the open touch was lifted, before the detach: no input goes out until the next `start`.
     @ObservationIgnored private var inputClosed = false
     /// The newest `type` request in flight: the next one awaits it, so keystrokes reach the device in call order.
@@ -134,8 +143,8 @@ public final class SimulatorSession {
 
     /// Whether every task finished within `limit` on `clock`; never cancels them. The timer is cancelled as soon as they
     /// all finish.
-    nonisolated private static func waitForAll(_ tasks: [Task<Result<Response, any Error>, Never>], within limit: Duration,
-                                               clock: any Clock<Duration>) async -> Bool {
+    nonisolated private static func waitForAll<Value: Sendable>(_ tasks: [Task<Value, Never>], within limit: Duration,
+                                                                clock: any Clock<Duration>) async -> Bool {
         guard !tasks.isEmpty else { return true }
         let pending = Mutex<CheckedContinuation<Bool, Never>?>(nil)
         let timer = Mutex<Task<Void, Never>?>(nil)
@@ -181,7 +190,15 @@ public final class SimulatorSession {
         attachesInFlight.removeAll()
         // Another holder may keep the device: never leave this view's finger down on it.
         input.lift()
-        await input.drain()
+        pointer.submit(.end)
+        // Bounded like the attaches: a hung batch goes with the hold the detach gives up.
+        let lifted = Task { [input, pointer] in
+            await input.drain()
+            await pointer.drain()
+        }
+        if !(await Self.waitForAll([lifted], within: attachWaitLimit, clock: clock)) {
+            Self.logger.info("simulator input still unanswered at stop: detaching anyway")
+        }
         // Nothing goes after the detach (a view's late lift on dismantle included): the touch is already up.
         inputClosed = true
         // On the connection the last attach went to, whether or not a link is current (the run loop may be between
@@ -349,6 +366,18 @@ public final class SimulatorSession {
         input.submit(touch)
     }
 
+    /// The device has a pointer of its own to drive (an iPad, worker capability `pointer`).
+    public var canPoint: Bool {
+        canSendInput && !stopping && !inputClosed && (deviceState?.capabilities.contains("pointer") ?? false)
+    }
+
+    /// A mouse event for the device's own pointer: the first one begins it, only while `canPoint`. `end` always goes
+    /// for a begun one, so the device never keeps a pointer or a held button.
+    public func send(_ event: SimulatorPointerEvent) {
+        guard pointer.isActive || canPoint else { return }
+        pointer.submit(event)
+    }
+
     /// Worker `text` limits per request (`simulator.text`).
     static let maxTextChars = 1000
     static let maxTextKeys = 100
@@ -425,12 +454,28 @@ public final class SimulatorSession {
         }
     }
 
+    /// Whether the daemon took the batch.
+    private func deliverPointer(_ events: [SimulatorPointerEvent]) async -> Bool {
+        // Between links (the state stream is followed anew) the daemon still has the hold, and the pointer with it: the
+        // `end` goes over the connection of the attach, or the device keeps its pointer and held buttons.
+        guard !inputClosed, let source = link?.source ?? attachSentOn, isInUse(source), let udid = key.udid else { return false }
+        do {
+            let params = SimulatorPointerParams(sessionID: key.session, udid: udid, events: events)
+            guard case .failure(let error) = try await source.request(.simulatorPointer(params)) else { return true }
+            Self.logger.info("simulator.pointer refused: \(error.message, privacy: .public)")
+        } catch {
+            Self.logger.info("simulator.pointer failed: \(String(describing: error), privacy: .public)")
+        }
+        return false
+    }
+
     /// Input numbering follows the connection (the daemon counts per connection and session, and restarts a session's
     /// count when its hold is new): a new connection restarts at 1, a resubscribe over the same one keeps counting.
     private func noteInputConnection(_ source: any SimulatorSource) {
         guard inputConnection !== source else { return }
         inputConnection = source
         input.reset()
+        pointer.reset()
     }
 
     // MARK: Run loop

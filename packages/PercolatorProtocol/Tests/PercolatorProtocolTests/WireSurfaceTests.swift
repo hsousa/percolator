@@ -196,6 +196,7 @@ import Testing
         case .simulatorDetach: "simulator.detach"
         case .simulatorControl: "simulator.control"
         case .simulatorInput: "simulator.input"
+        case .simulatorPointer: "simulator.pointer"
         case .simulatorScreenshot: "simulator.screenshot"
         case .simulatorSubscribe: "simulator.subscribe"
         case .simulatorUnsubscribe: "simulator.unsubscribe"
@@ -647,6 +648,7 @@ import Testing
         220: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         221: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         222: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        223: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -832,6 +834,7 @@ import Testing
         220: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         221: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         222: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        223: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -1007,6 +1010,7 @@ import Testing
             .simulatorDetach(SimulatorDeviceParams(sessionID: session.id, udid: "U")),
             .simulatorControl(SimulatorControlParams(sessionID: session.id, udid: "U", setting: .appearance, value: "dark")),
             .simulatorInput(SimulatorInputParams(sessionID: session.id, udid: "U", seq: 1, events: [])),
+            .simulatorPointer(SimulatorPointerParams(sessionID: session.id, udid: "U", events: [.begin])),
             .simulatorScreenshot(SimulatorScreenshotParams(sessionID: session.id, udid: "U", attachTo: nil)),
             .simulatorSubscribe(SessionTarget(sessionID: session.id)),
             .simulatorUnsubscribe(SessionTarget(sessionID: session.id)),
@@ -1443,6 +1447,7 @@ import Testing
         220: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         221: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         222: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        223: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1691,6 +1696,7 @@ extension WireSurfaceTests {
         220: [64, 96, 96],
         221: [64, 96, 96],
         222: [64, 96, 96],
+        223: [64, 96, 96],
     ]
 }
 
@@ -1888,5 +1894,6 @@ extension WireSurfaceTests {
         220: ["mac", "ios", "cli", "test", "tool"],
         221: ["mac", "ios", "cli", "test", "tool"],
         222: ["mac", "ios", "cli", "test", "tool"],
+        223: ["mac", "ios", "cli", "test", "tool"],
     ]
 }

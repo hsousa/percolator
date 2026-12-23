@@ -64,8 +64,8 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
                        attached: [SimulatorDeviceState(udid: udid, status: status, capabilities: capabilities)])
     }
 
-    static func attached(ring: String?) -> Response {
-        .simulatorAttached(SimulatorAttached(udid: udid, streamID: SimulatorWire.streamFlag | 1, width: 4, height: 2,
+    static func attached(ring: String?, width: Int = 4, height: Int = 2) -> Response {
+        .simulatorAttached(SimulatorAttached(udid: udid, streamID: SimulatorWire.streamFlag | 1, width: width, height: height,
                                              orientationDegrees: 0, ringName: ring))
     }
 
@@ -443,6 +443,40 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
         await running.stop()
     }
 
+    /// The iPad's pointer reaches every edge of the picture (#1544): no bar's empty surroundings count as covering it.
+    @Test(arguments: [CGFloat(400), 900]) func nothingInThePaneCoversTheBarePicture(width: CGFloat) async throws {
+        let ring = try TestRing()
+        defer { ring.close() }
+        let running = await scenario(Self.state(.booted), attach: Self.attached(ring: ring.name, width: 1640, height: 2360)) { _, stream in
+            if case .ring = stream.mode { return true }
+            return false
+        }
+        let view = SimulatorSurface(session: running.session, stream: running.stream, decoder: nil,
+                                    toast: SimulatorScreenshotToastModel(), isLocalHost: true, actions: Self.inert,
+                                    controls: .hidden, showsFrame: true, frameImage: { _ in nil })
+        let window = TestWindow(width: width, height: 800)
+        let hosting = NSHostingView(rootView: view)
+        window.contentView = hosting
+        window.show()
+        defer { window.close() }
+        #expect(await waitUntil { hosting.layoutSubtreeIfNeeded(); return Self.inputView(in: hosting).map { $0.bounds.height > 100 } ?? false })
+        let input = try #require(Self.inputView(in: hosting))
+        var covered: [String] = []
+        for y in stride(from: 1, to: input.bounds.height, by: 4) {
+            for x in stride(from: CGFloat(2), to: input.bounds.width, by: 16) {
+                let inWindow = input.convert(NSPoint(x: x, y: y), to: nil)
+                let hit = hosting.hitTest(hosting.superview?.convert(inWindow, from: nil) ?? inWindow)
+                if hit !== input { covered.append("\(Int(x)),\(Int(y)) \(hit.map { String(describing: type(of: $0)) } ?? "nil")") }
+            }
+        }
+        #expect(covered.isEmpty)
+        await running.stop()
+    }
+
+    private static func inputView(in view: NSView) -> SimulatorInputView? {
+        (view as? SimulatorInputView) ?? view.subviews.lazy.compactMap { inputView(in: $0) }.first
+    }
+
     @Test func aShutDownDeviceRendersNotBooted() async {
         let running = await scenario(Self.state(.shutdown)) { session, _ in session.phase == .live }
         #expect(overlay(of: running) == .notBooted)
@@ -537,17 +571,18 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
     // MARK: Bottom bar (#353)
 
     private static let allOn = SimulatorToolbarState(home: true, lock: true, rotate: true, screenshot: true, controls: true)
+    private static let padOn = SimulatorToolbarState(home: true, lock: true, rotate: true, screenshot: true, controls: true, pointer: true)
     private static let duoOn = SimulatorToolbarState(home: true, lock: true, rotate: true, screenshot: true, controls: true,
                                                      foldable: true, pose: true, hinge: 90)
 
     private func bottomBar(_ state: SimulatorToolbarState, _ layout: SimulatorBottomBarLayout) -> some View {
-        SimulatorBottomBar(state: state, layout: layout, actions: Self.inert)
+        SimulatorBottomBar(state: state, layout: layout, actions: Self.inert, usesPointer: .constant(true))
     }
 
     /// Down to a 200 pt pane (bar padding 8 each side) the compact bottom bar fits, the foldable's seven icons included.
     @Test(arguments: [CGFloat(184), 213, 252])
     func theCompactBottomBarFitsNarrowPanes(_ width: CGFloat) {
-        for state in [Self.allOn, Self.duoOn] {
+        for state in [Self.allOn, Self.padOn, Self.duoOn] {
             #expect(settledWidth(bottomBar(state, .compact), offered: width) <= width, "foldable \(state.foldable)")
         }
     }

@@ -60,6 +60,7 @@ import PercolatorProtocol
                 .simulatorAttach(device), .simulatorDetach(device),
                 .simulatorControl(SimulatorControlParams(sessionID: session, udid: "B2", setting: .appearance, value: "dark")),
                 .simulatorInput(SimulatorInputParams(sessionID: session, udid: "B2", seq: 1, events: [])),
+                .simulatorPointer(SimulatorPointerParams(sessionID: session, udid: "B2", events: [.begin])),
                 .simulatorScreenshot(SimulatorScreenshotParams(sessionID: session, udid: "B2", attachTo: nil)),
                 .simulatorScreenshotRead(SimulatorScreenshotReadParams(sessionID: session, udid: "B2", id: "x", offset: 0, length: 1)),
                 .simulatorRecover(device), .simulatorButton(SimulatorButtonParams(sessionID: session, udid: "B2", button: .home)),
@@ -94,7 +95,7 @@ import PercolatorProtocol
             for request in rig.requests(for: rig.session) {
                 #expect(try await peer.request(request) == .accepted, "\(request.method)")
             }
-            #expect(await simulatorMethods(rig).count == 15)
+            #expect(await simulatorMethods(rig).count == 16)
         }
     }
 

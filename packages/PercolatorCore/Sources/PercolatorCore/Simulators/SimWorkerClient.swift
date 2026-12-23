@@ -7,8 +7,8 @@ import PercolatorProtocol
 struct SimWorkerTimeouts: Sendable, Equatable {
     /// touch/button/rotate/orientationSet/frame and anything unlisted.
     var standard: Duration = .seconds(30)
-    /// Kit `WorkerHello.worstCase` 50 s: one `xcode-select -p` (10 s) + the AX helper's three `xcrun --show-sdk-*` probes
-    /// (10 s each) + one bounded fold look (10 s); plus dlopen and the frameworks' own first calls.
+    /// Kit `WorkerHello.worstCase` 55 s: one `xcode-select -p` (10 s) + the AX helper's three `xcrun --show-sdk-*` probes
+    /// (10 s each) + one bounded fold look (10 s) + one pointer look (5 s); plus dlopen and the frameworks' own first calls.
     var hello: Duration = .seconds(90)
     /// axSet/axGet/axStatus on a cold cache: helper compile (120 s) + `simctl spawn` (30 s).
     var axSettings: Duration = .seconds(180)

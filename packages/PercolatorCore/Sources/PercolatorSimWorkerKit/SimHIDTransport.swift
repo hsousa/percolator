@@ -190,8 +190,13 @@ struct XPCBridge: @unchecked Sendable {
         case .text(let text): return xpc_string_create(text)
         case .flag(let flag): return xpc_bool_create(flag)
         case .unsigned(let number): return xpc_uint64_create(number)
+        case .signed(let number): return xpc_int64_create(number)
         case .real(let number): return xpc_double_create(number)
         case .bytes(let data): return data.withUnsafeBytes { xpc_data_create($0.baseAddress ?? UnsafeRawPointer(bitPattern: 1)!, data.count) }
+        case .list(let entries):
+            let array = xpc_array_create(nil, 0)
+            for entry in entries { xpc_array_append_value(array, object(entry)) }
+            return array
         case .map(let entries):
             let dictionary = xpc_dictionary_create(nil, nil, 0)
             for (key, entry) in entries { xpc_dictionary_set_value(dictionary, key, object(entry)) }
@@ -200,8 +205,8 @@ struct XPCBridge: @unchecked Sendable {
     }
 }
 
-/// One XPC connection to a guest dtuhidd feature (digitizer, keyboard, vendor-defined hinge). dtuhidd never replies, so `transmit` proves
-/// only local transmission: a barrier (libxpc handed everything before it to the connection) plus no error event so far.
+/// One XPC connection to a guest dtuhidd feature (digitizer, keyboard, vendor-defined hinge, the pointer's UniversalHID).
+/// dtuhidd never replies to an event, so `transmit` proves only local transmission: a barrier (libxpc handed everything before it to the connection) plus no error event so far.
 final class GuestHIDLink: @unchecked Sendable {
     static let barrierWait: DispatchTimeInterval = .seconds(2)
 
@@ -246,6 +251,37 @@ final class GuestHIDLink: @unchecked Sendable {
             throw .sendFailed("dtuhidd connection stalled")
         }
         if isBroken { throw .sendFailed("dtuhidd connection interrupted") }
+    }
+
+    /// For the UniversalHID requests dtuhidd does answer.
+    func request(_ message: XPCValue) throws(HIDError) {
+        let answer = Answer()
+        let done = DispatchSemaphore(value: 0)
+        xpc_connection_send_message_with_reply(connection, XPCBridge.object(message), DispatchQueue.global()) { reply in
+            answer.failure = Self.failure(in: reply)
+            done.signal()
+        }
+        if done.wait(timeout: .now() + Self.barrierWait) == .timedOut { throw .sendFailed("dtuhidd did not answer") }
+        if let why = answer.failure { throw .sendFailed(why) }
+    }
+
+    /// Why the guest refused; nil for an accepting reply.
+    static func failure(in reply: xpc_object_t) -> String? {
+        guard xpc_get_type(reply) == XPC_TYPE_DICTIONARY else { return "dtuhidd connection interrupted" }
+        guard let refusal = xpc_dictionary_get_dictionary(reply, "errorContainer") else { return nil }
+        guard let info = xpc_dictionary_get_dictionary(refusal, "userInfo"),
+              let why = xpc_dictionary_get_string(info, "NSLocalizedDescription") else { return "dtuhidd refused the request" }
+        return String(cString: why)
+    }
+
+    /// Written before the signal, read after the wait.
+    private final class Answer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var why: String?
+        var failure: String? {
+            get { lock.withLock { why } }
+            set { lock.withLock { why = newValue } }
+        }
     }
 }
 

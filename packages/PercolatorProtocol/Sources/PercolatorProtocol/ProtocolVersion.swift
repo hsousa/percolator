@@ -332,7 +332,9 @@ public enum ProtocolVersion {
 ///      and `PanelRow.collapsed` (optional, lossy)
 /// 222: per-project values for host and bundled panels (#1516): `PanelOverrides.host` (`HostPanelOverrides`, optional, lossy)
 ///      + host setting keys `panels.project.<id>.host.refresh|every.<name>` and `panels.project.<id>.host.props.<panel>.<prop>`
-    public static let current = 222
+/// 223: `simulator.pointer` (`SimulatorPointerParams`, person only) -> `accepted`: mouse input for an iPad simulator's own
+///      pointer, offered with the worker capability `pointer` (#1544)
+    public static let current = 223
     /// The first version whose Mac app draws `panel.render` (#1427, ADR 0052).
     public static let panelRender = 211
     /// The first version whose daemon takes a project's own values for host and bundled panels (#1516).

@@ -19,7 +19,8 @@ import Foundation
 /// `ringStart` names a ring that does not exist (390x844), so the surface mounts its touch/key layer over a black picture;
 /// otherwise the daemon asks no ring and the tab shows "No picture"; `text` appends `T:<text>|K:<keys>` per call to
 /// `<udid>.text`; `touch` appends `<phase> <x> <y>` (normalised, 6 decimals) per event to `<udid>.touch`; no `axSettings`:
-/// the controls show the reason below), `button` appends its name per press to `<udid>.button`,
+/// the controls show the reason below), `pointer` (offered only with `<udid>.pointer-on`, `TestDaemon.enableFakePointer`)
+/// appends `<kind> <buttons>` per event to `<udid>.pointer` and `<x> <y>` per move to `<udid>.pointer-at`, `button` appends its name per press to `<udid>.button`,
 /// `rotate` landscapeRight/90, `fold` records the last angle in `<home>/fake-sim/<udid>.fold` and echoes it with the
 /// lit screen (`cover` below 20°, else `inner`: the worker's close threshold), `foldStatus` echoes the current angle and
 /// screen (180, inner at start), `ringStart` ok:false (a ring when framebuffer is enabled), `ringStop` ok, everything else ok:false "unknown op".
@@ -115,6 +116,7 @@ enum FakeSimulator {
         caps="hid,rotation,keyboard"
         [[ "$udid" == '\(duo)' ]] && caps="$caps,fold"
         [[ -e "$dir/$udid.framebuffer" ]] && caps="$caps,framebuffer"
+        [[ -e "$dir/$udid.pointer-on" ]] && caps="$caps,pointer"
         while IFS= read -r line; do
           id=${${line#*\\"id\\":}%%[,\\}]*}
           op=${${line#*\\"op\\":\\"}%%\\"*}
@@ -135,6 +137,12 @@ enum FakeSimulator {
               tx=${${line#*\\"x\\":\\"}%%\\"*}
               ty=${${line#*\\"y\\":\\"}%%\\"*}
               print -r -- "$ph $tx $ty" >> "$dir/$udid.touch"
+              print -r -- "{\\"id\\":$id,\\"ok\\":true}" ;;
+            pointer)
+              held=""
+              [[ "$line" == *\\"buttons\\":\\"* ]] && held=${${line#*\\"buttons\\":\\"}%%\\"*}
+              print -r -- "${${line#*\\"kind\\":\\"}%%\\"*} $held" >> "$dir/$udid.pointer"
+              [[ "$line" == *\\"kind\\":\\"move* ]] && print -r -- "${${line#*\\"x\\":\\"}%%\\"*} ${${line#*\\"y\\":\\"}%%\\"*}" >> "$dir/$udid.pointer-at"
               print -r -- "{\\"id\\":$id,\\"ok\\":true}" ;;
             rotate) print -r -- "{\\"id\\":$id,\\"ok\\":true,\\"result\\":{\\"orientation\\":\\"landscapeRight\\",\\"degrees\\":\\"90\\"}}" ;;
             text)

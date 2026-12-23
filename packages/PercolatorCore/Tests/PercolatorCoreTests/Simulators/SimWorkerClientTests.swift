@@ -424,7 +424,8 @@ import Testing
         // axSet/axGet on a cold cache: helper compile, then `simctl spawn`.
         #expect(timeouts.axSettings > AXSettingsHelper.compileTimeout + AXSettingsHelper.spawnTimeout)
         // hello: one shared `xcode-select -p`, the AX helper's three `xcrun --show-sdk-*` probes, one bounded fold look.
-        #expect(WorkerHello.worstCase == DeveloperDirectory.timeout + SDKIdentity.queryTimeout * 3 + FoldOp.lookLimit)
+        #expect(WorkerHello.worstCase == DeveloperDirectory.timeout + SDKIdentity.queryTimeout * 3 + FoldOp.lookLimit
+            + PointerOp.limit)
         #expect(timeouts.hello > WorkerHello.worstCase)
         // frame: the worker answers "frame timed out" before the client gives up on it.
         #expect(Duration.milliseconds(SimWorkerTimeouts.maxFrameTimeoutMs) < timeouts.duration(for: "frame"))

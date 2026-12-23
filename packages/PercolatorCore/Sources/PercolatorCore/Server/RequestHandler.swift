@@ -315,7 +315,7 @@ public struct RequestHandler: RequestHandling {
             case .slotsSimulatorShutdown, .slotsSimulatorKeep, .slotsSimulatorScreenshot:
                 return try await handleSlotSimulator(request)
             case .simulatorList, .simulatorBoot, .simulatorShutdown, .simulatorAttach, .simulatorDetach, .simulatorControl,
-                .simulatorInput, .simulatorScreenshot, .simulatorScreenshotRead, .simulatorRecover, .simulatorButton, .simulatorRotate,
+                .simulatorInput, .simulatorPointer, .simulatorScreenshot, .simulatorScreenshotRead, .simulatorRecover, .simulatorButton, .simulatorRotate,
                 .simulatorErase, .simulatorUITree, .simulatorApp, .simulatorText, .simulatorFold, .simulatorFrameImage, .simulatorEnsure,
                 .simulatorKeep, .simulatorServices:
                 return try await handleSimulator(request, connection: connection, isRemote: isRemote, isTool: isTool)
@@ -754,6 +754,7 @@ public struct RequestHandler: RequestHandling {
         case .simulatorDetach(let params): try await simulators.release(params, holder: connection ?? SimulatorService.noConnection)
         case .simulatorControl(let params): try await simulators.control(params)
         case .simulatorInput(let params): try await simulators.input(params, connection: connection ?? SimulatorService.noConnection)
+        case .simulatorPointer(let params): try await simulators.pointer(params, connection: connection ?? SimulatorService.noConnection)
         case .simulatorScreenshot(let params):
             var shot = try await simulators.screenshot(params, keepsFullCapture: !isTool)
             // The daemon's temp path is for a local client only; remote peers read chunks (`path` stays a required String).

@@ -165,6 +165,18 @@ import Testing
                 == SimulatorToolbarState(home: false, lock: false, rotate: false, screenshot: false, controls: false))
     }
 
+    /// Only an iPad's worker offers `pointer` (#1544); it needs the running, attached worker like every input.
+    @Test func thePointerButtonFollowsItsCapability() {
+        func offered(_ capabilities: [String], status: SimulatorWorkerStatus = .running, attached: Bool = true) -> Bool {
+            let state = SimulatorDeviceState(udid: "A", status: status, capabilities: capabilities)
+            return SimulatorToolbarState.make(device: Self.device("A", .booted), state: state, attached: attached).pointer
+        }
+        #expect(offered(["hid", "pointer"]))
+        #expect(!offered(["hid"]))
+        #expect(!offered(["hid", "pointer"], status: .fused))
+        #expect(!offered(["hid", "pointer"], attached: false))
+    }
+
     /// Edge path: a fused (or restarting) worker keeps the toolbar, with screenshot and controls still usable.
     @Test(arguments: [SimulatorWorkerStatus.fused, .restarting, .stopped])
     func aWorkerNotRunningDisablesOnlyTheWorkerButtons(_ status: SimulatorWorkerStatus) {

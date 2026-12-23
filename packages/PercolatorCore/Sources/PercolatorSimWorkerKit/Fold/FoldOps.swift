@@ -19,8 +19,9 @@ public enum FoldOp {
 
 public enum WorkerHello {
     /// `hello`'s own worst case (hooks run serially): `xcode-select` (shared by every component), the AX helper's three
-    /// SDK probes, the fold hook's one bounded look. The daemon's `hello` budget must exceed it.
+    /// SDK probes, the fold hook's one bounded look, the pointer hook's one. The daemon's `hello` budget must exceed it.
     public static let worstCase: Duration = DeveloperDirectory.timeout + SDKIdentity.queryTimeout * 3 + FoldOp.lookLimit
+        + PointerOp.limit
 }
 
 public enum FoldArgs {

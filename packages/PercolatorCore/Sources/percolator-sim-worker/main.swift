@@ -23,6 +23,7 @@ let ops = WorkerOpTable(resolver: developerDir, fold: fold)
     .withFramebuffer(IOSurfaceFrameSourceProvider(chooser: fold))
     .withRing(IOSurfaceFrameSourceProvider(chooser: fold))
     .withHID(SimHIDTransportProvider())
+    .withPointer(udid: udid)
     .withAccessibility(AXTranslatorProvider())
     .withFold(IOSurfaceFoldScreens(udid: udid, developerDir: developerDir), hinge: GuestHingeSender(developerDir: developerDir),
            poses: GuestLogPoseReader(udid: udid, runner: ProcessCommandRunner(developerDir: developerDir)))

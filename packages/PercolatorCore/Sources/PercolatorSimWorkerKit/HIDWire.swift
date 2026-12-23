@@ -11,8 +11,10 @@ enum XPCValue: Equatable, Sendable {
     case text(String)
     case flag(Bool)
     case unsigned(UInt64)
+    case signed(Int64)
     case real(Double)
     case bytes(Data)
+    case list([XPCValue])
     case map([String: XPCValue])
 }
 

@@ -18,6 +18,12 @@ enum RegionCard {
     /// window's shape around it: `windowCorners(leading:trailing:)`.
     static var shape: ConcentricRectangle { ConcentricRectangle(corners: .concentric(minimum: .fixed(cornerRadius))) }
 
+    /// Around the notice card above the regions (#1513): the gutters of the cards below it (`regionGutters`), which bring
+    /// their own `safeAreaGap` on top.
+    static func noticeInsets(atWindowEdge: Bool) -> EdgeInsets {
+        EdgeInsets(top: safeAreaGap, leading: atWindowEdge ? gutter : safeAreaGap, bottom: gutter - safeAreaGap, trailing: gutter)
+    }
+
     /// Where the next card starts for a resize handle held at `position` (along the drag's axis): the pointer holds the
     /// gutter's centre, so a drag starts without a jump.
     static func cardEdge(forHandleAt position: CGFloat) -> CGFloat { position + gutter / 2 }

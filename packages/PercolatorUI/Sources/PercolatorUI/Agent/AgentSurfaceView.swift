@@ -106,7 +106,7 @@ public struct AgentSurfaceView: View {
     /// provider can't fork). `attachments` gives the composer its + menu, paste, drop and strip and the transcript its
     /// thumbnails (`\.attachmentPreviews`); nil: none (#130).
     /// `providerBlock` (#235: the agent's provider can't run on the host, `ProviderAvailability.composerBlock`) shows
-    /// `ProviderUnavailableBanner` and disables send, slash commands, Retry, Fork and queue edits; Interrupt stays.
+    /// its notice above the composer and disables send, slash commands, Retry, Fork and queue edits; Interrupt stays.
     /// `onNewSessionInstead` gets the last prompt (`""` when none); `onArchiveInstead` nil hides Archive (the home).
     /// `providerRecovery` (#457): the banner's Check Again, Open Settings and Switch.
     /// `state` (ADR 0016): the host's per-agent state object for this agent; nil keeps one with the view.
@@ -226,19 +226,6 @@ public struct AgentSurfaceView: View {
             phase: facts.phase, hasItems: facts.hasItems, isTurnActive: activity.isTurnActive
         )
         VStack(spacing: 0) {
-            if let providerBlock {
-                ProviderUnavailableBanner(
-                    block: providerBlock,
-                    recovery: providerRecovery,
-                    onNewSession: onNewSessionInstead.map { open in
-                        { [session] in open(AgentSurfaceRules.newSessionPrompt(in: session.conversation)) }
-                    },
-                    onArchive: onArchiveInstead
-                )
-                // Throwaway per-agent leaves (ADR 0016): a Check Again result or a Switch confirmation is the agent's.
-                .id(session.agentID)
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
             Group {
                 if showsEmptyState {
                     AgentEmptyState()
@@ -246,7 +233,7 @@ public struct AgentSurfaceView: View {
                     transcript(facts)
                 }
             }
-            // The composer and the banners stacked with it float over the transcript's bottom (#1105): the transcript
+            // The composer and the notices stacked with it float over the transcript's bottom (#1105): the transcript
             // scrolls behind the glass bubble, reading this inset as its bottom spacer.
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .safeAreaInset(edge: .bottom, spacing: 0) { bottomStack(facts) }
@@ -356,19 +343,26 @@ public struct AgentSurfaceView: View {
         )
     }
 
-    /// What floats over the transcript's bottom (#1105): the banners (each on the window's background: their tints
-    /// alone would let rows read through; the limit card only under its own shape, #1397) above the glass composer.
+    /// What floats over the transcript's bottom (#1105): the agent's notices (opaque under the card's own shape only,
+    /// #1397) above the glass composer.
     private func bottomStack(_ facts: AgentSurfaceFacts) -> some View {
         let limit = LimitBannerModel.bannerLimit(for: activity)
         let problem = onFixModel == nil ? nil : ModelProblemBannerModel.bannerProblem(for: activity)
         let meetsTranscript = AgentSurfaceRules.composerMeetsTranscript(
-            hasLimit: limit != nil, hasModelProblem: problem != nil, hasStartError: startError != nil
+            hasLimit: limit != nil, hasModelProblem: problem != nil, hasStartError: startError != nil, hasProviderBlock: providerBlock != nil
         )
         return VStack(spacing: 0) {
-            if !meetsTranscript {
-                banners(limit: limit, problem: problem)
-                    .transition(.opacity)
-            }
+            AgentNotices(
+                agent: session.agentID, provider: provider, block: providerBlock, recovery: providerRecovery,
+                onNewSession: onNewSessionInstead.map { open in
+                    { [session] in open(AgentSurfaceRules.newSessionPrompt(in: session.conversation)) }
+                },
+                onArchive: onArchiveInstead, startError: startError, modelProblem: problem,
+                models: problem == nil ? [] : ProviderChoices(provider: provider).models(catalog: statusBar?.catalog ?? []),
+                onFixModel: onFixModel, limit: limit, limitAccountName: limitAccountName, limitAutoResumes: limitAutoResumes,
+                accountChoices: accountChoices, onSwitchAccount: onSwitchAccount, onOpenURL: onOpenURL
+            )
+            .contentColumn()
             Composer(
                 session: session, isTurnActive: activity.isTurnActive, focus: shown.focus($composerFocused, for: session.agentID),
                 disabled: AgentSurfaceRules.composerDisabled(block: providerBlock),
@@ -389,41 +383,6 @@ public struct AgentSurfaceView: View {
             // responder while this surface wasn't the chosen one).
             .simultaneousGesture(TapGesture().onEnded { onFocusGained?() })
             .contentColumn()
-        }
-    }
-
-    private func banners(limit: AgentLimit?, problem: AgentModelProblem?) -> some View {
-        VStack(spacing: 0) {
-            if let limit {
-                LimitBanner(
-                    limit: limit, accountName: limitAccountName, autoResumes: limitAutoResumes, accountChoices: accountChoices,
-                    onSwitchAccount: onSwitchAccount, onOpenURL: onOpenURL,
-                    usageURL: LimitBannerModel.usageURL(for: provider)
-                )
-                .contentColumn()  // no state of its own: kept across agents (its account menu is an AppKit pop-up, #794)
-                .transition(.opacity)
-            }
-            if let onFixModel, let problem {
-                ModelProblemBanner(
-                    problem: problem, providerName: ProviderDisplay.name(for: provider),
-                    models: ProviderChoices(provider: provider).models(catalog: statusBar?.catalog ?? []), onFix: onFixModel
-                )
-                .contentColumn()
-                .background(Color.platformWindowBackground)
-                .transition(.opacity)
-            }
-            if let startError {
-                Text(startError)
-                    .font(.callout)
-                    .foregroundStyle(.statusError)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .agentBlockInset()
-                    .padding(.vertical, Spacing.xs)
-                    .contentColumn()
-                    .background(Color.platformWindowBackground)
-                    .transition(.opacity)
-                    .accessibilityIdentifier("composer-start-error")
-            }
         }
     }
 
@@ -556,8 +515,8 @@ enum AgentSurfaceRules {
     }
 
     /// Nothing is stacked between the transcript and the composer (#1105): the bubble takes no top padding.
-    static func composerMeetsTranscript(hasLimit: Bool, hasModelProblem: Bool, hasStartError: Bool) -> Bool {
-        !hasLimit && !hasModelProblem && !hasStartError
+    static func composerMeetsTranscript(hasLimit: Bool, hasModelProblem: Bool, hasStartError: Bool, hasProviderBlock: Bool) -> Bool {
+        !hasLimit && !hasModelProblem && !hasStartError && !hasProviderBlock
     }
 
     /// Why the composer can't send (#235): an unavailable provider.

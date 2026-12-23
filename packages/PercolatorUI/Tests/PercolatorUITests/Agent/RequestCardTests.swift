@@ -108,13 +108,5 @@ import Testing
         }
         #expect(height(wide) < height(300), "beside \(height(wide)) vs below \(height(300))")
     }
-
-    /// The limit banner is a plain card: inset by the card padding.
-    @Test func theLimitBannerReadsThePlainCardPadding() {
-        let banner = LimitBanner(limit: AgentLimit(kind: .session), accountName: nil, accountChoices: [], onSwitchAccount: nil,
-                                 onOpenURL: { _ in })
-        let growth = Self.paddingGrowth(banner, style: .mac)
-        #expect(abs(growth - 2 * Self.extra) < 1, "\(growth)")
-    }
 }
 #endif

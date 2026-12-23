@@ -64,7 +64,8 @@ import Testing
         let source = try String(contentsOf: url, encoding: .utf8)
         let start = try #require(source.firstRange(of: "public var body: some View {"))
         let body = source[start.lowerBound...]
-        let end = try #require(body.firstRange(of: "\n    }\n"))
+        // With the builders it is made of, which run inside it.
+        let end = try #require(body.firstRange(of: "private func bodyFacts()"))
         let text = String(body[..<end.lowerBound])
         #expect(text.contains("AgentSurfaceFacts") || text.contains("bodyFacts()"))
         let reads = text.ranges(of: ".conversation").count

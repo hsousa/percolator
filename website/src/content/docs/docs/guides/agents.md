@@ -104,7 +104,7 @@ A repository can ask Percolator and your agent to run things on their own. Perco
 - **Commands in `.percolator.json`**, such as a worktree setup or teardown command.
 - **Claude Code files in the repo**: `.claude/settings.json` and `.mcp.json`. Until you approve these, Claude Code runs without the project's settings, `CLAUDE.md` and slash commands.
 
-When something needs review, a banner appears above the session. Choose Review…, read what the repo asks for, then choose Trust These Commands, Trust These Files or Trust Repo. Choose Not Now to leave it ignored.
+When something needs review, a notice appears above the session. Choose Review…, read what the repo asks for, then choose Trust These Commands, Trust These Files or Trust Repo. Choose Not Now to leave it ignored.
 
 If a file changes after you approved it, Percolator asks again. You can revoke trust at any time: choose Revoke under Commands in Project Settings…, or Revoke Trust in the project's menu in the sidebar.
 

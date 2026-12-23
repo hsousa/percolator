@@ -36,7 +36,6 @@ import Testing
         Allowed(file: "Agent/PromptTokenRuns.swift", line: nil, reason: "composer field's token chips"),
         Allowed(file: "Agent/SlashCommandPopover.swift", line: nil, reason: "slash command popover over the composer"),
         Allowed(file: "Agent/UsagePopover.swift", line: nil, reason: "usage popover: bar chart geometry"),
-        Allowed(file: "Agent/ModelProblemBanner.swift", line: nil, reason: "banner above the composer"),
         Allowed(file: "Agent/JumpToLatestPill.swift", line: nil, reason: "floating pill over the transcript: material and shadow"),
         Allowed(file: "Agent/BubbleSchedule.swift", line: nil, reason: "the thinking bubbles' animation curve, not a style"),
         Allowed(file: "Agent/MessageActions/MessageToolbar.swift", line: nil,

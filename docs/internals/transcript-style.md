@@ -103,7 +103,7 @@ A card that needs the person: tool approvals, questions, spawn plans, held messa
   question leaves its record (`QuestionRecordBlock` / drawn `CardRowLayout.record`), a plain Card (status line on the
   band) whose expanded read-only question cards are plain cards too (plain band, no pill). Its status symbol and
   option marks are line marks (`line` glyph, slot, gap); options not chosen dim to `dimmedOpacity`.
-- `LimitBanner` (above the composer) is a plain Card frame, opaque under its shape.
+- Notices above the composer (limit, model problem, start error, provider) are no transcript card: `NoticeStack`'s region surface (`ui.md` Notices).
 
 ### Content block
 

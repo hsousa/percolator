@@ -140,7 +140,7 @@ public enum EditorPresentation {
         public enum Tint: Equatable, Sendable { case info, warning }
 
         public var tint: Tint
-        /// SF Symbol before the text; nil = text only.
+        /// SF Symbol before the text; nil = the severity's own.
         public var symbol: String?
         public var text: String
         /// Offers "Edit Anyway" (`EditorSession.unlock`).

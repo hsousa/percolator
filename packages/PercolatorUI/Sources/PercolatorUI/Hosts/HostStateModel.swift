@@ -51,7 +51,7 @@ public enum HostStateModel: Equatable, Sendable {
         }
     }
 
-    /// The state of `host`; This Mac never has one (the Mac's `ConnectionBanner` speaks for it).
+    /// The state of `host`; This Mac never has one (the Mac's connection notice speaks for it).
     @MainActor public init(_ host: HostConnection) {
         guard host.ref != .local else {
             self = .none

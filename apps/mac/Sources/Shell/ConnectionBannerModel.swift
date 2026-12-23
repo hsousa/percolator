@@ -2,8 +2,8 @@ import PercolatorClient
 import PercolatorProtocol
 import PercolatorUI
 
-/// What `ConnectionBanner` shows for This Mac's connection: why the window may be stale or empty, and what the person
-/// can do about it. Pure: the banner renders it.
+/// What the connection notice (`WindowNotices`) says of This Mac's connection: why the window may be stale or empty, and what the person
+/// can do about it. Pure.
 struct ConnectionBannerModel: Equatable {
     /// `restartNow`: replace a daemon that waits for idle agents (#494) anyway; confirmed like `replace`.
     enum Action: Equatable { case replace, restartNow, openSettings, startDaemon }
@@ -12,6 +12,8 @@ struct ConnectionBannerModel: Equatable {
     let action: Action?
     /// The confirmation alert's text (nil when there is no replace).
     let confirmationMessage: String?
+    /// Nothing gets better without the person: the service or the daemon failed, not just stopped or waits for an answer.
+    private(set) var isFailure = false
     /// Beside Replace: ask the older daemon to restart once its agents are idle (#494; it drains).
     var offersRestartWhenIdle = false
 
@@ -42,6 +44,7 @@ struct ConnectionBannerModel: Equatable {
                 message: String(localized: "Couldn't start the background service: \(reason)"),
                 showsSpinner: false, action: nil, confirmationMessage: nil
             )
+            isFailure = true
             return
         case .repairFailed?:
             // Only System Settings can clear a launchd job the app's own unregister + register left broken (#1242).
@@ -51,6 +54,7 @@ struct ConnectionBannerModel: Equatable {
                 ),
                 showsSpinner: false, action: .openSettings, confirmationMessage: nil
             )
+            isFailure = true
             return
         case .enabled?, nil:
             break
@@ -99,6 +103,7 @@ struct ConnectionBannerModel: Equatable {
                 message: String(localized: "The daemon didn't start."), showsSpinner: false, action: .startDaemon,
                 confirmationMessage: nil
             )
+            isFailure = true
             return
         }
         if case .stopped = connection {
@@ -115,6 +120,7 @@ struct ConnectionBannerModel: Equatable {
                 message: String(localized: "Can't connect to the daemon: \(reason)"), showsSpinner: false, action: nil,
                 confirmationMessage: nil
             )
+            isFailure = true
             return
         }
         let message: String? = switch connection {
@@ -161,5 +167,61 @@ struct ConnectionBannerModel: Equatable {
     /// What replacing stops, from the daemon's counts; a count it couldn't report is not zero.
     private static func confirmation(_ details: VersionMismatch?) -> String {
         RunningWorkMessage.message(for: RunningWorkMessage.work(details), verb: .replacing)
+    }
+}
+
+extension ConnectionBannerModel {
+    static let restartWhenIdleID = "restart-when-idle-button"
+
+    /// Nil when there is nothing to say.
+    var notice: Notice? {
+        guard let message else { return nil }
+        var actions: [Notice.Action] = []
+        if offersRestartWhenIdle {
+            actions.append(.init(
+                id: Self.restartWhenIdleID, title: String(localized: "Restart When Idle"),
+                help: String(localized: "Restart the daemon from this copy once its agents are idle. Running terminals restart.")))
+        }
+        if let action { actions.append(.init(id: action.id, title: action.title, help: action.help)) }
+        return Notice(
+            .connection, isFailure ? .error : showsSpinner ? .info : .warning, host: .local, title: message,
+            showsProgress: showsSpinner, actions: actions)
+    }
+
+    /// The daemon doesn't take this app for the person (#561).
+    static let unverified = Notice(
+        .personUnverified, .warning, host: .local, title: PersonVerification.banner, titleID: "person-unverified-message",
+        actions: [.init(
+            id: "person-unverified-verify-again", title: String(localized: "Verify Again"),
+            help: String(localized: "Reconnect to the daemon and ask it again to verify this app as you."))])
+}
+
+extension ConnectionBannerModel.Action {
+    /// The button's accessibility id.
+    var id: String {
+        switch self {
+        case .replace: "replace-daemon-button"
+        case .restartNow: "replace-daemon-now-button"
+        case .openSettings: "open-login-items-button"
+        case .startDaemon: "start-daemon-button"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .replace: String(localized: "Replace")
+        case .restartNow: String(localized: "Restart Now")
+        case .openSettings: String(localized: "Open Settings")
+        case .startDaemon: String(localized: "Start Daemon")
+        }
+    }
+
+    var help: String? {
+        switch self {
+        case .replace: String(localized: "Restart the daemon from this copy. Running terminals and agents stop.")
+        case .restartNow: String(localized: "Restart the daemon from this copy without waiting. Agents continue their turns after it.")
+        case .openSettings: nil
+        case .startDaemon: String(localized: "Start This Mac's daemon again.")
+        }
     }
 }

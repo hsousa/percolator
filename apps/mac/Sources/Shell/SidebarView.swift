@@ -263,18 +263,6 @@ struct SidebarView: View {
             HostStateView(connection: host.connection, style: .compact)
         } else {
             sessionList
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    if case .hostIDConflict = state {
-                        Label(state.detail(device: "Mac"), systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption)
-                            .foregroundStyle(.statusWaiting)
-                            .padding(Spacing.m)
-                            .accessibilityIdentifier("host-id-conflict")
-                    }
-                    if let problem = databaseProblem, placement(of: problem) == .notice {
-                        DatabaseProblemNotice(problem)
-                    }
-                }
         }
     }
 

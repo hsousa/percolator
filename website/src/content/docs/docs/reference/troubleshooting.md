@@ -16,15 +16,15 @@ Fixes for the problems people run into most, by symptom. If yours isn't here, se
 
 ## The daemon is not running, or keeps reconnecting
 
-Percolator's work happens in a background service, the daemon. The app is a window onto it. A banner at the top of the window tells you when the app cannot reach it.
+Percolator's work happens in a background service, the daemon. The app is a window onto it. A notice above the session tells you when the app cannot reach it. While it shows, other notices about that Mac stay hidden. When there is more than one notice, choose **N more** to see the rest.
 
 - **Reconnecting to the daemon…** Wait a few seconds. The app retries on its own.
-- **Restarting the daemon: it is a different version.** The app is replacing an old daemon after an update. It finishes by itself. If sessions are still running, the banner can offer **Restart Now**.
-- **The daemon is stopped.** You stopped it with **Quit Daemon…** in the menu bar item. Choose **Start Daemon** in the banner, or open Percolator again.
+- **Restarting the daemon: it is a different version.** The app is replacing an old daemon after an update. It finishes by itself. If sessions are still running, the notice can offer **Restart Now**.
+- **The daemon is stopped.** You stopped it with **Quit Daemon…** in the menu bar item. Choose **Start Daemon** in the notice, or open Percolator again.
 - **Allow Percolator's background service in System Settings → Login Items.** macOS is holding the service back. Turn Percolator on in Login Items.
 - **Can't connect to the daemon:** followed by a reason. The reason says what to change. For example, a very long home folder path can stop the connection.
 
-If the banner stays, quit Percolator from its menu and open it again. Then look at the logs.
+If the notice stays, quit Percolator from its menu and open it again. Then look at the logs.
 
 ## My projects are missing
 

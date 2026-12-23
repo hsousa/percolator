@@ -241,7 +241,7 @@ tab, so a program that does loops.
 ## What the program prints
 
 Exit with status 0 and print one view tree, at most 1 MB. Its `panelAPI` must equal the manifest's. Anything else (a
-non-zero exit, a bad tree, a timeout) keeps the last good view on screen under an error banner with Retry.
+non-zero exit, a bad tree, a timeout) keeps the last good view on screen under an error notice with Retry.
 
 ```json
 {

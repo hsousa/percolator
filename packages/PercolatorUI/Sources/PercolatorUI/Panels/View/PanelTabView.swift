@@ -57,11 +57,6 @@ public struct PanelTabView: View {
             .onChange(of: PanelPaneBarChrome.isMulti(shownTree)) { _, multi in
                 if !multi, runner.selecting { runner.endSelecting() }
             }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if let message = model.actionError {
-                    PanelNotice(message: message) { model.dismissActionError() }
-                }
-            }
             .confirmationDialog(
                 runner.pending?.confirm.title ?? "",
                 isPresented: Binding(get: { runner.pending != nil }, set: { if !$0 { runner.pending = nil } }),
@@ -84,6 +79,27 @@ public struct PanelTabView: View {
 
     @ViewBuilder private var content: some View {
         let state = PanelBodyState.of(phase: model.phase, view: model.view)
+        if case .tree = state {
+            treeContent(state)
+        } else {
+            // Without a tree there is no toolbar: the panel's refusals show at the top.
+            VStack(spacing: 0) {
+                NoticeStack(notices())
+                treeContent(state).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func notices(runError: PanelRunError? = nil) -> [NoticeItem] {
+        var items: [NoticeItem] = []
+        if let runError { items.append(NoticeItem(PanelNotices.runFailed(runError, canRetry: retry != nil)) { _, _ in retry?() }) }
+        if let message = model.actionError {
+            items.append(NoticeItem(PanelNotices.refused(message), dismiss: { [model] in model.dismissActionError() }))
+        }
+        return items
+    }
+
+    @ViewBuilder private func treeContent(_ state: PanelBodyState) -> some View {
         switch state {
         case .loading:
             PanelLoadingContent()
@@ -102,9 +118,7 @@ public struct PanelTabView: View {
                     PanelToolbarView(items: items, runner: runner, selectedRows: selectedRows(tree), compactInline: compactInline(items))
                     Divider()
                 }
-                if let banner {
-                    PanelRunErrorBanner(error: banner, retry: retry)
-                }
+                NoticeStack(notices(runError: banner))
                 PanelBody(node: tree.body, runner: runner)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -151,71 +165,19 @@ enum PanelRunErrorText {
     }
 }
 
-/// The last run failed over a good tree: a banner with its message, the stderr tail on demand, Retry.
-struct PanelRunErrorBanner: View {
-    let error: PanelRunError
-    let retry: (() -> Void)?
-    @State private var expanded = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.panelGeometry) private var geometry
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.xs) {
-            HStack(spacing: Spacing.m) {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.statusError).accessibilityHidden(true)
-                Text(error.message).lineLimit(1).help(error.message)
-                Spacer(minLength: 0)
-                if error.stderr?.isEmpty == false {
-                    Button(expanded ? String(localized: "Hide Details", bundle: #bundle) : String(localized: "Details", bundle: #bundle)) {
-                        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { expanded.toggle() }
-                    }
-                    .buttonStyle(.borderless)
-                }
-                if let retry {
-                    Button(String(localized: "Retry", bundle: #bundle), action: retry)
-                        .accessibilityIdentifier(PanelIDs.retry)
-                }
-            }
-            if expanded {
-                CappedScroll(maxHeight: geometry.bannerDetailMaxHeight) {
-                    Text(PanelRunErrorText.detail(error))
-                        .font(.callout.monospaced())
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-        }
-        .padding(geometry.toolbarPadding)
-        .background(PanelTint.colors(role: .error, tint: nil).fill)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(PanelIDs.banner)
+/// The panel's notices under its toolbar: an act or state change the daemon refused, and a run that failed over a good
+/// tree (its stderr tail on demand, Retry).
+enum PanelNotices {
+    static func refused(_ message: String) -> Notice {
+        Notice(.panelAction, .warning, title: message, titleLines: 2, isEvent: true, occurrence: message)
     }
-}
 
-/// A notice over the panel: an act or state change the daemon refused.
-struct PanelNotice: View {
-    let message: String
-    let dismiss: () -> Void
-    @Environment(\.panelGeometry) private var geometry
-
-    var body: some View {
-        HStack(spacing: Spacing.m) {
-            Image(systemName: "exclamationmark.circle").foregroundStyle(.statusWaiting).accessibilityHidden(true)
-            Text(message).lineLimit(2).textSelection(.enabled)
-            Spacer(minLength: 0)
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark").font(BarSymbol.font)
-            }
-            .buttonStyle(.plain)
-            .help(String(localized: "Dismiss", bundle: #bundle))
-            .accessibilityLabel(String(localized: "Dismiss", bundle: #bundle))
-        }
-        .padding(geometry.toolbarPadding)
-        .background(PanelTint.colors(role: .attention, tint: nil).fill)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("panel-notice")
+    static func runFailed(_ error: PanelRunError, canRetry: Bool) -> Notice {
+        let hasOutput = error.stderr?.isEmpty == false
+        return Notice(
+            .panelRun, .error, title: error.message, titleLines: 2,
+            actions: canRetry ? [.init(id: PanelIDs.retry, title: String(localized: "Retry", bundle: #bundle))] : [],
+            disclosure: hasOutput ? PanelRunErrorText.detail(error) : nil)
     }
 }
 

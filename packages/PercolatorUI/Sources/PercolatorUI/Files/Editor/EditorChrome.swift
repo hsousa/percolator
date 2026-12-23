@@ -85,55 +85,34 @@ public struct PreviewTextAccessories: View {
     }
 }
 
-/// The full-width tinted bar under a preview's toolbar (#1170): why the file can't be edited, that it was deleted, or
-/// that it is outside the workspace (with Edit Anyway), and Save a Copy… where it applies (#1175). What it says is `EditorPresentation.notice`.
-public struct EditorNoticeBar: View {
-    let notice: EditorPresentation.Notice
+/// The notice under a preview's toolbar (#1170): why the file can't be edited, that it was deleted, or that it is outside
+/// the workspace (with Edit Anyway), and Save a Copy… where it applies (#1175). What it says is `EditorPresentation.notice`.
+struct EditorNotice: View {
+    let notice: EditorPresentation.Notice?
+    let scope: AnyHashable
     let editAnyway: () -> Void
     let saveCopy: () -> Void
 
-    public init(notice: EditorPresentation.Notice, editAnyway: @escaping () -> Void, saveCopy: @escaping () -> Void = {}) {
-        self.notice = notice
-        self.editAnyway = editAnyway
-        self.saveCopy = saveCopy
+    var body: some View {
+        NoticeStack(
+            notice.map { [NoticeItem($0.card) { action, _ in
+                if action == EditorPresentation.Notice.editAnywayID { editAnyway() } else { saveCopy() }
+            }] } ?? [],
+            insets: Self.insets, scope: scope)
     }
 
-    public var body: some View {
-        HStack(spacing: Spacing.m) {
-            Group {
-                if let symbol = notice.symbol {
-                    Label { Text(verbatim: notice.text) } icon: { Image(systemName: symbol) }
-                } else {
-                    Text(verbatim: notice.text)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier(notice.id)
-            if notice.editAnyway {
-                Button(String(localized: "Edit Anyway", bundle: #bundle), action: editAnyway)
-                    .controlSize(.small)
-                    .accessibilityIdentifier("preview-edit-anyway")
-            }
-            if notice.saveCopy {
-                Button(String(localized: "Save a Copy…", bundle: #bundle), action: saveCopy)
-                    .controlSize(.small)
-                    .accessibilityIdentifier("preview-save-copy")
-            }
-        }
-        .font(.callout)
-        .padding(.horizontal, Spacing.m)
-        .padding(.vertical, Spacing.s)
-        .frame(maxWidth: .infinity)
-        .background(tint.opacity(BaseTokens.tintedFillOpacity))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("preview-notice")
-    }
+    /// A divider follows.
+    private static let insets = EdgeInsets(top: 0, leading: Spacing.m, bottom: Spacing.m, trailing: Spacing.m)
+}
 
-    private var tint: Color {
-        switch notice.tint {
-        case .info: .accentColor
-        case .warning: .statusWaiting
-        }
+extension EditorPresentation.Notice {
+    static let editAnywayID = "preview-edit-anyway"
+    static let saveCopyID = "preview-save-copy"
+
+    var card: Notice {
+        var actions: [Notice.Action] = []
+        if editAnyway { actions.append(.init(id: Self.editAnywayID, title: String(localized: "Edit Anyway", bundle: #bundle))) }
+        if saveCopy { actions.append(.init(id: Self.saveCopyID, title: String(localized: "Save a Copy…", bundle: #bundle))) }
+        return Notice(.preview, tint == .info ? .info : .warning, symbol: symbol, title: text, titleID: id, actions: actions)
     }
 }

@@ -47,13 +47,15 @@ import Testing
         func connect() async throws -> any DaemonLink { link }
     }
 
-    /// The banner shows only once the images are read, so it must ask while it shows nothing.
-    @Test func theHiddenBannerAsksForTheImages() async {
+    /// The notice shows only once the images are read, so it must ask while it shows nothing.
+    @Test func theHiddenNoticeAsksForTheImages() async {
         let link = Link()
         let app = AppModel(options: F.options(), hosts: F.hosts(local: Connector(link: link)), defaults: Self.defaults())
         app.local.store.start()
+        let scene = SceneModel()
         let window = TestWindow(size: NSSize(width: 600, height: 100))
-        window.contentView = NSHostingView(rootView: VMScreenRunBanner().environment(app))
+        window.contentView = NSHostingView(
+            rootView: NoticedDetail(scene: scene, host: app.local) { Color.clear }.environment(app).environment(scene))
         window.show()
         #expect(await waitFor { link.asked.withLock { $0.contains(.vmImageStatus) } })
         window.orderOut(nil)

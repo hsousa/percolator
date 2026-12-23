@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-/// The restart-pending pill and popover (#1248), and the iOS notice while a drain holds new work.
+/// The pending restart's notice and popover (#1248, #1513), and the iOS notice while a drain holds new work.
 @Suite(.timeLimit(.minutes(1))) struct DaemonRestartPresentationTests {
     static let host = HostID(rawValue: "h")
     static let known = SessionID(host: host, local: "s1")
@@ -20,7 +20,7 @@ import Testing
         DaemonRestartPresentation(drain: drain, olderDaemonUpdatePending: pending, olderDaemonDrainHolds: holds, sessions: Self.sessions)
     }
 
-    @Test func nothingPendingShowsNoPill() {
+    @Test func nothingPendingShowsNothing() {
         #expect(present(nil) == nil)
     }
 
@@ -31,7 +31,6 @@ import Testing
             DrainBlocker(kind: .task, sessionID: Self.other, title: "swift test"),
         ], holdsNewWork: false)
         let p = try #require(present(drain))
-        #expect(p.title == "Restart pending · 2 busy")
         #expect(!p.showsSpinner)
         #expect(p.summary == "Restarting the daemon once agents are idle: waiting for 1 turn and 2 background tasks.")
         #expect(p.rows == [
@@ -46,8 +45,6 @@ import Testing
     @Test func blockersCutByTheDaemonCountAsBusyAndAsMore() throws {
         let drain = DaemonDrain(action: .quit, blockers: [DrainBlocker(kind: .turn, sessionID: Self.known)], blockerCount: 3, holdsNewWork: true)
         let p = try #require(present(drain))
-        // One session listed, two blockers cut (sessions unknown): "1+".
-        #expect(p.title == "Quit pending · 1+ busy")
         #expect(p.moreCount == 2)
         #expect(p.hold == .init(isOn: true))
         #expect(p.actions == [.cancel, .stopNow(title: "Quit Now")])
@@ -55,12 +52,11 @@ import Testing
 
     @Test func anIdleDrainIsAboutToStopWithASpinnerAndNoActions() throws {
         let p = try #require(present(DaemonDrain(action: .restart, blockers: [], holdsNewWork: false)))
-        #expect(p.title == "Restarting…")
         #expect(p.showsSpinner)
         #expect(p.rows.isEmpty)
         #expect(p.hold == nil)
         #expect(p.actions.isEmpty)
-        #expect(present(DaemonDrain(action: .quit, blockers: []))?.title == "Quitting…")
+        #expect(present(DaemonDrain(action: .quit, blockers: []))?.summary == "Quitting the daemon…")
     }
 
     @Test func anOlderDaemonsDrainCantBeReleasedAndSaysItHolds() throws {
@@ -73,7 +69,6 @@ import Testing
 
     @Test func anOlderDaemonsUpdateOffersTheRestart() throws {
         let p = try #require(present(nil, pending: true))
-        #expect(p.title == "Update ready")
         #expect(!p.showsSpinner)
         #expect(p.summary == "The daemon runs an older version of Percolator. Restart it to update.")
         #expect(p.note == "Restarting when idle holds new prompts until the daemon restarts.")
@@ -81,13 +76,12 @@ import Testing
         // A daemon that drains without holding needs no warning.
         #expect(present(nil, pending: true, holds: false)?.note == nil)
         // A drain under way wins over the pending update.
-        #expect(present(DaemonDrain(action: .restart, blockers: []), pending: true)?.title == "Restarting…")
+        #expect(present(DaemonDrain(action: .restart, blockers: []), pending: true)?.summary == "Restarting the daemon…")
     }
 
     @Test func aStaleDaemonSaysItRunsFromARemovedCopy() throws {
         let p = try #require(DaemonRestartPresentation(
             drain: nil, olderDaemonUpdatePending: true, olderDaemonDrainHolds: false, staleExecutable: true, sessions: Self.sessions))
-        #expect(p.title == "Update ready")
         #expect(p.summary == "The daemon runs from a copy of Percolator that is no longer installed. Restart it to finish the update.")
         #expect(p.actions == [.restartWhenIdle, .stopNow(title: "Restart Now")])
     }
@@ -99,6 +93,25 @@ import Testing
         #expect(DaemonRestartPresentation.Hold.title == "Hold new prompts until the restart")
         #expect(DaemonRestartPresentation.Hold.help.hasPrefix("On: new prompts wait"))
         #expect(DaemonRestartPresentation.Row(sessionID: Self.known, name: "n", detail: "d", stopAgent: nil).id == Self.known)
+    }
+
+    /// The card's buttons have their own ids (the popover's are on screen with them) and map back to the actions.
+    @Test func theNoticeOffersDetailsAndTheActions() throws {
+        let waiting = try #require(present(DaemonDrain(action: .restart, blockers: [DrainBlocker(kind: .turn, sessionID: Self.known)], holdsNewWork: false)))
+        let notice = waiting.notice(host: .local)
+        #expect(notice.kind == .daemonRestart && notice.severity == .info && !notice.isEvent && notice.title == waiting.summary)
+        #expect(notice.actions.map(\.id) == [DaemonRestartPresentation.detailsID, "daemon-restart-notice-cancel", "daemon-restart-notice-now"])
+        #expect(waiting.action(noticeID: "daemon-restart-notice-now") == .stopNow(title: "Restart Now"))
+        #expect(waiting.action(noticeID: DaemonRestartPresentation.detailsID) == nil)
+        // What Restart Now ends is said on the button and its confirmation.
+        #expect(notice.actions.map(\.isDestructive) == [false, false, true] && notice.actions.last?.help?.contains("running turns") == true)
+        // About to stop: progress with nothing to do.
+        let idle = try #require(present(DaemonDrain(action: .restart, blockers: [], holdsNewWork: false))).notice(host: .local)
+        #expect(idle.waitsToShow && idle.actions.isEmpty)
+        // An update has no sessions to list; what holding means is on the card.
+        let update = try #require(present(nil, pending: true)).notice(host: .local)
+        #expect(update.actions.map(\.id) == ["daemon-restart-notice-when-idle", "daemon-restart-notice-now"])
+        #expect(update.details.map(\.text) == ["Restarting when idle holds new prompts until the daemon restarts."])
     }
 
     @Test func theHoldingNoticeShowsOnlyWhileADrainHoldsAndWaits() {

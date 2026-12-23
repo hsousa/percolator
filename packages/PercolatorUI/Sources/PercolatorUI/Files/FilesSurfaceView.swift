@@ -50,6 +50,15 @@ public struct FilesSurfaceView: View {
     }
 }
 
+extension FilesSurfaceView {
+    /// The root's newest re-list failed: its old children still show below.
+    static func rootNotice(_ message: String) -> Notice {
+        Notice(
+            .filesRoot, .warning, title: message, titleID: "files-tree-error", titleLines: 2,
+            actions: [.init(id: "files-tree-retry", title: String(localized: "Retry", bundle: #bundle))])
+    }
+}
+
 /// The filter field and, below it, the tree or the filter's results (`FilePresentation.sidebar`).
 private struct FilesSidebar: View {
     @Bindable var model: FileTreeModel
@@ -67,7 +76,7 @@ private struct FilesSidebar: View {
                 .accessibilityIdentifier("files-filter")
             switch content {
             case let .tree(rows, rootFailure):
-                if let rootFailure { rootFailureBanner(rootFailure) }
+                NoticeStack(rootFailure.map { [NoticeItem(FilesSurfaceView.rootNotice($0)) { _, _ in retryRoot() }] } ?? [], insets: Self.noticeInsets)
                 tree(rows)
             case .treeLoading:
                 DelayedProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -97,20 +106,9 @@ private struct FilesSidebar: View {
         }
     }
 
-    private func retryRoot() { Task { await model.retry("") } }
+    private static let noticeInsets = EdgeInsets(top: 0, leading: Spacing.m, bottom: Spacing.s, trailing: Spacing.m)
 
-    /// The root's newest re-list failed: its old children still show below.
-    private func rootFailureBanner(_ message: String) -> some View {
-        HStack(spacing: Spacing.s) {
-            Text(verbatim: message).font(.caption).foregroundStyle(.secondary).lineLimit(2).accessibilityIdentifier("files-tree-error")
-            Spacer(minLength: 0)
-            Button(String(localized: "Retry", bundle: .module), action: retryRoot)
-                .controlSize(.small)
-                .accessibilityIdentifier("files-tree-retry")
-        }
-        .padding(.horizontal, Spacing.m)
-        .padding(.bottom, Spacing.s)
-    }
+    private func retryRoot() { Task { await model.retry("") } }
 
     private func tree(_ rows: [FileTreeModel.Row]) -> some View {
         List(selection: Binding(get: { model.selection }, set: { model.choose($0) })) {

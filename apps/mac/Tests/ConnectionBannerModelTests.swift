@@ -280,4 +280,42 @@ import Testing
         #expect(!model(details: details, mismatchPersists: true, appProtocol: Self.drains + 1).offersRestartWhenIdle)
         #expect(!model(details: details, awaitingReplace: true, canReplace: false, appProtocol: Self.drains + 1).offersRestartWhenIdle)
     }
+
+    // MARK: The notice (#1513)
+
+    @Test func nothingToSayIsNoNotice() {
+        #expect(model(connection: .connected(daemonVersion: "1.1"), mismatch: false).notice == nil)
+        #expect(model(connection: .connecting, mismatch: false).notice == nil)
+    }
+
+    @Test func progressIsInformationAFailureAnErrorTheRestAWarning() {
+        let reconnecting = model(connection: .reconnecting(attempt: 1), mismatch: false).notice
+        #expect(reconnecting?.severity == .info && reconnecting?.waitsToShow == true && reconnecting?.host == .local)
+        #expect(model(connection: .stopped, mismatch: false).notice?.severity == .warning)
+        #expect(model(awaitingReplace: true).notice?.severity == .warning)
+        #expect(model(launchState: .requiresApproval).notice?.severity == .warning)
+        for failure in [
+            model(connection: .stopped, mismatch: false, startFailed: true), model(launchState: .failed("boom")),
+            model(launchState: .repairFailed), model(connection: .blocked(reason: "long"), mismatch: false),
+        ] {
+            #expect(failure.notice?.severity == .error, "\(failure.message ?? "")")
+        }
+    }
+
+    @Test func itsButtonsKeepTheirIDs() {
+        #expect(model(connection: .stopped, mismatch: false).notice?.actions.map(\.id) == ["start-daemon-button"])
+        #expect(model(launchState: .requiresApproval).notice?.actions.map(\.id) == ["open-login-items-button"])
+        let drains = VersionMismatch(daemonVersion: "1.1", protocolVersion: Self.drains, runningTerminals: 2, busyAgents: 0)
+        #expect(model(details: drains, awaitingReplace: true, appProtocol: Self.drains + 1).notice?.actions.map(\.id)
+            == ["restart-when-idle-button", "replace-daemon-button"])
+        let waiting = VersionMismatch(daemonVersion: "1.1", protocolVersion: Self.drains, runningTerminals: 1, busyAgents: 1, drain: Self.draining)
+        let restart = model(details: waiting, awaitingReplace: true, appProtocol: Self.drains + 1).notice
+        // It spins for as long as agents work, with something to do: shown at once.
+        #expect(restart?.actions.map(\.id) == ["replace-daemon-now-button"] && restart?.waitsToShow == false)
+    }
+
+    @Test func anUnverifiedAppOffersToVerifyAgain() {
+        #expect(ConnectionBannerModel.unverified.kind == .personUnverified)
+        #expect(ConnectionBannerModel.unverified.actions.map(\.id) == ["person-unverified-verify-again"])
+    }
 }

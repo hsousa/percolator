@@ -13,14 +13,13 @@ import Testing
     static let agentDirectory = "packages/PercolatorUI/Sources/PercolatorUI/Agent"
     static let surfaceBody = "apps/mac/Sources/Shell/SurfaceBody.swift"
     /// Leaves allowed a per-agent `.id`, by the start of the line their chain opens on.
-    static let allowedLeaves = ["ProviderUnavailableBanner("]
+    static let allowedLeaves: [String] = []
     /// The types those leaves draw; their files must hold no AppKit-backed view.
-    static let leafTypes = ["ProviderUnavailableBanner"]
+    static let leafTypes: [String] = []
     /// What makes an AppKit view on macOS.
     static let appKitBacked = ["Representable", "Menu {", "Picker("]
-    /// Leaves allowed a pop-up anyway, with why: shown only while the agent's provider is unavailable, and its Check Again
-    /// result and Switch confirmation are the agent's.
-    static let popUpExceptions = ["ProviderUnavailableBanner": ["Menu {"]]
+    /// Leaves allowed a pop-up anyway, with why.
+    static let popUpExceptions: [String: [String]] = [:]
 
     struct Finding: Equatable {
         let line: Int
@@ -44,8 +43,8 @@ import Testing
         return nil
     }
 
-    /// Every per-agent `.id` whose chain starts at a leaf not in `allowedLeaves` (1-based lines).
-    static func scan(_ source: String) -> [Finding] {
+    /// Every per-agent `.id` whose chain starts at a leaf not in `allowed` (1-based lines).
+    static func scan(_ source: String, allowed: [String] = allowedLeaves) -> [Finding] {
         let lines = source.split(separator: "\n", omittingEmptySubsequences: false)
         var findings: [Finding] = []
         for (index, line) in lines.enumerated() where line.contains(".id(") {
@@ -53,7 +52,7 @@ import Testing
                 continue
             }
             let leaf = Self.leaf(of: index, in: lines).map(String.init) ?? ""
-            if !allowedLeaves.contains(where: { leaf.hasPrefix($0) }) { findings.append(Finding(line: index + 1, leaf: leaf)) }
+            if !allowed.contains(where: { leaf.hasPrefix($0) }) { findings.append(Finding(line: index + 1, leaf: leaf)) }
         }
         return findings
     }
@@ -122,13 +121,13 @@ import Testing
                 AgentTranscriptSection(session: session)
                     .padding()
                     .id(session.agentID)
-                ProviderUnavailableBanner(input: input)
+                AgentLeaf(input: input)
                     .contentColumn()
                     .id(session.agentID)
                 StatusBar(input: input).id(session.agentID)
             }
             """
-        #expect(Self.scan(source) == [
+        #expect(Self.scan(source, allowed: ["AgentLeaf("]) == [
             Finding(line: 4, leaf: "AgentTranscriptSection(session: session)"),
             Finding(line: 8, leaf: "StatusBar(input: input).id(session.agentID)"),
         ])
@@ -136,14 +135,14 @@ import Testing
 
     @Test func anIDOnAMultiLineLeafOrOnTheSameLineIsAllowed() {
         let source = """
-            ProviderUnavailableBanner(
+            AgentLeaf(
                 block: block
             )
             .id(session.agentID)
-            ProviderUnavailableBanner(block: block).id(session.agentID)
+            AgentLeaf(block: block).id(session.agentID)
             Text("x").id(row.id)
             """
-        #expect(Self.scan(source).isEmpty)
+        #expect(Self.scan(source, allowed: ["AgentLeaf("]).isEmpty)
     }
 
     @Test func anIDInTheAgentCaseOrTheTabIsFound() {

@@ -37,7 +37,7 @@ import Testing
         let problem = AgentModelProblem(model: "m", source: .agent)
         #expect(ModelProblemBannerModel.bannerProblem(for: AgentActivity(modelProblem: problem)) == problem)
         #expect(ModelProblemBannerModel.bannerProblem(for: AgentActivity(isTurnActive: true, modelProblem: problem)) == nil)
-        #expect(ModelProblemBannerModel.bannerProblem(for: AgentActivity(limit: AgentLimit(kind: .session), modelProblem: problem)) == nil)
+        #expect(ModelProblemBannerModel.bannerProblem(for: AgentActivity(limit: AgentLimit(kind: .session), modelProblem: problem)) == problem)
         #expect(ModelProblemBannerModel.bannerProblem(for: AgentActivity()) == nil)
     }
 

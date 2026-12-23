@@ -161,10 +161,7 @@ public struct FilePreviewSurface: View {
                     .accessibilityIdentifier("preview-not-live")
                     .transition(.opacity)
             }
-            if let notice {
-                EditorNoticeBar(notice: notice, editAnyway: { editor?.session.unlock() }, saveCopy: { actions.saveCopy?() })
-                    .transition(.opacity)
-            }
+            EditorNotice(notice: notice, scope: path, editAnyway: { editor?.session.unlock() }, saveCopy: { actions.saveCopy?() })
             Divider()
             // The file's view stays in the tree under Changes, hidden: removing it would lose its scroll offset, PDF
             // page and image zoom on the way back.

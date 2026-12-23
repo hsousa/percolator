@@ -4,11 +4,11 @@ Thin shell (ADR 0002): platform-free logic in Client/UI with package tests; here
 
 `Percolator.xcodeproj` (ADR 0011): synced folders (new files: no edit), settings in `Config/*.xcconfig`. Read `docs/internals/mac-app.md` Project before editing project, xcconfigs or phases.
 
-Read `docs/internals/mac-app.md` (Configurations, Launch, Gotchas, Sidebar, Palette, Features sections, plus the per-feature ones: Browser tab, Preview tab, Open in Default App, Quarantine, Palette forms, Add Project, Unavailable provider, Image size setting, Simulator full-resolution screenshot) before changing: bundle ids/URL scheme/embed scripts/daemon replace, launch + `-UITesting`, tab bars/region cards, drag-drop, sidebar, settings window sizing, palette, New Session, commands, menu bar helper, drain pill, daemon start/repair, browser, preview, simulator tabs, screenshots, quarantine.
+Read `docs/internals/mac-app.md` (Configurations, Launch, Gotchas, Sidebar, Palette, Features sections, plus the per-feature ones: Browser tab, Preview tab, Open in Default App, Quarantine, Palette forms, Add Project, Unavailable provider, Image size setting, Simulator full-resolution screenshot) before changing: bundle ids/URL scheme/embed scripts/daemon replace, launch + `-UITesting`, tab bars/region cards, drag-drop, sidebar, settings window sizing, palette, New Session, commands, menu bar helper, drain notice, daemon start/repair, browser, preview, simulator tabs, screenshots, quarantine.
 
 ## Invariants
 - Debug and Release share no state (ids, scheme `PERCOLATOR_URL_SCHEME`, LaunchAgent, menu bar helper, homes).
-- Protocol mismatch: the app replaces the old daemon itself only when nothing runs in it (`DaemonReplacePolicy`), else banner `replace-daemon-button`.
+- Protocol mismatch: the app replaces the old daemon itself only when nothing runs in it (`DaemonReplacePolicy`), else a notice with `replace-daemon-button`.
 - Session link `<scheme>://session?id=<host:local>` only for This Mac's host.
 - URLs arrive via `AppDelegate.application(_:open:)`, NOT `.onOpenURL` (opens a new window); routed by Client `AppURLRoute`. Selection and invitation links wait in `AppModel.routes` (`PendingRoutes`), never connect by themselves.
 - Hosted unit tests (`LaunchOptions.isUnitTesting`) never register/connect/open windows. A test window or key send needs `Tests/Support/TestWindow`; app beeps via PercolatorUI `SystemBeep`.
@@ -39,7 +39,7 @@ Read `docs/internals/mac-app.md` (Configurations, Launch, Gotchas, Sidebar, Pale
 - Menu bar helper: separate process, own `DaemonStore`; confirmations via modal `NSAlert`; quit/restart only via `daemon.shutdown`, never `launchctl`. No UI test.
 - Low-space notifications posted by the helper, not the app (`LowSpaceNotifications`); wording in PercolatorUI `LowSpacePresentation`.
 - `PersonTicketFetcher` only after the socket's nonce (a MachService message launches a stopped daemon).
-- `ConnectionBanner` = mismatch drain only; connected drain/older daemon = `DaemonRestartPill` in the toolbar, never a banner.
+- New window/host/session notice: an item in `WindowNotices` (the one slot above the regions); never an own bar, inset or toolbar item. Rules: PercolatorUI Notices. Connection notice = mismatch drain only; connected drain/older daemon = `daemonRestart`.
 - Start daemon: never unregister a running job; `DaemonLauncher` repairs at most once per launch/Start Daemon.
 - Remove Project: `sessionBusy` re-asks (`afterBusy`); `StoreMembership` changes clean other windows' state.
 - `AgentTab` always passes `onFork`; New Session always sends explicit provider+account. Every "Set up X…" goes through `AppModel.openAgentsSettings`.
@@ -56,7 +56,7 @@ Read `docs/internals/mac-app.md` (Configurations, Launch, Gotchas, Sidebar, Pale
 - Project page: project settings live only there; no project home.
 - Session naming pane: edits only via `SessionNamingPaneModel.write(for:)`; built-ins `apple`/`cheapest` toggled, never removed.
 - Rename/Fork Session = palette form pages (`scene.request*` → `PaletteLauncher.open*`), never a sheet.
-- Person approval sheet/window, unverified banner, remote inspector: read internals before changing.
+- Person approval sheet/window, unverified notice, remote inspector: read internals before changing.
 
 ## Release
 - `scripts/release.sh mac`: read `docs/releasing.md`. Sparkle app-only, off in Debug/UI/unit tests. `scripts/tests/test-release.sh` (~20 min).

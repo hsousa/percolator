@@ -1,10 +1,9 @@
 import Foundation
 import PercolatorProtocol
 
-/// A restart the daemon waits to make (#494, #1248) as a toolbar pill and its popover, never a banner over the app: the
-/// pill's title, one row per busy session (open it, stop its turn), the hold toggle and the actions. Also an older
-/// daemon's update the person hasn't asked for yet (`DaemonStore.olderDaemonUpdatePending`). Pure; wording shared with
-/// `DaemonDrainMessage`.
+/// A restart the daemon waits to make (#494, #1248) as a notice (`notice(host:)`) and its popover: one row per busy
+/// session (open it, stop its turn), the hold toggle and the actions. Also an older daemon's update the person hasn't
+/// asked for yet (`DaemonStore.olderDaemonUpdatePending`). Pure; wording shared with `DaemonDrainMessage`.
 public struct DaemonRestartPresentation: Equatable, Sendable {
     /// One busy session.
     public struct Row: Equatable, Sendable, Identifiable {
@@ -54,9 +53,21 @@ public struct DaemonRestartPresentation: Equatable, Sendable {
             case .cancel: DaemonDrainMessage.cancelTitle
             }
         }
+
+        public var help: String? {
+            switch self {
+            case .restartWhenIdle: String(localized: "Restart the daemon once its agents are idle.", bundle: #bundle)
+            case .stopNow:
+                String(localized: "Stop now: running turns and background tasks end, and agents continue them after the restart.", bundle: #bundle)
+            case .cancel: nil
+            }
+        }
+
+        public var isDestructive: Bool {
+            if case .stopNow = self { true } else { false }
+        }
     }
 
-    public let title: String
     /// The daemon is about to stop.
     public let showsSpinner: Bool
     public let summary: String
@@ -77,7 +88,6 @@ public struct DaemonRestartPresentation: Equatable, Sendable {
     ) {
         guard let drain else {
             guard olderDaemonUpdatePending else { return nil }
-            title = String(localized: "Update ready", bundle: #bundle)
             showsSpinner = false
             summary = staleExecutable
                 ? String(localized: "The daemon runs from a copy of Percolator that is no longer installed. Restart it to finish the update.", bundle: #bundle)
@@ -94,7 +104,6 @@ public struct DaemonRestartPresentation: Equatable, Sendable {
         summary = DaemonDrainMessage.summary(drain)
         moreCount = max(drain.blockerCount - drain.blockers.count, 0)
         if drain.isIdle {
-            title = drain.action == .quit ? String(localized: "Quitting…", bundle: #bundle) : String(localized: "Restarting…", bundle: #bundle)
             showsSpinner = true
             rows = []
             hold = nil
@@ -103,11 +112,6 @@ public struct DaemonRestartPresentation: Equatable, Sendable {
             return
         }
         rows = Self.rows(drain, sessions: sessions)
-        // Busy sessions; blockers the daemon cut may be more of them: "3+".
-        let busy = moreCount > 0 ? "\(rows.count)+" : "\(rows.count)"
-        title = drain.action == .quit
-            ? String(localized: "Quit pending · \(busy) busy", bundle: #bundle)
-            : String(localized: "Restart pending · \(busy) busy", bundle: #bundle)
         showsSpinner = false
         hold = drain.holdsNewWork.map { Hold(isOn: $0) }
         note = drain.holdsNewWork == nil

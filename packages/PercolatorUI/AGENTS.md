@@ -1,16 +1,16 @@
 # PercolatorUI
 
-Tokens + components of both apps (ADR 0002). UI-test ids/suites: `apps/mac/UITests`. In-process SwiftUI hosting builds no a11y tree: ids/structure need an app UI test. No `.xcstrings` here: `String(localized:bundle: #bundle)`. Full per-area notes: `docs/internals/ui.md` "Area notes"; read the matching section before changing that area.
+Tokens + components of both apps (ADR 0002). UI-test ids/suites: `apps/mac/UITests`. In-process SwiftUI hosting builds no a11y tree: ids/structure need an app UI test. No `.xcstrings` here: `String(localized:bundle: #bundle)`. Read the area's section in `docs/internals/ui.md` before changing it.
 
 ## Rules
 - Widths from `ContentWidth` + `.contentColumn(_:)`, never literals. Transcript rows lay out at `TranscriptColumn.contentWidth(forColumn:)`.
-- Motion: every interactive show/hide/expand/resize animates via `Motion.toggle(reduceMotion:)`; never a bare state flip. Plain `Button` header, not `DisclosureGroup`. Growing region below the transcript keeps the transcript end in view. Pending-request cards: text never truncates; tall content in `CappedScroll`, buttons outside.
+- Motion: every interactive show/hide/expand/resize animates via `Motion.toggle(reduceMotion:)`; never a bare flip. Plain `Button` header, not `DisclosureGroup`. Growing region below the transcript keeps the transcript end in view. Pending-request cards: text never truncates; tall content in `CappedScroll`, buttons outside.
 - UIKit twins: every AppKit-backed view has an `#if os(iOS)` twin beside its macOS file or is wrapped in `#if os(macOS)`. Twins share one logic layer: behavior changes go there with package tests, never into one host.
 - Shared view embedding a macOS-only host guards in place (iOS `EmptyView()` naming the twin). macOS-only SwiftUI API goes through `Platform.swift` helpers (add one; never `Color(nsColor:)`/`.buttonStyle(.link)` in a shared view). `PercolatorHome.root()`/`socket()`, `SocketConnector` macOS-only.
 - Rules/presentation types pure (no AppKit/UIKit); view code only draws.
 - `AgentSurfaceView` kept across agents (ADR 0016): state in `AgentSurfaceState`, `@State` if same for all, or a guard leaf's `.id(session.agentID)`.
-- Icon-only buttons in a bar or glass capsule: `BarSymbol.font` + `.buttonStyle(.plain)`.
-- Icon-only buttons: `.help` + `.accessibilityLabel`. Ids set inside the view, never by the host. Never `.accessibilityIdentifier` on an NSViewRepresentable wrapping a scroll view.
+- Icon-only buttons: `.help` + `.accessibilityLabel`; in a bar or glass capsule `BarSymbol.font` + `.buttonStyle(.plain)`. Ids set inside the view, never by the host. Never `.accessibilityIdentifier` on an NSViewRepresentable wrapping a scroll view.
+- New notice: a `NoticeKind` case + pure `Notice`, drawn by `NoticeStack`; never an own bar (`ui.md` Notices).
 - Provider names: `ProviderDisplay.name(for:)`/`home(for:)`, never a literal. Counts: explicit `count == 1` branches.
 
 ## Shared app logic
@@ -22,7 +22,7 @@ Tokens + components of both apps (ADR 0002). UI-test ids/suites: `apps/mac/UITes
 - A client without tab bars presents the daemon layout through `WorkspacePresentation` only.
 
 ## Transcript (`Agent/Transcript/`)
-- Look at changes with `scripts/demo-sidebar.sh` ("transcript gallery" project: every row). New row kind/state: Protocol `TranscriptGallerySamples` events + `TranscriptGallery.coverage` key.
+- Look at changes: `scripts/demo-sidebar.sh` ("transcript gallery" project). New row kind/state: Protocol `TranscriptGallerySamples` events + `TranscriptGallery.coverage` key.
 - Core in `Transcript/Core/` (`TranscriptHostCore`, no `#if os`): host behaviour goes there (+`TranscriptHostCoreTests`); Mac table and iOS `TranscriptCollection` are adapters. Cell behaviour (slots, toggle hits, colours, insets) goes in shared `TranscriptCellPlacement`/`TranscriptPalette.spec`/`TranscriptColumn` + tests, never one cell. Never size the iOS canvas with the cell (`TranscriptCellDrawing`).
 - Mac rows are `TranscriptDrawnCell`s at their layout's height + the row's gap below, never measured; no hosting root per row except the pending question (its hover = the table's pointer via `QuestionPointer`, never SwiftUI's alone: #770).
 - No `insertRows` above a shown row: `renumberKeepingRowViews`.
@@ -31,12 +31,12 @@ Tokens + components of both apps (ADR 0002). UI-test ids/suites: `apps/mac/UITes
 - Surface body never reads `session.conversation`: `docs/internals/transcript-incremental.md`.
 - Markdown: `AgentMarkdown` parses blocks for both layout and SwiftUI renderer; streamed blocks must equal the finished parse. New element: map in `AgentMarkdown` + layout + test. HTML = plain text, never a WebView; remote images never fetched or decoded, only `percolator-file` images draw (ADR 0007). SwiftUI rows never read text layout during layout; decorate in a `TextRenderer`. Read `docs/internals/agent-markdown.md` before changing renderer, chips/links, streaming, spacing.
 - Fonts from `TranscriptType` or system styles; code colours `SyntaxPalette`. Drawn twin of `.opacity(f)` = `AppKitTranscriptColours.opacity`/`TranscriptPalette.opacity` (multiplies), never `withAlphaComponent`.
-- Row spacing = ONE rule, `TranscriptGap` (#1338): layouts and SwiftUI rows carry no vertical insets; a row owns the gap under it (`TranscriptHostCore.gap(belowItem:)`, in its row height and its Mac cell: the message strip and its AX elements lie there, inside the cell). Never add a row inset.
+- Row spacing = ONE rule, `TranscriptGap` (#1338): layouts and SwiftUI rows carry no vertical insets; a row owns the gap under it (`TranscriptHostCore.gap(belowItem:)`, in its row height and its Mac cell: the message strip and its AX elements lie there, inside the cell).
 - Metric types (`PromptBubbleMetrics`, `CodeBlockMetrics`, `ToolBodyMetrics`, `RawJSONTileMetrics`, `QuestionRecordMetrics`, `TurnActivityMetrics`, `ToolJobMetrics`) are shared by layouts and SwiftUI rows: a change moves both.
 - Code blocks lay out every fold state; read what draws via `FoldGeometry`. Nested row scrollers never catch the wheel (`TranscriptWheelRouter`).
 - Text motion only via `Motion.animatesText`; never for a warm agent's catch-up or before an agent's first content row; hosted tests run with it off unless they turn it on.
 - Hosted tests suspend (`runMainLoop(for:)`, `Task.sleep`), never `RunLoop.main.run` or `performClick`; windows via `Support/TestWindow`. UI tests scope to `app.scrollViews["transcript"].firstMatch`.
-- Style = ONE source, `TranscriptStyle` (layouts `context.rowStyle`, SwiftUI `\.transcriptStyle`); values shared with panels only in `BaseTokens`. A row picks an archetype (line, card, request card, content block), never a literal size/radius/opacity (`TranscriptStyleLiteralGuardTests`; exception = allow-list entry + reason). A new row needs: an archetype, its states in `docs/internals/transcript-style.md` (read before changing styles), gallery events + key.
+- Style = `TranscriptStyle` (layouts `context.rowStyle`, SwiftUI `\.transcriptStyle`); values shared with panels only in `BaseTokens`. A row picks an archetype (line, card, request card, content block), never a literal size/radius/opacity (`TranscriptStyleLiteralGuardTests`; exception = allow-list entry + reason). A new row needs: an archetype, its states in `docs/internals/transcript-style.md` (read before changing styles), gallery events + key.
 - Prompt = bubble (`PromptBlock`; subagents' `SubagentPrompt` never); a turn starts at `startsTurn`.
 
 ## Message actions

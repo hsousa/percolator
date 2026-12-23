@@ -7,10 +7,11 @@ import Testing
 @Suite(.timeLimit(.minutes(1))) struct AgentSurfaceRulesTests {
     /// #1105: only a composer with nothing stacked above it meets the transcript (no top padding); any banner keeps it.
     @Test func anyBannerAboveTheComposerKeepsItFromMeetingTheTranscript() {
-        #expect(AgentSurfaceRules.composerMeetsTranscript(hasLimit: false, hasModelProblem: false, hasStartError: false))
-        #expect(!AgentSurfaceRules.composerMeetsTranscript(hasLimit: true, hasModelProblem: false, hasStartError: false))
-        #expect(!AgentSurfaceRules.composerMeetsTranscript(hasLimit: false, hasModelProblem: true, hasStartError: false))
-        #expect(!AgentSurfaceRules.composerMeetsTranscript(hasLimit: false, hasModelProblem: false, hasStartError: true))
+        func meets(limit: Bool = false, model: Bool = false, start: Bool = false, block: Bool = false) -> Bool {
+            AgentSurfaceRules.composerMeetsTranscript(hasLimit: limit, hasModelProblem: model, hasStartError: start, hasProviderBlock: block)
+        }
+        #expect(meets())
+        #expect(!meets(limit: true) && !meets(model: true) && !meets(start: true) && !meets(block: true))
     }
 
     @Test func aLiveAgentWithNoItemsShowsTheEmptyState() {
@@ -78,8 +79,8 @@ import Testing
         #expect(AgentSurfaceRules.newSessionPrompt(in: conversation) == "and the tests")
     }
 
-    @MainActor @Test func theBannerNamesTheProviderAndTheReason() {
-        #expect(ProviderUnavailableBanner.message(for: Self.block) == "Codex isn't available: codex not found")
+    @Test func theBannerNamesTheProviderAndTheReason() {
+        #expect(ProviderBannerText.message(for: Self.block) == "Codex isn't available: codex not found")
     }
 
     /// #457: the line under the headline says what this conversation can do; a CLI not found shows where it was looked for.

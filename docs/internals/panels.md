@@ -265,7 +265,7 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
 - Wire it needs (205): a run stores the manifest's `title`/`symbol` and the tree's `badge` on `PanelTab` (published only
   when changed; a failed run keeps the badge), so a hidden tab and the tab bar draw them; `PanelView.folder` (Reveal
   Source) and `problem` (`notFound`: no such panel in scope, `needsNewer`: manifest `panelAPI` too new; a broken manifest
-  is a plain error). `panel.refresh` reruns a tab as `reload` (panel menu Refresh, banner Retry), person only; a daemon
+  is a plain error). `panel.refresh` reruns a tab as `reload` (panel menu Refresh, notice Retry), person only; a daemon
   older than 205 lacks it, so Refresh and Retry are hidden there (`PanelTabModel.canRefresh`).
 - `PanelTabModel` (Client, one per tab via `HostScope.panelTabs`, 4 warm): a `panel.view` answer on start and on every
   new link (`linkGeneration`: views live in daemon memory and a tab runs on its next `panel.view`), then this tab's
@@ -280,7 +280,7 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   (`panel-action-header-<i>`).
 - `PanelBodyState` (pure) decides the body: loading, unavailable, Approve to run (`panel-approve`), problem placeholder
   with Remove (`panel-remove`, closes the tab; never automatic), first run failed (error + Retry), tree + run-error
-  banner (`panel-run-error`, stderr tail on demand, Retry).
+  notice (`panel-run-error`, stderr tail on demand, Retry).
 - Grid and board (#1421): selection holds tiles and cards like rows (pruned to ids in the tree). Card moves live in
   `PanelTabModel+Board` over pure `PanelBoardMoves`: the board as shown = the tree's with waiting moves on top; one move
   per card in flight; a failed act removes it (notice), an answered one waits for the next newer tree or the run's end.
@@ -492,7 +492,7 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   are disabled and submit shows progress. Then the next newer tree decides: a field with `error` keeps the values (and
   the sheet open, drawn from the tree's copy of the form) and takes focus; a clean tree, or the form gone, clears the
   values and closes the sheet (also when the run's tree arrives before the act's answer). A refused act or a failed run
-  keeps everything (the notice or banner says why). A sheet can't be swiped away while its submit runs.
+  keeps everything (the notice says why). A sheet can't be swiped away while its submit runs.
 - Keyboard: Tab/⇧Tab between fields, ↵ submits from a one-line field, ⌘↵ from anywhere in the form, Esc cancels; ⌘↵
   and Esc belong to a sheet's form or the form holding focus only. Space in a focused field types (the list's Space
   toggle waits, `PanelTabModel.editingForm`).
@@ -535,7 +535,7 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   `emptyStateFill()`, capped at `ContentWidth.statePanel`. Loading: a centred `DelayedProgressView` with an optional
   title. Error: `exclamationmark.triangle` in `statusError`, title, message (selectable), Retry when `retry` is set
   (reruns the last event).
-- A failed run of the program is not this node: the daemon keeps the last tree and the renderer shows a banner above it.
+- A failed run of the program is not this node: the daemon keeps the last tree and the renderer shows a notice above it.
 - Ids `panel-empty`, `panel-loading`, `panel-error`, `panel-retry`.
 
 ## Root badge

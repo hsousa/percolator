@@ -3,41 +3,13 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// Mirrors `DaemonRestartPill.isShown` into `SceneModel.showsDaemonRestartPill`: this leaf, not `RootView`, observes the
-/// drain, so the toolbar is rebuilt only when the pill comes or goes.
-struct DaemonRestartPillTracker: View {
-    @Environment(AppModel.self) private var app
-    @Environment(SceneModel.self) private var scene
-
-    var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .accessibilityHidden(true)
-            .onChange(of: DaemonRestartPill.isShown(app.local.store), initial: true) { _, shown in
-                scene.setShowsDaemonRestartPill(shown)
-            }
-    }
-}
-
-/// This Mac's daemon waits to restart (#494, #1248), or an older one could update: a toolbar pill, never a banner over
-/// the window. It only opens `DaemonRestartPopoverAnchor`'s popover: a toolbar item is rebuilt when its content changes,
-/// and a popover anchored on it closed with each drain update. Every window shows it, whatever host it shows.
-struct DaemonRestartPill: View {
-    @Environment(AppModel.self) private var app
-    @Environment(SceneModel.self) private var scene
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    /// Whether the window's toolbar carries the pill at all (an empty item would still take a slot).
-    static func isShown(_ store: DaemonStore) -> Bool {
-        guard case .connected = store.connection else { return false }
-        return store.drain != nil || store.olderDaemonUpdatePending
-    }
-
-    /// What the pill and its popover show; nil when nothing is pending.
-    @MainActor static func presentation(_ store: DaemonStore) -> DaemonRestartPresentation? {
+extension DaemonRestartPresentation {
+    /// This Mac's daemon waits to restart (#494, #1248), or an older one could update; nil when nothing is pending. Every
+    /// window says so, whatever host it shows.
+    @MainActor static func pending(_ store: DaemonStore) -> DaemonRestartPresentation? {
         guard case .connected = store.connection else { return nil }
         let drain = store.drain
-        // Only the blocking sessions (#636): another session's update never re-runs the pill.
+        // Only the blocking sessions (#636): another session's update never re-runs the notice.
         let sessions = Dictionary(
             (drain?.blockers ?? []).compactMap { store.session($0.sessionID) }.map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
@@ -47,44 +19,48 @@ struct DaemonRestartPill: View {
             olderDaemonDrainHolds: store.olderDaemonDrainHolds, staleExecutable: store.daemonExecutableStale, sessions: sessions
         )
     }
+}
 
-    var body: some View {
-        let presentation = Self.presentation(app.local.store)
-        Group {
-            if let presentation {
-                Button { scene.showsDaemonRestartPopover.toggle() } label: { label(presentation) }
-                    .help(presentation.summary)
-                    .accessibilityLabel(presentation.title)
-                    .accessibilityIdentifier("daemon-restart-pill")
-                    .transition(.opacity)
+/// What the notice's and the popover's buttons do; a refusal is the window's alert.
+@MainActor struct DaemonRestartActions {
+    let store: DaemonStore
+    let scene: SceneModel
+
+    func perform(_ action: DaemonRestartPresentation.Action) {
+        run { [store] in
+            switch action {
+            case .cancel: try await store.cancelDrain()
+            // A daemon that predates the hold flag ignores it and holds (the note says so).
+            case .restartWhenIdle: try await store.shutdownDaemon(restart: true, whenIdle: true, holdNewWork: false)
+            case .stopNow: try await store.shutdownDaemon(restart: store.drain?.action != .quit)
             }
         }
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: presentation)
     }
 
-    private func label(_ presentation: DaemonRestartPresentation) -> some View {
-        HStack(spacing: Spacing.s) {
-            if presentation.showsSpinner {
-                ProgressView().controlSize(.mini)
-            } else {
-                Image(systemName: "arrow.clockwise.circle")
-            }
-            Text(presentation.title)
+    func run(_ work: @escaping @MainActor () async throws -> Void) {
+        Task { [scene] in
+            do { try await work() } catch { scene.errorMessage = ErrorMessage.text(for: error) }
         }
     }
 }
 
-/// Where the pill's popover hangs: a point at the top centre of the detail column, under the `.status` pill, outside the
-/// detail's `.id` so neither a drain update nor a toolbar rebuild removes it.
+/// Where the popover hangs: under the notice's Details… button; without it (another notice took the place) from the
+/// middle of the notices' edge, so an open popover never closes for that.
 struct DaemonRestartPopoverAnchor: View {
+    let anchor: Anchor<CGRect>?
     @Environment(SceneModel.self) private var scene
 
     var body: some View {
         @Bindable var scene = scene
-        Color.clear
-            .frame(width: 1, height: 1)
-            .accessibilityHidden(true)
-            .popover(isPresented: $scene.showsDaemonRestartPopover, arrowEdge: .top) { DaemonRestartPopover() }
+        GeometryReader { proxy in
+            let frame = anchor.map { proxy[$0] } ?? CGRect(x: proxy.size.width / 2, y: proxy.size.height, width: 1, height: 1)
+            Color.clear
+                .frame(width: frame.width, height: frame.height)
+                .popover(isPresented: $scene.showsDaemonRestartPopover, arrowEdge: .bottom) { DaemonRestartPopover() }
+                .position(x: frame.midX, y: frame.midY)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -95,7 +71,7 @@ private struct DaemonRestartPopover: View {
     @Environment(SceneModel.self) private var scene
 
     var body: some View {
-        if let presentation = DaemonRestartPill.presentation(app.local.store) {
+        if let presentation = DaemonRestartPresentation.pending(app.local.store) {
             content(presentation)
         }
     }
@@ -159,20 +135,17 @@ private struct DaemonRestartPopover: View {
     }
 
     @ViewBuilder private func actionButton(_ action: DaemonRestartPresentation.Action) -> some View {
-        let store = app.local.store
         switch action {
         case .cancel:
-            Button(action.title) { run { try await store.cancelDrain() } }
+            Button(action.title) { actions.perform(action) }
                 .accessibilityIdentifier("daemon-restart-cancel")
         case .restartWhenIdle:
-            // A daemon that predates the hold flag ignores it and holds (the note says so).
-            Button(action.title) { run { try await store.shutdownDaemon(restart: true, whenIdle: true, holdNewWork: false) } }
-                .help("Restart the daemon once its agents are idle.")
+            Button(action.title) { actions.perform(action) }
+                .help(action.help ?? "")
                 .accessibilityIdentifier("daemon-restart-when-idle")
         case .stopNow:
-            let restart = store.drain?.action != .quit
-            Button(action.title, role: .destructive) { run { try await store.shutdownDaemon(restart: restart) } }
-                .help("Stop now: running turns and background tasks end, and agents continue them after the restart.")
+            Button(action.title, role: .destructive) { actions.perform(action) }
+                .help(action.help ?? "")
                 .accessibilityIdentifier("daemon-restart-now")
         }
     }
@@ -182,9 +155,7 @@ private struct DaemonRestartPopover: View {
         try await client.interrupt(agent)
     }
 
-    private func run(_ work: @escaping @MainActor () async throws -> Void) {
-        Task {
-            do { try await work() } catch { scene.errorMessage = ErrorMessage.text(for: error) }
-        }
-    }
+    private var actions: DaemonRestartActions { DaemonRestartActions(store: app.local.store, scene: scene) }
+
+    private func run(_ work: @escaping @MainActor () async throws -> Void) { actions.run(work) }
 }

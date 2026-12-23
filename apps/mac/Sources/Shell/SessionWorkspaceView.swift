@@ -102,9 +102,6 @@ struct SessionWorkspaceView: View {
             transaction.animation = nil
             transaction.disablesAnimations = true
         }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            TrustBanner(projectID: facts.projectID, sessionID: facts.sessionID, scene: scene, host: host)
-        }
         .onChange(of: facts.sessionID) { // the view is reused across sessions: a drag is per session
             dragFraction = nil
             sideDragFraction = nil

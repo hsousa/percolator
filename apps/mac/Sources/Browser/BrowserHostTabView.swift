@@ -98,7 +98,9 @@ struct BrowserHostToolbar: View {
     var body: some View {
         VStack(spacing: 0) {
             controls
-            notice
+            NoticeStack(
+                clearModel.notice.map { [NoticeItem($0.card, dismiss: { clearModel.dismissNotice() })] } ?? [],
+                insets: EdgeInsets(top: 0, leading: Spacing.m, bottom: Spacing.s, trailing: Spacing.m), scope: tabID)
         }
         .onAppear {
             address = BrowserAddressField(url: tab?.url)
@@ -129,33 +131,6 @@ struct BrowserHostToolbar: View {
 
     private func followPorts(_ follows: Bool) {
         BrowserPortsFollow.update(&ports, follows: follows) { SessionLease.acquire(session.id, from: host.portsSessions) }
-    }
-
-    @ViewBuilder
-    private var notice: some View {
-        switch clearModel.notice {
-        case .cleared(let site)?:
-            noticeRow(BrowserSiteClear.clearedNotice(site: site), id: "browser-clear-cleared")
-        case .failed(let message)?:
-            noticeRow(message, id: "browser-clear-error")
-        case nil:
-            EmptyView()
-        }
-    }
-
-    private func noticeRow(_ text: String, id: String) -> some View {
-        HStack {
-            Text(verbatim: text).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                .accessibilityIdentifier(id)
-            Spacer()
-            Button("Dismiss", systemImage: "xmark") { clearModel.dismissNotice() }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .controlSize(.small)
-                .accessibilityIdentifier("browser-clear-dismiss")
-        }
-        .padding(.horizontal, Spacing.m)
-        .padding(.bottom, Spacing.xs)
     }
 
     private func clearSiteData() {

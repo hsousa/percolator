@@ -55,8 +55,6 @@ public struct PanelGeometry: Equatable, Sendable {
     public var searchMaxWidth: CGFloat
     public var toolbarPadding: CGFloat
     public var detailPadding: CGFloat
-    /// The run-error banner's stderr tail scrolls past this height.
-    public var bannerDetailMaxHeight: CGFloat
     /// Width from which a list shows the selected row's detail beside it rather than pushed (touch) or below (Mac).
     public var detailSplitMinWidth: CGFloat
     public var gridTileMinWidth: CGFloat
@@ -88,7 +86,7 @@ public struct PanelGeometry: Equatable, Sendable {
         rowSpacing: Spacing.m, badgeHorizontalPadding: Spacing.s, badgeVerticalPadding: Spacing.xxs, maxBadges: 3,
         accessoryTextMaxWidth: 140, rowActions: .menu, sectionHeaderTopPadding: Spacing.m, toolbarSpacing: Spacing.m, searchMinWidth: 140, searchMaxWidth: 280,
         toolbarPadding: Spacing.m,
-        detailPadding: Spacing.xl, bannerDetailMaxHeight: 160, detailSplitMinWidth: 720, gridTileMinWidth: 180, gridSpacing: Spacing.l,
+        detailPadding: Spacing.xl, detailSplitMinWidth: 720, gridTileMinWidth: 180, gridSpacing: Spacing.l,
         tileCornerRadius: 10, boardLayout: .columns, boardColumnWidth: 280, boardColumnSpacing: Spacing.l,
         cardSpacing: Spacing.m, cardPadding: Spacing.m, cardCornerRadius: BaseTokens.cardCornerRadius, columnAccentHeight: 3,
         fieldCornerRadius: 5, formMaxWidth: ContentWidth.statePanel * 2, minHitTarget: 0
@@ -99,7 +97,7 @@ public struct PanelGeometry: Equatable, Sendable {
         rowSpacing: Spacing.l, badgeHorizontalPadding: Spacing.s, badgeVerticalPadding: Spacing.xxs, maxBadges: 2,
         accessoryTextMaxWidth: 140, rowActions: .swipe, sectionHeaderTopPadding: Spacing.xl, toolbarSpacing: Spacing.m, searchMinWidth: 160, searchMaxWidth: .infinity,
         toolbarPadding: Spacing.xl,
-        detailPadding: Spacing.xl, bannerDetailMaxHeight: 200, detailSplitMinWidth: 700, gridTileMinWidth: 160, gridSpacing: Spacing.l,
+        detailPadding: Spacing.xl, detailSplitMinWidth: 700, gridTileMinWidth: 160, gridSpacing: Spacing.l,
         tileCornerRadius: 12, boardLayout: .pages, boardColumnWidth: 300, boardColumnSpacing: Spacing.l,
         cardSpacing: Spacing.m, cardPadding: Spacing.l, cardCornerRadius: BaseTokens.cardCornerRadius, columnAccentHeight: 3,
         fieldCornerRadius: 10, formMaxWidth: .infinity, minHitTarget: 44, outlineIndent: 20, disclosureSlot: 16

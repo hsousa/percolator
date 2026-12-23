@@ -21,10 +21,9 @@ public struct ModelProblemBannerModel: Equatable, Sendable {
         useDefaultTitle = ModelProblemFix.offersUseDefault(problem.source) ? Self.useDefault(problem.source) : nil
     }
 
-    /// The banner for `activity`: none while a turn runs (it may be the one that works) or during a usage limit (that
-    /// banner says what to do first).
+    /// The banner for `activity`: none while a turn runs (it may be the one that works).
     public static func bannerProblem(for activity: AgentActivity) -> AgentModelProblem? {
-        activity.isTurnActive || activity.limit != nil ? nil : activity.modelProblem
+        activity.isTurnActive ? nil : activity.modelProblem
     }
 
     private static func detail(_ source: AgentModelProblem.Source) -> String {

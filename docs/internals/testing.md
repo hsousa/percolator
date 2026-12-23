@@ -4,7 +4,7 @@ Read before writing a suite with waits, timeouts, child processes or clocks. Inv
 
 ## Time limits (#371, `SuiteTimeLimitGuardTests`)
 
-- Every `@Suite` (and top-level `@Test`; a type holding `@Test`s needs `@Suite`) carries `.timeLimit(...)`, default `.minutes(1)`. Shortest applying limit wins, so a suite's limit >= every limit inside it. Env-gated real-device/benchmark suites `.minutes(5)`+.
+- Every `@Suite` (and top-level `@Test`; a type holding `@Test`s needs `@Suite`) carries `.timeLimit(...)`, default `.minutes(1)`. Shortest applying limit wins, so a suite's limit >= every limit inside it. Env-gated real-device/benchmark suites `.minutes(5)`+. A test reading the repo runs `.offThePool`, a guard suite `.timeLimit(.minutes(3)), .offThePool`, and lists files only with `LayeringGuardTests.swiftFiles(under:)`, which never enters `.build` (#1554, `SwiftFilesScanTests`).
 - Past the limit the task is cancelled; the run ends only once awaited work observes cancellation. Backstop: xcslot exit 124.
 - Not cancellable (still hang):
   - `await` on an unstructured `Task`'s `.value`: use `untilCancelled`.

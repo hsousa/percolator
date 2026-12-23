@@ -38,4 +38,26 @@ private func currentQueueLabel() -> String {
         }
         #expect(LayeringGuardTests.swiftFiles(under: root).map(\.lastPathComponent).sorted() == ["A.swift", "B.swift"])
     }
+
+    /// A test here that reads the repo runs `.offThePool`, a guard suite with 3 minutes, and only `swiftFiles` walks
+    /// folders: guards without these hit their limit on a loaded Mac, two of them walking 220,000 `.build` files (#1554).
+    @Test(.offThePool) func everyRepoScanFollowsTheConvention() throws {
+        // StringCatalog looks for catalogs, not Swift files, and skips hidden folders.
+        let walkers: Set = ["LayeringGuardTests.swift", "StringCatalogGuardTests.swift", "OffThePoolTests.swift"]
+        let folder = LayeringGuardTests.repo.appending(path: "packages/PercolatorProtocol/Tests")
+        var scans = 0
+        for file in LayeringGuardTests.swiftFiles(under: folder) {
+            let name = file.lastPathComponent
+            let source = try String(contentsOf: file, encoding: .utf8)
+            #expect(walkers.contains(name) || !source.contains(".enumerator(at:"), "\(name): walk with LayeringGuardTests.swiftFiles(under:)")
+            guard ["repoRoot", "LayeringGuardTests.repo", "swiftFiles(under:", "EmptyStateFillGuardTests.sources"].contains(where: source.contains)
+            else { continue }
+            scans += 1
+            #expect(source.contains(".offThePool"), "\(name) scans the repo: add .offThePool")
+            if name.hasSuffix("GuardTests.swift") {
+                #expect(source.contains(".timeLimit(.minutes(3)), .offThePool"), "\(name): a guard suite takes .timeLimit(.minutes(3)), .offThePool")
+            }
+        }
+        #expect(scans > 10)
+    }
 }

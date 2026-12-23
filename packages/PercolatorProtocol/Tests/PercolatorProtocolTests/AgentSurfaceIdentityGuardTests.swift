@@ -78,9 +78,7 @@ import Testing
     }
 
     static func agentSources() -> [URL] {
-        let root = AgentsDocSizeGuardTests.repoRoot.appending(path: agentDirectory)
-        let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)
-        return (walker?.allObjects as? [URL] ?? []).filter { $0.pathExtension == "swift" }
+        LayeringGuardTests.swiftFiles(under: AgentsDocSizeGuardTests.repoRoot.appending(path: agentDirectory))
     }
 
     @Test func perAgentIDsSitOnlyOnTheListedLeaves() throws {

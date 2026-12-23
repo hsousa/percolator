@@ -8,7 +8,7 @@ import Testing
 /// `withAlphaComponent(…)`, `setAlpha(…)`, a `cornerRadius:`/`radius:`/`opacity:`/`alpha:`/`pointSize:`… argument, or
 /// a `…Radius`/`…Opacity`/`…Alpha`/mark-size name assigned. `allowed` holds the genuine exceptions, each with its reason;
 /// an entry that matches nothing fails, so the list never outlives its code. Scans the repo via `#filePath`.
-@Suite(.timeLimit(.minutes(1))) struct TranscriptStyleLiteralGuardTests {
+@Suite(.timeLimit(.minutes(3)), .offThePool) struct TranscriptStyleLiteralGuardTests {
     static let base = "packages/PercolatorUI/Sources/PercolatorUI"
     /// The scanned folders under `base`.
     static let roots = ["Agent", "Diff", "Files"]
@@ -235,15 +235,18 @@ import Testing
     static func sources() throws -> [(file: String, source: String)] {
         let base = AgentsDocSizeGuardTests.repoRoot.appending(path: Self.base)
         let urls = roots.flatMap { root in
-            let walker = FileManager.default.enumerator(at: base.appending(path: root), includingPropertiesForKeys: nil)
-            return (walker?.allObjects as? [URL] ?? []).filter {
-                $0.pathExtension == "swift" && $0.lastPathComponent != styleSource
-            }
+            LayeringGuardTests.swiftFiles(under: base.appending(path: root)).filter { $0.lastPathComponent != styleSource }
         }
         let prefix = base.standardizedFileURL.path + "/"
         return try urls.map { url in
             (String(url.standardizedFileURL.path.dropFirst(prefix.count)), try String(contentsOf: url, encoding: .utf8))
         }.sorted { $0.file < $1.file }
+    }
+
+    /// The tree and its findings, read and scanned once for every test here: the scan is most of the suite's time (#1554).
+    static let tree = Result { () throws -> (files: [(file: String, source: String)], findings: [Finding]) in
+        let files = try sources()
+        return (files, try findings(in: files))
     }
 
     /// Every finding in `files`, with or without an allow-list entry.
@@ -263,11 +266,10 @@ import Testing
     // MARK: Tests
 
     @Test func transcriptRowsDrawWithTheStyleSource() throws {
-        let files = try Self.sources()
+        let (files, all) = try Self.tree.get()
         for root in Self.roots {
             #expect(files.count { $0.file.hasPrefix(root + "/") } > 5, "\(root)/ moved? \(Self.base)")
         }
-        let all = try Self.findings(in: files)
         let unallowed = all.filter { finding in !Self.allowed.contains { Self.isAllowed(finding, by: $0) } }
         for finding in unallowed {
             Issue.record("""
@@ -278,7 +280,7 @@ import Testing
     }
 
     @Test func everyAllowListEntryStillMatches() throws {
-        let all = try Self.findings(in: Self.sources())
+        let all = try Self.tree.get().findings
         let stale = Self.allowed.filter { entry in !all.contains { Self.isAllowed($0, by: entry) } }
         #expect(stale.isEmpty, "allow-list entries matching nothing (delete them): \(stale.map { "\($0.file) \($0.line ?? "*")" })")
         #expect(Self.allowed.allSatisfy { !$0.reason.isEmpty })
@@ -287,11 +289,10 @@ import Testing
     /// A transcript row, a diff tab view, a Files view.
     @Test(arguments: ["Agent/TranscriptCard.swift", "Diff/DiffFileView.swift", "Files/FilePreviewView.swift"])
     func aPlantedLiteralFails(in file: String) throws {
-        var files = try Self.sources()
-        let row = try #require(files.firstIndex { $0.file == file })
-        files[row].source += "\nlet planted = RoundedRectangle(cornerRadius: 7).opacity(0.3)\n"
-        let planted = try Self.findings(in: files).filter { finding in
-            finding.file == file && !Self.allowed.contains { Self.isAllowed(finding, by: $0) }
+        var row = try #require(try Self.tree.get().files.first { $0.file == file })
+        row.source += "\nlet planted = RoundedRectangle(cornerRadius: 7).opacity(0.3)\n"
+        let planted = try Self.findings(in: [row]).filter { finding in
+            !Self.allowed.contains { Self.isAllowed(finding, by: $0) }
         }
         #expect(planted.map(\.text) == ["let planted = RoundedRectangle(cornerRadius: 7).opacity(0.3)"])
     }

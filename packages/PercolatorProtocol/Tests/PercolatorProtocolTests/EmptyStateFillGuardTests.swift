@@ -6,28 +6,25 @@ import Testing
 /// `.emptyStateFill()` as its first modifier (a background or transition after it covers the filled view). The chain is
 /// what follows the type: argument lists, trailing and labeled trailing closures, and `.member` calls (`.search(text:)`
 /// is the view itself), up to the first token that is none of those. Scans the repo via `#filePath`.
-@Suite(.timeLimit(.minutes(1))) struct EmptyStateFillGuardTests {
+@Suite(.timeLimit(.minutes(3)), .offThePool) struct EmptyStateFillGuardTests {
     static let roots = ["packages", "apps"]
     static let type = "ContentUnavailableView"
     static let fill = "emptyStateFill"
 
     static func sources() -> [URL] {
         roots.flatMap { root -> [URL] in
-            let base = AgentsDocSizeGuardTests.repoRoot.appending(path: root)
-            let walker = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil)
-            return (walker?.allObjects as? [URL] ?? []).filter {
-                $0.pathExtension == "swift" && !$0.path.contains("/.build/") && !$0.path.contains("/Tests/")
-            }
+            LayeringGuardTests.swiftFiles(under: AgentsDocSizeGuardTests.repoRoot.appending(path: root))
+                .filter { !$0.path.contains("/Tests/") }
         }
     }
 
-    /// The sources naming `token`, from `urls`: every file's bytes are searched, only those naming it are decoded. A debug
+    /// The sources naming one of `tokens`, from `urls`: every file's bytes are searched, only those naming it are decoded. A debug
     /// build's scan by `Character` over every file took ~5 s of CPU, past the time limit on a loaded Mac (#1543).
-    static func sources(naming token: String, in urls: [URL] = sources()) throws -> [(url: URL, source: String)] {
-        let bytes = Data(token.utf8)
+    static func sources(naming tokens: String..., in urls: [URL] = sources()) throws -> [(url: URL, source: String)] {
+        let needles = tokens.map { Data($0.utf8) }
         return try urls.compactMap { url in
             let data = try Data(contentsOf: url)
-            return data.range(of: bytes) == nil ? nil : (url, String(decoding: data, as: UTF8.self))
+            return needles.contains { data.range(of: $0) != nil } ? (url, String(decoding: data, as: UTF8.self)) : nil
         }
     }
 

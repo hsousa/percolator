@@ -4,11 +4,7 @@ import Testing
 /// The palette marks the current pick with `PaletteItem.isChecked`, drawn at the row's end (#1327). A "checkmark" row
 /// symbol indents that row past its neighbours, or replaces its icon. So a file that builds palette rows or actions names
 /// "checkmark" only to draw it (`Image(systemName: "checkmark")`). Scans the repo via `#filePath`.
-@Suite(.timeLimit(.minutes(1))) struct PaletteCheckmarkGuardTests {
-    static func buildsPaletteRows(_ source: String) -> Bool {
-        source.contains("PaletteItem(") || source.contains("PaletteAction(")
-    }
-
+@Suite(.timeLimit(.minutes(3)), .offThePool) struct PaletteCheckmarkGuardTests {
     /// 1-based lines naming "checkmark" other than to draw it.
     static func scan(_ source: String) -> [Int] {
         source.split(separator: "\n", omittingEmptySubsequences: false).enumerated().compactMap { index, line in
@@ -19,9 +15,7 @@ import Testing
     @Test func noPaletteRowTakesACheckmarkSymbol() throws {
         var findings: [String] = []
         var seen = 0
-        for url in EmptyStateFillGuardTests.sources() {
-            let source = try String(contentsOf: url, encoding: .utf8)
-            guard Self.buildsPaletteRows(source) else { continue }
+        for (url, source) in try EmptyStateFillGuardTests.sources(naming: "PaletteItem(", "PaletteAction(") {
             seen += 1
             findings += Self.scan(source).map { "\(url.lastPathComponent):\($0)" }
         }

@@ -4,7 +4,7 @@ import Testing
 /// The terminal engine stays behind `TerminalRenderer` (#336): only the engine's own files (`SwiftTerm*.swift` in
 /// PercolatorUI) import SwiftTerm, so a host, a twin or a shared type never reaches its types. Scans the repo via
 /// `#filePath`; tests may import it (engine tests).
-@Suite(.timeLimit(.minutes(1))) struct TerminalEngineGuardTests {
+@Suite(.timeLimit(.minutes(3)), .offThePool) struct TerminalEngineGuardTests {
     static let roots = ["packages", "apps"]
 
     static func offenders() -> [String] {

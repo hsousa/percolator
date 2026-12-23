@@ -6,7 +6,7 @@ import Testing
 /// scroll view's platform container and no SwiftUI gesture sees it, so a tab bar's tabs stopped selecting. Tab bars
 /// sit above their surface instead. A `.safeAreaBar` closure names neither `ScrollView(` nor `TabBar(` (which
 /// scrolls). Scans the repo via `#filePath`.
-@Suite(.timeLimit(.minutes(1))) struct SafeAreaBarScrollGuardTests {
+@Suite(.timeLimit(.minutes(3)), .offThePool) struct SafeAreaBarScrollGuardTests {
     static let bar = ".safeAreaBar("
     static let forbidden = ["ScrollView(", "TabBar("]
 

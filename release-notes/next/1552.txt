@@ -1,0 +1,1 @@
+NEW mac: Tab icons keep their colors when their region isn't focused. (#1552)

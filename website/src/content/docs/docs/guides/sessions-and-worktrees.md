@@ -160,7 +160,7 @@ Drag a tab to move it between regions. Toggle the side region with Toggle Side R
 
 To close a tab, point at the selected tab of the region with keyboard focus: its icon turns into a close button. Hold `⌘` to get the button on any other tab you point at, or middle-click the tab. A session's main agent tab can't be closed.
 
-The region with keyboard focus has the tinted tab bar; the others are grey. Click in a region to focus it, or move with `⌃⌘` and an arrow key: `⌃⌘←` and `⌃⌘→` between the left regions and the side region, `⌃⌘↑` and `⌃⌘↓` between the main and bottom regions. A hidden region is skipped with a beep.
+The region with keyboard focus has the tinted tab bar; in the others, tab titles and the underline are grey, and icons keep their colors. Click in a region to focus it, or move with `⌃⌘` and an arrow key: `⌃⌘←` and `⌃⌘→` between the left regions and the side region, `⌃⌘↑` and `⌃⌘↓` between the main and bottom regions. A hidden region is skipped with a beep.
 
 Each Mac keeps its own tab selection, window sizes and sidebar state. The layout of tabs itself belongs to the session, so another device sees the same tabs.
 

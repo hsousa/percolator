@@ -298,8 +298,8 @@ struct TabItem: View {
         .accessibilityActions { if isCloseable { Button("Close Tab", action: close) } }
     }
 
-    /// The tab bar of the region with keyboard focus, in the active window, is the only tinted one (#1502); the others are
-    /// grey throughout.
+    /// The region with keyboard focus, in the active window (#1502): elsewhere titles and the underline are grey. Icons are
+    /// never greyed for it: colour of their own stays, only the accent follows focus.
     private var isLit: Bool { isRegionFocused && appearsActive }
 
     /// The one tab in the window with the accent underline.
@@ -326,8 +326,8 @@ struct TabItem: View {
     }
 
     private var symbolColor: Color {
-        if presentation.isExited || !isLit { return .secondary }
-        return isSelected ? .accentColor : .primary
+        if presentation.isExited { return .secondary }
+        return isTinted ? .accentColor : .primary
     }
 
     private var content: some View {
@@ -353,7 +353,6 @@ struct TabItem: View {
                 .resizable()
                 .interpolation(.high)
                 .frame(width: 14, height: 14)
-                .saturation(isLit ? 1 : 0)
         } else {
             TabLoadingIcon(isLoading: isLoading, color: symbolColor) { Image(systemName: presentation.symbol) }
         }

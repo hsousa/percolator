@@ -94,7 +94,8 @@ import Testing
         var drops: Int { counter.value }
 
         init(
-            status: String = Fixture.noImage, extra: [String: String] = [:], runner: any CommandRunning = ProcessRunner()
+            status: String = Fixture.noImage, extra: [String: String] = [:], runner: any CommandRunning = ProcessRunner(),
+            gate: ReleaseGate? = nil
         ) throws {
             temp = try TempDir()
             let binary = temp.url.appending(path: "xcslot")
@@ -106,7 +107,12 @@ import Testing
             let counter = Counter()
             self.counter = counter
             setup = VMImageSetup(
-                binary: binary, environment: { environment }, publish: { published.add($0) }, changed: { counter.add() },
+                binary: binary,
+                environment: {
+                    await gate?.hold()
+                    return environment
+                },
+                publish: { published.add($0) }, changed: { counter.add() },
                 clock: clock, runner: runner
             )
             try write("status.json", status)
@@ -268,11 +274,16 @@ import Testing
     }
 
     @Test func cancelBeforeTheProcessStartsNeverStartsIt() async throws {
-        let fixture = try Fixture()
-        async let started = try fixture.setup.setUp()
-        async let cancelled = fixture.setup.cancel()
-        _ = try await (started, cancelled)
-        #expect(await waitFor { await fixture.setup.status().setup == nil })
+        // The job, registered by `setUp()`, waits here for its environment: the last thing before its process starts.
+        let gate = ReleaseGate()
+        let fixture = try Fixture(gate: gate)
+        #expect(try await fixture.setup.setUp().setup != nil)
+        #expect(await waitFor { gate.entered == 1 })
+        #expect(await fixture.setup.cancel().setup?.step == "cancelling")
+        gate.open()
+        #expect(await waitFor { fixture.published.last?.setup == nil })
+        #expect(fixture.lines("creates").isEmpty)
+        #expect(fixture.published.last?.failure == nil)
         await fixture.end()
     }
 

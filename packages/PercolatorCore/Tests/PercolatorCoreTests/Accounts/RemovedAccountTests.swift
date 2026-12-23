@@ -16,7 +16,7 @@ import PercolatorProtocol
         let claudeID = "00000000-0000-4000-8000-000000000042"
         let created = try await f.rootSession()
         let session = try await f.store.updateSession(created.id) {
-            $0.accountID = work.id
+            $0.agents[0].accountID = work.id
             $0.agents[0].conversationID = claudeID
         }
         let agent = session.agents[0].id

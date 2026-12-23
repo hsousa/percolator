@@ -19,9 +19,10 @@ import PercolatorProtocol
                     id: AgentID(host: host, local: "a-\(local)-\(index)"), conversationID: nil, previousConversationIDs: [],
                     lastExit: index == 0 ? exit : nil)
                 agent.limit = limit
+                agent.unread = unread
                 return agent
             },
-            createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: activity), unread: unread
+            createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: activity)
         )
     }
 
@@ -117,7 +118,7 @@ import PercolatorProtocol
         held.agents[1].runningTasks = 1
         #expect(notify([Self.session(status: .running, limits: [nil, nil])], [held]).isEmpty)
         var released = held
-        released.unread = true
+        released.agents[0].unread = true
         #expect(notify([held], [released]).map(\.kind) == [.finished])
     }
 

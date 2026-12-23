@@ -315,7 +315,7 @@ struct AliasProvider: AgentProvider {
         project = try await f.store.updateProject(project.id) { $0.defaultAccountID = codexAccount.id }
         let session = try await Self.create(f, in: project)
         #expect(session.agents[0].provider == .claude)
-        #expect(session.accountID == nil, "the unavailable provider's account default doesn't follow the session to Claude")
+        #expect(session.agents[0].accountID == nil, "the unavailable provider's account default doesn't follow the session to Claude")
         let error = await #expect(throws: ProtocolError.self) { try await Self.create(f, in: project, provider: Self.codex) }
         #expect(error?.code == .providerUnavailable)
     }
@@ -450,7 +450,7 @@ struct AliasProvider: AgentProvider {
         do {
             let session = try await Self.create(f, in: project)
             let ranCodex = session.agents[0].provider == Self.codex
-            #expect(session.accountID == (ranCodex ? codexAccount.id : claudeAccount.id), "flip \(flip): \(session.agents[0].provider) with \(String(describing: session.accountID))")
+            #expect(session.agents[0].accountID == (ranCodex ? codexAccount.id : claudeAccount.id), "flip \(flip): \(session.agents[0].provider) with \(String(describing: session.agents[0].accountID))")
         } catch let error as ProtocolError {
             #expect(error.code == .providerUnavailable, "flip \(flip): \(error)")
         }

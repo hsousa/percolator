@@ -320,7 +320,7 @@ private struct OverlayProvider: AgentProvider {
         let directory = await f.accounts.credentialDirectory(account.id)
         try FileManager.default.removeItem(at: directory)
         let unregistered = try await Self.unregisteredAgentSession(f)
-        let session = try await f.store.updateSession(unregistered.id) { $0.accountID = account.id }
+        let session = try await f.store.updateSession(unregistered.id) { $0.agents[0].accountID = account.id }
         let error = await #expect(throws: ProtocolError.self) {
             try await f.manager.prompt(AgentPromptParams(agentID: session.agents[0].id, text: "go"))
         }
@@ -360,7 +360,7 @@ private struct OverlayProvider: AgentProvider {
         let f = try await ManagerFixture.make(accountsProvider: OverlayProvider(overlay: ["CLAUDE_SECURESTORAGE_CONFIG_DIR": marker]))
         defer { f.temp.remove() }
         let session = try await f.rootSession()
-        #expect(try await f.agents.accountOverlay(for: session.id) == ["CLAUDE_SECURESTORAGE_CONFIG_DIR": marker])
+        #expect(try await f.agents.accountOverlay(for: session.agents[0].id, in: session.id) == ["CLAUDE_SECURESTORAGE_CONFIG_DIR": marker])
         try f.fake.enqueue(FakeLine.textTurn(reply: "Hi"))
         var events = f.hub.subscribe().makeAsyncIterator()
 

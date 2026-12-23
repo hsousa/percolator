@@ -41,7 +41,7 @@ enum IdleCompactionRules {
     ) -> IdleCompactionSkip? {
         guard enabled else { return .disabled }
         guard session.status != .archived, session.status != .missing else { return .unavailable }
-        guard session.outcome?.state != .done else { return .finished }
+        guard agent.outcome?.state != .done else { return .finished }
         guard agent.turn == nil else { return .inTurn }
         guard !judgedFinished else { return .finished }
         guard agent.conversationID != nil else { return .noConversation }
@@ -78,7 +78,7 @@ extension SessionManager {
               let session = await store.session(containingAgent: agentID), let project = await store.project(session.projectID),
               let agent = session.agents.first(where: { $0.id == agentID }) else { return }
         let config = await configs.config(for: project)
-        let usage = await store.usage[Account.usageKey(pin: session.accountID, provider: agent.resolvedProvider)]
+        let usage = await store.usage[Account.usageKey(pin: agent.accountID, provider: agent.resolvedProvider)]
         guard IdleCompactionRules.skip(session: session, agent: agent, enabled: config.idleCompaction, usage: usage, now: now()) == nil,
               await agents.hasIdleCompaction(agent), await !agents.isInTurn(agentID),
               await agents.queue(of: agentID, in: session).isEmpty else { return }
@@ -99,7 +99,7 @@ extension SessionManager {
         guard let current = await store.session(session.id), let project = await store.project(current.projectID),
               let agent = current.agents.first(where: { $0.id == agentID }) else { return .gone }
         let config = await configs.config(for: project)
-        let usage = await store.usage[Account.usageKey(pin: current.accountID, provider: agent.resolvedProvider)]
+        let usage = await store.usage[Account.usageKey(pin: agent.accountID, provider: agent.resolvedProvider)]
         if let skip = IdleCompactionRules.skip(
             session: current, agent: agent, enabled: config.idleCompaction, usage: usage, now: now(),
             judgedFinished: isJudgedFinished(agentID)

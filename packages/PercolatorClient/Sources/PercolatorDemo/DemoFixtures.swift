@@ -134,7 +134,8 @@ struct DemoFixtures {
         let agent = Agent(
             id: agentID(session.name), conversationID: "conversation-\(Self.slug(session.name))", previousConversationIDs: [],
             turn: turn, effective: AgentSettings(model: runningModel), provider: .claude,
-            turnStartedAt: turn == nil ? nil : now.addingTimeInterval(-40), pendingRequest: pendingSummary(session)
+            turnStartedAt: turn == nil ? nil : now.addingTimeInterval(-40), pendingRequest: pendingSummary(session),
+            unread: session.turn != nil && status == .idle && session.unread == true
         )
         let terminals = world.terminal.session == session.name ? [terminal(session, in: project)] : []
         return Session(
@@ -144,7 +145,6 @@ struct DemoFixtures {
                 : Workspace.worktree(path: path(of: session, in: project), branch: Self.slug(session.name), baseRef: "main", owned: true),
             status: status, agents: [agent], terminals: terminals,
             createdAt: now.addingTimeInterval(-7200 - Double(index) * 600), lastActivityAt: now.addingTimeInterval(lastActivity),
-            unread: session.turn != nil && status == .idle && session.unread == true,
             parentID: session.parent.map(sessionID)
         )
     }

@@ -134,7 +134,8 @@ enum DemoSidebarSeed {
             id: AgentID(host: id.host, local: "\(id.local)-agent"), conversationID: "demo-conversation", previousConversationIDs: [],
             turn: spec.status == .running ? .running : spec.status == .waiting ? .waiting : nil,
             runningTasks: spec.tasks > 0 ? spec.tasks : nil,
-            turnStartedAt: spec.status == .running ? now.addingTimeInterval(-95) : nil
+            turnStartedAt: spec.status == .running ? now.addingTimeInterval(-95) : nil, unread: spec.unread,
+            outcome: spec.outcome.map { SessionOutcome(state: $0, summary: Self.summary(of: $0), at: now) }
         )
         if let kind = spec.pending {
             agent.pendingRequest = PendingRequestSummary(
@@ -149,8 +150,7 @@ enum DemoSidebarSeed {
         let created = now.addingTimeInterval(-86_400 + order)
         return Session(
             id: id, projectID: project.id, name: spec.name, workspace: workspace, status: spec.status, agents: [agent],
-            createdAt: created, lastActivityAt: now.addingTimeInterval(-order * 60), unread: spec.unread,
-            outcome: spec.outcome.map { SessionOutcome(state: $0, summary: Self.summary(of: $0), at: now) },
+            createdAt: created, lastActivityAt: now.addingTimeInterval(-order * 60),
             parentID: spec.parent.map { SessionID(host: id.host, local: $0) }, plan: spec.plan
         )
     }

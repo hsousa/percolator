@@ -76,7 +76,7 @@ Trust (#518, ADR 0007): `claude -p` has no folder-trust dialog, so a workspace's
 
 ## Outcome judge (#1014)
 
-- Why: a turn that ends a finished job at/over `agent.autoCompactAfter` would compact a conversation nobody continues. A reported `done` (`Session.outcome`) skips it; agents that never report get a judged verdict instead.
+- Why: a turn that ends a finished job at/over `agent.autoCompactAfter` would compact a conversation nobody continues. A reported `done` (`Agent.outcome`) skips it; agents that never report get a judged verdict instead.
 - When: only where a compaction would otherwise run. Turn end: inside `autoCompactIfLarge` after every other guard and the reported-`done` check. Idle timer (`judgeBeforeIdleCompaction`): a message not judged yet (turns under `autoCompactAfter` never are) whose rules, provider, turn and queue all allow the compaction; BEFORE the session guard, so a prompt sent meanwhile starts at once and drops the verdict. Blocked/failed reports still compact (likely continued, warm cache).
 - Bias: a wrong skip costs the person's next prompt a full cache rewrite (1.25-2x input on the whole context), a wasted compaction ~0.1x plus a summary: anything but a clear DONE compacts. Keep the prompt's "When unsure, answer OPEN".
 - What: `SessionManager.finalMessage(of:)` = last main-thread assistant message with text, none if a person's message follows it. `ProviderTurnOutcomeJudge` runs `AgentProvider.judgeFinished` (default nil; Claude: `ClaudeNameOneShot.judgeFinished`, the naming launch with `TurnOutcomePrompt`) on the provider's `cheapest` naming model under the session's account (`ProviderNameGenerator.prepare`). Answer DONE/OPEN (case, punctuation ignored); anything else, a failure or a timeout = nil = compact.

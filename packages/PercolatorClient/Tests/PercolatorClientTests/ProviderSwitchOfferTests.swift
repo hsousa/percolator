@@ -11,19 +11,12 @@ import Testing
     static let codex = ProviderInfo(id: .codex, displayName: "Codex", available: true)
     static let other = ProviderInfo(id: "other", displayName: "Other", available: false)
 
-    static func agent(conversation: String? = nil, previous: [String] = [], local: String = "a") -> Agent {
-        Agent(id: AgentID(host: host, local: local), conversationID: conversation, previousConversationIDs: previous, provider: .claude)
+    static func agent(conversation: String? = nil, previous: [String] = []) -> Agent {
+        Agent(id: AgentID(host: host, local: "a"), conversationID: conversation, previousConversationIDs: previous, provider: .claude)
     }
 
-    static func session(_ agents: [Agent]) -> Session {
-        let created = Date(timeIntervalSince1970: 0)
-        return Session(
-            id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "n", workspace: .root,
-            status: .idle, agents: agents, terminals: [], createdAt: created, lastActivityAt: created)
-    }
-
-    private func offer(_ agent: Agent, providers: [ProviderInfo] = [claude, codex, other], session: Session? = nil) -> ProviderSwitchOffer {
-        ProviderSwitchOffer.offer(for: agent, in: session ?? Self.session([agent]), providers: providers)
+    private func offer(_ agent: Agent, providers: [ProviderInfo] = [claude, codex, other]) -> ProviderSwitchOffer {
+        ProviderSwitchOffer.offer(for: agent, providers: providers)
     }
 
     @Test func anUnstartedAgentSwitchesInPlaceToTheAvailableOthers() {
@@ -38,9 +31,7 @@ import Testing
         #expect(ProviderSwitchOffer.locked.targets.isEmpty)
     }
 
-    @Test func nothingToSwitchToOrNoWayToSwitchIsNone() {
+    @Test func nothingToSwitchToIsNone() {
         #expect(offer(Self.agent(), providers: [Self.claude, Self.other]) == .none)
-        let two = Self.session([Self.agent(), Self.agent(local: "b")])
-        #expect(offer(Self.agent(), session: two) == .none)
     }
 }

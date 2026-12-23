@@ -310,7 +310,7 @@ import Testing
 
     @Test func anAccountSwitchConfirmationIsWindowModal() {
         let model = SceneModel()
-        model.confirmingAccountSwitch = SceneModel.AccountSwitch(sessionID: Self.session.id, accountID: nil, accountName: "System")
+        model.confirmingAccountSwitch = SceneModel.AccountSwitch(sessionID: Self.session.id, agentID: AgentID(host: HostID(rawValue: "h"), local: "a"), accountID: nil, accountName: "System")
         #expect(model.hasOtherPresentation)
         model.confirmingAccountSwitch = nil
         #expect(!model.hasOtherPresentation)
@@ -975,7 +975,7 @@ import Testing
             session: session, flow: ArchiveFlow(sessionID: session.id),
             prompt: ChildArchivePrompt(.unfinishedChildren, parentName: session.name, children: [])
         )
-        model.confirmingAccountSwitch = SceneModel.AccountSwitch(sessionID: session.id, accountID: "work", accountName: "Work")
+        model.confirmingAccountSwitch = SceneModel.AccountSwitch(sessionID: session.id, agentID: AgentID(host: HostID(rawValue: "h"), local: "a"), accountID: "work", accountName: "Work")
         let target = MessageTarget(rowID: "m#0", kind: .reply, text: "t", isStreaming: false, messageID: "m", forkable: true)
         if let request = ForkRequest(session: session, agentID: agent, target: target) { model.requestFork(request) }
         return model

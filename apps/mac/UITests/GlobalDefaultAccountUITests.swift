@@ -88,10 +88,10 @@ final class GlobalDefaultAccountUITests: PercolatorUITestCase {
         let (client, welcome) = try await daemon.connect()
         await client.close()
         XCTAssertEqual(welcome.snapshot.defaultAccountID, "work")
-        XCTAssertEqual(welcome.snapshot.sessions.first { $0.name == "billing" }?.accountID, "work")
+        XCTAssertEqual(welcome.snapshot.sessions.first { $0.name == "billing" }?.agents.first?.accountID, "work")
         // New Session sent "default" explicitly (not inheriting Work); a session pinned to Default stores no account.
         let personalSession = try XCTUnwrap(welcome.snapshot.sessions.first { $0.name == "personal" })
-        XCTAssertNil(personalSession.accountID)
+        XCTAssertNil(personalSession.agents.first?.accountID)
     }
 
     func testAProjectsExplicitDefaultWinsOverTheGlobalDefault() async throws {

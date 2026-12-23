@@ -60,7 +60,7 @@ import PercolatorProtocol
         guard case let .sessionUpserted(published) = event.event else { Issue.record("expected session.upserted"); return }
         #expect(published == renamed)
         // Only one: the next thing published is ours, not a second upsert of the rename.
-        _ = try await f.store.updateSession(session.id) { $0.unread = true }
+        _ = try await f.store.updateSession(session.id) { $0.agents[0].unread = true }
         guard case let .sessionUpserted(next) = try #require(await events.next()).event else { Issue.record("expected session.upserted"); return }
         #expect(next.unread == true)
     }

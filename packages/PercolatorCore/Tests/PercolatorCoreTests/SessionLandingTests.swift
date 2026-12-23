@@ -20,7 +20,7 @@ import PercolatorProtocol
 
     /// One turn: the baseline as it starts, `work` during it, the settle after it.
     private func turn(_ f: ManagerFixture, _ session: Session, _ work: () async throws -> Void) async throws -> SessionOutcome? {
-        await f.manager.takeLandingBaseline(session.id)
+        await f.manager.takeLandingBaseline(session.agents[0].id, session: session.id)
         try await work()
         await f.manager.settleLanding(session.agents[0].id, session: session.id, turn: nil)
         return await f.store.session(session.id)?.outcome

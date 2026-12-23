@@ -188,7 +188,7 @@ import PercolatorProtocol
         let session = Fixtures.session("s", in: Fixtures.project("p"))
         var codexSession = session
         for index in codexSession.agents.indices { codexSession.agents[index].provider = codex }
-        #expect(!ProviderAccounts.showsBadge(for: codexSession, projectDefault: nil, globalDefaults: [:], in: list))
-        #expect(ProviderAccounts.showsBadge(for: session, projectDefault: nil, globalDefaults: [:], in: list))
+        #expect(!ProviderAccounts.showsBadge(for: codexSession.agents[0], projectDefault: nil, globalDefaults: [:], in: list))
+        #expect(ProviderAccounts.showsBadge(for: session.agents[0], projectDefault: nil, globalDefaults: [:], in: list))
     }
 }

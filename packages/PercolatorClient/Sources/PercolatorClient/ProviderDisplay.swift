@@ -61,11 +61,11 @@ public enum ProviderDisplay {
     /// The longest provider name shown (a host-supplied name is cut to it).
     public static let maxNameLength = 40
 
-    /// The provider an account badge names: the pinned account's provider, else (no account, or one the host doesn't
-    /// list) the session's first agent's, else Claude.
-    public static func badgeProvider(accountID: AccountID?, accounts: [Account], agents: [Agent]) -> ProviderID {
-        if let accountID, let account = accounts.first(where: { $0.id == accountID }) { return ProviderID(account.provider) }
-        return agents.first?.resolvedProvider ?? .claude
+    /// The provider an account badge names: the agent's pinned account's provider, else (no account, or one the host
+    /// doesn't list) the agent's own.
+    public static func badgeProvider(for agent: Agent, accounts: [Account]) -> ProviderID {
+        if let pin = agent.accountID, let account = accounts.first(where: { $0.id == pin }) { return ProviderID(account.provider) }
+        return agent.resolvedProvider
     }
 
     /// The provider's display name (Claude's built-in "Claude" while its entry is unreported), host-supplied so cleaned

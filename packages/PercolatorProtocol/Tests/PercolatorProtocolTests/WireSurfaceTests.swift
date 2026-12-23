@@ -655,6 +655,7 @@ import Testing
         222: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         223: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         224: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        225: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -842,6 +843,7 @@ import Testing
         222: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         223: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         224: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        225: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -898,7 +900,7 @@ import Testing
             .sessionStop(SessionTarget(sessionID: session.id)),
             .layoutApply(LayoutApplyParams(sessionID: session.id, op: .closeTab(.diff))),
             .layoutReveal(LayoutRevealParams(sessionID: session.id, surface: .diff)),
-            .sessionMarkSeen(SessionTarget(sessionID: session.id)),
+            .sessionMarkSeen(SessionSeenParams(sessionID: session.id)),
             .sessionRunSetup(SessionTarget(sessionID: session.id)),
             .sessionVisible(SessionVisibleParams(sessionIDs: [session.id])),
             .browserOpen(BrowserOpenParams(sessionID: session.id, url: "")),
@@ -1461,6 +1463,7 @@ import Testing
         222: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         223: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         224: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        225: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1711,6 +1714,7 @@ extension WireSurfaceTests {
         222: [64, 96, 96],
         223: [64, 96, 96],
         224: [64, 96, 96],
+        225: [64, 96, 96],
     ]
 }
 
@@ -1910,5 +1914,6 @@ extension WireSurfaceTests {
         222: ["mac", "ios", "cli", "test", "tool"],
         223: ["mac", "ios", "cli", "test", "tool"],
         224: ["mac", "ios", "cli", "test", "tool"],
+        225: ["mac", "ios", "cli", "test", "tool"],
     ]
 }

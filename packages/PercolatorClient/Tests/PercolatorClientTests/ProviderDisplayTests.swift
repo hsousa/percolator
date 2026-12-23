@@ -82,13 +82,16 @@ import Testing
             Account(id: "a", provider: "codex", label: "A", createdAt: now),
             Account(id: "b", label: "B", createdAt: now),
         ]
-        let claudeAgent = Agent(id: AgentID(host: HostID(rawValue: "h"), local: "1"), conversationID: nil, previousConversationIDs: [])
-        #expect(ProviderDisplay.badgeProvider(accountID: "a", accounts: accounts, agents: [claudeAgent]) == Self.codex)
-        #expect(ProviderDisplay.badgeProvider(accountID: "b", accounts: accounts, agents: []) == .claude)
-        // Missing account: the first agent's provider; none: Claude.
-        let other = Agent(id: AgentID(host: HostID(rawValue: "h"), local: "2"), conversationID: nil, previousConversationIDs: [], provider: Self.codex)
-        #expect(ProviderDisplay.badgeProvider(accountID: "gone", accounts: accounts, agents: [other]) == Self.codex)
-        #expect(ProviderDisplay.badgeProvider(accountID: nil, accounts: accounts, agents: []) == .claude)
+        func badge(_ pin: AccountID?, provider: ProviderID? = nil) -> ProviderID {
+            ProviderDisplay.badgeProvider(for: Agent(
+                id: AgentID(host: HostID(rawValue: "h"), local: "1"), conversationID: nil, previousConversationIDs: [], provider: provider,
+                accountID: pin), accounts: accounts)
+        }
+        #expect(badge("a") == Self.codex)
+        #expect(badge("b") == .claude)
+        // Missing account: the agent's own provider; none: Claude.
+        #expect(badge("gone", provider: Self.codex) == Self.codex)
+        #expect(badge(nil) == .claude)
         #expect(ProviderDisplay.claudeName == ProviderDisplay.name(for: nil))
     }
 

@@ -155,7 +155,7 @@ private actor Caught {
 
         _ = try await f.manager.clearAgent(AgentTarget(agentID: session.agents[0].id))
         let repinned = try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: nil))
-        #expect(repinned.accountID == nil)
+        #expect(repinned.agents[0].accountID == nil)
     }
 
     @Test(.timeLimit(.minutes(1)))

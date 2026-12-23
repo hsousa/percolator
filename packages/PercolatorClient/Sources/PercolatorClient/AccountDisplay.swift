@@ -47,19 +47,20 @@ public enum AccountDisplay {
         return id
     }
 
-    /// Once an agent has a conversation, changing the session's account needs `restart`, which clears the conversation;
-    /// the app confirms first.
-    public static func isLocked(_ session: Session) -> Bool {
-        session.agents.contains { $0.conversationID != nil }
+    /// Once an agent has a conversation, changing its account needs `restart`, which clears the conversation; the app
+    /// confirms first.
+    public static func isLocked(_ agent: Agent) -> Bool { agent.conversationID != nil }
+
+    /// The agent whose account a session row names: the only one, or with several the first whose account needs attention
+    /// (their accounts differ, and each agent's own tab names its own). Nil: the row names none.
+    public static func rowAgent(of session: Session, in accounts: [Account]) -> Agent? {
+        session.soleAgent ?? session.agents.first { status(for: $0.accountID, in: accounts, provider: $0.resolvedProvider) != .ok }
     }
 }
 
-/// Which accounts an account surface offers, and which global default it reads: those of the session's or project's
+/// Which accounts an account surface offers, and which global default it reads: those of the agent's or project's
 /// provider only, since the daemon refuses another provider's account (`accountUnavailable`). Pure.
 public enum ProviderAccounts {
-    /// The provider a session's account must belong to: its first agent's (as the daemon checks a pin), else Claude.
-    public static func provider(of session: Session) -> ProviderID { session.agents.first?.resolvedProvider ?? .claude }
-
     /// The provider a project's default account must belong to: its default provider, else Claude.
     public static func provider(of project: Project) -> ProviderID { project.defaultProvider ?? .claude }
 
@@ -81,14 +82,14 @@ public enum ProviderAccounts {
         return ProviderID(account.provider) == provider ? projectDefault : nil
     }
 
-    /// Whether a session row names its account (`AccountDisplay.showsBadge`), judged against the defaults of the
-    /// session's provider.
+    /// Whether a session row names `agent`'s account (`AccountDisplay.showsBadge`), judged against the defaults of its
+    /// provider.
     public static func showsBadge(
-        for session: Session, projectDefault: AccountID?, globalDefaults: [ProviderID: AccountID], in accounts: [Account]
+        for agent: Agent, projectDefault: AccountID?, globalDefaults: [ProviderID: AccountID], in accounts: [Account]
     ) -> Bool {
-        let provider = provider(of: session)
+        let provider = agent.resolvedProvider
         return AccountDisplay.showsBadge(
-            for: session.accountID, projectDefault: applicableProjectDefault(projectDefault, for: provider, in: accounts),
+            for: agent.accountID, projectDefault: applicableProjectDefault(projectDefault, for: provider, in: accounts),
             globalDefault: globalDefault(for: provider, in: globalDefaults), in: accounts, provider: provider)
     }
 }

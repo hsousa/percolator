@@ -207,7 +207,7 @@ actor AccountService {
     func remove(_ id: AccountID, force: Bool) async throws {
         try refuseSystem(id)
         if !force {
-            let pinned = await state.snapshot.sessions.filter { $0.status != .archived && $0.accountID == id }.count
+            let pinned = await state.snapshot.sessions.filter { $0.status != .archived && $0.agents.contains { $0.accountID == id } }.count
             if pinned > 0 {
                 let what = pinned == 1 ? "1 session uses" : "\(pinned) sessions use"
                 throw ProtocolError(code: .accountInUse, message: "\(what) this account")
@@ -424,7 +424,7 @@ actor AccountService {
     /// The account exists, has never signed in and no session pins it.
     private func looksNew(_ id: AccountID) async -> Bool {
         guard let account = await store.account(id), account.email == nil else { return false }
-        return await !state.snapshot.sessions.contains { $0.accountID == id }
+        return await !state.snapshot.sessions.contains { $0.agents.contains { $0.accountID == id } }
     }
 
     private func loginEnded(_ id: AccountID, _ end: AccountLoginEnd, removable: Bool) async {

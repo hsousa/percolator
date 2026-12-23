@@ -234,7 +234,7 @@ private struct AgentSurfaceHost: View, Equatable {
             limitAutoResumes: inputs.limitAutoResumes,
             accountChoices: inputs.accountChoices,
             // Same path as the sidebar's Account menu: a started session asks before the switch ends its conversation.
-            onSwitchAccount: { id in SessionAccountMenu.setAccount(id, for: sessionID, store: store, scene: scene) },
+            onSwitchAccount: { id in SessionAccountMenu.setAccount(id, for: agentID, in: sessionID, store: store, scene: scene) },
             // Get more usage's page (claude.ai): always the system browser, where the person is signed in; not the link setting.
             onOpenURL: { [isUITesting = actions.host.isUITesting] url in
                 guard AccountLoginFlow.opensInBrowser(url, isUITesting: isUITesting) else { return }

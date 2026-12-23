@@ -26,7 +26,7 @@ import PercolatorProtocol
             SessionCreateParams(projectID: r.project.id, name: name, workspace: workspace), parentID: r.parent.id
         ).session
         if let outcome {
-            child = try await r.f.store.updateSession(child.id) { $0.outcome = SessionOutcome(state: outcome, summary: "s", at: ManagerFixture.now) }
+            child = try await r.f.store.updateSession(child.id) { $0.agents[0].outcome = SessionOutcome(state: outcome, summary: "s", at: ManagerFixture.now) }
         }
         return child
     }

@@ -12,7 +12,7 @@ import PercolatorProtocol
 
     static let edits: [(String, @Sendable (inout Session) -> Void)] = [
         ("name", { $0.name = "renamed" }),
-        ("unread", { $0.unread = true }),
+        ("unread", { $0.agents[0].unread = true }),
         ("stopped", { $0.status = .stopped }),
         ("running", { $0.status = .running }),
         ("archived", { $0.status = .archived }),
@@ -27,8 +27,8 @@ import PercolatorProtocol
         ("activity", { $0.lastActivityAt = Date(timeIntervalSince1970: 99) }),
         ("worktree", { $0.workspace = .worktree(path: "/w/x", branch: "x", baseRef: nil, owned: true) }),
         ("context", { $0.agents[0].context = ContextUsage(usedTokens: 10) }),
-        ("account", { $0.accountID = "work" }),
-        ("outcome", { $0.outcome = SessionOutcome(state: .done, summary: "ok", at: Date(timeIntervalSince1970: 5)) }),
+        ("account", { $0.agents[0].accountID = "work" }),
+        ("outcome", { $0.agents[0].outcome = SessionOutcome(state: .done, summary: "ok", at: Date(timeIntervalSince1970: 5)) }),
         ("parent", { $0.parentID = SessionID(host: Fixtures.host, local: "s-o") }),
         ("plan", { $0.plan = SpawnPlan(id: "p", summary: "", items: [], requestedAt: .distantPast) }),
         ("tabs", { $0.browserTabs = [BrowserTab(id: BrowserTabID(host: Fixtures.host, local: "t"), url: "u")] }),
@@ -81,10 +81,10 @@ import PercolatorProtocol
     /// and gets an entry in `edits`) or not.
     @Test func everySessionFieldIsClassifiedForTheFootprint() {
         let inFootprint: Set = [
-            "id", "projectID", "name", "workspace", "status", "agents", "createdAt", "lastActivityAt", "unread", "git", "outcome", "parentID", "plan",
+            "id", "projectID", "name", "workspace", "status", "agents", "createdAt", "lastActivityAt", "git", "parentID", "plan",
         ]
         let notShown: Set = [
-            "terminals", "layout", "accountID", "namePending", "retitle", "browserTabs", "simulatorTabs", "previewTabs", "panelTabs", "xcode", "spawnGrant", "startHead",
+            "terminals", "layout", "namePending", "retitle", "browserTabs", "simulatorTabs", "previewTabs", "panelTabs", "xcode", "spawnGrant", "startHead",
         ]
         let fields = Set(Mirror(reflecting: Fixtures.session("e", in: Self.alpha)).children.compactMap(\.label))
         #expect(fields == inFootprint.union(notShown))
@@ -100,7 +100,7 @@ import PercolatorProtocol
         var archived = Fixtures.session("e", in: Self.alpha, status: .archived)
         #expect(Self.footprint(archived, .empty) == nil)
         archived.name = "renamed"
-        archived.unread = true
+        archived.agents[0].unread = true
         #expect(Self.footprint(archived, .empty) == nil)
     }
 

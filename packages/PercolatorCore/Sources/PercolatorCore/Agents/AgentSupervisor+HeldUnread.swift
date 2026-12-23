@@ -66,9 +66,9 @@ extension AgentSupervisor {
         heldUnreads.removeValue(forKey: agentID)?.task.cancel()
     }
 
-    /// The person saw the session (`session.markSeen`): nothing held for it is news any more.
-    func dropHeldUnread(session sessionID: SessionID) {
-        for (agentID, held) in heldUnreads where held.session == sessionID { dropHeldUnread(agent: agentID) }
+    /// The person saw `seen`, or every agent of the session when nil (`session.markSeen`): nothing held for it is news any more.
+    func dropHeldUnread(session sessionID: SessionID, seen: AgentID?) {
+        for (agentID, held) in heldUnreads where held.session == sessionID && (seen == nil || seen == agentID) { dropHeldUnread(agent: agentID) }
     }
 
     /// Sets the held `unread` (one `finished`) and forgets the hold.
@@ -77,8 +77,8 @@ extension AgentSupervisor {
         held.task.cancel()
         do {
             try await store.updateSession(held.session) { session in
-                guard session.status != .archived, session.agents.contains(where: { $0.id == agentID }) else { return }
-                session.unread = true
+                guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
+                session.agents[index].unread = true
             }
         } catch StateError.unknownSession {
             return

@@ -201,7 +201,7 @@ actor AgentSupervisor {
         // lock the pin) and never launches under the default account instead.
         let accountOverlay: [String: String]
         do {
-            accountOverlay = try await self.accountOverlay(for: session.id, provider: provider)
+            accountOverlay = try await self.accountOverlay(for: agentID, in: session.id, provider: provider)
         } catch let error as ProtocolError where error.code == .accountUnavailable {
             throw await failedLaunch(error, agent: agentID, session: session.id, kind: kind)
         }
@@ -314,19 +314,19 @@ actor AgentSupervisor {
         }
     }
 
-    /// The variables that run `sessionID`'s agents under its pinned account, as `provider` (the agent's) words them: the
+    /// The variables that run `agentID` under its pinned account, as `provider` (its own) words them: the
     /// System home for the default account (ADR 0054), and `accountUnavailable` for a pin to an account that no longer
     /// exists. The accounts provider answers for its own id and for nil (Claude's `CLAUDE_CONFIG_DIR`); another provider
     /// for its own (Codex's `CODEX_HOME`).
-    func accountOverlay(for sessionID: SessionID, provider: (any AgentProvider)? = nil) async throws -> [String: String] {
-        guard let session = await store.session(sessionID) else {
-            throw ProtocolError(code: .notFound, message: "No such session \(sessionID)")
+    func accountOverlay(for agentID: AgentID, in sessionID: SessionID, provider: (any AgentProvider)? = nil) async throws -> [String: String] {
+        guard let agent = await store.session(sessionID)?.agents.first(where: { $0.id == agentID }) else {
+            throw ProtocolError(code: .notFound, message: "No agent \(agentID) in session \(sessionID)")
         }
         // The accounts provider (which may be injected) words its own id's overlay and the overlay with no provider named.
         guard let provider, provider.id != accountsProvider.id else {
-            return try await accountsProvider.accountOverlay(for: session.accountID, store: accounts)
+            return try await accountsProvider.accountOverlay(for: agent.accountID, store: accounts)
         }
-        return try await provider.accountOverlay(for: session.accountID, store: accounts)
+        return try await provider.accountOverlay(for: agent.accountID, store: accounts)
     }
 
     /// Sets the Xcode choices every launch resolves (#1066); `Daemon` sets it once, before serving.
@@ -780,7 +780,7 @@ actor AgentSupervisor {
         // A window waiting for its first usage belonged to the process that reported it.
         if case .exited = update { pendingWindows[agentID] = nil }
         if update == .authFailed {
-            await flagNeedsReauth(pinnedBy: sessionID, agent: agentID)
+            await flagNeedsReauth(pinnedBy: agentID, in: sessionID)
             return
         }
         if case let .limitReached(limit) = update {
@@ -822,9 +822,9 @@ actor AgentSupervisor {
                     session.agents[index].limit = nil
                     session.status = Self.status(of: session.agents)
                     session.lastActivityAt = timestamp
-                    session.unread = false
-                    // #698: a new turn starts: the last report no longer describes the session.
-                    session.outcome = nil
+                    session.agents[index].unread = false
+                    // #698: a new turn starts: the agent's last report no longer describes its work.
+                    session.agents[index].outcome = nil
                 case .waitingForUser:
                     session.agents[index].turn = .waiting
                     session.status = Self.status(of: session.agents)
@@ -842,7 +842,7 @@ actor AgentSupervisor {
                     // A task's progress turn (#484): only what it showed (a wait on the person) goes; unread stays as it was.
                     guard update != .quietTurnEnded else { return }
                     session.lastActivityAt = timestamp
-                    if !holdsUnread { session.unread = true }
+                    if !holdsUnread { session.agents[index].unread = true }
                 case .sessionIdentified(let id):
                     let current = session.agents[index].conversationID
                     guard current != id else { return }
@@ -985,7 +985,7 @@ actor AgentSupervisor {
 
     // MARK: Usage limits
 
-    /// Keeps the limit on the agent (naming the session's pinned account; nil for the default account) and arms its
+    /// Keeps the limit on the agent (naming its pinned account; nil for the default account) and arms its
     /// reset timer. A limit never changes the session's status or `lastExit`: it is a wait, not a failure. An archived
     /// session gets none.
     private func recordLimit(_ limit: AgentLimit, agent agentID: AgentID, session sessionID: SessionID) async {
@@ -994,7 +994,8 @@ actor AgentSupervisor {
         do {
             stored = try await store.updateSession(sessionID) { session in
                 guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
-                let pin = session.accountID == Account.defaultID ? nil : session.accountID
+                let account = session.agents[index].accountID
+                let pin = account == Account.defaultID ? nil : account
                 session.agents[index].limit = Self.merged(limit, over: session.agents[index].limit, at: timestamp, accountID: pin)
             }
         } catch {
@@ -1013,7 +1014,7 @@ actor AgentSupervisor {
         for session in await store.snapshot.sessions where session.status != .archived {
             for agent in session.agents {
                 guard let limit = agent.limit, limit.resetsAt != nil, agent.resolvedProvider == .codex,
-                      Account.usageKey(pin: session.accountID, provider: .codex) == account else { continue }
+                      Account.usageKey(pin: agent.accountID, provider: .codex) == account else { continue }
                 let window: UsageWindow? = switch limit.kind {
                 case .session: usage.fiveHour
                 case .weekly: usage.sevenDay
@@ -1130,17 +1131,17 @@ actor AgentSupervisor {
         return .idle
     }
 
-    /// Marks the account `sessionID` is pinned to as needing a new login, and publishes the accounts. A System pin (nil)
+    /// Marks the account `agentID` is pinned to as needing a new login, and publishes the accounts. A System pin (nil)
     /// marks `agentID`'s provider's System account (its Percolator-owned home, ADR 0054); a pin to a removed account has
     /// nothing to mark.
-    private func flagNeedsReauth(pinnedBy sessionID: SessionID, agent agentID: AgentID) async {
-        guard let session = await store.session(sessionID) else { return }
-        if session.accountID.map(Account.isSystem) ?? true {
-            guard let agent = session.agents.first(where: { $0.id == agentID }), let provider = provider(for: agent) else { return }
+    private func flagNeedsReauth(pinnedBy agentID: AgentID, in sessionID: SessionID) async {
+        guard let agent = await store.session(sessionID)?.agents.first(where: { $0.id == agentID }) else { return }
+        if agent.accountID.map(Account.isSystem) ?? true {
+            guard let provider = provider(for: agent) else { return }
             await store.flagSystemNeedsReauth(Account.systemID(for: provider.id))
             return
         }
-        guard let id = session.accountID,
+        guard let id = agent.accountID,
               let account = await accounts.account(id), !account.needsReauth else { return }
         do {
             _ = try await accounts.update(id) { $0.needsReauth = true }
@@ -1337,13 +1338,12 @@ extension AgentSupervisor {
 extension AgentSupervisor {
     // MARK: Status line
 
-    /// Whose usage and plan an agent reports: the session's pin, else (no pin, or a System pin) its provider's System
+    /// Whose usage and plan an agent reports: its pin, else (no pin, or a System pin) its provider's System
     /// account (`Account.systemID(for:)`: Claude's `default`, Codex's `default:codex`), so one provider's default never
     /// lands on another's.
     private func usageAccount(agent agentID: AgentID, session sessionID: SessionID) async -> AccountID {
-        let session = await store.session(sessionID)
-        let provider = session?.agents.first { $0.id == agentID }?.resolvedProvider ?? .claude
-        return Account.usageKey(pin: session?.accountID, provider: provider)
+        let agent = await store.session(sessionID)?.agents.first { $0.id == agentID }
+        return Account.usageKey(pin: agent?.accountID, provider: agent?.resolvedProvider ?? .claude)
     }
 
     /// `slashCommands.used` (#824): one run of `name` for `provider`, counted in the host cache at `now()`.
@@ -1557,33 +1557,35 @@ extension AgentSupervisor {
         }
     }
 
-    /// The agent environment for reading `sessionID`'s history with `provider`. A pin to a removed account reads the
+    /// The agent environment for reading `agentID`'s history with `provider`. A pin to a removed account reads the
     /// default account's: every account's history is the shared one (Claude's `projects/`), so it is the same.
-    private func readingEnvironment(for sessionID: SessionID, config: ResolvedConfig, provider: any AgentProvider) async -> [String: String] {
-        let overlay = (try? await accountOverlay(for: sessionID, provider: provider)) ?? [:]
+    private func readingEnvironment(
+        for agentID: AgentID, in sessionID: SessionID, config: ResolvedConfig, provider: any AgentProvider
+    ) async -> [String: String] {
+        let overlay = (try? await accountOverlay(for: agentID, in: sessionID, provider: provider)) ?? [:]
         return provider.launchEnvironment(base: await environment(), config: config, accountOverlay: overlay)
     }
 
-    /// `readingEnvironment(for:config:provider:)` with `agent`'s provider; the plain environment for an unregistered one
+    /// `readingEnvironment(for:in:config:provider:)` with `agent`'s provider; the plain environment for an unregistered one
     /// (which reads no history).
     func readingEnvironment(for agent: Agent, in sessionID: SessionID, config: ResolvedConfig) async -> [String: String] {
         guard let provider = provider(for: agent) else { return await environment() }
-        return await readingEnvironment(for: sessionID, config: config, provider: provider)
+        return await readingEnvironment(for: agent.id, in: sessionID, config: config, provider: provider)
     }
 
-    /// Where `provider` reads `session`'s history: its workspace, `readingEnvironment`, `config`, the registry and the
+    /// Where `provider` reads `agentID`'s history: its workspace, `readingEnvironment`, `config`, the registry and the
     /// provider's binary as that environment resolves it.
     private func historyContext(
-        for session: Session, in project: Project, config: ResolvedConfig, provider: any AgentProvider
+        for agentID: AgentID, of session: Session, in project: Project, config: ResolvedConfig, provider: any AgentProvider
     ) async -> HistoryContext {
-        let environment = await readingEnvironment(for: session.id, config: config, provider: provider)
+        let environment = await readingEnvironment(for: agentID, in: session.id, config: config, provider: provider)
         return HistoryContext(
             workspace: session.workspace(in: project), environment: environment, config: config, registry: registry,
             binary: provider.resolveBinary(config: config, environment: environment)
         )
     }
 
-    /// `historyContext(for:in:config:provider:)` with `agent`'s provider; for an unregistered one (which reads no history)
+    /// `historyContext(for:of:in:config:provider:)` with `agent`'s provider; for an unregistered one (which reads no history)
     /// the plain environment and no binary.
     private func historyContext(for agent: Agent, in session: Session, project: Project, config: ResolvedConfig) async -> HistoryContext {
         guard let provider = provider(for: agent) else {
@@ -1591,7 +1593,7 @@ extension AgentSupervisor {
                 workspace: session.workspace(in: project), environment: await environment(), config: config, registry: registry, binary: nil
             )
         }
-        return await historyContext(for: session, in: project, config: config, provider: provider)
+        return await historyContext(for: agent.id, of: session, in: project, config: config, provider: provider)
     }
 
     /// Records a launch that failed before the runner was asked (unless a process is still running) and returns `error`.
@@ -1649,7 +1651,7 @@ extension AgentSupervisor {
     ) async throws -> ConversationFork {
         guard let provider = provider(for: agent) else { throw Self.unregistered(Self.providerID(of: agent)) }
         let config = await configs.config(for: project)
-        let history = await historyContext(for: session, in: project, config: config, provider: provider)
+        let history = await historyContext(for: agent.id, of: session, in: project, config: config, provider: provider)
         let ids = (agent.conversationID.map { [$0] } ?? []) + agent.previousConversationIDs.reversed()
         // A quiet turn a task woke the agent for (#484) sets no `Agent.turn`, but its transcript is open all the same.
         let running = await isInTurn(agent.id)

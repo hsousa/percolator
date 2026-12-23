@@ -12,9 +12,8 @@ public enum ProviderSwitchOffer: Equatable, Sendable {
     case locked
 
     /// The offer for `agent` given the host's raw provider list (`DaemonStore.providers`): the other available providers,
-    /// in the host's order. A session with another agent offers nothing (the daemon refuses: the pin would change under it).
-    public static func offer(for agent: Agent, in session: Session, providers: [ProviderInfo]) -> ProviderSwitchOffer {
-        guard session.agents.count == 1 else { return .none }
+    /// in the host's order.
+    public static func offer(for agent: Agent, providers: [ProviderInfo]) -> ProviderSwitchOffer {
         let targets = providers.filter { $0.available && $0.id != agent.resolvedProvider }
         let started = agent.conversationID != nil || !agent.previousConversationIDs.isEmpty
         if started { return .locked }

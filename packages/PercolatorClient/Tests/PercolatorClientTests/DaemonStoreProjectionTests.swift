@@ -90,7 +90,7 @@ import PercolatorProtocol
 
         archived = track { _ = store.archivedSessionProjects }
         gone.name = "renamed"
-        gone.unread = true
+        gone.agents[0].unread = true
         await h.emit(.sessionUpserted(gone))
         #expect(archived.value == 0, "an archived session's edits leave the archived projects alone")
 
@@ -118,7 +118,7 @@ import PercolatorProtocol
         var roots = track { _ = store.rootSessionIDs(in: Self.project.id) }
         var busy = root
         busy.status = .running
-        busy.unread = true
+        busy.agents[0].unread = true
         await h.emit(.sessionUpserted(busy))
         var renamed = worktree
         renamed.name = "renamed"
@@ -150,7 +150,7 @@ import PercolatorProtocol
 
         var names = track { _ = store.sessionNames }
         var unread = pending
-        unread.unread = true
+        unread.agents[0].unread = true
         await h.emit(.sessionUpserted(unread))
         #expect(names.value == 0, "unread leaves names alone")
 
@@ -224,7 +224,7 @@ import PercolatorProtocol
         var badges = track { _ = store.sessionBadges }
         var notifications = track { _ = store.notificationFacts }
         var unread = sessions[0]
-        unread.unread = true
+        unread.agents[0].unread = true
         await h.emit(.sessionUpserted(unread))
         #expect(ids.value == 0)
         #expect(badges.value == 1)
@@ -374,7 +374,7 @@ import PercolatorProtocol
         let facts = SessionBadgeFacts(session)
         #expect(facts.badge(at: now) == .limited)
         #expect(facts.badge(at: now.addingTimeInterval(120)) == .none)
-        session.unread = true
+        session.agents[0].unread = true
         #expect(SessionBadgeFacts(session).badge(at: now.addingTimeInterval(120)) == .unread)
     }
 

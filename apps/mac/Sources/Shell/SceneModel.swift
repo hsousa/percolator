@@ -272,16 +272,17 @@ final class SceneModel {
     /// The last refusal's title: the alert still shows it while it dismisses, when `dirtyArchive` is already nil.
     private(set) var archiveRefusalTitle = ""
 
-    /// A started session's account was chosen (sidebar Account menu or the limit banner): asks first, since switching
+    /// A started agent's account was chosen (sidebar Account menu or the limit banner): asks first, since switching
     /// ends the conversation (`SessionAccountMenu.confirmSwitch`).
     var confirmingAccountSwitch: AccountSwitch?
 
     struct AccountSwitch: Identifiable, Hashable {
         let sessionID: SessionID
+        let agentID: AgentID
         /// The target pin (nil = System).
         let accountID: AccountID?
         let accountName: String
-        var id: SessionID { sessionID }
+        var id: AgentID { agentID }
     }
 
     /// Remove Project… was chosen (the project header menu or Settings): asks first (`RemoveProjectConfirmation`); a

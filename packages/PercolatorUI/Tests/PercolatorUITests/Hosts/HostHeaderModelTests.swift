@@ -51,8 +51,8 @@ import Testing
         func session(unread: Bool, status: SessionStatus = .idle) -> Session {
             Session(
                 id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "s", workspace: .root,
-                status: status, agents: [], createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0),
-                unread: unread
+                status: status, agents: [Agent(id: AgentID(host: host, local: "a"), conversationID: nil, previousConversationIDs: [], unread: unread)],
+                createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
             )
         }
         #expect(SessionsListRules.marksSeen(session(unread: true), isActive: true))

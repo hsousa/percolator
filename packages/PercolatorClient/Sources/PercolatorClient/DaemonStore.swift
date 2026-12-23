@@ -1030,10 +1030,10 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         }
     }
 
-    /// Tells the daemon a client is showing the session, which clears its unread flag. The change arrives as an event.
+    /// Tells the daemon a client is showing the session's `agent` (nil: all of them), which clears its unread mark. The change arrives as an event.
     @discardableResult
-    public func markSeen(_ id: SessionID) async throws -> Session {
-        guard case .session(let session) = try await send(.sessionMarkSeen(SessionTarget(sessionID: id))) else { throw ClientError.unexpectedResponse }
+    public func markSeen(_ id: SessionID, agent: AgentID? = nil) async throws -> Session {
+        guard case .session(let session) = try await send(.sessionMarkSeen(SessionSeenParams(sessionID: id, agentID: agent))) else { throw ClientError.unexpectedResponse }
         return session
     }
 
@@ -1315,10 +1315,10 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         accountLogins[id] = nil
     }
 
-    /// Pins the session to an account (nil: back to the default). Refused with `accountLocked` once Claude has a conversation,
-    /// unless `restart`: the daemon then clears every started agent's conversation and re-pins (callers confirm first).
-    public func setSessionAccount(_ sessionID: SessionID, accountID: AccountID?, restart: Bool = false) async throws {
-        let params = SetAccountParams(sessionID: sessionID, accountID: accountID, restart: restart ? true : nil)
+    /// Pins `agent` to an account (nil: back to the default). Refused with `accountLocked` once it has a conversation, unless
+    /// `restart`: the daemon then clears that conversation and re-pins (callers confirm first).
+    public func setAgentAccount(_ agent: AgentID, in sessionID: SessionID, accountID: AccountID?, restart: Bool = false) async throws {
+        let params = SetAccountParams(sessionID: sessionID, accountID: accountID, restart: restart ? true : nil, agentID: agent)
         guard case .session(let session) = try await send(.sessionSetAccount(params)) else { throw ClientError.unexpectedResponse }
         if sessionStore[session.id] != nil { setSession(session) }
     }
@@ -1367,10 +1367,16 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         else { throw ClientError.unexpectedResponse }
     }
 
-    /// Puts `agent` in its session (nothing happens for one the mirror doesn't know).
+    /// Puts `agent` in its session (nothing happens for one the mirror doesn't know). A daemon before 225 keeps the account,
+    /// the unread mark and the outcome on the session, so its agent answers without them: the mirror's stay (#1454).
     func replace(_ agent: Agent) {
         for var session in sessionStore.values {
             guard let index = session.agents.firstIndex(where: { $0.id == agent.id }) else { continue }
+            var agent = agent
+            if let peerProtocol, peerProtocol < ProtocolVersion.agentOwnState {
+                let mirrored = session.agents[index]
+                (agent.accountID, agent.unread, agent.outcome) = (mirrored.accountID, mirrored.unread, mirrored.outcome)
+            }
             session.agents[index] = agent
             setSession(session)
             break

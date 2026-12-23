@@ -11,10 +11,13 @@ extension SessionManager {
     /// Whether `child` counts as unfinished: THE live rule, also `maxLiveChildren`'s (ADR 0032).
     static func isUnfinished(_ child: Session) -> Bool {
         guard child.status != .archived else { return false }
-        switch child.outcome?.state {
-        // A hand-off (#1120) finished the child's part: the person acts next, not the child.
-        case .done, .failed, .handoff: return false
-        case .blocked, nil: return true
+        // Each of its agents has to be finished (ADR 0056).
+        return child.agents.contains { agent in
+            switch agent.outcome?.state {
+            // A hand-off (#1120) finished the child's part: the person acts next, not the child.
+            case .done, .failed, .handoff: false
+            case .blocked, nil: true
+            }
         }
     }
 

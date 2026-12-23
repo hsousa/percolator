@@ -135,7 +135,7 @@ final class AccountsUITests: PercolatorUITestCase {
         // The daemon holds the pin.
         let (client, welcome) = try await daemon.connect()
         await client.close()
-        XCTAssertEqual(welcome.snapshot.sessions.first { $0.name == "billing" }?.accountID, "work")
+        XCTAssertEqual(welcome.snapshot.sessions.first { $0.name == "billing" }?.agents.first?.accountID, "work")
     }
 
     func testTheAccountMenuAsksBeforeSwitchingAStartedSession() async throws {
@@ -183,10 +183,10 @@ final class AccountsUITests: PercolatorUITestCase {
         let sessionID = seed.sessions[1].id
         let switched = try await daemon.poll("the restart switch to System", timeout: .seconds(20)) { () -> Session? in
             guard let session = try await daemon.sessions().first(where: { $0.id == sessionID }),
-                  session.accountID == nil, session.agents.allSatisfy({ $0.conversationID == nil }) else { return nil }
+                  session.agents.allSatisfy({ $0.accountID == nil }), session.agents.allSatisfy({ $0.conversationID == nil }) else { return nil }
             return session
         }
-        XCTAssertNil(switched.accountID)
+        XCTAssertNil(switched.agents.first?.accountID)
     }
 
     /// Settings > Accounts follows the host picker: a remote's accounts show (not This Mac's), and back.

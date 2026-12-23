@@ -47,9 +47,10 @@ final class FakeRelay: PushHTTP {
     ) -> Session {
         var agent = Agent(id: AgentID(host: host, local: "a-\(local)"), conversationID: nil, previousConversationIDs: [])
         agent.pendingRequest = pending
+        agent.unread = unread
         return Session(
             id: SessionID(host: host, local: local), projectID: project, name: local, workspace: .root, status: status,
-            agents: [agent], createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0), unread: unread)
+            agents: [agent], createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0))
     }
 
     static func registration(

@@ -123,14 +123,14 @@ import PercolatorProtocol
         try scriptTurns(rig)
         let work = try await rig.f.accounts.create(label: "Work")
         let personal = try await rig.f.accounts.create(label: "Personal")
-        _ = try await rig.f.store.updateSession(rig.parent.id) { $0.accountID = work.id }
+        _ = try await rig.f.store.updateSession(rig.parent.id) { $0.agents[0].accountID = work.id }
         _ = try await rig.f.manager.setProjectDefaultAccount(SetProjectAccountParams(projectID: rig.relay.id, accountID: personal.id))
         try await setPolicy(rig, rig.relay.id, .allow)
         try await setPolicy(rig, rig.project.id, .allow)
         let child = try #require(created(try await rig.f.manager.spawnSession(params(rig, project: rig.relay.id))))
-        #expect(child.accountID == personal.id)
+        #expect(child.agents[0].accountID == personal.id)
         let own = try #require(created(try await rig.f.manager.spawnSession(params(rig, project: nil, prompt: "own"))))
-        #expect(own.accountID == work.id, "a child in the parent's own project keeps the parent's account")
+        #expect(own.agents[0].accountID == work.id, "a child in the parent's own project keeps the parent's account")
     }
 
     @Test func removingTheParentsProjectDetachesItsChildrenElsewhere() async throws {

@@ -290,7 +290,8 @@ enum PairingFixtures {
         #expect(!scene.canPresentPairing(showingPairing: false))
         scene.errorMessage = nil
         scene.confirmingAccountSwitch = SceneModel.AccountSwitch(
-            sessionID: SessionID(host: HostID(rawValue: "mac"), local: "s"), accountID: nil, accountName: "System")
+            sessionID: SessionID(host: HostID(rawValue: "mac"), local: "s"), agentID: AgentID(host: HostID(rawValue: "mac"), local: "a"), accountID: nil,
+            accountName: "System")
         #expect(!scene.canPresentPairing(showingPairing: false))
         scene.confirmingAccountSwitch = nil
         scene.setPresenting("sidebar-folder-picker", true)

@@ -139,8 +139,8 @@ import Testing
         let session = Session(
             id: SessionID(host: Self.host, local: "s1"), projectID: ProjectID(host: Self.host, local: "p1"), name: "n",
             workspace: .root, status: .idle,
-            agents: [Agent(id: AgentID(host: Self.host, local: "a1"), conversationID: "c1", previousConversationIDs: [])],
-            terminals: [], createdAt: Self.date, lastActivityAt: Self.date, unread: true
+            agents: [Agent(id: AgentID(host: Self.host, local: "a1"), conversationID: "c1", previousConversationIDs: [], unread: true)],
+            terminals: [], createdAt: Self.date, lastActivityAt: Self.date
         )
         #expect(try PercolatorJSON.decoder().decode(Session.self, from: PercolatorJSON.encoder().encode(session)) == session)
         let project = Project(id: ProjectID(host: Self.host, local: "p1"), name: "n", path: "/", isGitRepository: false)

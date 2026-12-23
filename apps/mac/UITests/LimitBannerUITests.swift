@@ -83,11 +83,11 @@ final class LimitBannerUITests: PercolatorUITestCase {
         confirm.click()
 
         let switched = try await daemon.poll("the restart switch", timeout: .seconds(20)) { () -> Session? in
-            guard let session = try await limitedSession(sessionID), session.accountID == account,
+            guard let session = try await limitedSession(sessionID), session.agents.first?.accountID == account,
                   session.agents.allSatisfy({ $0.conversationID == nil }) else { return nil }
             return session
         }
-        XCTAssertEqual(switched.accountID, account)
+        XCTAssertEqual(switched.agents.first?.accountID, account)
         // The limit was the old account's: the banner goes with it.
         waitUntilGone("limit-banner", timeout: 20)
     }
@@ -112,7 +112,7 @@ final class LimitBannerUITests: PercolatorUITestCase {
 
         let found = try await limitedSession(sessionID)
         let after = try XCTUnwrap(found)
-        XCTAssertNil(after.accountID)
+        XCTAssertNil(after.agents.first?.accountID)
         XCTAssertEqual(after.agents.map(\.conversationID), started.agents.map(\.conversationID))
         XCTAssertTrue(element("limit-banner").exists)
     }

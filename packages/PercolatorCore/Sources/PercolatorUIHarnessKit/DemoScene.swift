@@ -131,7 +131,7 @@ extension FixtureDaemon {
         try await withClient { client in
             for session in world.sessions where session.turn != nil && session.unread != true {
                 guard let id = ids[session.name] else { continue }
-                _ = try await client.request(.sessionMarkSeen(SessionTarget(sessionID: id)))
+                _ = try await client.request(.sessionMarkSeen(SessionSeenParams(sessionID: id)))
             }
         }
         let checkouts = try await demoCheckouts(ids)

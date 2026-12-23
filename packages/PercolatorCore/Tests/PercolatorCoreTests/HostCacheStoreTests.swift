@@ -871,7 +871,7 @@ actor LateHostCache: HostCaching {
         let loose = try await f.manager.createSession(SessionCreateParams(projectID: pinned.projectID, name: "loose", workspace: .root)).session
         let work = try await f.accounts.create(label: "Work")
         #expect(work.id == "work")
-        try await f.store.updateSession(pinned.id) { $0.accountID = "work" }
+        try await f.store.updateSession(pinned.id) { $0.agents[0].accountID = "work" }
 
         for session in [pinned, loose] {
             try f.fake.enqueue([

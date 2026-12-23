@@ -337,11 +337,16 @@ public enum ProtocolVersion {
 /// 224: Customize a bundled panel (#1430): `panel.customize|compare|resetToBundled` (`PanelBundledParams`) and
 ///      `panel.keepCustomized` (`PanelKeepCustomizedParams`), all person only; result kind `panelComparison`
 ///      (`PanelComparison`, `PanelFileChange`); `PanelInfo.customization` and `PanelView.customization` (optional, lossy)
-    public static let current = 224
+/// 225: an agent's own account, unread mark and outcome (#1454, ADR 0056): `Agent.accountID|unread|outcome` (`unread` always
+///      sent; the session-level ones stay on the wire, derived, for older peers), `SetAccountParams.agentID` and
+///      `session.markSeen` `SessionSeenParams.agentID` (optional, strict)
+    public static let current = 225
     /// The first version whose Mac app draws `panel.render` (#1427, ADR 0052).
     public static let panelRender = 211
     /// The first version whose daemon takes a project's own values for host and bundled panels (#1516).
     public static let projectHostPanels = 222
+    /// The first version whose agents carry their own account, unread mark and outcome (#1454): before it they are the session's.
+    public static let agentOwnState = 225
     /// The first version whose clients get a VT snapshot on attach and leave every terminal query to the daemon (#1386).
     public static let terminalSnapshot = 198
     /// The oldest peer `current` this build accepts. Frozen for the first public release (#1166): a literal, never

@@ -4,7 +4,7 @@ import PercolatorProtocol
 extension SessionManager {
     /// `session.fork` (#147): a new session in the source's project whose agent continues `params.agentID`'s conversation
     /// up to and including the finished turn holding reply `params.messageID`. The source is never changed. The new agent
-    /// inherits the source's account pin, provider and settings; its conversation id is stored with a transcript already
+    /// inherits that agent's account pin, provider and settings; its conversation id is stored with a transcript already
     /// written, so its first launch resumes it (`canResume`) lazily, like a restored session. No prompt is sent and no
     /// one-shot names it. A failure leaves no worktree, branch or transcript it made.
     public func forkSession(_ params: SessionForkParams) async throws -> SessionCreated {
@@ -61,11 +61,11 @@ extension SessionManager {
         let timestamp = now()
         let forked = Agent(
             id: forkedID, conversationID: conversationID, previousConversationIDs: [], settings: agent.settings,
-            provider: agent.provider
+            provider: agent.provider, accountID: agent.accountID
         )
         let session = Session(
             id: SessionID(host: hostID), projectID: project.id, name: name, workspace: workspace, status: .idle, agents: [forked],
-            createdAt: timestamp, lastActivityAt: timestamp, accountID: source.accountID, xcode: source.xcode, startHead: startHead
+            createdAt: timestamp, lastActivityAt: timestamp, xcode: source.xcode, startHead: startHead
         )
         // Before the insert publishes the fork: a prompt sent the moment it appears must find its open conversation.
         await agents.conversations.fork(

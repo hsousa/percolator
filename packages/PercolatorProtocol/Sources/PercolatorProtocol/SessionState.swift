@@ -1,6 +1,27 @@
 import Foundation
 
 extension Session {
+    /// An agent has a finished turn no client has viewed yet.
+    public var unread: Bool { agents.contains(where: \.unread) }
+
+    /// The report of the session's agents the person should hear first (ADR 0056): blocked or failed, then a hand-off,
+    /// then done; the newest of equals (the earlier agent on a tie). Nil when no agent has one.
+    public var outcome: SessionOutcome? {
+        agents.compactMap(\.outcome).reduce(nil) { best, next in
+            guard let best else { return next }
+            let (rank, bestRank) = (next.state.urgency, best.state.urgency)
+            return rank > bestRank || (rank == bestRank && next.at > best.at) ? next : best
+        }
+    }
+
+    /// The session's agent while it has exactly one: what a request or a row about the whole session can stand for.
+    public var soleAgent: Agent? { agents.count == 1 ? agents[0] : nil }
+
+    /// Clears the unread mark of `agent`, or of every agent when nil.
+    public mutating func markSeen(_ agent: AgentID? = nil) {
+        for index in agents.indices where agent == nil || agents[index].id == agent { agents[index].unread = false }
+    }
+
     /// The session's current pending request: the first agent (in agent order) holding one, whatever its kind. The ONE
     /// rule the client's sidebar row, the daemon's waiting notification (`NotificationPolicy`, #177) and
     /// `DaemonStore.respondToPending` share, so a notification's Allow / Deny never answers a request the row doesn't show.
@@ -15,5 +36,16 @@ extension Session {
     /// its reset until the daemon clears it, so this filters; anything built from it is as of `date`.
     public func activeLimit(at date: Date) -> AgentLimit? {
         agents.lazy.compactMap(\.limit).first { $0.isActive(at: date) }
+    }
+}
+
+extension SessionOutcomeState {
+    /// How soon the person should hear it, highest first.
+    fileprivate var urgency: Int {
+        switch self {
+        case .blocked, .failed: 2
+        case .handoff: 1
+        case .done: 0
+        }
     }
 }

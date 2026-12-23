@@ -12,7 +12,7 @@ import PercolatorProtocol
 
     private func pinnedSession(_ f: ManagerFixture, to account: AccountID?) async throws -> Session {
         let session = try await f.rootSession()
-        return try await f.store.updateSession(session.id) { $0.accountID = account }
+        return try await f.store.updateSession(session.id) { $0.agents[0].accountID = account }
     }
 
     @Test(.timeLimit(.minutes(1)))

@@ -46,8 +46,8 @@ import Testing
         await expectAccountError(.accountUnavailable) { try await create(f, in: project, account: codex.id) }
         #expect(await f.store.snapshot.sessions.count == before)
 
-        #expect(try await create(f, in: project, name: "ok", provider: Self.codex, account: codex.id).accountID == codex.id)
-        #expect(try await create(f, in: project, name: "ok2", provider: .claude, account: claude.id).accountID == claude.id)
+        #expect(try await create(f, in: project, name: "ok", provider: Self.codex, account: codex.id).agents[0].accountID == codex.id)
+        #expect(try await create(f, in: project, name: "ok2", provider: .claude, account: claude.id).agents[0].accountID == claude.id)
     }
 
     @Test func anAccountOfAnotherProviderIsRefusedBeforeTheProviderIsChecked() async throws {
@@ -66,8 +66,8 @@ import Testing
         try await f.accounts.setDefault(claude.id)
         try await f.accounts.setDefault(codex.id, provider: Self.codex)
 
-        #expect(try await create(f, in: project, name: "a", provider: Self.codex).accountID == codex.id)
-        #expect(try await create(f, in: project, name: "b").accountID == claude.id)
+        #expect(try await create(f, in: project, name: "a", provider: Self.codex).agents[0].accountID == codex.id)
+        #expect(try await create(f, in: project, name: "b").agents[0].accountID == claude.id)
     }
 
     @Test func aProvidersGlobalDefaultNeverLeaksToAnotherProvider() async throws {
@@ -76,7 +76,7 @@ import Testing
         let codex = try await f.accounts.create(label: "Personal", provider: Self.codex)
         try await f.accounts.setDefault(codex.id, provider: Self.codex)
         // Claude has no default of its own: the Default account, not Codex's.
-        #expect(try await create(f, in: project, name: "a").accountID == nil)
+        #expect(try await create(f, in: project, name: "a").agents[0].accountID == nil)
     }
 
     @Test func aProjectDefaultOfAnotherProviderFallsBackToTheProvidersGlobalDefault() async throws {
@@ -88,13 +88,13 @@ import Testing
         try await f.accounts.setDefault(codexGlobal.id, provider: Self.codex)
 
         // A Codex session ignores the Claude project default and takes Codex's global one.
-        #expect(try await create(f, in: project, name: "a", provider: Self.codex).accountID == codexGlobal.id)
+        #expect(try await create(f, in: project, name: "a", provider: Self.codex).agents[0].accountID == codexGlobal.id)
         // A Claude session still takes the project's.
-        #expect(try await create(f, in: project, name: "b").accountID == claude.id)
+        #expect(try await create(f, in: project, name: "b").agents[0].accountID == claude.id)
 
         // With no global for the provider either, the Default account.
         try await f.accounts.setDefault(nil, provider: Self.codex)
-        #expect(try await create(f, in: project, name: "c", provider: Self.codex).accountID == nil)
+        #expect(try await create(f, in: project, name: "c", provider: Self.codex).agents[0].accountID == nil)
     }
 
     @Test func aProjectDefaultOfTheSessionsProviderWins() async throws {
@@ -104,7 +104,7 @@ import Testing
         let global = try await f.accounts.create(label: "Global", provider: Self.codex)
         try await f.accounts.setDefault(global.id, provider: Self.codex)
         _ = try await setProjectDefault(f, project, codex.id)
-        #expect(try await create(f, in: project, name: "a").accountID == codex.id)
+        #expect(try await create(f, in: project, name: "a").agents[0].accountID == codex.id)
     }
 
     @Test func anExplicitDefaultProjectDefaultStillMeansDefaultForAnyProvider() async throws {
@@ -114,8 +114,8 @@ import Testing
         try await f.accounts.setDefault(codexGlobal.id, provider: Self.codex)
         let updated = try await setProjectDefault(f, project, Account.defaultID)
         #expect(updated.defaultAccountID == Account.defaultID)
-        #expect(try await create(f, in: project, name: "a", provider: Self.codex).accountID == nil)
-        #expect(try await create(f, in: project, name: "b").accountID == nil)
+        #expect(try await create(f, in: project, name: "a", provider: Self.codex).agents[0].accountID == nil)
+        #expect(try await create(f, in: project, name: "b").agents[0].accountID == nil)
     }
 
     @Test func aDanglingProjectDefaultStillFailsRatherThanFallingBack() async throws {
@@ -136,7 +136,7 @@ import Testing
         try seedRow(f.database, .accountDefault, id: "codex", #""ghost""#)
         await f.accounts.load()
         await expectAccountError(.accountUnavailable) { try await create(f, in: project, provider: Self.codex) }
-        #expect(try await create(f, in: project, name: "claude").accountID == nil)
+        #expect(try await create(f, in: project, name: "claude").agents[0].accountID == nil)
     }
 
     // MARK: setSessionAccount
@@ -151,13 +151,13 @@ import Testing
         await expectAccountError(.accountUnavailable) {
             try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: claude.id))
         }
-        #expect(await f.store.session(session.id)?.accountID == nil)
+        #expect(await f.store.session(session.id)?.agents[0].accountID == nil)
 
         let pinned = try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: codex.id))
-        #expect(pinned.accountID == codex.id)
+        #expect(pinned.agents[0].accountID == codex.id)
         // Default is allowed for any provider.
         let cleared = try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: nil))
-        #expect(cleared.accountID == nil)
+        #expect(cleared.agents[0].accountID == nil)
     }
 
     @Test func aClaudeSessionCannotBeRepinnedToACodexAccount() async throws {

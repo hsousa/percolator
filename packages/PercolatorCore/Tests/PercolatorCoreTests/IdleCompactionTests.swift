@@ -40,7 +40,7 @@ import PercolatorProtocol
         try await rig.f.manager.prompt(AgentPromptParams(agentID: rig.agent, text: prompt))
         #expect(await TerminalProbe.eventually { await rig.f.store.session(rig.session.id)?.agents[0].turn == nil && Self.prompts(rig.f.fake).count == 1 })
         #expect(await TerminalProbe.eventually { await rig.f.store.session(rig.session.id)?.unread == true })
-        _ = try await rig.f.manager.markSeen(SessionTarget(sessionID: rig.session.id))
+        _ = try await rig.f.manager.markSeen(SessionSeenParams(sessionID: rig.session.id))
     }
 
     private static func prompts(_ fake: FakeClaude) -> [String] {
@@ -463,8 +463,9 @@ import PercolatorProtocol
         _ agent: Agent = agent, status: SessionStatus = .idle, outcome: SessionOutcomeState? = nil, enabled: Bool = true,
         usage: AccountUsage? = nil
     ) -> IdleCompactionSkip? {
-        var session = Self.session(agent, status: status)
-        session.outcome = outcome.map { SessionOutcome(state: $0, summary: "s", at: Self.now) }
+        var agent = agent
+        agent.outcome = outcome.map { SessionOutcome(state: $0, summary: "s", at: Self.now) }
+        let session = Self.session(agent, status: status)
         return IdleCompactionRules.skip(session: session, agent: agent, enabled: enabled, usage: usage, now: Self.now)
     }
 

@@ -54,10 +54,10 @@ extension SessionManager {
         return try await validatedAccount(await accounts.defaultAccountID(for: provider), provider: provider)
     }
 
-    /// After `id` has been removed from the registry: projects defaulting to it inherit the global again, and the agents of
-    /// non-archived sessions pinned to it are stopped, since their processes run under the removed login. Stopping is what
+    /// After `id` has been removed from the registry: projects defaulting to it inherit the global again, and the agents
+    /// of non-archived sessions pinned to it are stopped, since their processes run under the removed login. Stopping is what
     /// archive does to idle agents (the process goes, a turn in flight ends interrupted); nothing is archived and the pins
-    /// stay, dangling, so prompts fail with `accountUnavailable` until the session is re-pinned.
+    /// stay, dangling, so prompts fail with `accountUnavailable` until the agent is re-pinned.
     func releaseAccount(_ id: AccountID) async {
         await rememberedProjects.clearAccount(id)
         for project in await store.snapshot.projects where project.defaultAccountID == id {
@@ -67,8 +67,8 @@ extension SessionManager {
                 Self.logger.error("Couldn't clear the default account of \(project.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         }
-        let pinned = await store.snapshot.sessions.filter { $0.status != .archived && $0.accountID == id }
-        await agents.stop(pinned.flatMap { $0.agents.map(\.id) })
+        let live = await store.snapshot.sessions.filter { $0.status != .archived }
+        await agents.stop(live.flatMap(\.agents).filter { $0.accountID == id }.map(\.id))
     }
 
     /// Sets the account new sessions in the project pin unless they ask for another: nil inherits the global default,
@@ -160,61 +160,80 @@ extension SessionManager {
         return stored
     }
 
-    /// Re-pins the session. Locked once a conversation exists unless `restart`: that conversation belongs to the account's
-    /// login, so without `restart` a session with any agent's Claude conversation is `accountLocked`. With `restart` every
-    /// started agent is cleared as `clearAgent` clears one (its refusals checked for all of them before anything stops or is
-    /// written, so a refusal changes nothing) and the pin set, in one write under one guard hold; clearing in a missing
-    /// workspace is refused (`invalidRequest`; with no conversation it is a plain set). The pin a started session already has
-    /// is a no-op, `restart` or not (never `accountLocked`); with `restart` so is a never-prompted one's. If saving fails after the processes stopped, the agents stay stopped with their old ids and the session keeps
-    /// its old pin: the next prompt relaunches under it. Takes the session's operation guard, so it can't slip in between a
-    /// first prompt reading the pin and recording its conversation. Any re-pin drops every agent's limit and its reset timer
-    /// (a limit is the old account's).
+    /// Re-pins one agent: the one named, else the session's only one (`invalidRequest` for a session with several or none).
+    /// Locked once it has a conversation unless `restart`: that conversation belongs to the account's login, so without
+    /// `restart` it is `accountLocked`. With `restart` a started agent is cleared as `clearAgent` clears one (its refusals
+    /// checked before anything stops or is written, so a refusal changes nothing) and the pin set, in one write under one
+    /// guard hold; clearing in a missing workspace is refused (`invalidRequest`; with no conversation it is a plain set).
+    /// The pin a started agent already has is a no-op, `restart` or not (never `accountLocked`); with `restart` so is a
+    /// never-prompted one's. If saving fails after the process stopped, the agent stays stopped with its old id and pin: the
+    /// next prompt relaunches under it. Takes the session's operation guard, so it can't slip in between a first prompt
+    /// reading the pin and recording its conversation. Any re-pin drops the agent's limit and its reset timer (a limit is the
+    /// old account's). The session's other agents keep their accounts, conversations and limits.
     public func setSessionAccount(_ params: SetAccountParams) async throws -> Session {
-        guard await store.session(params.sessionID) != nil else {
+        guard let session = await store.session(params.sessionID) else {
             throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
         }
-        let provider = await store.session(params.sessionID)?.agents.first?.resolvedProvider ?? .claude
-        let account = try await validatedAccount(params.accountID, provider: provider)
+        let named = try Self.accountTarget(params.agentID, in: session)
+        let account = try await validatedAccount(params.accountID, provider: named.resolvedProvider)
         try await beginOperation(on: params.sessionID)
         defer { endOperation(on: params.sessionID) }
-        guard let current = await store.session(params.sessionID) else {
-            throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
+        guard let current = await store.session(params.sessionID), let agent = current.agents.first(where: { $0.id == named.id }) else {
+            throw ProtocolError(code: .notFound, message: "No agent \(named.id) in session \(params.sessionID)")
         }
         guard current.status != .archived else {
             throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived")
         }
+        // Moved to another provider while this waited for the guard: the account was checked against the old one.
+        guard agent.resolvedProvider == named.resolvedProvider else {
+            throw ProtocolError(code: .accountUnavailable, message: "The agent runs another provider now; choose its account again.")
+        }
         let restart = params.restart == true
-        let started = current.agents.filter { $0.conversationID != nil }
-        // Compared in stored form: the System account is stored as no pin. Re-choosing a started session's own pin is a
-        // no-op with or without `restart` (not `accountLocked`); on a never-prompted one a plain set still re-writes it,
-        // dropping its limits.
-        if account == current.accountID, restart || !started.isEmpty { return current }
-        guard started.isEmpty || restart else {
+        let started = agent.conversationID != nil
+        // Compared in stored form: the System account is stored as no pin. Re-choosing a started agent's own pin is a no-op
+        // with or without `restart` (not `accountLocked`); on a never-prompted one a plain set still re-writes it, dropping
+        // its limit.
+        if account == agent.accountID, restart || started { return current }
+        guard !started || restart else {
             throw ProtocolError(code: .accountLocked, message: "\(current.name) already has a conversation; its account can't change.")
         }
-        if !started.isEmpty {
+        if started {
             // As `clearAgent`: nothing is cleared in a missing workspace (with no conversation it is a plain set).
             guard current.status != .missing else {
                 throw ProtocolError(code: .invalidRequest, message: "\(current.name)'s workspace is missing")
             }
-            try await checkClearable(started, of: current)
+            try await checkClearable([agent], of: current)
+            // The process goes first: nothing may append to an old conversation once the store says it is gone.
+            await agents.stopForClear(agent.id)
         }
-        // The processes go first: nothing may append to an old conversation once the store says it is gone.
-        for agent in started { await agents.stopForClear(agent.id) }
-        let cleared = Set(started.map(\.id))
         let updated: Session
         do {
             // A limit is the old account's: the new pin starts with none (and no reset timer, below).
             updated = try await store.updateSession(current.id) { session in
-                if !cleared.isEmpty { Self.resetConversations(of: cleared, in: &session) }
-                session.accountID = account
-                for index in session.agents.indices { session.agents[index].limit = nil }
+                if started { Self.resetConversations(of: [agent.id], in: &session) }
+                guard let index = session.agents.firstIndex(where: { $0.id == agent.id }) else { return }
+                session.agents[index].accountID = account
+                session.agents[index].limit = nil
             }
         } catch {
-            throw ProtocolError(code: .internalError, message: "Couldn't save the session's account: \(error.localizedDescription)")
+            throw ProtocolError(code: .internalError, message: "Couldn't save the agent's account: \(error.localizedDescription)")
         }
-        for agent in started { await agents.finishClear(agent.id, in: updated) }
-        await agents.dropLimitTimers(of: updated.agents.map(\.id), in: updated.id)
+        if started { await agents.finishClear(agent.id, in: updated) }
+        await agents.dropLimitTimers(of: [agent.id], in: updated.id)
         return updated
+    }
+
+    /// The agent a `session.setAccount` is about: the named one, else the only one there is.
+    private static func accountTarget(_ agentID: AgentID?, in session: Session) throws -> Agent {
+        if let agentID {
+            guard let agent = session.agents.first(where: { $0.id == agentID }) else {
+                throw ProtocolError(code: .notFound, message: "No agent \(agentID) in session \(session.id)")
+            }
+            return agent
+        }
+        guard let agent = session.soleAgent else {
+            throw ProtocolError(code: .invalidRequest, message: "\(session.name) has \(session.agents.count) agents; name the one whose account changes.")
+        }
+        return agent
     }
 }

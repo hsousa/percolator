@@ -314,7 +314,7 @@ extension SessionManager {
         // Where a root session's Diff tab Session scope starts (#1154); nil outside git or without commits.
         let startHead = plan.isRoot && project.isGitRepository ? await startHead(of: projectURL) : nil
         let timestamp = now()
-        var agent = Agent(id: params.agentID ?? AgentID(host: hostID), conversationID: nil, previousConversationIDs: [], provider: provider)
+        var agent = Agent(id: params.agentID ?? AgentID(host: hostID), conversationID: nil, previousConversationIDs: [], provider: provider, accountID: accountID)
         agent.settings = settings
         var session = Session(
             id: sessionID,
@@ -325,7 +325,6 @@ extension SessionManager {
             agents: [agent],
             createdAt: timestamp,
             lastActivityAt: timestamp,
-            accountID: accountID,
             // Pending only when something will name it (no namer: `PERCOLATOR_AUTONAME=0`, or tests).
             namePending: naming.autoNaming && namer != nil ? true : nil,
             parentID: parentID,

@@ -61,7 +61,7 @@ import PercolatorProtocol
             }
 
             let stored = try #require(await f.store.session(session.id))
-            let finalPin = try #require(stored.accountID)
+            let finalPin = try #require(stored.agents[0].accountID)
             switch try #require(setResult) {
             case .success:
                 #expect(finalPin == home.id)

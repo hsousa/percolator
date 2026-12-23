@@ -54,17 +54,17 @@ public struct AgentSurfaceInputs: Equatable, Sendable {
         limitAutoResumes = session.status != .missing && session.status != .archived
             && LimitResumeSetting.applies(project: project, host: store.hostSettings)
         accountChoices = LimitBannerModel.switchChoices(
-            accounts: ProviderAccounts.accounts(for: ProviderAccounts.provider(of: session), in: store.accounts),
-            current: session.accountID)
+            accounts: ProviderAccounts.accounts(for: provider, in: store.accounts),
+            current: agent?.accountID)
         statusBar = agent.map { agent in
-            let usageKey = Account.usageKey(pin: session.accountID, provider: agent.resolvedProvider)
+            let usageKey = Account.usageKey(pin: agent.accountID, provider: agent.resolvedProvider)
             var input = StatusBarModel.Input(
                 agent: agent,
                 projectDefaults: SettingsModel.agentDefaults(
                     project?.settings, provider: store.settingsProvider(for: agent.resolvedProvider)),
                 catalog: store.modelCatalog(for: agent.provider),
                 usage: store.usage[usageKey],
-                accountName: AccountDisplay.label(for: session.accountID, in: store.accounts),
+                accountName: AccountDisplay.label(for: agent.accountID, in: store.accounts),
                 limitActive: agent.limit?.isActive(at: .now) ?? false,
                 provider: store.providerInfo(for: agent.resolvedProvider),
                 usageAccount: usageKey,
@@ -84,7 +84,7 @@ public struct AgentSurfaceInputs: Equatable, Sendable {
         self.providerInfo = providerInfo
         self.providerBlock = providerBlock
         switchOffer = agent.map {
-            ProviderSwitchOffer.offer(for: $0, in: session, providers: store.providers)
+            ProviderSwitchOffer.offer(for: $0, providers: store.providers)
         }
         workspaceRoot = Self.workspaceRoot(of: session, projects: store.projects)
     }

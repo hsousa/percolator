@@ -158,7 +158,7 @@ import Testing
         try r.namingCodex.enqueue(try CodexNameOneShotTests.recorded())
         let account = try await r.f.accounts.create(label: "Codex work", provider: .codex)
         let session = try await r.pendingSession(accountID: account.id)
-        #expect(session.accountID == account.id)
+        #expect(session.agents[0].accountID == account.id)
         _ = try await r.f.accounts.update(account.id) { $0.needsReauth = true }
         await r.name(session)
         #expect(r.namingCodex.launchPIDs().isEmpty)

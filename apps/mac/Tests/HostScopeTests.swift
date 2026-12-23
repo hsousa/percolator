@@ -24,8 +24,9 @@ import Testing
             let made = sessions.enumerated().map { index, entry in
                 Session(
                     id: SessionID(host: hostID, local: "s\(index)"), projectID: project.id, name: "s\(index)",
-                    workspace: .root, status: entry.0, agents: [],
-                    createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0), unread: entry.1
+                    workspace: .root, status: entry.0,
+                    agents: [Agent(id: AgentID(host: hostID, local: "a\(index)"), conversationID: nil, previousConversationIDs: [], unread: entry.1)],
+                    createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
                 )
             }
             welcome = Welcome(

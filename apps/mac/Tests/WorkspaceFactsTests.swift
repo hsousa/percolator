@@ -41,7 +41,7 @@ import Testing
         changed.git = GitSummary(branch: "main", additions: 4)
         changed.lastActivityAt = Date(timeIntervalSince1970: 99)
         changed.status = .running
-        changed.unread = true
+        changed.agents[0].unread = true
         #expect(Self.facts(changed) == Self.facts(base))
     }
 

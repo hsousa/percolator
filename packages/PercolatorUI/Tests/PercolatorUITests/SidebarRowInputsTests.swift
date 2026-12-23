@@ -14,10 +14,11 @@ import Testing
     ) -> Session {
         var agent = Agent(id: AgentID(host: host, local: "a-\(name)"), conversationID: "c-\(name)", previousConversationIDs: [])
         agent.pendingRequest = pending
+        agent.accountID = accountID
         return Session(
             id: SessionID(host: host, local: "s-\(name)"), projectID: project.id, name: name, workspace: workspace,
             status: status, agents: [agent], createdAt: Date(timeIntervalSince1970: 0),
-            lastActivityAt: Date(timeIntervalSince1970: 0), accountID: accountID
+            lastActivityAt: Date(timeIntervalSince1970: 0)
         )
     }
 

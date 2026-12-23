@@ -67,7 +67,7 @@ import PercolatorProtocol
         #expect(SidebarModel.badge(for: .stopped, unread: true) == .stopped)
         #expect(SidebarModel.badge(for: .archived, unread: true) == SidebarModel.Badge.none)
         var unread = Fixtures.session("n", in: Self.alpha)
-        unread.unread = true
+        unread.agents[0].unread = true
         let model = SidebarModel(projects: [Self.alpha], sessions: [unread])
         #expect(model.sections[0].rows[0].badge == .unread)
     }

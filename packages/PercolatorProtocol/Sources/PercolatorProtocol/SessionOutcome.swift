@@ -7,7 +7,7 @@ public enum SessionOutcomeState: String, Codable, Hashable, Sendable, CaseIterab
     case handoff
 }
 
-/// `Session.outcome` (122, #698, ADR 0012): the agent's own claim, cleared by the daemon when a new turn starts. Or, with
+/// `Agent.outcome` (`Session.outcome` before 225; 122, #698, ADR 0012, 0056): the agent's own claim, cleared by the daemon when a new turn starts. Or, with
 /// `inferred` (189, #1366), the daemon's reading of the checkout when the agent reported nothing: always `done`, set only
 /// when the session's commits all landed and nothing is uncommitted. Clients word it as inferred, never as the agent's.
 public struct SessionOutcome: Codable, Hashable, Sendable {

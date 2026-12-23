@@ -3,8 +3,8 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-/// `session.setAccount` with `restart` (#140): switching a started session's account clears every started agent like `/clear`
-/// and re-pins, in one operation guard hold.
+/// `session.setAccount` with `restart` (#140): switching a started agent's account clears it like `/clear` and re-pins
+/// it, in one operation guard hold.
 @Suite(.timeLimit(.minutes(1))) struct SwitchAccountTests {
     /// What a refused switch must leave alone.
     private struct Pinned: Equatable {
@@ -20,13 +20,13 @@ import PercolatorProtocol
         var queues: [[String]] = []
         for agent in session.agents { queues.append(await f.agents.queue(of: agent.id, in: session).items.map(\.id)) }
         return Pinned(
-            accountID: session.accountID, conversationIDs: session.agents.map(\.conversationID),
+            accountID: session.agents[0].accountID, conversationIDs: session.agents.map(\.conversationID),
             previousConversationIDs: session.agents.map(\.previousConversationIDs), limits: session.agents.map(\.limit), queues: queues
         )
     }
 
-    private static func switchAccount(_ f: ManagerFixture, _ session: Session, to account: AccountID?, restart: Bool? = true) async throws -> Session {
-        try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: account, restart: restart))
+    private static func switchAccount(_ f: ManagerFixture, _ session: Session, to account: AccountID?, restart: Bool? = true, agent: AgentID? = nil) async throws -> Session {
+        try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: account, restart: restart, agentID: agent))
     }
 
     /// No turn settle runs queue dispatch: a settle that finds the prompt queued below takes the session's guard (to pause
@@ -67,7 +67,7 @@ import PercolatorProtocol
         var events = stream.makeAsyncIterator()
 
         let switched = try await Self.switchAccount(f, session, to: home)
-        #expect(switched.accountID == home)
+        #expect(switched.agents[0].accountID == home)
         #expect(switched.agents[0].conversationID == nil)
         #expect(switched.agents[0].previousConversationIDs.last == oldID)
         #expect(switched.agents[0].context == nil && switched.agents[0].turn == nil && switched.agents[0].lastExit == nil)
@@ -130,33 +130,44 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aRestartSwitchClearsEveryStartedAgent() async throws {
+    func aRestartSwitchTouchesOnlyTheNamedAgent() async throws {
         let f = try await ManagerFixture.make(recordTurns: true)
         defer { f.temp.remove() }
-        let (created, _, home) = try await Self.pinnedSession(f)
+        let (created, work, home) = try await Self.pinnedSession(f)
         let second = AgentID(host: ManagerFixture.host, local: "second")
-        let third = AgentID(host: ManagerFixture.host, local: "third")
+        let limit = AgentLimit(kind: .session, resetsAt: ManagerFixture.now.addingTimeInterval(3600))
         let session = try await f.store.updateSession(created.id) {
-            $0.agents.append(Agent(id: second, conversationID: nil, previousConversationIDs: []))
-            $0.agents.append(Agent(id: third, conversationID: nil, previousConversationIDs: ["older"]))
+            $0.agents.append(Agent(id: second, conversationID: nil, previousConversationIDs: [], accountID: work))
         }
         let firstID = try await f.answeredTurn(session, agent: 0)
         let secondID = try await f.answeredTurn(session, agent: 1, steps: ManagerFixture.taskTurn)
-        #expect(await f.agents.conversation(of: second) != Conversation())
-        let limit = AgentLimit(kind: .session, resetsAt: ManagerFixture.now.addingTimeInterval(3600))
-        try await f.store.updateSession(session.id) { $0.agents[2].limit = limit }
+        try await f.store.updateSession(session.id) { for index in $0.agents.indices { $0.agents[index].limit = limit } }
 
-        let switched = try await Self.switchAccount(f, session, to: home)
-        #expect(switched.accountID == home)
-        #expect(switched.agents.map(\.conversationID) == [nil, nil, nil])
-        #expect(switched.agents[0].previousConversationIDs == [firstID])
+        let switched = try await Self.switchAccount(f, session, to: home, agent: second)
+        #expect(switched.agents.map(\.accountID) == [work, home])
+        #expect(switched.agents.map(\.conversationID) == [firstID, nil])
         #expect(switched.agents[1].previousConversationIDs == [secondID])
-        // Never started: nothing to clear, but its limit was the old account's.
-        #expect(switched.agents[2].previousConversationIDs == ["older"])
-        #expect(switched.agents.map(\.limit) == [nil, nil, nil])
-        #expect(await f.agents.isProcessRunning(session.agents[0].id) == false)
+        #expect(switched.agents.map(\.limit) == [limit, nil], "a limit is the old account's; the other agent stays on it")
+        #expect(await f.agents.isProcessRunning(session.agents[0].id))
         #expect(await f.agents.isProcessRunning(second) == false)
+        #expect(await f.agents.conversation(of: session.agents[0].id) != Conversation())
         #expect(await f.agents.conversation(of: second) == Conversation())
+        await f.agents.stop([session.agents[0].id])
+    }
+
+    /// Without a name, only a session with one agent says whose account changes.
+    @Test func aSessionWithSeveralAgentsNeedsTheAgentNamed() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let (created, work, home) = try await Self.pinnedSession(f)
+        let session = try await f.store.updateSession(created.id) {
+            $0.agents.append(Agent(id: AgentID(host: ManagerFixture.host, local: "second"), conversationID: nil, previousConversationIDs: []))
+        }
+        await expectAccountError(.invalidRequest) { try await Self.switchAccount(f, session, to: home) }
+        await expectAccountError(.notFound) {
+            try await Self.switchAccount(f, session, to: home, agent: AgentID(host: ManagerFixture.host, local: "ghost"))
+        }
+        #expect(await f.store.session(session.id)?.agents.map(\.accountID) == [work, nil])
     }
 
     // MARK: Refusals
@@ -201,12 +212,12 @@ import PercolatorProtocol
         await f.agents.stop([agent])
     }
 
-    /// One busy agent refuses the whole switch: the idle started agent beside it is not cleared either.
+    /// An agent at work never holds up its neighbour's switch.
     @Test(.timeLimit(.minutes(1)))
-    func oneBusyAgentRefusesTheSwitchForAll() async throws {
+    func aBusyAgentDoesNotRefuseTheSwitchOfAnother() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let (created, _, home) = try await Self.pinnedSession(f)
+        let (created, work, home) = try await Self.pinnedSession(f)
         let second = AgentID(host: ManagerFixture.host, local: "second")
         let session = try await f.store.updateSession(created.id) {
             $0.agents.append(Agent(id: second, conversationID: UUID().uuidString.lowercased(), previousConversationIDs: []))
@@ -216,10 +227,12 @@ import PercolatorProtocol
         var events = f.hub.subscribe().makeAsyncIterator()
         try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "long task"))
         _ = await events.statuses(of: session.id, from: .idle, until: .running)
-        let before = try await Self.pinned(f, session.id)
 
-        await expectAccountError(.turnActive) { try await Self.switchAccount(f, session, to: home) }
-        #expect(try await Self.pinned(f, session.id) == before)
+        let switched = try await Self.switchAccount(f, session, to: home, agent: second)
+        #expect(switched.agents.map(\.accountID) == [work, home])
+        #expect(switched.agents[0].turn == .running)
+        #expect(await f.agents.isProcessRunning(agent))
+        await expectAccountError(.turnActive) { try await Self.switchAccount(f, session, to: home, agent: agent) }
         await f.agents.stop([agent])
     }
 
@@ -249,9 +262,9 @@ import PercolatorProtocol
         try await f.store.updateSession(session.id) { $0.status = .missing }
 
         let switched = try await Self.switchAccount(f, session, to: home)
-        #expect(switched.accountID == home)
+        #expect(switched.agents[0].accountID == home)
         #expect(switched.status == .missing)
-        #expect(await f.store.session(session.id)?.accountID == home)
+        #expect(await f.store.session(session.id)?.agents[0].accountID == home)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -339,7 +352,7 @@ import PercolatorProtocol
         let oldID = try await f.answeredTurn(session)
 
         let result = try await Self.switchAccount(f, session, to: Account.defaultID)
-        #expect(result.accountID == nil)
+        #expect(result.agents[0].accountID == nil)
         #expect(result.agents[0].conversationID == oldID)
         await f.agents.stop([session.agents[0].id])
     }
@@ -353,7 +366,7 @@ import PercolatorProtocol
         try await f.store.updateSession(session.id) { $0.agents[0].limit = limit }
 
         let switched = try await Self.switchAccount(f, session, to: home)
-        #expect(switched.accountID == home)
+        #expect(switched.agents[0].accountID == home)
         #expect(switched.agents[0].conversationID == nil)
         #expect(switched.agents[0].previousConversationIDs.isEmpty)
         #expect(switched.agents[0].limit == nil)
@@ -373,7 +386,7 @@ import PercolatorProtocol
         let reloaded = StateStore(paths: f.paths, hub: EventHub())
         _ = try await reloaded.load()
         let stored = try #require(await reloaded.session(session.id))
-        #expect(stored.accountID == home)
+        #expect(stored.agents[0].accountID == home)
         #expect(stored.agents[0].conversationID == nil)
         #expect(stored.agents[0].previousConversationIDs == [oldID])
     }

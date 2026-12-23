@@ -139,12 +139,12 @@ import Testing
         let project = try await f.manager.addProject(path: f.repo.path)
         _ = try await f.store.updateProject(project.id) { $0.defaultAccountID = "default:codex" }
         let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "s", workspace: .root)).session
-        #expect(session.accountID == nil)
+        #expect(session.agents[0].accountID == nil)
         // A global default of Claude still applies when the project's System default is another provider's.
         let work = try await f.accounts.create(label: "Work")
         try await f.accounts.setDefault(work.id, provider: .claude)
         let second = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "t", workspace: .root)).session
-        #expect(second.accountID == work.id)
+        #expect(second.agents[0].accountID == work.id)
     }
 
     @Test func aGlobalDefaultCannotBeAnotherProvidersSystemAccount() async throws {

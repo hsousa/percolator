@@ -139,7 +139,7 @@ enum HostFixtures {
             createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
         )
         session.agents[0].limit = limit
-        session.unread = unread
+        session.agents[0].unread = unread
         return session
     }
 }

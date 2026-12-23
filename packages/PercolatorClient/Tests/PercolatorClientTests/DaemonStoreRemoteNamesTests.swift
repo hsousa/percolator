@@ -28,7 +28,7 @@ import PercolatorProtocol
         session.name = hostile
         session.terminals = [TerminalInfo(id: TerminalID(host: Fixtures.host, local: "t"), name: long, command: nil, cwd: "/", createdAt: .distantPast)]
         session.browserTabs = [BrowserTab(id: BrowserTabID(host: Fixtures.host, local: "b"), url: "https://a.test/", title: hostile)]
-        session.outcome = SessionOutcome(state: .blocked, summary: hostile, at: .distantPast)
+        session.agents[0].outcome = SessionOutcome(state: .blocked, summary: hostile, at: .distantPast)
         session.panelTabs = [PanelTab(id: PanelTabID(host: Fixtures.host, local: "pn"), panel: "prs", title: hostile, badge: PanelBadge(text: hostile))]
         return session
     }

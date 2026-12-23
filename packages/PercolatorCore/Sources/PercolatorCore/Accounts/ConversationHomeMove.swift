@@ -57,7 +57,7 @@ enum ConversationHomeMove {
                 let ids = agent.previousConversationIDs + [agent.conversationID].compactMap(\.self)
                 guard !ids.isEmpty else { continue }
                 let home: URL?
-                do { home = try await self.home(for: session.accountID, provider: provider, accounts: accounts) } catch {
+                do { home = try await self.home(for: agent.accountID, provider: provider, accounts: accounts) } catch {
                     logger.error("Conversation move: no home for \(provider.rawValue, privacy: .public): \(((error as? ProtocolError)?.message ?? error.localizedDescription), privacy: .public)")
                     unprepared += 1
                     continue

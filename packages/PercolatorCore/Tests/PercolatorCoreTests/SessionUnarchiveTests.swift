@@ -26,7 +26,7 @@ import PercolatorProtocol
         let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "extra", workspace: .root)).session
         _ = try await archive(f, session.id)
         // A stale flag left on the archived record must not come back with it.
-        _ = try await f.store.updateSession(session.id) { $0.unread = true }
+        _ = try await f.store.updateSession(session.id) { $0.agents[0].unread = true }
 
         let restored = try await f.manager.unarchiveSession(SessionTarget(sessionID: session.id))
         #expect(restored.status == .idle)
@@ -120,16 +120,16 @@ import PercolatorProtocol
         let kept = try await f.accounts.create(label: "Kept")
         let first = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "one", workspace: .root)).session
         let second = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "two", workspace: .root)).session
-        _ = try await f.store.updateSession(first.id) { $0.accountID = gone.id }
-        _ = try await f.store.updateSession(second.id) { $0.accountID = kept.id }
+        _ = try await f.store.updateSession(first.id) { $0.agents[0].accountID = gone.id }
+        _ = try await f.store.updateSession(second.id) { $0.agents[0].accountID = kept.id }
         _ = try await archive(f, first.id)
         _ = try await archive(f, second.id)
         try await f.accounts.remove(gone.id)
 
         let restoredFirst = try await f.manager.unarchiveSession(SessionTarget(sessionID: first.id))
-        #expect(restoredFirst.accountID == nil)
+        #expect(restoredFirst.agents[0].accountID == nil)
         let restoredSecond = try await f.manager.unarchiveSession(SessionTarget(sessionID: second.id))
-        #expect(restoredSecond.accountID == kept.id)
+        #expect(restoredSecond.agents[0].accountID == kept.id)
     }
 
     @Test func aSystemPinIsKept() async throws {
@@ -137,10 +137,10 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
         let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "one", workspace: .root)).session
-        _ = try await f.store.updateSession(session.id) { $0.accountID = Account.defaultID }
+        _ = try await f.store.updateSession(session.id) { $0.agents[0].accountID = Account.defaultID }
         _ = try await archive(f, session.id)
         let restored = try await f.manager.unarchiveSession(SessionTarget(sessionID: session.id))
-        #expect(restored.accountID == Account.defaultID)
+        #expect(restored.agents[0].accountID == Account.defaultID)
     }
 
     @Test func unarchiveTakesTheSessionsOperationGuard() async throws {

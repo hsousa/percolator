@@ -49,8 +49,8 @@ import PercolatorProtocol
         try await store.renameAccount("work", label: "Job")
         try await store.removeAccount("work", force: true)
         try await store.refreshAccount("work")
-        try await store.setSessionAccount(session.id, accountID: "work")
-        try await store.setSessionAccount(session.id, accountID: nil, restart: true)
+        try await store.setAgentAccount(session.agents[0].id, in: session.id, accountID: "work")
+        try await store.setAgentAccount(session.agents[0].id, in: session.id, accountID: nil, restart: true)
         try await store.setProjectDefaultAccount(project.id, accountID: nil)
         try await store.setProjectDefault(project.id, provider: "codex", accountID: "default:codex")
         #expect(store.projects.first?.defaultProvider == "codex")
@@ -61,13 +61,34 @@ import PercolatorProtocol
             .accountRename(AccountRenameParams(accountID: "work", label: "Job")),
             .accountRemove(AccountRemoveParams(accountID: "work", force: true)),
             .accountRefresh(AccountTarget(accountID: "work")),
-            .sessionSetAccount(SetAccountParams(sessionID: session.id, accountID: "work")),
-            .sessionSetAccount(SetAccountParams(sessionID: session.id, accountID: nil, restart: true)),
+            .sessionSetAccount(SetAccountParams(sessionID: session.id, accountID: "work", agentID: session.agents[0].id)),
+            .sessionSetAccount(SetAccountParams(sessionID: session.id, accountID: nil, restart: true, agentID: session.agents[0].id)),
             .projectSetDefaultAccount(SetProjectAccountParams(projectID: project.id, accountID: nil)),
             .projectSetDefault(SetProjectDefaultParams(projectID: project.id, provider: "codex", accountID: "default:codex")),
             .sessionCreate(SessionCreateParams(projectID: project.id, name: "n", workspace: nil, accountID: "work")),
         ])
         #expect(store.accounts.isEmpty)
+        await store.stop()
+    }
+
+    /// A daemon before 225 answers `agent.clear` with an agent that has no account, mark or report of its own: the mirror's
+    /// stay. A current one's answer is taken whole.
+    @Test(arguments: [(ProtocolVersion.agentOwnState - 1, true), (ProtocolVersion.current, false)])
+    func anOlderDaemonsAgentAnswerKeepsTheMirrorsState(version: Int, keeps: Bool) async throws {
+        var session = Fixtures.session("main", in: Fixtures.project())
+        let answer = session.agents[0]
+        let outcome = SessionOutcome(state: .handoff, summary: "land it", at: Date(timeIntervalSince1970: 0))
+        session.agents[0].accountID = "work"
+        session.agents[0].unread = true
+        session.agents[0].outcome = outcome
+        var welcome = Fixtures.welcome(projects: [Fixtures.project()], sessions: [session])
+        welcome.protocolVersion = version
+        let (store, _) = await connected(welcome) { _ in .agent(answer) }
+        try await store.clearAgent(answer.id)
+        let agent = try #require(store.session(session.id)?.agents.first)
+        #expect(agent.accountID == (keeps ? "work" : nil))
+        #expect(agent.unread == keeps)
+        #expect(agent.outcome == (keeps ? outcome : nil))
         await store.stop()
     }
 
@@ -174,11 +195,11 @@ import PercolatorProtocol
         await store.stop()
     }
 
-    @Test func aSessionIsLockedOnceAnAgentHasAClaudeSession() {
+    @Test func anAgentIsLockedOnceItHasAConversation() {
         let project = Fixtures.project()
         var session = Fixtures.session("main", in: project)
-        #expect(!AccountDisplay.isLocked(session))
+        #expect(!AccountDisplay.isLocked(session.agents[0]))
         session.agents[0].conversationID = "abc"
-        #expect(AccountDisplay.isLocked(session))
+        #expect(AccountDisplay.isLocked(session.agents[0]))
     }
 }

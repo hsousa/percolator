@@ -281,7 +281,7 @@ import PercolatorProtocol
             if case .response(_, .failure(let error)) = envelope { Issue.record("unexpected failure \(error)"); return }
             if case .response(2, .accepted) = envelope { accepted = true }
         }
-        _ = try await daemon.manager.store.updateSession(home) { $0.unread = true }
+        _ = try await daemon.manager.store.updateSession(home) { $0.agents[0].unread = true }
         var pushed: HostNotification?
         while pushed == nil, let envelope = try await client.next() {
             if case .response(_, .failure(let error)) = envelope { Issue.record("unexpected failure \(error)"); return }

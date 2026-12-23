@@ -174,7 +174,7 @@ extension SessionManager {
     func makeNamingContext(session: Session, project: Project) async -> NamingContext {
         let config = await configs.config(for: project)
         return NamingContext(
-            autoName: config.autoName, directory: session.workspace(in: project), account: session.accountID,
+            autoName: config.autoName, directory: session.workspace(in: project), account: session.agents.first?.accountID,
             provider: session.agents.first?.resolvedProvider ?? .claude,
             // The supervisor clears a limit when it resets, so one that is set is in force.
             limited: session.agents.contains { $0.limit != nil }

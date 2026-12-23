@@ -342,7 +342,7 @@ import PercolatorProtocol
         let item = QueuedPrompt(id: "q1", text: "later", queuedAt: ManagerFixture.now)
         await f.agents.mutateQueue(agent, in: session) { $0 = PromptQueue(items: [item], paused: true) }
         // An account pin to an account that no longer exists: refused before any launch.
-        try await f.store.updateSession(session.id) { $0.accountID = "gone" }
+        try await f.store.updateSession(session.id) { $0.agents[0].accountID = "gone" }
         await expectError(.accountUnavailable) { try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "newer")) }
         #expect(await f.agents.queue(of: agent, in: session) == PromptQueue(items: [item], paused: true))
         await expectError(.accountUnavailable) { try await f.manager.queueSendNow(QueuedPromptTarget(agentID: agent, id: "q1")) }

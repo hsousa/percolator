@@ -192,7 +192,7 @@ import PercolatorProtocol
 
         // Status, unread, agents, layout, name: what notifications and a person's clicks wait on.
         let edges: [@Sendable (inout Session) -> Void] = [
-            { $0.status = .running }, { $0.unread = true }, { $0.agents[0].runningTasks = 2 }, { $0.name = "renamed" },
+            { $0.status = .running }, { $0.agents[0].unread = true }, { $0.agents[0].runningTasks = 2 }, { $0.name = "renamed" },
         ]
         for edge in edges {
             let changed = try await f.store.updateSession(id, edge)

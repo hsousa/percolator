@@ -269,7 +269,7 @@ actor DemoDaemon {
         update(agent: agent) { agent, session in
             agent.turn = nil
             session.status = .idle
-            session.unread = !watching
+            agent.unread = !watching
             session.lastActivityAt = Date()
         }
     }
@@ -303,7 +303,7 @@ actor DemoDaemon {
     private func markSeen(_ id: SessionID) throws(ProtocolError) -> Session {
         let index = try index(of: id)
         guard sessions[index].unread else { return sessions[index] }
-        sessions[index].unread = false
+        sessions[index].markSeen()
         publish(.sessionUpserted(sessions[index]))
         return sessions[index]
     }

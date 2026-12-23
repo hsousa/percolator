@@ -2,29 +2,46 @@ import Foundation
 import PercolatorProtocol
 
 extension SessionManager {
-    /// `session.report` (#698, ADR 0012): stores the session's own agent's outcome (done/blocked/failed/handoff) with its summary
+    /// `session.report` (#698, ADR 0012, 0056): stores the outcome of `agentID` (the calling tool's agent; nil: the session's
+    /// only one, `invalidRequest` when it has several or none) as done/blocked/failed/handoff with its summary
     /// cut to one line of at most `SessionOutcome.maxSummaryLength` characters, published as one `session.upserted`. The
     /// agent's claim only: it never changes `SessionStatus`. The next turn start clears it (`AgentSupervisor`). Refused for
     /// an unknown (`notFound`) or archived session and for an empty summary (`invalidRequest`). An unconfirmed `done` (#1120)
     /// whose checkout still holds work (`pendingWork(of:)`) is refused `reportUnconfirmed`, nothing stored: the person
     /// would find the session marked finished with work left for them.
-    public func reportSession(_ params: SessionReportParams) async throws -> Session {
+    public func reportSession(_ params: SessionReportParams, agent agentID: AgentID? = nil) async throws -> Session {
         let summary = Self.reportSummary(params.summary)
         guard !summary.isEmpty else { throw ProtocolError(code: .invalidRequest, message: "A report needs a summary") }
         guard let current = await store.session(params.sessionID) else {
             throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
+        }
+        guard let reporter = agentID ?? current.soleAgent?.id else {
+            throw ProtocolError(code: .invalidRequest, message: "\(current.name) has \(current.agents.count) agents; a report comes from one of them.")
+        }
+        guard current.agents.contains(where: { $0.id == reporter }) else {
+            throw ProtocolError(code: .notFound, message: "No agent \(reporter) in session \(params.sessionID)")
         }
         guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "The session is archived") }
         if params.state == .done, params.confirm != true, let pending = await pendingWork(of: current), !pending.isEmpty {
             throw ProtocolError(code: .reportUnconfirmed, message: Self.unconfirmedMessage(pending, worktree: current.workspace != .root))
         }
         let outcome = SessionOutcome(state: params.state, summary: summary, at: now())
-        let stored = try await store.updateSession(params.sessionID) { session in
-            guard session.status != .archived else { return }
-            session.outcome = outcome
+        let stored = try await storeReport(outcome, by: reporter, in: params.sessionID)
+        await noteChildReported(outcome, by: stored)
+        await noteReported(outcome.state, by: reporter, in: stored)
+        return stored
+    }
+
+    /// Stores a report, or refuses it when the session was archived or lost the agent while git ran: a report nobody can
+    /// see is never told to the parent, nor to its agent as stored.
+    func storeReport(_ outcome: SessionOutcome, by agentID: AgentID, in sessionID: SessionID) async throws -> Session {
+        let stored = try await store.updateSession(sessionID) { session in
+            guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
+            session.agents[index].outcome = outcome
         }
-        await noteChildReported(stored)
-        await noteReported(stored, state: params.state)
+        guard stored.status != .archived, stored.agents.contains(where: { $0.id == agentID }) else {
+            throw ProtocolError(code: .invalidRequest, message: "Not stored: the session was archived or the agent closed meanwhile")
+        }
         return stored
     }
 

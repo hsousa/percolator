@@ -15,8 +15,9 @@ import Testing
 
     static func session(status: SessionStatus = .idle, unread: Bool = false) -> [SessionID: Session] {
         [id: Session(
-            id: id, projectID: project.id, name: "main", workspace: .root, status: status, agents: [],
-            createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0), unread: unread
+            id: id, projectID: project.id, name: "main", workspace: .root, status: status,
+            agents: [Agent(id: AgentID(host: id.host, local: "a"), conversationID: nil, previousConversationIDs: [], unread: unread)],
+            createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
         )]
     }
 

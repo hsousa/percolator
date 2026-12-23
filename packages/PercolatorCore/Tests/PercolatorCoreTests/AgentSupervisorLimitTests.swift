@@ -231,7 +231,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make(agentClock: ManualClock())
         defer { f.temp.remove() }
         let session = try await f.rootSession()
-        try await f.store.updateSession(session.id) { $0.accountID = pin }
+        try await f.store.updateSession(session.id) { $0.agents[0].accountID = pin }
         await f.agents.recordForTesting(.limitReached(AgentLimit(kind: .weekly)), agent: session.agents[0].id, session: session.id)
         #expect(await storedLimit(f, session) == AgentLimit(kind: .weekly, accountID: expected))
     }
@@ -361,7 +361,7 @@ import PercolatorProtocol
         }
         let resumed = Mutex<[AgentID]>([])
         await f.agents.setLimitResetHandler { agent, _ in resumed.withLock { $0.append(agent) } }
-        let account = Account.usageKey(pin: session.accountID, provider: provider)
+        let account = Account.usageKey(pin: session.agents[0].accountID, provider: provider)
         let full = UsageWindow(utilization: 1, resetsAt: Self.reset, durationMinutes: 300)
         let fresh = UsageWindow(utilization: 0, resetsAt: Self.reset.addingTimeInterval(18000), durationMinutes: 300)
 

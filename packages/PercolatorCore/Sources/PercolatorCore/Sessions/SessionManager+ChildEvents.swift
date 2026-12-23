@@ -22,8 +22,7 @@ extension SessionManager {
     func pendingChildEventCount(for parent: SessionID) -> Int { childEvents[parent]?.count ?? 0 }
 
     /// A child's report stored (`reportSession`): queued for its parent, if it has one.
-    func noteChildReported(_ child: Session) async {
-        guard let outcome = child.outcome else { return }
+    func noteChildReported(_ outcome: SessionOutcome, by child: Session) async {
         await enqueueChildEvent(ChildEvent(child: child.id, childName: child.name, kind: .reported(outcome.state, outcome.summary)), of: child)
     }
 

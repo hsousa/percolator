@@ -9,7 +9,7 @@ import PercolatorProtocol
 
     private func session(_ status: SessionStatus = .idle, unread: Bool = false, outcome: SessionOutcome? = nil) -> Session {
         var session = NotificationPolicyTests.session(status: status, unread: unread)
-        session.outcome = outcome
+        session.agents[0].outcome = outcome
         return session
     }
 
@@ -40,7 +40,7 @@ import PercolatorProtocol
         let reported = session(unread: true, outcome: outcome(.done))
         #expect(notify(reported, reported).isEmpty)
         var seen = reported
-        seen.unread = false
+        seen.agents[0].unread = false
         #expect(notify(reported, seen).isEmpty)
     }
 

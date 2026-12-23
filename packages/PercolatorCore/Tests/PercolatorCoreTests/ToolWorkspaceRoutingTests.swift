@@ -119,6 +119,20 @@ import PercolatorProtocol
         }
     }
 
+    /// #1454: a report belongs to the calling tool's agent, never to its neighbour in the session.
+    @Test func aToolsReportIsItsOwnAgents() async throws {
+        let rig = try await ToolScopeRoutingTests.rig()
+        defer { rig.f.temp.remove() }
+        let second = AgentID(host: ManagerFixture.host, local: "second")
+        _ = try await rig.f.store.updateSession(rig.mine.id) {
+            $0.agents.insert(Agent(id: second, conversationID: nil, previousConversationIDs: []), at: 0)
+        }
+        let answer = await routing.scoped(rig, .sessionReport(SessionReportParams(sessionID: rig.mine.id, state: .blocked, summary: "stuck")))
+        guard case .session(let reported) = answer else { Issue.record("expected the session, got \(answer)"); return }
+        #expect(reported.agents.first { $0.id == rig.scope.agentID }?.outcome?.state == .blocked)
+        #expect(reported.agents.first { $0.id == second }?.outcome == nil)
+    }
+
     @Test func terminalOpenAndCloseAreItsOwnSessionsOnly() async throws {
         let rig = try await ToolScopeRoutingTests.rig()
         defer { rig.f.temp.remove() }

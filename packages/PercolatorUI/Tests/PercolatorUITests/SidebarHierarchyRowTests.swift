@@ -60,7 +60,7 @@ import Testing
         #expect(SidebarRowText.outcomeWords(reported) == "merged")
         #expect(SidebarRowText.outcomeWords(inferred) == "landed (inferred: the agent didn't report)")
         var session = Self.session("c")
-        session.outcome = inferred
+        session.agents[0].outcome = inferred
         let model = SidebarModel(projects: [Self.project], sessions: [session])
         let content = SidebarRowContent(row: model.sections[0].rows[0])
         #expect(content.outcomeSummary == "landed (inferred: the agent didn't report)")

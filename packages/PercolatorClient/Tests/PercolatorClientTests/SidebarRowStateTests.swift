@@ -69,25 +69,25 @@ import PercolatorProtocol
     @Test(arguments: cases)
     func glyphFollowsStatusBadgeAndPendingKind(_ c: Case) {
         var session = Fixtures.session("g", in: Self.project, status: c.status)
-        session.unread = c.unread
+        session.agents[0].unread = c.unread
         if c.limited { session.agents[0].limit = AgentLimit(kind: .session, resetsAt: Self.now.addingTimeInterval(60)) }
         if let kind = c.kind { session.agents[0].pendingRequest = Self.pending(kind) }
         if c.tasks > 0 { session.agents[0].runningTasks = c.tasks }
-        session.outcome = c.outcome.map { SessionOutcome(state: $0, summary: "the summary", at: Self.now) }
+        session.agents[0].outcome = c.outcome.map { SessionOutcome(state: $0, summary: "the summary", at: Self.now) }
         #expect(Self.row(session).glyph == c.expected)
     }
 
     @Test func theRowCarriesTheReportedOutcomeForItsTooltip() {
         var session = Fixtures.session("g", in: Self.project)
         #expect(Self.row(session).outcome == nil)
-        session.outcome = SessionOutcome(state: .blocked, summary: "needs the key", at: Self.now)
+        session.agents[0].outcome = SessionOutcome(state: .blocked, summary: "needs the key", at: Self.now)
         #expect(Self.row(session).outcome == session.outcome)
     }
 
     @Test func aBlockedOrFailedReportCountsAsNeedingYouAndADoneOneDoesNot() {
         func rollup(_ state: SessionOutcomeState) -> SidebarModel.Rollup {
             var session = Fixtures.session("g", in: Self.project)
-            session.outcome = SessionOutcome(state: state, summary: "s", at: Self.now)
+            session.agents[0].outcome = SessionOutcome(state: state, summary: "s", at: Self.now)
             return SidebarModel(projects: [Self.project], sessions: [session], now: Self.now).sections[0].rollup
         }
         #expect(rollup(.blocked).needYou == 1 && rollup(.blocked).worst == .blocked)
@@ -98,11 +98,11 @@ import PercolatorProtocol
     /// #1120: a hand-off waits on the person, so it needs them; any other state that needs them ranks first.
     @Test func aHandoffCountsAsNeedingYouBelowEveryOtherState() {
         var handoff = Fixtures.session("h", in: Self.project)
-        handoff.outcome = SessionOutcome(state: .handoff, summary: "run /ptr:done", at: Self.now)
+        handoff.agents[0].outcome = SessionOutcome(state: .handoff, summary: "run /ptr:done", at: Self.now)
         let alone = SidebarModel(projects: [Self.project], sessions: [handoff], now: Self.now).sections[0].rollup
         #expect(alone.needYou == 1 && alone.worst == .handoff)
         var blocked = Fixtures.session("b", in: Self.project)
-        blocked.outcome = SessionOutcome(state: .blocked, summary: "s", at: Self.now)
+        blocked.agents[0].outcome = SessionOutcome(state: .blocked, summary: "s", at: Self.now)
         let both = SidebarModel(projects: [Self.project], sessions: [handoff, blocked], now: Self.now).sections[0].rollup
         #expect(both.needYou == 2 && both.worst == .blocked)
     }

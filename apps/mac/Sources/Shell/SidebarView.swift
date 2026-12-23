@@ -795,8 +795,8 @@ struct SidebarView: View {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
                 }
             }
-            if offersAccountMenu(for: session, store: store) {
-                SessionAccountMenu(session: session, scene: scene, host: host)
+            if let agent = accountMenuAgent(of: session, store: store) {
+                SessionAccountMenu(sessionID: session.id, agent: agent, scene: scene, host: host)
             }
             SessionXcodeMenu(
                 session: session, projectChoice: store.project(session.projectID)?.xcode, installed: installedXcodes, scene: scene,
@@ -846,10 +846,13 @@ struct SidebarView: View {
 
     // MARK: Actions
 
-    /// The Account menu: offered when the session's provider has an account beyond System, or it is pinned to one.
-    private func offersAccountMenu(for session: Session, store: DaemonStore) -> Bool {
-        ProviderAccounts.accounts(for: ProviderAccounts.provider(of: session), in: store.accounts).contains { !Account.isSystem($0.id) }
-            || session.accountID != nil
+    /// The agent the Account menu is about: the session's only one (with several, each has its own account), when its
+    /// provider has an account beyond System or it is pinned to one.
+    private func accountMenuAgent(of session: Session, store: DaemonStore) -> Agent? {
+        guard let agent = session.soleAgent else { return nil }
+        let offers = agent.accountID != nil
+            || ProviderAccounts.accounts(for: agent.resolvedProvider, in: store.accounts).contains { !Account.isSystem($0.id) }
+        return offers ? agent : nil
     }
 
     /// Allow / Deny for the row's pending approval: answered through the session (a request already gone counts as

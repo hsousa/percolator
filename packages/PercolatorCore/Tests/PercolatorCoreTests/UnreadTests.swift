@@ -18,13 +18,13 @@ import PercolatorProtocol
         _ = await events.statuses(of: session.id, from: .idle, until: .idle)
         #expect(try #require(await f.store.session(session.id)).unread)
 
-        let seen = try await f.manager.markSeen(SessionTarget(sessionID: session.id))
+        let seen = try await f.manager.markSeen(SessionSeenParams(sessionID: session.id))
         #expect(seen.unread == false)
         #expect(try #require(await f.store.session(session.id)).unread == false)
 
         // Marking again changes nothing, so the daemon publishes nothing.
         var after = f.hub.subscribe().makeAsyncIterator()
-        _ = try await f.manager.markSeen(SessionTarget(sessionID: session.id))
+        _ = try await f.manager.markSeen(SessionSeenParams(sessionID: session.id))
         let marker = try await f.manager.applyLayout(LayoutApplyParams(sessionID: session.id, op: .setCollapsed(.bottom, false)))
         guard case let .sessionUpserted(next)? = await after.next()?.event else {
             Issue.record("expected the layout change as the next event"); return
@@ -90,9 +90,9 @@ import PercolatorProtocol
         #expect(archived.unread == false)
 
         // An archived session that still carries the flag (state from an older daemon) isn't written to.
-        let flagged = try await f.store.updateSession(session.id) { $0.unread = true }
+        let flagged = try await f.store.updateSession(session.id) { $0.agents[0].unread = true }
         var after = f.hub.subscribe().makeAsyncIterator()
-        let seen = try await f.manager.markSeen(SessionTarget(sessionID: session.id))
+        let seen = try await f.manager.markSeen(SessionSeenParams(sessionID: session.id))
         #expect(seen == flagged)
         #expect(try #require(await f.store.session(session.id)).unread)
         let marker = try await f.manager.applyLayout(LayoutApplyParams(sessionID: other.id, op: .setCollapsed(.bottom, false)))
@@ -106,7 +106,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let error = await #expect(throws: ProtocolError.self) {
-            try await f.manager.markSeen(SessionTarget(sessionID: SessionID(host: ManagerFixture.host, local: "nope")))
+            try await f.manager.markSeen(SessionSeenParams(sessionID: SessionID(host: ManagerFixture.host, local: "nope")))
         }
         #expect(error?.code == .notFound)
     }

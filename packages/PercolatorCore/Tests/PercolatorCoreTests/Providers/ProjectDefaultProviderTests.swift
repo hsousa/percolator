@@ -35,7 +35,7 @@ import Testing
         #expect(await f.store.project(project.id)?.defaultAccountID == personal.id)
         let created = try await create(f, project)
         #expect(created.agents.first?.resolvedProvider == Self.codex)
-        #expect(created.accountID == personal.id)
+        #expect(created.agents[0].accountID == personal.id)
     }
 
     @Test(.timeLimit(.minutes(1))) func aNilAccountInheritsTheProvidersGlobalDefault() async throws {
@@ -45,7 +45,7 @@ import Testing
         try await f.accounts.setDefault(global.id, provider: Self.codex)
         let updated = try await set(f, project, Self.codex, nil)
         #expect(updated.defaultAccountID == nil)
-        #expect(try await create(f, project).accountID == global.id)
+        #expect(try await create(f, project).agents[0].accountID == global.id)
     }
 
     @Test(.timeLimit(.minutes(1))) func claudeAndNilBothStoreNoProvider() async throws {
@@ -62,7 +62,7 @@ import Testing
         let project = try await f.manager.addProject(path: f.repo.path)
         #expect(try await set(f, project, Self.codex, "default:codex").defaultAccountID == "default:codex")
         #expect(try await set(f, project, .claude, "default").defaultAccountID == "default")
-        #expect(try await create(f, project).accountID == nil)
+        #expect(try await create(f, project).agents[0].accountID == nil)
     }
 
     @Test(.timeLimit(.minutes(1))) func aHalfThatFailsStoresNothing() async throws {

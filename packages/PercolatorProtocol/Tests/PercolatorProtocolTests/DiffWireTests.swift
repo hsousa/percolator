@@ -68,7 +68,7 @@ import Testing
     @Test func newRequestsRoundTrip() throws {
         let project = ProjectID(host: Self.host, local: "p")
         let requests: [Request] = [
-            .sessionMarkSeen(SessionTarget(sessionID: Self.session)),
+            .sessionMarkSeen(SessionSeenParams(sessionID: Self.session)),
             .diffSubscribe(DiffSubscribeParams(sessionID: Self.session)),
             .diffUnsubscribe(DiffSubscribeParams(sessionID: Self.session)),
             .diffFile(DiffFileParams(sessionID: Self.session, path: "A.swift")),

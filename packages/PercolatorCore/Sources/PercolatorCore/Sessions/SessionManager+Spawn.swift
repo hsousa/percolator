@@ -123,7 +123,7 @@ extension SessionManager {
         var create = SessionCreateParams(
             projectID: request.project, name: "", workspace: request.root ? .root : .newWorktree(branch: nil, baseRef: request.base),
             // In another project the target's default account applies (#1132), never the parent's pin.
-            accountID: request.itemProject == nil ? request.parent.accountID : nil, prompt: request.prompt, autoName: true,
+            accountID: request.itemProject == nil ? request.parent.agents.first?.accountID : nil, prompt: request.prompt, autoName: true,
             provider: request.params.provider ?? request.parent.agents.first?.provider,
             settings: request.settings.isEmpty ? nil : request.settings
         )

@@ -403,7 +403,7 @@ import PercolatorProtocol
             .heldMessageAnswer(HeldMessageAnswerParams(messageID: "m", release: true)),
             .layoutApply(LayoutApplyParams(sessionID: session, op: .closeTab(.agent(agent)))),
             .layoutReveal(LayoutRevealParams(sessionID: rig.other.id, surface: .diff)),
-            .sessionMarkSeen(SessionTarget(sessionID: session)),
+            .sessionMarkSeen(SessionSeenParams(sessionID: session)),
             // #1374: running the project's setup command is the person's.
             .sessionRunSetup(SessionTarget(sessionID: session)),
             .sessionVisible(SessionVisibleParams(sessionIDs: [session])),

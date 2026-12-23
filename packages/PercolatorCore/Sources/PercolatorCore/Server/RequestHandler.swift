@@ -183,7 +183,7 @@ public struct RequestHandler: RequestHandling {
         if let scope, let settings = await toolProjectSettings(request, scope: scope) { return settings }
         if let scope, await !allows(request, for: scope) { return .failure(ToolScope.denied(request)) }
         if let scope, let refusal = await toolPanelCheckRefusal(request, scope: scope) { return .failure(refusal) }
-        return await route(request, connection: connection, isRemote: isRemote, isTool: scope != nil, unverified: unverified && scope == nil)
+        return await route(request, connection: connection, isRemote: isRemote, tool: scope, unverified: unverified && scope == nil)
     }
 
     public func pendingNotices(scope: ToolScope?) async -> [Event] {
@@ -201,9 +201,9 @@ public struct RequestHandler: RequestHandling {
         await browser?.connectionEnded(connection)
     }
 
-    /// `isTool`: a scoped (`.tool`) connection (its simulator attach starts no frame ring). `unverified`: a local non-tool
+    /// `tool`: the scope of a scoped (`.tool`) connection (its simulator attach starts no frame ring). `unverified`: a local non-tool
     /// caller that isn't the person (#520; only the browser requests read it).
-    private func route(_ request: Request, connection: UUID?, isRemote: Bool, isTool: Bool = false, unverified: Bool = false) async -> Response {
+    private func route(_ request: Request, connection: UUID?, isRemote: Bool, tool: ToolScope? = nil, unverified: Bool = false) async -> Response {
         do {
             switch request {
             case .hello(let hello):
@@ -239,25 +239,25 @@ public struct RequestHandler: RequestHandling {
             case .sessionRename(let params):
                 return .session(try await manager.renameSession(params))
             case .sessionReport(let params):
-                let reported = try await manager.reportSession(params)
+                let reported = try await manager.reportSession(params, agent: tool?.agentID)
                 // Its simulators stay up for the person to look at (#1306); never delays the answer.
                 if let simulatorKeeper { Task { await simulatorKeeper.pinAutomatically(session: params.sessionID) } }
                 return .session(reported)
             case .sessionSpawn(let params):
                 // Only a tool's agent spawns (`allows` pins its own session); the person and the apps never send it.
-                guard isTool else { return .failure(ProtocolError(code: .permissionDenied, message: "session.spawn is only for an agent's tool")) }
+                guard tool != nil else { return .failure(ProtocolError(code: .permissionDenied, message: "session.spawn is only for an agent's tool")) }
                 switch try await manager.spawnSession(params) {
                 case .created(let created): return .sessionCreated(created)
                 case .pending(let pending): return .spawnPending(pending)
                 }
             case .sessionPlan(let params):
-                guard isTool else { return .failure(ProtocolError(code: .permissionDenied, message: "session.plan is only for an agent's tool")) }
+                guard tool != nil else { return .failure(ProtocolError(code: .permissionDenied, message: "session.plan is only for an agent's tool")) }
                 return .spawnPlan(try await manager.planSessions(params))
             case .sessionList(let params):
-                guard isTool else { return .failure(ProtocolError(code: .permissionDenied, message: "session.list is only for an agent's tool")) }
+                guard tool != nil else { return .failure(ProtocolError(code: .permissionDenied, message: "session.list is only for an agent's tool")) }
                 return .sessionDigests(try await manager.listSessions(for: params.sessionID))
             case .sessionSend(let params):
-                guard isTool else { return .failure(ProtocolError(code: .permissionDenied, message: "session.send is only for an agent's tool")) }
+                guard tool != nil else { return .failure(ProtocolError(code: .permissionDenied, message: "session.send is only for an agent's tool")) }
                 return .sessionSent(try await manager.sendSessionMessage(params))
             case .heldMessageAnswer(let params):
                 // Person-only (`PersonOnly.candidate`): the gate admitted it.
@@ -279,7 +279,7 @@ public struct RequestHandler: RequestHandling {
                 return .linkPreview(try await linkPreview(params.url))
             case .sessionPreviewWorkspace(let params):
                 return .workspacePreview(try await manager.previewWorkspace(params))
-            case .sessionArchive(let params): return .session(try await archiveSession(params, byTool: isTool))
+            case .sessionArchive(let params): return .session(try await archiveSession(params, byTool: (tool != nil)))
             case .sessionUnarchive(let target):
                 return .session(try await manager.unarchiveSession(target))
             case .layoutApply(let params): return .session(try await applyLayout(params))
@@ -287,9 +287,9 @@ public struct RequestHandler: RequestHandling {
             case .browserOpen, .browserSetAppearance, .browserNavigate, .browserBack, .browserForward, .browserReload, .browserGeometry,
                 .browserInput, .browserZoom, .browserControl, .browserViewerAttach, .browserNativeAnswer,
                 .browserMediaAttach, .browserMediaDetach, .browserCdp, .browserInspectorOpen, .browserInspectorClose:
-                return try await handleBrowser(request, isTool: isTool, unverified: unverified, connection: connection, isRemote: isRemote)
+                return try await handleBrowser(request, isTool: tool != nil, unverified: unverified, connection: connection, isRemote: isRemote)
             case .browserSitesList, .browserSitesRevoke, .browserSitesAnswer, .browserSitesClear:
-                return try await handleBrowserSites(request, isTool: isTool)
+                return try await handleBrowserSites(request, isTool: tool != nil)
             case .personApprovalAnswer:
                 // Answered by the person gate (`PersonConnections.admit`); without one nothing raises approvals.
                 return .failure(ProtocolError(code: .notFound, message: "No such approval"))
@@ -318,13 +318,13 @@ public struct RequestHandler: RequestHandling {
                 .simulatorInput, .simulatorPointer, .simulatorScreenshot, .simulatorScreenshotRead, .simulatorRecover, .simulatorButton, .simulatorRotate,
                 .simulatorErase, .simulatorUITree, .simulatorApp, .simulatorText, .simulatorFold, .simulatorFrameImage, .simulatorEnsure,
                 .simulatorKeep, .simulatorServices:
-                return try await handleSimulator(request, connection: connection, isRemote: isRemote, isTool: isTool)
+                return try await handleSimulator(request, connection: connection, isRemote: isRemote, isTool: tool != nil)
             case .simulatorOpenTab, .simulatorSetTabDevice: return try await handleSimulatorTab(request)
             case .previewOpen(let params):
                 // #475: the read scope decides, and answers the stored form (one file, one tab). A tool's own open touches
                 // its path (#478, ADR 0004).
                 guard let files else { return .failure(ProtocolError(code: .invalidRequest, message: "File previews aren't available")) }
-                let path = try await files.previewPath(params.sessionID, path: params.path, touchedByCaller: isTool)
+                let path = try await files.previewPath(params.sessionID, path: params.path, touchedByCaller: (tool != nil))
                 return .previewTab(try await manager.openPreviewTab(path: path, region: params.region, in: params.sessionID))
             case .panelOpen, .panelSetState, .panelView, .panelAct, .panelTrust, .panelRefresh, .panelList, .panelCheck, .panelRenderAnswer, .panelCatalog,
                  .panelCustomize, .panelCompare, .panelKeepCustomized, .panelResetToBundled:

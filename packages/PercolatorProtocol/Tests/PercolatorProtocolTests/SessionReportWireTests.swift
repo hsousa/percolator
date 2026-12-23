@@ -17,7 +17,8 @@ import Testing
     private func makeSession() -> Session {
         Session(
             id: session, projectID: ProjectID(host: HostID(rawValue: "h"), local: "p"), name: "n", workspace: .root, status: .idle,
-            agents: [], createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
+            agents: [Agent(id: AgentID(host: HostID(rawValue: "h"), local: "a"), conversationID: nil, previousConversationIDs: [])],
+            createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
         )
     }
 
@@ -59,13 +60,13 @@ import Testing
 
     @Test func aSessionRoundTripsItsOutcome() throws {
         var reported = makeSession()
-        reported.outcome = SessionOutcome(state: .failed, summary: "tests red", at: Date(timeIntervalSince1970: 1))
+        reported.agents[0].outcome = SessionOutcome(state: .failed, summary: "tests red", at: Date(timeIntervalSince1970: 1))
         #expect(try decode(Session.self, try json(reported)).outcome == reported.outcome)
     }
 
     @Test func aMalformedOutcomeReadsNilInsteadOfFailingTheSession() throws {
         var reported = makeSession()
-        reported.outcome = SessionOutcome(state: .done, summary: "x", at: Date(timeIntervalSince1970: 1))
+        reported.agents[0].outcome = SessionOutcome(state: .done, summary: "x", at: Date(timeIntervalSince1970: 1))
         let text = try json(reported).replacingOccurrences(of: #""state":"done""#, with: #""state":"someday""#)
         #expect(try decode(Session.self, text).outcome == nil)
     }

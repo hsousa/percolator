@@ -59,10 +59,10 @@ public actor SessionManager {
     /// Agents whose Send now interrupted their turn, with the prompt it was for: that turn's end starts it whatever its
     /// outcome if still queued (`SessionManager+Queue`). Cleared by any dispatch and by the turn settling.
     var sendNowArmed: [AgentID: String] = [:]
-    /// Per session: its checkout as its last news turn started (#1366, `+Landing`); memory only.
-    var landingBaselines: [SessionID: LandingBaseline] = [:]
-    /// Sessions whose `handoff` was reported with work still unlanded (#1366, `+Landing`); memory only.
-    var handoffsAwaitingLanding: Set<SessionID> = []
+    /// Per agent: its session's checkout as its last news turn started (#1366, `+Landing`); memory only.
+    var landingBaselines: [AgentID: LandingBaseline] = [:]
+    /// Agents whose `handoff` was reported with work still unlanded (#1366, `+Landing`); memory only.
+    var handoffsAwaitingLanding: Set<AgentID> = []
     /// When each agent was last compacted by the context threshold (#905), for `autoCompactCooldown`.
     var autoCompactedAt: [AgentID: Date] = [:]
     /// Reads a large turn's final message before it is compacted (#1014); nil = no inference, compact as before.
@@ -613,18 +613,19 @@ public actor SessionManager {
         try await store.revealTab(params.surface, in: params.sessionID, selection: params.selection)
     }
 
-    /// A client is showing the session: clears its unread flag. Idempotent (no change publishes nothing). An archived
+    /// A client is showing the session's agent (every agent when none is named): clears its unread mark. An agent the
+    /// session doesn't have clears nothing. Idempotent (no change publishes nothing). An archived
     /// session is returned untouched: archiving cleared its flag already, and nothing writes to it any more.
-    public func markSeen(_ target: SessionTarget) async throws -> Session {
+    public func markSeen(_ target: SessionSeenParams) async throws -> Session {
         guard let current = await store.session(target.sessionID) else {
             throw ProtocolError(code: .notFound, message: "No such session \(target.sessionID)")
         }
         if current.status == .archived { return current }
         // A turn's unread still held for its background work (#747) is seen too.
-        await agents.dropHeldUnread(session: target.sessionID)
+        await agents.dropHeldUnread(session: target.sessionID, seen: target.agentID)
         do {
             // Checked again inside the store: an archive may have committed since the read above.
-            return try await store.updateSession(target.sessionID) { if $0.status != .archived { $0.unread = false } }
+            return try await store.updateSession(target.sessionID) { if $0.status != .archived { $0.markSeen(target.agentID) } }
         } catch {
             throw ProtocolError(code: .internalError, message: "Couldn't save the session: \(error.localizedDescription)")
         }
@@ -783,7 +784,7 @@ public actor SessionManager {
         let archived = try await store.updateSession(session.id) {
             $0.status = .archived
             $0.lastActivityAt = timestamp
-            $0.unread = false
+            $0.markSeen()
             // An archived session is never renamed again, and unarchive must not bring a re-title back (#303).
             $0.retitle = nil
             // Its plan ends with it (#1268): nothing pending is answered, no implicit item starts, unarchive starts without one.
@@ -880,12 +881,7 @@ public actor SessionManager {
             throw ProtocolError(code: .worktreeMissing, message: "\(session.name)'s worktree was removed, so it can't be restored.")
         }
         // The registry, not `account(_:)`: an account mid-removal whose removal then fails must keep its pin.
-        let stalePin: Bool
-        if let pin = session.accountID, !Account.isSystem(pin) {
-            stalePin = await !accounts.list().contains { $0.id == pin }
-        } else {
-            stalePin = false
-        }
+        let known = await Set(accounts.list().map(\.id))
         let timestamp = now()
         let restored: Session
         do {
@@ -895,9 +891,11 @@ public actor SessionManager {
                 guard $0.status == .archived else { return }
                 $0.status = .idle
                 $0.lastActivityAt = timestamp
-                $0.unread = false
+                $0.markSeen()
                 if let workspace { $0.workspace = workspace }
-                if stalePin { $0.accountID = nil }
+                for index in $0.agents.indices {
+                    if let pin = $0.agents[index].accountID, !Account.isSystem(pin), !known.contains(pin) { $0.agents[index].accountID = nil }
+                }
             }
         } catch {
             if let recheckout { await undoRecheckout(recheckout, of: session) }

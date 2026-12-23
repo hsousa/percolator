@@ -214,7 +214,7 @@ import Testing
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await project(f)
-        #expect(try await create(f, in: project, name: "a").accountID == nil)
+        #expect(try await create(f, in: project, name: "a").agents[0].accountID == nil)
     }
 
     @Test func aProjectThatInheritsTakesTheGlobal() async throws {
@@ -224,7 +224,7 @@ import Testing
         _ = try await f.accounts.setDefault(work.id)
         let project = try await project(f)
         #expect(project.defaultAccountID == nil)
-        #expect(try await create(f, in: project, name: "a").accountID == work.id)
+        #expect(try await create(f, in: project, name: "a").agents[0].accountID == work.id)
     }
 
     @Test func aProjectsExplicitDefaultBeatsTheGlobal() async throws {
@@ -234,7 +234,7 @@ import Testing
         _ = try await f.accounts.setDefault(work.id)
         let project = try await project(f)
         try await setProjectDefault(f, project, Account.defaultID)
-        #expect(try await create(f, in: project, name: "a").accountID == nil)
+        #expect(try await create(f, in: project, name: "a").agents[0].accountID == nil)
     }
 
     @Test func aProjectsAccountBeatsTheGlobal() async throws {
@@ -245,7 +245,7 @@ import Testing
         _ = try await f.accounts.setDefault(work.id)
         let project = try await project(f)
         try await setProjectDefault(f, project, other.id)
-        #expect(try await create(f, in: project, name: "a").accountID == other.id)
+        #expect(try await create(f, in: project, name: "a").agents[0].accountID == other.id)
     }
 
     @Test func removingAProjectsAccountMakesItInheritTheGlobal() async throws {
@@ -260,7 +260,7 @@ import Testing
         try await f.accountService().remove(other.id, force: false)
 
         #expect(await f.store.project(project.id)?.defaultAccountID == nil)
-        #expect(try await create(f, in: project, name: "a").accountID == work.id)
+        #expect(try await create(f, in: project, name: "a").agents[0].accountID == work.id)
     }
 
     @Test func aRequestForDefaultBeatsTheGlobal() async throws {
@@ -269,7 +269,7 @@ import Testing
         let work = try await f.accounts.create(label: "Work")
         _ = try await f.accounts.setDefault(work.id)
         let project = try await project(f)
-        #expect(try await create(f, in: project, name: "a", account: Account.defaultID).accountID == nil)
+        #expect(try await create(f, in: project, name: "a", account: Account.defaultID).agents[0].accountID == nil)
     }
 
     @Test func aDanglingGlobalIsUnavailableAndCreatesNoWorktree() async throws {

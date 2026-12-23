@@ -343,6 +343,6 @@ final class NewSessionTwoProvidersUITests: PercolatorUITestCase {
 
         let created = try await daemon.sessions().first { $0.projectID == seed.project.id && $0.name == "viacodex" }
         XCTAssertEqual(created?.agents.first?.resolvedProvider, ProviderID("codex"), "the session's agent isn't Codex's")
-        XCTAssertEqual(created?.accountID, codexID, "pinned to the picked account")
+        XCTAssertEqual(created?.agents.first?.accountID, codexID, "pinned to the picked account")
     }
 }

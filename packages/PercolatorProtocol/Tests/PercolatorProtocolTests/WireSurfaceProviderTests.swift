@@ -1376,5 +1376,5 @@ extension WireSurfaceTests {
             "LinkPreview": ["author", "date", "detail", "fetchedAt", "kind", "number", "state", "subtitle", "title", "url"],
             "LinkPreviewParams": ["url"],
         ],
-    ].merging(Dictionary(uniqueKeysWithValues: (142...224).map { ($0, providerFields142) })) { $1 }
+    ].merging(Dictionary(uniqueKeysWithValues: (142...225).map { ($0, providerFields142) })) { $1 }
 }

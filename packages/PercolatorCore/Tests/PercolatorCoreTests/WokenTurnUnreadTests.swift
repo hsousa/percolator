@@ -56,7 +56,7 @@ import PercolatorProtocol
         var events = f.hub.subscribe().makeAsyncIterator()
         try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "watch it"))
         _ = await events.statuses(of: session.id, from: .idle, until: .idle)
-        let seen = try await f.manager.markSeen(SessionTarget(sessionID: session.id))
+        let seen = try await f.manager.markSeen(SessionSeenParams(sessionID: session.id))
 
         var after = f.hub.subscribe().makeAsyncIterator()
         try f.fake.touch("go")
@@ -118,7 +118,7 @@ import PercolatorProtocol
         var events = f.hub.subscribe().makeAsyncIterator()
         try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "watch it"))
         _ = await events.statuses(of: session.id, from: .idle, until: .idle)
-        let seen = try await f.manager.markSeen(SessionTarget(sessionID: session.id))
+        let seen = try await f.manager.markSeen(SessionSeenParams(sessionID: session.id))
 
         var after = f.hub.subscribe().makeAsyncIterator()
         try f.fake.touch("go")

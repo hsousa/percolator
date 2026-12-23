@@ -67,7 +67,7 @@ public enum Request: Sendable, Equatable {
     case layoutApply(LayoutApplyParams)
     /// `layout.reveal`: show one open tab (un-collapsing its region) and push `layout.revealed`; answered `.session`. Added in 81 (#67).
     case layoutReveal(LayoutRevealParams)
-    case sessionMarkSeen(SessionTarget)
+    case sessionMarkSeen(SessionSeenParams)
     /// `session.runSetup`: a worktree session's `worktrees.setup` again (copy, link, a new Setup terminal); answered `.session`.
     /// Added in 191 (#1374, ADR 0047).
     case sessionRunSetup(SessionTarget)
@@ -828,7 +828,7 @@ public enum Request: Sendable, Equatable {
         case "link.preview": .linkPreview(try container.decode(LinkPreviewParams.self, forKey: key))
         case "layout.apply": .layoutApply(try container.decode(LayoutApplyParams.self, forKey: key))
         case "layout.reveal": .layoutReveal(try container.decode(LayoutRevealParams.self, forKey: key))
-        case "session.markSeen": .sessionMarkSeen(try container.decode(SessionTarget.self, forKey: key))
+        case "session.markSeen": .sessionMarkSeen(try container.decode(SessionSeenParams.self, forKey: key))
         case "session.runSetup": .sessionRunSetup(try container.decode(SessionTarget.self, forKey: key))
         case "session.visible": .sessionVisible(try container.decode(SessionVisibleParams.self, forKey: key))
         case "browser.open": .browserOpen(try container.decode(BrowserOpenParams.self, forKey: key))

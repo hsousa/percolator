@@ -2448,6 +2448,19 @@ extension WireSurfaceTests {
             "BranchInfo": ["checkedOutIn", "name"],
             "SetAccountParams": ["accountID", "restart", "sessionID"],
         ],
+        225: [
+            "Session": [
+                "accountID", "agents", "browserTabs", "createdAt", "git", "id", "lastActivityAt", "layout", "name", "namePending", "panelTabs", "previewTabs", "projectID",
+                "retitle", "simulatorTabs", "status", "terminals", "unread", "workspace", "xcode",
+            ],
+            "SessionCreateParams": ["accountID", "agentID", "attachments", "autoName", "name", "projectID", "prompt", "provider", "settings", "workspace"],
+            "SessionPreviewParams": ["name", "projectID", "prompt", "workspace"],
+            "WorkspacePreview": ["autoNamed", "branch", "directoryName", "kind", "name"],
+            "SessionRenameParams": ["branch", "name", "sessionID"],
+            "ProjectBranches": ["branches", "defaultBase"],
+            "BranchInfo": ["checkedOutIn", "name"],
+            "SetAccountParams": ["accountID", "agentID", "restart", "sessionID"],
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedPromptFirstFields() throws {
@@ -2457,9 +2470,10 @@ extension WireSurfaceTests {
         let host = HostID(rawValue: "h")
         let project = ProjectID(host: host, local: "p")
         let date = Date(timeIntervalSince1970: 0)
+        let agent = Agent(id: AgentID(host: host, local: "a"), conversationID: nil, previousConversationIDs: [], accountID: "acc", unread: true)
         var session = Session(
-            id: SessionID(host: host, local: "s"), projectID: project, name: "n", workspace: .root, status: .idle, agents: [],
-            createdAt: date, lastActivityAt: date, unread: true, accountID: AccountID("acc"), namePending: true,
+            id: SessionID(host: host, local: "s"), projectID: project, name: "n", workspace: .root, status: .idle, agents: [agent],
+            createdAt: date, lastActivityAt: date, namePending: true,
             git: GitSummary(branch: "main")
         )
         session.layout = session.effectiveLayout
@@ -2480,7 +2494,7 @@ extension WireSurfaceTests {
             "SessionRenameParams": keys(SessionRenameParams(sessionID: session.id, name: "n", branch: "b")),
             "ProjectBranches": keys(ProjectBranches(branches: [], defaultBase: "HEAD")),
             "BranchInfo": keys(BranchInfo(name: "b", checkedOutIn: "/x")),
-            "SetAccountParams": keys(SetAccountParams(sessionID: session.id, accountID: AccountID("acc"), restart: true)),
+            "SetAccountParams": keys(SetAccountParams(sessionID: session.id, accountID: AccountID("acc"), restart: true, agentID: agent.id)),
         ]
         #expect(Self.promptFirstFieldSurfaces[ProtocolVersion.current] == current)
         let encoded = try PercolatorJSON.encoder().encode(WorkspaceRequest.existingBranch(name: "x"))

@@ -8,9 +8,9 @@ import PercolatorProtocol
     func markSeenSendsTheRequestAndReturnsTheDaemonsSession() async throws {
         let project = Fixtures.project()
         var draft = Fixtures.session("main", in: project)
-        draft.unread = true
+        draft.agents[0].unread = true
         let session = draft
-        draft.unread = false
+        draft.agents[0].unread = false
         let seen = draft
         let link = ScriptedLink(welcome: Fixtures.welcome(projects: [project], sessions: [session])) { request in
             if case .sessionMarkSeen(let target) = request, target.sessionID == session.id { return .session(seen) }
@@ -24,7 +24,7 @@ import PercolatorProtocol
 
         let result = try await store.markSeen(session.id)
         #expect(result.unread == false)
-        #expect(link.intents == [.sessionMarkSeen(SessionTarget(sessionID: session.id))])
+        #expect(link.intents == [.sessionMarkSeen(SessionSeenParams(sessionID: session.id))])
         await store.stop()
     }
 

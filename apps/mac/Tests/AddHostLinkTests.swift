@@ -466,7 +466,8 @@ import Testing
         app.openURL(url)
         #expect(!scene.takeInvitation(from: app, active: false), "only the active window takes it")
         scene.confirmingAccountSwitch = SceneModel.AccountSwitch(
-            sessionID: SessionID(host: HostID(rawValue: "mac"), local: "s"), accountID: nil, accountName: "System")
+            sessionID: SessionID(host: HostID(rawValue: "mac"), local: "s"), agentID: AgentID(host: HostID(rawValue: "mac"), local: "a"), accountID: nil,
+            accountName: "System")
         #expect(!scene.takeInvitation(from: app, active: true))
         #expect(app.pendingInvitation == url.absoluteString, "kept until the confirmation goes")
         scene.confirmingAccountSwitch = nil

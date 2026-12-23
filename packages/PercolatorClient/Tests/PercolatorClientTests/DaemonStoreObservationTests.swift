@@ -115,7 +115,7 @@ import PercolatorProtocol
         let store = h.store
         let edits: [(inout Session) -> Void] = [
             { $0.name = "renamed" },
-            { $0.unread = true },
+            { $0.agents[0].unread = true },
             { $0.status = .stopped },
             { $0.agents[0].pendingRequest = PendingRequestSummary(requestID: "r", kind: .approval, tool: "Bash") },
             { $0.agents[0].turnStartedAt = Date(timeIntervalSince1970: 7) },
@@ -339,10 +339,10 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func setSessionAccountFiresThatSessionsKeyAndTheDictionary() async throws {
+    func setAgentAccountFiresThatSessionsKeyAndTheDictionary() async throws {
         let pinned: Session = {
             var session = Self.a
-            session.accountID = "work"
+            session.agents[0].accountID = "work"
             return session
         }()
         let link = ScriptedLink(welcome: Fixtures.welcome(projects: [Self.project], sessions: [Self.a, Self.b], seq: 1)) { request in
@@ -358,12 +358,12 @@ import PercolatorProtocol
         let readB = track { _ = store.session(Self.b.id) }
         let whole = track { _ = store.sessionsByID }
         let rows = track { readSidebar(store) }
-        try await store.setSessionAccount(Self.a.id, accountID: "work")
+        try await store.setAgentAccount(Self.a.agents[0].id, in: Self.a.id, accountID: "work")
         #expect(readA.value == 1)
         #expect(readB.value == 0)
         #expect(whole.value == 1)
         #expect(rows.value == 0)
-        #expect(store.session(Self.a.id)?.accountID == "work")
+        #expect(store.session(Self.a.id)?.agents[0].accountID == "work")
         await store.stop()
     }
 

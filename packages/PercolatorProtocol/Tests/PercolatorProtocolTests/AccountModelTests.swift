@@ -29,7 +29,7 @@ import Testing
         let session = try PercolatorJSON.decoder().decode(Session.self, from: Data(
             #"{"agents":[],"createdAt":"2026-10-14T17:46:40Z","id":"studio:s1","lastActivityAt":"2026-10-14T17:46:40Z","name":"n","projectID":"studio:p1","status":"idle","workspace":{"root":{}}}"#.utf8
         ))
-        #expect(session.accountID == nil)
+        #expect(session.agents.isEmpty)
         let project = try PercolatorJSON.decoder().decode(Project.self, from: Data(#"{"id":"studio:p1","isGitRepository":true,"name":"snout","path":"/s"}"#.utf8))
         #expect(project.defaultAccountID == nil)
         let snapshot = try PercolatorJSON.decoder().decode(Snapshot.self, from: Data(#"{"projects":[],"sessions":[]}"#.utf8))
@@ -39,12 +39,11 @@ import Testing
     }
 
     @Test func accountFieldsRoundTrip() throws {
-        var session = Session(
-            id: Self.session, projectID: Self.project, name: "n", workspace: .root, status: .idle, agents: [],
-            createdAt: Self.date, lastActivityAt: Self.date, accountID: "work"
+        let agent = Agent(id: AgentID(host: Self.host, local: "a1"), conversationID: nil, previousConversationIDs: [], accountID: "work")
+        let session = Session(
+            id: Self.session, projectID: Self.project, name: "n", workspace: .root, status: .idle, agents: [agent],
+            createdAt: Self.date, lastActivityAt: Self.date
         )
-        #expect(try PercolatorJSON.decoder().decode(Session.self, from: PercolatorJSON.encoder().encode(session)).accountID == "work")
-        session.accountID = nil
         let project = Project(id: Self.project, name: "n", path: "/", isGitRepository: false, defaultAccountID: "work")
         #expect(try PercolatorJSON.decoder().decode(Project.self, from: PercolatorJSON.encoder().encode(project)) == project)
         let snapshot = Snapshot(projects: [project], sessions: [session], accounts: [Self.account])

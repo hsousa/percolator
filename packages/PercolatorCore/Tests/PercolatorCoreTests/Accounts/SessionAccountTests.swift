@@ -32,8 +32,8 @@ func expectAccountError(_ code: ProtocolError.Code, sourceLocation: SourceLocati
         #expect(updated.defaultAccountID == work.id)
 
         let session = try await create(f, in: project)
-        #expect(session.accountID == work.id)
-        #expect(await f.store.session(session.id)?.accountID == work.id)
+        #expect(session.agents[0].accountID == work.id)
+        #expect(await f.store.session(session.id)?.agents[0].accountID == work.id)
     }
 
     @Test func anExplicitAccountOverridesTheProjectDefault() async throws {
@@ -44,15 +44,15 @@ func expectAccountError(_ code: ProtocolError.Code, sourceLocation: SourceLocati
         let project = try await project(f)
         _ = try await f.manager.setProjectDefaultAccount(SetProjectAccountParams(projectID: project.id, accountID: work.id))
 
-        #expect(try await create(f, in: project, name: "a", account: home.id).accountID == home.id)
+        #expect(try await create(f, in: project, name: "a", account: home.id).agents[0].accountID == home.id)
         // "default" is the person's own login: stored as no pin, not as the project's default.
-        #expect(try await create(f, in: project, name: "b", account: Account.defaultID).accountID == nil)
+        #expect(try await create(f, in: project, name: "b", account: Account.defaultID).agents[0].accountID == nil)
     }
 
     @Test func withNoDefaultsASessionHasNoPin() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        #expect(try await f.rootSession().accountID == nil)
+        #expect(try await f.rootSession().agents[0].accountID == nil)
     }
 
     @Test func anUnknownAccountIsUnavailable() async throws {
@@ -77,9 +77,9 @@ func expectAccountError(_ code: ProtocolError.Code, sourceLocation: SourceLocati
         let session = try await f.rootSession()
 
         let pinned = try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: work.id))
-        #expect(pinned.accountID == work.id)
+        #expect(pinned.agents[0].accountID == work.id)
         let back = try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: Account.defaultID))
-        #expect(back.accountID == nil)
+        #expect(back.agents[0].accountID == nil)
         _ = try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: work.id))
 
         // A conversation exists: Claude has it under this account's login, so the pin is fixed.
@@ -87,7 +87,7 @@ func expectAccountError(_ code: ProtocolError.Code, sourceLocation: SourceLocati
         await expectAccountError(.accountLocked) {
             try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: nil))
         }
-        #expect(await f.store.session(session.id)?.accountID == work.id)
+        #expect(await f.store.session(session.id)?.agents[0].accountID == work.id)
     }
 
     /// A first prompt that never launches Claude records no conversation, so the pin stays changeable.
@@ -115,7 +115,7 @@ func expectAccountError(_ code: ProtocolError.Code, sourceLocation: SourceLocati
         }
         #expect(await f.store.session(session.id)?.agents[0].conversationID == nil)
         let repinned = try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: nil))
-        #expect(repinned.accountID == nil)
+        #expect(repinned.agents[0].accountID == nil)
     }
 
     /// Claude starts but exits before the prompt is written (the runner's flush of `.turnStarted` is held until it
@@ -152,7 +152,7 @@ func expectAccountError(_ code: ProtocolError.Code, sourceLocation: SourceLocati
             }
         } else {
             #expect(stored == nil)
-            #expect(try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: nil)).accountID == nil)
+            #expect(try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: nil)).agents[0].accountID == nil)
         }
         await f.agents.setBeforeRecordForTesting(nil)
     }

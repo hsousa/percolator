@@ -32,8 +32,7 @@ enum DemoTranscriptSeed {
             }
             try await store.insert(Session(
                 id: sessionID, projectID: project.id, name: sample.name, workspace: .root, status: sample.status, agents: [agent],
-                createdAt: now.addingTimeInterval(Double(index) - 3600), lastActivityAt: now.addingTimeInterval(Double(-index)),
-                unread: false
+                createdAt: now.addingTimeInterval(Double(index) - 3600), lastActivityAt: now.addingTimeInterval(Double(-index))
             ))
             for event in sample.events { hub.publish(event, for: agentID) }
         }

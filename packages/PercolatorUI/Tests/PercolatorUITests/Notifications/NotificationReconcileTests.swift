@@ -159,7 +159,8 @@ import Testing
         #expect(await F.eventually { center.deliveredFetches == 1 })
         first.send(.sessionUpserted(Session(
             id: SessionID(host: P.host, local: "s"), projectID: P.project.id, name: "s", workspace: .root, status: .idle,
-            agents: [], createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0), unread: true)))
+            agents: [Agent(id: AgentID(host: P.host, local: "a"), conversationID: nil, previousConversationIDs: [], unread: true)],
+            createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0))))
         #expect(await F.eventually { store.lastSeq == 1 })
         #expect(await staysFalse(for: .milliseconds(50)) { center.deliveredFetches != 1 })
         first.drop()

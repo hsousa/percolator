@@ -152,7 +152,7 @@ import PercolatorProtocol
         let session = try await cutShort(f)
         let agent = session.agents[0].id
         // A pin to an account that no longer exists: refused before any launch.
-        try await f.store.updateSession(session.id) { $0.accountID = "gone" }
+        try await f.store.updateSession(session.id) { $0.agents[0].accountID = "gone" }
 
         try await f.manager.reconcile()
         await f.manager.continueInterruptedTurns()
@@ -197,7 +197,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make(recordTurns: true)
         defer { f.temp.remove() }
         let created = try await f.rootSession()
-        let session = try await f.store.updateSession(created.id) { $0.accountID = "gone" }
+        let session = try await f.store.updateSession(created.id) { $0.agents[0].accountID = "gone" }
         let agent = session.agents[0].id
         let log = try #require(await f.agents.queueLog(for: session))
         try log.write(PromptQueue(items: [QueuedPrompt(id: "q1", text: "held", queuedAt: ManagerFixture.now)]), for: agent, resume: true)

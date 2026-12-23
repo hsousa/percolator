@@ -89,7 +89,7 @@ extension ManagerFixture {
         try await service.remove(work.id, force: true)
         #expect(await service.list().isEmpty)
         // The pins dangle; nothing else is cleared.
-        #expect(await f.allSessions().allSatisfy { $0.accountID == work.id })
+        #expect(await f.allSessions().allSatisfy { $0.agents[0].accountID == work.id })
     }
 
     @Test func removeClearsProjectsDefaultingToTheAccount() async throws {
@@ -134,7 +134,7 @@ extension ManagerFixture {
         // Stopped, not archived; the pin dangles.
         let after = try #require(await f.store.session(pinned.id))
         #expect(after.status != .archived)
-        #expect(after.accountID == work.id)
+        #expect(after.agents[0].accountID == work.id)
     }
 
     @Test func refreshReturnsTheStoredAccount() async throws {

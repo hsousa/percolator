@@ -30,7 +30,7 @@ public struct SidebarModel: Equatable, Sendable {
         /// Tasks the session's agents are running.
         public let runningTasks: Int
         public let glyph: GlyphState
-        /// What the session's agent reported (`Session.outcome`, #698); cleared by the next turn.
+        /// What the session's agents reported (`Session.outcome`, #698); an agent's next turn clears its own.
         public let outcome: SessionOutcome?
         /// When the running turn started (earliest across the session's agents); nil when none runs.
         public let turnStartedAt: Date?

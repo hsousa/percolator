@@ -18,20 +18,18 @@ public enum SidebarRowInputs {
         return nil
     }
 
-    /// The session's account, only when it isn't the effective default for its provider (or needs attention).
+    /// The account of the session's `AccountDisplay.rowAgent`, only when it isn't the effective default for its provider (or needs attention).
     public static func account(
         for session: Session, projectDefault: AccountID?, globalDefaults: [ProviderID: AccountID], accounts: [Account],
         providerName: (ProviderID) -> String
     ) -> SidebarAccountBadge? {
-        guard ProviderAccounts.showsBadge(
-            for: session, projectDefault: projectDefault, globalDefaults: globalDefaults, in: accounts)
+        guard let agent = AccountDisplay.rowAgent(of: session, in: accounts), ProviderAccounts.showsBadge(
+            for: agent, projectDefault: projectDefault, globalDefaults: globalDefaults, in: accounts)
         else { return nil }
         return SidebarAccountBadge(
-            label: AccountDisplay.label(for: session.accountID, in: accounts),
-            needsAttention: AccountDisplay.status(
-                for: session.accountID, in: accounts, provider: ProviderAccounts.provider(of: session)) != .ok,
-            providerName: providerName(
-                ProviderDisplay.badgeProvider(accountID: session.accountID, accounts: accounts, agents: session.agents))
+            label: AccountDisplay.label(for: agent.accountID, in: accounts),
+            needsAttention: AccountDisplay.status(for: agent.accountID, in: accounts, provider: agent.resolvedProvider) != .ok,
+            providerName: providerName(ProviderDisplay.badgeProvider(for: agent, accounts: accounts))
         )
     }
 

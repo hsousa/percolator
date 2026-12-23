@@ -52,12 +52,12 @@ import Testing
         try await f.installForkSource(source)
         let settings = AgentSettings(model: "opus", effort: "high", permissionMode: "plan")
         try await f.store.updateSession(source.id) {
-            $0.accountID = Account.systemID(for: .claude)
+            $0.agents[0].accountID = Account.systemID(for: .claude)
             $0.agents[0].settings = settings
             $0.xcode = "27.3 beta 2"
         }
         let fork = try await f.fork(source).session
-        #expect(fork.accountID == Account.systemID(for: .claude))
+        #expect(fork.agents[0].accountID == Account.systemID(for: .claude))
         #expect(fork.xcode == "27.3 beta 2")
         #expect(fork.agents[0].settings == settings)
         #expect(fork.agents[0].resolvedProvider == .claude)
@@ -217,7 +217,7 @@ import Testing
         let restored = try #require(await reloaded.session(fork.id))
         #expect(restored.agents[0].conversationID == newID)
         #expect(restored.workspace == fork.workspace)
-        #expect(restored.accountID == fork.accountID)
+        #expect(restored.agents[0].accountID == fork.agents[0].accountID)
 
         // A fresh launch (as after a restart) resumes it: the id is stored and its transcript exists.
         await f.agents.stop([fork.agents[0].id])

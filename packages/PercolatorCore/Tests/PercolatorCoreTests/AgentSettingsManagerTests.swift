@@ -492,7 +492,7 @@ extension ManagerFixture {
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let id = session.agents[0].id
-        try await f.store.updateSession(session.id) { $0.accountID = "work" }
+        try await f.store.updateSession(session.id) { $0.agents[0].accountID = "work" }
 
         // A window with no usage yet shows nothing (not 0%); the next usage report takes it.
         await f.agents.recordForTesting(.contextWindow(1000, model: nil), agent: id, session: session.id)
@@ -526,7 +526,7 @@ extension ManagerFixture {
             let made = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: name, workspace: .root)).session
             return try await f.store.updateSession(made.id) { session in
                 session.agents[0].provider = provider
-                session.accountID = pin
+                session.agents[0].accountID = pin
             }
         }
         let claude = try await session("claude", provider: .claude, pin: nil)
@@ -550,7 +550,7 @@ extension ManagerFixture {
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let account = try await f.accounts.create(label: "Work")
-        try await f.store.updateSession(session.id) { $0.accountID = account.id }
+        try await f.store.updateSession(session.id) { $0.agents[0].accountID = account.id }
         try f.fake.enqueue([
             "#control " + FakeLine.initializeResponse(models: [ModelInfo(value: "opus", displayName: "Opus")], mode: "default", plan: "Claude Max"),
             "#control-silent",

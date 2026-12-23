@@ -365,6 +365,12 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
     /// The running provider process takes a message into a running turn (#1512: a CLI that can); nil when it can't, or none
     /// runs. Live only (cleared at the process's exit and at daemon restart). Added in 216.
     public var deliversMidTurn: Bool?
+    /// The account this agent runs under; nil is its provider's System account. Added in 225 (#1454; the session's before).
+    public var accountID: AccountID?
+    /// A turn of this agent finished that no client has viewed yet; `session.markSeen` clears it. Added in 225 (#1454).
+    public var unread: Bool
+    /// What this agent reported (`session.report`); nil until it does and after its next turn starts. Added in 225 (#1454).
+    public var outcome: SessionOutcome?
 
     /// `provider`, with nil read as Claude.
     public var resolvedProvider: ProviderID { provider ?? .claude }
@@ -378,7 +384,8 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         turn: AgentTurnState? = nil, limit: AgentLimit? = nil,
         settings: AgentSettings? = nil, effective: AgentSettings? = nil, context: ContextUsage? = nil, runningTasks: Int? = nil,
         provider: ProviderID? = nil, turnStartedAt: Date? = nil, pendingRequest: PendingRequestSummary? = nil,
-        modelProblem: AgentModelProblem? = nil, deliversMidTurn: Bool? = nil
+        modelProblem: AgentModelProblem? = nil, deliversMidTurn: Bool? = nil, accountID: AccountID? = nil, unread: Bool = false,
+        outcome: SessionOutcome? = nil
     ) {
         self.id = id
         self.conversationID = conversationID
@@ -395,11 +402,14 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         self.pendingRequest = pendingRequest
         self.modelProblem = modelProblem
         self.deliversMidTurn = deliversMidTurn
+        self.accountID = accountID
+        self.unread = unread
+        self.outcome = outcome
     }
 
-    private enum CodingKeys: String, CodingKey {
+    fileprivate enum CodingKeys: String, CodingKey {
         case id, conversationID, previousConversationIDs, lastExit, turn, limit, settings, effective, context, runningTasks, provider
-        case turnStartedAt, pendingRequest, modelProblem, deliversMidTurn
+        case turnStartedAt, pendingRequest, modelProblem, deliversMidTurn, accountID, unread, outcome
         /// Read only: the names before #220, still found in older state files and from older peers.
         case legacyConversationID = "claudeSessionID", legacyPreviousConversationIDs = "previousClaudeSessionIDs"
     }
@@ -425,6 +435,10 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         pendingRequest = (try? container.decodeIfPresent(PendingRequestSummary.self, forKey: .pendingRequest)) ?? nil
         modelProblem = (try? container.decodeIfPresent(AgentModelProblem.self, forKey: .modelProblem)) ?? nil
         deliversMidTurn = (try? container.decodeIfPresent(Bool.self, forKey: .deliversMidTurn)) ?? nil
+        // Strict, as the session's was: a pin that can't be read never runs the agent under another login.
+        accountID = try container.decodeIfPresent(AccountID.self, forKey: .accountID)
+        unread = (try? container.decodeIfPresent(Bool.self, forKey: .unread)) == true
+        outcome = (try? container.decodeIfPresent(SessionOutcome.self, forKey: .outcome)) ?? nil
         // Missing or null is Claude; any other non-string is an unknown provider (never Claude, never a failed file).
         if (try? container.decodeNil(forKey: .provider)) ?? true {
             provider = nil
@@ -451,6 +465,10 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         try container.encodeIfPresent(pendingRequest, forKey: .pendingRequest)
         try container.encodeIfPresent(modelProblem, forKey: .modelProblem)
         try container.encodeIfPresent(deliversMidTurn, forKey: .deliversMidTurn)
+        try container.encodeIfPresent(accountID, forKey: .accountID)
+        // Always written: its presence says the agent carries its own state (`Session.init(from:)`).
+        try container.encode(unread, forKey: .unread)
+        try container.encodeIfPresent(outcome, forKey: .outcome)
     }
 }
 
@@ -482,10 +500,6 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
     public var lastActivityAt: Date
     /// Nil until the first layout change; read it through `effectiveLayout`.
     public var layout: SessionLayout?
-    /// A turn finished that no client has viewed yet; `session.markSeen` clears it.
-    public var unread: Bool
-    /// The account this session's agents run under; nil means the default account.
-    public var accountID: AccountID?
     /// True while the daemon's one-shot may still rename the session; added in 37.
     public var namePending: Bool?
     /// Pending re-name from more context; nil when none. Added in 62 (#303).
@@ -500,8 +514,6 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
     public var previewTabs: [PreviewTab]?
     /// The session's panel tabs (ADR 0050); nil when it has none. Malformed entries are dropped. Added in 202 (#1416).
     public var panelTabs: [PanelTab]?
-    /// What the session's agent reported (`session.report`); nil until it does and after the next turn starts. Added in 122 (#698).
-    public var outcome: SessionOutcome?
     /// The session that spawned this one (`session.spawn`); nil for every other session, and after a detach. Added in 123 (#699).
     public var parentID: SessionID?
     /// This session's Xcode (ADR 0031), over the project's: a version or build, never a path; set by `session.setXcode`,
@@ -528,8 +540,6 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         createdAt: Date,
         lastActivityAt: Date,
         layout: SessionLayout? = nil,
-        unread: Bool = false,
-        accountID: AccountID? = nil,
         namePending: Bool? = nil,
         retitle: Retitle? = nil,
         git: GitSummary? = nil,
@@ -537,7 +547,6 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         simulatorTabs: [SimulatorTab]? = nil,
         previewTabs: [PreviewTab]? = nil,
         panelTabs: [PanelTab]? = nil,
-        outcome: SessionOutcome? = nil,
         parentID: SessionID? = nil,
         xcode: String? = nil,
         plan: SpawnPlan? = nil,
@@ -554,8 +563,6 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         self.createdAt = createdAt
         self.lastActivityAt = lastActivityAt
         self.layout = layout
-        self.unread = unread
-        self.accountID = accountID
         self.namePending = namePending
         self.retitle = retitle
         self.git = git
@@ -563,7 +570,6 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         self.simulatorTabs = simulatorTabs
         self.previewTabs = previewTabs
         self.panelTabs = panelTabs
-        self.outcome = outcome
         self.parentID = parentID
         self.xcode = xcode
         self.plan = plan
@@ -589,8 +595,6 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         createdAt = try container.decode(Date.self, forKey: .createdAt)
         lastActivityAt = try container.decode(Date.self, forKey: .lastActivityAt)
         layout = try container.decodeIfPresent(SessionLayout.self, forKey: .layout)
-        unread = try container.decodeIfPresent(Bool.self, forKey: .unread) ?? false
-        accountID = try container.decodeIfPresent(AccountID.self, forKey: .accountID)
         namePending = try container.decodeIfPresent(Bool.self, forKey: .namePending)
         retitle = (try? container.decodeIfPresent(Retitle.self, forKey: .retitle)) ?? nil
         git = (try? container.decodeIfPresent(GitSummary.self, forKey: .git)) ?? nil
@@ -598,13 +602,60 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         simulatorTabs = (try? container.decodeIfPresent([SimulatorTab].self, forKey: .simulatorTabs)) ?? nil
         previewTabs = container.decodeLossyPreviewTabs(forKey: .previewTabs)
         panelTabs = container.decodeLossyPanelTabs(forKey: .panelTabs)
-        outcome = (try? container.decodeIfPresent(SessionOutcome.self, forKey: .outcome)) ?? nil
         parentID = (try? container.decodeIfPresent(SessionID.self, forKey: .parentID)) ?? nil
         xcode = (try? container.decodeIfPresent(String.self, forKey: .xcode)) ?? nil
         // A `spawnBudget` (123-151, ADR 0023) is ignored.
         plan = (try? container.decodeIfPresent(SpawnPlan.self, forKey: .plan)) ?? nil
         spawnGrant = (try? container.decodeIfPresent(PlanApproval.self, forKey: .spawnGrant)) ?? nil
         startHead = ((try? container.decodeIfPresent(String.self, forKey: .startHead)) ?? nil).flatMap { DiffCommit.isValidSHA($0) ? $0 : nil }
+        try adoptSessionWideState(from: container)
+    }
+
+    /// Before 225 the account, the unread mark and the outcome were the session's: state files and older peers then hand
+    /// them to every agent. Agents that carry their own `unread` key win over the session-level values, which are derived.
+    private mutating func adoptSessionWideState(from container: KeyedDecodingContainer<CodingKeys>) throws {
+        guard !agents.isEmpty else { return }
+        var stored = try container.nestedUnkeyedContainer(forKey: .agents)
+        guard try !stored.nestedContainer(keyedBy: Agent.CodingKeys.self).contains(.unread) else { return }
+        let account = try container.decodeIfPresent(AccountID.self, forKey: .accountID)
+        let unread = try container.decodeIfPresent(Bool.self, forKey: .unread) ?? false
+        let outcome = (try? container.decodeIfPresent(SessionOutcome.self, forKey: .outcome)) ?? nil
+        for index in agents.indices {
+            agents[index].accountID = account
+            agents[index].unread = unread
+            agents[index].outcome = outcome
+        }
+    }
+
+    /// `unread`, `accountID` and `outcome` are written for peers before 225, which read them from the session; nothing at
+    /// 225 or later reads them back.
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(projectID, forKey: .projectID)
+        try container.encode(name, forKey: .name)
+        try container.encode(workspace, forKey: .workspace)
+        try container.encode(status, forKey: .status)
+        try container.encode(agents, forKey: .agents)
+        try container.encode(terminals, forKey: .terminals)
+        try container.encode(createdAt, forKey: .createdAt)
+        try container.encode(lastActivityAt, forKey: .lastActivityAt)
+        try container.encodeIfPresent(layout, forKey: .layout)
+        try container.encode(unread, forKey: .unread)
+        try container.encodeIfPresent(agents.first?.accountID, forKey: .accountID)
+        try container.encodeIfPresent(namePending, forKey: .namePending)
+        try container.encodeIfPresent(retitle, forKey: .retitle)
+        try container.encodeIfPresent(git, forKey: .git)
+        try container.encodeIfPresent(browserTabs, forKey: .browserTabs)
+        try container.encodeIfPresent(simulatorTabs, forKey: .simulatorTabs)
+        try container.encodeIfPresent(previewTabs, forKey: .previewTabs)
+        try container.encodeIfPresent(panelTabs, forKey: .panelTabs)
+        try container.encodeIfPresent(outcome, forKey: .outcome)
+        try container.encodeIfPresent(parentID, forKey: .parentID)
+        try container.encodeIfPresent(xcode, forKey: .xcode)
+        try container.encodeIfPresent(plan, forKey: .plan)
+        try container.encodeIfPresent(spawnGrant, forKey: .spawnGrant)
+        try container.encodeIfPresent(startHead, forKey: .startHead)
     }
 }
 

@@ -748,7 +748,7 @@ import UniformTypeIdentifiers
         defer { f.base.temp.remove() }
         let account = try await f.base.accounts.create(label: "Codex work", provider: .codex)
         let session = try await f.codexSession(accountID: account.id)
-        #expect(session.accountID == account.id)
+        #expect(session.agents[0].accountID == account.id)
         // The pre-turn check finds the account signed in (the recording's own read, before its thread, said null);
         // the turn then fails on Codex's 401.
         try f.codex.enqueue(try Self.withAccountCheck(FakeCodex.scenario("auth-failure", dropping: ["account/read"]), answer: Self.signedIn))
@@ -779,7 +779,7 @@ import UniformTypeIdentifiers
         let systemID = Account.systemID(for: .codex)
         await f.base.store.setSystemAccounts([Account(id: systemID, provider: "codex", label: "System", createdAt: Date(timeIntervalSince1970: 0))])
         let session = try await f.codexSession()
-        #expect(session.accountID == nil)
+        #expect(session.agents[0].accountID == nil)
         try f.codex.enqueue(try FakeCodex.scenario("auth-failure", dropping: ["account/read"]))
         var events = f.base.hub.subscribe().makeAsyncIterator()
 
@@ -862,7 +862,7 @@ import UniformTypeIdentifiers
         #expect(old != Self.turnThread)
 
         let switched = try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: home.id, restart: true))
-        #expect(switched.accountID == home.id)
+        #expect(switched.agents[0].accountID == home.id)
         #expect(switched.agents[0].conversationID == nil)
         #expect(switched.agents[0].previousConversationIDs == [old])
         #expect(await f.eventually { await !f.agents.isProcessRunning(agentID) })

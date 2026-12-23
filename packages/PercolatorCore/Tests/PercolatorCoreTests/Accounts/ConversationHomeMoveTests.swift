@@ -161,10 +161,11 @@ import Testing
     private static let host = HostID(rawValue: "h")
 
     private func session(_ id: String, account: AccountID?, agents: [Agent]) -> Session {
-        Session(
+        var agents = agents
+        for index in agents.indices { agents[index].accountID = account }
+        return Session(
             id: SessionID(host: Self.host, local: id), projectID: ProjectID(host: Self.host, local: "p"), name: id, workspace: .root,
-            status: .idle, agents: agents, createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0),
-            accountID: account
+            status: .idle, agents: agents, createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
         )
     }
 

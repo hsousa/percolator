@@ -19,7 +19,7 @@ import PercolatorProtocol
         session.parentID = parent.map(id)
         session.plan = plan
         if let kind { session.agents[0].pendingRequest = PendingRequestSummary(requestID: "r-\(name)", kind: kind, tool: "Bash", detail: "ls") }
-        if let outcome { session.outcome = SessionOutcome(state: outcome, summary: "s", at: now) }
+        if let outcome { session.agents[0].outcome = SessionOutcome(state: outcome, summary: "s", at: now) }
         return session
     }
 

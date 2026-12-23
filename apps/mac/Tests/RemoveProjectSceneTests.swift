@@ -249,7 +249,7 @@ import Testing
         )
         model.confirmingArchive = SceneModel.ArchiveAsk(session: doomed)
         model.dirtyArchive = SceneModel.PendingArchive(session: doomed, refusal: ArchiveRefusal(.uncommittedChanges, session: doomed))
-        model.confirmingAccountSwitch = SceneModel.AccountSwitch(sessionID: doomed.id, accountID: nil, accountName: "System")
+        model.confirmingAccountSwitch = SceneModel.AccountSwitch(sessionID: doomed.id, agentID: AgentID(host: HostID(rawValue: "h"), local: "a"), accountID: nil, accountName: "System")
         model.closeConfirmation = TabCloseConfirmation(closing: .agent(agent), in: doomed)
         model.confirmingRemoveProject = RemoveProjectConfirmation(project: Self.project, sessions: [doomed])
         model.removeProjectKept = RemoveProjectKept(projectName: "demo", worktrees: [KeptWorktree(path: "/w", reason: .dirty)])

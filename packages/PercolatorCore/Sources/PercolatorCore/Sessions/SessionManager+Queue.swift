@@ -14,8 +14,8 @@ extension SessionManager {
         await agents.setTurnSettledHandler { [weak self] agentID, sessionID, succeeded, housekeeping, turn in
             await self?.turnSettled(agentID, session: sessionID, succeeded: succeeded, housekeeping: housekeeping, turn: turn)
         }
-        await agents.setTurnStartedHandler { [weak self] _, sessionID in
-            await self?.takeLandingBaseline(sessionID)
+        await agents.setTurnStartedHandler { [weak self] agentID, sessionID in
+            await self?.takeLandingBaseline(agentID, session: sessionID)
         }
         await installChildEventHooks()
         await agents.setLimitResetHandler { [weak self] agentID, sessionID in

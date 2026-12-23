@@ -134,9 +134,10 @@ enum RemoteNames {
         // #1419: a panel tab's title and badge come from a remote panel program.
         session.panelTabs = session.panelTabs?.map(clean)
         // #698: the agent's one-line report is shown in the sidebar tooltip.
-        if var outcome = session.outcome {
+        for index in session.agents.indices {
+            guard var outcome = session.agents[index].outcome else { continue }
             outcome.summary = DeviceName.cleaned(outcome.summary)
-            session.outcome = outcome
+            session.agents[index].outcome = outcome
         }
         return session
     }

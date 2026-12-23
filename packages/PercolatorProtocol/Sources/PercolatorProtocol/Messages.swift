@@ -857,7 +857,19 @@ public struct AgentHistoryPage: Codable, Hashable, Sendable {
     }
 }
 
-/// Params for requests that only name a session (`session.markSeen`, `diff.subscribe`, `diff.unsubscribe`).
+/// `session.markSeen`: a client is showing `agentID` (225, #1454); nil is every agent of the session. A malformed `agentID`
+/// fails the request: it never reads as every agent.
+public struct SessionSeenParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var agentID: AgentID?
+
+    public init(sessionID: SessionID, agentID: AgentID? = nil) {
+        self.sessionID = sessionID
+        self.agentID = agentID
+    }
+}
+
+/// Params for requests that only name a session (`diff.subscribe`, `diff.unsubscribe`).
 public struct SessionTarget: Codable, Hashable, Sendable {
     public var sessionID: SessionID
     public init(sessionID: SessionID) { self.sessionID = sessionID }
@@ -1069,17 +1081,20 @@ public struct AccountLoginResult: Codable, Hashable, Sendable {
     }
 }
 
-/// `session.setAccount`: nil goes back to the default account. `restart` (protocol 41) allows switching a session that
-/// already has a conversation: every agent's conversation is cleared first (as `agent.clear`), then the pin changes.
+/// `session.setAccount`: nil goes back to the default account. `restart` (protocol 41) allows switching an agent that
+/// already has a conversation: it is cleared first (as `agent.clear`), then the pin changes. `agentID` (225, #1454) names
+/// the agent; nil is the session's only one (a session with several refuses it, `invalidRequest`).
 public struct SetAccountParams: Codable, Hashable, Sendable {
     public var sessionID: SessionID
     public var accountID: AccountID?
     public var restart: Bool?
+    public var agentID: AgentID?
 
-    public init(sessionID: SessionID, accountID: AccountID?, restart: Bool? = nil) {
+    public init(sessionID: SessionID, accountID: AccountID?, restart: Bool? = nil, agentID: AgentID? = nil) {
         self.sessionID = sessionID
         self.accountID = accountID
         self.restart = restart
+        self.agentID = agentID
     }
 }
 

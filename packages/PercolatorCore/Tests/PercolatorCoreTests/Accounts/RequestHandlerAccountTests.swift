@@ -42,11 +42,11 @@ import Testing
         guard case let .sessionCreated(sessionCreated) = await h.handle(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))), case let session = sessionCreated.session else {
             Issue.record("expected a session"); return
         }
-        #expect(session.accountID == work.id)
+        #expect(session.agents[0].accountID == work.id)
         guard case let .session(repinned) = await h.handle(.sessionSetAccount(SetAccountParams(sessionID: session.id, accountID: nil))) else {
             Issue.record("expected a session"); return
         }
-        #expect(repinned.accountID == nil)
+        #expect(repinned.agents[0].accountID == nil)
 
         try f.fake.enqueue(FakeLine.loginOpening + ["#partial Paste code here if prompted > ", "#await", "#waitfile done", "#exit 0"])
         guard case let .accountLoginURL(link) = await h.handle(.accountLogin(AccountLoginParams(accountID: work.id, isNewAccount: false))) else {

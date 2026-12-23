@@ -413,7 +413,7 @@ import PercolatorProtocol
         _ = try await rig.f.store.updateSession(rig.recipient.id) {
             $0.parentID = rig.sender.id
             $0.git = GitSummary(branch: "fix-a", additions: 3)
-            $0.outcome = SessionOutcome(state: .done, summary: "fixed", at: ManagerFixture.now)
+            $0.agents[0].outcome = SessionOutcome(state: .done, summary: "fixed", at: ManagerFixture.now)
         }
         let digests = try await rig.f.manager.listSessions(for: rig.sender.id).sessions
         #expect(Set(digests.map(\.name)) == ["epic", "fix-a"])

@@ -9,31 +9,31 @@ import Testing
     static let host = HostID(rawValue: "h")
 
     static func session(started: Bool, accountID: AccountID? = nil) -> Session {
-        let agent = Agent(id: AgentID(host: host, local: "a"), conversationID: started ? "conv" : nil, previousConversationIDs: [])
+        let agent = Agent(id: AgentID(host: host, local: "a"), conversationID: started ? "conv" : nil, previousConversationIDs: [], accountID: accountID)
         return Session(
             id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "main",
             workspace: .root, status: .idle, agents: [agent],
-            createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0), accountID: accountID
+            createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
         )
     }
 
     @Test func aStartedSessionAsksBeforeMovingToAnotherAccount() {
-        #expect(SessionAccountMenu.needsConfirmation(session: Self.session(started: true, accountID: "work"), target: "home"))
-        #expect(SessionAccountMenu.needsConfirmation(session: Self.session(started: true, accountID: "work"), target: nil))
-        #expect(SessionAccountMenu.needsConfirmation(session: Self.session(started: true), target: "work"))
+        #expect(SessionAccountMenu.needsConfirmation(agent: Self.session(started: true, accountID: "work").agents[0], target: "home"))
+        #expect(SessionAccountMenu.needsConfirmation(agent: Self.session(started: true, accountID: "work").agents[0], target: nil))
+        #expect(SessionAccountMenu.needsConfirmation(agent: Self.session(started: true).agents[0], target: "work"))
     }
 
     @Test func choosingTheSameAccountNeverAsks() {
-        #expect(!SessionAccountMenu.needsConfirmation(session: Self.session(started: true, accountID: "work"), target: "work"))
+        #expect(!SessionAccountMenu.needsConfirmation(agent: Self.session(started: true, accountID: "work").agents[0], target: "work"))
         // No pin and System's id are the same choice.
-        #expect(!SessionAccountMenu.needsConfirmation(session: Self.session(started: true), target: nil))
-        #expect(!SessionAccountMenu.needsConfirmation(session: Self.session(started: true), target: Account.defaultID))
-        #expect(!SessionAccountMenu.needsConfirmation(session: Self.session(started: true, accountID: Account.defaultID), target: nil))
+        #expect(!SessionAccountMenu.needsConfirmation(agent: Self.session(started: true).agents[0], target: nil))
+        #expect(!SessionAccountMenu.needsConfirmation(agent: Self.session(started: true).agents[0], target: Account.defaultID))
+        #expect(!SessionAccountMenu.needsConfirmation(agent: Self.session(started: true, accountID: Account.defaultID).agents[0], target: nil))
     }
 
     @Test func aSessionWithNoConversationSwitchesAtOnce() {
-        #expect(!SessionAccountMenu.needsConfirmation(session: Self.session(started: false, accountID: "work"), target: "home"))
-        #expect(!SessionAccountMenu.needsConfirmation(session: Self.session(started: false), target: "work"))
+        #expect(!SessionAccountMenu.needsConfirmation(agent: Self.session(started: false, accountID: "work").agents[0], target: "home"))
+        #expect(!SessionAccountMenu.needsConfirmation(agent: Self.session(started: false).agents[0], target: "work"))
     }
 
     /// A daemon whose snapshot holds `session`; records each `session.setAccount` and answers with the session.
@@ -80,14 +80,15 @@ import Testing
         let store = await Self.connectedStore(link)
         let scene = SceneModel()
         // Judged on the store's session, not the caller's (a stale copy with no conversation would skip the question).
-        SessionAccountMenu.setAccount(nil, for: session.id, store: store, scene: scene)
-        #expect(scene.confirmingAccountSwitch == SceneModel.AccountSwitch(sessionID: session.id, accountID: nil, accountName: "System"))
+        SessionAccountMenu.setAccount(nil, for: session.agents[0].id, in: session.id, store: store, scene: scene)
+        #expect(scene.confirmingAccountSwitch == SceneModel.AccountSwitch(sessionID: session.id, agentID: session.agents[0].id, accountID: nil, accountName: "System"))
         let pending = try #require(scene.confirmingAccountSwitch)
         SessionAccountMenu.confirmSwitch(pending, store: store, scene: scene)
         #expect(await HostScopeFixtures.eventually { link.setAccounts.count == 1 })
         // Exactly one: the question itself sent nothing.
         #expect(link.setAccounts.count == 1)
         #expect(link.setAccounts.first?.restart == true)
+        #expect(link.setAccounts.first?.agentID == session.agents[0].id)
         #expect(link.setAccounts.first?.accountID == nil)
         await store.stop()
     }
@@ -100,12 +101,12 @@ import Testing
         let link = AccountLink(session: session)
         let store = await Self.connectedStore(link)
         let scene = SceneModel()
-        SessionAccountMenu.setAccount(target, for: session.id, store: store, scene: scene)
+        SessionAccountMenu.setAccount(target, for: session.agents[0].id, in: session.id, store: store, scene: scene)
         #expect(scene.confirmingAccountSwitch == nil)
 
         // A later confirmed switch is the only request: had the same-account choice sent one, it would be queued first.
         SessionAccountMenu.confirmSwitch(
-            SceneModel.AccountSwitch(sessionID: session.id, accountID: "home", accountName: "Home"), store: store, scene: scene
+            SceneModel.AccountSwitch(sessionID: session.id, agentID: session.agents[0].id, accountID: "home", accountName: "Home"), store: store, scene: scene
         )
         #expect(await HostScopeFixtures.eventually { link.setAccounts.count == 1 })
         #expect(link.setAccounts.map(\.accountID) == ["home"])
@@ -117,7 +118,7 @@ import Testing
         let link = AccountLink(session: session)
         let store = await Self.connectedStore(link)
         let scene = SceneModel()
-        SessionAccountMenu.setAccount("work", for: session.id, store: store, scene: scene)
+        SessionAccountMenu.setAccount("work", for: session.agents[0].id, in: session.id, store: store, scene: scene)
         #expect(scene.confirmingAccountSwitch == nil)
         #expect(await HostScopeFixtures.eventually { link.setAccounts.count == 1 })
         #expect(link.setAccounts.first?.accountID == "work")

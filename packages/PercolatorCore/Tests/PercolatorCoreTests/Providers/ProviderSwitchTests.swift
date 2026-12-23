@@ -43,7 +43,7 @@ import PercolatorProtocol
         let stored = try #require(await f.store.session(session.id))
         #expect(stored.agents[0] == switched)
         // The pin is what a new alt session would get: alt's System account.
-        #expect(stored.accountID == nil || stored.accountID.map { Account.systemProvider(of: $0) } == Self.alt)
+        #expect(stored.agents[0].accountID == nil || stored.agents[0].accountID.map { Account.systemProvider(of: $0) } == Self.alt)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -94,15 +94,19 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aSessionWithAnotherAgentIsRefused() async throws {
+    func anotherAgentOfTheSessionKeepsItsProviderAndAccount() async throws {
         let f = try await Self.fixture()
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         var copy = session.agents[0]
         copy.id = AgentID(host: ManagerFixture.host, local: "second")
+        copy.accountID = "work"
+        copy.settings = AgentSettings(model: "opus")
         let second = copy
         try await f.store.updateSession(session.id) { $0.agents.append(second) }
-        #expect(await Self.code { try await f.manager.setAgentProvider(Self.params(session.agents[0].id)) } == .invalidRequest)
+        let switched = try await f.manager.setAgentProvider(Self.params(session.agents[0].id))
+        #expect(switched.provider == Self.alt)
+        #expect(await f.store.session(session.id)?.agents == [switched, second])
     }
 
     @Test(.timeLimit(.minutes(1)))

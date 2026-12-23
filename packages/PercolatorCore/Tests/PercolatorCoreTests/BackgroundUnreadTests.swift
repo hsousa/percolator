@@ -149,7 +149,7 @@ import PercolatorProtocol
         let f = run.f
         defer { f.temp.remove() }
         await run.clock.waitForSleepers(1)
-        _ = try await run.f.manager.markSeen(SessionTarget(sessionID: run.session.id))
+        _ = try await run.f.manager.markSeen(SessionSeenParams(sessionID: run.session.id))
         #expect(await run.f.agents.heldUnreadCount == 0)
         #expect(await waitFor { run.clock.sleeperCount == 0 })
         run.clock.advance(by: AgentSupervisor.heldUnreadLimit)

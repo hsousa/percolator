@@ -202,7 +202,7 @@ import PercolatorProtocol
         let rig = try await Rig.make()
         defer { rig.f.temp.remove() }
         let info = try await rig.put("refused")
-        try await rig.f.store.updateSession(rig.session.id) { $0.accountID = "gone" }
+        try await rig.f.store.updateSession(rig.session.id) { $0.agents[0].accountID = "gone" }
         let error = await #expect(throws: ProtocolError.self) { try await rig.prompt("[File #1]", [PromptAttachment(number: 1, id: info.id)]) }
         #expect(error?.code == .accountUnavailable)
         #expect(rig.sentAt(info.id) == nil)

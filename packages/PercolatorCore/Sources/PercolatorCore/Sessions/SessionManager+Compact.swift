@@ -45,9 +45,9 @@ extension SessionManager {
         guard threshold > 0, used >= threshold else { return }
         if let last = autoCompactedAt[agentID], now().timeIntervalSince(last) < Self.autoCompactCooldown { return }
         guard await agents.queue(of: agentID, in: session).isEmpty else { return }
-        // A finished session (#1014) is not continued: a summary pass over its context buys nothing. A new prompt clears
+        // A finished agent (#1014) is not continued: a summary pass over its context buys nothing. A new prompt clears
         // the report (`.turnStarted`), so that turn's end compacts as usual. Blocked/failed ones are likely continued.
-        if session.outcome?.state == .done {
+        if agent.outcome?.state == .done {
             compactLogger.log("auto-compaction of \(agentID.local, privacy: .public) at \(used) tokens skipped: reported done")
             return
         }
@@ -68,7 +68,7 @@ extension SessionManager {
         guard let judge = outcomeJudge, let agent = session.agents.first(where: { $0.id == agentID }),
               let message = finalMessage(of: agentID) else { return false }
         if judgedFinished[agentID] == message.id { return true }
-        let finished = await judge.isFinished(finalMessage: message.text, provider: agent.resolvedProvider, account: session.accountID)
+        let finished = await judge.isFinished(finalMessage: message.text, provider: agent.resolvedProvider, account: agent.accountID)
         guard finished == true, finalMessage(of: agentID)?.id == message.id, await !agents.isInTurn(agentID),
               await agents.queue(of: agentID, in: session).isEmpty else { return false }
         judgedFinished[agentID] = message.id

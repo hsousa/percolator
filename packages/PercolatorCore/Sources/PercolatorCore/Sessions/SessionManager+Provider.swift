@@ -5,10 +5,9 @@ extension SessionManager {
     /// `agent.setProvider` (#457): moves an agent to another provider. Allowed while the agent has no conversation (no
     /// current or earlier conversation id); its queued prompts move with it. A started one is `conversationStarted`, with
     /// or without `clearConversation` (#893 retired the project home, its only user; #900 tracks moving a conversation).
-    /// The agent's own picks (`settings`, `effective`) and its account's `limit` go; the session is re-pinned to what a new session of the provider
-    /// would get (`accountForNewSession`). Refused: archived/missing session (`invalidRequest`), a session with another
-    /// agent (its pin would change under it; `invalidRequest`), an unregistered or unavailable target
-    /// (`providerUnavailable`) or a busy agent (`turnActive`). The same provider is a no-op.
+    /// The agent's own picks (`settings`, `effective`) and its account's `limit` go; it is re-pinned to what a new session of the provider
+    /// would get (`accountForNewSession`). The session's other agents are left alone. Refused: archived/missing session
+    /// (`invalidRequest`), an unregistered or unavailable target (`providerUnavailable`) or a busy agent (`turnActive`). The same provider is a no-op.
     public func setAgentProvider(_ params: AgentSetProviderParams) async throws -> Agent {
         guard let session = await store.session(containingAgent: params.agentID) else {
             throw ProtocolError(code: .notFound, message: "No such agent \(params.agentID)")
@@ -25,9 +24,6 @@ extension SessionManager {
         default: break
         }
         guard agent.resolvedProvider != params.provider else { return agent }
-        guard current.agents.count == 1 else {
-            throw ProtocolError(code: .invalidRequest, message: "\(current.name) has more than one agent; its account can't change for one of them.")
-        }
         let started = agent.conversationID != nil || !agent.previousConversationIDs.isEmpty
         if started {
             throw ProtocolError(
@@ -51,7 +47,7 @@ extension SessionManager {
                 session.agents[index].effective = nil
                 // A limit is the old account's (as `setSessionAccount`): the new pin starts with none and no reset timer.
                 session.agents[index].limit = nil
-                session.accountID = account
+                session.agents[index].accountID = account
             }
         } catch {
             throw ProtocolError(code: .internalError, message: "Couldn't save the agent's provider: \(error.localizedDescription)")

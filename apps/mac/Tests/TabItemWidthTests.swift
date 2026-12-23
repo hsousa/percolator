@@ -22,9 +22,9 @@ import Testing
         previewTabs: [PreviewTab(id: preview, path: "/tmp/\(longTitle.replacingOccurrences(of: " ", with: "-")).md")]
     )
 
-    private func width(of surface: Surface, closeable: Bool = true) -> CGFloat {
+    private func width(of surface: Surface, closeable: Bool = true, in session: Session = Self.session) -> CGFloat {
         let item = TabItem(
-            surface: surface, presentation: TabPresentation(surface: surface, session: Self.session),
+            surface: surface, presentation: TabPresentation(surface: surface, session: session),
             isSelected: false, isRegionFocused: true, isCloseable: closeable, moveTargets: [], select: {}, close: {}, move: { _ in }
         )
         // Like the tab bar: a horizontal ScrollView proposes no width, so the tab takes its ideal width.
@@ -49,6 +49,18 @@ import Testing
 
     @Test func aCloseableTabIsAsWideAsAnyOther() {
         #expect(width(of: .files, closeable: true) == width(of: .files, closeable: false))
+    }
+
+    /// #1393: the program icon takes the terminal glyph's room.
+    @Test func aRunningProgramNeverResizesItsTab() {
+        let id = TerminalID(host: Self.host, local: "t")
+        let widths = [nil, ["nvim"], ["make"], ["claude"]].map { (program: [String]?) in
+            var session = Self.session
+            session.terminals = [TerminalInfo(
+                id: id, name: "zsh", command: nil, cwd: "/", createdAt: Date(timeIntervalSince1970: 0), program: program)]
+            return width(of: .terminal(id), in: session)
+        }
+        #expect(Set(widths).count == 1, "\(widths)")
     }
 
     /// The toolbar title: a fractional width would shift its tile half a point from session to session.

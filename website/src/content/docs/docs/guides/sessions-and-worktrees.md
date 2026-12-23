@@ -10,6 +10,7 @@ covers:
   - packages/PercolatorUI/Sources/PercolatorUI/Palette/ForkSession/*
   - packages/PercolatorProtocol/Sources/PercolatorProtocol/OpeningRegion.swift
   - apps/mac/Sources/Shell/TabCloseReveal.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/ProgramIcons/ProgramIcon.swift
   - apps/mac/Sources/Shell/WorktreePoolSection.swift
   - apps/mac/Sources/Shell/WorktreeSetupSection.swift
   - apps/mac/Sources/Shell/DefaultWorkspaceSection.swift
@@ -155,6 +156,8 @@ A session's tabs sit in three regions.
 | Bottom | Terminals |
 
 A new tab opens where its kind belongs. A tab that is already open stays where it is. A second browser, simulator or preview tab opens beside the first.
+
+A terminal's tab shows the icon of the program running in it, such as Neovim, Docker or an agent's command line tool. Point at the tab to see the program's name. At the shell prompt, and for programs Percolator has no icon for, the tab shows the plain terminal icon.
 
 Drag a tab to move it between regions. Toggle the side region with Toggle Side Region (`⌥⌘S`) and the bottom region with Toggle Bottom Region (`⌘J`). Next Tab and Previous Tab are `⌥⌘]` and `⌥⌘[`.
 

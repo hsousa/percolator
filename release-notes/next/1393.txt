@@ -1,0 +1,2 @@
+NEW mac: Terminal tabs show the icon of the program running in them, and name it in the tooltip. (#1393)
+INTERNAL ios: Shared program icon table and view for terminal tabs. (#1393)

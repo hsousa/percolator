@@ -6,7 +6,7 @@ import Testing
 @Suite(.timeLimit(.minutes(1))) struct TabPresentationTests {
     static let host = HostID(rawValue: "h")
     static let terminal = TerminalID(host: host, local: "t")
-    static func session(terminalState: TerminalState = .running) -> Session {
+    static func session(terminalState: TerminalState = .running, program: [String]? = nil) -> Session {
         Session(
             id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "n",
             workspace: .root, status: .idle,
@@ -14,7 +14,7 @@ import Testing
             terminals: [
                 TerminalInfo(
                     id: terminal, name: "build", command: "make", cwd: "/", state: terminalState,
-                    createdAt: Date(timeIntervalSince1970: 0)
+                    createdAt: Date(timeIntervalSince1970: 0), program: program
                 )
             ],
             createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
@@ -38,6 +38,33 @@ import Testing
     @Test func anExitedTerminalIsFlagged() {
         let session = Self.session(terminalState: .exited)
         #expect(TabPresentation(surface: .terminal(Self.terminal), session: session).isExited)
+    }
+
+    private func terminal(_ state: TerminalState = .running, program: [String]?) -> TabPresentation {
+        TabPresentation(surface: .terminal(Self.terminal), session: Self.session(terminalState: state, program: program))
+    }
+
+    @Test func aTerminalShowsAndNamesItsProgramUnderAnUnchangedTitle() {
+        let tab = terminal(program: ["nvim"])
+        #expect(tab.programIcon != nil)
+        #expect(tab.programIcon == ProgramIcon.resolve(["nvim"]))
+        #expect(tab.programTitle == "build, running nvim")
+        #expect(tab.title == "build")
+        #expect(tab.symbol == "apple.terminal")
+    }
+
+    @Test func aProgramWithoutAnIconIsStillNamed() {
+        let tab = terminal(program: ["my-tool", "zsh"])
+        #expect(tab.programIcon == nil)
+        #expect(tab.programTitle == "build, running my-tool")
+    }
+
+    @Test func aPromptAnOlderDaemonAndAnExitedTerminalNameNoProgram() {
+        for tab in [terminal(program: nil), terminal(program: []), terminal(.exited, program: ["nvim"])] {
+            #expect(tab.programIcon == nil)
+            #expect(tab.programTitle == nil)
+        }
+        #expect(TabPresentation(surface: .files, session: Self.session(program: ["nvim"])).programTitle == nil)
     }
 
     @Test func aTerminalTheSessionNoLongerHasStillGetsATitle() {

@@ -70,6 +70,36 @@ import PercolatorProtocol
         #expect(names("/x/claude-code", ["claude-code"]) == ["claude"])
     }
 
+    /// #1393: npm sets its process title to its command line, which replaces argv[0] and blanks the rest.
+    @Test func aRewrittenTitleIsReadAsACommandLineNeverReportedWhole() {
+        let node = "/opt/node/bin/node"
+        #expect(names(node, ["npm run dev", "", "", ""]) == ["npm"])
+        #expect(names(node, ["npm run deploy --token=s3cr3t", "", "", ""]) == ["npm"])
+        #expect(names(node, ["npm exec vite@5 --port 80", "", ""]) == ["vite", "npm"])
+        #expect(names(node, ["next-server (v15.1.0)"]) == ["next-server"])
+        #expect(names("/opt/homebrew/bin/nginx", ["nginx: master process nginx", ""]) == ["nginx"])
+        #expect(names("/opt/x/tool", ["/opt/x/tool --password hunter2", ""]) == ["tool"])
+        // A name that really has a space.
+        #expect(names("/Applications/My App/My Tool", ["/Applications/My App/My Tool"]) == ["My Tool"])
+        #expect(names("/Applications/My App/My Tool", ["My Tool"]) == ["My Tool"])
+    }
+
+    /// #1393: names only a wrapper gives: macOS framework Pythons re-execute `Python.app`, `brew` and `gcloud` a script.
+    @Test func wrappedProgramsKeepTheNameTheyAreKnownBy() {
+        let python = "/Library/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python"
+        #expect(names(python, [python]) == ["python"])
+        #expect(names(python, [python, "-m", "pytest"]) == ["pytest", "python"])
+        #expect(names(python, [python, "manage.py", "runserver"]) == ["manage.py", "python"])
+        #expect(names("/bin/bash", ["/bin/bash", "-p", "/opt/homebrew/Library/Homebrew/brew.sh", "upgrade"]) == ["brew", "bash"])
+        #expect(names("/opt/ruby/bin/ruby", ["ruby", "-W1", "/opt/homebrew/Library/Homebrew/brew.rb", "upgrade"]) == ["brew", "ruby"])
+        #expect(names(python, [python, "-S", "/x/lib/gcloud.py", "info"]) == ["gcloud", "python"])
+    }
+
+    /// #1393: another user's process (`sudo`, `top`: setuid root) hides its arguments, not its path. launchd is one.
+    @Test func anotherUsersProcessIsNamedByItsPath() {
+        #expect(ForegroundProgram.read(group: 1) == ["launchd"])
+    }
+
     @Test func hostileNamesAreCleanedAndBounded() {
         #expect(names("/bin/bash", ["bash", "evil\u{202E}\u{07}.sh"]) == ["evil.sh", "bash"])
         let long = String(repeating: "a", count: 1_000)

@@ -11,6 +11,12 @@ public struct TabPresentation: Equatable, Sendable {
     public private(set) var favicon: Data?
     /// A panel tab's badge (#1419, the tree's root badge): drawn after the title, count style. Nil elsewhere.
     public private(set) var badge: PanelBadge?
+    /// A running terminal's program icon (#1393), in place of `symbol`; nil: a shell at its prompt, a program without an
+    /// icon, an exited terminal, an older daemon.
+    public private(set) var programIcon: ProgramIcon?
+    /// `title` and the program running in a terminal, for the tooltip and VoiceOver ("Terminal, running nvim"); nil
+    /// where the title says it all.
+    public private(set) var programTitle: String?
 
     /// A browser tab's title: the page's, else the URL's host:port (a local file page's file name), else "New Tab"
     /// (nothing loaded yet).
@@ -54,6 +60,10 @@ public struct TabPresentation: Equatable, Sendable {
             title = info?.name ?? String(localized: "Terminal", bundle: #bundle)
             symbol = "apple.terminal"
             isExited = info?.state == .exited
+            if let info, info.state == .running, let program = info.program?.first {
+                programIcon = ProgramIcon.resolve(info.program)
+                programTitle = String(localized: "\(info.name), running \(program)", bundle: #bundle)
+            }
         case .settings:
             title = String(localized: "Settings", bundle: #bundle)
             symbol = "gearshape"

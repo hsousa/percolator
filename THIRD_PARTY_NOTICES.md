@@ -10,6 +10,22 @@ Percolator itself is MIT-licensed (see `LICENSE`). It includes or links the foll
 
 - **Symbols Nerd Font Mono** v3.5.1, SIL Open Font License 1.1, bundled unmodified as the terminal's glyph fallback. Full licence and the licences of its icon sets: `packages/PercolatorUI/Sources/PercolatorUI/Resources/Fonts/SymbolsNerdFontMono-LICENSE.txt`.
 - **devicon** language icons (MIT, copyright konpa): `packages/PercolatorUI/Sources/PercolatorUI/Resources/Languages-devicon-LICENSE.txt`.
+- **Program icons** (terminal tabs, `ProgramIconData.swift`): logos from [Simple Icons](https://simpleicons.org) 16.41.0, CC0 1.0 Universal, converted to absolute path commands. The logos are trademarks of their owners, shown only to identify the running program. Those with a licence of their own (redrawn by Simple Icons as one-colour outlines; the linked source names the author):
+  - Deno: MIT, https://github.com/denoland/docs/blob/5dee713844c7447f80acd4093caa9d350d80bf36/static/img/logo.svg
+  - Git: CC-BY-3.0, https://git-scm.com/community/logos
+  - GNU Bash: MIT, https://github.com/odb/official-bash-logo/tree/61eff022f2dad3c7468f5deb4f06652d15f2c143
+  - GitHub Copilot: MIT, https://primer.style/foundations/icons/copilot-24
+  - Apache Maven: Apache-2.0, https://apache.org/logos
+  - Neovim: CC-BY-SA-3.0, https://neovim.io
+  - NixOS: CC-BY-4.0, https://brand.nixos.org/logos/nixos-logomark-black-flat-minimal.svg
+  - OpenJDK: BSD-3-Clause, https://hg.openjdk.java.net/duke/duke/file/ca00f100dafc/vector/Agent.svg
+  - PHP: CC-BY-SA-4.0, https://php.net/download-logos.php
+  - R: CC-BY-SA-4.0, https://www.r-project.org/logo/
+  - Ruby: CC-BY-SA-2.5, https://www.ruby-lang.org/en/about/logo/
+  - Rust: CC-BY-SA-4.0, https://www.rust-lang.org
+  - Storybook: MIT, https://github.com/storybookjs/brand/tree/6f4d67f65f8275c53c310a73a8da6c6e96c8488c
+  - Yarn: CC-BY-4.0, https://github.com/yarnpkg/assets/blob/76d30ca2aebed5b73ea8131d972218fb860bd32d/yarn-kitten-circle.svg
+  - Zig: CC-BY-SA-4.0, https://github.com/ziglang/logo/blob/6446ba8e37a0651da720d8869e1ce9264fa0c0b9/zig-mark.svg
 - **Provider marks** (Claude, OpenAI/Codex) in `Providers.xcassets` are trademarks of their owners, shown only to identify the provider; they are not covered by Percolator's licence.
 
 ## Chromium Embedded Framework

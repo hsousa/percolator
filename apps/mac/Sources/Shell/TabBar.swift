@@ -225,6 +225,8 @@ struct TabItem: View {
     private static let underlineInset: CGFloat = 3
     /// The close button's circle, centred on the icon it replaces.
     private static let closeSide: CGFloat = 20
+    /// A terminal's program icon (#1393), about as tall as the terminal glyph it covers.
+    private static let programIconSide: CGFloat = 16
     @State private var reveal = TabCloseReveal()
     @State private var commandKey = CommandKeyMonitor()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -263,7 +265,7 @@ struct TabItem: View {
         }
         .onChange(of: isTinted) { _, isTinted in reveal.tintChanged(isTinted: isTinted) }
         .onDisappear { commandKey.stop() }
-        .help(presentation.title)
+        .help(presentation.programTitle ?? presentation.title)
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
         .onMiddleClick { if isCloseable { close() } }
@@ -288,6 +290,7 @@ struct TabItem: View {
             }
         }
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(verbatim: presentation.programTitle ?? ""), isEnabled: presentation.programTitle != nil)
         .accessibilityIdentifier("tab-\(surface.id)")
         // The tint's and the spinner's words: which region has keyboard focus is otherwise colour alone.
         .accessibilityValue(Text(verbatim: TabLoadingText.spoken(
@@ -354,7 +357,14 @@ struct TabItem: View {
                 .interpolation(.high)
                 .frame(width: 14, height: 14)
         } else {
-            TabLoadingIcon(isLoading: isLoading, color: symbolColor) { Image(systemName: presentation.symbol) }
+            TabLoadingIcon(isLoading: isLoading, color: symbolColor) {
+                // Over the glyph's room, so a program starting or ending never resizes the tab.
+                Image(systemName: presentation.symbol)
+                    .opacity(presentation.programIcon == nil ? 1 : 0)
+                    .overlay {
+                        if let icon = presentation.programIcon { ProgramIconView(icon: icon, size: Self.programIconSide) }
+                    }
+            }
         }
     }
 

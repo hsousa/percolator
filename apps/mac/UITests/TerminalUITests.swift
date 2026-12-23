@@ -48,6 +48,33 @@ final class TerminalUITests: PercolatorUITestCase {
         XCTAssertTrue(element("terminal-surface").waitForExistence(timeout: 30))
     }
 
+    /// #1393: the tab names the program in the terminal's foreground, and stops when it ends.
+    func testATerminalTabNamesTheProgramItRuns() async throws {
+        // The script has no job control, so a child would share its group and the daemon would name the script: `cat`
+        // takes the shell's place, named by `exec -a`. It prints READY itself: output is what makes the daemon look.
+        try daemon.scriptTerminalShell("stty -echo\nexec -a nvim cat <(print -r -- READY) -")
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let (client, _) = try await daemon.connect()
+        defer { Task { await client.close() } }
+        let terminal = try await client.openTerminal(session: seed.sessions[0].id, cols: 80, rows: 24)
+        _ = try await client.applyLayout(.setCollapsed(.bottom, false), to: seed.sessions[0].id)
+
+        launchApp()
+        selectRoot(timeout: 20)
+        let tab = element("tab-\(Surface.terminal(terminal.id).id)")
+        XCTAssertTrue(tab.waitForExistence(timeout: 30))
+        let running = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label ENDSWITH ', running nvim'"), object: tab)
+        XCTAssertEqual(XCTWaiter().wait(for: [running], timeout: 20), .completed, tab.label)
+
+        if !tab.isSelected { tab.click() }
+        let surface = element("terminal-surface")
+        XCTAssertTrue(surface.waitForExistence(timeout: 30))
+        surface.click()
+        app.typeKey("d", modifierFlags: .control)
+        let ended = XCTNSPredicateExpectation(predicate: NSPredicate(format: "NOT label CONTAINS 'nvim'"), object: tab)
+        XCTAssertEqual(XCTWaiter().wait(for: [ended], timeout: 20), .completed, tab.label)
+    }
+
     func testAnExitedShellOffersRestart() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         let (client, _) = try await daemon.connect()

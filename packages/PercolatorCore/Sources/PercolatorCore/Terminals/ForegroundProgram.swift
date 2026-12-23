@@ -10,7 +10,20 @@ enum ForegroundProgram {
     /// The names for a process running `executable` with `arguments` (argv, `arguments[0]` the name it was invoked by);
     /// nil for a shell at its prompt or nothing usable. Bounded by `TerminalProgram.bounded`.
     static func names(executable: String, arguments: [String]) -> [String]? {
-        TerminalProgram.bounded(unwrapped(executable: executable, arguments: arguments, depth: 0))
+        let arguments = titleWords(executable: executable, arguments: arguments) ?? arguments
+        return TerminalProgram.bounded(unwrapped(executable: executable, arguments: arguments, depth: 0))
+    }
+
+    /// A process title (#1393) as the command line it shows: npm sets its own to `npm run dev --token=x`, which replaces
+    /// `arguments[0]` and blanks the rest, so taken as a name it would leak arguments. Nil when `arguments[0]` is a name,
+    /// spaces and all (`My Tool`).
+    private static func titleWords(executable: String, arguments: [String]) -> [String]? {
+        guard let title = arguments.first, title.contains(where: \.isWhitespace), arguments.dropFirst().allSatisfy(\.isEmpty),
+              title != executable, title != basename(executable) else { return nil }
+        var words = title.split(whereSeparator: \.isWhitespace).map(String.init)
+        // `nginx: master process nginx`
+        if let first = words.first, first.hasSuffix(":") { words[0].removeLast() }
+        return words
     }
 
     /// The names for the terminal's foreground process group `group`: its leader's, else (the leader gone, or a forked
@@ -38,7 +51,11 @@ enum ForegroundProgram {
     ]
     /// Shell options that take the next argument.
     private static let shellValued: Set<String> = ["-o", "+o", "-O", "+O", "--rcfile", "--init-file"]
-    private static let aliases = ["claude-code": "claude"]
+    /// The name a program is known by, for one its wrapper runs under another: macOS framework Pythons re-execute
+    /// `Python.app`, `brew` and `gcloud` a script.
+    private static let aliases = [
+        "claude-code": "claude", "Python": "python", "brew.sh": "brew", "brew.rb": "brew", "gcloud.py": "gcloud",
+    ]
 
     /// Per interpreter: options that take the next argument, and options that run inline code (no script follows).
     private static let interpreters: [String: (valued: Set<String>, eval: Set<String>)] = [
@@ -92,7 +109,7 @@ enum ForegroundProgram {
                 }
             }
             guard index < rest.count else { return [] }
-            return operandName(rest[index]).map { [$0, name] } ?? [name]
+            return operandName(rest[index]).map { [canonical($0), name] } ?? [name]
         }
         if let options = interpreters[name] {
             var operands = rest[...]
@@ -221,9 +238,21 @@ enum ForegroundProgram {
         return pids.prefix(Int(bytes) / MemoryLayout<pid_t>.size).filter { $0 > 0 }
     }
 
-    /// `pid`'s executable path and its first arguments (`KERN_PROCARGS2`), decoded lossily. Nil when the process is
-    /// gone, a zombie or not ours.
+    /// `pid`'s executable path and its first arguments, decoded lossily; the path alone for another user's process
+    /// (`sudo`, `top`: setuid root), whose arguments macOS hides. Nil when the process is gone or a zombie.
     private static func arguments(of pid: pid_t) -> (String, [String])? {
+        processArguments(of: pid) ?? executablePath(of: pid).map { ($0, []) }
+    }
+
+    private static func executablePath(of pid: pid_t) -> String? {
+        let bytes = [UInt8](unsafeUninitializedCapacity: 4 * Int(MAXPATHLEN)) { bytes, count in
+            count = max(0, Int(proc_pidpath(pid, bytes.baseAddress, UInt32(bytes.count))))
+        }
+        return bytes.isEmpty ? nil : String(decoding: bytes, as: UTF8.self)
+    }
+
+    /// `KERN_PROCARGS2`.
+    private static func processArguments(of pid: pid_t) -> (String, [String])? {
         // Sized by `KERN_ARGMAX`, as ps does: asking `KERN_PROCARGS2` for its size isn't reliable.
         var argmaxMIB: [Int32] = [CTL_KERN, KERN_ARGMAX]
         var argmax: Int32 = 0

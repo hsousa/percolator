@@ -362,9 +362,10 @@ private struct ToolbarTitle: View {
 }
 
 /// The toolbar title's widest: a session's long name and branch truncate rather than push the toggles out.
+/// Whole points wide, so the tile's position doesn't depend on the title's width.
 private struct CappedTitle: ViewModifier {
     func body(content: Content) -> some View {
-        CappedWidth(limit: 420) { content }
+        CappedWidth(limit: 420, wholePoints: true) { content }
     }
 }
 

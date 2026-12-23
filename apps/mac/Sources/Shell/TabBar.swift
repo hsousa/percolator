@@ -416,10 +416,15 @@ struct TabItem: View {
 /// the capped width, so the title's `Text` truncates.
 struct CappedWidth: Layout {
     let limit: CGFloat
+    /// Takes a whole number of points, the child at the leading edge: a toolbar item centers content of a fractional
+    /// width in its rounded frame, half a point off the leading edge.
+    var wholePoints = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let child = subviews.first else { return .zero }
-        return child.sizeThatFits(capped(proposal, child))
+        var size = child.sizeThatFits(capped(proposal, child))
+        if wholePoints { size.width = size.width.rounded(.up) }
+        return size
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {

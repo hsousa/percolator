@@ -1,0 +1,1 @@
+FIXED mac: The project's icon in the toolbar title stays in the same place in every session. (#1553)

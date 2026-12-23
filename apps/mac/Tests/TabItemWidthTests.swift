@@ -50,4 +50,13 @@ import Testing
     @Test func aCloseableTabIsAsWideAsAnyOther() {
         #expect(width(of: .files, closeable: true) == width(of: .files, closeable: false))
     }
+
+    /// The toolbar title: a fractional width would shift its tile half a point from session to session.
+    @Test(arguments: [(117.0, 117.0), (156.5, 157.0), (500.0, 420.0)])
+    func aWholePointWidthIsRoundedUpWithinTheCap(ideal: CGFloat, expected: CGFloat) {
+        let view = NSHostingView(rootView: CappedWidth(limit: 420, wholePoints: true) {
+            Color.clear.frame(minWidth: 0, idealWidth: ideal, maxWidth: ideal).frame(height: 10)
+        }.fixedSize())
+        #expect(view.fittingSize.width == expected)
+    }
 }

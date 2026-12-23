@@ -1,0 +1,1 @@
+INTERNAL: Repo-scanning guards and hosted UI tests finish within their time limits on a loaded Mac. (#1543)

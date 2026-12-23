@@ -39,36 +39,70 @@ import Testing
         }
     }
 
-    struct Token {
+    struct Token: Equatable {
         let text: Substring
+        /// In UTF-8 bytes.
         let offset: Int
         let line: Int
     }
 
-    /// Words (identifiers, keywords, `@attributes`, `#directives`) and single punctuation characters of `code`.
+    /// Words (identifiers, keywords, `@attributes`, `#directives`) and single punctuation characters of `code`. Reads
+    /// UTF-8 bytes, and a `Character` only where one isn't ASCII (#1543).
     static func tokens(of code: String) -> [Token] {
         func isWord(_ c: Character) -> Bool { c.isLetter || c.isNumber || c == "_" || c == "$" }
+        let bytes = Array(code.utf8)
+        let view = code.utf8
+        let asciiWord = asciiWord
+        let space = UInt8(ascii: " "), tab: UInt8 = 9, carriageReturn: UInt8 = 13
+        let newline = UInt8(ascii: "\n"), at = UInt8(ascii: "@"), hash = UInt8(ascii: "#")
         var result: [Token] = []
         var line = 1
-        var index = code.startIndex
         var offset = 0
-        while index < code.endIndex {
-            let c = code[index]
-            if c == "\n" { line += 1 }
-            if c.isWhitespace {
-                index = code.index(after: index); offset += 1
-                continue
+        var index = code.startIndex
+        while offset < bytes.count {
+            let byte = bytes[offset]
+            var end = offset + 1
+            var isWordStart = asciiWord[Int(byte)] || byte == at || byte == hash
+            var isSpace = byte == space || (byte >= tab && byte <= carriageReturn)
+            if byte == newline { line += 1 }
+            if byte >= 0x80 {
+                let c = code[index]
+                end = offset + c.utf8.count
+                isWordStart = isWord(c)
+                isSpace = c.isWhitespace
             }
-            var end = code.index(after: index)
-            if isWord(c) || c == "@" || c == "#" {
-                while end < code.endIndex, isWord(code[end]) { end = code.index(after: end) }
+            while isWordStart, end < bytes.count {
+                if asciiWord[Int(bytes[end])] {
+                    end += 1
+                } else if bytes[end] >= 0x80 {
+                    let c = code[view.index(index, offsetBy: end - offset)]
+                    guard isWord(c) else { break }
+                    end += c.utf8.count
+                } else {
+                    break
+                }
             }
-            let text = code[index..<end]
-            result.append(Token(text: text, offset: offset, line: line))
-            offset += text.count
-            index = end
+            let next = view.index(index, offsetBy: end - offset)
+            if !isSpace { result.append(Token(text: code[index..<next], offset: offset, line: line)) }
+            index = next
+            offset = end
         }
         return result
+    }
+
+    /// By byte: a word's ASCII letter, digit, `_` or `$`.
+    static let asciiWord: [Bool] = {
+        var table = [Bool](repeating: false, count: 256)
+        for byte in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$".utf8 { table[Int(byte)] = true }
+        return table
+    }()
+
+    /// The tokens of `file`'s code, or nil when it holds none of `words`: a scanner that only ever reports at one of them
+    /// finds nothing there, and most files hold none (#1543).
+    static func tokens(of file: URL, naming words: some Sequence<Substring>) throws -> [Token]? {
+        let data = try Data(contentsOf: file)
+        guard words.contains(where: { data.range(of: Data($0.utf8)) != nil }) else { return nil }
+        return tokens(of: LayeringGuardTests.blankingCommentsAndStrings(in: String(decoding: data, as: UTF8.self)))
     }
 
     enum Scope {
@@ -110,7 +144,7 @@ import Testing
     static func attributeHasTimeLimit(_ tokens: [Token], at index: Int) -> Bool {
         let attribute = tokens[index]
         guard index + 1 < tokens.count, tokens[index + 1].text == "(",
-              tokens[index + 1].offset == attribute.offset + attribute.text.count,
+              tokens[index + 1].offset == attribute.offset + attribute.text.utf8.count,
               let close = closingParen(tokens, from: index + 1) else { return false }
         return tokens[(index + 1)...close].contains { $0.text == "timeLimit" }
     }
@@ -357,6 +391,20 @@ import Testing
         #expect(blanked.filter { $0 == "\n" }.count == 1)
         #expect(!blanked.contains("}") && !blanked.contains("{"))
         #expect(blanked.filter { $0 == "(" }.count == blanked.filter { $0 == ")" }.count)
+    }
+
+    @Test func tokensKeepWordsBeyondASCIIAndTheirLines() {
+        let tokens = Self.tokens(of: "let é1 = naïve\u{A0}+ π\n@Suite #expect(a_$b→c)")
+        #expect(tokens.map(\.text) == ["let", "é1", "=", "naïve", "+", "π", "@Suite", "#expect", "(", "a_$b", "→", "c", ")"])
+        #expect(tokens.map(\.line) == [1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2])
+    }
+
+    @Test func onlyAFileNamingAWordIsTokenized() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "tokens-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try "let é = 1\nclock.sleep()".write(to: file, atomically: true, encoding: .utf8)
+        #expect(try Self.tokens(of: file, naming: ["waitpid", "sleep"])?.map(\.text) == ["let", "é", "=", "1", "clock", ".", "sleep", "(", ")"])
+        #expect(try Self.tokens(of: file, naming: ["waitpid"]) == nil)
     }
 
     @Test func divisionIsNotARegex() {

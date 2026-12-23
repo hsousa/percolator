@@ -1,11 +1,64 @@
 import Foundation
+import Synchronization
 
 /// Lets the main run loop run for `seconds` (display cycle, layout, timers, main-queue work) by suspending, never by
 /// spinning it: a nested `RunLoop.main.run(until:)` holds the main actor while it waits, and no other main-actor job runs
 /// meanwhile, so hosted tests spinning it starved every other main-actor test of a full run past its time limit (#452).
 /// Returns at once once the test is cancelled; loops around it check `Task.isCancelled` to end.
+///
+/// A strict timer, not `Task.sleep`: a run started by an agent has utility QoS, where the system coalesces ordinary
+/// timers and a 30 ms sleep took ~140 ms, so a transcript test's ~75 settle passes were nearly all oversleep (#1543).
+///
+/// One main-actor turn per wait, as in a full run dozens of hosted tests queue for each turn.
 @MainActor func runMainLoop(for seconds: TimeInterval) async {
-    try? await Task.sleep(for: .seconds(seconds))
+    guard seconds > 0 else { return await Task.yield() }
+    let wait = StrictWait()
+    await withTaskCancellationHandler {
+        await withCheckedContinuation { wait.start($0, seconds: seconds) }
+    } onCancel: {
+        wait.finish()
+    }
+}
+
+/// Resumes its continuation once: when its strict timer fires, or when the test is cancelled.
+private final class StrictWait: Sendable {
+    /// Its own queue, so its own thread: neither a busy main queue nor a full global pool (#1532) holds a timer back.
+    private static let timers = DispatchQueue(label: "runMainLoop.timers", qos: .userInteractive)
+
+    private struct State {
+        var continuation: CheckedContinuation<Void, Never>?
+        var timer: (any DispatchSourceTimer)?
+        var isDone = false
+    }
+
+    private let state = Mutex(State())
+
+    func start(_ continuation: CheckedContinuation<Void, Never>, seconds: TimeInterval) {
+        let timer = DispatchSource.makeTimerSource(flags: .strict, queue: Self.timers)
+        timer.schedule(deadline: .now() + seconds, leeway: .nanoseconds(0))
+        // Holds itself until it fires or is cancelled.
+        timer.setEventHandler { self.finish() }
+        timer.activate()
+        let cancelledAlready = state.withLock { state in
+            guard !state.isDone else { return true }
+            state.continuation = continuation
+            state.timer = timer
+            return false
+        }
+        if cancelledAlready {
+            timer.cancel()
+            continuation.resume()
+        }
+    }
+
+    func finish() {
+        let (continuation, timer) = state.withLock { state in
+            defer { state = State(isDone: true) }
+            return (state.continuation, state.timer)
+        }
+        timer?.cancel()
+        continuation?.resume()
+    }
 }
 
 /// How many runs of the main run loop start while `body` runs: each is a nested event loop (e.g. `NSButton.performClick`

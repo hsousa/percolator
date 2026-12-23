@@ -151,7 +151,11 @@ import Testing
             return position + token.count <= chars.count && Array(chars[position..<position + token.count]) == token
         }
         while index < chars.count {
-            if starts("//", at: index) {
+            // Everything blanked starts with one of these; `starts` allocates, too slow per character (#1543).
+            if chars[index] != "/", chars[index] != "\"" {
+                out.append(chars[index])
+                index += 1
+            } else if starts("//", at: index) {
                 var end = index
                 while end < chars.count, chars[end] != "\n" { end += 1 }
                 blank(until: end)

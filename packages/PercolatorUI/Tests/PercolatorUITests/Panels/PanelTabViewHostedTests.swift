@@ -82,12 +82,12 @@ import Testing
             window.contentView = NSHostingView(rootView: Requested(requests: requests, model: model))
             window.showKey()
             // Until the tree is in, and drawn.
-            for _ in 0..<100 where model.tree == nil { await runMainLoop(for: 0.02) }
+            #expect(await waitUntil { model.tree != nil }, "\(kind)")
             await runMainLoop(for: 0.1)
             window.makeFirstResponder(nil)
             // Asked again until it takes them, like the host (`RegionFocusView`): SwiftUI may still think a field it focused
             // itself has them. It applies a request on the main run loop, which `waitFor` doesn't turn.
-            for _ in 0..<20 where window.firstResponder === window {
+            while window.firstResponder === window, !Task.isCancelled {
                 requests.count += 1
                 await runMainLoop(for: 0.25)
             }

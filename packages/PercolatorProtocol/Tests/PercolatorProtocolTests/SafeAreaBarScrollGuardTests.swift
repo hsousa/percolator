@@ -7,12 +7,13 @@ import Testing
 /// sit above their surface instead. A `.safeAreaBar` closure names neither `ScrollView(` nor `TabBar(` (which
 /// scrolls). Scans the repo via `#filePath`.
 @Suite(.timeLimit(.minutes(1))) struct SafeAreaBarScrollGuardTests {
+    static let bar = ".safeAreaBar("
     static let forbidden = ["ScrollView(", "TabBar("]
 
     /// 1-based lines of every `.safeAreaBar(` whose content closure names a forbidden token.
     static func scan(_ source: String) -> [Int] {
         let chars = Array(source)
-        let token = Array(".safeAreaBar(")
+        let token = Array(bar)
         var findings: [Int] = []
         var index = 0
         while index + token.count <= chars.count {
@@ -35,8 +36,8 @@ import Testing
 
     @Test func noSafeAreaBarHoldsAScrollView() throws {
         var findings: [String] = []
-        for url in EmptyStateFillGuardTests.sources() {
-            let source = try String(contentsOf: url, encoding: .utf8)
+        #expect(!EmptyStateFillGuardTests.sources().isEmpty)
+        for (url, source) in try EmptyStateFillGuardTests.sources(naming: Self.bar) {
             findings += Self.scan(source).map { "\(url.lastPathComponent):\($0)" }
         }
         #expect(findings.isEmpty, "put the scrolling bar above its content, not in a .safeAreaBar (#1485): \(findings)")

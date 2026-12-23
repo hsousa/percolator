@@ -41,6 +41,11 @@ import Testing
         guard a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh else { return 1 }
         var differing = 0, count = 0
         for y in stride(from: 0, to: a.pixelsHigh, by: 2) {
+            // `colorAt` makes an `NSColor` per pixel: only for pixel rows that aren't the same bytes (#1543).
+            if sameBytes(a, b, row: y) {
+                count += (a.pixelsWide + 1) / 2
+                continue
+            }
             for x in stride(from: 0, to: a.pixelsWide, by: 2) {
                 count += 1
                 guard let p = a.colorAt(x: x, y: y), let q = b.colorAt(x: x, y: y) else { continue }
@@ -48,6 +53,12 @@ import Testing
             }
         }
         return Double(differing) / Double(max(count, 1))
+    }
+
+    private static func sameBytes(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep, row: Int) -> Bool {
+        guard a.bitsPerPixel == b.bitsPerPixel, a.bitmapFormat == b.bitmapFormat, !a.isPlanar, !b.isPlanar,
+              let first = a.bitmapData, let second = b.bitmapData else { return false }
+        return memcmp(first + row * a.bytesPerRow, second + row * b.bytesPerRow, a.pixelsWide * a.bitsPerPixel / 8) == 0
     }
 
     /// Short and taller than the view, opened then closed.

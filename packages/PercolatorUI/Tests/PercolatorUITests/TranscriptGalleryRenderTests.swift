@@ -29,27 +29,35 @@ import Testing
                                 bodySize: variant.style.designBodySize, linkingFiles: false, style: variant.style)
     }
 
-    /// Opaque-ish pixels the cell painted (every other pixel looked at).
-    private static func paintedPixels(_ cell: NSView) throws -> Int {
+    private static let paintedPerTurn = 8
+
+    @concurrent private nonisolated static func layouts(_ rows: [TranscriptRow], context: TranscriptLayoutContext) async -> [RowLayout] {
+        let pieces = TranscriptPieceCache()
+        return rows.map { TranscriptLayoutBuilder.layout($0, version: 1, context: context, pieces: pieces) }
+    }
+
+    /// Whether the cell painted an opaque-ish pixel (every other one looked at, up to the first: `colorAt` makes an
+    /// `NSColor` per pixel, and counting them all was a third of a full run's main-thread time, #1543).
+    private static func paints(_ cell: NSView) throws -> Bool {
         let rep = try #require(cell.bitmapImageRepForCachingDisplay(in: cell.bounds))
         cell.cacheDisplay(in: cell.bounds, to: rep)
-        var painted = 0
         for y in stride(from: 0, to: rep.pixelsHigh, by: 2) {
             for x in stride(from: 0, to: rep.pixelsWide, by: 2) where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.05 {
-                painted += 1
+                return true
             }
         }
-        return painted
+        return false
     }
 
     /// Each drawn row lays out with a height and paints something; a foldable one lays out both of its states.
-    @Test(arguments: variants) func everyDrawnRowLaysOutAndPaints(_ variant: Variant) throws {
-        let context = Self.context(variant)
-        let pieces = TranscriptPieceCache()
+    /// Rows lay out off the main actor, as the app's do, and paint `paintedPerTurn` at a time, so other main-actor tests
+    /// get their turns (#1543).
+    @Test(arguments: variants) func everyDrawnRowLaysOutAndPaints(_ variant: Variant) async throws {
+        let drawn = Self.rows.filter { if case .pendingQuestion = $0.row { false } else { true } }
+        let layouts = await Self.layouts(drawn.map(\.row), context: Self.context(variant))
         var folding = 0
-        for (entry, row) in Self.rows {
-            if case .pendingQuestion = row { continue }
-            let layout = TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: pieces)
+        for (index, ((entry, row), layout)) in zip(drawn, layouts).enumerated() {
+            if index.isMultiple(of: Self.paintedPerTurn) { await Task.yield() }
             #expect(layout.height > 0, "\(entry) \(row.id)")
             if let collapsed = layout.collapsedHeight {
                 #expect(collapsed > 0 && collapsed < layout.height, "\(entry) \(row.id): \(collapsed) of \(layout.height)")
@@ -60,7 +68,7 @@ import Testing
             let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: variant.column, height: layout.height))
             cell.appearance = NSAppearance(named: variant.appearance)
             cell.show(layout)
-            #expect(try Self.paintedPixels(cell) > 0, "\(entry) \(row.id) paints nothing")
+            #expect(try Self.paints(cell), "\(entry) \(row.id) paints nothing")
         }
         #expect(folding > 0, "no fixture shows a collapsed and expanded row")
     }

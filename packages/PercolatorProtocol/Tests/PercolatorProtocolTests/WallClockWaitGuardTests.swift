@@ -35,6 +35,10 @@ import Testing
         "now", "Date", "timeIntervalSinceNow", "CFAbsoluteTimeGetCurrent", "uptimeNanoseconds", "systemUptime",
     ]
 
+    /// Every finding needs one of these: a poll sleeps (`usleep` too), a bound reads an elapsed time (`readsElapsed`) or a
+    /// `let` holding one or a `measure`.
+    static let reported: [Substring] = ["sleep", "now", "duration", "timeIntervalSince", "measure"]
+
     /// Whether `tokens` compare the wall clock: hold a clock read and a `<` or `>` that isn't part of `..<` or `->`.
     static func comparesNow(_ tokens: ArraySlice<Token>) -> Bool {
         guard tokens.contains(where: { clockReads.contains($0.text) }) else { return false }
@@ -89,8 +93,9 @@ import Testing
 
     /// Lines of each loop that polls against the wall clock: a capped `for` over a range, or a loop checking a clock's
     /// `now`, whose body sleeps. Closures in a loop body count as in the loop.
-    static func pollFindings(in source: String) -> [Int] {
-        let tokens = Self.tokens(of: source)
+    static func pollFindings(in source: String) -> [Int] { pollFindings(in: tokens(of: source)) }
+
+    static func pollFindings(in tokens: [Token]) -> [Int] {
         var findings: [Int] = []
         struct Scope {
             var loop: (kind: Loop, line: Int)?
@@ -200,8 +205,9 @@ import Testing
     }
 
     /// Lines of each `#expect`/`#require` bounding an elapsed wall-clock time below `promptSeconds`.
-    static func boundFindings(in source: String) -> [Int] {
-        let tokens = Self.tokens(of: source)
+    static func boundFindings(in source: String) -> [Int] { boundFindings(in: tokens(of: source)) }
+
+    static func boundFindings(in tokens: [Token]) -> [Int] {
         // `let elapsed = ContinuousClock.now - start` (or `….duration(to: …)`, `clock.measure { … }`): the rest of the line decides.
         var names: Set<Substring> = []
         for index in tokens.indices where tokens[index].text == "let" && index + 2 < tokens.count && tokens[index + 2].text == "=" {
@@ -238,9 +244,9 @@ import Testing
                 files += 1
                 let relative = String(String(file.path.dropFirst(LayeringGuardTests.repo.path.count)).trimmingPrefix("/"))
                 guard !Self.isExempt(relative) else { continue }
-                let source = try String(contentsOf: file, encoding: .utf8)
-                problems += Self.pollFindings(in: source).map { "\(relative):\($0): poll with a wall-clock cap" }
-                problems += Self.boundFindings(in: source).map { "\(relative):\($0): elapsed bound below TestTiming.prompt" }
+                guard let tokens = try SuiteTimeLimitGuardTests.tokens(of: file, naming: Self.reported) else { continue }
+                problems += Self.pollFindings(in: tokens).map { "\(relative):\($0): poll with a wall-clock cap" }
+                problems += Self.boundFindings(in: tokens).map { "\(relative):\($0): elapsed bound below TestTiming.prompt" }
             }
         }
         #expect(files > 200, "scanned only \(files) test files: wrong repo root?")

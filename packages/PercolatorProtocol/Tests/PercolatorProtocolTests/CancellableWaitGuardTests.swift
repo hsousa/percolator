@@ -13,6 +13,10 @@ import Testing
 
     typealias Token = SuiteTimeLimitGuardTests.Token
 
+    static func tokens(of source: String) -> [Token] {
+        SuiteTimeLimitGuardTests.tokens(of: LayeringGuardTests.blankingCommentsAndStrings(in: source))
+    }
+
     static let loopKeywords: Set<Substring> = ["while", "for", "repeat"]
     /// A keyword after the loop keyword in the same header opens something else (`if`, `else`, a function).
     static let otherOpeners: Set<Substring> = ["if", "guard", "switch", "do", "catch", "else", "func", "init", "defer", "return"]
@@ -75,8 +79,9 @@ import Testing
     }
 
     /// Lines of each sleep in a loop that ignores cancellation, in source order.
-    static func findings(in source: String) -> [Int] {
-        let tokens = SuiteTimeLimitGuardTests.tokens(of: LayeringGuardTests.blankingCommentsAndStrings(in: source))
+    static func findings(in source: String) -> [Int] { findings(in: tokens(of: source)) }
+
+    static func findings(in tokens: [Token]) -> [Int] {
         var findings: [Int] = []
         // Per open brace: in a loop, paren depth inside it, the header it interrupted, whether it holds a sleep, its header.
         struct Scope {
@@ -144,8 +149,9 @@ import Testing
     /// Lines of each blocking process wait: `waitUntilExit()` or a `waitpid(…)` without `WNOHANG`. Synchronous, so a
     /// time limit can't end it, and on the cooperative pool it parks a thread (#461, #469): use `TestProcess.run` or
     /// `reapChild` (Core `Tests/PercolatorCoreTests/Support`).
-    static func blockingWaitFindings(in source: String) -> [Int] {
-        let tokens = SuiteTimeLimitGuardTests.tokens(of: LayeringGuardTests.blankingCommentsAndStrings(in: source))
+    static func blockingWaitFindings(in source: String) -> [Int] { blockingWaitFindings(in: tokens(of: source)) }
+
+    static func blockingWaitFindings(in tokens: [Token]) -> [Int] {
         var findings: [Int] = []
         for (index, token) in tokens.enumerated() where index + 1 < tokens.count && tokens[index + 1].text == "(" {
             if token.text == "waitUntilExit" { findings.append(token.line) }
@@ -164,6 +170,9 @@ import Testing
         "withCheckedContinuation", "withCheckedThrowingContinuation", "withUnsafeContinuation", "withUnsafeThrowingContinuation",
     ]
 
+    /// Every finding of the three scanners is at, or needs, one of these.
+    static let reported = continuationCalls.union(["sleep", "waitUntilExit", "waitpid"])
+
     /// Whether `name` is a test-side wait helper: `wait` + an uppercase letter (`waitForCalls`, `waitUntilEntered`). A bare
     /// `wait()` is a gate the code under test passes, which must keep ignoring cancellation as the work it fakes does.
     static func isWaitHelper(_ name: Substring) -> Bool {
@@ -174,8 +183,9 @@ import Testing
     /// `withTaskCancellationHandler` or `untilCancelled` closure opened on the same line (#496): a test parked in one waits
     /// forever once its time limit cancels it, and that one test keeps the whole run from ending (a full Core run sat
     /// 18 min in `ScriptedShell.waitForCaptures`).
-    static func uncancellableContinuationFindings(in source: String) -> [Int] {
-        let tokens = SuiteTimeLimitGuardTests.tokens(of: LayeringGuardTests.blankingCommentsAndStrings(in: source))
+    static func uncancellableContinuationFindings(in source: String) -> [Int] { uncancellableContinuationFindings(in: tokens(of: source)) }
+
+    static func uncancellableContinuationFindings(in tokens: [Token]) -> [Int] {
         var findings: [Int] = []
         struct Scope {
             var inWaitHelper: Bool
@@ -230,13 +240,13 @@ import Testing
             let root = LayeringGuardTests.repo.appending(path: directory, directoryHint: .isDirectory)
             for file in LayeringGuardTests.swiftFiles(under: root).sorted(by: { $0.path < $1.path }) {
                 files += 1
-                let source = try String(contentsOf: file, encoding: .utf8)
+                guard let tokens = try SuiteTimeLimitGuardTests.tokens(of: file, naming: Self.reported) else { continue }
                 let relative = String(file.path.dropFirst(LayeringGuardTests.repo.path.count)).trimmingPrefix("/")
-                problems += Self.findings(in: source).map { "\(relative):\($0)" }
+                problems += Self.findings(in: tokens).map { "\(relative):\($0)" }
                 if !Self.mayBlockOnAProcess(String(relative)) {
-                    problems += Self.blockingWaitFindings(in: source).map { "\(relative):\($0): blocking process wait" }
+                    problems += Self.blockingWaitFindings(in: tokens).map { "\(relative):\($0): blocking process wait" }
                 }
-                problems += Self.uncancellableContinuationFindings(in: source).map { "\(relative):\($0): wait helper without a cancellation handler" }
+                problems += Self.uncancellableContinuationFindings(in: tokens).map { "\(relative):\($0): wait helper without a cancellation handler" }
             }
         }
         #expect(files > 200, "scanned only \(files) test files: wrong repo root?")

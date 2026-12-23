@@ -78,6 +78,8 @@ check "the iOS build is plain xcodebuild in the lane's scratch" $(has "-destinat
 run "$test_sh" PercolatorCore --filter Config
 check "PercolatorCore's lane gets width 16 (#1331)" $(has "swift-width 16" && echo 0 || echo 1)
 check "a scoped run skips the iOS build" $([[ $status -eq 0 ]] && has "swift test --package-path $root/packages/PercolatorCore --filter Config" && lacks "xcodebuild" && echo 0 || echo 1)
+run "$test_sh" PercolatorUI --filter Transcript
+check "PercolatorUI's lane gets width 8 (#1543)" $(has "swift-width 8" && echo 0 || echo 1)
 run "$test_sh" PercolatorUI --build
 check "--build builds with tests" $(has "swift build --package-path $root/packages/PercolatorUI --build-tests" && lacks "swift test" && echo 0 || echo 1)
 run "$test_sh" --guards

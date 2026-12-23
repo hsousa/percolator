@@ -21,6 +21,16 @@ import Testing
         }
     }
 
+    /// The sources naming `token`, from `urls`: every file's bytes are searched, only those naming it are decoded. A debug
+    /// build's scan by `Character` over every file took ~5 s of CPU, past the time limit on a loaded Mac (#1543).
+    static func sources(naming token: String, in urls: [URL] = sources()) throws -> [(url: URL, source: String)] {
+        let bytes = Data(token.utf8)
+        return try urls.compactMap { url in
+            let data = try Data(contentsOf: url)
+            return data.range(of: bytes) == nil ? nil : (url, String(decoding: data, as: UTF8.self))
+        }
+    }
+
     /// 1-based lines of every `ContentUnavailableView` whose first modifier isn't `.emptyStateFill()`.
     static func scan(_ source: String) -> [Int] {
         let chars = Array(source)
@@ -136,12 +146,9 @@ import Testing
     }
 
     @Test func everyEmptyStateFillsItsSpace() throws {
-        let sources = Self.sources()
-        #expect(!sources.isEmpty)
         var findings: [String] = []
         var seen = 0
-        for url in sources {
-            let source = try String(contentsOf: url, encoding: .utf8)
+        for (url, source) in try Self.sources(naming: Self.type) {
             seen += source.components(separatedBy: Self.type).count - 1
             findings += Self.scan(source).map { "\(url.lastPathComponent):\($0)" }
         }
@@ -150,6 +157,18 @@ import Testing
     }
 
     // MARK: The scanner itself
+
+    @Test func onlyFilesNamingTheTokenAreRead() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "naming-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let texts = ["first": "\(Self.type)()", "last": "let é = 1\nText()\n\(Self.type)", "none": "ContentUnavailable View", "empty": ""]
+        for (name, text) in texts { try text.write(to: folder.appending(path: name), atomically: true, encoding: .utf8) }
+        let found = try Self.sources(naming: Self.type, in: texts.keys.sorted().map { folder.appending(path: $0) })
+        #expect(found.map(\.url.lastPathComponent) == ["first", "last"])
+        #expect(found.map(\.source) == [texts["first"], texts["last"]])
+        #expect(found.map { Self.scan($0.source) } == [[1], [3]])
+    }
 
     @Test func aChainWithTheFillPasses() {
         let source = """

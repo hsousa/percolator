@@ -34,8 +34,25 @@ struct MacSwiftTermDriver: TerminalConformanceDriver {
         renderer.setFrameSize(Self.frameSize(cols: cols, rows: rows, font: renderer.font))
     }
 
-    /// The smallest frame whose grid is `cols`×`rows` (grid size grows with the frame: binary search per axis).
+    private struct Grid: Hashable {
+        let cols: Int
+        let rows: Int
+        let font: NSFont
+    }
+
+    /// Each grid's frame, searched once: the search resizes a real terminal ~25 times, and most cases share a grid (#1543).
+    private static var frameSizes: [Grid: CGSize] = [:]
+
     static func frameSize(cols: Int, rows: Int, font: NSFont) -> CGSize {
+        let grid = Grid(cols: cols, rows: rows, font: font)
+        if let known = frameSizes[grid] { return known }
+        let size = searchFrameSize(cols: cols, rows: rows, font: font)
+        frameSizes[grid] = size
+        return size
+    }
+
+    /// The smallest frame whose grid is `cols`×`rows` (grid size grows with the frame: binary search per axis).
+    private static func searchFrameSize(cols: Int, rows: Int, font: NSFont) -> CGSize {
         let scratch = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: 4_000, height: 4_000))
         scratch.font = font
         func smallest(_ count: Int, _ measure: (CGFloat) -> Int) -> CGFloat {

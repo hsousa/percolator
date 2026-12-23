@@ -459,7 +459,7 @@ import Testing
         let appended = TranscriptRow.text(id: "appended", text: "Arrived while loading.", isStreaming: false)
         let model = Model(TranscriptRenderTests.appShapedRows(from: 60), hasMore: true)
         let watch = Watch()
-        model.loadOlder = { [model, watch] in
+        let loadOlder: @MainActor @Sendable () async -> Bool = { [model, watch] in
             model.replace(TranscriptRenderTests.appShapedRows(from: 60) + [appended], hasMore: true)
             try? await Task.sleep(for: .milliseconds(300))
             watch.afterAppend = watch.firstRowTop()
@@ -474,7 +474,13 @@ import Testing
         // (which puts row-60 on top) leave row-60 in different places.
         await probe.scroll(to: 150)
         let before = watch.firstRowTop()
-        try await #require(probe.coordinator).loadEarlier()?.value
+        // Only now: the scroll above, this near the top, loads by itself (#1531). That load was the model's default, which
+        // fails and so pauses loading by scrolling; with this one, it could end between `before` and the press (#1543).
+        let coordinator = try #require(probe.coordinator)
+        try #require(coordinator.core.autoLoadPaused)
+        model.loadOlder = loadOlder
+        await probe.settle()
+        await coordinator.loadEarlier()?.value
         await probe.settle()
         let afterAppend = try #require(watch.afterAppend)
         #expect(abs(afterAppend - (before ?? 0)) < 1, "the append moved row-60 from \(String(describing: before)) to \(afterAppend)")

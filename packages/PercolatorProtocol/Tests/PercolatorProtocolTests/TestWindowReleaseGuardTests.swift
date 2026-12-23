@@ -71,7 +71,10 @@ import Testing
 
     static func findings(in source: String, windowClasses classes: Set<Substring>? = nil) -> [Finding] {
         let tokens = scan(source)
-        let classes = classes ?? windowClasses(in: [tokens])
+        return findings(in: tokens, windowClasses: classes ?? windowClasses(in: [tokens]))
+    }
+
+    static func findings(in tokens: [Token], windowClasses classes: Set<Substring>) -> [Finding] {
         // Each construction -> the name it is bound to (nil = unbound).
         let constructions: [(index: Int, name: Substring?)] = tokens.indices.compactMap { index in
             guard classes.contains(tokens[index].text), text(tokens, index + 1) == "(", text(tokens, index - 1) != "." else {
@@ -110,17 +113,18 @@ import Testing
     // MARK: - The repo
 
     @Test func everyTestWindowStaysAliveAfterClose() throws {
-        var files: [(relative: String, source: String)] = []
+        var files: [(relative: String, tokens: [Token], buildsWindow: Bool)] = []
         for directory in try Self.testDirectories() {
             for file in LayeringGuardTests.swiftFiles(under: directory).sorted(by: { $0.path < $1.path }) {
                 let relative = String(file.path.dropFirst(LayeringGuardTests.repo.path.count).trimmingPrefix("/"))
-                files.append((relative, try String(contentsOf: file, encoding: .utf8)))
+                let source = try String(contentsOf: file, encoding: .utf8)
+                files.append((relative, Self.scan(source), source.contains("NSWindow(")))
             }
         }
-        let classes = Self.windowClasses(in: files.map { Self.scan($0.source) })
+        let classes = Self.windowClasses(in: files.map(\.tokens))
         var problems: [String] = []
         for file in files {
-            for finding in Self.findings(in: file.source, windowClasses: classes) {
+            for finding in Self.findings(in: file.tokens, windowClasses: classes) {
                 switch finding {
                 case let .unbound(line):
                     problems.append("\(file.relative):\(line): window built without a name to set isReleasedWhenClosed on")
@@ -129,7 +133,7 @@ import Testing
                 }
             }
         }
-        let windowFiles = files.filter { $0.source.contains("NSWindow(") }.count
+        let windowFiles = files.count(where: \.buildsWindow)
         #expect(files.count > 300, "scanned only \(files.count) test files: wrong repo root?")
         #expect(windowFiles > 40, "only \(windowFiles) files build windows: the guard no longer sees them")
         #expect(!classes.contains("TestWindow"), "Support TestWindow sets the flag in its init: building one needs nothing")

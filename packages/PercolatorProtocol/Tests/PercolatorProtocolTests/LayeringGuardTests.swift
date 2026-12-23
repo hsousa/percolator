@@ -96,46 +96,53 @@ import Testing
     /// `source` with comments (`//`, nested `/* */`), string literals (plain, multi-line, raw, interpolations included)
     /// and regex literals (`/…/`, `#/…/#`) replaced by spaces; newlines are kept so line structure (and offsets) survive.
     static func blankingCommentsAndStrings(in source: String) -> String {
-        var blanker = SourceBlanker(chars: Array(source))
+        var blanker = SourceBlanker(chars: Array(source.utf8))
         blanker.code(untilClosingParen: false)
-        return String(blanker.out)
+        return String(decoding: blanker.out, as: UTF8.self)
     }
 
     /// The scanner behind `blankingCommentsAndStrings`: code is copied, everything else becomes spaces (newlines kept).
+    /// Works on UTF-8 bytes (every delimiter is ASCII): by `Character` the guards' scans took most of their CPU (#1543).
     struct SourceBlanker {
-        let chars: [Character]
-        var out: [Character] = []
+        static let slash = UInt8(ascii: "/"), star = UInt8(ascii: "*"), hash = UInt8(ascii: "#"), quote = UInt8(ascii: "\"")
+        static let open = UInt8(ascii: "("), close = UInt8(ascii: ")"), backslash = UInt8(ascii: "\\")
+        static let space = UInt8(ascii: " "), tab = UInt8(ascii: "\t"), newline = UInt8(ascii: "\n")
+        static let notRegexStarts = Array(" \t\n/*=".utf8)
+        static let expressionStarts = Array("\n(,:=[{!&|?".utf8)
+
+        let chars: [UInt8]
+        var out: [UInt8] = []
         var i = 0
 
-        static func blank(_ c: Character) -> Character { c == "\n" ? "\n" : " " }
+        static func blank(_ c: UInt8) -> UInt8 { c == newline ? newline : space }
 
-        func at(_ k: Int) -> Character? { k < chars.count ? chars[k] : nil }
+        func at(_ k: Int) -> UInt8? { k < chars.count ? chars[k] : nil }
 
         /// Copies code; with `untilClosingParen` (an interpolation's body) stops at its unbalanced `)`.
         mutating func code(untilClosingParen: Bool) {
             var depth = 0
             while i < chars.count {
                 let c = chars[i]
-                if untilClosingParen, c == "(" { depth += 1 }
-                if untilClosingParen, c == ")" {
+                if untilClosingParen, c == Self.open { depth += 1 }
+                if untilClosingParen, c == Self.close {
                     if depth == 0 { return }
                     depth -= 1
                 }
-                if c == "/", at(i + 1) == "/" {
-                    while i < chars.count, chars[i] != "\n" { out.append(" "); i += 1 }
-                } else if c == "/", at(i + 1) == "*" {
+                if c == Self.slash, at(i + 1) == Self.slash {
+                    while i < chars.count, chars[i] != Self.newline { out.append(Self.space); i += 1 }
+                } else if c == Self.slash, at(i + 1) == Self.star {
                     blockComment()
-                } else if c == "#" || c == "\"" {
+                } else if c == Self.hash || c == Self.quote {
                     var j = i
-                    while at(j) == "#" { j += 1 }
-                    if j > i, at(j) == "/" {
+                    while at(j) == Self.hash { j += 1 }
+                    if j > i, at(j) == Self.slash {
                         regex(hashes: j - i)
-                    } else if at(j) == "\"" {
+                    } else if at(j) == Self.quote {
                         string(hashes: j - i)
                     } else {
                         out.append(c); i += 1 // `#if`, `#endif`, `#expect`
                     }
-                } else if c == "/", startsRegex() {
+                } else if c == Self.slash, startsRegex() {
                     regex(hashes: 0)
                 } else {
                     out.append(c); i += 1
@@ -146,10 +153,10 @@ import Testing
         mutating func blockComment() {
             var depth = 0
             repeat {
-                if chars[i] == "/", at(i + 1) == "*" {
-                    depth += 1; out += [" ", " "]; i += 2
-                } else if chars[i] == "*", at(i + 1) == "/" {
-                    depth -= 1; out += [" ", " "]; i += 2
+                if chars[i] == Self.slash, at(i + 1) == Self.star {
+                    depth += 1; out += [Self.space, Self.space]; i += 2
+                } else if chars[i] == Self.star, at(i + 1) == Self.slash {
+                    depth -= 1; out += [Self.space, Self.space]; i += 2
                 } else { out.append(Self.blank(chars[i])); i += 1 }
             } while depth > 0 && i < chars.count
         }
@@ -157,18 +164,18 @@ import Testing
         /// A `/` opens a regex literal when it is not an operator: followed by a non-blank (not `/`, `*`, `=`) and
         /// preceded by the start of an expression (line start, `(`, `,`, `:`, `=`, `[`, `{`, `!`, `&`, `|`, `?`, `return`).
         func startsRegex() -> Bool {
-            guard let next = at(i + 1), !" \t\n/*=".contains(next) else { return false }
+            guard let next = at(i + 1), !Self.notRegexStarts.contains(next) else { return false }
             var k = out.count - 1
-            while k >= 0, out[k] == " " || out[k] == "\t" { k -= 1 }
-            if k < 0 || "\n(,:=[{!&|?".contains(out[k]) { return true }
-            return k >= 5 && String(out[(k - 5)...k]) == "return"
+            while k >= 0, out[k] == Self.space || out[k] == Self.tab { k -= 1 }
+            if k < 0 || Self.expressionStarts.contains(out[k]) { return true }
+            return k >= 5 && out[(k - 5)...k].elementsEqual("return".utf8)
         }
 
         mutating func regex(hashes: Int) {
             var j = i + hashes + 1
-            while j < chars.count, hashes > 0 || chars[j] != "\n" {
-                if chars[j] == "\\" { j += 2; continue }
-                if chars[j] == "/", (0..<hashes).allSatisfy({ at(j + 1 + $0) == "#" }) { j += 1 + hashes; break }
+            while j < chars.count, hashes > 0 || chars[j] != Self.newline {
+                if chars[j] == Self.backslash { j += 2; continue }
+                if chars[j] == Self.slash, (0..<hashes).allSatisfy({ at(j + 1 + $0) == Self.hash }) { j += 1 + hashes; break }
                 j += 1
             }
             j = min(j, chars.count)
@@ -180,35 +187,35 @@ import Testing
         mutating func string(hashes: Int) {
             let open = i + hashes
             var rest = open + 3
-            while at(rest) == " " || at(rest) == "\t" { rest += 1 }
-            let multiline = at(open + 1) == "\"" && at(open + 2) == "\"" && at(rest) == "\n"
+            while at(rest) == Self.space || at(rest) == Self.tab { rest += 1 }
+            let multiline = at(open + 1) == Self.quote && at(open + 2) == Self.quote && at(rest) == Self.newline
             let quotes = multiline ? 3 : 1
-            out += Array(repeating: " ", count: hashes + quotes)
+            out += Array(repeating: Self.space, count: hashes + quotes)
             i = open + quotes
             while i < chars.count {
-                if chars[i] == "\\", (0..<hashes).allSatisfy({ at(i + 1 + $0) == "#" }), let escaped = at(i + 1 + hashes) {
+                if chars[i] == Self.backslash, (0..<hashes).allSatisfy({ at(i + 1 + $0) == Self.hash }), let escaped = at(i + 1 + hashes) {
                     // An escape needs `hashes` hashes after the backslash in a raw string; `\(` opens an interpolation.
-                    for _ in 0...(hashes + 1) { out.append(" ") }
+                    for _ in 0...(hashes + 1) { out.append(Self.space) }
                     i += hashes + 2
-                    if escaped == "(" {
+                    if escaped == Self.open {
                         let mark = out.count
                         code(untilClosingParen: true)
                         for k in mark..<out.count { out[k] = Self.blank(out[k]) }
-                        if i < chars.count { out.append(" "); i += 1 }
-                    } else if escaped == "\n" {
-                        out[out.count - 1] = "\n"
+                        if i < chars.count { out.append(Self.space); i += 1 }
+                    } else if escaped == Self.newline {
+                        out[out.count - 1] = Self.newline
                     }
                     continue
                 }
                 let closeEnd = i + quotes + hashes
                 if closeEnd <= chars.count,
-                   chars[i..<(i + quotes)].allSatisfy({ $0 == "\"" }),
-                   chars[(i + quotes)..<closeEnd].allSatisfy({ $0 == "#" }) {
-                    out += Array(repeating: " ", count: quotes + hashes)
+                   chars[i..<(i + quotes)].allSatisfy({ $0 == Self.quote }),
+                   chars[(i + quotes)..<closeEnd].allSatisfy({ $0 == Self.hash }) {
+                    out += Array(repeating: Self.space, count: quotes + hashes)
                     i = closeEnd
                     return
                 }
-                if !multiline, chars[i] == "\n" { return } // unterminated single-line string
+                if !multiline, chars[i] == Self.newline { return } // unterminated single-line string
                 out.append(Self.blank(chars[i])); i += 1
             }
         }

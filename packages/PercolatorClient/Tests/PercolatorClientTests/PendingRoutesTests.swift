@@ -37,6 +37,33 @@ import Testing
         #expect(routes.takeHost { _ in true } == nil)
     }
 
+    /// #1573: a clicked high-CPU notification.
+    @Test func aQueueSimulatorIsTakenOnceAndDroppedAfterItsLifetime() async {
+        let clock = ManualClock()
+        let routes = PendingRoutes(clock: clock)
+        routes.requestQueueSimulator("a")
+        routes.requestQueueSimulator("b")
+        #expect(routes.takeQueueSimulator() == "b")
+        #expect(routes.takeQueueSimulator() == nil)
+        routes.requestQueueSimulator("c")
+        #expect(await waitFor { clock.sleeperCount == 1 })
+        clock.advance(by: routes.selectionLifetime)
+        #expect(await waitFor { routes.queueSimulator == nil })
+    }
+
+    /// The first request's sleep is over, but its task hasn't run when the second arrives.
+    @Test func aLaterQueueSimulatorSurvivesTheEarlierOnesExpiry() async {
+        let clock = ManualClock()
+        let routes = PendingRoutes(clock: clock)
+        routes.requestQueueSimulator("a")
+        #expect(await waitFor { clock.sleeperCount == 1 })
+        clock.advance(by: routes.selectionLifetime)
+        routes.requestQueueSimulator("b")
+        #expect(await waitFor { clock.sleeperCount == 1 })
+        for _ in 0..<20 { await Task.yield() }
+        #expect(routes.queueSimulator == "b")
+    }
+
     @Test func aHostThatIsGoneIsDroppedNotKept() {
         let routes = PendingRoutes()
         routes.requestHost(.remote("gone"))

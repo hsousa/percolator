@@ -71,6 +71,19 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    /// `simulator.highCPU` (#1573) is one-shot the same way.
+    @Test func aHighCPUReportReachesEveryStream() async throws {
+        let link = ScriptedLink(welcome: try Self.welcome([]))
+        let store = await connected(link)
+        let report = SimulatorHighCPU(simulator: BootedSimulator(udid: "U", name: "n", outside: true, reason: .outside), cores: 8)
+        var first = store.simulatorHighCPUReports().makeAsyncIterator()
+        var second = store.simulatorHighCPUReports().makeAsyncIterator()
+        link.emit(1, .simulatorHighCPU(report))
+        #expect(await first.next() == report)
+        #expect(await second.next() == report)
+        await store.stop()
+    }
+
     @Test func anEndedStreamIsDropped() async throws {
         let store = await connected(ScriptedLink(welcome: try Self.welcome([])))
         let task = Task { for await _ in store.lowSpaceReports() {} }

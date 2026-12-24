@@ -36,6 +36,11 @@ struct AppOpener {
         open(AppURLRoute.slotJobURL(slotJob, scheme: AppURLRoute.scheme))
     }
 
+    /// A booted simulator in the app's build queue (#1573).
+    func open(queueSimulator udid: String) {
+        open(AppURLRoute.queueSimulatorURL(udid))
+    }
+
     private func open(_ url: URL) {
         guard let appURL else { return }
         Task {

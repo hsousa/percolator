@@ -7,6 +7,10 @@ extension DaemonStore {
     /// Any number of consumers.
     public func lowSpaceReports() -> AsyncStream<DiskLowSpace> { lowSpaceReportFanOut.stream() }
 
+    /// `simulator.highCPU` (#1573): a booted simulator keeps the host busy, once per episode. One-shot like
+    /// `lowSpaceReports()`; the current state is `BootedSimulator.highCPUSince`.
+    public func simulatorHighCPUReports() -> AsyncStream<SimulatorHighCPU> { highCPUReportFanOut.stream() }
+
     /// Test seam: live `lowSpaceReports()` streams.
     var lowSpaceReportStreamCount: Int { lowSpaceReportFanOut.count }
 }

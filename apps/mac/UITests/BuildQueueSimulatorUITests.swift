@@ -1,3 +1,4 @@
+import AppKit
 import PercolatorProtocol
 import XCTest
 
@@ -29,5 +30,25 @@ final class BuildQueueSimulatorUITests: PercolatorUITestCase {
         waitUntilGone("sim-shutdown-confirm", timeout: 5)
         XCTAssertTrue(row.exists, "declining removed the simulator")
         XCTAssertNil(try daemon.fakeSimulatorValue(FakeSimulator.booted, "state"), "declining shut it down")
+    }
+
+    /// What a click on the menu bar helper's high-CPU notification opens (#1573).
+    func testALinkOpensTheQueueOnItsSimulator() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        XCTAssertTrue(element("footer-queue").waitForExistence(timeout: 30))
+        let url = try XCTUnwrap(URL(string: "percolator-dev://build-queue?simulator=\(FakeSimulator.booted)"))
+        try await openLink(url)
+        XCTAssertTrue(element("build-queue-sim-\(FakeSimulator.booted)").waitForExistence(timeout: 20), "the queue didn't open")
+        XCTAssertTrue(element("slot-simulator-title").waitForExistence(timeout: 10), "the simulator's detail didn't show")
+    }
+
+    /// Hands `url` to the running app as Launch Services does (not `app.open(_:)`, which starts a second instance; #185).
+    private func openLink(_ url: URL) async throws {
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.butitworks.percolator.debug")
+        let bundleURL = try XCTUnwrap(running.first?.bundleURL, "the app isn't running")
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        try await NSWorkspace.shared.open([url], withApplicationAt: bundleURL, configuration: configuration)
     }
 }

@@ -55,6 +55,7 @@ actor BootedSimulators {
         var latest: (footprintBytes: UInt64, processes: Int, cpuPercent: Double?)?
         /// The CPU times of the last sample and when it was taken: the next one's baseline.
         var baseline: (at: Duration, cpu: [Int32: UInt64])?
+        var highCPU = SimulatorHighCPUEpisode()
     }
 
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "simulators")
@@ -64,6 +65,9 @@ actor BootedSimulators {
     private let context: Context
     private let processes: any SimulatorProcessSource
     private let publish: @Sendable ([BootedSimulator]) async -> Void
+    /// Hears each high-CPU episode once, after the list that shows it is published (#1573).
+    private let warn: @Sendable (SimulatorHighCPU) async -> Void
+    private let cores: Int
     private let sleep: @Sendable () async throws -> Void
     private let elapsed: @Sendable () -> Duration
     private let now: @Sendable () -> Date
@@ -87,13 +91,16 @@ actor BootedSimulators {
     init(
         simctl: any SimctlRunning, registry: any SimulatorRegistry, context: Context,
         processes: any SimulatorProcessSource = LiveSimulatorProcesses(), clock: any Clock<Duration> = ContinuousClock(),
-        now: @escaping @Sendable () -> Date = { Date() }, publish: @escaping @Sendable ([BootedSimulator]) async -> Void
+        now: @escaping @Sendable () -> Date = { Date() }, cores: Int = ProcessInfo.processInfo.activeProcessorCount,
+        warn: @escaping @Sendable (SimulatorHighCPU) async -> Void = { _ in }, publish: @escaping @Sendable ([BootedSimulator]) async -> Void
     ) {
         self.simctl = simctl
         self.registry = registry
         self.context = context
         self.processes = processes
         self.now = now
+        self.cores = cores
+        self.warn = warn
         self.publish = publish
         sleep = { try await clock.sleep(for: Self.interval) }
         elapsed = Self.stopwatch(clock)
@@ -172,7 +179,7 @@ actor BootedSimulators {
         let owners = await owners(of: Set(registered.filter { udids.contains($0.key) && $0.value.name != nil }.map(\.value.worktree)))
         let holds = await context.holds()
         let pins = booted.isEmpty ? [:] : await context.pins()
-        if sample { await takeSample(udids) }
+        let started = sample ? await takeSample(udids) : []
         await nameTypes(booted.compactMap(\.device.deviceTypeIdentifier))
 
         var list: [BootedSimulator] = []
@@ -192,10 +199,14 @@ actor BootedSimulators {
                 checkout: owned ? entry.map { URL(fileURLWithPath: $0.worktree).lastPathComponent } : nil, outside: !owned,
                 reason: reason, bootedAt: track.bootedAt, lastUsedAt: track.lastUsedAt, keptUntil: pin?.keptUntil,
                 keptBySessionID: pin?.bySessionID,
-                footprintBytes: track.latest?.footprintBytes, processes: track.latest?.processes, cpuPercent: track.latest?.cpuPercent, keptAt: pin?.keptAt))
+                footprintBytes: track.latest?.footprintBytes, processes: track.latest?.processes, cpuPercent: track.latest?.cpuPercent, keptAt: pin?.keptAt,
+                highCPUSince: track.highCPU.since))
         }
         guard !stopped else { return }
         await publish(list.sorted { $0.udid < $1.udid })
+        for simulator in list where started.contains(simulator.udid.uppercased()) {
+            await warn(SimulatorHighCPU(simulator: simulator, cores: cores))
+        }
     }
 
     /// Remembers a device from its first listing, dated by its boot when `simctl` says it.
@@ -249,14 +260,17 @@ actor BootedSimulators {
         }
     }
 
-    private func takeSample(_ udids: Set<String>) async {
+    /// The devices whose high-CPU episode starts with this sample.
+    private func takeSample(_ udids: Set<String>) async -> Set<String> {
         let processes = processes
         let found = await BlockingIO.runToCompletion { processes.simulatorProcesses(udids: udids) }
         let at = elapsed()
         let date = now()
+        var started: Set<String> = []
         for udid in udids {
             guard var track = tracks[udid] else { continue }
             guard let usages = found[udid], !usages.isEmpty else {
+                track.highCPU.calm(from: track.baseline?.at ?? at, to: at)
                 track.latest = nil
                 track.baseline = nil
                 tracks[udid] = track
@@ -271,6 +285,9 @@ actor BootedSimulators {
                     return total &+ (entry.value.cpuNanoseconds > before ? entry.value.cpuNanoseconds - before : 0)
                 }
                 percent = Double(spent) / 1e9 / ((at - baseline.at) / .seconds(1)) * 100
+                if let percent, track.highCPU.observe(percent: percent, from: baseline.at, to: at, date: date, cores: cores) {
+                    started.insert(udid)
+                }
             }
             track.baseline = (at, usages.mapValues(\.cpuNanoseconds))
             track.latest = (footprint, usages.count, percent)
@@ -281,6 +298,7 @@ actor BootedSimulators {
             }
             tracks[udid] = track
         }
+        return started
     }
 
     /// Asks `simctl` for the device types' names, once per identifier it hasn't seen.

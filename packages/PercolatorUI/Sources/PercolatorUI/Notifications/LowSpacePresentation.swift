@@ -26,19 +26,12 @@ public enum LowSpacePresentation {
         return ([String(localized: "Low disk space", bundle: #bundle, locale: locale)] + parts).joined(separator: ". ")
     }
 
-    public struct Notice: Equatable, Sendable {
-        /// `disk-low|<mount point>`: a later report for the volume replaces the delivered one; never a session's form
-        /// (`<host>|<session>…`) nor a pairing's (`pairing-<id>`).
-        public let identifier: String
-        public let title: String
-        public let body: String
-    }
-
+    /// `disk-low|<mount point>`.
     public static func identifier(volumePath: String) -> String { "disk-low|\(volumePath)" }
 
     /// The notification for a report: free slots trashed (and whether that was enough), or still low with nothing the
     /// daemon may free on its own. The daemon sends one per episode; nothing here deduplicates.
-    public static func notice(for report: DiskLowSpace, locale: Locale = .current) -> Notice {
+    public static func notice(for report: DiskLowSpace, locale: Locale = .current) -> HelperNotice {
         let name = volumeName(report.volumePath, locale: locale)
         let free = bytes(report.freeBytes, locale: locale)
         let threshold = bytes(report.thresholdBytes, locale: locale)
@@ -64,7 +57,7 @@ public enum LowSpacePresentation {
                 bundle: #bundle, locale: locale
             )
         }
-        return Notice(identifier: identifier(volumePath: report.volumePath), title: title, body: body)
+        return HelperNotice(identifier: identifier(volumePath: report.volumePath), title: title, body: body)
     }
 
     /// `/` (or nothing) is the startup disk; any other mount point by its last component (`/Volumes/Build` -> `Build`).

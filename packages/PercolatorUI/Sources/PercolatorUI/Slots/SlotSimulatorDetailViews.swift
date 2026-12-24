@@ -76,7 +76,10 @@ public struct SlotSimulatorDetailHeader: View {
                     Text(verbatim: state.detail.subtitle).font(.callout).foregroundStyle(.secondary)
                         .accessibilityIdentifier("slot-simulator-subtitle")
                 }
-                if let chip = state.detail.chip { SlotSimulatorChipView(chip: chip) }
+                HStack(spacing: Spacing.s) {
+                    if let chip = state.detail.chip { SlotSimulatorChipView(chip: chip) }
+                    if let warning = state.detail.warning { SlotSimulatorChipView(chip: warning) }
+                }
                 if let keptBy = state.detail.keptBy {
                     Text(verbatim: keptBy).font(.callout).foregroundStyle(.secondary)
                         .accessibilityIdentifier("slot-simulator-kept-by")

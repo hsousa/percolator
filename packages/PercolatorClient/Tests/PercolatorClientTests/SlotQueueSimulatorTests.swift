@@ -54,6 +54,16 @@ import Testing
         #expect(queue.shown.simulators?.first?.footprintBytes == 2_900_000_000)
     }
 
+    /// The rows and the card mark it (#1573).
+    @Test func shownKeepsSinceWhenASimulatorIsBusy() {
+        let queue = Self.queue(nil)
+        var busy = Self.sim(.live)
+        busy.highCPUSince = Date(timeIntervalSince1970: 1)
+        queue.apply(Self.snapshot(1, busy))
+        #expect(queue.shown.simulators?.first?.highCPUSince == busy.highCPUSince)
+        #expect(queue.shown.simulators?.first?.cpuPercent == nil)
+    }
+
     @Test func smallFootprintsKeepTheirMegabytesAndTheTotalSumsBeforeRounding() {
         let queue = Self.queue(nil)
         queue.apply(Self.snapshot(1, Self.sim(.idle, footprint: 440_400_000)))

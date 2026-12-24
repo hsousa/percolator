@@ -485,6 +485,7 @@ private struct SceneSideEffects: View {
                 consumeAddHostRequest()
                 consumePendingInvitation()
                 consumePendingRemote()
+                consumeQueueSimulator()
                 consumeProviderLoss()
             }
             .onChange(of: scene.selectedHost, initial: true) { _, selected in
@@ -495,9 +496,11 @@ private struct SceneSideEffects: View {
             .onChange(of: app.addHostRequest, initial: true) { consumeAddHostRequest() }
             .onChange(of: app.pendingInvitation, initial: true) { consumePendingInvitation() }
             .onChange(of: app.pendingRemote, initial: true) { consumePendingRemote() }
+            .onChange(of: app.routes.queueSimulator, initial: true) { consumeQueueSimulator() }
             .onChange(of: scene.hasOtherPresentation) {
                 consumePendingInvitation()
                 consumePendingRemote()
+                consumeQueueSimulator()
                 consumeProviderLoss()
             }
             .onChange(of: app.providerLosses, initial: true) { consumeProviderLoss() }
@@ -638,6 +641,12 @@ private struct SceneSideEffects: View {
     private func consumePendingRemote() {
         guard appearsActive, !scene.hasOtherPresentation, app.pendingRemote?.ready == true, let key = app.takePendingRemote() else { return }
         PaletteLauncher.openRemote(key, app: app, scene: scene, window: nil)
+    }
+
+    /// A high-CPU notification's simulator (#1573): the active window with no sheet up shows it in This Mac's queue.
+    private func consumeQueueSimulator() {
+        guard appearsActive, !scene.hasOtherPresentation, let udid = app.routes.takeQueueSimulator() else { return }
+        scene.showInBuildQueue(simulator: udid)
     }
 
     /// A person approval notification's host (#492): the active window shows it, then presents its approval.

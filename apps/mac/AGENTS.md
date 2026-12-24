@@ -38,7 +38,7 @@ Read `docs/internals/mac-app.md` (Configurations, Launch, Gotchas, Sidebar, Pale
 
 ## Feature invariants
 - Menu bar helper: separate process, own `DaemonStore`; confirmations via modal `NSAlert`; quit/restart only via `daemon.shutdown`, never `launchctl`. No UI test.
-- Low-space notifications posted by the helper, not the app (`LowSpaceNotifications`); wording in PercolatorUI `LowSpacePresentation`.
+- Low-space and high-CPU notifications: posted by the helper, not the app (`HelperNotifications`); wording: PercolatorUI `Notifications/`.
 - `PersonTicketFetcher` only after the socket's nonce (a MachService message launches a stopped daemon).
 - New window/host/session notice: an item in `WindowNotices` (the one slot above the regions); never an own bar, inset or toolbar item. Rules: PercolatorUI Notices. Connection notice = mismatch drain only; connected drain/older daemon = `daemonRestart`.
 - Start daemon: never unregister a running job; `DaemonLauncher` repairs at most once per launch/Start Daemon.

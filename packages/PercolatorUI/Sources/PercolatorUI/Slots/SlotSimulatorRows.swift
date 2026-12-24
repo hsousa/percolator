@@ -106,6 +106,7 @@ public struct SlotSimulatorRow: View {
                 // The chip leads the session line so the title line holds only the device and its project.
                 HStack(spacing: Spacing.s) {
                     if let chip = presentation.chip { SlotSimulatorChipView(chip: chip) }
+                    if let warning = presentation.warning { SlotSimulatorChipView(chip: warning) }
                     Text(verbatim: subtitle(presentation)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         .truncationMode(.tail)
                     #if os(macOS)
@@ -234,6 +235,7 @@ struct SlotSimulatorChipView: View {
         case .purple: .purple
         case .gray: .gray
         case .orange: .statusWaiting
+        case .red: .statusError
         }
     }
 
@@ -241,7 +243,7 @@ struct SlotSimulatorChipView: View {
         switch chip.tint {
         case .gray: AnyShapeStyle(.secondary)
         case .orange: AnyShapeStyle(Color.statusWaitingText)
-        case .green, .blue, .purple: AnyShapeStyle(color)
+        case .green, .blue, .purple, .red: AnyShapeStyle(color)
         }
     }
 }

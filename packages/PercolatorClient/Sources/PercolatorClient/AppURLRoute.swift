@@ -17,6 +17,9 @@ public enum AppURLRoute: Equatable, Sendable {
     /// The project(s) holding a git remote (`<scheme>://open?remote=<remote>`, #1411): a `host/owner/repo`, an `owner/repo`
     /// (github.com), a remote URL or a repository web page, read by `RemoteKey`. Resolved by `GitRemoteRoute`.
     case openRemote(RemoteKey)
+    /// A booted simulator in This Mac's build queue (`<scheme>://build-queue?simulator=<udid>`, the helper's high-CPU
+    /// notification, #1573).
+    case queueSimulator(String)
     case addHost(String)
     case ignored
 
@@ -47,6 +50,15 @@ public enum AppURLRoute: Equatable, Sendable {
         return components.url!
     }
 
+    public static func queueSimulatorURL(_ udid: String, scheme: String) -> URL {
+        var components = URLComponents()
+        components.scheme = scheme
+        components.host = "build-queue"
+        components.queryItems = [URLQueryItem(name: "simulator", value: udid)]
+        // Every part is set; the value is percent-encoded: a URL always results.
+        return components.url!
+    }
+
     public static func slotJobURL(_ jobID: String, scheme: String) -> URL {
         var components = URLComponents()
         components.scheme = scheme
@@ -64,6 +76,11 @@ public enum AppURLRoute: Equatable, Sendable {
             guard components.scheme?.lowercased() == scheme, let items = components.queryItems, items.count == 1,
                   items[0].name == "id", let value = items[0].value, isJobID(value) else { return .ignored }
             return .slotJob(value)
+        }
+        if components.host?.lowercased() == "build-queue" {
+            guard components.scheme?.lowercased() == scheme, let items = components.queryItems, items.count == 1,
+                  items[0].name == "simulator", let udid = items[0].value, UUID(uuidString: udid) != nil else { return .ignored }
+            return .queueSimulator(udid)
         }
         if components.host?.lowercased() == "open" {
             guard components.scheme?.lowercased() == scheme, let items = components.queryItems, items.count == 1,

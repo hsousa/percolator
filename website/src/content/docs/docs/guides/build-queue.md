@@ -108,6 +108,8 @@ Settings > Simulators has these controls:
 
 Under memory pressure, idle simulators shut down first so builds can run. Booted simulators also show in the queue the card opens, where you can shut one down or keep it.
 
+If a simulator uses at least half of your Mac's processor cores for two minutes, Percolator sends you a notification, whether or not Percolator started it. Click it to open the queue on that simulator, where you can shut it down. Until it calms down, the simulator is marked **High CPU** in the queue, and the card shows a warning sign. Percolator never shuts it down for you. The extra simulators Xcode makes for parallel testing are not checked.
+
 A simulator an agent leaves for you stays booted for 30 minutes after it reports or notifies you.
 
 ## Settings keys

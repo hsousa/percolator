@@ -1474,6 +1474,9 @@ public enum Event: Sendable, Equatable {
     /// The volumes below `disk.lowSpace` now (`Snapshot.lowSpaceVolumes`), sent when that changes at a check. Carries
     /// state: a client replaces its list. Added in 113 (#806).
     case diskLowSpaceState(DiskLowSpaceState)
+    /// A booted simulator has kept half the host's cores busy for minutes; once per episode. Carries no state
+    /// (`BootedSimulator.highCPUSince` does). Added in 229 (#1573).
+    case simulatorHighCPU(SimulatorHighCPU)
     /// A `disk.usage` scan of a project advanced by one checkout. Added in 109 (#804).
     case diskUsageProgress(DiskUsageProgress)
     /// A panel tab's view changed (a run started, printed a tree or failed). Full replacement, newest wins per tab.
@@ -1518,6 +1521,7 @@ public enum Event: Sendable, Equatable {
         case .personApprovalResolved: "person.approval.resolved"
         case .diskLowSpace: "disk.lowSpace"
         case .diskLowSpaceState: "disk.lowSpaceState"
+        case .simulatorHighCPU: "simulator.highCPU"
         case .diskUsageProgress: "disk.usageProgress"
         case .panelView: "panel.view"
         }
@@ -1563,6 +1567,7 @@ public enum Event: Sendable, Equatable {
         case .personApprovalResolved(let id): try container.encode(id, forKey: key)
         case .diskLowSpace(let report): try container.encode(report, forKey: key)
         case .diskLowSpaceState(let state): try container.encode(state, forKey: key)
+        case .simulatorHighCPU(let report): try container.encode(report, forKey: key)
         case .diskUsageProgress(let progress): try container.encode(progress, forKey: key)
         case .panelView(let view): try container.encode(view, forKey: key)
         }
@@ -1606,6 +1611,7 @@ public enum Event: Sendable, Equatable {
         case "person.approval.resolved": .personApprovalResolved(try container.decode(String.self, forKey: key))
         case "disk.lowSpace": .diskLowSpace(try container.decode(DiskLowSpace.self, forKey: key))
         case "disk.lowSpaceState": .diskLowSpaceState(try container.decode(DiskLowSpaceState.self, forKey: key))
+        case "simulator.highCPU": .simulatorHighCPU(try container.decode(SimulatorHighCPU.self, forKey: key))
         case "disk.usageProgress": .diskUsageProgress(try container.decode(DiskUsageProgress.self, forKey: key))
         case "panel.view": .panelView(try container.decode(PanelView.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown event \(name)")

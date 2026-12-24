@@ -24,7 +24,7 @@ struct PercolatorMenuBarApp: App {
 /// before the menu is first opened, and the helper must connect, and watch for its daemon, from the start.
 @MainActor
 final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate {
-    private static let notifications = LowSpaceNotifications(opener: AppOpener())
+    private static let notifications = HelperNotifications(opener: AppOpener())
     /// Error level: persisted, so a mismatch that outlives a replace (a build bug) is visible afterwards (#1165).
     private static let logger = Logger(subsystem: "dev.percolator.menubar", category: "connection")
 
@@ -39,6 +39,7 @@ final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate {
             sleep: { try await Task.sleep(for: $0) },
             notify: { MenuBarHelperDelegate.notifications.post($0) },
             retract: { MenuBarHelperDelegate.notifications.retract($0) },
+            loadEpisodes: HelperNotifications.loadEpisodes, saveEpisodes: HelperNotifications.saveEpisodes,
             logMismatch: { MenuBarHelperDelegate.logger.error("daemon version mismatch: \($0, privacy: .public)") },
             confirmShutDown: DaemonActionAlert.confirmShutDown,
             showSimulatorFailure: DaemonActionAlert.showSimulatorFailure

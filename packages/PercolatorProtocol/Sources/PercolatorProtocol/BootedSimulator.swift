@@ -56,6 +56,8 @@ public struct BootedSimulator: Codable, Hashable, Sendable, Identifiable {
     public var processes: Int?
     /// Percent of one core (400 = four cores busy).
     public var cpuPercent: Double?
+    /// Since when it has kept at least half the host's cores busy, once that lasted minutes; nil otherwise (229, #1573).
+    public var highCPUSince: Date?
 
     public var id: String { udid }
 
@@ -64,7 +66,7 @@ public struct BootedSimulator: Codable, Hashable, Sendable, Identifiable {
         checkout: String? = nil, outside: Bool, reason: BootedSimulatorReason, bootedAt: Date? = nil, lastUsedAt: Date? = nil,
         keptUntil: Date? = nil, keptBySessionID: SessionID? = nil, nextShutdownAt: Date? = nil,
         footprintBytes: UInt64? = nil, processes: Int? = nil, cpuPercent: Double? = nil, keptAt: Date? = nil,
-        nextShutdownOverCap: Bool? = nil
+        nextShutdownOverCap: Bool? = nil, highCPUSince: Date? = nil
     ) {
         self.udid = udid
         self.name = name
@@ -84,6 +86,7 @@ public struct BootedSimulator: Codable, Hashable, Sendable, Identifiable {
         self.cpuPercent = cpuPercent
         self.keptAt = keptAt
         self.nextShutdownOverCap = nextShutdownOverCap
+        self.highCPUSince = highCPUSince
     }
 
     public init(from decoder: any Decoder) throws {
@@ -107,6 +110,22 @@ public struct BootedSimulator: Codable, Hashable, Sendable, Identifiable {
         cpuPercent = optional(.cpuPercent)
         keptAt = optional(.keptAt)
         nextShutdownOverCap = optional(.nextShutdownOverCap)
+        highCPUSince = optional(.highCPUSince)
+    }
+}
+
+/// `simulator.highCPU` event (229, #1573): a booted simulator, Percolator's or not, has kept at least half the host's cores
+/// busy for minutes. Sent once per episode; clients notify from it (no `NotificationKind`: `HostNotification` needs a
+/// session).
+public struct SimulatorHighCPU: Codable, Hashable, Sendable {
+    /// As the build queue lists it, `cpuPercent` and `highCPUSince` set.
+    public var simulator: BootedSimulator
+    /// The host's core count.
+    public var cores: Int
+
+    public init(simulator: BootedSimulator, cores: Int) {
+        self.simulator = simulator
+        self.cores = cores
     }
 }
 

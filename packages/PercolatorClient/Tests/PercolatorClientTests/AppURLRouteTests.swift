@@ -99,3 +99,22 @@ import Testing
         #expect(AppURLRoute.parse(url, localHost: nil, scheme: "percolator-dev") == .slotJob("xcode:7"))
     }
 }
+
+@Suite(.timeLimit(.minutes(1))) struct AppURLRouteQueueSimulatorTests {
+    static let udid = "BD72CB23-519C-4469-9C00-9EC5647689FC"
+
+    @Test func aQueueSimulatorURLRoundTrips() {
+        let url = AppURLRoute.queueSimulatorURL(Self.udid, scheme: "percolator-dev")
+        #expect(url.absoluteString == "percolator-dev://build-queue?simulator=\(Self.udid)")
+        #expect(AppURLRoute.parse(url, localHost: nil, scheme: "percolator-dev") == .queueSimulator(Self.udid))
+    }
+
+    @Test(arguments: [
+        "percolator-dev://build-queue", "percolator-dev://build-queue?simulator=", "percolator-dev://build-queue?simulator=booted",
+        "percolator-dev://build-queue?udid=\(udid)", "percolator-dev://build-queue?simulator=\(udid)&simulator=\(udid)",
+        "percolator://build-queue?simulator=\(udid)",
+    ])
+    func aMalformedOneIsIgnored(text: String) throws {
+        #expect(AppURLRoute.parse(try #require(URL(string: text)), localHost: nil, scheme: "percolator-dev") == .ignored)
+    }
+}

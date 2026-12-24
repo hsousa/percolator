@@ -490,6 +490,9 @@ final class AppModel {
             bringAppForward()
         case .slotJob(let job):
             openSlotJob(SlotJobWindowID(host: .local, jobID: job))
+        case .queueSimulator(let udid):
+            routes.requestQueueSimulator(udid)
+            bringAppForward()
         case .openRemote(let key):
             routes.requestRemote(key)
             bringAppForward()

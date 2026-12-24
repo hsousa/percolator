@@ -90,6 +90,8 @@ private final class Inputs: Sendable {
     let date = Mutex(Date(timeIntervalSince1970: 1_800_000_000))
     let published = Mutex<[[BootedSimulator]]>([])
     let pins = Mutex<[String: SimulatorPins.Pin]>([:])
+    /// Each warning with how many lists were published before it.
+    let warnings = Mutex<[(report: SimulatorHighCPU, after: Int)]>([])
 }
 
 private struct Rig {
@@ -109,7 +111,11 @@ private struct Rig {
                 usedByAnotherDaemon: { udid in inputs.elsewhere.withLock { $0.contains(udid) } },
                 sessions: { inputs.sessions.withLock { $0 } },
                 pins: { inputs.pins.withLock { $0 } }),
-            processes: processes, clock: clock, now: { inputs.date.withLock { $0 } },
+            processes: processes, clock: clock, now: { inputs.date.withLock { $0 } }, cores: 8,
+            warn: { report in
+                let after = inputs.published.withLock { $0.count }
+                inputs.warnings.withLock { $0.append((report, after)) }
+            },
             publish: { list in inputs.published.withLock { $0.append(list) } })
     }
 
@@ -124,6 +130,16 @@ private struct Rig {
         clock.advance(by: BootedSimulators.interval)
         inputs.date.withLock { $0 += 5 }
         await booted.refresh(sample: true)
+    }
+
+    var warnings: [(report: SimulatorHighCPU, after: Int)] { inputs.warnings.withLock { $0 } }
+
+    /// `seconds` of ticks in which process 100 (`mine`'s) keeps `cores` busy.
+    func busy(cores: UInt64, seconds: Int) async {
+        for _ in 0..<(seconds / 5) {
+            processes.table.withLock { $0[100]?.cpu += cores * 5_000_000_000 }
+            await tick()
+        }
     }
 
     func register(_ udid: String = mine, worktree: String = "/w/wt-02", name: String? = "ptr-a", leased: Bool? = false) {
@@ -286,6 +302,84 @@ private struct Rig {
         rig.simctl.boot(mine)
         await rig.tick()
         #expect(rig.device()?.lastUsedAt == rig.date)
+    }
+
+    /// #1573: an outside device at 5 of 8 cores.
+    @Test func aSimulatorThatStaysBusyWarnsOnceAndShowsSinceWhen() async throws {
+        let rig = Rig()
+        rig.simctl.boot(mine)
+        rig.processes.launchd(100, udid: mine)
+        await rig.booted.refresh(sample: true)
+        let start = rig.date
+        await rig.busy(cores: 5, seconds: 115)
+        #expect(rig.device()?.highCPUSince == nil)
+        #expect(rig.warnings.isEmpty)
+        await rig.busy(cores: 5, seconds: 5)
+        #expect(rig.device()?.highCPUSince == start)
+        let warning = try #require(rig.warnings.first)
+        #expect(warning.report == SimulatorHighCPU(simulator: try #require(rig.device()), cores: 8))
+        #expect(warning.report.simulator.outside)
+        #expect(warning.report.simulator.cpuPercent == 500)
+        #expect(warning.after == rig.publishes, "after the list that shows it")
+        // A look without a sample keeps it; more of the same says nothing new.
+        await rig.booted.refresh(sample: false)
+        #expect(rig.device()?.highCPUSince == start)
+        await rig.busy(cores: 5, seconds: 60)
+        #expect(rig.warnings.count == 1)
+        await rig.busy(cores: 0, seconds: 30)
+        #expect(rig.device()?.highCPUSince == nil)
+        #expect(rig.warnings.count == 1)
+    }
+
+    @Test func shuttingDownOrBootingAgainEndsTheEpisode() async {
+        let rig = Rig()
+        rig.simctl.boot(mine, at: "2027-01-01T00:00:00Z")
+        rig.processes.launchd(100, udid: mine)
+        await rig.booted.refresh(sample: true)
+        await rig.busy(cores: 8, seconds: 120)
+        #expect(rig.warnings.count == 1)
+        // Booted again between two looks: the new run starts from nothing.
+        rig.simctl.boot(mine, at: "2027-01-02T00:00:00Z")
+        await rig.busy(cores: 8, seconds: 5)
+        #expect(rig.device()?.highCPUSince == nil)
+        await rig.busy(cores: 8, seconds: 115)
+        #expect(rig.warnings.count == 1)
+        await rig.busy(cores: 8, seconds: 5)
+        #expect(rig.warnings.count == 2)
+        rig.simctl.shutdown(mine)
+        await rig.tick()
+        rig.simctl.boot(mine, at: "2027-01-02T00:00:00Z")
+        await rig.tick()
+        #expect(rig.device()?.highCPUSince == nil)
+    }
+
+    /// The process table read nothing for one sample: no evidence of calm.
+    @Test func aMissedSampleNeitherEndsNorRestartsAnEpisode() async {
+        let rig = Rig()
+        rig.simctl.boot(mine)
+        rig.processes.launchd(100, udid: mine)
+        await rig.booted.refresh(sample: true)
+        await rig.busy(cores: 8, seconds: 120)
+        rig.processes.remove(100)
+        await rig.tick()
+        #expect(rig.device()?.cpuPercent == nil)
+        #expect(rig.device()?.highCPUSince != nil)
+        rig.processes.launchd(100, udid: mine)
+        await rig.tick()
+        await rig.busy(cores: 8, seconds: 130)
+        #expect(rig.warnings.count == 1)
+    }
+
+    @Test func eachDeviceHasItsOwnEpisode() async {
+        let rig = Rig()
+        rig.simctl.boot(mine)
+        rig.simctl.boot(other)
+        rig.processes.launchd(100, udid: mine)
+        rig.processes.launchd(200, udid: other)
+        await rig.booted.refresh(sample: true)
+        await rig.busy(cores: 5, seconds: 120)
+        #expect(rig.warnings.map(\.report.simulator.udid) == [mine])
+        #expect(rig.device(other)?.highCPUSince == nil)
     }
 
     /// A pin is not a use (#1306): the eviction orders pinned devices by their real last use.

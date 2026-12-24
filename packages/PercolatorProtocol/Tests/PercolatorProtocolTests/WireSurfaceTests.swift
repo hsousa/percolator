@@ -374,6 +374,7 @@ import Testing
         case .personApprovalRequested: "person.approval"
         case .personApprovalResolved: "person.approval.resolved"
         case .diskLowSpace: "disk.lowSpace"
+        case .simulatorHighCPU: "simulator.highCPU"
         case .diskLowSpaceState: "disk.lowSpaceState"
         case .diskUsageProgress: "disk.usageProgress"
         case .panelView: "panel.view"
@@ -664,6 +665,7 @@ import Testing
         226: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         227: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         228: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        229: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -855,6 +857,7 @@ import Testing
         226: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         227: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         228: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        229: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -1201,6 +1204,7 @@ import Testing
             .diskLowSpace(DiskLowSpaceWireTests.report), .diskLowSpaceState(DiskLowSpaceStateWireTests.state),
             .diskUsageProgress(DiskUsageProgress(projectID: project.id, done: 1, total: 2)),
             .panelView(PanelView(sessionID: session.id, tabID: PanelTabID(host: session.id.host, local: "pn"))),
+            .simulatorHighCPU(SimulatorHighCPUWireTests.report),
         ]
     }
 
@@ -1483,6 +1487,7 @@ import Testing
         226: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         227: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         228: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        229: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1737,6 +1742,7 @@ extension WireSurfaceTests {
         226: [64, 96, 96],
         227: [64, 96, 96],
         228: [64, 96, 96],
+        229: [64, 96, 96],
     ]
 }
 
@@ -1940,5 +1946,6 @@ extension WireSurfaceTests {
         226: ["mac", "ios", "cli", "test", "tool"],
         227: ["mac", "ios", "cli", "test", "tool"],
         228: ["mac", "ios", "cli", "test", "tool"],
+        229: ["mac", "ios", "cli", "test", "tool"],
     ]
 }

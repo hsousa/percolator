@@ -38,6 +38,7 @@ struct FooterBuildQueue: View {
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxX } action: { cardTrailing = $0 }
         .onChange(of: model.slots.shown) { reconcile() }
         .onChange(of: model.slots.isLive) { reconcile() }
+        .onChange(of: scene.queueRequest, initial: true) { showAskedSimulator() }
         .onChange(of: host.slotLinger.entries.map(\.id)) { reconcile() }
         // An open job's row outlives its exit (`SlotQueueLinger.retain`).
         .onChange(of: shownJob) { old, new in
@@ -138,6 +139,20 @@ struct FooterBuildQueue: View {
         presentation.reconcile(
             isVisible: SidebarFooterModel.showsQueue(shown), jobs: host.slotLinger.entries.map(\.id),
             simulators: shown.simulators?.map(\.udid) ?? [])
+        showAskedSimulator()
+    }
+
+    /// A clicked high-CPU notification (#1573): its simulator's detail (`BuildQueueRequest`).
+    private func showAskedSimulator() {
+        guard host.ref == .local, let request = scene.queueRequest else { return }
+        let answer = request.answer(isLive: model.slots.isLive, snapshot: model.slots.shown, now: .now)
+        guard answer != .wait else { return }
+        scene.queueRequest = nil
+        switch answer {
+        case .wait, .drop: break
+        case .list: presentation.open()
+        case .simulator(let udid): presentation.show(.simulator(udid))
+        }
     }
 
     private var simulators: SlotSimulatorSection? {

@@ -8,6 +8,7 @@ public struct SlotSimulatorDetail: Equatable, Sendable {
     /// `<runtime> · <name>`; the udid when the title already says the name.
     public let subtitle: String
     public let chip: SlotSimulatorChip?
+    public let warning: SlotSimulatorChip?
     /// Only while the pin is why it is up.
     public let keptBy: String?
     /// `<project> · <session>`; nil without a known owner session (an outside one never has one).
@@ -34,6 +35,7 @@ public struct SlotSimulatorDetail: Equatable, Sendable {
         self.title = title
         subtitle = [simulator.runtime, name == title ? simulator.udid : name].compactMap(\.self).joined(separator: " · ")
         chip = SlotSimulatorChip(simulator, now: now)
+        warning = SlotSimulatorChip.highCPU(simulator)
         keptBy = simulator.reason == .kept ? Self.keptBy(simulator, session: keptBySession, time: time) : nil
         let owner = simulator.outside ? nil : owner
         session = owner.map { "\($0.project) · \($0.session)" }

@@ -20,6 +20,12 @@ public struct BuildQueuePresentation: Equatable, Sendable {
 
     public mutating func open() { isOpen = true }
 
+    /// A link asked for `row`: opens on its detail (never hides it, as a second click on the row would).
+    public mutating func show(_ row: Selection) {
+        isOpen = true
+        selection = row
+    }
+
     /// The card was clicked: opens the queue, or closes it when it shows (or this same click just dismissed it).
     public mutating func toggle(at now: ContinuousClock.Instant) {
         let dismissed = dismissedAt

@@ -2488,5 +2488,6 @@ extension WireSurfaceTests {
             "SetAccountParams": ["accountID", "agentID", "restart", "sessionID"],
         ],
         228: promptFirstFields228,
+        229: promptFirstFields228,
     ]
 }

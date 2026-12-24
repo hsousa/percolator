@@ -444,6 +444,9 @@ final class SceneModel {
     /// An opened invitation link for the Add Host sheet to take (link mode, prefilled); the sheet clears it.
     var addHostInvitation: String?
 
+    /// The simulator the build queue is asked to open on (`showInBuildQueue`); the footer clears it.
+    var queueRequest: BuildQueueRequest?
+
     /// An opened `percolator://pair` URL: Add Host in link mode with it, once no other sheet is up (`sheet(pairing:)`).
     func showInvitation(_ text: String) {
         addHostInvitation = text
@@ -634,6 +637,7 @@ final class SceneModel {
     /// projects, the fork sheet, close, archive, account-switch and remove-project confirmations, the
     /// kept-worktrees alert): never leave it up over another host.
     private func clearHostState() {
+        queueRequest = nil
         tasksModels.removeAll()
         pendingEditorReveals.removeAll()
         projectPageTabs.removeAll()

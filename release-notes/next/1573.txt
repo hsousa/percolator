@@ -1,0 +1,1 @@
+NEW: The build queue marks a simulator that keeps your Mac's CPU busy. (#1573)

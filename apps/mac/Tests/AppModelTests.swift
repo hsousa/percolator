@@ -648,6 +648,23 @@ import Testing
         #expect(model.pendingInvitation == nil)
     }
 
+    /// #1573: the helper's high-CPU notification; the active window takes it, showing This Mac with its sidebar.
+    @Test func aQueueSimulatorLinkWaitsForAWindow() {
+        let model = AppModel()
+        let udid = "BD72CB23-519C-4469-9C00-9EC5647689FC"
+        model.openURL(AppURLRoute.queueSimulatorURL(udid))
+        #expect(model.pendingInvitation == nil)
+        #expect(model.routes.takeQueueSimulator() == udid)
+        let scene = SceneModel()
+        scene.setSidebarCollapsed(true)
+        scene.showInBuildQueue(simulator: udid)
+        #expect(!scene.sidebarCollapsed)
+        #expect(scene.selectedHost == .local)
+        #expect(scene.queueRequest?.simulator == udid)
+        scene.selectHost(.remote("mini"))
+        #expect(scene.queueRequest == nil, "it doesn't wait for a later switch back")
+    }
+
     /// A link that launched the app arrives before any scene gave the model its opener: it waits for it, once, and
     /// opens after the setter returns (the setter runs inside a Commands body: no window opens during a view update).
     @Test func aJobLinkBeforeTheOpenerWaitsForIt() async {

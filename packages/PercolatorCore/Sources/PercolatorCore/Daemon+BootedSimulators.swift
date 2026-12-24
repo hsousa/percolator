@@ -72,6 +72,7 @@ extension Daemon {
                     return (snapshot.sessions, snapshot.projects)
                 },
                 pins: { await pins.active() }),
+            warn: { await store.publishNotice(.simulatorHighCPU($0)) },
             publish: { list in
                 // A device that went down loses its pin: booted again later, it starts unpinned.
                 await pins.retain(booted: Set(list.map { $0.udid.uppercased() }))

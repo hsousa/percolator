@@ -84,7 +84,7 @@ public struct BuildQueueCard<Popover: View>: View {
             Image(systemName: count.symbol)
             Text(verbatim: "\(count.value)").monospacedDigit()
         }
-        .foregroundStyle(count.kind == .failed ? AnyShapeStyle(Color.statusError) : AnyShapeStyle(.secondary))
+        .foregroundStyle(count.kind == .failed || count.kind == .highCPU ? AnyShapeStyle(Color.statusError) : AnyShapeStyle(.secondary))
         .fixedSize()
     }
 

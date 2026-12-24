@@ -354,7 +354,9 @@ public enum ProtocolVersion {
     ///      person only) -> `project`; `ProjectSettings.panels` (`PanelSettingLayers`, `PanelSettings`) and
     ///      `ProjectUserSettings.panels` (optional, lossy). Retired: `HostSettings.projectPanels` is never sent and the
     ///      `panels.project.<id>.…` host setting keys are refused (`invalidRequest`)
-    public static let current = 228
+    /// 229: a simulator that keeps the host busy (#1573): `BootedSimulator.highCPUSince` (optional, lossy) while it lasts and the
+    ///      event `simulator.highCPU` (`SimulatorHighCPU`), once per episode
+    public static let current = 229
     /// The first version whose Mac app draws `panel.render` (#1427, ADR 0052).
     public static let panelRender = 211
     /// The first version whose daemon keeps a project's panel settings in the project's config files (#1565, ADR 0058).

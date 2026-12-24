@@ -82,7 +82,7 @@ public struct SlotSimulatorMeter: Equatable, Sendable {
 
 /// Why a simulator is up, as its row's chip. Pure.
 public struct SlotSimulatorChip: Equatable, Sendable {
-    public enum Tint: Equatable, Sendable { case green, blue, purple, gray, orange }
+    public enum Tint: Equatable, Sendable { case green, blue, purple, gray, orange, red }
 
     public let text: String
     public let tint: Tint
@@ -115,6 +115,17 @@ public struct SlotSimulatorChip: Equatable, Sendable {
         case .outside: (text, tint) = (String(localized: "Outside", bundle: #bundle), .orange)
         case .unknown: return nil
         }
+    }
+
+    private init(text: String, tint: Tint) {
+        self.text = text
+        self.tint = tint
+    }
+
+    /// Beside the reason while the simulator keeps the host busy (#1573); nil otherwise.
+    public static func highCPU(_ simulator: BootedSimulator) -> SlotSimulatorChip? {
+        guard simulator.highCPUSince != nil else { return nil }
+        return SlotSimulatorChip(text: String(localized: "High CPU", bundle: #bundle), tint: .red)
     }
 }
 
@@ -165,9 +176,11 @@ public struct SlotSimulatorPresentation: Equatable, Sendable, Identifiable {
     /// The iOS row's: the subtitle and the memory.
     public let compactSubtitle: String
     public let chip: SlotSimulatorChip?
+    /// `High CPU` while it keeps the host busy.
+    public let warning: SlotSimulatorChip?
     /// `2.4 GB`; nil before the first sample.
     public let memory: String?
-    /// Name, owner, reason, memory.
+    /// Name, owner, reason, high CPU, memory.
     public let accessibilityLabel: String
     /// The row's leading glyph: the device kind (`SlotSimulatorDevice.symbol`).
     public let symbol: String
@@ -186,7 +199,8 @@ public struct SlotSimulatorPresentation: Equatable, Sendable, Identifiable {
         memory = simulator.footprintBytes.map(SlotSampleSummary.bytes)
         compactSubtitle = [subtitle, memory].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")
         chip = SlotSimulatorChip(simulator, now: now)
-        accessibilityLabel = [fullName, spokenSubtitle, chip?.text, memory].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", ")
+        warning = SlotSimulatorChip.highCPU(simulator)
+        accessibilityLabel = [fullName, spokenSubtitle, chip?.text, warning?.text, memory].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
 

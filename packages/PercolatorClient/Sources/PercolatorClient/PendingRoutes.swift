@@ -103,6 +103,32 @@ public final class PendingRoutes {
         return hostSelection
     }
 
+    /// A simulator to show in This Mac's build queue (#1573, a clicked high-CPU notification). A later one replaces it; one
+    /// no window took within `selectionLifetime` is dropped: the queue never pops open out of nowhere later.
+    public private(set) var queueSimulator: String?
+    @ObservationIgnored private var queueSimulatorExpiry: Task<Void, Never>?
+
+    public func requestQueueSimulator(_ udid: String) {
+        queueSimulator = udid
+        queueSimulatorExpiry?.cancel()
+        let lifetime = selectionLifetime
+        let clock = clock
+        queueSimulatorExpiry = Task { [weak self] in
+            do { try await clock.sleep(for: lifetime) } catch { return }
+            // Cancelled after its sleep was over: a later request holds the route.
+            guard let self, !Task.isCancelled else { return }
+            queueSimulator = nil
+        }
+    }
+
+    /// One-shot.
+    public func takeQueueSimulator() -> String? {
+        queueSimulatorExpiry?.cancel()
+        queueSimulatorExpiry = nil
+        defer { queueSimulator = nil }
+        return queueSimulator
+    }
+
     /// A remote link to resolve (#1411, `<scheme>://open?remote=`). A later one replaces it.
     public private(set) var remote: RemoteKey?
     /// The hosts had `remoteWait` to settle: the remote resolves over whichever connected by then.

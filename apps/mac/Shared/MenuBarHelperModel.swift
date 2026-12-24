@@ -19,10 +19,15 @@ final class MenuBarHelperModel {
         var terminate: @MainActor () -> Void
         var parentPID: @MainActor () -> pid_t
         var sleep: @Sendable (Duration) async throws -> Void
-        /// Posts the notification for a `disk.lowSpace` report (#806); a later one for the volume replaces it.
-        var notify: @MainActor (LowSpacePresentation.Notice) -> Void = { _ in }
-        /// Removes delivered low-space notifications by identifier (their volume is no longer low).
+        /// Posts the notification for a `disk.lowSpace` (#806) or `simulator.highCPU` report (#1573); a later one for the
+        /// same volume or simulator replaces it.
+        var notify: @MainActor (HelperNotice) -> Void = { _ in }
+        /// Removes delivered notifications by identifier (their volume is no longer low, their simulator calm or gone).
         var retract: @MainActor ([String]) -> Void = { _ in }
+        /// The high-CPU episodes announced (their start by udid), kept across helper processes so a relaunched one neither
+        /// announces an episode again nor leaves its notice up.
+        var loadEpisodes: @MainActor () -> [String: Date] = { [:] }
+        var saveEpisodes: @MainActor ([String: Date]) -> Void = { _ in }
         /// Records a version mismatch at error level (persisted): one line per mismatch streak.
         var logMismatch: @MainActor (String) -> Void = { _ in }
         /// Asks before shutting down an in-use or outside simulator; true = go on.
@@ -47,6 +52,10 @@ final class MenuBarHelperModel {
     @ObservationIgnored private(set) var handledConnections: [DaemonStore.Connection] = []
     /// The low-space list the retract watcher last handled (test seam too).
     @ObservationIgnored private(set) var lowSpaceHandled: [DiskLowVolume] = []
+    /// The busy simulators the queue last showed, and those announced while it showed nothing (test seam too).
+    @ObservationIgnored private(set) var highCPUHandled: Set<String>
+    /// `Effects.loadEpisodes`.
+    @ObservationIgnored private var highCPUAnnounced: [String: Date]
     /// The mismatch text while the daemon on the socket speaks another protocol; nil once the store leaves the mismatch.
     private(set) var mismatchText: String?
 
@@ -55,6 +64,8 @@ final class MenuBarHelperModel {
         self.store = store
         self.effects = effects
         self.slots = slots ?? SlotQueue(source: { store.client })
+        highCPUAnnounced = effects.loadEpisodes()
+        highCPUHandled = Set(highCPUAnnounced.keys)
     }
 
     isolated deinit {
@@ -131,9 +142,11 @@ final class MenuBarHelperModel {
         hasStarted = true
         // Before the store connects: a report is one-shot, never replayed.
         let reports = store.lowSpaceReports()
+        let highCPU = store.simulatorHighCPUReports()
         store.start()
         slots.start()
         let store = self.store
+        let slots = self.slots
         let sleep = effects.sleep
         let startupCheck = Task { [weak self] in
             do { try await sleep(Self.startupTimeout) } catch { return }
@@ -164,6 +177,16 @@ final class MenuBarHelperModel {
                 }
             },
             Task { [weak self] in
+                for await report in highCPU { self?.announce(report) }
+            },
+            Task { [weak self] in
+                // nil while the queue isn't live or the daemon hasn't looked yet: that says nothing about its simulators.
+                for await simulators in Observations({ slots.isLive ? slots.shown.simulators : nil }) {
+                    guard let self else { return }
+                    if let simulators { simulatorsChanged(simulators) }
+                }
+            },
+            Task { [weak self] in
                 while !Task.isCancelled {
                     do { try await sleep(Self.orphanCheckInterval) } catch { return }
                     guard let self else { return }
@@ -175,6 +198,34 @@ final class MenuBarHelperModel {
 
     func restartDaemon() async { await perform(.restart) }
     func quitDaemon() async { await perform(.quit) }
+
+    /// One notification per episode, whether its report or the queue tells of it first.
+    private func announce(_ report: SimulatorHighCPU) {
+        let simulator = report.simulator
+        let since = simulator.highCPUSince ?? .distantPast
+        guard highCPUAnnounced[simulator.udid] != since else { return }
+        highCPUAnnounced[simulator.udid] = since
+        effects.saveEpisodes(highCPUAnnounced)
+        // A live queue may still be a step behind the report: then only one it showed busy can be over.
+        if !slots.isLive { highCPUHandled.insert(simulator.udid) }
+        effects.notify(SimulatorHighCPUPresentation.notice(for: report, session: simulator.sessionID.flatMap { store.session($0)?.name }))
+    }
+
+    /// Takes back the notices of simulators calm or gone, and announces an episode whose one-shot report was missed (the
+    /// helper wasn't connected).
+    private func simulatorsChanged(_ simulators: [BootedSimulator]) {
+        let busy = SimulatorHighCPUPresentation.busy(simulators)
+        let over = highCPUHandled.subtracting(busy)
+        if !over.isEmpty {
+            effects.retract(SimulatorHighCPUPresentation.retracted(from: highCPUHandled, to: busy))
+            for udid in over { highCPUAnnounced[udid] = nil }
+            effects.saveEpisodes(highCPUAnnounced)
+        }
+        highCPUHandled = busy
+        for simulator in simulators where simulator.highCPUSince != nil {
+            announce(SimulatorHighCPU(simulator: simulator, cores: ProcessInfo.processInfo.activeProcessorCount))
+        }
+    }
 
     private var isOrphaned: Bool { effects.parentPID() == 1 }
 

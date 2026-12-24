@@ -5,7 +5,7 @@ import PercolatorProtocol
 public struct BuildQueueFace: Equatable, Sendable {
     /// One glyph and its number; a zero count is never made.
     public struct Count: Equatable, Sendable, Identifiable {
-        public enum Kind: Hashable, Sendable { case running, waiting, failed, simulators }
+        public enum Kind: Hashable, Sendable { case running, waiting, failed, simulators, highCPU }
 
         public let kind: Kind
         public let value: Int
@@ -19,6 +19,7 @@ public struct BuildQueueFace: Equatable, Sendable {
             case .waiting: "hourglass"
             case .failed: "xmark.circle"
             case .simulators: "iphone"
+            case .highCPU: "exclamationmark.triangle"
             }
         }
 
@@ -29,6 +30,7 @@ public struct BuildQueueFace: Equatable, Sendable {
             case .failed: String(localized: "\(value) failed", bundle: #bundle)
             case .simulators:
                 if value == 1 { String(localized: "1 simulator", bundle: #bundle) } else { String(localized: "\(value) simulators", bundle: #bundle) }
+            case .highCPU: String(localized: "\(value) with high CPU", bundle: #bundle)
             }
         }
     }
@@ -52,6 +54,7 @@ public struct BuildQueueFace: Equatable, Sendable {
         let failed = queue.isEmpty ? Self.failures(in: entries) : 0
         let all: [(Count.Kind, Int)] = [
             (.running, queue.running), (.waiting, queue.waiting), (.failed, failed), (.simulators, snapshot.simulators?.count ?? 0),
+            (.highCPU, SimulatorHighCPUPresentation.busy(snapshot.simulators).count),
         ]
         counts = all.filter { $0.1 > 0 }.map { Count(kind: $0.0, value: $0.1) }
         rows = Array(snapshot.jobs.lazy.filter { $0.state == .running }.prefix(Self.maxRows))

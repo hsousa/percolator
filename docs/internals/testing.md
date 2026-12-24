@@ -24,3 +24,4 @@ Read before writing a suite with waits, timeouts, child processes or clocks. Inv
 ## Wall clock (#774, `WallClockWaitGuardTests`)
 
 - Poll = `waitFor`; negative ("stays false") = `staysFalse(for:)`; any elapsed-time bound >= `TestTiming.prompt` (`TestTiming.swift`).
+- "Linear, not quadratic" = thread CPU time (`CLOCK_THREAD_CPUTIME_ID`), best as the ratio of two sizes, never elapsed time: that includes the wait for a core (#1558, `TextLayoutTests`).

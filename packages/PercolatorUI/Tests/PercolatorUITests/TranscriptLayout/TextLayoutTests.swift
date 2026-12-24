@@ -213,13 +213,29 @@ import Testing
         #expect(broken.index(at: CGPoint(x: 300, y: broken.lines[1].origin.y)) == 7)
     }
 
+    /// CPU time `body` takes on this thread: unlike wall time it leaves out the wait for a core on a loaded machine.
+    private func cpuTime(_ body: () -> Void) -> Duration {
+        func now() -> Duration {
+            var spec = timespec()
+            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &spec)
+            return .seconds(spec.tv_sec) + .nanoseconds(spec.tv_nsec)
+        }
+        let start = now()
+        body()
+        return now() - start
+    }
+
     /// #763: CoreText's line break search over text without a break opportunity runs to the paragraph's end, so one
-    /// unbroken 1 MB thought took ~40 s (quadratic) and stalled the app; typeset in windows it is linear (~1 s Debug).
-    /// 2 MB: linear ~2 s, quadratic ~160 s, so the prompt bound leaves a loaded machine room and still catches it.
-    @Test func anUnbrokenMegabyteLaysOutInLinearTime() {
-        let string = Self.plain(String(repeating: "x", count: 2_000_000))
-        let elapsed = ContinuousClock().measure { _ = TextLayout(string, x: 0, width: 680, lineSpacing: 2) }
-        #expect(elapsed < TestTiming.prompt, "\(elapsed)")
+    /// unbroken 1 MB thought took ~40 s (quadratic) and stalled the app; typeset in windows it is linear.
+    /// Compares two sizes in CPU time, so neither the load nor the machine's speed counts (#1558): 8 times the text
+    /// takes ~8 times as long when linear, ~60 times when quadratic. The bound leaves 3 times for a slower core.
+    @Test func anUnbrokenRunLaysOutInLinearTime() {
+        func layoutTime(_ count: Int) -> Duration {
+            let string = Self.plain(String(repeating: "x", count: count))
+            return cpuTime { _ = TextLayout(string, x: 0, width: 680, lineSpacing: 2) }
+        }
+        let short = layoutTime(62_500), long = layoutTime(500_000)
+        #expect(long < short * 24, "\(short) for 62,500 characters, \(long) for 500,000")
     }
 
     /// Typeset in windows, a layout is the whole string's: same lines, runs, links, chips, hit testing and selection.

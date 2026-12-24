@@ -1,0 +1,1 @@
+INTERNAL: The text layout linearity test no longer depends on machine load. (#1558)

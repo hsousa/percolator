@@ -44,7 +44,7 @@ A udid the agent names is looked up AFTER the call succeeded (one `simulator.lis
 ## simulator_services (#1322)
 
 - `keep`/`off`/`default`: arrays of ids (`[a-z.]`, <= 64 B, each id once across the three), checked locally; the daemon refuses unknown ids (`invalidRequest`, nothing written). No device argument: the session's checkout. A change writes the checkout's `.percolator.json` and is never resent (a lost answer = check with a plain `simulator_services`); a read resends.
-- Answer: one line per service (`<id> on|off (<layer>) <name>: <effect>`, memory, drift), entitlement suggestions, what changed, then per private device when it applies.
+- Answer: one line per service (`<id> on|off (<layer>, or entitlement: <key> in <file>) <name>: <effect>`, memory, drift), entitlement suggestions, what changed, then per private device when it applies.
 - `requires` (#1365): app feature ids (`[a-z-]`, <= 64 B, each once), checked locally by shape only; the daemon owns the table (`SlotsSimServices.features`) and refuses an unknown id (`invalidRequest`, nothing written even with keep/off). The answer then leads with `<id>: yes (<name>)` or `<id>: no (<name>): pass keep [ids]`; a plain list adds one line naming every feature id with yes/no. Never writes by itself. Suggestions name their feature.
 
 ## DaemonSession

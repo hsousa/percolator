@@ -31,7 +31,12 @@ extension RequestHandler {
         let root = URL(fileURLWithPath: worktree, isDirectory: true)
         let loader = manager.configs.loader
         let layersRoot = project.isGitRepository ? root : nil
-        let before = await BlockingIO.runToCompletion { SimulatorServiceSettings(layers: loader.readLayers(repositoryRoot: layersRoot)) }
+        let scanner = simulatorServices.entitlements
+        let found = await BlockingIO.runToCompletion { scanner.found(in: root, look: .full) }
+        let entitled = found.turnedOn
+        let before = await BlockingIO.runToCompletion {
+            SimulatorServiceSettings(layers: loader.readLayers(repositoryRoot: layersRoot), entitlements: entitled)
+        }
         var written: String?
         if !set.isEmpty || !unset.isEmpty {
             guard project.isGitRepository else {
@@ -49,13 +54,14 @@ extension RequestHandler {
             if let failure { throw failure }
             written = file.path
         }
-        let after = await BlockingIO.runToCompletion { SimulatorServiceSettings(layers: loader.readLayers(repositoryRoot: layersRoot)) }
+        let after = await BlockingIO.runToCompletion {
+            SimulatorServiceSettings(layers: loader.readLayers(repositoryRoot: layersRoot), entitlements: entitled)
+        }
         let devices = await simulatorServices.sync(worktree: worktree, settings: after)
         let off = after.off
-        let suggestions = await BlockingIO.runToCompletion { SimulatorEntitlementScan.suggestions(checkout: root, off: off) }
         return SimulatorServicesState(
             services: after.services(drift: devices.lazy.compactMap(\.unknownLabels).first),
-            suggestions: suggestions,
+            suggestions: SimulatorEntitlementScan.suggestions(found, off: off),
             devices: devices.map {
                 SimulatorServicesState.Device(
                     udid: $0.udid, name: $0.name, booted: $0.booted, rebootPending: $0.rebootPending, started: $0.started,

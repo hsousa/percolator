@@ -96,7 +96,7 @@ You can skip the queue for one command by setting `XCSLOT_DISABLE=1` in its envi
 
 When a test run names an iOS simulator, Percolator gives each checkout its own private copy. Sessions never boot, install on or erase each other's simulators.
 
-Private simulators run slimmed down. Background services such as iCloud, Siri and HealthKit stay off to save memory. If a project needs one, turn it on in Settings > Simulators > Simulator services, or in a project's settings. See the [simulators section of the browser and simulator guide](/percolator/docs/guides/browser-and-simulator/#ios-simulator-tabs).
+Private simulators run slimmed down. Background services such as iCloud, Siri and HealthKit stay off to save memory, except the ones your app's entitlements need. If a project needs another one, turn it on in Settings > Simulators > Simulator services, or in a project's settings. See the [simulators section of the browser and simulator guide](/percolator/docs/guides/browser-and-simulator/#ios-simulator-tabs).
 
 Settings > Simulators has these controls:
 

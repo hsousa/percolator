@@ -377,7 +377,14 @@ extension SessionManager {
 
         // Worktree setup (ADR 0047) for a checkout this create made: copy and link before the agent starts; with `wait`, the
         // first prompt goes only once the command exited 0 (else the session stays idle with the Setup terminal open).
-        let setupRun = plan.needsCheckout ? await startWorktreeSetup(session, project: project, config: config) : nil
+        // Either way `checkoutReady` runs first (#1517).
+        let setupRun: SetupRun?
+        if plan.needsCheckout {
+            setupRun = await startWorktreeSetup(session, project: project, config: config)
+        } else {
+            await checkoutReady?(session, project)
+            setupRun = nil
+        }
         let holdsPrompt = setupRun?.runsCommand == true && config.worktreeSetup.wait
         if let setupRun, !holdsPrompt { Task { _ = await self.finishWorktreeSetup(setupRun) } }
 

@@ -666,6 +666,7 @@ import Testing
         227: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         228: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         229: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        230: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -858,6 +859,7 @@ import Testing
         227: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         228: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         229: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        230: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -1488,6 +1490,7 @@ import Testing
         227: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         228: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         229: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        230: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1743,6 +1746,7 @@ extension WireSurfaceTests {
         227: [64, 96, 96],
         228: [64, 96, 96],
         229: [64, 96, 96],
+        230: [64, 96, 96],
     ]
 }
 
@@ -1947,5 +1951,6 @@ extension WireSurfaceTests {
         227: ["mac", "ios", "cli", "test", "tool"],
         228: ["mac", "ios", "cli", "test", "tool"],
         229: ["mac", "ios", "cli", "test", "tool"],
+        230: ["mac", "ios", "cli", "test", "tool"],
     ]
 }

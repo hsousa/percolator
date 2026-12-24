@@ -51,7 +51,7 @@ On an iPad simulator you can use your mouse as the iPad's pointer. Turn on **Poi
 
 Each checkout gets its own simulators, so two sessions never boot, install on or erase each other's. Test runs that name a simulator use the checkout's private copy. A session can use several simulators at once.
 
-Private simulators run slimmed down. Background services such as iCloud, Siri and HealthKit stay off to save memory. If a project needs one, turn it on in Settings > Simulators > **Simulator services** for every project, or in a single project's settings. Agents can also ask whether a project's simulators support a feature, such as push notifications or HealthKit, and which service to keep on.
+Private simulators run slimmed down. Background services such as iCloud, Siri and HealthKit stay off to save memory. A service your app declares an entitlement for, such as iCloud, HealthKit or Siri, turns on by itself for that project; push notifications are the exception. To turn on another one, or to turn one off, use Settings > Simulators > **Simulator services** for every project, or a single project's settings. Your own setting always wins over an entitlement. Agents can also ask whether a project's simulators support a feature, such as push notifications or HealthKit, and which service to keep on.
 
 ### Agents and the simulator
 

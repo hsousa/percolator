@@ -356,7 +356,9 @@ public enum ProtocolVersion {
     ///      `panels.project.<id>.…` host setting keys are refused (`invalidRequest`)
     /// 229: a simulator that keeps the host busy (#1573): `BootedSimulator.highCPUSince` (optional, lossy) while it lasts and the
     ///      event `simulator.highCPU` (`SimulatorHighCPU`), once per episode
-    public static let current = 229
+    /// 230: entitlements turn on simulator services (#1517, ADR 0059): `SimulatorServicesState.Service.entitlement`
+    ///      (`Entitlement`, optional, lossy) and its source `entitlement` (an older client reads `builtIn`)
+    public static let current = 230
     /// The first version whose Mac app draws `panel.render` (#1427, ADR 0052).
     public static let panelRender = 211
     /// The first version whose daemon keeps a project's panel settings in the project's config files (#1565, ADR 0058).

@@ -50,6 +50,15 @@ struct SimServicesCLITests {
             try await api.run(["ensure", "--json", "--private", "--label", "wt", "--worktree", api.worktree.path])
         }
 
+        /// `sim services --worktree <the checkout> --json`; nil = not its document.
+        func checkoutServices(_ args: [String]) async throws -> SlotsSimCheckoutServices? {
+            let result = try await api.run(["services", "--worktree", api.worktree.path, "--json"] + args)
+            guard case .value(let state) = api.decode(result.job, SlotsSimCheckoutServices.kind, as: SlotsSimCheckoutServices.self) else {
+                return nil
+            }
+            return state
+        }
+
         func services(_ udid: String, _ args: [String] = []) async throws -> (status: Int32?, job: CLIJob, state: SlotsSimServicesState?) {
             let result = try await api.run(["services", udid, "--json"] + args)
             guard case .value(let state) = api.decode(result.job, SlotsSimServicesState.kind, as: SlotsSimServicesState.self) else {
@@ -73,6 +82,45 @@ struct SimServicesCLITests {
         // No catalog runtime root: no drift check, no extra simctl call.
         #expect(fixture.api.calls.last == "simctl create ptr-wt-iPhone 17 type-17 rt-27")
         #expect(!fixture.api.calls.contains { $0.contains("runtimes") || $0.contains("spawn") }, "\(fixture.api.calls)")
+    }
+
+    // MARK: a checkout's list (#1517, ADR 0059)
+
+    /// The first boot already has the checkout's services; a change later leaves the existing device's own list alone.
+    @Test func aNewPrivateSimulatorStartsWithItsCheckoutsServices() async throws {
+        let fixture = try Fixture()
+        try fixture.setState(Self.udid, 1)
+        let stored = try await fixture.checkoutServices(["--keep", "icloud.cloudkit"])
+        let off = SlotsSimServices.offList(overrides: ["icloud.cloudkit": true])
+        #expect(stored == SlotsSimCheckoutServices(worktree: fixture.api.worktree.path, off: off, isDefault: false))
+        #expect(fixture.api.calls.isEmpty, "storing a list runs no simctl")
+        _ = try await fixture.ensurePrivate()
+        #expect(Set(try #require(fixture.disabled(Self.udid)).keys) == SlotsSimServices.disabledLabels(off: off))
+        #expect(try fixture.api.registry.entries().first?.servicesOff == off)
+
+        let reset = try await fixture.checkoutServices(["--defaults"])
+        #expect(reset?.isDefault == true && reset?.off == SlotsSimServices.defaultOff)
+        #expect(try await fixture.checkoutServices([])?.isDefault == true)
+        try fixture.api.setDevices([(Self.udid, "ptr-wt-iPhone 17", "Shutdown")])
+        _ = try await fixture.ensurePrivate()
+        #expect(try fixture.api.registry.entries().first?.servicesOff == off)
+    }
+
+    /// Another checkout's list, or an unreadable file, never reaches the device: the built-in defaults, and the ensure works.
+    @Test func aNewPrivateSimulatorWithoutAStoredListGetsTheDefaults() async throws {
+        let fixture = try Fixture()
+        try fixture.setState(Self.udid, 1)
+        try fixture.api.registry.setCheckoutServices(worktree: fixture.box.dir.path, off: ["pim"])
+        #expect(try await fixture.ensurePrivate().status == 0)
+        #expect(Set(try #require(fixture.disabled(Self.udid)).keys) == Self.defaults)
+        #expect(try fixture.api.registry.entries().first?.servicesOff == nil)
+    }
+
+    @Test func aListForAMissingCheckoutIsRefused() async throws {
+        let fixture = try Fixture()
+        let result = try await fixture.api.run(["services", "--worktree", fixture.box.dir.path + "/gone", "--json", "--keep", "pim"])
+        #expect(result.status == 1 && result.job.stdout.contains(#""kind":"error""#))
+        #expect(fixture.api.registry.checkoutServices().isEmpty)
     }
 
     @Test func everyEnsureRewritesAMissingOrStaleFile() async throws {
@@ -415,6 +463,32 @@ struct SimServicesCLITests {
         #expect(await job.wait() == 0, "\(job.stderr)")
         #expect(job.stderr.contains("xcslot: simulator slimmed: 15 service groups off"))
         #expect(job.stderr.contains("xcslot: \(name) (\(Self.udid)) booted with"), "\(job.stderr)")
+    }
+
+    /// #1517: a simulator the run itself creates has its checkout's services before the run's command can boot it.
+    @Test func aRunThatCreatesItsSimulatorGivesItTheCheckoutsServicesFirst() async throws {
+        let fixture = try SimIsolationCLITests.Fixture()
+        let device = fixture.devices.appending(path: Self.udid)
+        try FileManager.default.createDirectory(at: device, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: ["state": 1], format: .xml, options: 0).write(to: device.appending(path: "device.plist"))
+        try Data((Self.udid + "\n").utf8).write(to: fixture.sim.sims.appending(path: "new-udid"))
+        let launchd = try fixture.box.makeDir("launchd")
+        let off = SlotsSimServices.offList(overrides: ["icloud.cloudkit": true])
+        try fixture.box.store.sims.setCheckoutServices(worktree: fixture.sim.worktree.path, off: off)
+        let paths = SimServices.Paths(launchdRoot: launchd, devicesRoot: fixture.devices)
+        let seen = fixture.box.dir.appending(path: "seen.plist")
+        let env = [
+            "XCSLOT_XCRUN": SimAPICLITests.fakeXcrun, SimServices.launchdRootVariable: launchd.path,
+            "DISABLED": paths.disabledPlist(udid: Self.udid).path, "SEEN": seen.path,
+            "DEVELOPER_DIR": try SimRuntimeSupportTests.makeXcode(in: fixture.box.dir, "Xcode-27.2", ios: "27.2").path,
+        ]
+        let command = [try fixture.box.fakeXcodebuild(), "-c", #"/bin/cp "$DISABLED" "$SEEN""#, "test", "-destination", SimIsolationCLITests.destination]
+        let result = try await fixture.run(command, env: env)
+        #expect(result.status == 0, "\(result.job.stderr)")
+        #expect(fixture.sim.calls.contains { $0.hasPrefix("simctl create ") }, "\(fixture.sim.calls)")
+        let written = try #require(
+            try PropertyListSerialization.propertyList(from: Data(contentsOf: seen), format: nil) as? [String: Bool])
+        #expect(Set(written.keys) == SlotsSimServices.disabledLabels(off: off))
     }
 
     @Test func anIsolatedRunSlimsTheSimulatorItWillBootAndChecksItAfter() async throws {

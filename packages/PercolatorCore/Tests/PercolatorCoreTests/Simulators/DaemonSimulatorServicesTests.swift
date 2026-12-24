@@ -2,6 +2,7 @@ import Foundation
 import PercolatorClient
 import PercolatorProtocol
 import SlotsClient
+import Synchronization
 import Testing
 @testable import PercolatorMCPKit
 @testable import PercolatorCore
@@ -321,6 +322,103 @@ private struct BootedB2Simctl: SimctlRunning {
             }
             #expect(denied.message.contains("not allowed for this tool"), "\(denied.message)")
             #expect(!FileManager.default.fileExists(atPath: rig.repo.appending(path: ".percolator.json").path))
+        }
+    }
+
+    // MARK: entitlements (#1517, ADR 0059)
+
+    private static func entitlements(_ keys: String...) throws -> Data {
+        try PropertyListSerialization.data(
+            fromPropertyList: Dictionary(uniqueKeysWithValues: keys.map { ($0, true) }), format: .xml, options: 0)
+    }
+
+    /// On by default, down to the device; an explicit off wins and brings the suggestion back; the entitlement gone, it goes off
+    /// and the booted device waits for a reboot.
+    @Test func anEntitlementTurnsItsServiceOnUntilItIsTurnedOffOrGone() async throws {
+        try await run { rig in
+            let file = rig.repo.appending(path: "App.entitlements")
+            try Self.entitlements("com.apple.developer.healthkit", "aps-environment").write(to: file)
+            let tools = await rig.tools()
+            let read = try await tools.simulatorServices(set: [:], unset: [], requires: ["healthkit", "push"])
+            let health = try #require(read.services.first { $0.id == "health" })
+            #expect(health.running && health.source == .entitlement)
+            #expect(health.entitlement == .init(key: "com.apple.developer.healthkit", file: "App.entitlements"))
+            #expect(read.written == nil && read.changed.isEmpty)
+            #expect(read.suggestions.map(\.id) == ["connectivity.push"])
+            #expect(read.features?.map(\.supported) == [true, false])
+            #expect(rig.b2?.servicesOff?.contains("health") == false)
+            #expect(rig.registry.state.withLock { $0.checkoutServices[rig.checkout] } == rig.b2?.servicesOff)
+
+            let off = try await tools.simulatorServices(set: ["health": false], unset: [], requires: [])
+            #expect(off.services.first { $0.id == "health" }?.running == false && off.changed.contains("health"))
+            #expect(Set(off.suggestions.map(\.id)) == ["connectivity.push", "health"])
+            let back = try await tools.simulatorServices(set: [:], unset: ["health"], requires: [])
+            #expect(back.services.first { $0.id == "health" }?.source == .entitlement)
+
+            try FileManager.default.removeItem(at: file)
+            await rig.daemon.simulatorServices.syncAll()
+            #expect(rig.b2?.servicesOff == SlotsSimServices.defaultOff)
+            #expect(await rig.daemon.simulatorServices.reboots.isPending("B2"))
+        }
+    }
+
+    /// xcslot drops the list of a folder that is gone: moved away and back, the checkout's is sent again, and its simulators
+    /// keep their set meanwhile.
+    @Test func aCheckoutMovedAwayAndBackHasItsListAgain() async throws {
+        try await run { rig in
+            try Self.entitlements("com.apple.developer.healthkit").write(to: rig.repo.appending(path: "App.entitlements"))
+            let services = rig.daemon.simulatorServices
+            await services.sync(worktree: rig.checkout)
+            let off = try #require(rig.b2?.servicesOff)
+            #expect(!off.contains("health"))
+            let away = rig.repo.deletingLastPathComponent().appending(path: "away", directoryHint: .isDirectory)
+            try FileManager.default.moveItem(at: rig.repo, to: away)
+            rig.registry.update { $0.checkoutServices[rig.checkout] = nil }
+            await services.syncAll()
+            #expect(rig.b2?.servicesOff == off)
+            try FileManager.default.moveItem(at: away, to: rig.repo)
+            await services.syncAll()
+            #expect(rig.registry.state.withLock { $0.checkoutServices[rig.checkout] } == off)
+            #expect(rig.b2?.servicesOff == off)
+        }
+    }
+
+    @Test func aNonGitProjectsEntitlementsCountToo() async throws {
+        try await run { rig in
+            let temp = try TempDir()
+            defer { temp.remove() }
+            let plain = temp.url.appending(path: "plain", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+            try Self.entitlements("com.apple.developer.homekit").write(to: plain.appending(path: "A.entitlements"))
+            let session = try #require(try await rig.client.addProjectWithRootSession(path: plain.path)?.session)
+            guard case .simulatorServices(let state) = try await rig.client.request(
+                .simulatorServices(SimulatorServicesParams(sessionID: session))) else {
+                Issue.record("no services answer")
+                return
+            }
+            #expect(state.services.first { $0.id == "health.home" }?.source == .entitlement)
+        }
+    }
+
+    /// A new worktree's list (its own entitlements and copied local config) is with xcslot when the create returns.
+    @Test func aNewWorktreesListIsStoredByTheTimeItsSessionIsCreated() async throws {
+        try await run { rig in
+            try Self.entitlements("com.apple.developer.healthkit").write(to: rig.repo.appending(path: "App.entitlements"))
+            try ".percolator.local.json\n".write(to: rig.repo.appending(path: ".gitignore"), atomically: true, encoding: .utf8)
+            try await GitFixture.commitAll("entitlements", in: rig.repo)
+            try #"""
+            {"simulators": {"services": {"siri": true}}, "worktrees": {"setup": {"copy": [".percolator.local.json"]}}}
+            """#.write(to: rig.repo.appending(path: ".percolator.local.json"), atomically: true, encoding: .utf8)
+            let project = try #require(await rig.daemon.manager.store.session(rig.session)?.projectID)
+            await rig.daemon.manager.configFilesChanged(project)
+            let manager = rig.daemon.manager
+            let created = try await manager.createSession(
+                SessionCreateParams(projectID: project, name: "wt", workspace: .newWorktree(branch: nil, baseRef: nil))).session
+            let stored = try #require(await manager.store.session(created.id))
+            let owner = try #require(await manager.store.project(project))
+            let worktree = CheckoutEnvironment.checkout(session: stored, project: owner).worktree
+            let off = try #require(rig.registry.state.withLock { $0.checkoutServices[worktree] })
+            #expect(!off.contains("health") && !off.contains("siri"))
         }
     }
 }

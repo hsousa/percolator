@@ -3,26 +3,32 @@ import PercolatorProtocol
 import SlotsClient
 
 /// `simulators.services` resolved for one checkout (ADR 0045, #1322): per id, the last layer that sets it wins (global
-/// `config.json` -> the checkout's `.percolator.json` -> its `.percolator.local.json`) over the built-in defaults of
-/// `SlotsSimServices`; a subgroup nobody sets follows its group.
+/// `config.json` -> the checkout's `.percolator.json` -> its `.percolator.local.json`) over what the checkout's
+/// entitlements turn on (ADR 0059, #1517), over the built-in defaults of `SlotsSimServices`; a subgroup nobody sets
+/// follows its group.
 struct SimulatorServiceSettings: Sendable, Equatable {
     typealias Source = SimulatorServicesState.Source
 
-    /// Per id, what the layers set (`true` keep running, `false` off).
+    typealias Entitlement = SimulatorServicesState.Entitlement
+
+    /// Per id, what the layers and the entitlements set (`true` keep running, `false` off): what xcslot is sent.
     var overrides: [String: Bool] = [:]
     /// Per id set by some layer, the last such layer.
     var sources: [String: Source] = [:]
     /// What the global layer, and the checkout's shared layer, set for each exact id (#1323: Settings shows and resets them).
     var global: [String: Bool] = [:]
     var shared: [String: Bool] = [:]
+    /// Per id an entitlement turned on, which one.
+    var entitled: [String: Entitlement] = [:]
 
     init(overrides: [String: Bool] = [:], sources: [String: Source] = [:]) {
         self.overrides = overrides
         self.sources = sources
     }
 
-    /// From a checkout's raw layers (`ConfigLoader.readLayers`).
-    init(layers: ConfigLoader.ConfigLayers) {
+    /// From a checkout's raw layers (`ConfigLoader.readLayers`) and what its entitlements turn on
+    /// (`SimulatorEntitlementScan.Found.turnedOn`): never an id whose own or group's value some layer sets.
+    init(layers: ConfigLoader.ConfigLayers, entitlements: [String: Entitlement] = [:]) {
         for (source, config) in [(Source.global, layers.global), (.shared, layers.shared), (.local, layers.local)] {
             for (id, keep) in config?.simulators?.services ?? [:] where SlotsSimServices.isKnown(id) {
                 overrides[id] = keep
@@ -30,6 +36,13 @@ struct SimulatorServiceSettings: Sendable, Equatable {
                 if source == .global { global[id] = keep }
                 if source == .shared { shared[id] = keep }
             }
+        }
+        for (id, entitlement) in entitlements where SlotsSimServices.isKnown(id) {
+            let group = String(id.prefix { $0 != "." })
+            guard (sources[id] ?? .entitlement) == .entitlement, (sources[group] ?? .entitlement) == .entitlement else { continue }
+            overrides[id] = true
+            sources[id] = .entitlement
+            entitled[id] = entitlement
         }
     }
 
@@ -57,7 +70,8 @@ struct SimulatorServiceSettings: Sendable, Equatable {
                 let gone = missing.map { missing in labels.filter(missing.contains) }
                 return SimulatorServicesState.Service(
                     id: id, name: name, effect: effect, memoryMB: memoryMB, running: !off.contains(id), source: source,
-                    notInRuntime: gone?.isEmpty == false ? gone : nil, global: global[id], shared: shared[id])
+                    notInRuntime: gone?.isEmpty == false ? gone : nil, global: global[id], shared: shared[id],
+                    entitlement: source == .entitlement ? entitled[id] ?? parent.flatMap { entitled[$0] } : nil)
             }
             return [service(id: group.id, name: group.name, effect: group.effect, memoryMB: group.memoryMB, labels: group.labels, parent: nil)]
                 + group.subgroups.map {
@@ -70,85 +84,5 @@ struct SimulatorServiceSettings: Sendable, Equatable {
     static func changed(from before: [String], to after: [String]) -> [String] {
         let lhs = Set(before), rhs = Set(after)
         return SlotsSimServices.ids.filter { lhs.contains($0) != rhs.contains($0) }
-    }
-}
-
-/// What a checkout's entitlements say it uses (#1322): suggestions only, never a change. Scans `*.entitlements` under the
-/// checkout (no hidden folders, build output or dependencies; bounded depth, count and size).
-enum SimulatorEntitlementScan {
-    /// Entitlement key (or key prefix ending in `-`) -> the service id it needs and the app feature it stands for, from the
-    /// feature table (#1365): one map for both. Then entitlements of features never checked on a slimmed device: they still
-    /// suggest their subgroup, naming no feature.
-    static let needs: [(key: String, id: String, feature: String?)] = SlotsSimServices.features.flatMap { feature in
-        feature.entitlements.flatMap { key in feature.services.map { (key: key, id: $0, feature: Optional(feature.id)) } }
-    } + [
-        (key: "com.apple.developer.carplay-", id: "connectivity.carplay", feature: nil),
-        (key: "com.apple.developer.on-demand-install-capable", id: "apps.clips", feature: nil),
-    ]
-
-    static let skippedFolders: Set<String> = ["DerivedData", "build", "Build", "node_modules", "Pods", "Carthage"]
-    static let maxDepth = 8
-    static let maxEntries = 20_000
-    static let maxFileBytes = 256 * 1024
-
-    /// Suggestions for `checkout`, by file then id; only ids `off` lists (a running one needs nothing).
-    static func suggestions(checkout: URL, off: [String]) -> [SimulatorServicesState.Suggestion] {
-        let off = Set(off)
-        var found: [SimulatorServicesState.Suggestion] = []
-        for file in entitlementFiles(under: checkout) {
-            guard let keys = entitlementKeys(file) else { continue }
-            let relative = String(file.path.dropFirst(checkout.path.count).drop { $0 == "/" })
-            var seen: Set<String> = []
-            for (key, id, feature) in needs where off.contains(id) && !seen.contains(id) {
-                let hit = key.hasSuffix("-") ? keys.first { $0.hasPrefix(key) } : keys.contains(key) ? key : nil
-                guard let hit else { continue }
-                seen.insert(id)
-                found.append(SimulatorServicesState.Suggestion(id: id, entitlement: hit, file: relative, feature: feature))
-            }
-        }
-        return found
-    }
-
-    /// The entitlement keys `file` grants (a value that is false, empty or absent grants nothing); nil = unreadable.
-    static func entitlementKeys(_ file: URL) -> [String]? {
-        guard let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size <= maxFileBytes,
-              let data = try? Data(contentsOf: file),
-              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return nil }
-        return plist.compactMap { key, value in
-            switch value {
-            case let flag as Bool: flag ? key : nil
-            case let list as [Any]: list.isEmpty ? nil : key
-            case let text as String: text.isEmpty ? nil : key
-            default: key
-            }
-        }.sorted()
-    }
-
-    /// `*.entitlements` regular files under `root`, sorted; never follows a symbolic link.
-    static func entitlementFiles(under root: URL) -> [URL] {
-        var found: [URL] = []
-        var visited = 0
-        var queue: [(URL, Int)] = [(root, 0)]
-        var next = 0
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey]
-        while next < queue.count, visited < maxEntries {
-            let (folder, depth) = queue[next]
-            next += 1
-            guard let children = try? FileManager.default.contentsOfDirectory(
-                at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { continue }
-            for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-                visited += 1
-                guard visited <= maxEntries else { break }
-                let values = try? child.resourceValues(forKeys: Set(keys))
-                if values?.isSymbolicLink == true { continue }
-                if values?.isDirectory == true {
-                    let name = child.lastPathComponent
-                    if depth + 1 < maxDepth, !skippedFolders.contains(name), !name.hasSuffix(".xcassets") { queue.append((child, depth + 1)) }
-                } else if values?.isRegularFile == true, child.pathExtension == "entitlements" {
-                    found.append(child)
-                }
-            }
-        }
-        return found.sorted { $0.path < $1.path }
     }
 }

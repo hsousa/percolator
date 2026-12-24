@@ -42,14 +42,15 @@ public struct SimRegistry: Sendable {
     var file: URL { root.appending(path: "sims.json") }
     var lockPath: String { root.appending(path: ".sims.lock").path }
 
-    /// Adds `udid`, replacing an existing entry for it (whose name and runtime stay when nil, its off-list always).
+    /// Adds `udid`, replacing an existing entry for it (whose name and runtime stay when nil). One new to
+    /// `worktree` takes that checkout's off-list (#1517), so its first boot there has it; else it keeps its own.
     public func register(udid: String, worktree: String, name: String? = nil, runtime: String? = nil, now: Date = Date()) throws {
         try mutate { entries in
             let existing = entries.first { $0.udid == udid }
             entries.removeAll { $0.udid == udid }
             var entry = Entry(udid: udid, worktree: worktree, registeredAt: now, name: name ?? existing?.name, lastUsed: now)
             entry.runtime = runtime ?? existing?.runtime
-            entry.servicesOff = existing?.servicesOff
+            entry.servicesOff = existing?.worktree == worktree ? existing?.servicesOff : checkoutServices()[worktree]
             entry.servicesLive = existing?.servicesLive
             entries.append(entry)
         }

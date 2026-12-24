@@ -1,0 +1,1 @@
+NEW mac,ios: Simulators: the services your app's entitlements need, such as iCloud, HealthKit or Siri, now turn on by themselves for that project. Push notifications stay off until you turn them on, and your own setting always wins. (#1517)

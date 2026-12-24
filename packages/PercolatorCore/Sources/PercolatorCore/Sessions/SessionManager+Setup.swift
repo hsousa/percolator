@@ -28,12 +28,30 @@ extension SessionManager {
         ]
     }
 
-    /// Copies, links, then opens the Setup terminal when there is a command to run or something to say. Nil when the
+    /// Copies, links, runs `checkoutReady`, then opens the Setup terminal when there is a command to run or something to say. Nil when the
     /// session isn't in a worktree of a git project, nothing is configured, or the terminal couldn't open (logged). Never
     /// throws: a create goes on without setup.
     func startWorktreeSetup(_ session: Session, project: Project, config: ResolvedConfig) async -> SetupRun? {
         let setup = config.worktreeSetup
-        guard project.isGitRepository, case .worktree = session.workspace, !setup.isEmpty else { return nil }
+        guard project.isGitRepository, case .worktree = session.workspace else { return nil }
+        let notices = setup.isEmpty ? [] : await copyAndLink(setup, session: session, project: project)
+        await checkoutReady?(session, project)
+        guard setup.command != nil || !notices.isEmpty else { return nil }
+        do {
+            let info = try await terminals.openSetup(
+                command: setup.command, notices: notices, extraEnvironment: Self.setupEnvironment(session: session, project: project),
+                session: session, project: project
+            )
+            await placeTab(.terminal(info.id), in: session.id)
+            return SetupRun(terminal: info.id, runsCommand: setup.command != nil, hasNotices: !notices.isEmpty)
+        } catch {
+            Self.logger.error("Couldn't open the Setup terminal of \(session.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    /// `worktrees.setup`'s `copy` and `link`; what the Setup terminal has to say about them and about a withheld command.
+    private func copyAndLink(_ setup: ResolvedWorktreeSetup, session: Session, project: Project) async -> [String] {
         let root = URL(fileURLWithPath: project.path, isDirectory: true)
         let worktree = session.workspace(in: project)
         var notices: [String] = []
@@ -62,18 +80,7 @@ extension SessionManager {
                 "Setup command skipped: the project's config changed or isn't trusted yet. Approve it in the project's settings, then run Setup Again."
             )
         }
-        guard setup.command != nil || !notices.isEmpty else { return nil }
-        do {
-            let info = try await terminals.openSetup(
-                command: setup.command, notices: notices, extraEnvironment: Self.setupEnvironment(session: session, project: project),
-                session: session, project: project
-            )
-            await placeTab(.terminal(info.id), in: session.id)
-            return SetupRun(terminal: info.id, runsCommand: setup.command != nil, hasNotices: !notices.isEmpty)
-        } catch {
-            Self.logger.error("Couldn't open the Setup terminal of \(session.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            return nil
-        }
+        return notices
     }
 
     /// Setup after a checkout that holds no first prompt (fork into a new worktree, unarchive into a released slot): started,

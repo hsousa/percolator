@@ -425,3 +425,43 @@ public struct SlotsSimServicesState: Codable, Sendable, Equatable {
         try c.encodeIfPresent(startsAtNextBoot, forKey: .startsAtNextBoot)
     }
 }
+
+/// `xcslot sim services --worktree <path> --json` (`kind` `simCheckoutServices`, #1517, ADR 0059): the off-list a private
+/// simulator xcslot creates for this checkout starts with.
+public struct SlotsSimCheckoutServices: Codable, Sendable, Equatable {
+    public static let kind = "simCheckoutServices"
+
+    public var api: Int
+    /// The checkout, as xcslot resolved it.
+    public var worktree: String
+    /// The resolved off ids (`SlotsSimServices`).
+    public var off: [String]
+    /// No off-list stored: the built-in defaults.
+    public var isDefault: Bool
+
+    public init(api: Int = SlotsAPI.current, worktree: String, off: [String], isDefault: Bool) {
+        self.api = api
+        self.worktree = worktree
+        self.off = off
+        self.isDefault = isDefault
+    }
+
+    enum CodingKeys: String, CodingKey { case api, kind, worktree, off, isDefault }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        api = try c.decode(Int.self, forKey: .api)
+        worktree = try c.decode(String.self, forKey: .worktree)
+        off = (try? c.decodeIfPresent(Lossy<String>.self, forKey: .off))?.values ?? []
+        isDefault = (try? c.decodeIfPresent(Bool.self, forKey: .isDefault)) ?? false
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(api, forKey: .api)
+        try c.encode(Self.kind, forKey: .kind)
+        try c.encode(worktree, forKey: .worktree)
+        try c.encode(off, forKey: .off)
+        try c.encode(isDefault, forKey: .isDefault)
+    }
+}

@@ -42,12 +42,25 @@ public struct SimulatorServicesState: Codable, Hashable, Sendable {
     public enum Source: String, Codable, Hashable, Sendable, CaseIterable {
         /// Built in (or, for a subgroup, its group's state).
         case builtIn
+        /// The checkout's entitlements (`Service.entitlement`), below every config layer. Added in 230 (#1517).
+        case entitlement
         /// The global `config.json`.
         case global
         /// The checkout's `.percolator.json`.
         case shared
         /// The checkout's `.percolator.local.json`.
         case local
+    }
+
+    /// The entitlement that turned a service on: `key` found in `file`, relative to the checkout. Added in 230 (#1517).
+    public struct Entitlement: Codable, Hashable, Sendable {
+        public var key: String
+        public var file: String
+
+        public init(key: String, file: String) {
+            self.key = key
+            self.file = file
+        }
     }
 
     /// One group or subgroup (`<group>.<name>`), in table order.
@@ -66,10 +79,12 @@ public struct SimulatorServicesState: Codable, Hashable, Sendable {
         public var global: Bool?
         /// What the checkout's `.percolator.json` sets for exactly this id; nil = unset (or an older daemon). Added in 186.
         public var shared: Bool?
+        /// Why it runs when `source` is `entitlement`; nil otherwise (or an older daemon). Added in 230 (#1517).
+        public var entitlement: Entitlement?
 
         public init(
             id: String, name: String, effect: String, memoryMB: Int? = nil, running: Bool, source: Source, notInRuntime: [String]? = nil,
-            global: Bool? = nil, shared: Bool? = nil
+            global: Bool? = nil, shared: Bool? = nil, entitlement: Entitlement? = nil
         ) {
             self.id = id
             self.name = name
@@ -80,9 +95,10 @@ public struct SimulatorServicesState: Codable, Hashable, Sendable {
             self.notInRuntime = notInRuntime
             self.global = global
             self.shared = shared
+            self.entitlement = entitlement
         }
 
-        private enum CodingKeys: String, CodingKey { case id, name, effect, memoryMB, running, source, notInRuntime, global, shared }
+        private enum CodingKeys: String, CodingKey { case id, name, effect, memoryMB, running, source, notInRuntime, global, shared, entitlement }
 
         /// A source a newer daemon names reads as `builtIn`.
         public init(from decoder: any Decoder) throws {
@@ -96,6 +112,7 @@ public struct SimulatorServicesState: Codable, Hashable, Sendable {
             notInRuntime = (try? container.decodeIfPresent([String].self, forKey: .notInRuntime)) ?? nil
             global = (try? container.decodeIfPresent(Bool.self, forKey: .global)) ?? nil
             shared = (try? container.decodeIfPresent(Bool.self, forKey: .shared)) ?? nil
+            entitlement = (try? container.decodeIfPresent(Entitlement.self, forKey: .entitlement)) ?? nil
         }
     }
 

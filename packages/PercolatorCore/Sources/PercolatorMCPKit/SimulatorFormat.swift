@@ -60,7 +60,7 @@ enum SimulatorFormat {
         }
         lines.append("Simulator services of this session's own simulators (off = not running on its private simulators):")
         for service in state.services {
-            var line = "\(service.id) \(service.running ? "on" : "off") (\(sourceName(service.source))) \(service.name): \(service.effect)"
+            var line = "\(service.id) \(service.running ? "on" : "off") (\(sourceName(service))) \(service.name): \(service.effect)"
             if let memory = service.memoryMB { line += " Off saves about \(memory) MB." }
             if let missing = service.notInRuntime, !missing.isEmpty {
                 line += " Not in this runtime: \(missing.prefix(5).joined(separator: ", "))\(missing.count > 5 ? ", …" : "")."
@@ -75,7 +75,7 @@ enum SimulatorFormat {
             lines.append("The checkout's entitlements suggest keeping (suggestions only; pass them to keep):")
             for suggestion in state.suggestions {
                 let feature = suggestion.feature.map { " (feature \(sanitized($0, max: maxRoleLength)))" } ?? ""
-                lines.append("  \(suggestion.id)\(feature): \(suggestion.entitlement) in \(sanitized(suggestion.file, max: 200))")
+                lines.append("  \(suggestion.id)\(feature): \(sanitized(suggestion.entitlement, max: 200)) in \(sanitized(suggestion.file, max: 200))")
             }
         }
         if let written = state.written {
@@ -114,9 +114,11 @@ enum SimulatorFormat {
         return "booted: " + parts.joined(separator: "; ")
     }
 
-    private static func sourceName(_ source: SimulatorServicesState.Source) -> String {
-        switch source {
+    private static func sourceName(_ service: SimulatorServicesState.Service) -> String {
+        switch service.source {
         case .builtIn: "default"
+        case .entitlement:
+            service.entitlement.map { "entitlement: \(sanitized($0.key, max: 200)) in \(sanitized($0.file, max: 200))" } ?? "entitlement"
         case .global: "global config"
         case .shared: ".percolator.json"
         case .local: ".percolator.local.json"

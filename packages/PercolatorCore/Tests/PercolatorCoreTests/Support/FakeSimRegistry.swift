@@ -43,6 +43,9 @@ final class FakeSimRegistry: SimulatorRegistry, Sendable {
         var notStartingLive: Set<String> = []
         /// An xcslot older than #1363: no live start, `started`/`startsAtNextBoot` absent.
         var startsNothingLive = false
+        /// `sim services --worktree` (#1517): each checkout's stored off-list; nil answer (an older xcslot) while `storesNoCheckouts`.
+        var checkoutServices: [String: [String]] = [:]
+        var storesNoCheckouts = false
     }
 
     let state = Mutex(State())
@@ -129,6 +132,12 @@ final class FakeSimRegistry: SimulatorRegistry, Sendable {
                 case .success(let ensured): line = try? SlotsAPI.line(ensured)
                 case .failure(let error): line = try? SlotsAPI.line(error)
                 }
+            case .checkoutServices(let worktree, let overrides):
+                // An older xcslot: a usage error on stderr, nothing on stdout.
+                guard !state.storesNoCheckouts else { return Data() }
+                let off = SlotsSimServices.offList(overrides: overrides)
+                state.checkoutServices[worktree] = overrides.isEmpty ? nil : off
+                line = try? SlotsAPI.line(SlotsSimCheckoutServices(worktree: worktree, off: off, isDefault: overrides.isEmpty))
             case .delete(let target):
                 let selected: [SlotsSimList.Sim]
                 var changes = SlotsSimChanges()

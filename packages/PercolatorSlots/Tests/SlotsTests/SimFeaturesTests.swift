@@ -40,6 +40,11 @@ import Testing
         #expect(keys.contains("aps-environment"))
     }
 
+    /// ADR 0059: every verified entitlement turns its services on but push (`simctl push` works without `apsd`).
+    @Test func onlyPushsEntitlementIsASuggestion() {
+        #expect(SlotsSimServices.features.filter(\.suggestOnly).map(\.id) == ["push"])
+    }
+
     @Test func missingIsWhatTheOffListTakesFromTheFeature() throws {
         let push = try #require(SlotsSimServices.feature("push"))
         let defaults = SlotsSimServices.defaultOff

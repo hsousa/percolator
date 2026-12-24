@@ -514,6 +514,119 @@ import Testing
         #expect(try sims.entries().first?.servicesOff == nil)
     }
 
+    // MARK: per checkout (#1517, ADR 0059)
+
+    @Test func aCheckoutsListIsStoredClearedAndDroppedOnceItsFolderIsGone() throws {
+        let roots = try Roots()
+        defer { roots.remove() }
+        let sims = SlotStore(root: roots.dir.appending(path: "store")).sims
+        #expect(sims.checkoutServices().isEmpty)
+        let all: Set<String> = ["/a", "/b", "/Volumes/Disk/c"]
+        func set(_ worktree: String, _ off: [String]?, present: Set<String>) throws {
+            try sims.setCheckoutServices(worktree: worktree, off: off, isDirectory: { present.contains($0) })
+        }
+        try set("/a", ["pim"], present: all)
+        try set("/b", [], present: all)
+        try set("/Volumes/Disk/c", ["siri"], present: all.union(["/Volumes/Disk"]))
+        #expect(sims.checkoutServices() == ["/a": ["pim"], "/b": [], "/Volumes/Disk/c": ["siri"]])
+        // `/b` is gone; the disk of `c` is only unmounted.
+        try set("/a", ["health"], present: ["/a"])
+        #expect(sims.checkoutServices() == ["/a": ["health"], "/Volumes/Disk/c": ["siri"]])
+        try set("/a", nil, present: ["/a"])
+        #expect(sims.checkoutServices() == ["/Volumes/Disk/c": ["siri"]])
+    }
+
+    /// Hostile or newer files: bad entries read as not stored, good ones stay, and the next write works.
+    @Test func anUnreadableCheckoutsFileReadsAsNothingStored() throws {
+        let roots = try Roots()
+        defer { roots.remove() }
+        let sims = SlotStore(root: roots.dir.appending(path: "store")).sims
+        try sims.setCheckoutServices(worktree: "/a", off: ["pim"], isDirectory: { _ in true })
+        let file = roots.dir.appending(path: "store/sim-checkouts.json")
+        for bad in ["", "[1,2]", #"{"checkouts":[1]}"#, "{}"] {
+            try Data(bad.utf8).write(to: file)
+            #expect(sims.checkoutServices().isEmpty, Comment(rawValue: bad))
+        }
+        try Data(#"{"future":1,"checkouts":{"/a":{"off":["pim"],"new":true},"/b":{"off":"x"},"/c":7}}"#.utf8).write(to: file)
+        #expect(sims.checkoutServices() == ["/a": ["pim"]])
+        try sims.setCheckoutServices(worktree: "/d", off: ["siri"], isDirectory: { _ in true })
+        #expect(sims.checkoutServices() == ["/a": ["pim"], "/d": ["siri"]])
+    }
+
+    @Test func checkoutsWrittenAtOnceAllStay() async throws {
+        let roots = try Roots()
+        defer { roots.remove() }
+        let sims = SlotStore(root: roots.dir.appending(path: "store")).sims
+        let queue = DispatchQueue(label: "writers", attributes: .concurrent)
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for index in 0..<12 {
+                group.addTask {
+                    try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
+                        queue.async {
+                            done.resume(with: Result { try sims.setCheckoutServices(worktree: "/w\(index)", off: ["pim"], isDirectory: { _ in true }) })
+                        }
+                    }
+                }
+            }
+            try await group.waitForAll()
+        }
+        #expect(sims.checkoutServices().count == 12)
+    }
+
+    /// Only a device new to the registry takes its checkout's list; one already there keeps its own.
+    @Test func aNewlyRegisteredSimulatorTakesItsCheckoutsList() throws {
+        let roots = try Roots()
+        defer { roots.remove() }
+        let sims = SlotStore(root: roots.dir.appending(path: "store")).sims
+        try sims.register(udid: "OLD", worktree: "/a", name: "ptr-a")
+        try sims.setCheckoutServices(worktree: "/a", off: ["pim"], isDirectory: { _ in true })
+        try sims.register(udid: "OLD", worktree: "/a", name: "ptr-a")
+        try sims.register(udid: "NEW", worktree: "/a", name: "ptr-b")
+        try sims.register(udid: "OTHER", worktree: "/b", name: "ptr-c")
+        #expect(try sims.entries().map(\.servicesOff) == [nil, ["pim"], nil])
+    }
+
+    /// The daemon sends every open checkout's list at each start: the defaults with nothing stored create no store.
+    @Test func theDefaultsWithNothingStoredWriteNothing() throws {
+        let roots = try Roots()
+        defer { roots.remove() }
+        let root = roots.dir.appending(path: "store")
+        let sims = SlotStore(root: root).sims
+        try sims.setCheckoutServices(worktree: "/a", off: nil, isDirectory: { _ in true })
+        #expect(!FileManager.default.fileExists(atPath: root.path))
+        try sims.setCheckoutServices(worktree: "/a", off: ["pim"], isDirectory: { _ in true })
+        try sims.setCheckoutServices(worktree: "/a", off: nil, isDirectory: { _ in true })
+        #expect(sims.checkoutServices().isEmpty)
+    }
+
+    @Test func anUnwritableStoreAnswersAnErrorToACheckoutsList() throws {
+        let roots = try Roots()
+        defer { roots.remove() }
+        let store = roots.dir.appending(path: "store")
+        try Data().write(to: store)
+        let context = SimAPI.Context(store: SlotStore(root: store), xcrun: "/usr/bin/false", servicePaths: roots.paths)
+        let result = SimAPI.checkoutServices(.init(worktree: roots.dir.path, change: .set(["pim": true])), context: context)
+        guard case .failure(let error) = result else {
+            Issue.record("stored in a file")
+            return
+        }
+        #expect(error.code == .registry)
+    }
+
+    /// A deleted checkout's simulator another one adopts (`SimEnsure.plan`) follows its new checkout.
+    @Test func anAdoptedSimulatorTakesItsNewCheckoutsList() throws {
+        let roots = try Roots()
+        defer { roots.remove() }
+        let sims = SlotStore(root: roots.dir.appending(path: "store")).sims
+        try sims.setCheckoutServices(worktree: "/gone", off: ["pim"], isDirectory: { _ in true })
+        try sims.register(udid: "A", worktree: "/gone", name: "ptr-a")
+        try sims.setCheckoutServices(worktree: "/new", off: ["siri"], isDirectory: { _ in true })
+        try sims.register(udid: "A", worktree: "/new", name: "ptr-a")
+        #expect(try sims.entries().map(\.servicesOff) == [["siri"]])
+        try sims.register(udid: "A", worktree: "/none", name: "ptr-a")
+        #expect(try sims.entries().map(\.servicesOff) == [nil])
+    }
+
     @Test func driftIsRecordedOncePerRuntime() throws {
         let roots = try Roots()
         defer { roots.remove() }

@@ -297,6 +297,8 @@ import Testing
         #expect(try SlotsAPI.line(SlotsSimImported(added: 2)) == #"{"added":2,"api":1,"kind":"simImport"}"#)
         #expect(try SlotsAPI.line(SlotsSimServicesState(udid: "U", off: ["icloud"], isDefault: false, slimmed: true, written: true, unknownLabels: ["l"]))
             == #"{"api":1,"isDefault":false,"kind":"simServices","off":["icloud"],"slimmed":true,"udid":"U","unknownLabels":["l"],"written":true}"#)
+        #expect(try SlotsAPI.line(SlotsSimCheckoutServices(worktree: "/w", off: ["icloud"], isDefault: false))
+            == #"{"api":1,"isDefault":false,"kind":"simCheckoutServices","off":["icloud"],"worktree":"/w"}"#)
         let slimmed = SlotsSimList.Sim(udid: "W", worktree: "/w", registeredAt: Self.at, servicesOff: ["pim"])
         #expect(try SlotsAPI.line(SlotsSimList(sims: [slimmed], listed: false)).contains(#""servicesOff":["pim"]"#))
         #expect(try SlotsAPI.line(SlotsSimError(code: .ownedElsewhere, message: "m", udid: "U", owner: "/o"))
@@ -322,6 +324,10 @@ import Testing
         let services = SlotsSimReply<SlotsSimServicesState>.decode(
             Data(#"{"api":1,"kind":"simServices","udid":"U","off":["pim",2],"slimmed":"yes","notApplied":[1,"l"]}"#.utf8), kind: SlotsSimServicesState.kind)
         #expect(services == .value(SlotsSimServicesState(udid: "U", off: ["pim"], isDefault: false, slimmed: false, notApplied: ["l"])))
+        let checkout = SlotsSimReply<SlotsSimCheckoutServices>.decode(
+            Data(#"{"api":1,"kind":"simCheckoutServices","worktree":"/w","off":["pim",2],"isDefault":"no","new":1}"#.utf8),
+            kind: SlotsSimCheckoutServices.kind)
+        #expect(checkout == .value(SlotsSimCheckoutServices(worktree: "/w", off: ["pim"], isDefault: false)))
         guard case .value(let older) = list(#"{"api":1,"kind":"sims","sims":[{"udid":"U","servicesOff":"x"}]}"#) else { Issue.record("expected a list"); return }
         #expect(older.sims.first?.servicesOff == nil)
     }
@@ -347,7 +353,13 @@ import Testing
             == .simServices(SimAPI.ServicesRequest(udid: "U", change: .set(["icloud": false, "pim": false, "pim.mail": true]), check: true), api: nil))
         #expect(try parse(["services", "U", "--json", "--defaults", "--api", "1"]) == .simServices(SimAPI.ServicesRequest(udid: "U", change: .defaults), api: 1))
         #expect(try parse(["services", "U", "--json"]) == .simServices(SimAPI.ServicesRequest(udid: "U"), api: nil))
+        #expect(try parse(["services", "--worktree", "/w", "--json", "--off", "pim", "--keep", "icloud.cloudkit"])
+            == .simCheckoutServices(SimAPI.CheckoutServicesRequest(worktree: "/w", change: .set(["pim": false, "icloud.cloudkit": true])), api: nil))
+        #expect(try parse(["services", "--worktree", "/w", "--json", "--defaults", "--api", "1"])
+            == .simCheckoutServices(SimAPI.CheckoutServicesRequest(worktree: "/w", change: .defaults), api: 1))
         for bad: [String] in [
+            ["services", "--worktree"], ["services", "--worktree", "", "--json"], ["services", "--worktree", "/w"],
+            ["services", "--worktree", "/w", "--json", "--check"], ["services", "--worktree", "/w", "--json", "--off", "nope"],
             ["list", "--api", "1"], ["list", "--retention-days", "-1"], ["list", "--registry"], ["list", "--prefix", "ptr-"],
             ["list", "--retention-days", "3"], ["ensure", "--private"], ["ensure", "--json", "--private", "--name", "n"],
             ["ensure", "--label", "l", "--name", "n", "--type", "t"], ["ensure", "--json", "--name", "n"], ["ensure", "--api", "1", "--name", "n", "--type", "t"],

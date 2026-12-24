@@ -112,6 +112,27 @@ import Testing
         #expect(photos.row.inherited == nil)
     }
 
+    /// #1517: a service an entitlement turned on says which and where, once per group, and can be turned off, not reset.
+    @Test func aServiceAnEntitlementTurnedOnSaysWhy() throws {
+        let health = SimulatorServicesState.Entitlement(key: "com.apple.developer.healthkit", file: "App.entitlements")
+        let icloud = SimulatorServicesState.Entitlement(key: "com.apple.developer.icloud-services", file: "App.entitlements")
+        func service(_ id: String, _ entitlement: SimulatorServicesState.Entitlement?) -> SimulatorServicesState.Service {
+            .init(id: id, name: id, effect: "e", running: true, source: .entitlement, entitlement: entitlement)
+        }
+        let state = SimulatorServicesState(services: [
+            service("health", health), service("health.home", health), Self.service("icloud", running: false),
+            service("icloud.cloudkit", icloud), service("maps", nil),
+        ])
+        let groups = SimulatorServicesPresentation.projectGroups(state, host: [Self.service("icloud.cloudkit", running: false)])
+        #expect(groups[0].row.origin == "On for com.apple.developer.healthkit in App.entitlements")
+        #expect(groups[0].subgroups[0].origin == nil)
+        let cloudkit = groups[1].subgroups[0]
+        #expect(cloudkit.facts == "On for com.apple.developer.icloud-services in App.entitlements" && !cloudkit.canReset)
+        #expect(groups[1].showsParts)
+        #expect(groups[2].row.origin == nil, "no entitlement sent: nothing to name")
+        #expect(SimulatorServicesPresentation.projectChange("icloud.cloudkit", running: false, in: groups) == .init(set: ["icloud.cloudkit": false]))
+    }
+
     @Test func factsJoinMemoryOriginAndInheritedValue() throws {
         let host = try #require(SimulatorServicesPresentation.hostGroups([
             Self.service("siri", running: false, source: .global, memoryMB: 40, global: false),

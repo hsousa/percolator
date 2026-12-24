@@ -40,6 +40,7 @@ case .simDelete(let target, let api): exit(SimCommand.delete(target, api: api, e
 case .simExpire(let request, let api): exit(SimCommand.expire(request, api: api, environment: environment))
 case .simImport(let from, let inside, let api): exit(SimCommand.importing(from: from, inside: inside, api: api, environment: environment))
 case .simServices(let request, let api): exit(SimCommand.services(request, api: api, environment: environment))
+case .simCheckoutServices(let request, let api): exit(SimCommand.checkoutServices(request, api: api, environment: environment))
 case .derivedDataDelete(let target, let api): exit(DerivedDataCommand.delete(target, api: api, environment: environment))
 case .shim(let tool, let arguments):
     exit(await ShimCommand(tool: tool, arguments: arguments, environment: environment, dispositions: dispositions).execute())

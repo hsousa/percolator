@@ -40,6 +40,53 @@ import Testing
         #expect(config.simulatorServices == resolved.overrides)
     }
 
+    // MARK: entitlements (#1517, ADR 0059)
+
+    private static let icloud = SimulatorServicesState.Entitlement(key: "com.apple.developer.icloud-services", file: "App.entitlements")
+    private static let health = SimulatorServicesState.Entitlement(key: "com.apple.developer.healthkit", file: "App.entitlements")
+
+    private func entitled(_ f: Fixture, _ entitlements: [String: SimulatorServicesState.Entitlement]) -> SimulatorServiceSettings {
+        SimulatorServiceSettings(layers: ConfigLoader(paths: f.paths).readLayers(repositoryRoot: f.repo), entitlements: entitlements)
+    }
+
+    @Test func anEntitlementTurnsItsServiceOnOverTheDefaultsAndSaysSo() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        let resolved = entitled(f, ["icloud.cloudkit": Self.icloud, "health": Self.health, "nope": Self.health])
+        #expect(resolved.overrides == ["icloud.cloudkit": true, "health": true])
+        let services = Dictionary(uniqueKeysWithValues: resolved.services(drift: nil).map { ($0.id, $0) })
+        // Only what it needs: the rest of its group stays off.
+        #expect(services["icloud.cloudkit"]?.running == true && services["icloud.cloudkit"]?.source == .entitlement)
+        #expect(services["icloud.cloudkit"]?.entitlement == Self.icloud)
+        #expect(services["icloud"]?.running == false && services["icloud"]?.source == .builtIn && services["icloud"]?.entitlement == nil)
+        #expect(services["icloud.drive"]?.running == false)
+        // A whole group's parts follow it, and its reason.
+        #expect(services["health.home"]?.running == true && services["health.home"]?.source == .entitlement)
+        #expect(services["health.home"]?.entitlement == Self.health)
+        #expect(resolved.global.isEmpty && resolved.shared.isEmpty)
+    }
+
+    /// Any layer's own value wins, on the service or on its group, the global one included.
+    @Test(arguments: [#"{"icloud.cloudkit": false}"#, #"{"icloud": false}"#], ["global", "shared", "local"])
+    func anExplicitOffWinsOverTheEntitlement(services: String, layer: String) throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        let file = switch layer { case "global": f.global; case "shared": f.repoFile; default: f.localFile }
+        try f.write(#"{"simulators": {"services": \#(services)}}"#, to: file)
+        let resolved = entitled(f, ["icloud.cloudkit": Self.icloud])
+        #expect(resolved.off == SlotsSimServices.defaultOff)
+        let cloudkit = try #require(resolved.services(drift: nil).first { $0.id == "icloud.cloudkit" })
+        #expect(!cloudkit.running && cloudkit.source.rawValue == layer && cloudkit.entitlement == nil)
+    }
+
+    @Test func aPartTurnedOffStaysOffInAGroupAnEntitlementTurnedOn() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"simulators": {"services": {"health.home": false}}}"#, to: f.repoFile)
+        let resolved = entitled(f, ["health": Self.health, "health.home": Self.health])
+        #expect(!resolved.off.contains("health") && resolved.off.contains("health.home"))
+    }
+
     @Test func noLayerMeansTheBuiltInDefaults() throws {
         let f = try Fixture()
         defer { f.temp.remove() }

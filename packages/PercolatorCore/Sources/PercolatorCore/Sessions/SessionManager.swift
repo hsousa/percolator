@@ -19,6 +19,11 @@ public actor SessionManager {
     /// A project's config files changed its settings: its checkouts' slimmed simulator services follow (#1322).
     var simulatorServicesChanged: (@Sendable (ProjectID) async -> Void)?
 
+    /// A session's checkout is there, its files copied (#1517): awaited before its setup command and first prompt.
+    var checkoutReady: (@Sendable (Session, Project) async -> Void)?
+
+    func setCheckoutReady(_ hook: (@Sendable (Session, Project) async -> Void)?) { checkoutReady = hook }
+
     func setSimulatorServicesChanged(_ hook: (@Sendable (ProjectID) async -> Void)?) { simulatorServicesChanged = hook }
     /// Test seam: runs before `flushToLocalFile` writes a key (a throw fails that write).
     var beforeLocalWrite: (@Sendable (ProjectSettingKey) throws -> Void)?

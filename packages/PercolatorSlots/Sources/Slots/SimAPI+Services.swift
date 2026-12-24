@@ -78,6 +78,40 @@ extension SimAPI {
         return .success(state)
     }
 
+    /// `sim services --worktree <path> --json` (#1517, ADR 0059).
+    public struct CheckoutServicesRequest: Sendable, Equatable {
+        public var worktree: String
+        public var change: ServicesRequest.Change
+
+        public init(worktree: String, change: ServicesRequest.Change = .none) {
+            self.worktree = worktree
+            self.change = change
+        }
+    }
+
+    /// Reads or sets the off-list new private simulators of a checkout start with. Its existing ones keep theirs.
+    public static func checkoutServices(
+        _ request: CheckoutServicesRequest, context: Context
+    ) -> Result<SlotsSimCheckoutServices, SlotsSimError> {
+        let sims = context.store.sims
+        do {
+            switch request.change {
+            case .none: break
+            case .set(let overrides):
+                guard SimProcess.directoryExists(request.worktree) else {
+                    return .failure(SlotsSimError(code: .failed, message: "worktree \(request.worktree) is not a directory"))
+                }
+                try sims.setCheckoutServices(worktree: request.worktree, off: SlotsSimServices.offList(overrides: overrides))
+            case .defaults: try sims.setCheckoutServices(worktree: request.worktree, off: nil)
+            }
+        } catch {
+            return .failure(SlotsSimError(code: .registry, message: "simulator registry unavailable (\(error.reason))"))
+        }
+        let stored = sims.checkoutServices()[request.worktree]
+        return .success(SlotsSimCheckoutServices(
+            worktree: request.worktree, off: stored ?? SlotsSimServices.defaultOff, isDefault: stored == nil))
+    }
+
     /// How long a `sim services` call spends starting jobs live; the rest waits for the reboot (#1363).
     static let liveStartBudget = Duration.seconds(20)
 

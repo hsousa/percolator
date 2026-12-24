@@ -11,16 +11,23 @@ extension SlotsSimServices {
         public var name: String
         /// Service ids (groups or subgroups) that must all run; empty = nothing slimmed serves it (always supported).
         public var services: [String]
-        /// Entitlement keys (a key ending in `-` is a prefix) that say an app uses it: suggestions only (ADR 0045).
+        /// Entitlement keys (a key ending in `-` is a prefix) that say an app uses it: they turn its services on by default
+        /// (ADR 0059) unless `suggestOnly`.
         public var entitlements: [String]
+        /// Its entitlements only suggest its services: common, and rarely needed in a simulator.
+        public var suggestOnly: Bool
         /// For an always-supported feature: the launchd labels that serve it, which the table must never list.
         public var unslimmedLabels: [String]
 
-        public init(id: String, name: String, services: [String], entitlements: [String] = [], unslimmedLabels: [String] = []) {
+        public init(
+            id: String, name: String, services: [String], entitlements: [String] = [], suggestOnly: Bool = false,
+            unslimmedLabels: [String] = []
+        ) {
             self.id = id
             self.name = name
             self.services = services
             self.entitlements = entitlements
+            self.suggestOnly = suggestOnly
             self.unslimmedLabels = unslimmedLabels
         }
     }
@@ -40,7 +47,7 @@ extension SlotsSimServices {
     public static let features: [Feature] = [
         Feature(
             id: "push", name: "Remote notifications from APNs (simctl push works without it)", services: ["connectivity.push"],
-            entitlements: ["aps-environment"]),
+            entitlements: ["aps-environment"], suggestOnly: true),
         Feature(id: "storekit", name: "In-app purchases and StoreKit testing", services: ["storekit"]),
         Feature(
             id: "healthkit", name: "HealthKit and SensorKit", services: ["health"],

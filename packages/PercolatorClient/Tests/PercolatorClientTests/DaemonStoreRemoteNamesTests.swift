@@ -206,7 +206,8 @@ import PercolatorProtocol
 
     /// #1323: simulator service names, effects, device names and entitlement paths from a remote host.
     @Test func simulatorServicesAreCleaned() {
-        let service = SimulatorServicesState.Service(id: "siri", name: Self.hostile, effect: Self.hostile, running: true, source: .builtIn)
+        let service = SimulatorServicesState.Service(id: "siri", name: Self.hostile, effect: Self.hostile, running: true, source: .entitlement,
+            entitlement: .init(key: Self.hostile, file: Self.hostile))
         let state = SimulatorServicesState(
             services: [service],
             suggestions: [SimulatorServicesState.Suggestion(id: "siri", entitlement: Self.hostile, file: Self.hostile, feature: Self.hostile)],
@@ -217,6 +218,7 @@ import PercolatorProtocol
             return
         }
         #expect(clean.services.map(\.name) == ["Evil"] && clean.services.map(\.effect) == ["Evil"])
+        #expect(clean.services.map(\.entitlement) == [.init(key: "Evil", file: "Evil")])
         #expect(clean.devices.map(\.name) == ["Evil"])
         #expect(clean.suggestions.map(\.file) == ["Evil"] && clean.suggestions.map(\.entitlement) == ["Evil"])
         #expect(clean.suggestions.map(\.feature) == ["Evil"] && clean.features?.map(\.name) == ["Evil"])

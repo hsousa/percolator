@@ -96,6 +96,9 @@ public enum CLICommand: Sendable, Equatable {
     /// `sim services <udid> --json [--api N] [--off IDS] [--keep IDS] [--defaults] [--check]` (ADR 0045): a registered
     /// simulator's slimmed services; IDS = comma-separated `SlotsSimServices` ids.
     case simServices(SimAPI.ServicesRequest, api: Int?)
+    /// `sim services --worktree PATH --json [--api N] [--off IDS] [--keep IDS] [--defaults]` (#1517): the off-list the
+    /// checkout's new private simulators start with.
+    case simCheckoutServices(SimAPI.CheckoutServicesRequest, api: Int?)
     /// `derived-data delete --json [--api N] (--inside P | --gone)` (#1221).
     case derivedDataDelete(DerivedDataAPI.Target, api: Int?)
     case version
@@ -151,6 +154,7 @@ public enum CLIParse {
                xcslot sim expire --json [--api N] [--prefix P] [--retention-days N] [--delete U… | --delete-expired] [--shutdown U…]
                xcslot sim import --json [--api N] --from STORE --inside P…
                xcslot sim services UDID --json [--api N] [--off IDS] [--keep IDS] [--defaults] [--check]   slimmed services
+               xcslot sim services --worktree PATH --json [--api N] [--off IDS] [--keep IDS] [--defaults]   for new ones
                xcslot derived-data delete --json [--api N] (--inside P | --gone)   DerivedData of removed checkouts
                xcslot shims install|uninstall|status [<dir>] [--json [--api N]] | shims path
                xcslot xcode list [--json [--api N]]                   installed Xcodes
@@ -694,7 +698,11 @@ public enum CLIParse {
     }
 
     static func parseSimServices(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
-        guard let udid = rest.next(), !udid.hasPrefix("-") else { throw UsageError("sim services: missing udid") }
+        guard let first = rest.next() else { throw UsageError("sim services: missing udid or --worktree") }
+        let worktree = first == "--worktree" ? try rest.value(for: first) : nil
+        guard worktree?.isEmpty != true, worktree != nil || !first.hasPrefix("-") else {
+            throw UsageError("sim services: missing udid or --worktree")
+        }
         var json = false, api: Int?, check = false, defaults = false, overrides: [String: Bool] = [:]
         func ids(_ flag: String, _ rest: inout ArgumentCursor) throws(UsageError) -> [String] {
             let list = try rest.value(for: flag).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -717,7 +725,11 @@ public enum CLIParse {
         guard json else { throw UsageError("sim services: needs --json") }
         guard !defaults || overrides.isEmpty else { throw UsageError("sim services: --defaults excludes --off and --keep") }
         let change: SimAPI.ServicesRequest.Change = defaults ? .defaults : overrides.isEmpty ? .none : .set(overrides)
-        return .simServices(SimAPI.ServicesRequest(udid: udid, change: change, check: check), api: api)
+        if let worktree {
+            guard !check else { throw UsageError("sim services: --check needs a udid") }
+            return .simCheckoutServices(SimAPI.CheckoutServicesRequest(worktree: worktree, change: change), api: api)
+        }
+        return .simServices(SimAPI.ServicesRequest(udid: first, change: change, check: check), api: api)
     }
 
     static func parseDerivedData(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {

@@ -32,6 +32,8 @@ enum SimRegistryRequest: Sendable, Equatable {
     /// `sim services` (#1322, ADR 0045): a registered simulator's off-list; `overrides` set it first (`[:]` = the built-in
     /// defaults), nil only reads it (a shut-down private one's `disabled.plist` is written either way).
     case services(udid: String, overrides: [String: Bool]?)
+    /// `sim services --worktree` (#1517, ADR 0059): the off-list the checkout's new private simulators start with.
+    case checkoutServices(worktree: String, overrides: [String: Bool])
 
     /// The whole argv after the binary.
     var command: [String] {
@@ -58,14 +60,16 @@ enum SimRegistryRequest: Sendable, Equatable {
         case .importing(let from, let inside): return ["import"] + api + ["--from", from] + inside.flatMap { ["--inside", $0] }
         case .deleteGoneDerivedData: return []
         case .services(let udid, let overrides):
-            var arguments = ["services", udid] + api
-            guard let overrides else { return arguments }
-            guard !overrides.isEmpty else { return arguments + ["--defaults"] }
-            let off = overrides.filter { !$0.value }.keys.sorted(), keep = overrides.filter(\.value).keys.sorted()
-            if !off.isEmpty { arguments += ["--off", off.joined(separator: ",")] }
-            if !keep.isEmpty { arguments += ["--keep", keep.joined(separator: ",")] }
-            return arguments
+            return ["services", udid] + api + (overrides.map(Self.change) ?? [])
+        case .checkoutServices(let worktree, let overrides):
+            return ["services", "--worktree", worktree] + api + Self.change(overrides)
         }
+    }
+
+    private static func change(_ overrides: [String: Bool]) -> [String] {
+        guard !overrides.isEmpty else { return ["--defaults"] }
+        let off = overrides.filter { !$0.value }.keys.sorted(), keep = overrides.filter(\.value).keys.sorted()
+        return (off.isEmpty ? [] : ["--off", off.joined(separator: ",")]) + (keep.isEmpty ? [] : ["--keep", keep.joined(separator: ",")])
     }
 
     /// The document kind it answers with.
@@ -77,6 +81,7 @@ enum SimRegistryRequest: Sendable, Equatable {
         case .importing: SlotsSimImported.kind
         case .deleteGoneDerivedData: SlotsDerivedDataChanges.kind
         case .services: SlotsSimServicesState.kind
+        case .checkoutServices: SlotsSimCheckoutServices.kind
         }
     }
 }

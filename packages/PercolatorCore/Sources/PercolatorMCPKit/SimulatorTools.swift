@@ -508,10 +508,11 @@ public enum SimulatorTools {
         description: """
             List or change which iOS background services this session's own simulators run without. Percolator's private \
             simulators run slimmed: groups of services (iCloud, Siri, HealthKit, widgets, ...) are off by default to save \
-            memory, so a test of a feature that needs one fails until the project keeps it on. Without arguments it lists \
-            every group and subgroup (<group>.<name>) with on/off, the config layer that decided it, what stops working \
-            while it is off, and services the project's entitlements suggest keeping. keep / off / default take service \
-            ids: keep = keep running, off = turn off, default = back to the built-in default; they are written to the \
+            memory, except those the project's entitlements need, so a test of another feature that needs one fails until the \
+            project keeps it on. Without arguments it lists every group and subgroup (<group>.<name>) with on/off, the config \
+            layer or entitlement that decided it, what stops working while it is off, and services other entitlements suggest \
+            keeping. keep / off / default take service \
+            ids: keep = keep running, off = turn off, default = back to what the entitlements and built-in defaults give; they are written to the \
             checkout's shared .percolator.json (simulators.services; commit it to share it). The answer says what changed \
             and when it applies: a shut-down simulator at its next boot; on a booted one, services turned on start right away \
             (any that can't start, and services turned off, wait for a reboot as soon as nothing uses it). To check what an \
@@ -522,7 +523,7 @@ public enum SimulatorTools {
         inputSchema: schema([
             "keep": serviceIDsProperty("Service ids to keep running (such as icloud or icloud.cloudkit)."),
             "off": serviceIDsProperty("Service ids to turn off."),
-            "default": serviceIDsProperty("Service ids to set back to the built-in default (removed from .percolator.json)."),
+            "default": serviceIDsProperty("Service ids to set back to their default (removed from .percolator.json)."),
             "requires": serviceIDsProperty("App feature ids to check (such as push or universal-links): yes, or the ids to keep."),
         ])
     ) { arguments, context in

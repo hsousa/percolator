@@ -110,6 +110,28 @@ import Testing
         #expect(try await f.fake.waitForStdinLine(containing: "go") != nil)
     }
 
+    /// #1517: `checkoutReady` (the checkout's simulator services) runs after the copies, before the setup command and the
+    /// prompt; without any setup, and for a root session, too.
+    @Test func theCheckoutIsReadyAfterTheCopiesAndBeforeAnyCommand() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let seen = Mutex<[String]>([])
+        let store = f.store
+        await f.manager.setCheckoutReady { session, project in
+            let folder = session.workspace(in: project)
+            let copied = FileManager.default.fileExists(atPath: folder.appending(path: ".env").path)
+            let current = await store.session(session.id)
+            seen.withLock { $0.append("\(session.name) copied:\(copied) terminals:\(current?.terminals.count ?? -1) \(current?.status.rawValue ?? "-")") }
+        }
+        _ = try await create(f, name: "plain")
+        try configure(f, #""baseRef": "HEAD", "setup": {"copy": [".env"], "command": "exit 0"}"#)
+        let project = try await f.manager.addProject(path: f.repo.path)
+        await f.manager.configFilesChanged(project.id)
+        _ = try await create(f, prompt: "go")
+        _ = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "root", workspace: .root))
+        #expect(seen.withLock { $0 } == ["plain copied:false terminals:0 idle", "work copied:true terminals:0 idle", "root copied:true terminals:0 idle"])
+    }
+
     @Test func nothingConfiguredOpensNoTerminal() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

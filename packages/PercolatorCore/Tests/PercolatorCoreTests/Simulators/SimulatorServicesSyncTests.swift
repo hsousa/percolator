@@ -50,6 +50,10 @@ private final class Checkouts: Sendable {
     func withLock<T>(_ body: (inout [String: SimulatorServiceSettings]) -> T) -> T { value.withLock { body(&$0) } }
 }
 
+private final class Looks: Sendable {
+    let asked = Mutex<[SimulatorEntitlements.Look]>([])
+}
+
 /// The registry push (#1322, ADR 0045): a checkout's resolved services reach its private simulators' registry entries; a
 /// booted one whose set changed reboots only once nothing uses it.
 @Suite(.timeLimit(.minutes(1))) struct SimulatorServicesSyncTests {
@@ -62,6 +66,8 @@ private final class Checkouts: Sendable {
         let sync: SimulatorServicesSync
         let settings: Checkouts
         let clock: ManualClock
+        /// The looks the settings were asked with, in order.
+        let looks: Looks
         var worktree: String { temp.url.path }
 
         func set(_ overrides: [String: Bool], for worktree: String? = nil) {
@@ -78,6 +84,14 @@ private final class Checkouts: Sendable {
             }
         }
 
+        /// The lists sent for new simulators, in order.
+        var stores: [(String, [String: Bool])] {
+            sims.requests.compactMap { request in
+                if case .checkoutServices(let worktree, let overrides) = request { return (worktree, overrides) }
+                return nil
+            }
+        }
+
         func device(_ udid: String, reason: BootedSimulatorReason) -> BootedSimulator {
             BootedSimulator(udid: udid, name: "n", outside: false, reason: reason)
         }
@@ -88,7 +102,7 @@ private final class Checkouts: Sendable {
         }
     }
 
-    private static func run(booted: Set<String> = [], bootGate: Gate? = nil, _ body: (Rig) async throws -> Void) async throws {
+    private static func run(booted: Set<String> = [], bootGate: Gate? = nil, settingsGate: Gate? = nil, _ body: (Rig) async throws -> Void) async throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let simctl = BootSimctl(booted: booted)
@@ -118,11 +132,17 @@ private final class Checkouts: Sendable {
             })
         let settings = Checkouts([worktree: SimulatorServiceSettings()])
         let clock = ManualClock()
-        let sync = SimulatorServicesSync(registry: sims, reboots: reboots, clock: clock) { worktree in
-            settings.withLock { $0[worktree] }
-        }
+        let looks = Looks()
+        let sync = SimulatorServicesSync(
+            registry: sims, reboots: reboots, clock: clock, checkouts: { settings.withLock { $0.keys.sorted() } },
+            settings: { worktree, look in
+                looks.asked.withLock { $0.append(look) }
+                await settingsGate?.wait()
+                return settings.withLock { $0[worktree] }
+            })
         let rig = Rig(
-            temp: temp, simctl: simctl, sims: sims, service: service, reboots: reboots, sync: sync, settings: settings, clock: clock)
+            temp: temp, simctl: simctl, sims: sims, service: service, reboots: reboots, sync: sync, settings: settings, clock: clock,
+            looks: looks)
         do { try await body(rig) } catch {
             await reboots.stop()
             await service.shutdownAll()
@@ -216,6 +236,98 @@ private final class Checkouts: Sendable {
             rig.set(["icloud": true])
             await rig.sync.syncAll()
             #expect(rig.sets.map(\.0) == [deviceA])
+        }
+    }
+
+    // MARK: A checkout's list for new simulators (#1517, ADR 0059)
+
+    /// Every open checkout, simulator or not, once after a start and then only when its list changes.
+    @Test func eachOpenCheckoutsListGoesToXcslotOnceAndOnChange() async throws {
+        try await Self.run { rig in
+            rig.set(["siri": true], for: "/other")
+            await rig.sync.syncAll()
+            #expect(rig.stores.map(\.0) == ["/other", rig.worktree].sorted())
+            #expect(rig.sims.state.withLock { $0.checkoutServices["/other"] } == SlotsSimServices.offList(overrides: ["siri": true]))
+            #expect(rig.looks.asked.withLock { $0 }.allSatisfy { $0 == .known }, "the look walks no checkout")
+            await rig.sync.syncAll()
+            #expect(rig.stores.count == 2)
+            rig.set([:], for: "/other")
+            await rig.sync.syncAll()
+            #expect(rig.stores.count == 3 && rig.stores.last?.1 == [:])
+            // Closed, then open again: sent again.
+            rig.settings.withLock { $0["/other"] = nil }
+            await rig.sync.syncAll()
+            rig.set([:], for: "/other")
+            await rig.sync.syncAll()
+            #expect(rig.stores.count == 4)
+        }
+    }
+
+    @Test func aFailedStoreIsTriedAgainAtTheNextLookAndDevicesStillFollow() async throws {
+        try await Self.run { rig in
+            rig.sims.update { $0.storesNoCheckouts = true }
+            rig.set(["icloud": true])
+            await rig.sync.syncAll()
+            #expect(rig.entry(deviceA)?.servicesOff?.contains("icloud") == false, "an older xcslot: the device as before")
+            #expect(rig.stores.count == 1 && rig.sims.state.withLock { $0.checkoutServices.isEmpty })
+            rig.sims.update { $0.storesNoCheckouts = false }
+            await rig.sync.syncAll()
+            #expect(rig.sims.state.withLock { $0.checkoutServices[rig.worktree] }?.contains("icloud") == false)
+        }
+    }
+
+    /// A change that lands while a look is busy with other checkouts isn't undone by what the look read first.
+    @Test func aLookNeverPushesSettingsReadBeforeAChange() async throws {
+        try await Self.run { rig in
+            rig.set(["siri": true])
+            rig.set(["health": true], for: "/zzz")
+            let (settings, worktree) = (rig.settings, rig.worktree)
+            rig.sims.update { state in
+                state.onRequest = { request in
+                    guard case .checkoutServices("/zzz", _) = request else { return }
+                    settings.withLock { $0[worktree] = SimulatorServiceSettings() }
+                }
+            }
+            await rig.sync.syncAll()
+            #expect(rig.stores.map(\.0).last == "/zzz")
+            #expect(rig.sets.isEmpty && rig.entry(deviceA)?.servicesOff == SlotsSimServices.defaultOff)
+        }
+    }
+
+    /// A new session's checkout: stored before it returns, from a full scan, even when a session had this path before. The
+    /// simulators that session left there follow too.
+    @Test func preparingACheckoutStoresItsListFirst() async throws {
+        try await Self.run { rig in
+            rig.set(["health": true])
+            await rig.sync.prepare(worktree: rig.worktree)
+            #expect(rig.stores.map(\.0) == [rig.worktree])
+            #expect(rig.looks.asked.withLock { $0 } == [.full])
+            #expect(rig.sets.map(\.0) == [deviceA])
+            #expect(rig.entry(deviceA)?.servicesOff?.contains("health") == false)
+            await rig.sync.prepare(worktree: rig.worktree)
+            #expect(rig.stores.count == 2 && rig.sets.count == 1)
+            await rig.sync.prepare(worktree: "/unknown")
+            #expect(rig.stores.count == 2)
+        }
+    }
+
+    /// xcslot stuck: the session goes on after `prepareLimit`.
+    @Test func preparingWaitsOnlySoLong() async throws {
+        let gate = Gate()
+        try await Self.run(settingsGate: gate) { rig in
+            let returned = Mutex(false)
+            let preparing = Task {
+                await rig.sync.prepare(worktree: rig.worktree)
+                returned.withLock { $0 = true }
+            }
+            #expect(await waitFor { gate.entered == 1 })
+            await rig.clock.waitForSleepers()
+            #expect(!returned.withLock { $0 })
+            rig.clock.advance(by: SimulatorServicesSync.prepareLimit)
+            await preparing.value
+            #expect(rig.stores.isEmpty)
+            gate.open()
+            #expect(await waitFor { rig.stores.count == 1 })
         }
     }
 

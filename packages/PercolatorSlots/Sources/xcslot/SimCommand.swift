@@ -79,6 +79,17 @@ enum SimCommand {
         }
     }
 
+    /// `sim services --worktree --json`: the `simCheckoutServices` document, else an `error` one (exit 1).
+    static func checkoutServices(_ request: SimAPI.CheckoutServicesRequest, api: Int?, environment: [String: String]) -> Int32 {
+        if let refusal = APIVersion.refusal(api) { return refusal }
+        var request = request
+        request.worktree = Paths.canonical(request.worktree)
+        switch SimAPI.checkoutServices(request, context: SimAPI.Context(environment: environment)) {
+        case .success(let state): return print(state)
+        case .failure(let error): return fail(error)
+        }
+    }
+
     /// One document line on stdout.
     private static func print(_ document: some Encodable) -> Int32 {
         do {

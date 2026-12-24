@@ -162,6 +162,10 @@ public enum SimulatorServicesPresentation {
         case .local: return String(localized: "Set by this checkout's .percolator.local.json")
         case .shared: return service.shared != nil || group == nil ? String(localized: "Set by this project") : nil
         case .global: return service.global != nil || group == nil ? String(localized: "Set on this host") : nil
+        case .entitlement:
+            // A part its group's entitlement turned on says nothing, like one following its group.
+            guard let entitlement = service.entitlement, group?.entitlement != entitlement else { return nil }
+            return String(localized: "On for \(entitlement.key) in \(entitlement.file)")
         case .builtIn: return nil
         }
     }

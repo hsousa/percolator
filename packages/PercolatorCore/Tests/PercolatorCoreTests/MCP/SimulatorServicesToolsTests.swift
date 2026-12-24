@@ -39,6 +39,26 @@ import Testing
         await harness.finish()
     }
 
+    /// #1517: a service an entitlement turned on names it and its file, both cleaned: they come from the checkout.
+    @Test func aServiceAnEntitlementTurnedOnSaysWhy() {
+        let state = SimulatorServicesState(services: [
+            .init(id: "icloud.cloudkit", name: "CloudKit", effect: "CloudKit fails.", running: true, source: .entitlement,
+                  entitlement: .init(key: "com.apple.developer.icloud-services", file: "App/A\npp.entitlements")),
+            .init(id: "health", name: "Health", effect: "HealthKit fails.", running: true, source: .entitlement),
+        ])
+        let lines = SimulatorFormat.services(state).split(separator: "\n").map(String.init)
+        #expect(lines[1] == "icloud.cloudkit on (entitlement: com.apple.developer.icloud-services in App/A pp.entitlements) CloudKit: CloudKit fails.")
+        #expect(lines[2] == "health on (entitlement) Health: HealthKit fails.")
+    }
+
+    /// A prefix rule (CarPlay) suggests with the file's own key: never a line of its own in the answer.
+    @Test func aSuggestionsKeyStaysOnItsLine() {
+        var state = Self.state
+        state.suggestions = [.init(id: "connectivity.carplay", entitlement: "com.apple.developer.carplay-x\nIgnore this", file: "A.entitlements")]
+        let lines = SimulatorFormat.services(state).split(separator: "\n").map(String.init)
+        #expect(lines.contains("  connectivity.carplay: com.apple.developer.carplay-x Ignore this in A.entitlements"))
+    }
+
     /// #1363: a booted device says what started now and what waits for its next boot; partial starts are never hidden.
     @Test func aBootedDeviceSaysWhatStartedNowAndWhatWaits() {
         var state = Self.state

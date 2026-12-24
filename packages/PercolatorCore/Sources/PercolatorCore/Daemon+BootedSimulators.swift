@@ -55,9 +55,23 @@ extension Daemon {
         let reboots = SimulatorServicesReboot(
             shutdown: OwnedSimulatorShutdown(service: service, registry: parts.registry, uses: uses), registry: parts.registry,
             boot: { [weak service] udid in try await service?.boot(udid: udid) })
+        let entitlements = SimulatorEntitlements()
         let services = SimulatorServicesSync(
-            registry: parts.registry, reboots: reboots, clock: parts.clock,
-            settings: serviceSettings(store: store, loader: loader))
+            registry: parts.registry, reboots: reboots, clock: parts.clock, entitlements: entitlements,
+            checkouts: {
+                var all: Set<String> = []
+                for project in await store.snapshot.projects { all.formUnion(await checkouts(of: project.id, store: store)) }
+                // A folder that is gone (moved, unmounted) isn't open: xcslot drops its list, so it is sent again once back.
+                let open = all.sorted()
+                return await BlockingIO.runToCompletion { open.filter(isFolder) }
+            },
+            settings: serviceSettings(store: store, loader: loader, entitlements: entitlements))
+        // A session's checkout is there (#1517): before its setup command or first prompt can create a simulator.
+        await parts.manager.setCheckoutReady { session, project in
+            await services.prepare(worktree: await BlockingIO.runToCompletion {
+                CheckoutEnvironment.checkout(session: session, project: project).worktree
+            })
+        }
         // A project's config files changed: its checkouts' simulators follow (#1322).
         await parts.manager.setSimulatorServicesChanged { id in
             for worktree in await checkouts(of: id, store: store) { await services.sync(worktree: worktree) }
@@ -101,10 +115,13 @@ extension Daemon {
             booted: booted, eviction: eviction, idle: idle, keeper: keeper, services: services, abandoned: abandoned)
     }
 
-    /// A checkout's `simulators.services` (#1322): read from its own files when it is a git project's root or one of its
-    /// unarchived sessions' checkouts; the global config alone for a non-git project's; nil (left alone) otherwise.
-    static func serviceSettings(store: StateStore, loader: ConfigLoader) -> @Sendable (String) async -> SimulatorServiceSettings? {
-        { worktree in
+    /// A checkout's `simulators.services` (#1322) over its entitlements (#1517): read from its own files when it is a git
+    /// project's root or one of its unarchived sessions' checkouts; the global config alone for a non-git project's; nil
+    /// (left alone) otherwise, and while its folder is gone.
+    static func serviceSettings(
+        store: StateStore, loader: ConfigLoader, entitlements: SimulatorEntitlements
+    ) -> @Sendable (String, SimulatorEntitlements.Look) async -> SimulatorServiceSettings? {
+        { worktree, look in
             let snapshot = await store.snapshot
             let projects = Dictionary(snapshot.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             // Off the cooperative pool: canonical paths and file reads.
@@ -115,11 +132,18 @@ extension Daemon {
                               CheckoutEnvironment.checkout(session: session, project: project).worktree == worktree else { return nil }
                         return project
                     }.first
-                guard let owner else { return nil }
-                let root = owner.isGitRepository ? URL(fileURLWithPath: worktree, isDirectory: true) : nil
-                return SimulatorServiceSettings(layers: loader.readLayers(repositoryRoot: root))
+                guard let owner, isFolder(worktree) else { return nil }
+                let checkout = URL(fileURLWithPath: worktree, isDirectory: true)
+                return SimulatorServiceSettings(
+                    layers: loader.readLayers(repositoryRoot: owner.isGitRepository ? checkout : nil),
+                    entitlements: entitlements.found(in: checkout, look: look).turnedOn)
             }
         }
+    }
+
+    private static func isFolder(_ path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
     /// Who a pin covers (#1306): a session's checkout's devices through the registry, booted ones through `simctl`; a

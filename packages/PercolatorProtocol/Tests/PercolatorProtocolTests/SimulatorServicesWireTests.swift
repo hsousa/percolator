@@ -152,6 +152,22 @@ import Testing
         #expect(decoded.global == nil && decoded.shared == nil && decoded.source == .global)
     }
 
+    /// 230 (#1517): the entitlement that turned a service on, golden; malformed or absent reads nil and keeps the row.
+    @Test func serviceEntitlementGoldenAndTolerant() throws {
+        let service = SimulatorServicesState.Service(
+            id: "icloud.cloudkit", name: "CloudKit", effect: "e", running: true, source: .entitlement,
+            entitlement: .init(key: "com.apple.developer.icloud-services", file: "App/App.entitlements"))
+        let raw = #"{"effect":"e","entitlement":{"file":"App/App.entitlements","key":"com.apple.developer.icloud-services"},"#
+            + #""id":"icloud.cloudkit","name":"CloudKit","running":true,"source":"entitlement"}"#
+        #expect(try json(service) == raw)
+        #expect(try PercolatorJSON.decoder().decode(SimulatorServicesState.Service.self, from: Data(raw.utf8)) == service)
+        for bad in ["7", #"{"key":"k"}"#, "null"] {
+            let text = #"{"effect":"e","entitlement":"# + bad + #","id":"x","name":"X","running":true,"source":"entitlement"}"#
+            let decoded = try PercolatorJSON.decoder().decode(SimulatorServicesState.Service.self, from: Data(text.utf8))
+            #expect(decoded.entitlement == nil && decoded.source == .entitlement && decoded.running)
+        }
+    }
+
     @Test func hostSettingsCarryTheTableTolerantly() throws {
         let service = SimulatorServicesState.Service(id: "siri", name: "Siri", effect: "e", memoryMB: 40, running: false, source: .global, global: false)
         let settings = HostSettings(autoName: .init(enabled: true, model: []), xcslotShims: true, simulatorServices: [service])

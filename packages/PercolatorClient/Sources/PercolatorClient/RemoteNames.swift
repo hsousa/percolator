@@ -104,6 +104,7 @@ enum RemoteNames {
         var service = service
         service.name = DeviceName.cleaned(service.name)
         service.effect = DeviceName.cleaned(service.effect)
+        service.entitlement = service.entitlement.map { .init(key: DeviceName.cleaned($0.key), file: DeviceName.cleaned($0.file)) }
         return service
     }
 

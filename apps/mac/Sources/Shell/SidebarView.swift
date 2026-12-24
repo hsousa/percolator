@@ -224,6 +224,8 @@ struct SidebarView: View {
     /// The host's installed Xcodes for the session menus' Xcode submenu (#1067): read here, a menu builds only when open.
     @State private var installedXcodes: [XcodeInstall]?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.shellSidebar) private var shellSidebar
+    private var isCollapsed: Bool { shellSidebar?.isCollapsed ?? false }
 
     /// No leading or trailing List inset on header and session rows: their views inset their own content
     /// (`SidebarMetrics`), so the session title lines up with the project name measured from the row's edge.
@@ -246,13 +248,46 @@ struct SidebarView: View {
         grouped ? SidebarMetrics.memberProjectLeading : SidebarMetrics.topLevelProjectLeading
     }
 
+    /// How far the list starts above the safe area (#1560), so that the first row's text is on the tab titles' line
+    /// (`ShellSplitUITests` measures it): a project's name, or a group's.
+    private var firstRowLift: CGFloat {
+        if case .group? = host.store.sidebar.entries.first { 10 } else { 12 }
+    }
+
     var body: some View {
         content
             // The footer card floats over the list's end (#1501): rows scroll under it, and show in its gutters.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 SidebarFooter(scene: scene, host: host, sidebarHeight: sidebarHeight, onHeightChange: { footerHeight = $0 })
+                    .disabled(isCollapsed)
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sidebarHeight = $0 }
+            .toolbar {
+                if let shellSidebar {
+                    ToolbarItem(placement: .navigation) {
+                        ShellSidebarToolbarItem(sidebar: shellSidebar) {
+                            if !HostStateModel(host.connection).replacesContent {
+                                addMenu.toolbarGlass(width: 43, isMenu: true)
+                                SidebarSortMenu(scene: scene, host: host).toolbarGlass(width: 49, isMenu: true)
+                            }
+                        }
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                }
+            }
+    }
+
+    private var addMenu: some View {
+        Menu {
+            Button("Project…") { scene.requestAddProject() }
+                .accessibilityIdentifier("sidebar-add-project")
+            Button("Group") { groupName = GroupNameRequest(mode: .create(project: nil)) }
+                .accessibilityIdentifier("sidebar-add-group")
+        } label: {
+            Label("Add", systemImage: "plus")
+        }
+        .help("Add a project or a group")
+        .accessibilityIdentifier("sidebar-add-menu")
     }
 
     @ViewBuilder
@@ -261,6 +296,7 @@ struct SidebarView: View {
         if state.replacesContent {
             // A remote that isn't connected: its state, never its last-known (stale) projects and sessions.
             HostStateView(connection: host.connection, style: .compact)
+                .disabled(isCollapsed)
         } else {
             sessionList
         }
@@ -306,7 +342,7 @@ struct SidebarView: View {
                             placed(.group(header), store: store, layout: layout, sections: sections)
                         }
                     }
-                    .padding(.top, Self.groupTopSpace)
+                    .padding(.top, listRow.id == listRows.first?.id ? 0 : Self.groupTopSpace)
                     .listRowInsets(Self.groupInsets)
                     .selectionDisabled()
                     .accessibilityElement(children: .contain)
@@ -318,6 +354,11 @@ struct SidebarView: View {
             }
         }
         .accessibilityIdentifier("sidebar")
+        // The window's chrome is the sidebar's surface too (#1560).
+        .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+        .mask { SidebarFade() }
+        .padding(.top, -firstRowLift)
         .onDragSessionUpdated { drag in
             // The drag in flight is the row whose payload SwiftUI asked for; a drag that ends anywhere (dropped,
             // cancelled, released outside the List) clears it (a cancel late: the watchdog below usually first).
@@ -372,6 +413,8 @@ struct SidebarView: View {
             }
         }
         .overlay { SidebarUpdateHints(scroll: scroll, updates: updates) }
+        // Hidden, its rows and buttons are out of the keyboard's reach; its sheets (outside this) stay live.
+        .disabled(isCollapsed)
         .background { SidebarSelectionReveal(scene: scene, scroll: scroll, rows: listRowIDs).id(host.ref) }
         .onChange(of: footerHeight) {
             // The List shrinks from the bottom when the footer grows: keep the selected row in view (nil anchor =
@@ -380,23 +423,6 @@ struct SidebarView: View {
             case .session(let id)?: proxy.scrollTo(SidebarRowID.session(id))
             case .project(let id)?: proxy.scrollTo(SidebarRowID.project(id))
             case nil: break
-            }
-        }
-        .toolbar {
-            ToolbarItem {
-                Menu {
-                    Button("Project…") { scene.requestAddProject() }
-                    .accessibilityIdentifier("sidebar-add-project")
-                    Button("Group") { groupName = GroupNameRequest(mode: .create(project: nil)) }
-                        .accessibilityIdentifier("sidebar-add-group")
-                } label: {
-                    Label("Add", systemImage: "plus")
-                }
-                .help("Add a project or a group")
-                .accessibilityIdentifier("sidebar-add-menu")
-            }
-            ToolbarItem {
-                SidebarSortMenu(scene: scene, host: host)
             }
         }
         .sheet(item: $renamingProject) { project in
@@ -872,5 +898,19 @@ struct SidebarView: View {
 
     private func tintBinding(_ id: ProjectID) -> Binding<Bool> {
         Binding(get: { scene.tintProject == id }, set: { if !$0 { scene.tintProject = nil } })
+    }
+}
+
+/// Scrolled rows fade out under the toolbar (#1560), in the strip the list is lifted by, where nothing is at rest: the
+/// chrome has no bar there to scroll under, and they would run through the window's buttons.
+private struct SidebarFade: View {
+    private static let height: CGFloat = 8
+
+    var body: some View {
+        VStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Self.height)
+            Color.black
+        }
+        .ignoresSafeArea(edges: .bottom)
     }
 }

@@ -40,10 +40,11 @@ struct ProjectSettingsForm: View {
             }
             .formStyle(.grouped)
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: trust)
+            // Inside the stack: outside a `NavigationSplitView` (#1560) a container around a stack is dropped.
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("settings-surface")
         }
         .task(id: project.id) { await host.trust.refresh(project.id) }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("settings-surface")
     }
 }
 

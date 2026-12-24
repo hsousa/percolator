@@ -123,6 +123,7 @@ import UIKit
     func copyPageURL() {}
     func openPageInDefaultBrowser() {}
     func toggleWebInspector() {}
+    func toggleSidebar() {}
     func toggleBottom() {}
     func toggleSide() {}
     func focusRegion(_ direction: RegionDirection) {}

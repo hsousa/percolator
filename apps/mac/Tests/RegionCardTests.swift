@@ -34,6 +34,13 @@ import Testing
         #expect(abs(picture.radius(right: false, bottom: true) - RegionCard.cornerRadius) < 2.5)
     }
 
+    /// Sidebar hidden: the card meets the window's leading edge, so that corner is the window's too.
+    @Test func theLeadingCornerFollowsTheWindowOnceTheSidebarIsHidden() async throws {
+        let picture = try await picture(of: split(collapsed: true) { Color.red.regionCard().regionGutters() }
+            .environment(\.windowCornerRadius, 36))
+        #expect(abs(picture.radius(right: false, bottom: true) - (36 - RegionCard.gutter)) < 2.5)
+    }
+
     @Test func aSquareWindowLeavesTheCardsOwnRadius() async throws {
         let picture = try await picture(of: split(windowRadius: 0))
         #expect(abs(picture.radius(right: true, bottom: true) - RegionCard.cornerRadius) < 2.5)
@@ -42,29 +49,39 @@ import Testing
     @Test func theWindowsRadiusReachesTheColumns() async throws {
         let read = Read()
         let window = show(
-            NavigationSplitView { Color.clear } detail: { RadiusProbe(read: read) }.readsWindowCorners())
+            split { RadiusProbe(read: read) }.readsWindowCorners())
         defer { window.close() }
         #expect(await waitFor { read.radius > 0 })
     }
 
-    /// The gutters' glass matches the sidebar's also in a window that starts with its sidebar collapsed.
-    @Test(arguments: [NavigationSplitViewVisibility.all, .detailOnly])
-    func theChromeTakesTheSidebarsGlass(visibility: NavigationSplitViewVisibility) async throws {
-        let window = show(
-            NavigationSplitView(columnVisibility: .constant(visibility)) { List { Text(verbatim: "a") } } detail: { Color.clear }
-                .background { WindowChrome().ignoresSafeArea() })
+    /// One surface (#1560): a single glass over the whole window, whatever the sidebar does.
+    @Test(arguments: [false, true])
+    func oneGlassCoversTheWholeWindow(collapsed: Bool) async throws {
+        let window = show(split(collapsed: collapsed) { Color.clear }.background { WindowChrome().ignoresSafeArea() })
         defer { window.close() }
         #expect(await waitFor(every: .milliseconds(50)) {
             guard let content = window.contentView else { return false }
             let glasses = Self.views(NSGlassEffectView.self, in: content)
-            let chrome = glasses.first { $0.superview is NSVisualEffectView }
-            let sidebar = glasses.first { $0 !== chrome }
-            guard let chrome, let sidebar else { return false }
-            return Self.variant(chrome) == Self.variant(sidebar)
+            return glasses.count == 1 && glasses[0].convert(glasses[0].bounds, to: content).size == content.bounds.size
         })
     }
 
-    private static func variant(_ glass: NSGlassEffectView) -> Int? { glass.value(forKey: "_variant") as? Int }
+    /// Regular glass is brighter than the system sidebar's, and more so in dark: the tint follows the appearance (#1560).
+    @Test func theGlassIsTonedDownMoreInDark() async throws {
+        let window = show(WindowChrome())
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        #expect(await waitFor { !Self.views(NSGlassEffectView.self, in: content).isEmpty })
+        let tint = try #require(Self.views(NSGlassEffectView.self, in: content).first?.tintColor)
+        func alpha(_ name: NSAppearance.Name) throws -> CGFloat {
+            var alpha: CGFloat = 0
+            try #require(NSAppearance(named: name)).performAsCurrentDrawingAppearance { alpha = tint.cgColor.alpha }
+            return alpha
+        }
+        let (light, dark) = (try alpha(.aqua), try alpha(.darkAqua))
+        #expect(light > 0)
+        #expect(dark > light)
+    }
 
     private static func views<V: NSView>(_ type: V.Type, in view: NSView) -> [V] {
         (view as? V).map { [$0] } ?? view.subviews.flatMap { views(type, in: $0) }
@@ -79,8 +96,14 @@ import Testing
     }
 
     private func split(windowRadius: CGFloat) -> some View {
-        NavigationSplitView { Color.clear } detail: { Color.red.regionCard().regionGutters() }
+        split { Color.red.regionCard().regionGutters() }
             .environment(\.windowCornerRadius, windowRadius)
+    }
+
+    private func split(collapsed: Bool = false, @ViewBuilder detail: () -> some View) -> some View {
+        let scene = SceneModel()
+        scene.state.sidebarCollapsed = collapsed
+        return ShellSplit(scene: scene) { Color.clear } detail: { detail() }
     }
 
     private func show(_ view: some View) -> TestWindow {

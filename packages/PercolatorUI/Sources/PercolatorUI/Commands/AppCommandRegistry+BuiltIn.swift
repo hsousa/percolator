@@ -183,11 +183,15 @@ extension AppCommandRegistry {
         }
     }
 
-    /// View ▸ Wrap Lines (#1172): the focused text preview's wrap. No shortcut: ⌥⌘W is Close All.
+    /// View ▸ Show/Hide Sidebar (#1560), then Wrap Lines (#1172): the focused text preview's wrap. No shortcut: ⌥⌘W is Close All.
     private static var viewCommands: [AppCommand] {
         [
             AppCommand(
-                id: "wrap-lines", title: text("Wrap Lines"), menu: MenuPlacement(.view, group: 0), inPalette: false,
+                id: "toggle-sidebar", title: { $0.sidebarCollapsed ? text("Show Sidebar") : text("Hide Sidebar") },
+                keywords: ["projects", "sessions", "toggle"], symbol: "sidebar.leading", shortcut: CommandShortcut("s", [.command, .control]),
+                menu: MenuPlacement(.view, group: 0), isEnabled: window, run: { $0.toggleSidebar() }),
+            AppCommand(
+                id: "wrap-lines", title: text("Wrap Lines"), menu: MenuPlacement(.view, group: 1), inPalette: false,
                 accessibilityID: "menu-wrap-lines", isEnabled: { $0.previewWraps != nil }, isChecked: { $0.previewWraps == true },
                 run: { $0.toggleWrapLines() }),
         ]

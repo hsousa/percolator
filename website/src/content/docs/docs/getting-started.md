@@ -65,6 +65,8 @@ A session window has three regions.
 - **Side.** Diff, Files, Tasks, browser, simulator and preview tabs open here. Toggle it with Toggle Side Region (`⌥⌘S`).
 - **Bottom.** Terminals open here. Toggle it with Toggle Bottom Region (`⌘J`).
 
+The sidebar lists your projects and sessions. Hide or show it with Hide Sidebar in the View menu (`⌃⌘S`) or the button above it.
+
 Useful actions, all in the Session menu or the command palette (`⌘K`):
 
 | Action | Shortcut |

@@ -168,6 +168,10 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     public var files: [String: FilesViewState]
     /// Whether simulator tabs draw the device's 2D frame (#351); one switch per window, default on.
     public var simulatorShowsFrame: Bool
+    /// The Mac window's sidebar (#1560): hidden, and its width as dragged (nil: the standard one; PercolatorUI `SidebarWidth`
+    /// bounds what is shown).
+    public var sidebarCollapsed: Bool
+    public var sidebarWidth: Double?
     /// iOS's local split per session (#1263), keyed like `selections`; the Mac ignores it. Empty splits are not stored.
     public var splits: [String: SessionSplit]
 
@@ -176,7 +180,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         focus: [String: Surface] = [:], drafts: [String: String] = [:],
         draftAttachments: [String: ComposerAttachments] = [:], collapsedGroups: Set<String> = [],
         collapsedProjectKeys: Set<String> = [], collapsedParentKeys: Set<String> = [], files: [String: FilesViewState] = [:], simulatorShowsFrame: Bool = true,
-        splits: [String: SessionSplit] = [:]
+        sidebarCollapsed: Bool = false, sidebarWidth: Double? = nil, splits: [String: SessionSplit] = [:]
     ) {
         self.selectedHost = selectedHost == .local ? nil : selectedHost
         self.selectedSession = selectedSession
@@ -191,12 +195,14 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         self.collapsedParentKeys = collapsedParentKeys
         self.files = files.filter { !$0.value.isEmpty }
         self.simulatorShowsFrame = simulatorShowsFrame
+        self.sidebarCollapsed = sidebarCollapsed
+        self.sidebarWidth = sidebarWidth
         self.splits = splits.filter { !$0.value.isEmpty }
     }
 
     private enum CodingKeys: String, CodingKey {
         case selectedHost, selectedSession, selectedProject, selections, focus, drafts, draftAttachments, collapsedGroups, collapsedProjectKeys, collapsedParentKeys, files,
-             simulatorShowsFrame, history, splits
+             simulatorShowsFrame, sidebarCollapsed, sidebarWidth, history, splits
     }
 
     /// Tolerant: any field may be missing (an older app version wrote the string); unknown keys (an older version's
@@ -224,6 +230,8 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         let files = (try? container.decodeIfPresent([String: TolerantFilesViewState].self, forKey: .files)) ?? nil
         self.files = (files ?? [:]).compactMapValues { entry in entry.state.flatMap { $0.isEmpty ? nil : $0 } }
         simulatorShowsFrame = (try? container.decodeIfPresent(Bool.self, forKey: .simulatorShowsFrame)) ?? true
+        sidebarCollapsed = (try? container.decodeIfPresent(Bool.self, forKey: .sidebarCollapsed)) ?? false
+        sidebarWidth = (try? container.decodeIfPresent(Double.self, forKey: .sidebarWidth)) ?? nil
         let splits = (try? container.decodeIfPresent([String: TolerantSessionSplit].self, forKey: .splits)) ?? nil
         self.splits = (splits ?? [:]).compactMapValues { entry in entry.split.flatMap { $0.isEmpty ? nil : $0 } }
     }

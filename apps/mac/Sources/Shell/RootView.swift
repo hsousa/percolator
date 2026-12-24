@@ -16,11 +16,8 @@ struct RootView: View {
 
     var body: some View {
         let host = self.host
-        NavigationSplitView {
+        ShellSplit(scene: scene) {
             SidebarView(scene: scene, host: host)
-                .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 400)
-                // One surface with the gutters (#1501): the chrome over the sidebar's glass, no seam at its edge.
-                .background { SidebarChrome().ignoresSafeArea().accessibilityHidden(true) }
         } detail: {
             // Outside the detail's `.id`: the window's notices (#1513) and the restart popover hanging from one stay.
             NoticedDetail(scene: scene, host: host) {
@@ -30,8 +27,8 @@ struct RootView: View {
             }
         }
         .readsWindowCorners()
-        // The window chrome (#1501): the sidebar's material behind the toolbar and the workspace's gutters, the region
-        // cards floating on it. Behind the split view, never inside the workspace: AppKit sends a drag to the topmost
+        // The window chrome (#1501, #1560): one surface behind the sidebar, the toolbar and the workspace's gutters, the
+        // region cards floating on it. Behind the shell, never inside the workspace: AppKit sends a drag to the topmost
         // NSView under the pointer, and one under the (layer-drawn) tab bars took their drops.
         .background { WindowChrome().ignoresSafeArea().accessibilityHidden(true) }
         // One sheet per window (`SceneModel.sheet`): This Mac's pairing request first, whatever host the window shows

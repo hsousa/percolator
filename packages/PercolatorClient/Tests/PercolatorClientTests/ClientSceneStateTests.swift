@@ -42,6 +42,21 @@ import PercolatorProtocol
         #expect(decoded.simulatorShowsFrame)
     }
 
+    @Test func theSidebarsWidthAndCollapseRoundTrip() throws {
+        let state = ClientSceneState(sidebarCollapsed: true, sidebarWidth: 312.5)
+        let decoded = try #require(ClientSceneState(encoded: state.encoded()))
+        #expect(decoded == state)
+        #expect(decoded.sidebarCollapsed && decoded.sidebarWidth == 312.5)
+    }
+
+    /// An older version's string, or a garbled one: the standard, shown sidebar, and the rest still restores.
+    @Test(arguments: [#"{"drafts":{"h:a":"hi"}}"#, #"{"drafts":{"h:a":"hi"},"sidebarCollapsed":"yes","sidebarWidth":"wide"}"#])
+    func aMissingOrHostileSidebarIsTheStandardOne(stored: String) throws {
+        let decoded = try #require(ClientSceneState(encoded: stored))
+        #expect(!decoded.sidebarCollapsed && decoded.sidebarWidth == nil)
+        #expect(decoded.drafts == ["h:a": "hi"])
+    }
+
     @Test func anEmptyOrGarbledStringRestoresNothing() {
         #expect(ClientSceneState(encoded: "") == nil)
         #expect(ClientSceneState(encoded: "not json") == nil)

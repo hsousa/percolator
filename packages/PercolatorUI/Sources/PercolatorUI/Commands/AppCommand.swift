@@ -104,6 +104,8 @@ public struct CommandContext: Hashable, Sendable {
     public var canRunSetup = false
     /// This window closed a tab of its session that can open again (#1535).
     public var canReopenTab = false
+    /// The window's sidebar is hidden (#1560): names View ▸ Show/Hide Sidebar.
+    public var sidebarCollapsed = false
     /// "Show/Hide Web Inspector" for the focused tab; nil = the default title.
     public var webInspectorTitle: String?
     /// Back / Forward have a visited selection to go to (#367).
@@ -181,6 +183,8 @@ public struct CommandContext: Hashable, Sendable {
     func copyPageURL()
     func openPageInDefaultBrowser()
     func toggleWebInspector()
+    /// Shows or hides the window's sidebar (#1560).
+    func toggleSidebar()
     func toggleBottom()
     func toggleSide()
     /// Moves keyboard focus to the region beside the focused one (#1502).

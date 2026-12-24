@@ -46,6 +46,9 @@ final class SceneModel {
     private var shownHost: HostRef?
     /// The simulator tabs' "Show device frame" switch (`state.simulatorShowsFrame`), kept apart (#632).
     private(set) var simulatorShowsFrame = true
+    /// The window's sidebar (#1560, `state.sidebarCollapsed` / `.sidebarWidth` as shown), kept apart.
+    private(set) var sidebarCollapsed = false
+    private(set) var sidebarWidth = SidebarWidth.standard
     /// `state.canGoBack` / `.canGoForward` (#367), kept apart so the menu items follow these alone, not every `state` write.
     private(set) var canGoBack = false
     private(set) var canGoForward = false
@@ -69,6 +72,9 @@ final class SceneModel {
         if collapsedParentIDs != stored.collapsedParentIDs { collapsedParentIDs = stored.collapsedParentIDs }
         if shownHost != stored.selectedHost { shownHost = stored.selectedHost }
         if simulatorShowsFrame != stored.simulatorShowsFrame { simulatorShowsFrame = stored.simulatorShowsFrame }
+        if sidebarCollapsed != stored.sidebarCollapsed { sidebarCollapsed = stored.sidebarCollapsed }
+        let width = SidebarWidth.shown(stored.sidebarWidth)
+        if sidebarWidth != width { sidebarWidth = width }
         if canGoBack != stored.canGoBack { canGoBack = stored.canGoBack }
         if canGoForward != stored.canGoForward { canGoForward = stored.canGoForward }
         Self.update(tabSelections, from: old.selections, to: stored.selections)

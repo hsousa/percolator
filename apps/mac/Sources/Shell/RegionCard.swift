@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The workspace's shape (#1501): regions are rounded cards floating on the window chrome, whose material is the
-/// sidebar's continued into the gutters around them. One rule for every region (main, bottom, side).
+/// The workspace's shape (#1501): regions are rounded cards floating on the window chrome, the one surface behind the
+/// sidebar and the gutters around them. One rule for every region (main, bottom, side).
 enum RegionCard {
     /// The least a card's corner is rounded; a corner by the window's own follows that one (`shape`).
     static let cornerRadius: CGFloat = 10
@@ -58,8 +58,8 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// Hands the window's corner radius to the columns inside: a split view doesn't pass its container's shape on, so a
-    /// concentric shape in a column finds no corner to follow. On the split view, at the window's edges.
+    /// Hands the window's corner radius to the columns inside, which declare the corners that are the window's
+    /// (`windowCorners`). On the shell, at the window's edges.
     func readsWindowCorners() -> some View { modifier(WindowCornerReader()) }
 
     /// Declares which bottom corners of this view are the window's, for the `RegionCard.shape` inside.
@@ -101,12 +101,11 @@ private struct RegionGutters: ViewModifier {
     }
 }
 
-/// The window chrome behind the workspace's cards, built like the sidebar so sidebar and gutters read as one surface
-/// that takes the desktop's tint (#1501): macOS 27 draws the sidebar column as Liquid Glass over a behind-window material,
-/// so this is that material across the window with Liquid Glass over it only right of the sidebar (glass on glass
-/// reads as a different surface). Takes no clicks and is no accessibility element. Only ever behind the whole split
-/// view (`RootView`), never under workspace content: AppKit sends a drag to the topmost NSView under the pointer, so
-/// one behind the layer-drawn tab bars took their drops (`TabMoveUITests`).
+/// The window's one surface (#1560, ADR 0057): a behind-window material with Liquid Glass over it, across the whole window,
+/// so the sidebar, the toolbar and the gutters between the cards take the desktop's tint as one, with no edge for a strong
+/// colour to break at. Public API only. Takes no clicks and is no accessibility element. Only ever behind the whole shell
+/// (`RootView`), never under workspace content: AppKit sends a drag to the topmost NSView under the pointer, so one behind
+/// the layer-drawn tab bars took their drops (`TabMoveUITests`).
 struct WindowChrome: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView { ChromeView() }
 
@@ -117,11 +116,21 @@ private final class ChromeView: NSVisualEffectView {
     private let glass = NSGlassEffectView()
     private var observers: [NSObjectProtocol] = []
 
+    /// Regular glass is brighter than the system sidebar's, a variant with no public API: this much black brings it to the
+    /// same level, measured over white, black, gray and strong colours in both appearances (#1560).
+    private static let tint = NSColor(name: nil) { appearance in
+        .black.withAlphaComponent(appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 0.34 : 0.07)
+    }
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         material = .sidebar
         blendingMode = .behindWindow
         state = .followsWindowActiveState
+        glass.frame = bounds
+        glass.autoresizingMask = [.width, .height]
+        glass.cornerRadius = 0
+        glass.tintColor = Self.tint
         addSubview(glass)
     }
 
@@ -137,114 +146,22 @@ private final class ChromeView: NSVisualEffectView {
         super.viewDidMoveToWindow()
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
-        guard window != nil else { return }
-        // The split view is a sibling (this sits behind it): follow its sidebar as it resizes and collapses.
-        observers = [NotificationCenter.default.addObserver(
-            forName: NSSplitView.didResizeSubviewsNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            // Any window's split view: a relayout only re-reads this window's sidebar edge.
-            MainActor.assumeIsolated { self?.needsLayout = true }
-        }]
-        needsLayout = true
-    }
-
-    override func layout() {
-        super.layout()
-        let split = window?.contentView.flatMap(Self.splitView(in:))
-        let edge = split.flatMap(Self.shownSidebar(in:)).map { convert($0.frame, from: $0.superview).maxX } ?? 0
-        glass.frame = NSRect(x: edge, y: 0, width: max(0, bounds.width - edge), height: bounds.height)
-        // The first column is the sidebar's: collapsed it is hidden but keeps its glass, so a window that starts
-        // collapsed matches too.
-        if let model = split?.arrangedSubviews.first.flatMap(Self.glass(in:)) { Self.copyVariant(from: model, to: glass) }
-    }
-
-    /// The sidebar column: the split view's one arranged column narrower than it (the detail column spans the whole
-    /// width, under the sidebar); nil while the sidebar is collapsed.
-    private static func shownSidebar(in split: NSSplitView) -> NSView? {
-        let columns = split.arrangedSubviews.filter { !$0.isHidden && $0.frame.width > 0 && $0.frame.width < split.bounds.width - 1 }
-        return columns.min(by: { $0.frame.minX < $1.frame.minX })
-    }
-
-    /// The sidebar's glass is a sidebar variant of Liquid Glass that the public API can't ask for: copied by key from
-    /// the sidebar's own glass, so the two match. Keys AppKit no longer has leave the regular glass.
-    private static let variantKeys = ["_variant", "_adaptiveAppearance"]
-
-    private static func copyVariant(from model: NSGlassEffectView, to glass: NSGlassEffectView) {
-        for key in variantKeys where model.responds(to: NSSelectorFromString(key))
-            && glass.responds(to: NSSelectorFromString("set\(key):")) {
-            guard let value = model.value(forKey: key) as? NSObject else { continue }
-            if (glass.value(forKey: key) as? NSObject) != value { glass.setValue(value, forKey: key) }
-        }
-    }
-
-    private static func glass(in view: NSView) -> NSGlassEffectView? {
-        if let glass = view as? NSGlassEffectView { return glass }
-        for child in view.subviews { if let glass = glass(in: child) { return glass } }
-        return nil
-    }
-
-    private static func splitView(in view: NSView) -> NSSplitView? {
-        if let split = view as? NSSplitView { return split }
-        for child in view.subviews { if let split = splitView(in: child) { return split } }
-        return nil
-    }
-}
-
-/// Behind the sidebar's content (#1501): hides the split view's hairline and shadow at the sidebar's edge, so sidebar
-/// and gutters are one surface. Draws nothing. Behind the sidebar's `List` (an AppKit table, the topmost view for its
-/// drops), never under drop-taking SwiftUI.
-struct SidebarChrome: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { SplitSeamHider() }
-
-    func updateNSView(_ nsView: NSView, context: Context) {}
-}
-
-private final class SplitSeamHider: NSView {
-    private var observers: [NSObjectProtocol] = []
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func isAccessibilityElement() -> Bool { false }
-
-    isolated deinit { observers.forEach(NotificationCenter.default.removeObserver) }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        observers.forEach(NotificationCenter.default.removeObserver)
-        observers = []
-        guard let split = enclosingSplitView else { return }
-        // The split view shows its divider again while the sidebar is resized: hide it after every resize too.
-        observers = [NSSplitView.willResizeSubviewsNotification, NSSplitView.didResizeSubviewsNotification].map { name in
-            NotificationCenter.default.addObserver(forName: name, object: split, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.hideSplitSeams() }
+        guard let window else { return }
+        let changes = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                       NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification]
+        observers = changes.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateGlass() }
             }
         }
-        hideSplitSeams()
+        updateGlass()
     }
 
-    override func layout() {
-        super.layout()
-        hideSplitSeams()
-    }
-
-    private var enclosingSplitView: NSSplitView? {
-        var ancestor = superview
-        while let view = ancestor, !(view is NSSplitView) { ancestor = view.superview }
-        return ancestor as? NSSplitView
-    }
-
-    /// Hides the enclosing split view's divider and shadow views: the subviews that are no column, by class name (the
-    /// classes are AppKit's own; a rename only brings the seam back). Transparent as well as hidden: the split view
-    /// unhides its divider during a resize. The divider keeps resizing: the split view tracks the drag itself.
-    private func hideSplitSeams() {
-        guard let split = enclosingSplitView else { return }
-        for view in split.subviews where !split.arrangedSubviews.contains(view) && Self.isSeam(view) {
-            if !view.isHidden { view.isHidden = true }
-            if view.alphaValue != 0 { view.alphaValue = 0 }
-        }
-    }
-
-    static func isSeam(_ view: NSView) -> Bool {
-        let name = NSStringFromClass(type(of: view))
-        return name.contains("Divider") || name.contains("Shadow")
+    /// An inactive window shows the material alone: glass there is a flat fill that ignores the tint, far brighter than the
+    /// sidebar's in dark. Active as the material counts it: a panel over the window (the palette) takes the keys and leaves
+    /// it main.
+    private func updateGlass() {
+        guard let window else { return }
+        glass.isHidden = !(window.isKeyWindow || window.isMainWindow)
     }
 }

@@ -127,7 +127,8 @@ struct SessionWorkspaceView: View {
         .toolbar(removing: .title)
         // Not `toolbar(id:)`: a customizable toolbar crashes AppKit on macOS 27 when a session is selected (#173).
         .toolbar {
-            ToolbarItem(placement: .navigation) {
+            // Not `.navigation`: the detail's items there come before the sidebar's, whatever the tree's order (#1560).
+            ToolbarItem(placement: .automatic) {
                 ToolbarTitle(facts: facts, titles: host.titleReveals, icons: host.projectIcons)
             }
             .sharedBackgroundVisibility(.hidden)
@@ -329,11 +330,13 @@ private struct ToolbarTitle: View {
     let icons: ProjectIconCache
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.textMotion) private var textMotion
+    @Environment(\.shellSidebar) private var sidebar
 
     var body: some View {
         let animated = Motion.animatesText(reduceMotion: reduceMotion, textMotion: textMotion)
         HStack(spacing: Spacing.s) {
             mark
+                .background { if let sidebar { ToolbarAlignmentProbe(alignment: sidebar.alignment, role: .tile) } }
             VStack(alignment: .leading, spacing: 0) {
                 Text(titles.title(for: facts.sessionID, name: facts.title, animated: animated))
                     .font(.headline)

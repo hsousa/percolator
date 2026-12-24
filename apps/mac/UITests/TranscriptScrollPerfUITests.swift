@@ -125,9 +125,10 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
     }
 
     /// Scrolls up in steps until a static text containing one of `texts` is in view and hittable (not under the
-    /// toolbar, which the transcript scrolls beneath); nil after 20 steps. `openingTurnFolds`: each step first opens the
+    /// toolbar or the composer, which the transcript scrolls beneath: a wheel there is the composer's); nil after 20 steps. `openingTurnFolds`: each step first opens the
     /// closed turn folds in view (#1508), for a text in a turn's work.
     private func scrollUp(untilOneOf texts: [String], up: CGFloat, openingTurnFolds: Bool = false) -> XCUIElement? {
+        let composerTop = element("composer-field").frame.minY - 20
         for _ in 0 ..< 20 {
             if openingTurnFolds {
                 let closed = transcript.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'turn-fold-' AND value == 'Collapsed'"))
@@ -139,7 +140,7 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
                 self.transcript.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text))
                     .allElementsBoundByIndex
             }
-            if let shown = matches.first(where: { isVisible($0) && $0.isHittable }) { return shown }
+            if let shown = matches.first(where: { isVisible($0) && $0.isHittable && $0.frame.midY < composerTop }) { return shown }
             transcript.scroll(byDeltaX: 0, deltaY: up * 400)
         }
         return nil

@@ -1,0 +1,2 @@
+NEW mac: The sidebar and window share one surface, and ⌃⌘S hides the sidebar. (#1560)
+INTERNAL ios: The shared Toggle Sidebar command does nothing on iOS. (#1560)

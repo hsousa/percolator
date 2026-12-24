@@ -65,6 +65,8 @@ struct SceneActions {
         Task { await workspace.reopenClosedTab(in: session) }
     }
 
+    func toggleSidebar() { scene.toggleSidebar() }
+
     func toggleBottom() {
         guard let session = current else { return }
         let collapsed = !session.effectiveLayout.bottomCollapsed
@@ -226,6 +228,7 @@ struct SceneActions {
             })
         context.canRunSetup = canRunSetup
         context.canReopenTab = canReopenTab
+        context.sidebarCollapsed = scene.sidebarCollapsed
         context.panelSearchFocused = focusedPanel?.hasSearch ?? false
         return context
     }
@@ -363,6 +366,7 @@ struct SceneActions {
     func copyPageURL() { actions?.copyPageURL() }
     func openPageInDefaultBrowser() { actions?.openPageInDefaultBrowser() }
     func toggleWebInspector() { actions?.toggleWebInspector() }
+    func toggleSidebar() { actions?.toggleSidebar() }
     func toggleBottom() { actions?.toggleBottom() }
     func toggleSide() { actions?.toggleSide() }
     func focusRegion(_ direction: RegionDirection) { actions?.focusRegion(direction) }

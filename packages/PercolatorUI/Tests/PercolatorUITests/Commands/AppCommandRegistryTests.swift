@@ -37,6 +37,7 @@ import Testing
     func copyPageURL() { entries.append("copyPageURL") }
     func openPageInDefaultBrowser() { entries.append("openPageInDefaultBrowser") }
     func toggleWebInspector() { entries.append("toggleWebInspector") }
+    func toggleSidebar() { entries.append("toggleSidebar") }
     func toggleBottom() { entries.append("toggleBottom") }
     func toggleSide() { entries.append("toggleSide") }
     func focusRegion(_ direction: RegionDirection) { entries.append("focusRegion \(direction)") }
@@ -173,7 +174,7 @@ extension CommandContext {
     /// that tab wraps.
     @Test func wrapLinesTogglesTheFocusedPreviewsWrap() throws {
         let command = try command("wrap-lines")
-        #expect(registry.menu(.view).map { $0.map(\.id) } == [["wrap-lines"]])
+        #expect(registry.menu(.view).map { $0.map(\.id) } == [["toggle-sidebar"], ["wrap-lines"]])
         #expect(command.title(.session) == "Wrap Lines" && command.shortcut == nil && !command.inPalette)
         #expect(command.accessibilityID == "menu-wrap-lines")
         let wrapping = CommandContext(hasWindow: true, hasSession: true, previewWraps: true)
@@ -185,6 +186,20 @@ extension CommandContext {
         let log = CommandLog()
         command.run(log)
         #expect(log.entries == ["toggleWrapLines"])
+    }
+
+    /// View ▸ Show/Hide Sidebar (#1560): live in any window, session or not, named after what it would do.
+    @Test func toggleSidebarNamesWhatItWouldDo() throws {
+        let command = try command("toggle-sidebar")
+        #expect(command.shortcut?.displayText == "⌃⌘S" && command.inPalette)
+        #expect(command.isEnabled(.window) && command.isEnabled(.session) && !command.isEnabled(CommandContext()))
+        var context = CommandContext.window
+        #expect(command.title(context) == "Hide Sidebar")
+        context.sidebarCollapsed = true
+        #expect(command.title(context) == "Show Sidebar")
+        let log = CommandLog()
+        command.run(log)
+        #expect(log.entries == ["toggleSidebar"])
     }
 
     /// A text preview is neither a browser nor an agent tab: ⌘F there is the find bar's, never Search Transcript's.
@@ -229,11 +244,11 @@ extension CommandContext {
     }
 
     @Test func aWindowWithoutASessionEnablesNewSessionAndThePalette() {
-        #expect(enabled(in: .window) == Self.closeCommands.union(["new-window", "add-host", "new-session", "command-palette"]))
+        #expect(enabled(in: .window) == Self.closeCommands.union(["new-window", "add-host", "new-session", "command-palette", "toggle-sidebar"]))
     }
 
     @Test func aSessionEnablesItsCommandsButNotTheBrowsers() {
-        let window = Self.closeCommands.union(["new-window", "add-host", "new-session", "command-palette"])
+        let window = Self.closeCommands.union(["new-window", "add-host", "new-session", "command-palette", "toggle-sidebar"])
         #expect(enabled(in: .session) == window.union(Self.sessionCommands))
     }
 

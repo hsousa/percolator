@@ -40,6 +40,33 @@ final class RestoreUITests: PercolatorUITestCase {
         XCTAssertTrue(element("tab-diff").isSelected, "tab selection comes back from the window's state")
     }
 
+    /// The sidebar's width and that it was hidden are the window's (#1560).
+    func testRelaunchRestoresTheSidebar() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
+        launchApp()
+        XCTAssertTrue(element("session-row-feature").waitForExistence(timeout: 20))
+        element("session-row-feature").click()
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        let divider = element("sidebar-divider").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        divider.click(forDuration: 0.2, thenDragTo: divider.withOffset(CGVector(dx: 80, dy: 0)))
+        let inset = { self.element("workspace").frame.minX - self.app.windows.firstMatch.frame.minX }
+        let wide = inset()
+        XCTAssertGreaterThan(wide, 320)
+        element("sidebar-toggle").click()
+        waitUntilGone("sidebar-divider")
+
+        quitGracefully()
+        launchApp()
+
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 20))
+        XCTAssertFalse(element("sidebar-divider").exists, "the sidebar came back shown")
+        XCTAssertLessThan(inset(), 20)
+        element("sidebar-toggle").click()
+        XCTAssertTrue(element("sidebar-divider").waitForExistence(timeout: 5))
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in abs(inset() - wide) < 2 }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [settled], timeout: 5), .completed, "the width is \(inset()), not \(wide)")
+    }
+
     /// SIGKILL: no quit, so `@SceneStorage` is never flushed; the window restores from `<home>/windows.json`.
     private func forceKill() throws {
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.butitworks.percolator.debug")

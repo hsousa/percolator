@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import Synchronization
 import Testing
 @testable import Percolator_Dev
@@ -184,6 +185,26 @@ import Testing
         #expect(scene.filesState(for: Self.a.id).selected == "f")
         #expect(!scene.simulatorShowsFrame)
         #expect(scene.isSelected(Self.a.id))
+    }
+
+    /// The sidebar's state (#1560) wakes its own readers only, and a restored width is shown within its bounds.
+    @Test func theSidebarsStateWakesOnlyItsReaders() {
+        let scene = SceneModel()
+        let readers = Readers(scene)
+        let sidebar = Wakes { _ = (scene.sidebarCollapsed, scene.sidebarWidth) }
+        scene.state.setDraft("typed", for: Self.agentA)
+        #expect(sidebar.value == 0)
+        readers.arm()
+        let before = readers.all
+        scene.toggleSidebar()
+        #expect(scene.sidebarCollapsed && scene.state.sidebarCollapsed)
+        scene.setSidebarWidth(320)
+        #expect(scene.sidebarWidth == 320 && scene.state.sidebarWidth == 320)
+        #expect(sidebar.value > 0 && readers.all == before)
+        var restored = ClientSceneState()
+        restored.sidebarWidth = 9000
+        scene.state = restored
+        #expect(!scene.sidebarCollapsed && scene.sidebarWidth == SidebarWidth.range.upperBound)
     }
 
     /// A write made by an observer while an outer write is still updating the cells: the cells end at the newest state.

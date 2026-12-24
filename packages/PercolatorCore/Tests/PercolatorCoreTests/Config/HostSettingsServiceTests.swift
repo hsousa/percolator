@@ -569,6 +569,11 @@ final class HostSettingsPublished: Sendable {
         #expect(!FileManager.default.fileExists(atPath: slotsConfig.path))
     }
 
+    @Test func aVMBudgetPastTwoIsRejected() async {
+        await expectInvalid(HostSettingKey.poolBudget("vm"), .int(3))
+        #expect(!FileManager.default.fileExists(atPath: slotsConfig.path))
+    }
+
     @Test func invalidOrUnknownPoolsAreRejected() async {
         await expectInvalid("xcslot.pool.Xcode.budget", .int(2))
         await expectInvalid("xcslot.pool.a/b.budget", .int(2))
@@ -663,7 +668,7 @@ final class HostSettingsPublished: Sendable {
             HostSettingParams(key: HostSettingKey.autoNameReferences, value: .strings(["(?<id>ABC-\\d+)"])),
             HostSettingParams(key: HostSettingKey.xcslotShims, value: .bool(false)),
             HostSettingParams(key: HostSettingKey.poolBudget("xcode"), value: .int(5)),
-            HostSettingParams(key: HostSettingKey.poolBudget("vm"), value: .int(3)),
+            HostSettingParams(key: HostSettingKey.poolBudget("vm"), value: .int(1)),
             HostSettingParams(key: HostSettingKey.poolBudget("sim-a"), value: .int(2)),
         ]
         try await withThrowingTaskGroup(of: Void.self) { group in
@@ -682,7 +687,7 @@ final class HostSettingsPublished: Sendable {
         #expect(config.xcslot.shims == false)
         #expect(config.remote.port == 7788)
         #expect(TestSlotsConfig.budget("xcode", in: slotsConfig) == 5)
-        #expect(TestSlotsConfig.budget("vm", in: slotsConfig) == 3)
+        #expect(TestSlotsConfig.budget("vm", in: slotsConfig) == 1)
         #expect(TestSlotsConfig.budget("sim-a", in: slotsConfig) == 2)
         // Resolves run in call order: the last one published saw every write before it.
         #expect(published.last == (await service.current()))

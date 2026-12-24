@@ -352,7 +352,7 @@ struct VMStage {
         let idle = VMTestCommand.limit("XCSLOT_MAX_IDLE", VMTestCommand.defaultTestIdle, environment)
         // The seat's own `--max-idle 0` doesn't reach us: flags are not variables.
         let outcome = steps.runTeed([
-            xcslot, "run", "--pool", "tests", "--label", "test \(options.label) vm", "--max-run", "\(run.components.seconds)",
+            xcslot, "run", "--pool", PoolConfig.vmTestsPool, "--label", "test \(options.label) vm", "--max-run", "\(run.components.seconds)",
             "--max-idle", "\(idle.components.seconds)", "--", options.tart, "exec", clone, "bash", "-c", Self.testScript, "xcslot-vm",
             options.root, options.xctestrun,
         ] + VMPlan.guestTestArguments(options.testArguments, xctestrun: options.xctestrun), log: log)

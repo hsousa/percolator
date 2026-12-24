@@ -1,0 +1,1 @@
+NEW: Mac UI tests in virtual machines no longer hold up other test runs in the build queue. Test runs now default to 2 at once. (#1562)

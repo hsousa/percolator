@@ -212,6 +212,18 @@ import Testing
         #expect(waiting.jobs.map(\.id) == ["vm:1"])
     }
 
+    /// #1562: the step's own pool; an older `xcslot`'s step is still in `tests` (above).
+    @Test func aStepInTheVMTestsPoolIsNotASecondJob() {
+        func jobs(_ label: String) -> [String] {
+            Self.map(Self.store([
+                Self.pool("vm", budget: 2, running: [Self.vmRun(1, pool: "vm", label: "vm App")], waiting: []),
+                Self.pool("vm-tests", budget: 64, running: [Self.vmRun(2, pool: "vm-tests", label: label)], waiting: []),
+            ])).jobs.map(\.id)
+        }
+        #expect(jobs("test App vm") == ["vm:1"])
+        #expect(jobs("test Other vm") == ["vm:1", "vm-tests:2"])
+    }
+
     @Test func anotherEngineRunsStepStaysAJob() {
         let snapshot = Self.vmQueue(
             vm: [Self.vmRun(1, pool: "vm", label: "vm App")],
@@ -242,7 +254,7 @@ import Testing
         #expect(Self.vmQueue(vmWaiting: [Self.vmRun(1, pool: "vm", admitted: false)], tests: [step]).jobs.map(\.id) == ["vm:1", "tests:2"])
         #expect(Self.vmQueue(vm: [Self.vmRun(1, pool: "vm", worktree: "/y")], tests: [step]).jobs.map(\.id) == ["vm:1", "tests:2"])
         #expect(Self.vmQueue(vm: [Self.vmRun(1, pool: "vm", label: "other")], tests: [step]).jobs.map(\.id) == ["vm:1", "tests:2"])
-        // Only the `tests` pool is a VM run's test step.
+        // Only the `tests` and `vm-tests` pools hold a VM run's test step.
         let build = Self.map(Self.store([
             Self.pool("vm", budget: 2, running: [Self.vmRun(1, pool: "vm")], waiting: []),
             Self.pool("xcode", budget: 2, running: [Self.vmRun(2, pool: "xcode")], waiting: []),

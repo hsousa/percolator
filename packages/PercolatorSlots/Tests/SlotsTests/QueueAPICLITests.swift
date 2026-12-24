@@ -128,7 +128,7 @@ import Testing
 
     private func config(_ box: CLISandbox) -> URL { box.home.appending(path: "v1/config.json") }
 
-    @Test(arguments: [("xcode", 1), ("vm", 64), ("-x", 3), ("--x", 3)])
+    @Test(arguments: [("xcode", 64), ("vm", 2), ("-x", 3), ("--x", 3)])
     func budgetWritesTheConfigAndPrintsIt(_ pool: String, _ budget: Int) async throws {
         let box = try CLISandbox()
         let result = try await box.run(["budget", pool, "\(budget)", "--json", "--api", "1"])
@@ -250,7 +250,7 @@ import Testing
         ["budget"], ["budget", "xcode"], ["budget", "xcode", "--json"], ["budget", "xcode", "4"], ["budget", "xcode", "0", "--json"],
         ["budget", "xcode", "65", "--json"], ["budget", "xcode", "-1", "--json"], ["budget", "xcode", "x", "--json"],
         ["budget", "Xcode", "4", "--json"], ["budget", "../x", "4", "--json"], ["budget", "xcode", "4", "5", "--json"],
-        ["budget", "xcode", "4", "--json", "--api", "2"],
+        ["budget", "xcode", "4", "--json", "--api", "2"], ["budget", "vm", "3", "--json"],
     ])
     func budgetRefusesBadArguments(_ arguments: [String]) async throws {
         let box = try CLISandbox()

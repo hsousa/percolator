@@ -73,12 +73,12 @@ enum SlotSessionMapper {
 
     static func jobID(pool: String, seq: UInt64) -> String { "\(pool):\(seq)" }
 
-    /// Job ids of the `tests` jobs that belong to a running `vm` job: a VM run wraps its guest test step in one with
+    /// Job ids of the `vm-tests` jobs (`tests` from an older `xcslot`, #1562) that belong to a running `vm` job: a VM run wraps its guest test step in one with
     /// the same worktree, labelled like the seat (`scripts/test-vm.sh`) or `test <label> vm` under a `vm <label>` seat
     /// (`xcslot vm test`, #1044). Each `vm` job takes at most one (running before waiting).
     private static func testStepsOfVMRuns(_ status: SlotsStatus) -> Set<String> {
         func pools(_ name: String) -> [SlotsStatus.Pool] { status.pools.filter { $0.name == name } }
-        var steps = pools(SlotsPools.tests).flatMap { $0.running + $0.waiting }
+        var steps = (pools(SlotsPools.vmTests) + pools(SlotsPools.tests)).flatMap { $0.running + $0.waiting }
         var folded: Set<String> = []
         for run in pools(SlotsPools.vm).flatMap(\.running) {
             let engineStep = run.label.hasPrefix("vm ") ? "test \(run.label.dropFirst(3)) vm" : nil

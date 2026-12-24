@@ -194,22 +194,25 @@ import Testing
         #expect(!model.shimsOn)
     }
 
-    @Test func budgetOptionsCoverOneToSixteen() {
+    /// Builds and test runs stop at twice the host's default builds, at least 4 (#1562).
+    @Test(arguments: [(18, 6), (8, 4), (32, 10)])
+    func buildAndTestOptionsFollowTheHostsCores(_ cores: Int, _ ceiling: Int) {
+        let model = BuildQueuePaneModel(
+            settings: settings(), pools: [SlotPool(name: "xcode", budget: 3, used: 0, cores: cores), SlotPool(name: "tests", budget: 2, used: 0)])
+        #expect(model.rows.map(\.options) == [Array(1...ceiling), Array(1...ceiling)])
+    }
+
+    @Test func anOlderHostWithoutCoresOffersUpToSixteen() {
         let model = BuildQueuePaneModel(settings: settings(), pools: [SlotPool(name: "xcode", budget: 4, used: 0)])
         #expect(model.rows[0].options == Array(1...16))
     }
 
-    @Test func budgetOptionsKeepACurrentValueAboveSixteen() {
+    @Test func budgetOptionsKeepACurrentValueAboveTheCeiling() {
         let model = BuildQueuePaneModel(
-            settings: settings(), pools: [SlotPool(name: "xcode", budget: 17, used: 0), SlotPool(name: "tests", budget: 64, used: 0)]
+            settings: settings(), pools: [SlotPool(name: "xcode", budget: 17, used: 0, cores: 18), SlotPool(name: "tests", budget: 64, used: 0)]
         )
-        #expect(model.rows[0].options == Array(1...16) + [17])
-        #expect(model.rows[1].options == Array(1...16) + [64])
-    }
-
-    @Test func theTestsDefaultCanBePickedAgain() {
-        let model = BuildQueuePaneModel(settings: settings(), pools: [SlotPool(name: "tests", budget: 8, used: 0)])
-        #expect(model.rows[0].options == Array(1...16) + [64])
+        #expect(model.rows[0].options == Array(1...6) + [17])
+        #expect(model.rows[1].options == Array(1...6) + [64])
     }
 
     @Test func budgetBelowOneIsKeptToo() {

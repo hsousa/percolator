@@ -271,12 +271,28 @@ enum FakeVM {
         #expect(try String(contentsOf: out.appending(path: "ui.log"), encoding: .utf8).contains("Executed 1 test"))
         #expect(fixture.exists(bundle.appending(path: "Info")))
         #expect(result.job.stderr.contains("xcslot: vm results in \(out.path)"))
-        for pool in ["vm", "xcode", "tests"] { #expect(fixture.box.tickets(pool).isEmpty) }
+        for pool in ["vm", "xcode", "tests", "vm-tests"] { #expect(fixture.box.tickets(pool).isEmpty) }
         let history = try String(contentsOf: fixture.box.home.appending(path: "v1/history/runs.jsonl"), encoding: .utf8)
         #expect(!history.contains("s3cret"))
         for label in ["xcodebuild build-for-testing App", "boot xcodebuild test App", "test xcodebuild test App", "vm xcodebuild test App"] {
             #expect(history.contains(label), "no run labelled \(label)")
         }
+    }
+
+    /// #1562: only the `vm` limit applies: a booted VM never waits for a simulator run's `tests` slot, or takes one.
+    @Test func theTestStepTakesNoTestsSlot() async throws {
+        let fixture = try Fixture()
+        try fixture.box.store.setBudget(pool: "tests", budget: 1)
+        let holder = try fixture.box.launch(["run", "--pool", "tests", "--"] + fixture.box.blocker("simulator"))
+        #expect(await eventually { fixture.box.orderLines().contains("simulator-start") })
+        let result = try await fixture.run(env: ["XCSLOT_MAX_WAIT": "2"])
+        #expect(result.status == 0, "\(result.job.stderr)")
+        #expect(holder.isRunning)
+        fixture.box.go("simulator")
+        #expect(await holder.wait() == 0)
+        let history = try String(contentsOf: fixture.box.home.appending(path: "v1/history/runs.jsonl"), encoding: .utf8)
+        let step = history.split(separator: "\n").filter { $0.contains("test xcodebuild test App vm") }
+        #expect(step.count == 1 && step.allSatisfy { $0.contains(#""pool":"vm-tests""#) }, "\(step)")
     }
 
     /// Each `tart exec -i` carries at most one chunk (the fake drops a stdin past 4096 bytes, as tart 2.43.0 does past
@@ -434,7 +450,7 @@ enum FakeVM {
         job.signal(SIGTERM)
         #expect(await job.wait() == 128 + SIGTERM, "\(job.stderr)")
         #expect(fixture.clones.isEmpty && fixture.running.isEmpty)
-        for pool in ["vm", "tests"] { #expect(fixture.box.tickets(pool).isEmpty) }
+        for pool in ["vm", "tests", "vm-tests"] { #expect(fixture.box.tickets(pool).isEmpty) }
         let folder = try #require(fixture.list(fixture.results).first)
         #expect(!fixture.list(fixture.results.appending(path: folder)).contains(".running"))
     }

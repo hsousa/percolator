@@ -576,7 +576,8 @@ actor HostSettingsService {
             }
             guard SlotsPools.isValidName(pool) else { throw invalid("\(pool) isn't a valid pool name") }
             guard case .int(let budget) = params.value else { throw invalid("\(key) takes a number") }
-            guard (1...SlotsPools.maxBudget).contains(budget) else { throw invalid("\(key) must be 1...\(SlotsPools.maxBudget)") }
+            let most = SlotsPools.maxBudget(for: pool)
+            guard (1...most).contains(budget) else { throw invalid("\(key) must be 1...\(most)") }
             return .poolBudget(pool: pool, budget: budget)
         }
     }

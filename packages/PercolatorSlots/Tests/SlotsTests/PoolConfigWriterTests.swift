@@ -62,6 +62,14 @@ import Testing
         #expect(try String(contentsOf: file, encoding: .utf8) == contents)
     }
 
+    /// macOS runs at most two macOS VMs (#1562).
+    @Test func theVMBudgetStopsAtTwo() throws {
+        #expect(throws: SlotError.self) { try PoolConfig.setBudget(pool: "vm", budget: 3, configFile: file) }
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        try PoolConfig.setBudget(pool: "vm", budget: 2, configFile: file)
+        #expect(PoolConfig.configuredBudget(pool: "vm", configFile: file) == 2)
+    }
+
     @Test func concurrentWritersKeepEveryPool() async throws {
         let file = file
         let pools = (0..<16).map { "pool-\($0)" }

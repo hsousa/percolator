@@ -292,6 +292,7 @@ import Testing
     @Test func displayNames() {
         #expect(SlotPoolPresentation.displayName(forPool: "xcode") == "Xcode")
         #expect(SlotPoolPresentation.displayName(forPool: "vm") == "VMs")
+        #expect(SlotPoolPresentation.displayName(forPool: "vm-tests") == "VM tests")
         #expect(SlotPoolPresentation.displayName(forPool: "android") == "Android")
         #expect(SlotPoolPresentation.displayName(forPool: "my-pool") == "My-pool")
         #expect(SlotPoolPresentation.displayName(forPool: "") == "")

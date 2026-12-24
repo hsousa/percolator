@@ -20,8 +20,11 @@ public enum PoolConfig {
     public static let xcodePool = SlotsPools.xcode
     public static let vmPool = SlotsPools.vm
     public static let testsPool = SlotsPools.tests
-    public static let defaultVMBudget = 2
-    /// The largest budget `setBudget` writes.
+    public static let vmTestsPool = SlotsPools.vmTests
+    public static let defaultVMBudget = SlotsPools.maxVMBudget
+    /// A cautious start, not a benchmark (#1562): test runs beside builds take cores from them.
+    public static let defaultTestsBudget = 2
+    /// The largest budget `setBudget` writes, but for `vm` (`SlotsPools.maxBudget(for:)`).
     public static let maxBudget = SlotsPools.maxBudget
 
     /// `run --prioritize-worktree` (#1561) works only in a pool of the caller's own (a lock others wait on): in a built-in
@@ -43,14 +46,16 @@ public enum PoolConfig {
         }
     }
 
-    /// Budget without overrides: `xcode` = `max(2, round(cores / 6))`, `vm` = 2, `tests` = `maxBudget`, others 1. From #683's benchmark
+    /// Budget without overrides: `xcode` = `max(2, round(cores / 6))`, `vm` = 2, `tests` = 2, `vm-tests` = `maxBudget`
+    /// (its `vm` seat is the limit), others 1. From #683's benchmark
     /// (`docs/internals/xcslot.md` Budget data): a clean build or whole test run keeps ~6-10 cores busy and throughput
     /// flattens past ~cores/6 of them at once; more only stretches each run (and whole Core runs flake at 4 on 18 cores).
     public static func defaultBudget(pool: String, cores: Int) -> Int {
         switch pool {
-        case xcodePool: max(2, Int((Double(cores) / 6).rounded()))
+        case xcodePool: SlotsPools.defaultBuilds(cores: cores)
         case vmPool: defaultVMBudget
-        case testsPool: maxBudget
+        case testsPool: defaultTestsBudget
+        case vmTestsPool: maxBudget
         default: 1
         }
     }
@@ -112,11 +117,12 @@ public enum PoolConfig {
 
     /// Sets `pools.<pool>.budget` in `configFile` (read-modify-write under `.config.lock` beside it, atomic rename),
     /// keeping every other key and pool. A missing file (or directory) is created. Throws `invalidPool`, or
-    /// `invalidConfig` for a budget outside 1...`maxBudget` or a file that isn't a JSON object with object `pools` and
+    /// `invalidConfig` for a budget outside 1...`SlotsPools.maxBudget(for:)` or a file that isn't a JSON object with object `pools` and
     /// pool entries (unreadable, unparseable, too large): the file is then untouched.
     public static func setBudget(pool: String, budget: Int, configFile: URL) throws {
         try validate(pool)
-        guard (1...maxBudget).contains(budget) else { throw SlotError.invalidConfig("budget \(budget) is outside 1...\(maxBudget)") }
+        let most = SlotsPools.maxBudget(for: pool)
+        guard (1...most).contains(budget) else { throw SlotError.invalidConfig("budget \(budget) is outside 1...\(most)") }
         try update(configFile) { object in
             var pools: [String: Any] = [:]
             if let existing = object["pools"] {

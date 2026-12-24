@@ -555,8 +555,9 @@ public enum CLIParse {
         guard positionals.count == 2 else { throw UsageError("budget: needs <pool> <n>") }
         let pool = positionals[0], text = positionals[1]
         guard PoolConfig.isValidPoolName(pool) else { throw UsageError("budget: invalid pool '\(pool)' (allowed: [a-z0-9-], 1–64 chars)") }
-        guard let budget = Int(text), (1...PoolConfig.maxBudget).contains(budget) else {
-            throw UsageError("budget: '\(text)' is not 1–\(PoolConfig.maxBudget)")
+        let most = SlotsPools.maxBudget(for: pool)
+        guard let budget = Int(text), (1...most).contains(budget) else {
+            throw UsageError("budget: '\(text)' is not 1–\(most)")
         }
         guard json else { throw UsageError("budget: needs --json") }
         return .budget(pool: pool, budget: budget, api: api)

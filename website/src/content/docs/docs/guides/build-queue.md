@@ -53,7 +53,7 @@ The queue has separate pools. Each has a budget, the number of things allowed at
 | Pool | What it limits |
 | --- | --- |
 | Xcode builds at once | Compiling with `xcodebuild` or `swift`, including the build before a test run, and Swift package tests. |
-| Test runs at once | Running `xcodebuild` tests once their build is done. These mostly wait on simulators and apps. |
+| Test runs at once | Running `xcodebuild` tests once their build is done, except in virtual machines. The default is 2. |
 | UI-test virtual machines at once | Mac UI tests running in throwaway virtual machines. macOS allows no more than 2. |
 
 Change a budget in Settings > Build queue > Limits. The same section sets the processor cores per build. Automatic is the default and works for most Macs.

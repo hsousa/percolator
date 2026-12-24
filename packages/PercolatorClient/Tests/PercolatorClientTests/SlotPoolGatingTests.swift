@@ -19,4 +19,10 @@ import Testing
         #expect(SlotPool(name: "xcode", budget: 3, used: 2).shownUsed == 2)
         #expect(SlotPool(name: "xcode", budget: 0, used: 1).shownUsed == 1, "no budget to cap against")
     }
+
+    /// Settings offers builds and test runs up to twice xcslot's default builds, at least 4 (#1562).
+    @Test(arguments: [(0, 4), (8, 4), (12, 4), (18, 6), (32, 10)])
+    func theBudgetCeilingFollowsTheCores(_ cores: Int, _ ceiling: Int) {
+        #expect(SlotPool.budgetCeiling(cores: cores) == ceiling)
+    }
 }

@@ -11,24 +11,21 @@ struct BuildQueuePaneModel: Equatable {
     private struct PoolCopy {
         let title: String
         let purpose: String
-        let budgets: ClosedRange<Int>
-        /// xcslot's default budget when it is outside `budgets`, so it can be picked again.
-        var standard: Int?
+        /// The most it offers; nil = by the host's cores (`SlotPool.budgetCeiling`).
+        var most: Int?
     }
 
     private static let poolCopy: [String: PoolCopy] = [
         "xcode": PoolCopy(
             title: String(localized: "Xcode builds at once"),
-            purpose: String(localized: "Compiling with xcodebuild or swift, including the build before a test run, and Swift package tests."),
-            budgets: 1...16),
+            purpose: String(localized: "Compiling with xcodebuild or swift, including the build before a test run, and Swift package tests.")),
         "tests": PoolCopy(
             title: String(localized: "Test runs at once"),
-            purpose: String(localized: "Running xcodebuild tests once their build is done. These mostly wait on simulators and apps."),
-            budgets: 1...16, standard: 64),
+            purpose: String(localized: "Running xcodebuild tests once their build is done, except in virtual machines.")),
         "vm": PoolCopy(
             title: String(localized: "UI-test virtual machines at once"),
             purpose: String(localized: "Mac UI tests running in throwaway VMs. macOS allows no more than 2."),
-            budgets: 1...2),
+            most: 2),
     ]
 
     struct Row: Identifiable, Equatable {
@@ -38,7 +35,7 @@ struct BuildQueuePaneModel: Equatable {
         let detail: String
         let used: Int
         let budget: Int
-        /// The pool's range, its default, and the current budget when the config holds one outside both.
+        /// 1 to the pool's ceiling, and the current budget when the config holds one outside that.
         let options: [Int]
         var id: String { name }
         /// `build-queue-budget-<pool>`.
@@ -220,16 +217,18 @@ struct BuildQueuePaneModel: Equatable {
             userShimsWanted = nil
             userShimsPATHDirectory = nil
         }
+        let xcode = pools.first { $0.name == "xcode" }
+        // An older host doesn't report its cores.
+        let ceiling = xcode?.cores.map(SlotPool.budgetCeiling) ?? 16
         rows = pools.compactMap { pool in
             guard let copy = Self.poolCopy[pool.name] else { return nil }
-            let options = Set(Array(copy.budgets) + [copy.standard, pool.budget].compactMap { $0 }).sorted()
+            let options = Set(Array(1...(copy.most ?? ceiling)) + [pool.budget]).sorted()
             let used = pool.shownUsed
             let load = used == 0 ? String(localized: "Idle now.") : String(localized: "\(used) of \(pool.budget) in use.")
             return Row(
                 name: pool.name, title: copy.title, detail: "\(copy.purpose) \(load)", used: used, budget: pool.budget,
                 options: options)
         }
-        let xcode = pools.first { $0.name == "xcode" }
         if let selection = xcode?.coresPerBuild, let hostCores = xcode?.cores {
             cores = Self.coresPicker(selection, hostCores: hostCores)
         } else {

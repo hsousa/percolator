@@ -258,11 +258,12 @@ extension SlotPoolPresentation {
         pools.filter(\.gatesAdmission).map(SlotPoolPresentation.init)
     }
 
-    /// A pool's name for people: `xcode` is "Xcode", `vm` "VMs", any other name has its first letter capitalized.
+    /// A pool's name for people: `xcode` is "Xcode", `vm` "VMs", `vm-tests` "VM tests", any other name has its first letter capitalized.
     public static func displayName(forPool name: String) -> String {
         switch name {
         case "xcode": "Xcode"
         case "vm": String(localized: "VMs", bundle: #bundle)
+        case "vm-tests": String(localized: "VM tests", bundle: #bundle)
         default: name.prefix(1).uppercased() + name.dropFirst()
         }
     }

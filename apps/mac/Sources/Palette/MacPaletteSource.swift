@@ -113,6 +113,27 @@ import SwiftUI
         return Self.renamePage(for: target, store: store)
     }
 
+    /// Pushed in this palette (#1454), never a second palette; its window shows the session the agent joins.
+    func newAgent(in session: SessionID, region: LayoutRegion?, on host: HostRef) -> PalettePage? {
+        guard let (scene, _) = workspace(on: host) else { return nil }
+        scene.selectedSessionID = session
+        return PaletteLauncher.newAgentPage(
+            in: session, region: region, app: app, scene: scene, window: nil, openSettings: openSettingsWindow)
+    }
+
+    func renameAgent(_ agent: AgentID, in session: SessionID, on host: HostRef) -> PalettePage? {
+        guard workspace(on: host) != nil, let store = app.scope(for: host)?.store, let target = store.session(session) else { return nil }
+        return Self.renamePage(for: agent, in: target, store: store)
+    }
+
+    /// Rename Agent's step (#1454); nil when the agent is closed.
+    static func renamePage(for agent: AgentID, in session: Session, store: DaemonStore) -> PalettePage? {
+        let provider = store.providerInfo(for: session.agents.first { $0.id == agent }?.resolvedProvider)
+        return RenameAgentPage.make(agent: agent, in: session, providerName: ProviderDisplay.name(for: provider)) { name in
+            try await store.renameAgent(agent, name: name)
+        }
+    }
+
     /// Rename Session's step (#867); nil for a session that can't be renamed (archived, workspace missing).
     static func renamePage(for session: Session, store: DaemonStore) -> PalettePage? {
         guard RenameSessionModel.canRename(session) else { return nil }
@@ -121,7 +142,7 @@ import SwiftUI
         }
     }
 
-    /// The latest forkable reply of the session's focused (else first) agent, from the conversation already loaded
+    /// The latest forkable reply of the session's focused (else default) agent, from the conversation already loaded
     /// (a warm one: the window's own agent always is); nil when the provider can't fork or no reply ended a turn yet.
     private func forkRequest(for session: Session, on host: HostRef) -> ForkRequest? {
         guard let scope = app.scope(for: host), let scene else { return nil }
@@ -281,7 +302,7 @@ import SwiftUI
             case .tasks:
                 // The row shows while any agent has tasks (`openKinds`): the selected one's when it has, else the first that has.
                 guard let store = app.scope(for: host)?.store else { return }
-                let selected = Session.tasksAgent(of: target.agents.map(\.id), selection: scene.selection(in: target))
+                let selected = target.tasksAgent(selection: scene.selection(in: target))
                 let offering = target.agents.map(\.id).filter { store.offersTasks(for: $0) }
                 guard let agent = selected.flatMap({ offering.contains($0) ? $0 : nil }) ?? offering.first else { return }
                 await actions.openTasks(agent: agent, region: region, in: target)

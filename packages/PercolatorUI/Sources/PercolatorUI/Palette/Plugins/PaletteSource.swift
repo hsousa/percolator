@@ -75,7 +75,10 @@ public struct PaletteCapabilities: OptionSet, Hashable, Sendable {
     /// Add Project's page.
     public static let addProject = PaletteCapabilities(rawValue: 1 << 4)
 
-    public static let all: PaletteCapabilities = [.newWindow, .revealInFinder, .newSession, .renameSession, .addProject]
+    /// New Agent's and Rename Agent's pages (#1454).
+    public static let agents = PaletteCapabilities(rawValue: 1 << 5)
+
+    public static let all: PaletteCapabilities = [.newWindow, .revealInFinder, .newSession, .renameSession, .addProject, .agents]
 }
 
 /// What the built-in plugins' rows do (#865). The app performs them on its windows, stores and Settings.
@@ -87,9 +90,14 @@ public struct PaletteCapabilities: OptionSet, Hashable, Sendable {
     func newTerminal(in session: SessionID, on host: HostRef)
     /// New Session's page on `project` (its host first), pushed in this palette (#866); nil = nothing to show.
     func newSession(in project: ProjectID, on host: HostRef) -> PalettePage?
+    /// New Agent's page for `session` (its host first), its tab to open in `region` (nil: main), pushed in this palette
+    /// (#1454); nil = nothing to show.
+    func newAgent(in session: SessionID, region: LayoutRegion?, on host: HostRef) -> PalettePage?
+    /// Rename Agent's page (#1454), as `renameSession`.
+    func renameAgent(_ agent: AgentID, in session: SessionID, on host: HostRef) -> PalettePage?
     /// Rename Session's page for `session` (its host first), pushed in this palette (#867); nil = nothing to show.
     func renameSession(_ session: SessionID, on host: HostRef) -> PalettePage?
-    /// Whether Fork Session… applies to `session`: its focused (else first) agent can fork and has a forkable reply (#917).
+    /// Whether Fork Session… applies to `session`: its focused (else default) agent can fork and has a forkable reply (#917).
     func canFork(_ session: Session, on host: HostRef) -> Bool
     /// Fork Session's page for `session` at that reply (its host first), pushed in this palette (#917); nil = nothing to show.
     func forkSession(_ session: SessionID, on host: HostRef) -> PalettePage?

@@ -320,7 +320,8 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         let keptKeys = Set(keptIDs.map(\.description))
         result.selections = result.selections.filter { keptKeys.contains($0.key) }
         result.focus = result.focus.filter { keptKeys.contains($0.key) }
-        let keptAgents = Set(sessions.flatMap(\.agents).map(\.id.description))
+        // A closed agent keeps what was being typed to it, for a reopen.
+        let keptAgents = Set(sessions.flatMap(\.ownedAgents).map(\.id.description))
         result.drafts = result.drafts.filter { keptAgents.contains($0.key) }
         result.draftAttachments = result.draftAttachments.filter { keptAgents.contains($0.key) }
         result.files = result.files.filter { keptKeys.contains($0.key) }

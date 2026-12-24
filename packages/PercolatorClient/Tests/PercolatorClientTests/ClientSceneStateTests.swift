@@ -294,6 +294,17 @@ import PercolatorProtocol
 
     // MARK: drafts
 
+    /// ADR 0056: a closed agent may come back.
+    @Test func aClosedAgentsDraftIsKept() {
+        var session = Fixtures.session("main", in: Fixtures.project())
+        let agent = session.agents.removeFirst()
+        var state = ClientSceneState()
+        state.setDraft("later", for: agent.id)
+        #expect(state.reconciled(with: [session]).draft(for: agent.id).isEmpty)
+        session.closedAgents = [agent]
+        #expect(state.reconciled(with: [session]).draft(for: agent.id) == "later")
+    }
+
     @Test func draftsAreKeptPerAgentAndAnEmptyOneIsRemoved() {
         let a = Self.session.agents[0].id
         let b = AgentID(host: Fixtures.host, local: "other")

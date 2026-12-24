@@ -55,6 +55,19 @@ import Testing
         return CreatedSession(session: PaletteFixtures.session("new", name: "New", project: projectID.local))
     }
 
+    private(set) var createdAgents: [AgentCreateParams] = []
+    func createAgent(_ params: AgentCreateParams, onListed: (@MainActor (Session) -> Void)?) async throws -> CreatedSession {
+        createdAgents.append(params)
+        if holdsCreate { await withCheckedContinuation { held = $0 } }
+        if let refusal {
+            self.refusal = nil
+            throw refusal
+        }
+        let session = PaletteFixtures.session("s", name: "S", project: "p1")
+        onListed?(session)
+        return CreatedSession(session: session)
+    }
+
     func release() {
         holdsCreate = false
         held?.resume()

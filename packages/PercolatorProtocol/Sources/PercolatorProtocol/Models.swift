@@ -701,8 +701,6 @@ extension Session {
 }
 
 extension Session {
-    public var coreAgentID: AgentID? { agents.first?.id }
-
     /// Whether `layout.apply` may close the tab: any but an agent's, which goes with its agent (`agent.close`).
     public func canClose(_ surface: Surface) -> Bool {
         if case .agent = surface { return false }

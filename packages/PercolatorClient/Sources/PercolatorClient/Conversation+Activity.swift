@@ -37,15 +37,15 @@ public struct AgentActivity: Equatable, Sendable {
         self.turnStartedAt = turnStartedAt
     }
 
-    /// The activity of `agent` in `session` (one agent per session in v1, so the session's status is the agent's).
+    /// The activity of `agent` in `session`: its own turn, never the session's status (a sibling may be the one working).
     public init(agent: AgentID, in session: Session?) {
         guard let session, let agent = session.agents.first(where: { $0.id == agent }) else {
             self.init()
             return
         }
         self.init(
-            isTurnActive: session.status == .running || session.status == .waiting, lastExit: agent.lastExit,
-            limit: agent.limit, isWaiting: session.status == .waiting, turnStartedAt: agent.turnStartedAt,
+            isTurnActive: agent.turn != nil, lastExit: agent.lastExit,
+            limit: agent.limit, isWaiting: agent.turn == .waiting, turnStartedAt: agent.turnStartedAt,
             modelProblem: agent.modelProblem, deliversMidTurn: agent.deliversMidTurn == true
         )
     }

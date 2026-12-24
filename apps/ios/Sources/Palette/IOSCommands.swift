@@ -59,12 +59,11 @@ import UIKit
             multipleScenes: UIApplication.shared.supportsMultipleScenes)
     }
 
-    /// The agent Show Tasks opens (#926): the shown session's focused agent, else its selected one, else its first, while
+    /// The agent Show Tasks opens (#926): the shown session's focused agent, else its selected one, else its default one, while
     /// its provider has background tasks.
     private var tasksAgent: AgentID? {
         guard let shown, let store = shell.connection(shown.host)?.store, let session = store.session(shown.session),
-              let agent = Session.tasksAgent(
-                  of: session.agents.map(\.id), selection: shell.scene.selection(in: session), focus: shell.scene.focus(in: session)),
+              let agent = session.tasksAgent(selection: shell.scene.selection(in: session), focus: shell.scene.focus(in: session)),
               store.offersTasks(for: agent) else { return nil }
         return agent
     }

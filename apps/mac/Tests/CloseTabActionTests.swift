@@ -19,10 +19,10 @@ import Testing
     nonisolated static let project = Project(id: ProjectID(host: host, local: "p"), name: "demo", path: "/tmp/demo", isGitRepository: true)
 
     /// The agents in main, a terminal in the bottom, Diff, Files and Settings in the side.
-    static func session(status: SessionStatus = .idle, side: [Surface] = [.diff, .files, .settings]) -> Session {
+    static func session(side: [Surface] = [.diff, .files, .settings]) -> Session {
         let date = Date(timeIntervalSince1970: 0)
         var session = Session(
-            id: SessionID(host: host, local: "s"), projectID: project.id, name: "main", workspace: .root, status: status,
+            id: SessionID(host: host, local: "s"), projectID: project.id, name: "main", workspace: .root, status: .idle,
             agents: [main, extra].map { Agent(id: $0, conversationID: nil, previousConversationIDs: []) },
             terminals: [TerminalInfo(id: shell, name: "zsh", command: nil, cwd: "/", createdAt: date)],
             createdAt: date, lastActivityAt: date)
@@ -42,6 +42,7 @@ import Testing
         private let page: BrowserTabID
         private let sent = Mutex<[Request]>([])
         var requests: [Request] { sent.withLock { $0 } }
+        var closedAgents: [AgentCloseParams] { requests.compactMap { if case .agentClose(let params) = $0 { params } else { nil } } }
         var layouts: [[LayoutOp]] { requests.compactMap { if case .layoutApply(let params) = $0 { params.ops } else { nil } } }
 
         init(_ session: Session, failure: (any Error & Sendable)? = nil, failsLayoutOnly: Bool = false, page: BrowserTabID = newPage) {
@@ -57,13 +58,14 @@ import Testing
 
         func request(_ request: Request) async throws -> Response {
             switch request {
-            case .layoutApply, .terminalClose, .terminalOpen, .browserOpen, .panelOpen, .panelSetState: break
+            case .agentClose, .agentReopen, .layoutApply, .terminalClose, .terminalOpen, .browserOpen, .panelOpen, .panelSetState: break
             default: return .accepted
             }
             sent.withLock { $0.append(request) }
             let isLayout = if case .layoutApply = request { true } else { false }
             if let failure, isLayout || !failsLayoutOnly { throw failure }
             switch request {
+            case .agentClose, .agentReopen: return .session(session)
             case .terminalOpen:
                 return .terminal(TerminalInfo(
                     id: CloseTabActionTests.newTerminal, name: "zsh", command: nil, cwd: "/", createdAt: Date(timeIntervalSince1970: 0)))
@@ -165,21 +167,49 @@ import Testing
         await store.stop()
     }
 
+    /// Its neighbour's work doesn't count (#1454). An idle one is closed itself, never its tab alone.
     @Test func onlyAWorkingAgentsTabAsks() async {
-        for (status, asks) in [(SessionStatus.idle, false), (.running, true)] {
-            let session = Self.session(status: status), link = Link(session), scene = SceneModel()
-            let store = await Self.store(link)
+        for working in [Self.main, Self.extra] {
+            var session = Self.session()
+            session.status = .running
+            session.agents[working == Self.main ? 0 : 1].turn = .running
+            let link = Link(session), scene = SceneModel(), store = await Self.store(link)
             WorkspaceActions(store: store, scene: scene).requestClose(.agent(Self.extra), in: session)
-            #expect((scene.closeConfirmation != nil) == asks)
-            if !asks { #expect(await HostScopeFixtures.eventually { link.layouts == [[.closeTab(.agent(Self.extra))]] }) }
-            #expect(link.layouts.isEmpty == asks)
+            #expect((scene.closeConfirmation != nil) == (working == Self.extra))
+            if working == Self.main { #expect(await HostScopeFixtures.eventually { link.closedAgents == [.init(agentID: Self.extra)] }) }
+            #expect(link.closedAgents.isEmpty == (working == Self.extra) && link.layouts.isEmpty)
             await store.stop()
         }
     }
 
+    /// The daemon knows better than this copy: it asks, the tab stays, and the answer stops the work.
+    @Test func anAgentTheDaemonSaysWorksAsksThenCloses() async {
+        let session = Self.session(), refusal = ProtocolError(code: .workRunning, message: "works")
+        let link = Link(session, failure: refusal), scene = SceneModel(), store = await Self.store(link)
+        let actions = WorkspaceActions(store: store, scene: scene)
+        scene.select(.agent(Self.extra), in: session)
+        await actions.close(.agent(Self.extra), in: session)
+        #expect(scene.closeConfirmation?.surface == .agent(Self.extra) && scene.errorMessage == nil)
+        #expect(scene.focusedSurface(in: session) == .agent(Self.extra) && scene.closedTabs == ClosedTabs() && scene.closingTabs.isEmpty)
+        await actions.close(.agent(Self.extra), stoppingWork: true, in: session)
+        #expect(link.closedAgents == [.init(agentID: Self.extra), .init(agentID: Self.extra, force: true)])
+        await store.stop()
+    }
+
+    /// Its Tasks tab goes with it: the side that held only that collapses.
+    @Test func closingAnAgentCollapsesTheRegionsItsTabsLeaveEmpty() async {
+        let session = Self.session(side: [.tasks(Self.extra)]), link = Link(session), scene = SceneModel()
+        let store = await Self.store(link)
+        await WorkspaceActions(store: store, scene: scene).close(.agent(Self.extra), in: session)
+        #expect(link.closedAgents.map(\.agentID) == [Self.extra])
+        #expect(link.layouts == [TabClose.emptying(.side)])
+        #expect(scene.closedTabs != ClosedTabs())
+        await store.stop()
+    }
+
     // MARK: ⌘W's target
 
-    @Test func commandWClosesTheTabOnlyInItsOwnWindowAndBeepsOnTheMainAgent() async {
+    @Test func commandWClosesTheTabOnlyInItsOwnWindow() async {
         let session = Self.session(), link = Link(session), scene = SceneModel(), regions = Regions()
         let store = await Self.store(link)
         var beeps = 0
@@ -194,19 +224,41 @@ import Testing
         scene.selectedSessionID = session.id
         #expect(!actions.closeTab(key: window), "no regions shown")
         scene.regionFocus = regions
-        scene.select(.agent(Self.main), in: session)
+        scene.select(.files, in: session)
         #expect(!actions.closeTab(key: other), "another window is key")
         #expect(beeps == 0)
-        #expect(actions.closeTab(key: window))
-        #expect(beeps == 1, "the main agent's tab never closes")
-        scene.select(.files, in: session)
         regions.isBlocked = true
         #expect(actions.closeTab(key: window))
-        #expect(beeps == 2 && link.layouts.isEmpty, "a sheet is up")
+        #expect(beeps == 1 && link.layouts.isEmpty, "a sheet is up")
         regions.isBlocked = false
         #expect(actions.closeTab(key: window))
         #expect(await HostScopeFixtures.eventually { link.layouts == [[.closeTab(.files)]] })
         #expect(await HostScopeFixtures.eventually { scene.closedTabs != ClosedTabs() })
+        await store.stop()
+    }
+
+    /// No agent's tab is special: the only one closes, and with nothing left ⌘W beeps.
+    @Test func commandWClosesTheLastAgentAndBeepsInAnEmptySession() async {
+        var session = Self.session(side: [])
+        session.agents.removeLast()
+        session.terminals = []
+        session.layout = SessionLayout(main: [.agent(Self.main)])
+        let link = Link(session), scene = SceneModel(), regions = Regions(), store = await Self.store(link)
+        var beeps = 0
+        var actions = SceneActions(scene: scene, store: store)
+        actions.beep = { beeps += 1 }
+        let window = NSWindow()
+        window.isReleasedWhenClosed = false
+        regions.window = window
+        scene.regionFocus = regions
+        scene.selectedSessionID = session.id
+        #expect(actions.closeTab(key: window) && beeps == 0)
+        #expect(await HostScopeFixtures.eventually { link.closedAgents.map(\.agentID) == [Self.main] })
+        session.agents = []
+        session.layout = SessionLayout()
+        link.send(session, seq: 1)
+        #expect(await HostScopeFixtures.eventually { store.session(session.id)?.agents.isEmpty == true })
+        #expect(actions.closeTab(key: window) && beeps == 1)
         await store.stop()
     }
 
@@ -264,6 +316,21 @@ import Testing
         else { return #expect(Bool(false), "no panel.open and panel.setState") }
         #expect(params.panel == "board" && params.props == ["q": .string("x")])
         #expect(state.tabID == Self.newPanel && state.state == ["f": .string("all")])
+    }
+
+    /// The same agent, never a new one: it reopens, then its tab moves back to its place.
+    @Test func anAgentReopensWithItsTabInItsPlace() async {
+        var session = Self.session(side: [])
+        session.closedAgents = [session.agents.removeLast()]
+        session.layout?.main = [.agent(Self.main)]
+        let link = Link(session), scene = SceneModel(), store = await Self.store(link)
+        scene.closedTabs.add(ClosedTab(content: .surface(.agent(Self.extra)), region: .main, index: 0), in: session.id)
+        await WorkspaceActions(store: store, scene: scene).reopenClosedTab(in: session)
+        guard case .agentReopen(let params)? = link.requests.first else { return #expect(Bool(false), "no agent.reopen") }
+        #expect(params.agentID == Self.extra)
+        #expect(link.layouts == [[.moveTab(.agent(Self.extra), to: .main, at: 0)]])
+        #expect(scene.rememberedFocus(in: session.id) == .agent(Self.extra))
+        await store.stop()
     }
 
     /// A refusal (a deleted preset or file) would refuse again; a lost connection may not.

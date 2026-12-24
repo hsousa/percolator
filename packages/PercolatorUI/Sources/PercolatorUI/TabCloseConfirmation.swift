@@ -2,48 +2,39 @@ import Foundation
 import PercolatorClient
 import PercolatorProtocol
 
-/// Whether closing a tab asks first, and what the question says. Pure, so the rules are tested.
+/// Whether closing a tab asks first, and what the question says (ADR 0056). Pure, so the rules are tested.
 ///
-/// An agent tab asks (the daemon keeps the agent and its turn running): always where nothing opens it again (iOS), only
-/// while the agent works where Reopen Closed Tab does (the Mac, #1535). Every other tab closes at once.
+/// Closing an agent's tab closes the agent. Only one that works asks (a turn, one waiting on the person, or background
+/// tasks), as closing stops that work; every other tab closes at once.
 public struct TabCloseConfirmation: Equatable, Sendable, Identifiable {
-    public enum Kind: Equatable, Sendable {
-        /// An agent tab while its turn runs (or waits on the person).
-        case workingAgent
-        /// An idle agent tab.
-        case agent
-    }
-
     public let surface: Surface
     public let sessionID: SessionID
-    public let kind: Kind
-    /// The window can open the tab again (Reopen Closed Tab, #1535).
-    public let canReopen: Bool
+    /// The agent's own name; nil when its session has no other to tell it from.
+    public let name: String?
 
     public var id: String { surface.id }
 
-    /// `canReopen` (the Mac, #1535): an idle agent's tab closes without asking.
-    public init?(closing surface: Surface, in session: Session, canReopen: Bool = false) {
-        guard case .agent(let agent) = surface, session.agents.contains(where: { $0.id == agent }) else { return nil }
-        kind = AgentActivity(agent: agent, in: session).isTurnActive ? .workingAgent : .agent
-        if canReopen, kind == .agent { return nil }
-        self.canReopen = canReopen
-        self.surface = surface
-        sessionID = session.id
+    /// Nil when `surface` closes at once.
+    public init?(closing surface: Surface, in session: Session) {
+        guard case .agent(let id) = surface, let agent = session.agents.first(where: { $0.id == id }),
+              AgentActivity(agent: id, in: session).isTurnActive || (agent.runningTasks ?? 0) > 0 else { return nil }
+        self.init(stopping: id, in: session)
     }
 
-    public var title: String { String(localized: "Close the agent's tab?", bundle: #bundle) }
+    /// The daemon says `agent` works (`workRunning`), whatever this client's copy says.
+    public init(stopping agent: AgentID, in session: Session) {
+        surface = .agent(agent)
+        sessionID = session.id
+        name = session.name(of: agent)
+    }
+
+    public var title: String {
+        name.map { String(localized: "Close “\($0)”?", bundle: #bundle) } ?? String(localized: "Close the agent?", bundle: #bundle)
+    }
 
     public var message: String {
-        switch kind {
-        case .workingAgent where canReopen:
-            String(localized: "The agent is working and keeps working. Reopen Closed Tab brings its tab back.", bundle: #bundle)
-        case .workingAgent:
-            String(localized: "The agent is working and keeps working, but its tab can't be opened again yet.", bundle: #bundle)
-        case .agent:
-            String(localized: "The agent keeps its conversation, but its tab can't be opened again yet.", bundle: #bundle)
-        }
+        String(localized: "The agent is still working. Closing it stops its turn and its background tasks. Its conversation is kept.", bundle: #bundle)
     }
 
-    public var confirmLabel: String { String(localized: "Close Tab", bundle: #bundle) }
+    public var confirmLabel: String { String(localized: "Stop and Close", bundle: #bundle) }
 }

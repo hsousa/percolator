@@ -10,7 +10,7 @@ import Testing
 
     @Test(arguments: [false, true]) func theFirstPromptIsHeldFromTheListing(promptFails: Bool) async throws {
         let created = Fixtures.session("created", in: Self.project)
-        let agent = try #require(created.coreAgentID)
+        let agent = try #require(created.agents.first?.id)
         let promptError = promptFails ? ProtocolError(code: .launchFailed, message: "no") : nil
         let link = ScriptedLink(welcome: Fixtures.welcome(projects: [Self.project], seq: 1)) { request in
             if case .sessionCreate = request { return .sessionCreated(SessionCreated(session: created, promptError: promptError)) }
@@ -33,7 +33,7 @@ import Testing
     /// The first turn failed to launch after the create answered (worktree setup held it): the session's `lastExit` drops it.
     @Test func aLaunchFailureAfterTheAnswerDropsIt() async throws {
         let created = Fixtures.session("created", in: Self.project)
-        let agent = try #require(created.coreAgentID)
+        let agent = try #require(created.agents.first?.id)
         let link = ScriptedLink(welcome: Fixtures.welcome(projects: [Self.project], seq: 1)) { request in
             if case .sessionCreate = request { return .sessionCreated(SessionCreated(session: created)) }
             return .accepted
@@ -64,7 +64,7 @@ import Testing
         store.start()
         await waitUntil { store.connection == .connected(daemonVersion: "test") }
         _ = try await store.createSession(projectID: Self.project.id, name: "named", workspace: .root, sessionID: created.id)
-        #expect(store.startingPrompts.prompt(for: try #require(created.coreAgentID)) == nil)
+        #expect(store.startingPrompts.prompt(for: try #require(created.agents.first?.id)) == nil)
         await store.stop()
     }
 }

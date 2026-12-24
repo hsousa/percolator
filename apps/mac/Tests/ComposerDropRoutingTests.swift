@@ -124,7 +124,7 @@ import UniformTypeIdentifiers
             await model.hosts.stopAll()
             throw CancellationError()
         }
-        let facts = WorkspaceFacts(session: stored, projects: model.store.projects)
+        let facts = WorkspaceFacts(session: stored, projects: model.store.projects, providers: [])
         let frame = NSRect(x: 0, y: 0, width: 900, height: 700)
         let hosting = NSHostingView(rootView: SessionWorkspaceView(facts: facts, scene: scene, host: model.local).environment(model))
         hosting.frame = frame

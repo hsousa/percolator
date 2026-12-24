@@ -45,12 +45,12 @@ struct SceneActions {
         current.map { PaletteDestination(region: scene.focusedRegion(in: $0.id, layout: $0.effectiveLayout)) }
     }
 
-    /// ⌘W with `key` as the key window (#1535): the focused region's shown tab; the main agent's, or a sheet up: a beep.
+    /// ⌘W with `key` as the key window (#1535): the focused region's shown tab; none left there, or a sheet up: a beep.
     /// False: no regions there (no session shown, Settings, another window), so the window itself is to close.
     func closeTab(key: NSWindow?) -> Bool {
         guard let session = current, let focus = scene.regionFocus, let window = focus.window else { return false }
         guard key == nil || key === window || key?.sheetParent === window else { return false }
-        guard !focus.isBlocked, let surface = scene.focusedSurface(in: session), session.canClose(surface) else {
+        guard !focus.isBlocked, let surface = scene.focusedSurface(in: session) else {
             beep()
             return true
         }
@@ -98,10 +98,10 @@ struct SceneActions {
         Task { await workspace.openFiles(in: session) }
     }
 
-    /// The agent the Tasks tab shows (the selected one, else the first), when its provider has background tasks.
+    /// The agent the Tasks tab shows (the selected one, else the default one), when its provider has background tasks.
     private var tasksAgent: AgentID? {
         guard let session = current,
-              let agent = Session.tasksAgent(of: session.agents.map(\.id), selection: scene.selection(in: session)),
+              let agent = session.tasksAgent(selection: scene.selection(in: session)),
               store.offersTasks(for: agent) else { return nil }
         return agent
     }

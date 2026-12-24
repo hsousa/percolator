@@ -21,39 +21,41 @@ import Testing
         )
     }
 
-    @Test func anAgentTabAlwaysAsksAndSaysWhenTheAgentIsWorking() {
-        #expect(TabCloseConfirmation(closing: .agent(Self.agent), in: Self.session())?.kind == .agent)
-        #expect(TabCloseConfirmation(closing: .agent(Self.agent), in: Self.session(status: .running))?.kind == .workingAgent)
-        #expect(TabCloseConfirmation(closing: .agent(Self.agent), in: Self.session(status: .waiting))?.kind == .workingAgent)
-    }
-
-    @Test func shellTerminalsDiffsAndUnknownSurfacesCloseAtOnce() {
-        let session = Self.session(status: .running)
-        #expect(TabCloseConfirmation(closing: .terminal(Self.shell), in: session) == nil)
-        #expect(TabCloseConfirmation(closing: .diff, in: session) == nil)
-        #expect(TabCloseConfirmation(closing: .settings, in: session) == nil)
-        #expect(TabCloseConfirmation(closing: .tasks(Self.agent), in: session) == nil)
-        #expect(TabCloseConfirmation(closing: .unknown(kind: "x", id: nil), in: session) == nil)
-        #expect(TabCloseConfirmation(closing: .agent(AgentID(host: Self.host, local: "gone")), in: session) == nil)
-    }
-
-    @Test func eachKindHasItsOwnWording() {
-        let kinds = [
-            TabCloseConfirmation(closing: .agent(Self.agent), in: Self.session()),
-            TabCloseConfirmation(closing: .agent(Self.agent), in: Self.session(status: .running)),
-        ].compactMap { $0 }
-        #expect(Set(kinds.map(\.message)).count == 2)
-        #expect(kinds.allSatisfy { !$0.title.isEmpty && !$0.confirmLabel.isEmpty })
-    }
-
-    /// #1535: where ⇧⌘T brings the tab back, only a working agent's asks, and says so.
-    @Test func aTabThatCanReopenAsksOnlyWhileItsAgentWorks() throws {
-        #expect(TabCloseConfirmation(closing: .agent(Self.agent), in: Self.session(), canReopen: true) == nil)
-        for status in [SessionStatus.running, .waiting] {
-            let asked = try #require(TabCloseConfirmation(closing: .agent(Self.agent), in: Self.session(status: status), canReopen: true))
-            #expect(asked.kind == .workingAgent)
-            #expect(asked.message.contains("keeps working") && asked.message.contains("Reopen Closed Tab"))
-            #expect(!asked.message.contains("can't"))
+    /// ADR 0056: closing the tab closes the agent, so only one that would lose work asks.
+    @Test func onlyAWorkingAgentAsks() throws {
+        #expect(TabCloseConfirmation(closing: .agent(Self.agent), in: Self.session()) == nil)
+        for turn in [AgentTurnState.running, .waiting] {
+            var session = Self.session(status: .running)
+            session.agents[0].turn = turn
+            #expect(TabCloseConfirmation(closing: .agent(Self.agent), in: session)?.surface == .agent(Self.agent))
         }
+        var tasks = Self.session()
+        tasks.agents[0].runningTasks = 1
+        #expect(TabCloseConfirmation(closing: .agent(Self.agent), in: tasks) != nil, "background tasks are work")
+    }
+
+    @Test func aWorkingSiblingIsNoReasonToAsk() {
+        var session = Self.session(status: .running)
+        session.agents.append(Agent(id: AgentID(host: Self.host, local: "b"), conversationID: nil, previousConversationIDs: [], turn: .running))
+        #expect(TabCloseConfirmation(closing: .agent(Self.agent), in: session) == nil)
+    }
+
+    @Test func otherTabsAndAgentsNoLongerOpenCloseAtOnce() {
+        var session = Self.session(status: .running)
+        session.agents[0].turn = .running
+        for surface in [Surface.terminal(Self.shell), .diff, .settings, .tasks(Self.agent), .unknown(kind: "x", id: nil),
+                        .agent(AgentID(host: Self.host, local: "gone"))] {
+            #expect(TabCloseConfirmation(closing: surface, in: session) == nil)
+        }
+    }
+
+    @Test func itSaysWhatStopsAndNamesTheAgentAmongOthers() {
+        var session = Self.session()
+        let alone = TabCloseConfirmation(stopping: Self.agent, in: session)
+        #expect(alone.title == "Close the agent?" && alone.confirmLabel == "Stop and Close")
+        #expect(alone.message.contains("stops its turn and its background tasks"))
+        session.agents[0].title = "Fix login"
+        session.agents.append(Agent(id: AgentID(host: Self.host, local: "b"), conversationID: nil, previousConversationIDs: []))
+        #expect(TabCloseConfirmation(stopping: Self.agent, in: session).title == "Close “Fix login”?")
     }
 }

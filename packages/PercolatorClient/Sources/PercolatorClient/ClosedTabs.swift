@@ -4,7 +4,7 @@ import PercolatorProtocol
 /// A tab the person closed, with what opening it again needs (#1535): its record is gone from the session by then.
 public struct ClosedTab: Hashable, Sendable {
     public enum Content: Hashable, Sendable {
-        /// Agent, Tasks, Diff, Files, Settings: the same tab opens again.
+        /// Tasks, Diff, Files, Settings: the same tab opens again; an agent's: the agent itself does (`agent.reopen`).
         case surface(Surface)
         /// The last page; "" is a new tab (nothing loaded, or a page `browser.open` refuses).
         case browser(url: String)
@@ -48,12 +48,15 @@ public struct ClosedTab: Hashable, Sendable {
         return url
     }
 
-    /// Whether opening it would bring something back: its agent still exists and no open tab shows the same thing.
+    /// Whether opening it would bring something back: its agent is still held (closed; open for its Tasks) and no open tab
+    /// shows the same thing.
     /// `closing`: tabs the daemon closed that `session` may still list.
     public func canReopen(in session: Session, closing: Set<Surface> = []) -> Bool {
         switch content {
         case .surface(let surface):
-            if case .agent(let id) = surface, !session.agents.contains(where: { $0.id == id }) { return false }
+            if case .agent(let id) = surface {
+                return closing.contains(surface) || session.closedAgents?.contains { $0.id == id } == true
+            }
             if case .tasks(let id) = surface, !session.agents.contains(where: { $0.id == id }) { return false }
             return closing.contains(surface) || session.effectiveLayout.region(of: surface) == nil
         // The daemon answers these with the open tab showing the same thing: nothing would come back.

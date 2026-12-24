@@ -8,9 +8,12 @@ import PercolatorProtocol
 public struct CreatedSession: Sendable, Equatable {
     public var session: Session
     public var promptError: ProtocolError?
-    public init(session: Session, promptError: ProtocolError? = nil) {
+    /// The agent that got the prompt.
+    public var agentID: AgentID?
+    public init(session: Session, promptError: ProtocolError? = nil, agentID: AgentID? = nil) {
         self.session = session
         self.promptError = promptError
+        self.agentID = agentID ?? session.defaultAgent?.id
     }
 }
 
@@ -354,13 +357,16 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         setSession(session)
     }
 
-    private func setSession(_ session: Session) {
+    func setSession(_ session: Session) {
         applySessions([session.id: session])
+        for agent in session.agents where !agentWaiters.isEmpty { agentWaiters.removeValue(forKey: agent.id)?(session) }
         if let listed = listWaiters.removeValue(forKey: session.id) { listed(session) }
     }
 
     /// Called once when the session a create minted the id of is first listed (its event, or the answer if that came first).
     @ObservationIgnored private var listWaiters: [SessionID: @MainActor (Session) -> Void] = [:]
+    /// The same for an agent `createAgent` minted the id of.
+    @ObservationIgnored var agentWaiters: [AgentID: @MainActor (Session) -> Void] = [:]
 
     /// New sessions' first prompts until their conversations show them (`AgentSession.sending`).
     @ObservationIgnored public let startingPrompts = StartingPrompts()
@@ -927,7 +933,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         var startingAgent: AgentID?
         if let sessionID, first != nil || onListed != nil {
             listWaiters[sessionID] = { [weak self] session in
-                if let first, let agent = session.coreAgentID {
+                if let first, let agent = session.defaultAgent?.id {
                     startingAgent = agent
                     self?.startingPrompts.set(first, for: agent)
                 }

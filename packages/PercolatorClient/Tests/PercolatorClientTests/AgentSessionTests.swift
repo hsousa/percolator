@@ -211,23 +211,24 @@ import Testing
         #expect(source.recorded.calls == ["follow", "unsubscribe"])
     }
 
-    @Test func activityComesFromTheDaemonsSessionStatus() {
+    @Test func activityComesFromTheAgentsOwnTurn() {
         let exit = AgentExit(reason: .daemonRestart, message: nil, at: .distantPast)
-        func session(_ status: SessionStatus) -> Session {
+        func session(_ turn: AgentTurnState?, status: SessionStatus = .idle) -> Session {
             Session(
                 id: SessionID(host: HostID(rawValue: "t"), local: "s"), projectID: ProjectID(host: HostID(rawValue: "t"), local: "p"),
                 name: "s", workspace: .root, status: status,
-                agents: [Agent(id: Self.agent, conversationID: "c", previousConversationIDs: [], lastExit: exit)],
+                agents: [Agent(id: Self.agent, conversationID: "c", previousConversationIDs: [], lastExit: exit, turn: turn)],
                 createdAt: .distantPast, lastActivityAt: .distantPast
             )
         }
         #expect(AgentActivity(agent: Self.agent, in: session(.running)).isTurnActive)
         #expect(AgentActivity(agent: Self.agent, in: session(.waiting)).isTurnActive)
-        #expect(AgentActivity(agent: Self.agent, in: session(.idle)) == AgentActivity(isTurnActive: false, lastExit: exit))
-        #expect(AgentActivity(agent: Self.agent, in: session(.stopped)).lastExit == exit)
+        #expect(AgentActivity(agent: Self.agent, in: session(nil)) == AgentActivity(isTurnActive: false, lastExit: exit))
+        #expect(AgentActivity(agent: Self.agent, in: session(nil, status: .stopped)).lastExit == exit)
+        #expect(!AgentActivity(agent: Self.agent, in: session(nil, status: .running)).isTurnActive, "a sibling works")
         #expect(AgentActivity(agent: AgentID(host: HostID(rawValue: "t"), local: "other"), in: session(.running)) == AgentActivity())
-        #expect(AgentActivity(agent: Self.agent, in: session(.idle)).limit == nil)
-        var limited = session(.idle)
+        #expect(AgentActivity(agent: Self.agent, in: session(nil)).limit == nil)
+        var limited = session(nil)
         let limit = AgentLimit(kind: .weekly, resetsAt: Date(timeIntervalSince1970: 5))
         limited.agents[0].limit = limit
         #expect(AgentActivity(agent: Self.agent, in: limited).limit == limit)

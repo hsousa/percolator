@@ -82,6 +82,14 @@ enum PaletteFixtures {
         log.append("rename \(session) \(host.rawValue)")
         return nil
     }
+    func newAgent(in session: SessionID, region: LayoutRegion?, on host: HostRef) -> PalettePage? {
+        log.append("new-agent \(region?.rawValue ?? "auto") \(session) \(host.rawValue)")
+        return nil
+    }
+    func renameAgent(_ agent: AgentID, in session: SessionID, on host: HostRef) -> PalettePage? {
+        log.append("rename-agent \(agent) \(session) \(host.rawValue)")
+        return nil
+    }
     var forkable: Set<SessionID> = []
     func canFork(_ session: Session, on host: HostRef) -> Bool { forkable.contains(session.id) }
     func forkSession(_ session: SessionID, on host: HostRef) -> PalettePage? {

@@ -10,6 +10,8 @@ covers:
   - packages/PercolatorUI/Sources/PercolatorUI/Palette/ForkSession/*
   - packages/PercolatorProtocol/Sources/PercolatorProtocol/OpeningRegion.swift
   - apps/mac/Sources/Shell/TabCloseReveal.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/TabCloseConfirmation.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/Palette/RenameAgent/*
   - packages/PercolatorUI/Sources/PercolatorUI/ProgramIcons/ProgramIcon.swift
   - apps/mac/Sources/Shell/WorktreePoolSection.swift
   - apps/mac/Sources/Shell/WorktreeSetupSection.swift
@@ -121,6 +123,20 @@ Forking starts a new session from a point in an existing conversation.
 
 With Same workspace the fork works in the original's folder and branch. You cannot fork a session whose worktree folder has been removed.
 
+## Several agents in one session
+
+A session starts with one agent. On the Mac you can add more, and they work side by side in the same folder and branch.
+
+1. Press `⌘T` and choose New Agent.
+2. Pick its provider, account, model and mode as you would for a new session.
+3. Type its first message and press Return.
+
+The agent opens in a tab of its own, with its own conversation, account and settings. No agent is the main one: you can close any of them, including the last. A session without agents keeps its files, terminals and other tabs, and New Agent adds one again.
+
+A tab shows its provider's name while the agent is alone. With several, each is named after its first message. To name one yourself, choose Rename… in its tab's menu, or Rename Agent… in the command palette. Clear the name to go back to the automatic one.
+
+Agents in one session share the same files, so two of them can edit the same file. To keep their work apart, use a session with its own worktree for each.
+
 ## Child sessions
 
 An agent can start side-quest sessions of its own. A child gets its own worktree and runs its own agent. It reports back to the session that started it.
@@ -161,12 +177,12 @@ A terminal's tab shows the icon of the program running in it, such as Neovim, Do
 
 Drag a tab to move it between regions. Toggle the side region with Toggle Side Region (`⌥⌘S`) and the bottom region with Toggle Bottom Region (`⌘J`). Next Tab and Previous Tab are `⌥⌘]` and `⌥⌘[`.
 
-To close a tab, point at the selected tab of the region with keyboard focus: its icon turns into a close button. Hold `⌘` to get the button on any other tab you point at, or middle-click the tab. `⌘W` closes the tab you are in, and `⇧⌘W` closes the window. A session's main agent tab can't be closed. Closing the tab of another agent asks first while that agent is working; the agent keeps working either way.
+To close a tab, point at the selected tab of the region with keyboard focus: its icon turns into a close button. Hold `⌘` to get the button on any other tab you point at, or middle-click the tab. `⌘W` closes the tab you are in, and `⇧⌘W` closes the window. Closing an agent's tab closes the agent. If it is still working, or has background tasks running, Percolator asks first and then stops that work. Its conversation is kept.
 
-Reopen Closed Tab (`⇧⌘T`) brings back the last tab you closed in this window's session, in the same place. A browser tab comes back on its last page. A terminal comes back as a new shell, or a new run of its preset, because closing it ended its process. The list of closed tabs is forgotten when you quit.
+Reopen Closed Tab (`⇧⌘T`) brings back the last tab you closed in this window's session, in the same place. A browser tab comes back on its last page. A terminal comes back as a new shell, or a new run of its preset, because closing it ended its process. An agent comes back with its conversation, and messages still in its queue wait until you resume it. The list of closed tabs is forgotten when you quit.
 
 The region with keyboard focus has the tinted tab bar; in the others, tab titles and the underline are grey, and icons keep their colors. Click in a region to focus it, or move with `⌃⌘` and an arrow key: `⌃⌘←` and `⌃⌘→` between the left regions and the side region, `⌃⌘↑` and `⌃⌘↓` between the main and bottom regions. A hidden region is skipped with a beep.
 
 Each Mac keeps its own tab selection, window sizes and sidebar state. The layout of tabs itself belongs to the session, so another device sees the same tabs.
 
-New tabs: Open… (`⌘T`, in the region you are in), New Terminal, New Browser Tab, New Simulator Tab, Show Diff (`⌘D`), Show Files (`⇧⌘E`) and Show Tasks. See [Browser and simulator](/percolator/docs/guides/browser-and-simulator/).
+New tabs: Open… (`⌘T`, in the region you are in), which also has New Agent, New Terminal, New Browser Tab, New Simulator Tab, Show Diff (`⌘D`), Show Files (`⇧⌘E`) and Show Tasks. See [Browser and simulator](/percolator/docs/guides/browser-and-simulator/).

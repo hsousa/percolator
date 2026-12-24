@@ -80,7 +80,7 @@ private struct SimulatorTabContent: View {
                 guard let current = store.session(sessionID) else { return }
                 await WorkspaceActions(store: store, scene: scene).setSimulatorDevice(tabID, udid: udid, in: current)
             },
-            coreAgent: { store.session(sessionID)?.coreAgentID },
+            coreAgent: { store.session(sessionID)?.defaultAgent?.id },
             attach: { stored, agent in scene.attachToComposer(stored, agent: agent) },
             imageSize: { agent in ImageSizePolicy.effective(client: ImageSizeSetting.current(), agent: agent, store: store) },
             report: { scene.errorMessage = $0 },

@@ -106,7 +106,7 @@ struct RootView: View {
                 // Looked up again: the tab bar's copy of the session may be stale by now.
                 guard let session = host.store.session(confirmation.sessionID) else { return }
                 let actions = WorkspaceActions(store: host.store, scene: scene)
-                Task { await actions.close(confirmation.surface, in: session) }
+                Task { await actions.close(confirmation.surface, stoppingWork: true, in: session) }
             }
             .accessibilityIdentifier("tab-close-confirm")
             Button("Cancel", role: .cancel) { scene.closeConfirmation = nil }
@@ -490,6 +490,17 @@ private struct SceneSideEffects: View {
             .onChange(of: scene.renameRequest) { _, request in
                 guard request != nil, let id = scene.takeRenameRequest() else { return }
                 PaletteLauncher.openRename(id, app: app, scene: scene, window: nil)
+            }
+            // New Agent and Rename Agent (#1454): the same palette, on their pages.
+            .onChange(of: scene.newAgentRequest) { _, request in
+                guard let request else { return }
+                scene.newAgentRequest = nil
+                PaletteLauncher.openNewAgent(in: request, app: app, scene: scene, window: nil) { openSettings() }
+            }
+            .onChange(of: scene.agentRenameRequest) { _, request in
+                guard let request else { return }
+                scene.agentRenameRequest = nil
+                PaletteLauncher.openRename(agent: request, app: app, scene: scene, window: nil)
             }
             // Fork from Here (#147, #917): the same palette, on the Fork Session step at that reply.
             .onChange(of: scene.forkRequest) { _, request in

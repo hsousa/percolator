@@ -9,17 +9,17 @@ import PercolatorProtocol
         var session = Fixtures.session("main", in: project)
         let agent = session.agents[0].id
         let started = Date(timeIntervalSince1970: 1_800_000_000)
-        session.status = .running
+        session.agents[0].turn = .running
         session.agents[0].turnStartedAt = started
         var activity = AgentActivity(agent: agent, in: session)
         #expect(activity.isTurnActive && !activity.isWaiting)
         #expect(activity.turnStartedAt == started)
 
-        session.status = .waiting
+        session.agents[0].turn = .waiting
         activity = AgentActivity(agent: agent, in: session)
         #expect(activity.isTurnActive && activity.isWaiting)
 
-        session.status = .idle
+        session.agents[0].turn = nil
         session.agents[0].turnStartedAt = nil
         activity = AgentActivity(agent: agent, in: session)
         #expect(!activity.isTurnActive && !activity.isWaiting)

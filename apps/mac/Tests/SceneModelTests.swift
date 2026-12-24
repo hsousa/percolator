@@ -968,7 +968,7 @@ import Testing
         model.trustReview = Self.review
         model.requestNewSession(in: session.projectID)
         model.tintProject = session.projectID
-        model.closeConfirmation = TabCloseConfirmation(closing: .agent(agent), in: session)
+        model.closeConfirmation = TabCloseConfirmation(stopping: agent, in: session)
         model.confirmingArchive = SceneModel.ArchiveAsk(session: session)
         model.dirtyArchive = SceneModel.PendingArchive(session: session, refusal: ArchiveRefusal(.uncommittedChanges, session: session))
         model.childArchive = SceneModel.ChildArchive(
@@ -1313,8 +1313,9 @@ import Testing
         model.didCreate(created, prompt: nil)
         #expect(model.state.draft(for: agent) == "")
         #expect(model.startErrors[agent] == ErrorMessage.text(for: error))
-        var noAgent = created
-        noAgent.session.agents = []
+        var empty = created.session
+        empty.agents = []
+        let noAgent = CreatedSession(session: empty, promptError: error)
         let other = SceneModel()
         other.didCreate(noAgent, prompt: "Fix it")
         #expect(other.selectedSessionID == created.session.id)
@@ -1407,6 +1408,9 @@ import Testing
         sessionID: SessionID?, onListed: (@MainActor (Session) -> Void)?
     ) async throws -> CreatedSession {
         await createGate?()
+        throw ProtocolError(code: .internalError, message: "not in these tests")
+    }
+    func createAgent(_ params: AgentCreateParams, onListed: (@MainActor (Session) -> Void)?) async throws -> CreatedSession {
         throw ProtocolError(code: .internalError, message: "not in these tests")
     }
 }

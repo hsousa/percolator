@@ -257,14 +257,14 @@ import PercolatorProtocol
     @Test func anInsertOfTextAnswersItForTheMainAgentsComposer() async throws {
         let (rig, tab) = try await Self.opened()
         defer { rig.f.temp.remove() }
-        let agent = try #require(rig.session.coreAgentID)
+        let agent = try #require(rig.session.defaultAgent?.id)
         #expect(try effect(await click(rig, tab, Self.note)) == .insert(PanelComposerInsert(agentID: agent, content: .text("See #12 "))))
     }
 
     @Test func anInsertOfAPathStoresTheFileForTheAgentAndOutsideTheReadScopeIsRefused() async throws {
         let (rig, tab) = try await Self.opened()
         defer { rig.f.temp.remove() }
-        let agent = try #require(rig.session.coreAgentID)
+        let agent = try #require(rig.session.defaultAgent?.id)
         let bytes = try Data(contentsOf: rig.f.repo.appending(path: "README.md"))
         guard case .insert(let insert)? = try effect(await click(rig, tab, Self.attach)), case .attachment(let info) = insert.content else {
             Issue.record("no attachment")

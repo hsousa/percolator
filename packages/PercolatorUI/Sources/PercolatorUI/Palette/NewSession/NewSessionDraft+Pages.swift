@@ -6,10 +6,15 @@ import PercolatorProtocol
 /// goes back to the page.
 public extension NewSessionDraft {
     static let pageID = "new-session"
+    static let agentPageID = "new-agent"
 
-    /// The page ⌘N opens on.
+    /// The page ⌘N (New Agent: Open…'s row) opens on.
     var page: PalettePage {
-        PalettePage(id: Self.pageID, title: String(localized: "New Session", bundle: #bundle), content: .newSession(self))
+        PalettePage(id: sessionID == nil ? Self.pageID : Self.agentPageID, title: pageTitle, content: .newSession(self))
+    }
+
+    private var pageTitle: String {
+        sessionID == nil ? String(localized: "New Session", bundle: #bundle) : String(localized: "New Agent", bundle: #bundle)
     }
 
     /// project ▾: every project on the host, the current one checked.
@@ -65,7 +70,7 @@ public extension NewSessionDraft {
 
     /// ⌘K on New Session: its options, each a list step (the keyboard's way to what the header and status bar offer).
     var optionsItem: PaletteItem {
-        var actions = [
+        var actions = sessionID != nil ? [] : [
             PaletteAction(id: "project", title: String(localized: "Project…", bundle: #bundle), symbol: "folder", effect: .push(projectPage)),
             PaletteAction(
                 id: "workspace", title: String(localized: "Workspace…", bundle: #bundle), symbol: "arrow.triangle.branch",
@@ -88,7 +93,7 @@ public extension NewSessionDraft {
         if model.showsModes {
             actions.append(PaletteAction(id: "mode", title: String(localized: "Mode…", bundle: #bundle), symbol: "hand.raised", effect: .push(modePage(model))))
         }
-        return PaletteItem(id: Self.pageID, title: String(localized: "New Session", bundle: #bundle), section: Self.pageID, actions: actions)
+        return PaletteItem(id: Self.pageID, title: pageTitle, section: Self.pageID, actions: actions)
     }
 
     /// Provider: one row per provider and account, led by the provider's mark and named after it (an unavailable

@@ -10,7 +10,6 @@ struct WorkspaceFacts: Equatable {
     struct Tab: Equatable {
         let surface: Surface
         let presentation: TabPresentation
-        let isCloseable: Bool
         /// The regions the context menu's Move items offer (`TabMoveMenu.items`).
         let moveTargets: [LayoutRegion]
     }
@@ -28,7 +27,8 @@ struct WorkspaceFacts: Equatable {
     let projectTint: String?
     private let tabs: [LayoutRegion: [Tab]]
 
-    init(session: Session, projects: [Project]) {
+    /// `providers`: the host's, naming agent tabs.
+    init(session: Session, projects: [Project], providers: [ProviderInfo]) {
         let project = projects.first { $0.id == session.projectID }
         let layout = session.effectiveLayout
         sessionID = session.id
@@ -46,8 +46,7 @@ struct WorkspaceFacts: Equatable {
         tabs = Dictionary(uniqueKeysWithValues: LayoutRegion.allCases.map { region in
             (region, layout.surfaces(in: region).map { surface in
                 Tab(
-                    surface: surface, presentation: TabPresentation(surface: surface, session: session),
-                    isCloseable: session.canClose(surface),
+                    surface: surface, presentation: TabPresentation(surface: surface, session: session, providers: providers),
                     moveTargets: TabMoveMenu.items(surface: surface, in: layout)
                 )
             })

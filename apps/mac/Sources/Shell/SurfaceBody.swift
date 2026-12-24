@@ -28,10 +28,16 @@ struct SurfaceBody: View {
     private func content(_ session: Session) -> some View {
         switch surface {
         case nil:
-            ContentUnavailableView(
-                "No Open Tabs", systemImage: "rectangle.dashed",
-                description: Text("Press ⌘T to open a tab or ⌘D for the diff.")
-            )
+            ContentUnavailableView {
+                Label("No Open Tabs", systemImage: "rectangle.dashed")
+            } description: {
+                Text("Press ⌘T to open an agent, a terminal or any other tab, or ⌘D for the diff.")
+            } actions: {
+                if session.status != .archived {
+                    Button("New Agent") { scene.newAgentRequest = session.id }
+                        .accessibilityIdentifier("main-region-new-agent")
+                }
+            }
             .emptyStateFill()
         case .agent(let id)?:
             // No `.id`: one surface and transcript table for every agent this region shows (ADR 0016).

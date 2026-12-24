@@ -12,7 +12,7 @@ import Testing
     let actions = FakePaletteActions()
     let current = SessionID(host: F.localID, local: "s1")
     let agent = AgentID(host: F.localID, local: "a-s1")
-    static let agentRows = ["Change Model…", "Change Effort…", "Change Permission Mode…", "Compact Conversation", "Clear Conversation"]
+    static let agentRows = ["Change Model…", "Change Effort…", "Change Permission Mode…", "Rename Agent…", "Compact Conversation", "Clear Conversation"]
 
     init() {
         source.projects[.local] = [F.project("p", name: "App")]
@@ -57,6 +57,16 @@ import Testing
 
     @Test func noRowsWithoutTheAgentsFacts() {
         #expect(titles().isEmpty, "not connected")
+    }
+
+    /// #1454: the focused agent's name; a host without the page offers none.
+    @Test func renameActsOnTheFocusedAgent() throws {
+        source.agents[agent] = Self.facts(agent)
+        guard case .pushPage(let make)? = try row("Rename Agent…").actions.first?.effect else { return #expect(Bool(false), "no page") }
+        _ = make()
+        #expect(actions.log == ["rename-agent \(agent) \(current) local"])
+        actions.capabilities = .all.subtracting(.agents)
+        #expect(!titles().contains("Rename Agent…"))
     }
 
     @Test func destructiveSessionRowsStayLast() {
@@ -122,12 +132,12 @@ import Testing
 
     @Test func anUnavailableProviderOffersNeitherCompactNorClear() {
         source.agents[agent] = Self.facts(agent, disabled: .providerUnavailable)
-        #expect(titles() == Array(Self.agentRows.prefix(3)))
+        #expect(titles() == Array(Self.agentRows.prefix(4)))
     }
 
     @Test func aCommandTheProviderDoesNotListIsNotOffered() {
         source.agents[agent] = Self.facts(agent, known: ["help"])
-        #expect(titles() == Array(Self.agentRows.prefix(3)))
+        #expect(titles() == Array(Self.agentRows.prefix(4)))
     }
 
     @Test func compactAndClearRunTheirCommands() throws {

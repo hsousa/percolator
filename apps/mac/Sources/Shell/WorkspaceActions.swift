@@ -103,7 +103,7 @@ struct WorkspaceActions {
 
     /// Shows `agent`'s tab in this window (#394: a simulator screenshot just landed in its draft): un-collapses its
     /// region and selects and focuses it. A tab already on screen, a session gone or an agent tab its layout lacks
-    /// changes nothing (agent tabs are never opened: the daemon never closes them).
+    /// changes nothing (an agent has a tab while it is open).
     func revealAgent(_ agent: AgentID, in sessionID: SessionID) async {
         guard let session = store.session(sessionID) else { return }
         let surface = Surface.agent(agent)
@@ -293,9 +293,9 @@ struct WorkspaceActions {
     }
 
     /// The person closes a tab (⌘W, its close button, middle click, its menu): at once, or asks first (the window's
-    /// alert) while its agent works.
+    /// alert) when it is a working agent's.
     func requestClose(_ surface: Surface, in session: Session) {
-        if let confirmation = TabCloseConfirmation(closing: surface, in: session, canReopen: true) {
+        if let confirmation = TabCloseConfirmation(closing: surface, in: session) {
             scene.closeConfirmation = confirmation
         } else {
             Task { await close(surface, in: session) }
@@ -304,22 +304,30 @@ struct WorkspaceActions {
 
     /// Closes a tab; the last tab of a shown bottom/side region collapses it (`TabClose`). A terminal is closed through
     /// `terminal.close` (its tab goes with it), so its region collapses in a second `layout.apply` after that answer;
-    /// every other tab closes and collapses in one batch. A shown tab hands over to its neighbour first (#1535), so the
-    /// next ⌘W closes that one; a closed tab is kept for Reopen Closed Tab.
-    func close(_ surface: Surface, in session: Session) async {
+    /// an agent's the same through `agent.close` (ADR 0056: the agent closes with its tabs; one the daemon says works asks,
+    /// `stoppingWork` is that answer); every other tab closes and collapses in one batch. A shown tab hands over to its
+    /// neighbour first (#1535), so the next ⌘W closes that one; a closed tab is kept for Reopen Closed Tab.
+    func close(_ surface: Surface, stoppingWork: Bool = false, in session: Session) async {
         guard scene.closingTabs[session.id, default: []].insert(surface).inserted else { return }
-        let closing = scene.closingTabs[session.id] ?? []
+        // An agent's Tasks tab goes with it.
+        let leaving: Set<Surface> = if case .agent(let id) = surface { [surface, .tasks(id)] } else { [surface] }
+        let closing = (scene.closingTabs[session.id] ?? []).union(leaving)
         // Planned on the store's current copy: another tab may have left the region since the view's copy.
         let session = store.session(session.id) ?? session
         // Without the tabs already on their way out, or closing a region's last two would leave it open and empty.
         var layout = session.effectiveLayout
         for region in LayoutRegion.allCases {
-            layout.setSurfaces(layout.surfaces(in: region).filter { $0 == surface || !closing.contains($0) }, in: region)
+            layout.setSurfaces(layout.surfaces(in: region).filter { leaving.contains($0) || !closing.contains($0) }, in: region)
         }
         let closed = ClosedTab(closing: surface, in: session)
-        let handedOver = handOver(surface, in: session)
+        let handedOver = handOver(surface, closing: closing, in: session)
         do {
-            if case .terminal(let id) = surface {
+            if case .agent(let id) = surface {
+                let emptying = TabClose.emptying(removing: leaving, from: layout)
+                try await store.closeAgent(id, force: stoppingWork)
+                if let closed { scene.closedTabs.add(closed, in: session.id) }
+                if !emptying.isEmpty { _ = try await store.applyLayout(emptying, to: session.id) }
+            } else if case .terminal(let id) = surface {
                 let emptied = TabClose.emptiedRegion(removing: surface, from: layout)
                 try await store.closeTerminal(id)
                 if let closed { scene.closedTabs.add(closed, in: session.id) }
@@ -337,16 +345,20 @@ struct WorkspaceActions {
             if let handedOver, let current = store.session(session.id), scene.selection(in: current)[handedOver.region] == handedOver.to {
                 if handedOver.hadFocus { scene.select(surface, in: current) } else { scene.state.select(surface, in: current) }
             }
-            scene.errorMessage = ErrorMessage.text(for: error)
+            if case .agent(let id) = surface, (error as? ProtocolError)?.code == .workRunning {
+                scene.closeConfirmation = TabCloseConfirmation(stopping: id, in: store.session(session.id) ?? session)
+            } else {
+                scene.errorMessage = ErrorMessage.text(for: error)
+            }
         }
     }
 
     /// Shows the neighbour of `surface` when `surface` is its region's shown tab, with the focus if it had it. Nil: not
     /// shown, or no tab left there.
-    private func handOver(_ surface: Surface, in session: Session) -> (region: LayoutRegion, to: Surface, hadFocus: Bool)? {
+    private func handOver(_ surface: Surface, closing: Set<Surface>, in session: Session) -> (region: LayoutRegion, to: Surface, hadFocus: Bool)? {
         let layout = session.effectiveLayout
         guard let region = layout.region(of: surface), scene.selection(in: session)[region] == surface,
-              let next = TabClose.neighbour(of: surface, in: layout, closing: scene.closingTabs[session.id] ?? []) else { return nil }
+              let next = TabClose.neighbour(of: surface, in: layout, closing: closing) else { return nil }
         let hadFocus = scene.focusedSurface(in: session) == surface
         if hadFocus { scene.select(next, in: session) } else { scene.state.select(next, in: session) }
         return (region, next, hadFocus)
@@ -359,7 +371,12 @@ struct WorkspaceActions {
         let session = store.session(session.id) ?? session
         guard let closed = scene.closedTabs.takeLast(in: session, closing: scene.closingTabs[session.id] ?? []) else { return }
         let wasOpen = Set(LayoutRegion.allCases.flatMap(session.effectiveLayout.surfaces)).subtracting(scene.closingTabs[session.id] ?? [])
-        let isSurface = if case .surface = closed.content { true } else { false }
+        // Opened by its layout op alone; an agent comes back first (`agent.reopen`).
+        let isSurface = switch closed.content {
+        case .surface(.agent): false
+        case .surface: true
+        default: false
+        }
         var isMade = false
         let reveal: [LayoutOp] = closed.region == .main ? [] : [.setCollapsed(closed.region, false)]
         do {
@@ -383,6 +400,9 @@ struct WorkspaceActions {
     /// The tab `closed` opens as: a record the daemon makes again, or the surface itself (opened by its layout op).
     private func open(_ closed: ClosedTab, in session: Session) async throws -> Surface {
         switch closed.content {
+        case .surface(.agent(let id)):
+            try await store.reopenAgent(id)
+            return .agent(id)
         case .surface(let surface): return surface
         case .browser(let url): return .browser(try await store.openBrowser(session: session.id, url: url, region: closed.region))
         case .preview(let path): return .preview(try await store.openPreviewTab(session: session.id, path: path, region: closed.region).id)

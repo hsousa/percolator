@@ -32,9 +32,9 @@ public enum PaletteOpenKind: String, CaseIterable, Hashable, Sendable {
     public var newTabKind: NewTabKind? { NewTabKind(rawValue: rawValue) }
 }
 
-/// The palette's Open… (#1428): everything the window's session can open, the host's built-in tabs then its panels, with
-/// a destination chip (Auto / Tab / Side / Bottom, ⇥ cycles it). A panel with props its `panel.json` asks for
-/// (`ask`, #1486) shows them on a form first.
+/// The palette's Open… (#1428): everything the window's session can open, New Agent (#1454), the host's built-in tabs, its
+/// panels, with a destination chip (Auto / Tab / Side / Bottom, ⇥ cycles it). A panel with props its `panel.json` asks
+/// for (`ask`, #1486) shows them on a form first.
 /// Panels load once per palette (`prepare`); one whose `panel.json` doesn't parse isn't offered.
 @MainActor public final class OpenPalettePlugin: PalettePlugin {
     public static let section = PaletteSection(id: "open", title: paletteText("Open"), order: 25)
@@ -95,7 +95,19 @@ public enum PaletteOpenKind: String, CaseIterable, Hashable, Sendable {
                     .run { actions.open(kind, region: region, in: session, on: host) }
                 })
         }
-        return kinds + panels.map { panelItem($0, session: session, host: host, destination: destination) }
+        return newAgent(session: session, host: host, destination: destination) + kinds + panels.map { panelItem($0, session: session, host: host, destination: destination) }
+    }
+
+    /// New Agent's composer; its agents are never listed here, open (a tab to click) or closed (⇧⌘T, history search).
+    private func newAgent(session: SessionID, host: HostRef, destination: PaletteDestination) -> [PaletteItem] {
+        guard actions.capabilities.contains(.agents) else { return [] }
+        let actions = actions
+        return [PaletteItem(
+            id: "open:\(host.rawValue):agent", title: paletteText("New Agent"), symbol: "sparkles", section: Self.section.id,
+            keywords: ["chat", "conversation"],
+            actions: Self.actions(from: destination, symbol: "sparkles") { region in
+                .pushPage { actions.newAgent(in: session, region: region, on: host) }
+            })]
     }
 
     /// ↵ opens at the chip's destination; ⌘K also lists each other place (Tab, Side, Bottom).

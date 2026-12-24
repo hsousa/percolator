@@ -47,7 +47,7 @@ import Testing
     }
 }
 
-/// Which agent Fork Session… forks without a click on a reply (#917, #1084): the focused one, else the first.
+/// Which agent Fork Session… forks without a click on a reply (#917, #1084): the focused one, else the default one.
 @Suite(.timeLimit(.minutes(1))) struct ForkPointAgentTests {
     private static let host = HostID(rawValue: "h")
     private static let first = Agent(id: AgentID(host: host, local: "a1"), conversationID: nil, previousConversationIDs: [])
@@ -62,12 +62,15 @@ import Testing
         #expect(ForkPoint.agent(of: Self.session([Self.first, Self.second]), focus: .agent(Self.second.id))?.id == Self.second.id)
     }
 
-    @Test func withoutAFocusedAgentTheFirstForks() {
+    @Test func withoutAFocusedAgentTheDefaultOneForks() {
         let session = Self.session([Self.first, Self.second])
         #expect(ForkPoint.agent(of: session, focus: nil)?.id == Self.first.id)
         #expect(ForkPoint.agent(of: session, focus: .diff)?.id == Self.first.id, "a focused tab that isn't an agent")
         let gone = AgentID(host: Self.host, local: "gone")
         #expect(ForkPoint.agent(of: session, focus: .agent(gone))?.id == Self.first.id, "a focus on an agent no longer there")
+        var prompted = Self.second
+        prompted.promptedAt = .now
+        #expect(ForkPoint.agent(of: Self.session([Self.first, prompted]), focus: nil)?.id == Self.second.id, "the one last prompted")
     }
 
     /// The row menu's cheap check (#1084): no transcript is built, only the provider and a conversation to fork.

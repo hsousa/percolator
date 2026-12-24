@@ -28,7 +28,7 @@ import Testing
     static let project = Project(id: projectID, name: "demo", path: "/tmp/demo", isGitRepository: true)
 
     static func facts(_ session: Session) -> WorkspaceFacts {
-        WorkspaceFacts(session: session, projects: [project])
+        WorkspaceFacts(session: session, projects: [project], providers: [])
     }
 
     // MARK: WorkspaceFacts
@@ -62,15 +62,25 @@ import Testing
         #expect(Self.facts(moved) != base, "the layout")
     }
 
-    @Test func eachRegionsTabsFollowTheLayoutWithTheirPresentationAndCloseRule() {
+    @Test func eachRegionsTabsFollowTheLayoutWithTheirPresentation() {
         let facts = Self.facts(Self.session(agents: [Self.core, Self.second]))
         let main = facts.tabs(in: .main)
         #expect(main.map(\.surface) == [.agent(Self.core), .agent(Self.second), .settings])
-        #expect(main.map(\.isCloseable) == [false, false, true], "an agent's tab goes with its agent, never by the layout")
         #expect(main.map(\.presentation) == main.map { TabPresentation(surface: $0.surface, session: Self.session(agents: [Self.core, Self.second])) })
         #expect(main.map(\.moveTargets) == main.map { TabMoveMenu.items(surface: $0.surface, in: facts.layout) })
         #expect(facts.tabs(in: .bottom).map(\.surface) == [.terminal(Self.terminal)])
         #expect(facts.tabs(in: .side).isEmpty)
+    }
+
+    /// #1454: an agent's tab reads its own name, else its provider's.
+    @Test func anAgentsTabIsNamedAfterItselfElseItsProvider() {
+        var session = Self.session(agents: [Self.core, Self.second])
+        session.agents[1].name = "Fix the tests"
+        let claude = ProviderInfo(id: .claude, displayName: "Claude", available: true)
+        let facts = WorkspaceFacts(session: session, projects: [Self.project], providers: [claude])
+        #expect(facts.tabs(in: .main).map(\.presentation.title) == ["Claude", "Fix the tests", "Settings"])
+        session.agents[1].name = "Docs"
+        #expect(WorkspaceFacts(session: session, projects: [Self.project], providers: [claude]) != facts, "a rename redraws the bar")
     }
 
     /// #893: every session is titled by its own name, its project in the subtitle.
@@ -83,7 +93,7 @@ import Testing
     }
 
     @Test func withoutItsProjectTheTitleIsTheSessionsName() {
-        let facts = WorkspaceFacts(session: Self.session(), projects: [])
+        let facts = WorkspaceFacts(session: Self.session(), projects: [], providers: [])
         #expect(facts.title == "fix-login")
         #expect(facts.subtitle.isEmpty)
     }
@@ -91,16 +101,16 @@ import Testing
     /// #1511: the toolbar title's mark is the sidebar tile's: the project's resolved icon and shown tint.
     @Test func theProjectMarkIsTheSidebarTiles() {
         var project = Self.project
-        #expect(WorkspaceFacts(session: Self.session(), projects: [project]).projectIcon == .default)
+        #expect(WorkspaceFacts(session: Self.session(), projects: [project], providers: []).projectIcon == .default)
         project.settings = ProjectSettings(
             entries: [.tint: ProjectSettingEntry(user: .string("#112233"))], resolvedIcon: .symbol("hammer"))
-        let facts = WorkspaceFacts(session: Self.session(), projects: [project])
+        let facts = WorkspaceFacts(session: Self.session(), projects: [project], providers: [])
         #expect(facts.projectIcon == PercolatorUI.ProjectIcon(resolved: project.settings?.effectiveIcon))
         #expect(facts.projectIcon == .symbol("hammer"))
         #expect(facts.projectTint == ProjectTint.shown(project.settings))
         #expect(facts.projectTint == "#112233")
         #expect(facts != Self.facts(Self.session()), "a new icon redraws the title")
-        #expect(WorkspaceFacts(session: Self.session(), projects: []).projectIcon == .default, "without its project, the default tile")
+        #expect(WorkspaceFacts(session: Self.session(), projects: [], providers: []).projectIcon == .default, "without its project, the default tile")
     }
 
     /// #1511: the toolbar draws the branch alone (the mark stands for the project); the window's subtitle keeps the
@@ -143,7 +153,7 @@ import Testing
         context.agents[0].context = ContextUsage(usedTokens: 5000, windowTokens: 200_000)
         #expect(Self.inputs(context, store: store) != base, "the status bar's context usage")
         var running = Self.session()
-        running.status = .running
+        running.agents[0].turn = .running
         #expect(Self.inputs(running, store: store) != base, "the activity")
         #expect(Self.inputs(Self.session(), store: store, startError: "No") != base, "the start error")
         #expect(Self.inputs(Self.session(agents: []), store: store).statusBar == nil, "an agent being removed has no status bar")

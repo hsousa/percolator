@@ -41,10 +41,13 @@ public struct TabPresentation: Equatable, Sendable {
         return name.isEmpty || name == "/" ? nil : name
     }
 
-    public init(surface: Surface, session: Session) {
+    /// `providers`: the host's, for an agent's name (`Agent` until they are reported).
+    public init(surface: Surface, session: Session, providers: [ProviderInfo] = []) {
         switch surface {
-        case .agent:
-            title = String(localized: "Agent", bundle: #bundle)
+        case .agent(let id):
+            // Its own name (`Session.name(of:)`), else its provider's.
+            let provider = session.agents.first { $0.id == id }.flatMap { agent in providers.first { $0.id == agent.resolvedProvider } }
+            title = session.name(of: id) ?? provider.map { ProviderDisplay.name(for: $0) } ?? String(localized: "Agent", bundle: #bundle)
             symbol = "sparkles"
             isExited = false
         case .diff:

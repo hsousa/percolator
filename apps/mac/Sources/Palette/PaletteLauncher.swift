@@ -72,6 +72,23 @@ import SwiftUI
         open(page, app: app, scene: scene, window: window)
     }
 
+    /// Opens `window`'s palette on New Agent (#1454) for `session` (`newAgentPage`), as `openNewSession`.
+    static func openNewAgent(
+        in session: SessionID, app: AppModel, scene: SceneModel, window: NSWindow?, openSettings: @escaping @MainActor () -> Void
+    ) {
+        guard let window = paletteParent(window),
+              let page = newAgentPage(in: session, region: nil, app: app, scene: scene, window: window, openSettings: openSettings) else { return }
+        open(page, app: app, scene: scene, window: window)
+    }
+
+    /// Opens `window`'s palette on Rename Agent (#1454); nothing opens when it is closed.
+    static func openRename(agent: AgentID, app: AppModel, scene: SceneModel, window: NSWindow?) {
+        let store = app.shownScope(for: scene.selectedHost).store
+        guard let window = paletteParent(window), let session = store.sessions.first(where: { $0.agents.contains { $0.id == agent } }),
+              let page = MacPaletteActions.renamePage(for: agent, in: session, store: store) else { return }
+        open(page, app: app, scene: scene, window: window)
+    }
+
     /// Opens `window`'s palette on Fork Session (#917) at `request`'s reply; nothing opens when the session is gone.
     static func openFork(_ request: ForkRequest, app: AppModel, scene: SceneModel, window: NSWindow?) {
         let host = app.shownScope(for: scene.selectedHost)
@@ -165,18 +182,7 @@ import SwiftUI
         guard case .connected = host.store.connection,
               let draft = scene.newSessionDraft(on: host.ref, source: host.store, for: request, fallback: fallback) else { return nil }
         let ref = host.ref
-        let showing = { [weak window, weak draft] () -> PaletteModel? in
-            guard let window, let draft, let model = PalettePresenter.shared.model(over: window), model.newSession === draft else { return nil }
-            return model
-        }
-        // A commit closes the palette at once; its answer then still opens the session (only a palette dismissed
-        // BEFORE the commit leaves the session just listed, #267).
-        let committed = Committed()
-        draft.onCommitted = {
-            guard let model = showing() else { return }
-            committed.value = true
-            model.close()
-        }
+        let (showing, committed) = wire(draft, app: app, scene: scene, window: window, openSettings: openSettings)
         // The session's row is in the sidebar: open it now, not after the answer (the prompt start and naming follow).
         draft.onListed = { [weak scene] session in
             guard committed.value || showing() != nil else { return }
@@ -189,12 +195,57 @@ import SwiftUI
             scene?.didCreate(created, prompt: prompt, on: ref)
             showing()?.close()
         }
+        return draft.page
+    }
+
+    /// New Agent's page for `session` (#1454), opened from Open… or the empty main region: the window's draft for it. The
+    /// agent's tab opens (in `region`, nil: main) once listed, under the same rules as New Session's.
+    static func newAgentPage(
+        in session: SessionID, region: LayoutRegion?, app: AppModel, scene: SceneModel, window: NSWindow?,
+        openSettings: @escaping @MainActor () -> Void
+    ) -> PalettePage? {
+        let host = app.shownScope(for: scene.selectedHost), ref = host.ref
+        guard let window = paletteParent(window), case .connected = host.store.connection,
+              let target = host.store.session(session), target.status != .archived else { return nil }
+        let draft = scene.newAgentDrafts.draft(in: target, on: ref, source: host.store)
+        draft.region = region
+        let (showing, committed) = wire(draft, app: app, scene: scene, window: window, openSettings: openSettings)
+        draft.onAgentListed = { [weak scene, weak draft, store = host.store] agent, session in
+            guard committed.value || showing() != nil else { return }
+            let region = draft?.region
+            Task { await scene?.didList(agent, in: session, region: region, on: ref, store: store) }
+        }
+        draft.onCreated = { [weak scene] created, prompt in
+            committed.value = false
+            scene?.didCreateAgent(created, prompt: prompt, on: ref)
+            showing()?.close()
+        }
+        return draft.page
+    }
+
+    /// What both composers' pages share: a commit closes the palette at once, and a refusal it no longer shows goes to the
+    /// window's alert. Answers the palette showing `draft` (nil: none) and whether a commit closed it: its answer then still
+    /// opens what it made (only a palette dismissed BEFORE the commit leaves it just listed, #267).
+    private static func wire(
+        _ draft: NewSessionDraft, app: AppModel, scene: SceneModel, window: NSWindow, openSettings: @escaping @MainActor () -> Void
+    ) -> (showing: @MainActor () -> PaletteModel?, committed: Committed) {
+        let ref = draft.host
+        let showing = { @MainActor [weak window, weak draft] () -> PaletteModel? in
+            guard let window, let draft, let model = PalettePresenter.shared.model(over: window), model.newSession === draft else { return nil }
+            return model
+        }
+        let committed = Committed()
+        draft.onCommitted = {
+            guard let model = showing() else { return }
+            committed.value = true
+            model.close()
+        }
         draft.onRefused = { [weak scene] text in
             committed.value = false
             if showing() == nil { scene?.errorMessage = text }
         }
         draft.onSetUp = { [weak app] provider in app?.openAgentsSettings(host: ref, provider: provider, open: openSettings) }
-        return draft.page
+        return (showing, committed)
     }
 
     /// The window a palette goes over: `window`, else the key one; a palette row asking: its panel is key, the window is

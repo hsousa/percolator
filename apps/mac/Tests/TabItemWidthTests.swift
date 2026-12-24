@@ -22,10 +22,10 @@ import Testing
         previewTabs: [PreviewTab(id: preview, path: "/tmp/\(longTitle.replacingOccurrences(of: " ", with: "-")).md")]
     )
 
-    private func width(of surface: Surface, closeable: Bool = true, in session: Session = Self.session) -> CGFloat {
+    private func width(of surface: Surface, in session: Session = Self.session) -> CGFloat {
         let item = TabItem(
             surface: surface, presentation: TabPresentation(surface: surface, session: session),
-            isSelected: false, isRegionFocused: true, isCloseable: closeable, moveTargets: [], select: {}, close: {}, move: { _ in }
+            isSelected: false, isRegionFocused: true, moveTargets: [], select: {}, close: {}, move: { _ in }
         )
         // Like the tab bar: a horizontal ScrollView proposes no width, so the tab takes its ideal width.
         let view = NSHostingView(rootView: item.fixedSize())
@@ -45,10 +45,6 @@ import Testing
 
     @Test func aShortTitleKeepsItsNaturalWidth() {
         #expect(width(of: .files) < TabItem.maxWidth - 40)
-    }
-
-    @Test func aCloseableTabIsAsWideAsAnyOther() {
-        #expect(width(of: .files, closeable: true) == width(of: .files, closeable: false))
     }
 
     /// #1393: the program icon takes the terminal glyph's room.

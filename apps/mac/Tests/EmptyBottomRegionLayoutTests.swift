@@ -26,7 +26,7 @@ import Testing
         app.hosts.startAll()
         #expect(await F.eventually { app.store.session(session.id) != nil })
         let project = Project(id: session.projectID, name: "demo", path: "/tmp/demo", isGitRepository: true)
-        let facts = WorkspaceFacts(session: session, projects: [project])
+        let facts = WorkspaceFacts(session: session, projects: [project], providers: [])
         let scene = SceneModel()
         scene.selectedSessionID = session.id
         let frames = TabDropFrames()

@@ -181,10 +181,11 @@ struct TabBar: View {
         let surface = entry.surface
         return TabItem(
             surface: surface, presentation: entry.presentation,
-            isSelected: surface == selected, isRegionFocused: isRegionFocused, isCloseable: entry.isCloseable, moveTargets: entry.moveTargets,
+            isSelected: surface == selected, isRegionFocused: isRegionFocused, moveTargets: entry.moveTargets,
             select: { if let session = current { scene.select(surface, in: session) } },
             close: { requestClose(surface) },
             move: { region in move(surface, to: region) },
+            rename: rename(surface),
             panelMenu: PanelTabMenu(surface: surface, sessionID: facts.sessionID, host: host, scene: scene),
             isLoading: isLoading(surface)
         )
@@ -212,6 +213,12 @@ struct TabBar: View {
         Task { [actions] in await actions.moveTab(surface, to: region, before: nil, in: session) }
     }
 
+    /// An agent tab's Rename… (#1454).
+    private func rename(_ surface: Surface) -> (() -> Void)? {
+        guard case .agent(let id) = surface else { return nil }
+        return { [scene] in scene.agentRenameRequest = id }
+    }
+
     private func requestClose(_ surface: Surface) {
         guard let session = current else { return }
         actions.requestClose(surface, in: session)
@@ -237,12 +244,13 @@ struct TabItem: View {
     let isSelected: Bool
     /// Its region has keyboard focus (#1502).
     let isRegionFocused: Bool
-    let isCloseable: Bool
     /// The regions the context menu offers (`TabMoveMenu.items`); empty: no Move items.
     let moveTargets: [LayoutRegion]
     let select: () -> Void
     let close: () -> Void
     let move: (LayoutRegion) -> Void
+    /// An agent tab's Rename… item; nil for other tabs.
+    var rename: (() -> Void)?
     /// A panel tab's Refresh, Reveal Source (#1419) and Customize items (#1430); nil for other tabs.
     var panelMenu: PanelTabMenu?
     /// The spinner takes the icon's place (#1539).
@@ -268,7 +276,7 @@ struct TabItem: View {
         .help(presentation.programTitle ?? presentation.title)
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
-        .onMiddleClick { if isCloseable { close() } }
+        .onMiddleClick(perform: close)
         .contextMenu {
             if let panelMenu, !panelMenu.isEmpty {
                 if let refresh = panelMenu.refresh { Button("Refresh", action: refresh) }
@@ -280,14 +288,16 @@ struct TabItem: View {
                 }
                 Divider()
             }
+            if let rename {
+                Button("Rename…", action: rename)
+                Divider()
+            }
             ForEach(moveTargets, id: \.self) { region in
                 Button(Self.moveTitle(region)) { move(region) }
                     .accessibilityIdentifier("tab-move-\(region.rawValue)")
             }
-            if isCloseable {
-                if !moveTargets.isEmpty { Divider() }
-                Button("Close Tab", action: close)
-            }
+            if !moveTargets.isEmpty { Divider() }
+            Button("Close Tab", action: close)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: presentation.programTitle ?? ""), isEnabled: presentation.programTitle != nil)
@@ -298,7 +308,7 @@ struct TabItem: View {
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(named: "Select Tab", select)
         // Without ⌘ only the tinted tab has the close button.
-        .accessibilityActions { if isCloseable { Button("Close Tab", action: close) } }
+        .accessibilityAction(named: "Close Tab", close)
     }
 
     /// The region with keyboard focus, in the active window (#1502): elsewhere titles and the underline are grey. Icons are
@@ -368,14 +378,14 @@ struct TabItem: View {
         }
     }
 
-    private var showsClose: Bool { isCloseable && reveal.showsClose(isTinted: isTinted) }
+    private var showsClose: Bool { reveal.showsClose(isTinted: isTinted) }
 
     /// Takes the icon's place. On the tinted tab only its look hides otherwise, so the button stays there for
     /// VoiceOver; on another tab it is there only while it shows, so a click on the icon selects the tab.
     /// A tap gesture, not a `Button`: a button takes the press, and the tab must still drag by its icon.
     private var closeButton: some View {
         ZStack {
-            if isCloseable && (isTinted || showsClose) {
+            if isTinted || showsClose {
                 ZStack {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(isLit ? .primary : .secondary)

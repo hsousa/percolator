@@ -63,6 +63,14 @@ public enum TabClose {
         return region
     }
 
+    /// `emptying` for every shown bottom/side region that `surfaces` leaving together empty (an agent's tab and its Tasks tab).
+    public static func emptying(removing surfaces: Set<Surface>, from layout: SessionLayout) -> [LayoutOp] {
+        LayoutRegion.allCases.flatMap { region -> [LayoutOp] in
+            let tabs = layout.surfaces(in: region)
+            return !tabs.isEmpty && !layout.isCollapsed(region) && surfaces.isSuperset(of: tabs) ? emptying(region) : []
+        }
+    }
+
     /// The tab that takes `surface`'s place when it closes while shown: the next one in its region, else the previous,
     /// `closing` ones (their close is on its way) skipped. Nil: none left there.
     public static func neighbour(of surface: Surface, in layout: SessionLayout, closing: Set<Surface> = []) -> Surface? {

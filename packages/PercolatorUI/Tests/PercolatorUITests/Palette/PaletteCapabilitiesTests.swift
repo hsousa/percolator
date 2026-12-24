@@ -23,7 +23,7 @@ import Testing
     }
 
     @Test func everythingHoldsEachCapability() {
-        #expect(PaletteCapabilities.all.contains([.newWindow, .revealInFinder, .newSession, .renameSession, .addProject]))
+        #expect(PaletteCapabilities.all.contains([.newWindow, .revealInFinder, .newSession, .renameSession, .addProject, .agents]))
     }
 
     @Test func withoutNewWindowASessionRowOpensOnlyHere() throws {
@@ -73,6 +73,8 @@ import Testing
         func newTerminal(in session: SessionID, on host: HostRef) {}
         func newSession(in project: ProjectID, on host: HostRef) -> PalettePage? { nil }
         func renameSession(_ session: SessionID, on host: HostRef) -> PalettePage? { nil }
+        func newAgent(in session: SessionID, region: LayoutRegion?, on host: HostRef) -> PalettePage? { nil }
+        func renameAgent(_ agent: AgentID, in session: SessionID, on host: HostRef) -> PalettePage? { nil }
         func canFork(_ session: Session, on host: HostRef) -> Bool { false }
         func forkSession(_ session: SessionID, on host: HostRef) -> PalettePage? { nil }
         func canRunSetup(_ session: Session, on host: HostRef) -> Bool { false }

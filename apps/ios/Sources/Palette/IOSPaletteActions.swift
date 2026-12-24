@@ -218,6 +218,10 @@ import UIKit
         IOSNewSession.page(shell: shell, requested: project, on: host)
     }
 
+    /// Not offered here yet (`capabilities` has no `.agents`).
+    func newAgent(in session: SessionID, region: LayoutRegion?, on host: HostRef) -> PalettePage? { nil }
+    func renameAgent(_ agent: AgentID, in session: SessionID, on host: HostRef) -> PalettePage? { nil }
+
     /// Rename Session's page (#1084); nil for a session that can't be renamed (archived, workspace missing).
     func renameSession(_ session: SessionID, on host: HostRef) -> PalettePage? {
         guard let store = shell.connection(host)?.store, let target = store.session(session), RenameSessionModel.canRename(target)
@@ -228,7 +232,7 @@ import UIKit
         }
     }
 
-    /// The latest forkable reply of the session's focused (else first) agent, from its warm conversation (one the scene
+    /// The latest forkable reply of the session's focused (else default) agent, from its warm conversation (one the scene
     /// showed); nil when the provider can't fork or no reply ended a turn yet.
     private func forkRequest(for session: Session, on host: HostRef) -> ForkRequest? {
         guard let scope = shell.scope(host), let agent = ForkPoint.agent(of: session, focus: shell.scene.focus(in: session)),

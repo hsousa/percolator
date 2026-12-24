@@ -16,6 +16,9 @@ import Testing
     let source = FakePaletteSource()
     let actions = FakePaletteActions()
 
+    /// The kinds and panels; New Agent has its own tests.
+    init() { actions.capabilities = .all.subtracting(.agents) }
+
     func model(session: SessionID? = OpenPalettePluginTests.session, destination: PaletteDestination = .auto, scope: String? = "open") -> PaletteModel {
         let plugin = OpenPalettePlugin(source: source, actions: actions)
         let context = PaletteContext(windowHost: .local, hosts: PaletteFixtures.hosts, session: session, destination: destination)
@@ -38,6 +41,20 @@ import Testing
         #expect(row(model, "panel:issue")?.subtitle == "Panel")
         #expect(row(model, "panel:issue")?.symbol == "number")
         #expect(row(model, "panel:prs")?.symbol == "square.grid.2x2", "a panel without a symbol gets the panels' one")
+    }
+
+    /// #1454: first, so ⌘T ↵ adds one; its page is pushed in this palette with the chip's place.
+    @Test func newAgentComesFirstAndOpensWhereTheChipSays() throws {
+        actions.capabilities = .all
+        source.kinds = [.terminal]
+        let model = model()
+        #expect(model.rows.map(\.item.title) == ["New Agent", "Terminal"])
+        for region in [LayoutRegion?.none, .main, .side, .bottom] {
+            guard case .pushPage(let make)? = try #require(row(model, "agent")).actions.first?.effect else { return #expect(Bool(false), "no page") }
+            _ = make()
+            #expect(actions.log.last == "new-agent \(region?.rawValue ?? "auto") \(Self.session) local")
+            model.handle(.tab)
+        }
     }
 
     @Test func aFailedListOrNoSessionOffersNoPanels() async {

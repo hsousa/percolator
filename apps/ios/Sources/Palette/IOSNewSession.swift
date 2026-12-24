@@ -61,8 +61,8 @@ import PercolatorUI
             let session = created.session.id
             if progress.listed != session { shell.show(session, on: host) }
             progress.listed = nil
-            // Its first prompt couldn't start: the prompt goes back to the core agent's composer, the reason in the alert.
-            guard let error = created.promptError, let agent = created.session.coreAgentID else { return }
+            // Its first prompt couldn't start: the prompt goes back to its agent's composer, the reason in the alert.
+            guard let error = created.promptError, let agent = created.agentID else { return }
             if let prompt { shell.scene.setDraft(prompt, for: agent) }
             shell.showError(ErrorMessage.text(for: error))
         }

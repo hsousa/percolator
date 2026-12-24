@@ -12,29 +12,38 @@ import Testing
     static let second = AgentID(host: host, local: "a2")
     static let codex = ProviderID("codex")
 
-    static func tasksAgent(_ agents: [AgentID], _ selection: SurfaceSelection) -> AgentID? {
-        Session.tasksAgent(of: agents, selection: selection)
+    static func session(_ agents: [AgentID]) -> Session {
+        var session = Fixtures.session("main", in: Fixtures.project())
+        session.agents = agents.map { Agent(id: $0, conversationID: nil, previousConversationIDs: []) }
+        return session
     }
 
-    @Test func theSelectedAgentTabWinsElseTheFirstAgent() {
+    static func tasksAgent(_ agents: [AgentID], _ selection: SurfaceSelection) -> AgentID? {
+        session(agents).tasksAgent(selection: selection)
+    }
+
+    @Test func theSelectedAgentTabWinsElseTheDefaultAgent() {
         let agents = [Self.first, Self.second]
         #expect(Self.tasksAgent(agents, SurfaceSelection(main: .agent(Self.second))) == Self.second)
         #expect(Self.tasksAgent(agents, SurfaceSelection(main: .diff)) == Self.first)
         #expect(Self.tasksAgent(agents, SurfaceSelection(main: .tasks(Self.second))) == Self.second)
-        // A selection that names an agent the session doesn't have falls back to the first.
+        // A selection that names an agent the session doesn't have falls back to the default one.
         #expect(Self.tasksAgent(agents, SurfaceSelection(main: .agent(AgentID(host: Self.host, local: "gone")))) == Self.first)
         #expect(Self.tasksAgent([], SurfaceSelection()) == nil)
+        var prompted = Self.session(agents)
+        prompted.agents[1].promptedAt = Date(timeIntervalSince1970: 1)
+        #expect(prompted.tasksAgent(selection: SurfaceSelection(main: .diff)) == Self.second, "the one last prompted")
     }
 
     /// iOS's compact column shows the focused tab first: a focused agent (or its Tasks tab) wins over main's selection.
     @Test func aFocusedAgentOrTasksTabWinsOverTheMainSelection() {
-        let agents = [Self.first, Self.second]
+        let session = Self.session([Self.first, Self.second])
         let main = SurfaceSelection(main: .agent(Self.first))
-        #expect(Session.tasksAgent(of: agents, selection: main, focus: .agent(Self.second)) == Self.second)
-        #expect(Session.tasksAgent(of: agents, selection: main, focus: .tasks(Self.second)) == Self.second)
+        #expect(session.tasksAgent(selection: main, focus: .agent(Self.second)) == Self.second)
+        #expect(session.tasksAgent(selection: main, focus: .tasks(Self.second)) == Self.second)
         // A focus elsewhere, or on an agent the session doesn't have, leaves main's rule.
-        #expect(Session.tasksAgent(of: agents, selection: main, focus: .diff) == Self.first)
-        #expect(Session.tasksAgent(of: agents, selection: main, focus: .agent(AgentID(host: Self.host, local: "gone"))) == Self.first)
+        #expect(session.tasksAgent(selection: main, focus: .diff) == Self.first)
+        #expect(session.tasksAgent(selection: main, focus: .agent(AgentID(host: Self.host, local: "gone"))) == Self.first)
     }
 
     /// Offered while the agent's provider has background tasks, or isn't reported yet (no flash of a missing entry).

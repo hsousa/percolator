@@ -1,17 +1,16 @@
 import PercolatorProtocol
 
 extension Session {
-    /// The agent the Tasks entries act on (the Mac's toolbar item, Show Tasks on both apps), from the session's agent ids
-    /// in order: the agent of the focused agent or tasks tab (iOS: what its compact column shows first, #926), else of
-    /// main's selected one, else the first.
-    public static func tasksAgent(of agents: [AgentID], selection: SurfaceSelection, focus: Surface? = nil) -> AgentID? {
+    /// The agent the Tasks entries act on (Show Tasks on both apps): the agent of the focused agent or tasks tab (iOS: what
+    /// its compact column shows first, #926), else of main's selected one, else the session's default one.
+    public func tasksAgent(selection: SurfaceSelection, focus: Surface? = nil) -> AgentID? {
         func agent(of surface: Surface?) -> AgentID? {
             switch surface {
-            case .agent(let id)?, .tasks(let id)?: agents.contains(id) ? id : nil
+            case .agent(let id)?, .tasks(let id)?: agents.contains { $0.id == id } ? id : nil
             default: nil
             }
         }
-        return agent(of: focus) ?? agent(of: selection.main) ?? agents.first
+        return agent(of: focus) ?? agent(of: selection.main) ?? defaultAgent?.id
     }
 }
 

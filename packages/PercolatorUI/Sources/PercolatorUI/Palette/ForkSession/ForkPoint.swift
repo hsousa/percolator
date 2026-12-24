@@ -12,10 +12,11 @@ public enum ForkPoint {
         return ForkRequest(session: session, agentID: agent.id, target: target)
     }
 
-    /// The agent Fork Session… forks in `session`: the focused one (`focus`, the scene's), else the first (#917, #1084).
+    /// The agent Fork Session… forks in `session`: the focused one (`focus`, the scene's), else the default one
+    /// (#917, #1084).
     public static func agent(of session: Session, focus: Surface?) -> Agent? {
         if case .agent(let id)? = focus, let focused = session.agents.first(where: { $0.id == id }) { return focused }
-        return session.agents.first
+        return session.defaultAgent
     }
 
     /// Whether Fork… may apply to `agent` without building its transcript (a row menu, #1084): its provider can fork and

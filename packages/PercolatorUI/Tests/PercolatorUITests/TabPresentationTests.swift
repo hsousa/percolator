@@ -35,6 +35,22 @@ import Testing
         #expect(!tasks.isExited)
     }
 
+    /// ADR 0056: an agent alone is its provider's name, beside others its own; the person's name always wins.
+    @Test func anAgentTabIsNamedAfterItsProviderOrItself() {
+        let providers = [ProviderInfo(id: .claude, displayName: "Claude", available: true), ProviderInfo(id: .codex, displayName: "Codex", available: true)]
+        var session = Self.session()
+        let agent = session.agents[0].id, other = AgentID(host: Self.host, local: "b")
+        session.agents[0].title = "Fix login"
+        let title = { (id: AgentID, session: Session) in TabPresentation(surface: .agent(id), session: session, providers: providers).title }
+        #expect(title(agent, session) == "Claude")
+        session.agents.append(Agent(id: other, conversationID: nil, previousConversationIDs: [], provider: .codex))
+        #expect(title(agent, session) == "Fix login")
+        #expect(title(other, session) == "Codex", "nothing to name it from yet")
+        session.agents.removeLast()
+        session.agents[0].name = "Reviewer"
+        #expect(title(agent, session) == "Reviewer")
+    }
+
     @Test func anExitedTerminalIsFlagged() {
         let session = Self.session(terminalState: .exited)
         #expect(TabPresentation(surface: .terminal(Self.terminal), session: session).isExited)

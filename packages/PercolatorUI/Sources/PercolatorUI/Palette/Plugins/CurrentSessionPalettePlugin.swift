@@ -48,7 +48,7 @@ extension CurrentSessionPalettePlugin {
     /// The focused agent tab's, else the session's only agent; with several and none focused, none (never guessed).
     private func agentID(of session: Session, focused: AgentID?) -> AgentID? {
         if let focused, session.agents.contains(where: { $0.id == focused }) { return focused }
-        return session.agents.count == 1 ? session.agents.first?.id : nil
+        return session.soleAgent?.id
     }
 
     private func agentRows(of session: Session, in context: PaletteContext) -> [PaletteItem] {
@@ -74,6 +74,15 @@ extension CurrentSessionPalettePlugin {
                 .permissionMode, title: paletteText("Change Permission Mode…"), symbol: "hand.raised", current: status.modeLabel,
                 options: status.modes.map { ($0, status.label(forMode: $0)) }, checked: status.checkedMode,
                 agent: id, host: host))
+        }
+        if actions.capabilities.contains(.agents) {
+            let actions = actions, sessionID = session.id
+            rows.append(PaletteItem(
+                id: "this-session:agent-rename", title: paletteText("Rename Agent…"), symbol: "pencil", section: Self.section.id,
+                keywords: ["name", "tab"], host: host,
+                actions: [PaletteAction(id: "rename", title: paletteText("Rename…"), effect: .pushPage {
+                    actions.renameAgent(id, in: sessionID, on: host)
+                })]))
         }
         if agent.context.compact?.enabled == true {
             rows.append(commandRow(

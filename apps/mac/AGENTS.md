@@ -52,10 +52,11 @@ Read `docs/internals/mac-app.md` (Configurations, Launch, Gotchas, Sidebar, Pale
 - `NotificationController` = the ONE `notificationEvents` consumer.
 - Agent reveal: `SceneSideEffects` → `SceneModel.reveal`; never raise/activate a window or switch its session.
 - No body reads `scene.state` (only `ScenePersistence`) or slot `snapshot` (but the open simulator popover): use `slots.status(for:)`, `scene.isSelected`, `SceneModel` cells. Workspace/panels/tab bars take `WorkspaceFacts`, no `Session` (only `SurfaceBody`); no `.id` on `AgentTab` (ADR 0016; `WorkspaceBodyRunTests`).
-- Palette panel: one per window; dismissed by Esc/⌘K/outside click, NEVER on losing key; keys via `PaletteKeys`, never `onKeyPress`. New Session = palette only (`PaletteLauncher.newSessionPage`), never a second palette.
+- Palette panel: one per window; dismissed by Esc/⌘K/outside click, NEVER on losing key; keys via `PaletteKeys`, never `onKeyPress`. New Session/New Agent = palette only (`PaletteLauncher.newSessionPage`/`newAgentPage`), never a second palette.
 - Project page: project settings live only there; no project home.
 - Session naming pane: edits only via `SessionNamingPaneModel.write(for:)`; built-ins `apple`/`cheapest` toggled, never removed.
-- Rename/Fork Session = palette form pages (`scene.request*` → `PaletteLauncher.open*`), never a sheet.
+- An agent's tab closes only through `agent.close` (`WorkspaceActions.close`, ADR 0056); no agent is special and a session may have none.
+- Rename/Fork Session, Rename Agent = palette form pages (`scene.request*` → `PaletteLauncher.open*`), never a sheet.
 - Person approval sheet/window, unverified notice, remote inspector: read internals before changing.
 
 ## Release

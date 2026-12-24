@@ -18,7 +18,7 @@ struct DetailView: View {
         if let session, detail == .session {
             // Follows the whole session (this body re-runs on every upsert of it); the workspace gets only what it
             // shows, so an upsert that changes none of that skips it (#634).
-            SessionWorkspaceView(facts: WorkspaceFacts(session: session, projects: host.store.projects), scene: scene, host: host)
+            SessionWorkspaceView(facts: WorkspaceFacts(session: session, projects: host.store.projects, providers: host.store.providers), scene: scene, host: host)
         } else {
             // Every other detail is one card on the window chrome too (#1501), like the workspace's regions.
             other(detail: detail, project: project)

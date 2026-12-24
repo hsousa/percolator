@@ -6,12 +6,18 @@ import PercolatorProtocol
 /// One window's New Session on one host (#866): the project, the workspace, provider + account, the settings picked, the
 /// prompt (in its composer) and the last create's error. Kept by the window in memory while it lives (⌘N reopens it, lost
 /// on quit); emptied once a create succeeds. The palette page only draws it; every rule is here or in `NewSessionRules`.
+/// With a `sessionID` it is New Agent (#1454): the same page adds an agent to that session, without a project or workspace
+/// to pick.
 @MainActor @Observable public final class NewSessionDraft {
     public typealias Workspace = NewSessionRules.Workspace
     public typealias BranchList = NewSessionRules.BranchList
     public typealias Field = AgentDefaultsPresentation.Field
 
     public let host: HostRef
+    /// The session the agent joins; nil = New Session.
+    public let sessionID: SessionID?
+    /// Where a new agent's tab goes (Open…'s chip); nil = main.
+    @ObservationIgnored public var region: LayoutRegion?
     public private(set) var projectID: ProjectID
     public private(set) var workspace: Workspace = .projectDefault
     /// The fields picked here (status bar menus, `/model`, `/effort`, `/mode`); nil fields resolve on the daemon.
@@ -27,6 +33,8 @@ import PercolatorProtocol
     @ObservationIgnored public var onCommitted: (() -> Void)?
     /// The new session is listed (its event arrived, before the create's answer): the host opens it at once.
     @ObservationIgnored public var onListed: (@MainActor (Session) -> Void)?
+    /// New Agent's: the agent is listed in its session.
+    @ObservationIgnored public var onAgentListed: (@MainActor (AgentID, Session) -> Void)?
     /// A create succeeded: the session and the prompt sent with it (the host opens it, the palette closes).
     @ObservationIgnored public var onCreated: ((CreatedSession, String?) -> Void)?
     /// A create was refused (the text is also `error`): the host shows it when the page no longer does.
@@ -53,8 +61,12 @@ import PercolatorProtocol
     /// Moves and discards of the staged files, one after another.
     @ObservationIgnored private var attachmentsWork: Task<Void, Never>?
 
-    public init(host: HostRef, project: ProjectID, source: any NewSessionSource, clock: any Clock<Duration> = ContinuousClock()) {
+    public init(
+        host: HostRef, project: ProjectID, session: SessionID? = nil, source: any NewSessionSource,
+        clock: any Clock<Duration> = ContinuousClock()
+    ) {
         self.host = host
+        sessionID = session
         self.projectID = project
         self.source = source
         composer = ComposerModel(clock: clock)
@@ -267,7 +279,7 @@ import PercolatorProtocol
     /// Another project: the workspace starts over (its branches differ) and so does provider + account (the project's).
     /// Picks are kept while the provider stays the same.
     public func setProject(_ id: ProjectID) {
-        guard id != projectID, source.projects.contains(where: { $0.id == id }) else { return }
+        guard sessionID == nil, id != projectID, source.projects.contains(where: { $0.id == id }) else { return }
         let provider = target.provider
         projectID = id
         moveStaged(to: id)
@@ -301,7 +313,7 @@ import PercolatorProtocol
     /// Reads the project's branches unless they are read or being read (once per project: `setProject` and the page
     /// appearing ask the same load). Returns once they are in, whoever asked first.
     public func ensureBranches() async {
-        guard branches == .loading else { return }
+        guard sessionID == nil, branches == .loading else { return }
         if let running = branchTask, running.project == projectID { return await running.task.value }
         let task = Task { await loadBranches() }
         branchTask = (projectID, task)
@@ -325,9 +337,13 @@ import PercolatorProtocol
 
     // MARK: Create
 
-    /// Why `prompt` can't create a session yet; nil when it can.
-    public static func problem(prompt: String) -> String? {
-        if NewSessionRules.promptToSend(prompt) == nil { return String(localized: "Type a prompt to start the session.", bundle: #bundle) }
+    /// Why `prompt` can't create a session (`forAgent`: an agent) yet; nil when it can.
+    public static func problem(prompt: String, forAgent: Bool = false) -> String? {
+        if NewSessionRules.promptToSend(prompt) == nil {
+            return forAgent
+                ? String(localized: "Type a prompt to start the agent.", bundle: #bundle)
+                : String(localized: "Type a prompt to start the session.", bundle: #bundle)
+        }
         return NewSessionRules.promptProblem(prompt)
     }
 
@@ -336,7 +352,7 @@ import PercolatorProtocol
     @discardableResult
     public func create(prompt: String, attachments: [PromptAttachment] = []) async -> Bool {
         guard !isCreating else { return false }
-        if let problem = Self.problem(prompt: prompt) {
+        if let problem = Self.problem(prompt: prompt, forAgent: sessionID != nil) {
             error = problem
             return false
         }
@@ -349,12 +365,7 @@ import PercolatorProtocol
         await settled()
         let claimed = attachments.isEmpty ? nil : pendingAgent
         do {
-            let listed = onListed
-            let created = try await source.createSession(
-                projectID: projectID, name: "", prompt: sent, workspace: workspace.request, accountID: accountToSend, autoName: nil,
-                provider: NewSessionRules.providerToSend(target.provider, choiceOffered: source.providers.count >= 2),
-                settings: NewSessionRules.settingsToSend(picks), agentID: claimed, attachments: attachments.isEmpty ? nil : attachments,
-                sessionID: SessionID(host: projectID.host), onListed: listed)
+            let created = try await request(sent, target: target, agent: claimed, attachments: attachments.isEmpty ? nil : attachments)
             isCreating = false
             reset()
             onCreated?(created, sent)
@@ -367,6 +378,25 @@ import PercolatorProtocol
             onRefused?(text)
             return false
         }
+    }
+
+    private func request(
+        _ prompt: String?, target: ProviderAccountChoice, agent: AgentID?, attachments: [PromptAttachment]?
+    ) async throws -> CreatedSession {
+        let provider = NewSessionRules.providerToSend(target.provider, choiceOffered: source.providers.count >= 2)
+        let settings = NewSessionRules.settingsToSend(picks)
+        if let sessionID {
+            let agent = agent ?? AgentID(host: sessionID.host), listed = onAgentListed
+            return try await source.createAgent(
+                AgentCreateParams(
+                    sessionID: sessionID, agentID: agent, prompt: prompt ?? "", attachments: attachments, provider: provider,
+                    accountID: accountToSend, settings: settings),
+                onListed: { listed?(agent, $0) })
+        }
+        return try await source.createSession(
+            projectID: projectID, name: "", prompt: prompt, workspace: workspace.request, accountID: accountToSend, autoName: nil,
+            provider: provider, settings: settings, agentID: agent, attachments: attachments,
+            sessionID: SessionID(host: projectID.host), onListed: onListed)
     }
 
     /// After a create: the next ⌘N starts over on this project (the composer emptied as the send started).

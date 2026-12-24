@@ -116,7 +116,7 @@ private struct SimulatorTabContent: View {
                     report(ErrorMessage.text(for: error))
                 }
             },
-            coreAgent: { store.session(sessionID)?.coreAgentID },
+            coreAgent: { store.session(sessionID)?.defaultAgent?.id },
             attach: { stored, agent in drafts.draft(for: agent, scope: scope, scene: scene).attachStored(stored) },
             // iOS has no image size setting of its own: the project's, else the standard one (as its composer).
             imageSize: { agent in ImageSizePolicy.effective(client: .standard, agent: agent, store: store) },

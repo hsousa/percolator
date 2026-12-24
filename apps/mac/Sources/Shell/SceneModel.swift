@@ -149,13 +149,19 @@ final class SceneModel {
         if editors[tab] === document { editors[tab] = nil }
     }
 
-    /// A tab close that asks first (`TabCloseConfirmation`): an agent tab.
+    /// A tab close that asks first (`TabCloseConfirmation`): a working agent's.
     var closeConfirmation: TabCloseConfirmation?
     /// A way into New Session was taken (#866): the window opens its palette on the draft (`RootView`), then clears it.
     private(set) var newSessionRequest: NewSessionRequest?
     /// New Session's drafts, one per host this window showed (#866): kept while the window lives, so ⌘N reopens one;
     /// emptied by a create, dropped with their project.
-    @ObservationIgnored private(set) var newSessionDrafts: [HostRef: NewSessionDraft] = [:]
+    @ObservationIgnored var newSessionDrafts: [HostRef: NewSessionDraft] = [:]
+    /// New Agent's, one per session (#1454).
+    @ObservationIgnored let newAgentDrafts = NewAgentDrafts()
+    /// New Agent was asked for in a session, or "Rename…" on an agent's tab (#1454): the window opens its palette on that
+    /// page (`RootView`), then clears it.
+    var newAgentRequest: SessionID?
+    var agentRenameRequest: AgentID?
 
     /// Opens New Session: on `project` when one is named (else the one the window shows; a draft with text or files
     /// keeps its own), with `prompt` in its composer (the unavailable-provider banner's last prompt, #235; "" keeps what it holds).
@@ -219,34 +225,6 @@ final class SceneModel {
                 errorMessage = ErrorMessage.text(for: error)
             }
         }
-    }
-
-    /// This window's draft on `host` for the request, made on `source` when there is none (or its store was replaced).
-    /// Its project: the request's, else a kept non-blank draft's, else `fallback` (what the window shows), else the
-    /// kept draft's, else the first. Nil without any project.
-    func newSessionDraft(
-        on host: HostRef, source: any NewSessionSource, for request: NewSessionRequest, fallback: ProjectID?
-    ) -> NewSessionDraft? {
-        let projects = Set(source.projects.map(\.id))
-        // A draft whose create is in flight is the session starting: reopening starts a blank one and leaves it to finish.
-        if let kept = newSessionDrafts[host], !kept.isCreating, kept.reads(source), projects.contains(kept.projectID) {
-            if let project = request.project ?? (kept.isBlank ? fallback : nil) { kept.setProject(project) }
-            kept.seed(request.prompt)
-            return kept
-        }
-        guard let project = [request.project, fallback, source.projects.first?.id].compactMap(\.self).first(where: projects.contains)
-        else { return nil }
-        if let replaced = newSessionDrafts[host], !replaced.isCreating { Task { await replaced.close() } }  // its store went: what it staged goes (#908)
-        let draft = NewSessionDraft(host: host, project: project, source: source)
-        draft.seed(request.prompt)
-        newSessionDrafts[host] = draft
-        return draft
-    }
-
-    /// Keeps the New Session drafts `keep` accepts; a dropped one discards the files it staged (#908).
-    private func dropNewSessionDrafts(keeping keep: ((key: HostRef, value: NewSessionDraft)) -> Bool) {
-        for entry in newSessionDrafts where !keep(entry) { Task { await entry.value.close() } }
-        newSessionDrafts = newSessionDrafts.filter(keep)
     }
 
     /// An Archive the daemon refused `workRunning` (#836: an agent works, a background task or a terminal's job runs):
@@ -675,6 +653,8 @@ final class SceneModel {
         personApprovalID = nil
         newSessionRequest = nil
         renameRequest = nil
+        newAgentRequest = nil
+        agentRenameRequest = nil
         addProjectRequest = nil
         forkRequest = nil
         tintProject = nil
@@ -715,6 +695,7 @@ final class SceneModel {
         let before = selectedHost
         // A removed host's New Session draft goes with it (it holds that host's store).
         dropNewSessionDrafts(keeping: { hosts.contains($0.key) })
+        newAgentDrafts.prune(hosts: hosts)
         state = state.reconciled(withHosts: hosts)
         if selectedHost != before { clearHostState() }
     }
@@ -861,6 +842,7 @@ final class SceneModel {
         state = state.reconciled(with: sessions).reconciled(withParents: sessions.map(\.id))
         pruneStartErrors(keeping: sessions)
         pruneDiffReviews(keeping: sessions)
+        newAgentDrafts.prune(on: selectedHost, keeping: sessions)
         var closed = closedTabs
         closed.prune(keeping: sessions)
         if closed != closedTabs { closedTabs = closed }
@@ -881,7 +863,8 @@ final class SceneModel {
     func projectsChanged(_ projects: [Project], sessions: [Session]) {
         let projectIDs = Set(projects.map(\.id))
         let sessionIDs = Set(sessions.map(\.id))
-        let agentIDs = Set(sessions.flatMap(\.agents).map(\.id))
+        // Closed ones too: they come back with their drafts.
+        let agentIDs = Set(sessions.flatMap(\.ownedAgents).map(\.id))
         if let request = newSessionRequest, let id = request.project, !projectIDs.contains(id) { newSessionRequest = nil }
         if let id = renameRequest, !sessionIDs.contains(id) { renameRequest = nil }
         dropNewSessionDrafts(keeping: { $0.key != selectedHost || projectIDs.contains($0.value.projectID) })

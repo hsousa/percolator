@@ -47,6 +47,9 @@ import Testing
         result.simulatorTabs?.removeAll { .simulator($0.id) == surface }
         result.panelTabs?.removeAll { .panel($0.id) == surface }
         result.terminals.removeAll { .terminal($0.id) == surface }
+        if case .agent(let id) = surface, let index = result.agents.firstIndex(where: { $0.id == id }) {
+            result.closedAgents = [result.agents.remove(at: index)]
+        }
         return result
     }
 
@@ -133,6 +136,32 @@ import Testing
         #expect(closed.canReopen(in: session, closing: [.diff]))
         #expect(closed.takeLast(in: session, closing: [.diff])?.content == .surface(.diff))
         #expect(closed.takeLast(in: session)?.content == .surface(.settings))
+    }
+
+    /// ADR 0056: closing the tab closed the agent; one open again (another device reopened it) has nothing to bring back.
+    @Test func anAgentComesBackOnlyWhileItIsClosed() {
+        let tab = ClosedTab(content: .surface(.agent(Self.extra)), region: .main, index: 1)
+        var session = Self.closing(.agent(Self.extra), in: Self.session())
+        #expect(tab.canReopen(in: session))
+        session.closedAgents = nil
+        #expect(!tab.canReopen(in: session), "no longer held")
+        session = Self.session()
+        session.layout?.main = []
+        #expect(!tab.canReopen(in: session), "open, whatever its tab")
+        let tasks = ClosedTab(content: .surface(.tasks(Self.extra)), region: .side, index: 0)
+        #expect(tasks.canReopen(in: session))
+        #expect(!tasks.canReopen(in: Self.closing(.agent(Self.extra), in: session)), "its agent is closed")
+    }
+
+    @Test func surfacesLeavingTogetherCollapseTheRegionsTheyEmpty() {
+        let agent = Surface.agent(Self.extra), tasks = Surface.tasks(Self.extra)
+        let layout = SessionLayout(main: [.diff], bottom: [tasks], side: [agent, .files])
+        #expect(TabClose.emptying(removing: [agent, tasks], from: layout) == TabClose.emptying(.bottom))
+        let both = SessionLayout(main: [], bottom: [], side: [agent, tasks], sideCollapsed: false)
+        #expect(TabClose.emptying(removing: [agent, tasks], from: both) == TabClose.emptying(.side))
+        #expect(TabClose.emptying(removing: [agent], from: SessionLayout(main: [agent])).isEmpty, "main never collapses")
+        let hidden = SessionLayout(main: [], bottom: [agent], bottomCollapsed: true)
+        #expect(TabClose.emptying(removing: [agent], from: hidden).isEmpty)
     }
 
     @Test func sessionsKeepTheirOwnAndTheOldestGoPastTheLimit() {

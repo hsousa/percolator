@@ -2,7 +2,7 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// The palette's New Session page (#866): a header line (project ▾ · workspace ▾, each a list step), the real composer
+/// The palette's New Session page (#866), and New Agent's (#1454, no header): a header line (project ▾ · workspace ▾, each a list step), the real composer
 /// (↵ creates; its settings chip holds provider + account, model, effort, mode, where each comes from on hover) and the
 /// last refusal. Draws `NewSessionDraft` only.
 public struct NewSessionView: View {
@@ -19,9 +19,11 @@ public struct NewSessionView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
-                .padding(.horizontal, Spacing.xl)
-                .padding(.top, Spacing.l)
+            if draft.sessionID == nil {
+                header
+                    .padding(.horizontal, Spacing.xl)
+                    .padding(.top, Spacing.l)
+            }
             Spacer(minLength: Spacing.m)
             if let error = draft.error {
                 Text(error)
@@ -48,7 +50,7 @@ public struct NewSessionView: View {
                 .animation(Motion.toggle(reduceMotion: reduceMotion), value: request?.isDrawn == true)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("palette-new-session")
+        .accessibilityIdentifier(draft.sessionID == nil ? "palette-new-session" : "palette-new-agent")
         .task {
             // One turn later: set while the page is being attached, the field isn't in the panel yet.
             try? await Task.sleep(for: .milliseconds(100))

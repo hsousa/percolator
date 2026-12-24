@@ -102,6 +102,24 @@ import PercolatorProtocol
         await r.finish()
     }
 
+    /// A compaction at the threshold and a resume after a limit are the daemon's prompts, not the person's.
+    @Test func theDaemonsOwnPromptsNeverMakeTheirAgentTheDefault() async throws {
+        let r = try await rig(turns: 0)
+        let json = #"""
+        {"claude": {"binaryPath": "\#(r.f.fake.executable.path)"}, "agent": {"autoResumeOnLimit": true},
+         "env": {"FAKE_CLAUDE_DIR": "\#(r.f.fake.directory.path)", "CLAUDE_CONFIG_DIR": "\#(r.f.claudeHome.path)"}}
+        """#
+        try json.write(to: r.f.paths.configFile, atomically: true, encoding: .utf8)
+        try r.f.fake.enqueue(["#await", FakeLine.initialize(), "#hang"])
+        try r.f.fake.enqueue(["#await", FakeLine.initialize(), "#hang"])
+        #expect(try await r.f.manager.compactAgent(AgentCompactParams(agentID: Self.second), automatic: true).queued)
+        #expect(try await r.agent(Self.second).promptedAt == nil)
+        await r.f.manager.resumeAfterLimit(r.first, session: r.session.id)
+        #expect(await r.f.agents.isInTurn(r.first), "resumed")
+        #expect(try await r.agent(r.first).promptedAt == nil)
+        await r.finish()
+    }
+
     // MARK: Named recipients
 
     @Test func aMessageGoesToTheAgentItNames() async throws {
@@ -209,6 +227,10 @@ import PercolatorProtocol
         #expect(await code { try await r.send("x") } == .invalidRequest)
         try await r.report("fixed the flake")
         #expect(await r.f.manager.pendingChildEventCount(for: r.session.id) == 1)
+        _ = try await r.f.manager.reopenAgent(AgentTarget(agentID: r.first))
+        #expect(try await r.f.fake.waitForStdinLine(containing: "fixed the flake") != nil, "told once it is back")
+        #expect(await r.ran(r.first))
+        #expect(await r.f.manager.pendingChildEventCount(for: r.session.id) == 0)
         await r.finish()
     }
 
@@ -283,6 +305,25 @@ import PercolatorProtocol
         #expect(!line.contains("two"))
         #expect(await r.ran(Self.second))
         #expect(try await r.agent(r.first).activeAt == nil, "its own plan is no news to it")
+        await r.finish()
+    }
+
+    /// An agent whose requested sessions all started has nothing to lose with the plan: telling it to ask again would start
+    /// the same work twice.
+    @Test func onlyAgentsWithSomethingWaitingHearThatAPlanIsGone() async throws {
+        let r = try await rig()
+        let (first, second, child) = (r.first, Self.second, r.other.id)
+        func item(_ id: String, asker: AgentID? = nil, started: Bool = false) -> SpawnPlanItem {
+            SpawnPlanItem(
+                id: id, title: "t", purpose: "p", childID: started ? child : nil,
+                request: asker == nil ? nil : SessionSpawnParams(sessionID: child, prompt: "p"), agentID: asker)
+        }
+        func waiting(_ state: SpawnPlanState, _ items: [SpawnPlanItem]) -> [AgentID?] {
+            SpawnPlan(id: "p", summary: "s", items: items, state: state, requestedAt: Date(timeIntervalSince1970: 0), agentID: first).waitingAskers
+        }
+        #expect(waiting(.pending, [item("a"), item("b", asker: second)]) == [first, second])
+        #expect(waiting(.approved, [item("a"), item("b", asker: second, started: true)]) == [first])
+        #expect(waiting(.approved, [item("a", started: true), item("b", asker: second)]) == [second])
         await r.finish()
     }
 

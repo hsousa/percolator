@@ -1622,11 +1622,11 @@ extension AgentSupervisor {
     /// `session` (as stored now) moved to another folder (#749, unarchive into another pool slot): each agent's current
     /// conversation is made resumable from there (`AgentProvider.relocateConversation`).
     /// Each agent with a conversation is also told of the move on its next prompt (`AgentNoteLog`, #758): `from` is the
-    /// folder its history names.
+    /// folder its history names. Closed agents too: one may be reopened.
     func relocateConversations(of session: Session, from: String, project: Project) async {
         let config = await configs.config(for: project)
         let to = session.workspace(in: project).path
-        for agent in session.agents {
+        for agent in session.ownedAgents {
             guard let conversationID = agent.conversationID else { continue }
             do { try noteLog(for: session)?.noteMove(of: agent.id, from: from, to: to) } catch {
                 Self.logger.error("Couldn't note the move of \(agent.id.description, privacy: .public): \(error.localizedDescription, privacy: .public)")

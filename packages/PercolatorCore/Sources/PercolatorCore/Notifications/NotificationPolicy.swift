@@ -85,8 +85,12 @@ enum NotificationPolicy {
         let now: Date
         private let previousAt: Date
         private let creating: Bool
-        /// Logins whose limit was told already, before this change or in it.
-        private var reached: Set<Login>
+        private struct Reached: Hashable {
+            let login: Login
+            let kind: AgentLimit.Kind
+        }
+        /// Limits told already, before this change or in it. Per kind: a weekly limit after the session one is news.
+        private var reached: Set<Reached>
         /// Logins some agent still shows a limit of, or whose reset this change told.
         private var limited: Set<Login>
 
@@ -94,13 +98,16 @@ enum NotificationPolicy {
             self.now = now
             self.previousAt = previousAt
             creating = session.status == .creating
-            reached = Set(before.agents.filter { $0.limit?.isActive(at: now) == true }.map(Login.init))
+            reached = Set(before.agents.compactMap { agent in
+                guard let limit = agent.limit, limit.isActive(at: now) else { return nil }
+                return Reached(login: Login(agent), kind: limit.kind)
+            })
             limited = Set(session.agents.filter { $0.limit != nil }.map(Login.init))
         }
 
         mutating func reached(by agent: Agent, before old: Agent?) -> AgentLimit? {
             guard let limit = agent.limit, limit.isActive(at: now), old?.limit?.isActive(at: now) != true,
-                  reached.insert(Login(agent)).inserted else { return nil }
+                  reached.insert(Reached(login: Login(agent), kind: limit.kind)).inserted else { return nil }
             return limit
         }
 

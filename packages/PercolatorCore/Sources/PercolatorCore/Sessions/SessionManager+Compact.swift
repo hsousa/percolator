@@ -26,7 +26,8 @@ extension SessionManager {
               await configs.config(for: project).autoResumeOnLimit else { return }
         guard await !agents.isInTurn(agentID), await agents.queue(of: agentID, in: session).isEmpty else { return }
         // A refusal (archived meanwhile, queue full) just means no resume: the person carries on by hand.
-        let sent = (try? await prompt(AgentPromptParams(agentID: agentID, text: Self.limitResumePrompt))) != nil
+        let sent = (try? await prompt(
+            AgentPromptParams(agentID: agentID, text: Self.limitResumePrompt), origin: nil, next: nil, byPerson: false)) != nil
         compactLogger.log("resume of \(agentID.local, privacy: .public) after its usage limit reset: \(sent ? "sent" : "refused", privacy: .public)")
     }
 
@@ -136,9 +137,10 @@ extension SessionManager {
             return AgentCompactResult(queued: false, contextTokens: tokens, skipped: .alreadyQueued)
         }
         if automatic {
-            try await self.prompt(AgentPromptParams(agentID: params.agentID, text: prompt))
+            try await self.prompt(AgentPromptParams(agentID: params.agentID, text: prompt), origin: nil, next: nil, byPerson: false)
             // The compaction is in; if the continue prompt can't be queued (queue full) the agent just isn't told to go on.
-            try? await self.prompt(AgentPromptParams(agentID: params.agentID, text: Self.compactContinuePrompt))
+            try? await self.prompt(
+                AgentPromptParams(agentID: params.agentID, text: Self.compactContinuePrompt), origin: nil, next: nil, byPerson: false)
             return AgentCompactResult(queued: true, contextTokens: tokens)
         }
         // The agent asked (#1333): neither prompt is a user row; the compaction's notice says so and shows `next`. Without

@@ -70,7 +70,8 @@ public actor SessionManager {
     /// The final assistant message id each agent's judge read as finished (#1014, memory only): holds while that is still
     /// the conversation's last message, so the next message (any new turn) drops it.
     var judgedFinished: [AgentID: String] = [:]
-    /// Sessions whose guard queue work holds (a dispatch, a Send now, a prompt joining the queue): `claimForPrompt` waits.
+    /// Sessions whose guard queue work (a dispatch, a Send now, a prompt joining the queue) or a change of its agents (one
+    /// added, closed or reopened) holds: `claimForPrompt` waits.
     var queueOperations: Set<SessionID> = []
     /// The agent whose prompt holds a session's operation guard now: a prompt to another agent of it waits (`claimForPrompt`).
     var promptingAgents: [SessionID: AgentID] = [:]
@@ -84,7 +85,7 @@ public actor SessionManager {
     /// Internal work that must not be refused (restart recovery and the like) waiting for its session to be free.
     private var operationWaiters: [SessionID: [CheckedContinuation<Void, Never>]] = [:]
     /// Test seam: runs after archive stopped the agents and halted the terminals, before the final dirty recheck.
-    private var afterStop: (@Sendable () async -> Void)?
+    private(set) var afterStop: (@Sendable () async -> Void)?
     /// Test seam: runs with the target name after a rename found the branch free, right before git renames it.
     var beforeBranchRename: (@Sendable (String) async -> Void)?
     /// Test seam: runs after `armRetitle`'s checks, right before its store update.
@@ -950,8 +951,8 @@ public actor SessionManager {
 
     /// `prompt` with the daemon's own `origin` (#1333: an agent-requested compaction's prompts, which get no user row).
     /// Never reachable from the wire: `AgentPromptParams` has no origin.
-    /// `byPerson` false: another agent's words (a child session's first prompt), which never make this the agent the person
-    /// last prompted (`Session.defaultAgent`).
+    /// `byPerson` false: another agent's words (a child session's first prompt) or the daemon's own (a resume after a limit, a
+    /// threshold compaction), which never make this the agent the person last prompted (`Session.defaultAgent`).
     func prompt(_ params: AgentPromptParams, origin: PromptOrigin?, next: String?, byPerson: Bool = true) async throws {
         let attachments = params.attachments ?? []
         try Self.validateAttachmentList(attachments)
@@ -967,8 +968,9 @@ public actor SessionManager {
             promptingAgents[session.id] = nil
             endOperation(on: session.id)
         }
-        // Re-read under the guard: an archive may have completed since the lookup.
-        guard let current = await store.session(session.id), let project = await store.project(current.projectID) else {
+        // Re-read under the guard: an archive may have completed since the lookup, or the agent been closed.
+        guard let current = await store.session(session.id), current.agents.contains(where: { $0.id == params.agentID }),
+              let project = await store.project(current.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such agent \(params.agentID)")
         }
         switch current.status {

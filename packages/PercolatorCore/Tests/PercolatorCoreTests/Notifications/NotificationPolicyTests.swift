@@ -322,6 +322,14 @@ import PercolatorProtocol
         #expect(notify([both], [Self.pair()]).map(\.kind) == [.limitReset])
     }
 
+    @Test func aLongerLimitOfTheSameAccountIsNews() {
+        let before = Self.pair({ $0[0].limit = Self.future })
+        var after = before
+        after.agents[1].limit = AgentLimit(kind: .weekly, resetsAt: Self.now.addingTimeInterval(86_400))
+        let notes = notify([before], [after])
+        #expect(notes.map(\.limitKind) == [.weekly] && agents(notes) == ["a-s-1"])
+    }
+
     @Test func anotherAccountsLimitIsItsOwnNews() {
         var one = Self.pair({ $0[0].limit = Self.future })
         one.agents[1].accountID = "work"

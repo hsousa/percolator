@@ -272,8 +272,7 @@ final class SceneModel {
     /// The last refusal's title: the alert still shows it while it dismisses, when `dirtyArchive` is already nil.
     private(set) var archiveRefusalTitle = ""
 
-    /// A started agent's account was chosen (sidebar Account menu or the limit banner): asks first, since switching
-    /// ends the conversation (`SessionAccountMenu.confirmSwitch`).
+    /// A started agent's account was chosen: asks first, since switching ends the conversation (`SessionAccountMenu.confirmSwitch`).
     var confirmingAccountSwitch: AccountSwitch?
 
     struct AccountSwitch: Identifiable, Hashable {

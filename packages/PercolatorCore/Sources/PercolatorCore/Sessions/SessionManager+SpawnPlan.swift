@@ -210,7 +210,7 @@ extension SessionManager {
             session.plan = nil
         }
         if let plan = claim.plan {
-            for asker in plan.askers { await notePlanEvent(.revoked(summary: plan.summary(for: asker)), for: sessionID, agent: asker) }
+            for asker in plan.waitingAskers { await notePlanEvent(.revoked(summary: plan.summary(for: asker)), for: sessionID, agent: asker) }
         }
         return updated
     }
@@ -237,7 +237,7 @@ extension SessionManager {
     /// plan or requests went with it hears that they are gone.
     private func noteReplaced(_ old: SpawnPlan?, by declarer: AgentID?, for parent: SessionID) async {
         guard let old, old.isPending || !old.unspentItems.isEmpty else { return }
-        for asker in old.askers {
+        for asker in old.waitingAskers {
             guard asker == nil || asker == declarer else {
                 await notePlanEvent(.replacedByAnother, for: parent, agent: asker)
                 continue
@@ -283,6 +283,13 @@ extension SpawnPlan {
     /// known (a plan from before agents were recorded).
     var askers: [AgentID?] {
         items.filter(\.isImplicit).map(\.agentID).reduce(into: [agentID]) { if !$0.contains($1) { $0.append($1) } }
+    }
+
+    /// The `askers` something still waits for: the plan's answer, or a session that hasn't started. One whose sessions all
+    /// started has nothing to hear when the plan goes.
+    var waitingAskers: [AgentID?] {
+        let declaredWaits = isPending || unspentItems.contains { !$0.isImplicit }
+        return askers.filter { asker in (asker == agentID && declaredWaits) || implicitItems(of: asker).contains { !$0.isSpent } }
     }
 
     func implicitItems(of agent: AgentID?) -> [SpawnPlanItem] { items.filter { $0.isImplicit && $0.agentID == agent } }

@@ -198,7 +198,8 @@ actor AccountService {
         return DefaultAccount(accountID: stored, provider: provider == .claude ? nil : provider)
     }
 
-    /// Refused with `accountInUse` while non-archived sessions pin the account, unless `force`: those pins then dangle
+    /// Refused with `accountInUse` while agents of non-archived sessions pin the account (closed ones too: their transcripts
+    /// go with its directory), unless `force`: those pins then dangle
     /// (their prompts fail with `accountUnavailable` until re-pinned) and their agents are stopped. Either way, projects
     /// defaulting to it go back to inheriting the global default (`SessionManager.releaseAccount`), the global default
     /// goes back to Default if it was this account (`AccountStore.remove`), and its sign-in stops. The account is out of
@@ -207,7 +208,7 @@ actor AccountService {
     func remove(_ id: AccountID, force: Bool) async throws {
         try refuseSystem(id)
         if !force {
-            let pinned = await state.snapshot.sessions.filter { $0.status != .archived && $0.agents.contains { $0.accountID == id } }.count
+            let pinned = await state.snapshot.sessions.filter { $0.status != .archived && $0.ownedAgents.contains { $0.accountID == id } }.count
             if pinned > 0 {
                 let what = pinned == 1 ? "1 session uses" : "\(pinned) sessions use"
                 throw ProtocolError(code: .accountInUse, message: "\(what) this account")

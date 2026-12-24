@@ -18,7 +18,7 @@ extension SessionManager {
             throw ProtocolError(code: .invalidRequest, message: "Attachments need the agent id they were uploaded under")
         }
         let (current, project) = try await claimForAgents(params.sessionID)
-        defer { endOperation(on: params.sessionID) }
+        defer { endAgentsOperation(on: params.sessionID) }
 
         let provider = try await resolveProvider(request: params.provider, project: project)
         let account = try await accountForNewSession(request: params.accountID, project: project, provider: provider)
@@ -72,7 +72,7 @@ extension SessionManager {
     private func close(_ params: AgentCloseParams) async throws -> Session {
         guard let found = await store.session(containingAgent: params.agentID) else { throw Self.noAgent(params.agentID) }
         let (current, _) = try await claimForAgents(found.id, missingAllowed: true)
-        defer { endOperation(on: found.id) }
+        defer { endAgentsOperation(on: found.id) }
         guard let agent = current.agents.first(where: { $0.id == params.agentID }) else { throw Self.noAgent(params.agentID) }
         if params.force != true {
             let inTurn = await agents.isInTurn(agent.id)
@@ -81,22 +81,40 @@ extension SessionManager {
                 throw ProtocolError(code: .workRunning, message: "The agent is still working.")
             }
         }
-        sendNowArmed[agent.id] = nil
+        let armed = sendNowArmed.removeValue(forKey: agent.id)
+        let wasPaused = await agents.queue(of: agent.id, in: current).paused
         await agents.setQueuePaused(true, agent: agent.id, in: current)
         // Out of the session first: what its process says while it stops is then no longer the session's news (no unread mark,
         // no "stopped" notification), and a failed save leaves the agent running.
-        let closed = try await saveAgents(of: current.id) { $0.closeAgent(params.agentID) }
+        let closed: Session
+        do {
+            closed = try await saveAgents(of: current.id) { $0.closeAgent(params.agentID) }
+        } catch {
+            sendNowArmed[agent.id] = armed
+            await agents.setQueuePaused(wasPaused, agent: agent.id, in: current)
+            throw error
+        }
+        await afterStop?()
         await agents.close(agent.id)
         messageHops[agent.id] = nil
         return await store.session(current.id) ?? closed
     }
 
     /// `agent.reopen`: a closed agent back in its session, its tab last in the main region and its queue still paused. An
-    /// account removed since is cleared to the default one, as unarchiving a session does.
+    /// account removed since is cleared to the default one, as unarchiving a session does. It hears what waited for it: its
+    /// children's news from while the session had no agents.
     public func reopenAgent(_ target: AgentTarget) async throws -> Session {
+        let reopened = try await reopen(target)
+        guard hasWaitingEvents(for: target.agentID, in: reopened) else { return reopened }
+        await deliverChildEvents(to: reopened.id, only: target.agentID)
+        await deliverSessionMessages(to: reopened.id, only: target.agentID)
+        return await store.session(reopened.id) ?? reopened
+    }
+
+    private func reopen(_ target: AgentTarget) async throws -> Session {
         guard let found = await store.session(owningAgent: target.agentID) else { throw Self.noAgent(target.agentID) }
         let (current, _) = try await claimForAgents(found.id)
-        defer { endOperation(on: found.id) }
+        defer { endAgentsOperation(on: found.id) }
         // Already open (two clients' ⇧⌘T): what was asked for.
         if current.agents.contains(where: { $0.id == target.agentID }) { return current }
         guard current.closedAgents?.contains(where: { $0.id == target.agentID }) == true else { throw Self.noAgent(target.agentID) }
@@ -138,8 +156,13 @@ extension SessionManager {
         }
     }
 
+    private func endAgentsOperation(on id: SessionID) {
+        queueOperations.remove(id)
+        endOperation(on: id)
+    }
+
     /// The session under its operation guard, usable: not archived nor (unless `missingAllowed`) missing. The guard is held
-    /// only when this returns.
+    /// only when this returns, until `endAgentsOperation`; a prompt to another agent waits for it meanwhile.
     private func claimForAgents(_ id: SessionID, missingAllowed: Bool = false) async throws -> (Session, Project) {
         guard await store.session(id) != nil else { throw ProtocolError(code: .notFound, message: "No such session \(id)") }
         await waitForOperation(on: id)
@@ -150,7 +173,9 @@ extension SessionManager {
             switch current.status {
             case .archived: throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived")
             case .missing where !missingAllowed: throw ProtocolError(code: .invalidRequest, message: "\(current.name)'s workspace is missing")
-            default: return (current, project)
+            default:
+                queueOperations.insert(id)
+                return (current, project)
             }
         } catch {
             endOperation(on: id)

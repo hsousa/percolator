@@ -81,6 +81,23 @@ import Testing
         #expect(!second.contains(Self.marker))
     }
 
+    /// Closed before the archive, it can be reopened after: its conversation moves along (#1454).
+    @Test func aClosedAgentMovesAlong() async throws {
+        let r = try await rig()
+        defer { r.f.temp.remove() }
+        let session = try await create(r, "wip")
+        _ = try await r.f.answeredTurn(session)
+        let agent = session.agents[0].id
+        _ = try await r.manager.closeAgent(AgentCloseParams(agentID: agent))
+        _ = try await r.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: true, force: false))
+        await r.manager.waitForWorktreeCleanups(r.project.id)
+        _ = try await create(r, "taker")
+        let restored = try await r.manager.unarchiveSession(SessionTarget(sessionID: session.id))
+        #expect(try path(restored) != path(session))
+        #expect(restored.agents.isEmpty)
+        #expect(try r.f.database.noteRow(agent) != nil)
+    }
+
     @Test func aRestoreIntoTheSameSlotArmsNoNote() async throws {
         let r = try await rig()
         defer { r.f.temp.remove() }

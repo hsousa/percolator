@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import PercolatorProtocol
 import PercolatorStore
@@ -157,6 +158,41 @@ import PercolatorStore
         await r.finish()
     }
 
+    /// The closing agent's process takes a while to stop: a prompt to its neighbour waits for that.
+    @Test func aPromptDuringACloseWaitsInsteadOfBeingRefused() async throws {
+        let r = try await rig()
+        try r.f.fake.enqueue(Self.working)
+        try r.f.fake.enqueue(Self.working)
+        let second = try #require(try await r.create().session.agents.last?.id)
+        let (manager, id, first) = (r.f.manager, r.session.id, r.first)
+        let prompt = Mutex<Task<Void, any Error>?>(nil)
+        await manager.setAfterStopForTesting {
+            prompt.withLock { $0 = Task { try await manager.prompt(AgentPromptParams(agentID: first, text: "meanwhile")) } }
+            #expect(await TerminalProbe.eventually { await manager.operationWaiterCount(id) == 1 })
+        }
+        _ = try await r.close(second, force: true)
+        await manager.setAfterStopForTesting(nil)
+        try await prompt.withLock { $0 }?.value
+        #expect(await r.f.agents.isInTurn(first))
+        await r.finish()
+    }
+
+    @Test func aCloseThatCantBeSavedChangesNothing() async throws {
+        let r = try await rig()
+        try r.f.fake.enqueue(Self.working)
+        try await r.f.manager.prompt(AgentPromptParams(agentID: r.first, text: "one"))
+        try await r.f.manager.prompt(AgentPromptParams(agentID: r.first, text: "two"))
+        await r.f.store.flush()
+        try StateRows.failWrites(r.f.paths, of: "session")
+        #expect(await code { try await r.close(r.first, force: true) } == .internalError)
+        let session = try await r.now()
+        #expect(session.agents.map(\.id) == [r.first] && session.closedAgents == nil)
+        #expect(await r.f.agents.isInTurn(r.first))
+        let queue = await r.f.agents.queue(of: r.first, in: session)
+        #expect(queue.items.map(\.text) == ["two"] && !queue.paused, "still sent when the turn ends")
+        await r.finish()
+    }
+
     // MARK: Reopening
 
     @Test func reopeningBringsBackTheConversationAndThePausedQueue() async throws {
@@ -177,7 +213,10 @@ import PercolatorStore
         #expect(snapshot.conversation.queue?.items.map(\.text) == ["two"])
         #expect(snapshot.conversation.queue?.paused == true)
         #expect(snapshot.conversation.items.contains { if case .user(let message) = $0 { message.text == "one" } else { false } })
-        #expect(try await r.reopen(r.first) == back, "an open agent is left as it is")
+        let again = try await r.reopen(r.first)
+// Not the whole session: its git summary may be read meanwhile.
+        #expect(again.agents == back.agents && again.closedAgents == nil && again.layout == back.layout)
+        #expect(again.lastActivityAt == back.lastActivityAt, "an open agent is left as it is")
         await r.finish()
     }
 

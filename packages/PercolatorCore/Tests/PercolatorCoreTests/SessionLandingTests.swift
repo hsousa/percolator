@@ -158,4 +158,20 @@ import PercolatorProtocol
         _ = try await turn(f, other) {}
         #expect(await f.store.session(session.id)?.outcome?.state == .handoff)
     }
+
+    /// Its agent closed meanwhile (#1454): nobody's hand-off is left to update.
+    @Test func aClosedAgentsHandoffStays() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let (session, worktree, branch) = try await worktreeSession(f)
+        try await GitFixture.commitFile("a.txt", in: worktree)
+        _ = try await f.manager.reportSession(SessionReportParams(sessionID: session.id, state: .handoff, summary: "run /ptr:done"))
+        #expect(await f.manager.handoffsAwaitingLanding == [session.agents[0].id])
+        _ = try await f.manager.closeAgent(AgentCloseParams(agentID: session.agents[0].id))
+        try await GitFixture.git(["merge", "--ff-only", branch], in: f.repo)
+        let other = try await f.rootSession(in: session.projectID)
+        _ = try await turn(f, other) {}
+        #expect(await f.manager.handoffsAwaitingLanding.isEmpty)
+        #expect(await f.store.session(session.id)?.closedAgents?.first?.outcome?.state == .handoff)
+    }
 }

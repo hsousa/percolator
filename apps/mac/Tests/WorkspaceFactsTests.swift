@@ -66,7 +66,7 @@ import Testing
         let facts = Self.facts(Self.session(agents: [Self.core, Self.second]))
         let main = facts.tabs(in: .main)
         #expect(main.map(\.surface) == [.agent(Self.core), .agent(Self.second), .settings])
-        #expect(main.map(\.isCloseable) == [false, true, true], "the core agent's tab never closes")
+        #expect(main.map(\.isCloseable) == [false, false, true], "an agent's tab goes with its agent, never by the layout")
         #expect(main.map(\.presentation) == main.map { TabPresentation(surface: $0.surface, session: Self.session(agents: [Self.core, Self.second])) })
         #expect(main.map(\.moveTargets) == main.map { TabMoveMenu.items(surface: $0.surface, in: facts.layout) })
         #expect(facts.tabs(in: .bottom).map(\.surface) == [.terminal(Self.terminal)])

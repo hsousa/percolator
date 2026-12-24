@@ -80,6 +80,7 @@ public struct ProtocolFeature: Hashable, Sendable {
         ProtocolFeature(method: "agent.close", since: 225),
         ProtocolFeature(method: "agent.reopen", since: 225),
         ProtocolFeature(method: "agent.rename", since: 225),
+        ProtocolFeature(method: "project.setPanelSetting", since: 228),
     ]
 
     /// Whether a peer speaking `peerVersion` knows `method`: true for any method without an entry in `table`.

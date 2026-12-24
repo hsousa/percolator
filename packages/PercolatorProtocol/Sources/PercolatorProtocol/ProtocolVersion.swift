@@ -350,11 +350,15 @@ public enum ProtocolVersion {
     ///      `SpawnPlanDraftItem.asAgent` (optional, strict) ask for an agent in the asking session itself, `SessionCreated.agentID`
     ///      (optional) names it, `Agent.addedBy` (optional) the agent that added it; `SessionDigest.agents` (`AgentDigest`, optional,
     ///      lossy); a tool may send `agent.close` for an agent its own one added, and `session.send` inside its own session
-    public static let current = 227
+    /// 228: panel settings in the project's config files (#1565, ADR 0058): `project.setPanelSetting` (`SetPanelSettingParams`,
+    ///      person only) -> `project`; `ProjectSettings.panels` (`PanelSettingLayers`, `PanelSettings`) and
+    ///      `ProjectUserSettings.panels` (optional, lossy). Retired: `HostSettings.projectPanels` is never sent and the
+    ///      `panels.project.<id>.…` host setting keys are refused (`invalidRequest`)
+    public static let current = 228
     /// The first version whose Mac app draws `panel.render` (#1427, ADR 0052).
     public static let panelRender = 211
-    /// The first version whose daemon takes a project's own values for host and bundled panels (#1516).
-    public static let projectHostPanels = 222
+    /// The first version whose daemon keeps a project's panel settings in the project's config files (#1565, ADR 0058).
+    public static let projectPanelSettings = 228
     /// The first version whose agents carry their own account, unread mark and outcome (#1454): before it they are the session's.
     public static let agentOwnState = 225
     /// The first version whose clients get a VT snapshot on attach and leave every terminal query to the daemon (#1386).

@@ -16,14 +16,25 @@ import PercolatorProtocol
         return info
     }
 
-    private func settings(host: HostPanelOverrides? = nil, own: PanelOverrides = PanelOverrides()) -> HostSettings {
-        var own = own
-        own.host = host
-        return HostSettings(autoName: .init(enabled: true, model: []), xcslotShims: true, projectPanels: ["p1": own])
+    private func settings(
+        host: PanelSettings = PanelSettings(), user: [String: PanelSettings] = [:], shared: [String: PanelSettings] = [:], userApplied: Bool = true, sharedApplied: Bool = true
+    ) -> PanelSettingsValues {
+        var all = HostSettings(autoName: .init(enabled: true, model: []), xcslotShims: true)
+        all.panelRefresh = host.refresh.map { ["prs": $0] }
+        all.panelEvery = host.every.map { ["prs": $0] }
+        all.panelProps = host.props.map { ["prs": $0] }
+        let layers = Set(user.keys).union(shared.keys).map { name in
+            (name, PanelSettingLayers(user: user[name], userApplied: userApplied, shared: shared[name], sharedApplied: sharedApplied))
+        }
+        return PanelSettingsValues(host: all, projects: [project: Dictionary(uniqueKeysWithValues: layers)])
     }
 
+    private var bare: PanelSettingsValues { PanelSettingsValues() }
+
     @Test func aProjectPageListsItsOwnThenTheHostsAndDimsAReplacedOne() {
-        let all = settings(host: HostPanelOverrides(every: ["board": 30, "both": 30], props: ["board": ["a": .number(1)], "two": ["a": .number(1), "b": .number(2)]]))
+        let all = settings(
+            user: ["board": PanelSettings(every: 30, props: ["a": .number(1)]), "both": PanelSettings(every: 30), "two": PanelSettings(props: ["a": .number(1)])],
+            shared: ["two": PanelSettings(props: ["a": .number(3), "b": .number(2)])])
         let host = [info("prs", .host), info("board", .bundled), info("two", .bundled), info("both", .host, shadows: .bundled)]
         let groups = P.groups([info("prs", .project, shadows: .host)], hostPanels: host, scope: .project(project), settings: all)
         #expect(groups.map(\.title) == ["This project", "This Mac", "Bundled"])
@@ -34,59 +45,77 @@ import PercolatorProtocol
         // The host's last run may be another project's: its failure isn't told here.
         var failed = info("ci", .host)
         failed.lastRun = PanelLastRun(at: Date(), error: PanelRunError(message: "no", at: Date()))
-        #expect(P.caption(failed, scope: here, settings: nil) == "Uses This Mac's settings" && P.caption(failed, scope: .host, settings: nil).hasPrefix("Last run failed"))
-        // Nothing set, no own panels, and a daemon that lists none of the host's.
-        #expect(P.groups([], hostPanels: [info("ci", .host)], scope: .project(project), settings: nil).map { $0.rows.map(\.caption) } == [["Uses This Mac's settings"]])
-        #expect(P.groups([], scope: .project(project), settings: nil).isEmpty)
+        #expect(P.caption(failed, scope: here, settings: bare) == "Uses This Mac's settings" && P.caption(failed, scope: .host, settings: bare).hasPrefix("Last run failed"))
+        // Nothing set, no own panels, and no host list.
+        #expect(P.groups([], hostPanels: [info("ci", .host)], scope: .project(project), settings: bare).map { $0.rows.map(\.caption) } == [["Uses This Mac's settings"]])
+        #expect(P.groups([], scope: .project(project), settings: bare).isEmpty)
     }
 
-    @Test func aPropShowsTheProjectsValueThenTheHostsAndResetsToTheHosts() {
+    /// ADR 0058: the person's value, the shared one, the host's, `panel.json`; one that doesn't fit is passed over.
+    @Test func aPropShowsTheNearestValueAndResetsToTheNextLayers() {
         var panel = info("prs", .host)
-        panel.propFields = ["bad", "limit", "note", "plain"].map { PanelProp(name: $0, defaultValue: .number(10)) }
-        var all = settings(
-            host: HostPanelOverrides(props: ["prs": ["limit": .number(1), "bad": .string("x")]]),
-            own: PanelOverrides(props: ["prs": ["note": .number(99)]]))
-        all.panelProps = ["prs": ["limit": .number(5), "note": .number(6), "bad": .number(7)]]
+        panel.propFields = ["bad", "limit", "note", "plain", "team"].map { PanelProp(name: $0, defaultValue: .number(10)) }
+        let all = settings(
+            host: PanelSettings(props: ["limit": .number(5), "note": .number(6), "bad": .number(7), "team": .number(8)]),
+            user: ["prs": PanelSettings(props: ["limit": .number(1), "bad": .string("x")])],
+            shared: ["prs": PanelSettings(props: ["team": .number(2), "limit": .number(3), "bad": .string("y")])])
         let rows = P.propRows(panel, scope: here, settings: all)
-        #expect(rows.map(\.value) == [.number(7), .number(1), .number(6), .number(10)])
-        #expect(rows.map(\.isSet) == [false, true, false, false])
-        #expect(rows.map(\.inherited) == [.number(7), .number(5), .number(6), .number(10)])
-        #expect(P.unusedPropValues(panel, scope: here, settings: all).map(\.name) == ["bad"])
-        // The host's own page resets to the manifest's.
-        #expect(P.propRows(panel, scope: .host, settings: all).map(\.inherited) == Array(repeating: .number(10), count: 4))
+        #expect(rows.map(\.value) == [.number(7), .number(1), .number(6), .number(10), .number(2)])
+        #expect(rows.map(\.isSet) == [false, true, false, false, false])
+        #expect(rows.map(\.inherited) == [.number(7), .number(3), .number(6), .number(10), .number(2)])
+        #expect(rows.map(\.inheritedName) == ["This Mac's", "Shared", "This Mac's", "This Mac's", "Shared"])
+        #expect(rows.allSatisfy { $0.waiting == nil })
+        #expect(P.unusedPropValues(panel, scope: here, settings: all).map(\.value) == ["x"], "the shared file's isn't the person's to remove here")
+        // The host's own page resets to the manifest's, and a project's own panel never reads the host's.
+        #expect(P.propRows(panel, scope: .host, settings: all).map(\.inherited) == Array(repeating: .number(10), count: 5))
+        let own = P.propRows(panel, scope: .project(project), settings: all)
+        #expect(own.map(\.value) == [.number(10), .number(1), .number(10), .number(10), .number(2)])
+        #expect(own.map(\.inheritedName) == ["Default", "Shared", "Default", "Default", "Shared"])
     }
 
-    @Test func refreshFollowsTheHostsEachOnItsOwn() {
-        var all = settings(host: HostPanelOverrides(refresh: ["prs": .paused]))
-        all.panelEvery = ["prs": 300]
-        all.panelRefresh = ["prs": .always]
+    @Test func aValueWaitingForTrustIsShownApartFromTheOneInForce() {
+        var panel = info("prs", .host)
+        panel.propFields = ["limit", "note"].map { PanelProp(name: $0, defaultValue: .number(10)) }
+        let shared = ["prs": PanelSettings(refresh: .paused, props: ["limit": .number(2), "note": .number(3)])]
+        let mine = ["prs": PanelSettings(props: ["limit": .number(1)])]
+        let one = settings(host: PanelSettings(props: ["note": .number(6)]), user: mine, shared: shared, sharedApplied: false)
+        let rows = P.propRows(panel, scope: here, settings: one)
+        #expect(rows.map(\.value) == [.number(1), .number(6)])
+        #expect(rows.map(\.waiting) == [nil, .number(3)], "nothing to tell where the person's own value is in force")
+        #expect(rows.map(\.inheritedName) == ["This Mac's", "This Mac's"])
+        #expect(P.waits("prs", scope: here, settings: one) && P.caption(panel, scope: here, settings: one) == "Props need trust · 2 props, refresh set here")
+        // The refresh mode needs no trust.
+        #expect(P.defaultModeTitle(panel, scope: here, settings: one) == "Shared (pause while hidden)")
+        // Both files wait: the nearest one is told, and the person's can still be reset.
+        let both = P.propRows(panel, scope: here, settings: settings(user: mine, shared: shared, userApplied: false, sharedApplied: false))
+        #expect(both.map(\.value) == [.number(10), .number(10)] && both.map(\.waiting) == [.number(1), .number(3)] && both.map(\.isSet) == [true, false])
+        #expect(!P.waits("prs", scope: .host, settings: one) && !P.waits("other", scope: here, settings: one))
+        #expect(!P.waits("prs", scope: here, settings: settings(shared: ["prs": PanelSettings(every: 30)], sharedApplied: false)))
+    }
+
+    @Test func refreshFollowsTheNextLayerEachOnItsOwn() {
         let panel = info("prs", .host)
+        let all = settings(host: PanelSettings(refresh: .always, every: 300), user: ["prs": PanelSettings(refresh: .paused)])
         #expect(P.overrides("prs", in: here, settings: all) == (.paused, nil))
         #expect(P.refreshSummary(panel, scope: here, settings: all) == "Every 5 min while shown")
         #expect(P.defaultModeTitle(panel, scope: here, settings: all) == "This Mac's (keep refreshing while hidden)")
         #expect(P.defaultIntervalTitle(panel, scope: here, settings: all) == "This Mac's (every 5 min)")
         #expect(P.defaultIntervalTitle(info("x", .host, every: nil), scope: here, settings: all) == "This Mac's (none)")
         #expect(P.defaultIntervalTitle(panel, scope: .host, settings: all) == "Default (every 1 min)")
+        let shared = settings(host: PanelSettings(refresh: .always, every: 300), shared: ["prs": PanelSettings(every: 30)])
+        #expect(P.overrides("prs", in: here, settings: shared) == (nil, nil))
+        #expect(P.refreshSummary(panel, scope: here, settings: shared) == "Every 30 s")
+        #expect(P.defaultIntervalTitle(panel, scope: here, settings: shared) == "Shared (every 30 s)")
+        #expect(P.defaultModeTitle(panel, scope: here, settings: shared) == "This Mac's (keep refreshing while hidden)")
+        #expect(P.defaultModeTitle(panel, scope: .project(project), settings: shared) == "Default (slow down while hidden)")
     }
 
-    @Test func writesAndMissingPanelsUseTheProjectsHostKeys() async throws {
-        var writes: [String] = []
-        let model = PanelSettingsModel(
-            scope: here, catalog: { [] }, approve: { _, _ in }, setSetting: { key, value in writes.append("\(key)=\(value)") })
-        try await model.setProp("prs", "limit", .number(5))
-        try await model.setInterval("prs", 90)
-        try await model.setRefresh("prs", nil)
-        #expect(writes == [
-            "panels.project.p1.host.props.prs.limit=\(HostSettingValue.json(.number(5)))", "panels.project.p1.host.every.prs=\(HostSettingValue.int(90))",
-            "panels.project.p1.host.refresh.prs=\(HostSettingValue.unset)",
-        ])
-        let all = settings(host: HostPanelOverrides(refresh: ["gone": .paused], every: ["prs": 30], props: ["gone": ["a": .number(1)]]), own: PanelOverrides(every: ["gone": 30]))
-        let missing = P.missingOverrides([info("prs", .host)], scope: here, settings: all)
-        #expect(missing.map(\.summary) == ["Pause while hidden, 1 prop"])
-        #expect(missing[0].keys == [HostSettingKey.projectHostPanel(project, .refresh, "gone"), HostSettingKey.projectHostPanelProp(project, "gone", "a")])
-        // The project's own missing panel is another row, also when named like the host one's id.
-        let own = P.missingOverrides([], scope: .project(project), settings: all)
-        #expect(own.map(\.id) == ["gone"] && missing[0].id == "host.gone" && !PanelProp.isValid(name: missing[0].id))
+    @Test func aMissingPanelListsOnlyThePersonsValues() {
+        let all = settings(
+            user: ["gone": PanelSettings(refresh: .paused, props: ["a": .number(1)]), "prs": PanelSettings(every: 30), "own": PanelSettings(every: 30)],
+            shared: ["gone": PanelSettings(every: 60), "theirs": PanelSettings(every: 60)])
+        let missing = P.missingOverrides([info("prs", .host), info("own", .project)], scope: .project(project), settings: all)
+        #expect(missing.map(\.id) == ["gone"] && missing[0].summary == "Pause while hidden, 1 prop" && missing[0].fields == [.refresh, .prop("a")])
     }
 
     @Test func aHostListThatFailsLeavesTheProjectsPanelsShown() async {
@@ -101,7 +130,7 @@ import PercolatorProtocol
                 guard let host = answers.host else { throw ProtocolError(code: .invalidRequest, message: "down") }
                 return host
             },
-            approve: { _, _ in }, setSetting: { _, _ in })
+            approve: { _, _ in }, setSetting: { _, _, _ in })
         await model.load()
         #expect(model.panels?.map(\.name) == ["first"] && model.failure == nil)
         #expect(model.hostPanels == nil && model.hostFailure != nil)
@@ -122,22 +151,33 @@ import PercolatorProtocol
             project.name = name
             return project
         }
-        let projects = [named("website", "p2"), named("percolator", "p1"), named("other", "p3")]
-        var all = settings(host: HostPanelOverrides(every: ["prs": 30]))
-        #expect(P.projectsNote("prs", projects: projects, settings: all) == "percolator has its own settings for this panel.")
-        all.projectPanels?["p2"] = PanelOverrides(host: HostPanelOverrides(props: ["prs": ["a": .number(1)]]))
-        // Its own panel of that name is no reason, nor is a project that is gone.
-        all.projectPanels?["p3"] = PanelOverrides(every: ["prs": 30], host: HostPanelOverrides(props: ["prs": [:]]))
-        all.projectPanels?["gone"] = PanelOverrides(host: HostPanelOverrides(every: ["prs": 30]))
-        let both = P.projectsNote("prs", projects: projects, settings: all)
+        var projects = [named("website", "p2"), named("percolator", "p1"), named("other", "p3")]
+        #expect(P.projectsNote("prs", projects: projects) == nil)
+        projects[1].settings = ProjectSettings(panels: ["prs": PanelSettingLayers(shared: PanelSettings(every: 30))])
+        #expect(P.projectsNote("prs", projects: projects) == "percolator has its own settings for this panel.")
+        projects[0].settings = ProjectSettings(panels: ["prs": PanelSettingLayers(user: PanelSettings(props: ["a": .number(1)]))])
+        projects[2].settings = ProjectSettings(panels: ["prs": PanelSettingLayers(user: PanelSettings(props: [:]))])
+        let both = P.projectsNote("prs", projects: projects)
         #expect(both?.hasPrefix("percolator ") == true && both?.hasSuffix("website have their own settings for this panel.") == true && both?.contains("other") == false)
-        #expect(P.projectsNote("board", projects: projects, settings: all) == nil && P.projectsNote("prs", projects: projects, settings: nil) == nil)
+        #expect(P.projectsNote("board", projects: projects) == nil)
     }
 
-    @Test(arguments: [(221, false), (222, true)])
-    func anOlderDaemonsProjectPageListsOnlyItsOwn(_ version: Int, _ listsHost: Bool) async {
+    @Test(arguments: [(227, false), (228, true)])
+    func aProjectsValuesCanBeSetOnlyWhereTheDaemonTakesThem(_ version: Int, _ takes: Bool) async {
         var welcome = Fixtures.welcome(projects: [Fixtures.project()], sessions: [])
         welcome.protocolVersion = version
+        let connector = ScriptedConnector()
+        connector.enqueue(ScriptedLink(welcome: welcome, responder: { _ in .accepted }))
+        let store = DaemonStore(connector: connector, sleep: SleepGate().sleeper, joinsTopics: true)
+        store.start()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        #expect(store.canSetPanelSettings(in: .project(project)) == takes && store.canSetPanelSettings(in: here) == takes)
+        #expect(store.canSetPanelSettings(in: .host))
+        await store.stop()
+    }
+
+    @Test func onlyTheProjectsListAlsoReadsTheHosts() async {
+        let welcome = Fixtures.welcome(projects: [Fixtures.project()], sessions: [])
         let link = ScriptedLink(welcome: welcome, responder: { request in
             guard case .panelCatalog(let params) = request else { return .accepted }
             return .panels([PanelInfo(name: params.projectID == nil ? "host" : "own", source: params.projectID == nil ? .host : .project, folder: "/p")])
@@ -149,7 +189,7 @@ import PercolatorProtocol
         await waitUntil { store.connection == .connected(daemonVersion: "test") }
         let page = PanelSettingsModel(store: store, scope: .project(Fixtures.project().id))
         await page.load()
-        #expect(page.panels?.map(\.name) == ["own"] && page.hostPanels?.map(\.name) == (listsHost ? ["host"] : nil) && page.hostFailure == nil)
+        #expect(page.panels?.map(\.name) == ["own"] && page.hostPanels?.map(\.name) == ["host"] && page.hostFailure == nil)
         // One panel's page has no use for the host's list.
         let single = PanelSettingsModel(store: store, scope: .project(Fixtures.project().id), listsHostPanels: false)
         await single.load()

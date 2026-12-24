@@ -27,6 +27,8 @@ extension SessionManager {
         guard project.isGitRepository, let fallback = project.userSettings, !fallback.isEmpty else { return false }
         let movable = ProjectSettingKey.allCases.filter { fallback[$0] != nil && $0 != .permissionMode }
         if !movable.isEmpty { return true }
+        // Panel settings (ADR 0058) stay in the fallback until the person changes one.
+        guard fallback.permissionMode != nil else { return false }
         let read = await configs.layers(for: project)
         return !read.localTracked && read.trust.local.honoured
     }

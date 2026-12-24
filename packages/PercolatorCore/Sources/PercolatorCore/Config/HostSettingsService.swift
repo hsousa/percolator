@@ -128,7 +128,6 @@ actor HostSettingsService {
             simulatorServices: SimulatorServiceSettings(global: config.simulatorServices).services(drift: nil),
             keepAwake: config.keepAwake, panelRefresh: config.panelRefresh.isEmpty ? nil : config.panelRefresh,
             panelEvery: config.panelEvery.isEmpty ? nil : config.panelEvery,
-            projectPanels: config.projectPanels.isEmpty ? nil : config.projectPanels,
             panelProps: config.panelProps.isEmpty ? nil : config.panelProps
         )
     }
@@ -290,12 +289,6 @@ actor HostSettingsService {
         await refresh()
     }
 
-    /// #1429: drops a removed project's `panels.projects.<id>` (and the tables that leaves empty); no write when it has none.
-    func removeProjectPanels(_ project: ProjectID) async throws(ProtocolError) {
-        guard loader.loadWithTrust(repositoryRoot: nil, approvedHash: nil).layers.global?.panels?.projects?[project.local] != nil else { return }
-        try await apply(.config(["panels", "projects", project.local], nil))
-    }
-
     /// The key path an unset of `keyPath` removes so no table is left empty: the highest ancestor whose only member is on
     /// the path (never the root). `text` unreadable → `keyPath` itself (the editor reports it).
     static func prunedKeyPath(_ keyPath: [String], in text: String) -> [String] {
@@ -350,58 +343,51 @@ actor HostSettingsService {
 
     // MARK: Validation
 
-    /// A panel override (#1418, #1429) under `table`: `refresh` a mode, `every` whole seconds in `panelEveryRange`;
-    /// unset removes the key (`set` prunes the tables it leaves empty).
+    /// A setting of `panel` in the global config (#1418, #1429, #1486); unset removes the key (`set` prunes the tables it
+    /// leaves empty) and the panel's manifest decides.
     private static func panelEdit(
-        _ table: [String], _ setting: HostSettingKey.ProjectPanelSetting, panel: String, _ params: HostSettingParams
+        _ field: PanelSettingField, panel: String, saved: PanelsConfig?, _ params: HostSettingParams
     ) throws(ProtocolError) -> Edit {
-        guard (try? PanelTabs.validate(name: panel)) != nil else { throw invalid("\(panel) isn't a panel name") }
-        let keyPath = table + [setting.rawValue, panel]
-        switch (setting, params.value) {
-        case (_, .unset): return .config(keyPath, nil)
-        case (.refresh, .string(let text)):
-            guard let mode = PanelRefreshMode(rawValue: text) else {
-                throw invalid("\(params.key) is \(PanelRefreshMode.allCases.map(\.rawValue).joined(separator: ", ")) or unset")
-            }
-            return .config(keyPath, .string(mode.rawValue))
-        case (.every, .int(let seconds)):
-            guard panelEveryRange.contains(seconds) else {
-                throw invalid("\(params.key) is \(panelEveryRange.lowerBound)...\(panelEveryRange.upperBound) seconds or unset")
-            }
-            return .config(keyPath, .int(seconds))
-        default: throw invalid("\(params.key) doesn't take \(describe(params.value))")
+        let value = try panelValue(field, panel: panel, params.value, saved: saved?.byName[panel]?.props, key: params.key)
+        return .config(panelKeyPath(panel, field), value)
+    }
+
+    /// Where a config file holds `field` of `panel` (ADR 0058): the same path in every layer.
+    static func panelKeyPath(_ panel: String, _ field: PanelSettingField) -> [String] {
+        switch field {
+        case .refresh: ["panels", panel, "refresh"]
+        case .every: ["panels", panel, "every"]
+        case .prop(let name): ["panels", panel, "props", name]
         }
     }
 
-    /// An override in one project: in `panels.projects.<id>` (its own panels') or a table `under` it.
-    private static func projectPanelEdit(
-        _ target: (project: String, setting: HostSettingKey.ProjectPanelSetting, panel: String), under: [String],
-        saved: [String: [String: JSONValue]]?, _ params: HostSettingParams
-    ) throws(ProtocolError) -> Edit {
-        guard !target.project.contains("."), !target.project.contains("/") else { throw invalid("\(target.project) isn't a project id") }
-        let table = ["panels", "projects", target.project] + under
-        guard target.setting == .props else { return try panelEdit(table, target.setting, panel: target.panel, params) }
-        guard let prop = HostSettingKey.panelProp(fromTail: target.panel) else { throw invalid("\(params.key) names no prop") }
-        return try panelPropEdit(table, prop, saved: saved?[prop.panel], params)
-    }
-
-    /// A panel prop's value (#1486) under `table`: any JSON but null, the panel's values together within
-    /// `PanelProp.maxValueBytes`. Whether it fits the prop is judged where it is read (`PanelProp.value(saved:)`): the panel
-    /// may change after.
-    private static func panelPropEdit(
-        _ table: [String], _ target: (panel: String, prop: String), saved: [String: JSONValue]?, _ params: HostSettingParams
-    ) throws(ProtocolError) -> Edit {
-        guard (try? PanelTabs.validate(name: target.panel)) != nil else { throw invalid("\(target.panel) isn't a panel name") }
-        guard PanelProp.isValid(name: target.prop) else { throw invalid("\(target.prop) isn't a prop name") }
-        let keyPath = table + ["props", target.panel, target.prop]
-        switch params.value {
-        case .unset: return .config(keyPath, nil)
-        case .json(let value) where value != .null:
+    /// THE check of a panel setting before it is written to any layer; nil = unset. `refresh` a mode, `every` whole seconds in
+    /// `panelEveryRange`, a prop any JSON but null, the panel's values in that file (`saved`) together within
+    /// `PanelProp.maxValueBytes`. Whether a value fits its prop is judged where it is read (`PanelProp.value(nearest:)`): the
+    /// panel may change after. `key` names the setting in a refusal.
+    static func panelValue(
+        _ field: PanelSettingField, panel: String, _ value: HostSettingValue, saved: [String: JSONValue]?, key: String
+    ) throws(ProtocolError) -> ConfigFileEditor.JSONValue? {
+        guard (try? PanelTabs.validate(name: panel)) != nil else { throw invalid("\(panel) isn't a panel name") }
+        if case .prop(let name) = field, !PanelProp.isValid(name: name) { throw invalid("\(name) isn't a prop name") }
+        switch (field, value) {
+        case (_, .unset): return nil
+        case (.refresh, .string(let text)):
+            guard let mode = PanelRefreshMode(rawValue: text) else {
+                throw invalid("\(key) is \(PanelRefreshMode.allCases.map(\.rawValue).joined(separator: ", ")) or unset")
+            }
+            return .string(mode.rawValue)
+        case (.every, .int(let seconds)):
+            guard panelEveryRange.contains(seconds) else {
+                throw invalid("\(key) is \(panelEveryRange.lowerBound)...\(panelEveryRange.upperBound) seconds or unset")
+            }
+            return .int(seconds)
+        case (.prop(let name), .json(let value)) where value != .null:
             var values = saved ?? [:]
-            values[target.prop] = value
+            values[name] = value
             guard PanelTab.fits(values) else { throw invalid("A panel's prop values hold at most \(PanelProp.maxValueBytes) bytes") }
-            return .config(keyPath, configValue(value))
-        default: throw invalid("\(params.key) doesn't take \(describe(params.value))")
+            return configValue(value)
+        default: throw invalid("\(key) doesn't take \(describe(value))")
         }
     }
 
@@ -441,24 +427,13 @@ actor HostSettingsService {
             }
         }
         if let panel = HostSettingKey.panelRefresh(fromKey: key) {
-            // #1418: the global `panels.refresh`; unset = the panel's manifest decides.
-            return try panelEdit(["panels"], .refresh, panel: panel, params)
+            return try panelEdit(.refresh, panel: panel, saved: panels, params)
         }
         if let panel = HostSettingKey.panelEvery(fromKey: key) {
-            // #1429: the global `panels.every`; unset = the panel's manifest decides.
-            return try panelEdit(["panels"], .every, panel: panel, params)
+            return try panelEdit(.every, panel: panel, saved: panels, params)
         }
         if let target = HostSettingKey.panelProp(fromKey: key) {
-            // #1486: the global `panels.props`; unset = the panel's manifest decides.
-            return try panelPropEdit(["panels"], target, saved: panels?.props?[target.panel], params)
-        }
-        if let target = HostSettingKey.projectPanel(fromKey: key) {
-            // #1429: a project panel's overrides, kept apart from the host's under `panels.projects.<id>`.
-            return try projectPanelEdit(target, under: [], saved: panels?.projects?[target.project]?.props, params)
-        }
-        if let target = HostSettingKey.projectHostPanel(fromKey: key) {
-            // #1516: a host or bundled panel's values in one project; unset = the host's.
-            return try projectPanelEdit(target, under: ["host"], saved: panels?.projects?[target.project]?.host?.props, params)
+            return try panelEdit(.prop(target.prop), panel: target.panel, saved: panels, params)
         }
         switch (key, params.value) {
         case (HostSettingKey.autoNameEnabled, .bool(let value)):

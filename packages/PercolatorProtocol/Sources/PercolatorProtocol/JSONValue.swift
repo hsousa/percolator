@@ -9,6 +9,16 @@ public enum JSONValue: Hashable, Sendable {
     case array([JSONValue])
     case object([String: JSONValue])
 
+    /// Whether it can be written as JSON: no infinite or not-a-number inside.
+    public var isEncodable: Bool {
+        switch self {
+        case .null, .bool, .string: true
+        case .number(let number): number.isFinite
+        case .array(let values): values.allSatisfy(\.isEncodable)
+        case .object(let members): members.values.allSatisfy(\.isEncodable)
+        }
+    }
+
     public subscript(key: String) -> JSONValue? {
         if case let .object(object) = self { object[key] } else { nil }
     }

@@ -3,8 +3,8 @@ import PercolatorProtocol
 
 /// Settings > Panels (#1429): the rules every app draws the panels list and detail page with. Host Settings lists the
 /// host's panels (Bundled, This Mac); a project's settings list its own, then the host's with that project's values (#1516).
-/// Overrides are host settings: host and bundled panels' under `panels.refresh|every|props.<name>` and, for one project,
-/// `panels.project.<id>.host.…`; a project's own under `panels.project.<id>.…`, never mixed.
+/// A project's values are in its config files by panel name (ADR 0058): the person's, then the shared one, then, for a host
+/// panel, the host's own.
 public enum PanelSettingsPresentation {
     /// Whose panels, and which values of theirs, a page shows.
     public enum Scope: Hashable, Sendable {
@@ -12,6 +12,13 @@ public enum PanelSettingsPresentation {
         case project(ProjectID)
         /// The host's and bundled panels as one project uses them: a value it doesn't set is the host's (#1516).
         case hostPanel(in: ProjectID)
+
+        var project: ProjectID? {
+            switch self {
+            case .host: nil
+            case .project(let id), .hostPanel(let id): id
+            }
+        }
     }
 
     public struct Group: Hashable, Sendable, Identifiable {
@@ -41,27 +48,24 @@ public enum PanelSettingsPresentation {
         public var id: String { name }
     }
 
-    /// Overrides kept for a panel that isn't there anymore, with the keys that remove them.
+    /// Overrides kept for a panel that isn't there anymore, with the settings to remove.
     public struct MissingOverride: Hashable, Sendable, Identifiable {
         public var panel: String
         public var summary: String
-        public var keys: [String]
-        /// Whether it was the host's: a project page lists its own panels' and the host panels' (#1516).
-        public var scope: Scope
-        /// A settable name has no dot, so a host panel's id is never a project panel's.
-        public var id: String {
-            if case .hostPanel = scope { return "host.\(panel)" }
-            return panel
-        }
+        public var fields: [PanelSettingField]
+        public var id: String { panel }
     }
 
-    /// One declared prop (#1486, ADR 0055): its value before a tab's own, whether that one was set in this scope, and the
-    /// one a reset goes back to.
+    /// One declared prop (#1486, ADR 0055): its value before a tab's own, whether the person set one in this scope, and the
+    /// one a reset goes back to, with where that comes from.
     public struct PropRow: Hashable, Sendable, Identifiable {
         public var prop: PanelProp
         public var value: JSONValue
         public var isSet: Bool
         public var inherited: JSONValue
+        public var inheritedName: String
+        /// The project's value that isn't used until the person approves its file's (ADR 0058), nearest first.
+        public var waiting: JSONValue?
         public var id: String { prop.name }
     }
 
@@ -72,89 +76,88 @@ public enum PanelSettingsPresentation {
         public var id: String { name }
     }
 
-    /// The host setting keys of `panel`'s overrides in `scope`.
-    public static func refreshKey(_ panel: String, in scope: Scope) -> String {
-        switch scope {
-        case .host: HostSettingKey.panelRefresh(panel)
-        case .project(let project): HostSettingKey.projectPanel(project, .refresh, panel)
-        case .hostPanel(let project): HostSettingKey.projectHostPanel(project, .refresh, panel)
+    /// The host setting key of `panel`'s `field`.
+    static func hostKey(_ panel: String, _ field: PanelSettingField) -> String {
+        switch field {
+        case .refresh: HostSettingKey.panelRefresh(panel)
+        case .every: HostSettingKey.panelEvery(panel)
+        case .prop(let name): HostSettingKey.panelProp(panel, name)
         }
     }
 
-    public static func everyKey(_ panel: String, in scope: Scope) -> String {
-        switch scope {
-        case .host: HostSettingKey.panelEvery(panel)
-        case .project(let project): HostSettingKey.projectPanel(project, .every, panel)
-        case .hostPanel(let project): HostSettingKey.projectHostPanel(project, .every, panel)
-        }
+    /// A layer below the page's own, in force there.
+    struct Inherited {
+        var name: String
+        var settings: PanelSettings
     }
 
-    public static func propKey(_ panel: String, _ prop: String, in scope: Scope) -> String {
-        switch scope {
-        case .host: HostSettingKey.panelProp(panel, prop)
-        case .project(let project): HostSettingKey.projectPanelProp(project, panel, prop)
-        case .hostPanel(let project): HostSettingKey.projectHostPanelProp(project, panel, prop)
+    /// The layers a value unset in `scope` comes from, nearest first; after them, the manifest.
+    static func inherited(_ panel: String, by scope: Scope, settings: PanelSettingsValues) -> [Inherited] {
+        guard let project = scope.project else { return [] }
+        let layers = settings.layers(panel, in: project)
+        var below: [Inherited] = []
+        if let shared = PanelSettingLayers(shared: layers.shared, sharedApplied: layers.sharedApplied).inForce.first {
+            below.append(Inherited(name: "Shared", settings: shared))
         }
+        if case .hostPanel = scope { below.append(Inherited(name: "This Mac's", settings: settings.ofHost(panel))) }
+        return below
     }
 
-    /// The prop values set in `scope`, by panel then prop.
-    static func savedProps(in scope: Scope, settings: HostSettings?) -> [String: [String: JSONValue]] {
-        switch scope {
-        case .host: settings?.panelProps ?? [:]
-        case .project(let project): settings?.projectPanels?[project.local]?.props ?? [:]
-        case .hostPanel(let project): settings?.projectPanels?[project.local]?.host?.props ?? [:]
-        }
-    }
-
-    /// The scope a value unset in `scope` comes from, nil when that is the manifest.
-    static func inherited(by scope: Scope) -> Scope? {
-        if case .hostPanel = scope { return .host }
-        return nil
+    /// What an unset value follows when no layer sets it: the panel's own `panel.json`, reached through the host for a host panel.
+    static func fallbackName(_ scope: Scope) -> String {
+        if case .hostPanel = scope { return "This Mac's" }
+        return "Default"
     }
 
     /// `info`'s props to edit, in the daemon's order; empty for a panel without any and from a daemon before 218.
-    public static func propRows(_ info: PanelInfo, scope: Scope, settings: HostSettings?) -> [PropRow] {
-        let saved = savedProps(in: scope, settings: settings)[info.name] ?? [:]
-        let above = inherited(by: scope).flatMap { savedProps(in: $0, settings: settings)[info.name] } ?? [:]
+    public static func propRows(_ info: PanelInfo, scope: Scope, settings: PanelSettingsValues) -> [PropRow] {
+        let layers = scope.project.map { settings.layers(info.name, in: $0) }
+        let own = settings.own(info.name, in: scope).props ?? [:]
+        let applied = layers?.userApplied ?? true
+        let below = inherited(info.name, by: scope, settings: settings)
         return (info.propFields ?? []).map { prop in
-            PropRow(
-                prop: prop, value: prop.value(nearest: [saved[prop.name], above[prop.name]]), isSet: saved[prop.name].map(prop.accepts) ?? false,
-                inherited: prop.value(saved: above[prop.name]))
+            let name = prop.name
+            let next = below.first { $0.settings.props?[name].map(prop.accepts) == true }
+            let inherited = prop.value(saved: next?.settings.props?[name])
+            let isSet = own[name].map(prop.accepts) ?? false
+            var held: [JSONValue?] = []
+            if !applied { held.append(own[name]) }
+            // The person's own value in force: a shared one waiting behind it changes nothing.
+            if let layers, !layers.sharedApplied, !(isSet && applied) { held.append(layers.shared?.props?[name]) }
+            return PropRow(
+                prop: prop, value: applied ? prop.value(nearest: [own[name], inherited]) : inherited, isSet: isSet,
+                inherited: inherited, inheritedName: next?.name ?? fallbackName(scope), waiting: held.compactMap(\.self).first(where: prop.accepts))
         }
     }
 
-    /// The values kept for `info` that runs ignore, by name; none while its `panel.json` doesn't load (nothing to judge by).
-    public static func unusedPropValues(_ info: PanelInfo, scope: Scope, settings: HostSettings?) -> [UnusedPropValue] {
+    /// The values the page's own layer keeps for `info` that runs ignore, by name; none while its `panel.json` doesn't load
+    /// (nothing to judge by).
+    public static func unusedPropValues(_ info: PanelInfo, scope: Scope, settings: PanelSettingsValues) -> [UnusedPropValue] {
         guard info.error == nil else { return [] }
         let props = Dictionary((info.propFields ?? []).map { ($0.name, $0) }) { first, _ in first }
-        return (savedProps(in: scope, settings: settings)[info.name] ?? [:])
+        return (settings.own(info.name, in: scope).props ?? [:])
             .filter { PanelProp.isValid(name: $0.key) && props[$0.key]?.accepts($0.value) != true }
             .sorted { $0.key < $1.key }
             .map { UnusedPropValue(name: $0.key, value: PanelProp.text(of: $0.value)) }
     }
 
-    /// The overrides set for `panel` in `scope`.
-    public static func overrides(_ panel: String, in scope: Scope, settings: HostSettings?) -> (refresh: PanelRefreshMode?, every: Int?) {
-        switch scope {
-        case .host: (settings?.panelRefresh?[panel], settings?.panelEvery?[panel])
-        case .project(let project):
-            (settings?.projectPanels?[project.local]?.refresh?[panel], settings?.projectPanels?[project.local]?.every?[panel])
-        case .hostPanel(let project):
-            (settings?.projectPanels?[project.local]?.host?.refresh?[panel], settings?.projectPanels?[project.local]?.host?.every?[panel])
-        }
+    /// The overrides the page's own layer sets for `panel`: the host's, or the person's in a project.
+    public static func overrides(_ panel: String, in scope: Scope, settings: PanelSettingsValues) -> (refresh: PanelRefreshMode?, every: Int?) {
+        let own = settings.own(panel, in: scope)
+        return (own.refresh, own.every)
     }
 
-    /// The refresh `info` has where nothing is set in `scope`: its manifest's, under the host's overrides for a
-    /// host panel in a project.
-    static func inheritedRefresh(_ info: PanelInfo, scope: Scope, settings: HostSettings?) -> (mode: PanelRefreshMode, every: Int?) {
-        let above = inherited(by: scope).map { overrides(info.name, in: $0, settings: settings) }
-        return (above?.refresh ?? info.refresh?.hidden ?? .backoff, above?.every ?? info.refresh?.every)
+    /// The refresh `info` has where the page's own layer sets nothing.
+    static func inheritedRefresh(_ info: PanelInfo, scope: Scope, settings: PanelSettingsValues) -> (mode: PanelRefreshMode, every: Int?) {
+        let below = inherited(info.name, by: scope, settings: settings)
+        return (below.lazy.compactMap(\.settings.refresh).first ?? info.refresh?.hidden ?? .backoff,
+                below.lazy.compactMap(\.settings.every).first ?? info.refresh?.every)
     }
 
     /// The list's groups: Bundled then This Mac for the host (a bundled panel a host one replaces stays listed, captioned),
     /// or the project's own followed by `hostPanels`, the host's as that project uses them (#1516): one its own panel replaces
     /// is captioned, not editable. Empty groups are left out.
-    public static func groups(_ panels: [PanelInfo], hostPanels: [PanelInfo] = [], scope: Scope, settings: HostSettings?) -> [Group] {
+    public static func groups(_ panels: [PanelInfo], hostPanels: [PanelInfo] = [], scope: Scope, settings: PanelSettingsValues) -> [Group] {
         let sorted = panels.sorted { $0.name < $1.name }
         switch scope {
         case .project(let project):
@@ -189,7 +192,7 @@ public enum PanelSettingsPresentation {
         }
     }
 
-    static func row(_ info: PanelInfo, scope: Scope, settings: HostSettings?) -> Row {
+    static func row(_ info: PanelInfo, scope: Scope, settings: PanelSettingsValues) -> Row {
         Row(name: info.name, title: title(of: info), symbol: info.symbol, caption: caption(info, scope: scope, settings: settings), scope: scope, info: info)
     }
 
@@ -201,7 +204,7 @@ public enum PanelSettingsPresentation {
 
     /// One line of state: what's wrong first (doesn't load, waits for approval, last run failed), then what it replaces,
     /// then how it refreshes. A host panel in a project tells no last run: it may be another project's.
-    public static func caption(_ info: PanelInfo, scope: Scope, settings: HostSettings?) -> String {
+    public static func caption(_ info: PanelInfo, scope: Scope, settings: PanelSettingsValues) -> String {
         var parts: [String] = []
         let inProject = if case .hostPanel = scope { true } else { false }
         if info.error != nil {
@@ -215,6 +218,7 @@ public enum PanelSettingsPresentation {
             parts.append(shadows == .bundled ? "Replaces the bundled one" : "Replaces This Mac's")
         }
         if !inProject, info.customization == .outdated { parts.append(outdatedTitle) }
+        if waits(info.name, scope: scope, settings: settings) { parts.append("Props need trust") }
         if inProject {
             parts.append(projectSummary(info.name, scope: scope, settings: settings))
         } else if info.error == nil {
@@ -253,29 +257,36 @@ public enum PanelSettingsPresentation {
     public static func resetTitle(_ panel: String) -> String { "Reset \u{201C}\(panel)\u{201D} to the bundled panel?" }
     public static let resetMessage = "Your copy moves to the Trash on the Mac it is on. Its settings stay."
 
-    /// What a project sets for a host panel: `1 prop, refresh set here`.
-    static func projectSummary(_ panel: String, scope: Scope, settings: HostSettings?) -> String {
-        let props = (savedProps(in: scope, settings: settings)[panel] ?? [:]).keys.filter(PanelProp.isValid(name:)).count
-        let refresh = overrides(panel, in: scope, settings: settings)
+    /// Whether some of the project's prop values for `panel` wait for the person's approval (ADR 0058).
+    public static func waits(_ panel: String, scope: Scope, settings: PanelSettingsValues) -> Bool {
+        guard let project = scope.project else { return false }
+        let layers = settings.layers(panel, in: project)
+        return (!layers.userApplied && layers.user?.props?.isEmpty == false) || (!layers.sharedApplied && layers.shared?.props?.isEmpty == false)
+    }
+
+    /// What a project sets for a host panel: `1 prop, refresh set here`, the person's and the shared ones together.
+    static func projectSummary(_ panel: String, scope: Scope, settings: PanelSettingsValues) -> String {
+        guard let project = scope.project else { return "" }
+        let layers = settings.layers(panel, in: project)
+        let here = (layers.shared ?? PanelSettings()).merging(layers.user ?? PanelSettings())
+        let props = (here.props ?? [:]).keys.filter(PanelProp.isValid(name:)).count
         var set: [String] = []
         if props > 0 { set.append(props == 1 ? "1 prop" : "\(props) props") }
-        if refresh.refresh != nil || refresh.every != nil { set.append("refresh") }
+        if here.refresh != nil || here.every != nil { set.append("refresh") }
         return set.isEmpty ? "Uses This Mac's settings" : "\(set.joined(separator: ", ")) set here"
     }
 
     /// The host page's line on the projects a change there may not reach (#1516), nil when no project sets anything for `panel`.
-    public static func projectsNote(_ panel: String, projects: [Project], settings: HostSettings?) -> String? {
-        let names = projects.filter { project in
-            guard let host = settings?.projectPanels?[project.id.local]?.host else { return false }
-            return host.refresh?[panel] != nil || host.every?[panel] != nil || host.props?[panel]?.isEmpty == false
-        }.map(\.name).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    public static func projectsNote(_ panel: String, projects: [Project]) -> String? {
+        let names = projects.filter { $0.settings?.panels?[panel]?.isEmpty == false }.map(\.name)
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         guard !names.isEmpty else { return nil }
         let list = names.formatted(.list(type: .and))
         return names.count == 1 ? "\(list) has its own settings for this panel." : "\(list) have their own settings for this panel."
     }
 
     /// How the panel refreshes now: the overrides over the manifest's.
-    public static func refreshSummary(_ info: PanelInfo, scope: Scope, settings: HostSettings?) -> String {
+    public static func refreshSummary(_ info: PanelInfo, scope: Scope, settings: PanelSettingsValues) -> String {
         let set = overrides(info.name, in: scope, settings: settings)
         let above = inheritedRefresh(info, scope: scope, settings: settings)
         let mode = set.refresh ?? above.mode
@@ -310,18 +321,17 @@ public enum PanelSettingsPresentation {
         }
     }
 
-    /// The unset choice's title, naming what it gives: what the manifest asks for, or the host's for a host panel in a project.
-    public static func defaultModeTitle(_ info: PanelInfo, scope: Scope, settings: HostSettings?) -> String {
-        "\(inheritedName(scope)) (\(modeTitle(inheritedRefresh(info, scope: scope, settings: settings).mode).lowercased()))"
+    /// The unset choice's title, naming where it comes from and what it gives.
+    public static func defaultModeTitle(_ info: PanelInfo, scope: Scope, settings: PanelSettingsValues) -> String {
+        let name = inherited(info.name, by: scope, settings: settings).first { $0.settings.refresh != nil }?.name ?? fallbackName(scope)
+        return "\(name) (\(modeTitle(inheritedRefresh(info, scope: scope, settings: settings).mode).lowercased()))"
     }
 
-    public static func defaultIntervalTitle(_ info: PanelInfo, scope: Scope, settings: HostSettings?) -> String {
+    public static func defaultIntervalTitle(_ info: PanelInfo, scope: Scope, settings: PanelSettingsValues) -> String {
+        let name = inherited(info.name, by: scope, settings: settings).first { $0.settings.every != nil }?.name ?? fallbackName(scope)
         let every = inheritedRefresh(info, scope: scope, settings: settings).every
-        return "\(inheritedName(scope)) (\(every.map { "every \(interval($0))" } ?? "none"))"
+        return "\(name) (\(every.map { "every \(interval($0))" } ?? "none"))"
     }
-
-    /// What an unset value follows: `Default` (the panel's own) or `This Mac's`.
-    public static func inheritedName(_ scope: Scope) -> String { inherited(by: scope) == nil ? "Default" : "This Mac's" }
 
     /// The last run in a line: when, how long, how it went.
     public static func lastRunSummary(_ run: PanelLastRun?, now: Date = Date()) -> String {
@@ -347,41 +357,30 @@ public enum PanelSettingsPresentation {
         return run.stderr?.isEmpty == false || run.error != nil
     }
 
-    /// Overrides in `scope` for panels the list doesn't have (removed or renamed), so they can be removed.
-    public static func missingOverrides(_ panels: [PanelInfo], scope: Scope, settings: HostSettings?) -> [MissingOverride] {
-        let present = Set(panels.map(\.name))
-        let refresh: [String: PanelRefreshMode]
-        let every: [String: Int]
-        switch scope {
-        case .host:
-            refresh = settings?.panelRefresh ?? [:]
-            every = settings?.panelEvery ?? [:]
-        case .project(let project):
-            refresh = settings?.projectPanels?[project.local]?.refresh ?? [:]
-            every = settings?.projectPanels?[project.local]?.every ?? [:]
-        case .hostPanel(let project):
-            refresh = settings?.projectPanels?[project.local]?.host?.refresh ?? [:]
-            every = settings?.projectPanels?[project.local]?.host?.every ?? [:]
-        }
-        let props = savedProps(in: scope, settings: settings).mapValues { $0.keys.filter(PanelProp.isValid(name:)).sorted() }.filter { !$0.value.isEmpty }
-        let names = Set(refresh.keys).union(every.keys).union(props.keys).subtracting(present)
-        return names.sorted().map { name in
+    /// The page's own overrides for panels that aren't there anymore (removed or renamed), so they can be removed. `present`:
+    /// every panel of the scope, for a project the host's too; a value only the shared file sets isn't the person's to remove here.
+    public static func missingOverrides(_ present: [PanelInfo], scope: Scope, settings: PanelSettingsValues) -> [MissingOverride] {
+        let names = settings.ownPanels(in: scope).subtracting(present.map(\.name))
+        return names.sorted().compactMap { name in
+            let own = settings.own(name, in: scope)
+            let props = (own.props ?? [:]).keys.filter(PanelProp.isValid(name:)).sorted()
             var summary: [String] = []
-            var keys: [String] = []
-            if let mode = refresh[name] {
+            var fields: [PanelSettingField] = []
+            if let mode = own.refresh {
                 summary.append(modeTitle(mode))
-                keys.append(refreshKey(name, in: scope))
+                fields.append(.refresh)
             }
-            if let seconds = every[name] {
+            if let seconds = own.every {
                 summary.append("every \(interval(seconds))")
-                keys.append(everyKey(name, in: scope))
+                fields.append(.every)
             }
-            if let set = props[name] {
-                summary.append(set.count == 1 ? "1 prop" : "\(set.count) props")
-                keys += set.map { propKey(name, $0, in: scope) }
+            if !props.isEmpty {
+                summary.append(props.count == 1 ? "1 prop" : "\(props.count) props")
+                fields += props.map { .prop($0) }
             }
+            guard !fields.isEmpty else { return nil }
             let text = summary.joined(separator: ", ")
-            return MissingOverride(panel: name, summary: text.prefix(1).uppercased() + text.dropFirst(), keys: keys, scope: scope)
+            return MissingOverride(panel: name, summary: text.prefix(1).uppercased() + text.dropFirst(), fields: fields)
         }
     }
 }

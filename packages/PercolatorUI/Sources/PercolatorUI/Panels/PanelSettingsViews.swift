@@ -10,13 +10,13 @@ public typealias PanelSettingsRun = @MainActor (_ work: @escaping @MainActor () 
 /// wraps each row in its own navigation link (`link`) to `PanelSettingsDetail`.
 public struct PanelSettingsSections<Link: View>: View {
     let model: PanelSettingsModel
-    let settings: HostSettings?
+    let settings: PanelSettingsValues
     let editable: Bool
     let run: PanelSettingsRun
     let link: (PanelSettingsPresentation.Row) -> Link
 
     public init(
-        model: PanelSettingsModel, settings: HostSettings?, editable: Bool, run: @escaping PanelSettingsRun,
+        model: PanelSettingsModel, settings: PanelSettingsValues, editable: Bool, run: @escaping PanelSettingsRun,
         @ViewBuilder link: @escaping (PanelSettingsPresentation.Row) -> Link
     ) {
         self.model = model
@@ -89,11 +89,13 @@ public struct PanelSettingsSections<Link: View>: View {
         }
     }
 
-    /// A project page's own panels' and, once the host's are listed, the host panels' (#1516).
+    /// A project's wait for the host's list: a name there may be one of the host's panels.
     private func missing(_ panels: [PanelInfo]) -> [PanelSettingsPresentation.MissingOverride] {
-        let own = PanelSettingsPresentation.missingOverrides(panels, scope: model.scope, settings: settings)
-        guard case .project(let project) = model.scope, let hostPanels = model.hostPanels else { return own }
-        return own + PanelSettingsPresentation.missingOverrides(hostPanels, scope: .hostPanel(in: project), settings: settings)
+        if case .project = model.scope {
+            guard let hostPanels = model.hostPanels else { return [] }
+            return PanelSettingsPresentation.missingOverrides(panels + hostPanels, scope: model.scope, settings: settings)
+        }
+        return PanelSettingsPresentation.missingOverrides(panels, scope: model.scope, settings: settings)
     }
 
     private var emptyText: String {
@@ -128,7 +130,7 @@ public struct PanelSettingsRowLabel: View {
 
 /// One panel's Settings page (#1429, `panel-settings-detail`): the approval it waits for (project panels), what it is and
 /// where it lives, on the host's page with Customize, Compare and Reset to Bundled (#1430), its props (`PanelPropsSections`),
-/// the refresh while hidden and interval overrides (host settings; Default removes them), and its last run with Show Output.
+/// the refresh while hidden and interval overrides (Default removes them), and its last run with Show Output.
 /// A host panel in a project (#1516) shows its source, props and refresh only: the rest is the host's. Reads its own catalog
 /// on appear.
 public struct PanelSettingsDetail: View {
@@ -195,7 +197,7 @@ public struct PanelSettingsDetail: View {
                 Text(verbatim: PanelCapabilityText.title)
             }
         }
-        PanelPropsSections(info: info, model: model, settings: store.hostSettings, editable: editable, run: run)
+        PanelPropsSections(info: info, model: model, settings: settings, editable: canSet, run: run)
         if info.error == nil { refresh(info) }
         if !inProject { lastRun(info) }
     }
@@ -219,7 +221,7 @@ public struct PanelSettingsDetail: View {
                 Text(verbatim: error).foregroundStyle(.red).accessibilityIdentifier("panel-settings-error")
             }
             if model.scope == .host,
-               let note = PanelSettingsPresentation.projectsNote(info.name, projects: store.projects, settings: store.hostSettings) {
+               let note = PanelSettingsPresentation.projectsNote(info.name, projects: store.projects) {
                 Text(verbatim: note).foregroundStyle(.secondary).accessibilityIdentifier("panel-settings-projects-note")
             }
             if customization == .outdated {
@@ -278,6 +280,9 @@ public struct PanelSettingsDetail: View {
         }
     }
 
+    private var settings: PanelSettingsValues { store.panelSettings(for: model.scope) }
+    private var canSet: Bool { editable && store.canSetPanelSettings(in: model.scope) }
+
     /// A host or bundled panel's page in a project's settings.
     private var inProject: Bool {
         if case .hostPanel = model.scope { return true }
@@ -285,35 +290,35 @@ public struct PanelSettingsDetail: View {
     }
 
     private func refresh(_ info: PanelInfo) -> some View {
-        // Read live: a write's new value arrives by the host settings event (a refusal leaves the old one shown).
-        let set = PanelSettingsPresentation.overrides(info.name, in: model.scope, settings: store.hostSettings)
+        // Read live: a write's new value arrives by the store's event or answer (a refusal leaves the old one shown).
+        let set = PanelSettingsPresentation.overrides(info.name, in: model.scope, settings: settings)
         return Section {
             Picker(loc("While hidden"), selection: Binding<PanelRefreshMode?>(
                 get: { set.refresh },
                 set: { mode in run { [model] in try await model.setRefresh(info.name, mode) } }
             )) {
-                Text(verbatim: PanelSettingsPresentation.defaultModeTitle(info, scope: model.scope, settings: store.hostSettings)).tag(PanelRefreshMode?.none)
+                Text(verbatim: PanelSettingsPresentation.defaultModeTitle(info, scope: model.scope, settings: settings)).tag(PanelRefreshMode?.none)
                 ForEach(PanelRefreshMode.allCases, id: \.self) { mode in
                     Text(verbatim: PanelSettingsPresentation.modeTitle(mode)).tag(PanelRefreshMode?.some(mode))
                 }
             }
-            .disabled(!editable)
+            .disabled(!canSet)
             .accessibilityIdentifier("panel-settings-refresh")
             Picker(loc("Refresh every"), selection: Binding<Int?>(
                 get: { set.every },
                 set: { seconds in run { [model] in try await model.setInterval(info.name, seconds) } }
             )) {
-                Text(verbatim: PanelSettingsPresentation.defaultIntervalTitle(info, scope: model.scope, settings: store.hostSettings)).tag(Int?.none)
+                Text(verbatim: PanelSettingsPresentation.defaultIntervalTitle(info, scope: model.scope, settings: settings)).tag(Int?.none)
                 ForEach(PanelSettingsPresentation.intervalChoices(current: set.every), id: \.self) { seconds in
                     Text(verbatim: PanelSettingsPresentation.interval(seconds)).tag(Int?.some(seconds))
                 }
             }
-            .disabled(!editable)
+            .disabled(!canSet)
             .accessibilityIdentifier("panel-settings-interval")
         } header: {
             Text(loc("Background refresh"))
         } footer: {
-            Text(verbatim: PanelSettingsText.refreshFooter(model.scope))
+            Text(verbatim: PanelSettingsText.refreshFooter(model.scope, hasProjectFiles: settings.hasProjectFiles))
         }
     }
 

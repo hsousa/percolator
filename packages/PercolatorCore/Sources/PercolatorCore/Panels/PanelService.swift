@@ -95,8 +95,8 @@ actor PanelService {
     let clock: any Clock<Duration>
     private let scheduler: PanelRefreshScheduler
     private var entries: [PanelTabID: Entry] = [:]
-    /// `HostSettings.panelRefresh|panelEvery|panelProps|projectPanels`: the host's overrides of the manifests' `refresh` (#1418,
-    /// #1429) and prop defaults (#1486).
+    /// What replaces the manifests' `refresh` (#1418, #1429) and prop defaults (#1486): `HostSettings.panelRefresh|panelEvery|
+    /// panelProps` and each project's `ProjectSettings.panels` (ADR 0058).
     private(set) var overrides = PanelOverrideSet()
     /// Each panel's last run (a tab's or a check's), per scope and name (#1429); memory only.
     var lastRuns: [PanelScope: [String: PanelLastRun]] = [:]
@@ -131,7 +131,7 @@ actor PanelService {
         scheduler.onFire { [weak self] tab in await self?.refreshInBackground(tab) }
     }
 
-    /// Follows the shown panel tabs, changes of the host's refresh overrides and session changes (git, agent turns).
+    /// Follows the shown panel tabs, changes of the host's and the projects' panel settings and session changes (git, agent turns).
     /// The overrides in force at start come from `setOverrides` (the daemon seeds them without an event). Tests drive
     /// `setVisible`, `setOverrides` and `sessionChanged` directly.
     func start(visibility: SessionVisibility, hub: EventHub) {
@@ -149,12 +149,14 @@ actor PanelService {
                     case .sessionUpserted(let session): await self?.sessionChanged(session)
                     case .sessionRemoved(let removed): await self?.sessionRemoved(removed)
                     case .hostSettingsUpdated(let settings): await self?.setOverrides(settings: settings)
+                    case .projectUpserted(let project): await self?.projectChanged(project.id)
                     default: break
                     }
                 }
                 // The hub cut this stream off (fell behind): a missed event only delays a refresh until the next one.
                 guard !Task.isCancelled else { return }
                 events = hub.subscribe()
+                await self?.syncSettings()
             }
         })
     }
@@ -353,6 +355,8 @@ actor PanelService {
         }
         let (session, project, checkout) = place
         follow(session)
+        // Its first run here: from now on `projectChanged` keeps them.
+        if overrides.projects[project.id] == nil { overrides.projects[project.id] = project.settings?.panels ?? [:] }
         let catalog = catalog
         let customizer = customizer
         let lookup = await BlockingIO.runToCompletion { () -> (PanelDefinition?, String?, PanelCustomization?) in
@@ -411,7 +415,7 @@ actor PanelService {
         let started = Self.instant(clock)
         do {
             // Read at the start of the run: a value set during it runs the tab again (`setOverrides`).
-            let saved = overrides.savedProps(for: definition.name, in: scope, project: project.id)
+            let saved = overrides.layers(for: definition.name, in: scope, project: project.id).map { $0.props ?? [:] }
             let output = try await runner.run(
                 definition, manifest: manifest, event: event, state: tab.state, saved: saved, props: tab.props, context: context)
             let tree = output.tree
@@ -707,13 +711,31 @@ actor PanelService {
         scheduler.setVisible(tabs)
     }
 
-    /// The host's overrides changed (#1418, #1429): every tab with a refresh is re-planned, and a tab whose panel's prop
-    /// values in force changed runs again (#1486): not one whose project replaces the changed value (#1516).
+    /// The host's panel settings changed (#1418, #1429, #1486).
     func setOverrides(settings: HostSettings) {
-        setOverrides(PanelOverrideSet(
-            refresh: settings.panelRefresh ?? [:], every: settings.panelEvery ?? [:], props: settings.panelProps ?? [:],
-            projects: settings.projectPanels ?? [:]))
+        var changed = overrides
+        changed.refresh = settings.panelRefresh ?? [:]
+        changed.every = settings.panelEvery ?? [:]
+        changed.props = settings.panelProps ?? [:]
+        setOverrides(changed)
     }
+
+    /// A project changed: its panel settings (ADR 0058) as the store has them now, so a late event never brings old ones back.
+    func projectChanged(_ id: ProjectID) async {
+        let project = await store.project(id)
+        guard let project else { return forgetSettings(of: id) }
+        var changed = overrides
+        changed.projects[id] = project.settings?.panels ?? [:]
+        setOverrides(changed)
+    }
+
+    /// Events may have been missed: every project's (a removed one's go) and the host's settings are read again.
+    func syncSettings() async {
+        if let settings = await store.hostSettings { setOverrides(settings: settings) }
+        for id in await Set(store.projects.map(\.id)).union(overrides.projects.keys) { await projectChanged(id) }
+    }
+
+    func forgetSettings(of project: ProjectID) { overrides.projects[project] = nil }
 
     /// Only the host panels' refresh modes changed (tests).
     func setOverrides(_ map: [String: PanelRefreshMode]) {
@@ -722,21 +744,24 @@ actor PanelService {
         setOverrides(changed)
     }
 
+    /// A tab whose interval or mode in force changed is re-planned; one whose prop values in force changed runs again (#1486):
+    /// not one whose nearer layer replaces the changed value (#1516).
     private func setOverrides(_ set: PanelOverrideSet) {
         guard set != overrides else { return }
         let before = overrides
         overrides = set
+        var stale: [PanelTabTarget] = []
         for (id, entry) in entries {
-            guard let panel = entry.panel, let spec = entry.refresh else { continue }
-            scheduler.replan(id, plan: plan(panel: panel, scope: entry.scope, project: entry.projectID, spec: spec))
-        }
-        let stale = entries.compactMap { id, entry -> PanelTabTarget? in
-            guard let panel = entry.panel, let manifest = entry.declared else { return nil }
-            func inForce(_ set: PanelOverrideSet) -> [String: JSONValue] {
-                manifest.props(saved: set.savedProps(for: panel, in: entry.scope, project: entry.projectID), own: nil)
+            guard let panel = entry.panel else { continue }
+            if let spec = entry.refresh,
+               before.values(for: panel, in: entry.scope, project: entry.projectID) != set.values(for: panel, in: entry.scope, project: entry.projectID) {
+                scheduler.replan(id, plan: plan(panel: panel, scope: entry.scope, project: entry.projectID, spec: spec))
             }
-            guard inForce(before) != inForce(set) else { return nil }
-            return PanelTabTarget(sessionID: entry.view.sessionID, tabID: id)
+            guard let manifest = entry.declared else { continue }
+            func inForce(_ set: PanelOverrideSet) -> [String: JSONValue] {
+                manifest.props(saved: set.layers(for: panel, in: entry.scope, project: entry.projectID).map { $0.props ?? [:] }, own: nil)
+            }
+            if inForce(before) != inForce(set) { stale.append(PanelTabTarget(sessionID: entry.view.sessionID, tabID: id)) }
         }
         for target in stale { schedule(target, trigger: .reload) }
     }

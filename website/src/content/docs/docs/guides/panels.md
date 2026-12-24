@@ -182,12 +182,18 @@ A saved value that no longer fits, because the panel changed, is ignored and lis
 
 One project can use other values for your own panels and the bundled ones, such as another prompt for My issues: set them
 on the same panel under **Panels** in that project's settings. What you don't set there follows the Mac's value, and
-**Reset to This Mac's** goes back to it. A tab uses the props it was opened with, then the project's value, then the
-Mac's, then the default.
+**Reset to This Mac's** goes back to it. A tab uses the props it was opened with, then your value in the project, then the
+project's shared one, then the Mac's, then the default. A project's own panel skips the Mac's.
 
-Everything set in Settings is yours alone, on that Mac, also on a project's page: nothing is written to the project. To
-change a project panel's default for everyone who uses the project, edit its `panel.json` and commit it. Everyone,
-including you, then approves the panel again.
+Everything set in Settings is yours alone. On a project's page it is saved in the project's `.percolator.local.json`, which
+isn't committed. To set a value for everyone who uses the project, put it in `.percolator.json` and commit it:
+
+```json
+{ "panels": { "my-issues": { "every": 300, "props": { "limit": 50 } } } }
+```
+
+Prop values in a project's files are used only once you [trust them](/percolator/docs/reference/settings/#trust), because
+they reach the panel's program. Until then the page shows them as waiting and the next value applies.
 
 Values are saved as plain text and agents can read them, so don't use props for passwords or tokens.
 

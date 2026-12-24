@@ -209,7 +209,7 @@ public struct RequestHandler: RequestHandling {
             case .hello(let hello):
                 return await welcome(hello)
             case .projectAdd, .projectTrust, .projectSetTrust, .projectTrustFile, .projectBranches, .projectRename, .projectRemove,
-                .projectUpdateSetting, .projectSetDefaultAccount, .projectSetDefault:
+                .projectUpdateSetting, .projectSetPanelSetting, .projectSetDefaultAccount, .projectSetDefault:
                 return try await handleProject(request)
             case .sidebarApply(let params):
                 return .sidebarLayout(try await manager.applySidebar(params))
@@ -911,12 +911,13 @@ public struct RequestHandler: RequestHandling {
             return .project(try await manager.renameProject(params))
         case .projectRemove(let params):
             let removal = try await manager.removeProject(params.projectID, removeWorktrees: params.removeWorktrees, force: params.force)
-            // #1429: its panels' overrides and last runs go with it (a failed config write never undoes the removal).
-            try? await hostSettings?.removeProjectPanels(params.projectID)
+            // #1429: its panels' last runs go with it; their settings stay in the project's own files (ADR 0058).
             await panels?.forget(project: params.projectID)
             return .projectRemoved(removal)
         case .projectUpdateSetting(let params):
             return .project(try await manager.updateProjectSetting(params))
+        case .projectSetPanelSetting(let params):
+            return .project(try await manager.setPanelSetting(params))
         case .projectSetDefaultAccount(let params):
             return .project(try await manager.setProjectDefaultAccount(params))
         case .projectSetDefault(let params):

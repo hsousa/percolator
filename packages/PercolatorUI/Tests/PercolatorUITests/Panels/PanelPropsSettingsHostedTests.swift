@@ -9,8 +9,8 @@ import Testing
 /// A panel's props on its Settings page (#1486), hosted: every kind lays out, set or not, with unused values below; a page
 /// without props adds nothing. Writing them is `PanelSettingsUITests`.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct PanelPropsSettingsHostedTests {
-    private func height(_ info: PanelInfo, _ settings: HostSettings?) async -> CGFloat {
-        let model = PanelSettingsModel(scope: .host, catalog: { [] }, approve: { _, _ in }, setSetting: { _, _ in Issue.record("wrote on its own") })
+    private func height(_ info: PanelInfo, _ settings: PanelSettingsValues, scope: PanelSettingsPresentation.Scope = .host) async -> CGFloat {
+        let model = PanelSettingsModel(scope: scope, catalog: { [] }, approve: { _, _ in }, setSetting: { _, _, _ in Issue.record("wrote on its own") })
         let sections = VStack { PanelPropsSections(info: info, model: model, settings: settings, editable: true) { work in Task { try? await work() } } }
         let window = TestWindow(width: 500, height: 900)
         let hosting = NSHostingView(rootView: sections)
@@ -25,27 +25,42 @@ import Testing
 
     @Test func everyKindLaysOutSetOrNotAndUnusedValuesFollow() async {
         var info = PanelInfo(name: "prs", source: .host, folder: "/p/prs")
-        let bare = await height(info, nil)
+        let bare = await height(info, PanelSettingsValues())
         info.propFields = [
             PanelProp(name: "drafts", defaultValue: .bool(false), kind: .toggle),
             PanelProp(name: "limit", defaultValue: .number(10), help: "How many"),
             PanelProp(name: "note", defaultValue: .string("a\nb"), kind: .textarea, label: "Note"),
             PanelProp(name: "state", defaultValue: .string("open"), kind: .picker, options: [PanelOption(value: "open", title: "Open")]),
         ]
-        let defaults = await height(info, nil)
-        var settings = HostSettings(autoName: .init(enabled: true, model: []), xcslotShims: true)
-        settings.panelProps = ["prs": ["limit": .number(5)]]
+        let defaults = await height(info, PanelSettingsValues())
+        var settings = values(["limit": .number(5)])
         let set = await height(info, settings)
-        settings.panelProps?["prs"]?["gone"] = .string("x")
+        settings.host?.panelProps?["prs"]?["gone"] = .string("x")
         let unused = await height(info, settings)
         #expect(bare < defaults && defaults < set && set < unused, "\(bare) \(defaults) \(set) \(unused)")
     }
 
+    /// ADR 0058: a value the project's file holds unapproved is told under its prop.
+    @Test func aValueWaitingForTrustAddsItsLine() async {
+        let project = ProjectID(host: HostID(rawValue: "h"), local: "p1")
+        let info = PanelInfo(name: "prs", source: .project, folder: "/p/prs", propFields: [PanelProp(name: "limit", defaultValue: .number(10))])
+        func height(applied: Bool) async -> CGFloat {
+            let layers = PanelSettingLayers(shared: PanelSettings(props: ["limit": .number(5)]), sharedApplied: applied)
+            return await self.height(info, PanelSettingsValues(projects: [project: ["prs": layers]]), scope: .project(project))
+        }
+        let (applied, waiting) = (await height(applied: true), await height(applied: false))
+        #expect(applied < waiting, "\(applied) \(waiting)")
+    }
+
+    private func values(_ props: [String: JSONValue]) -> PanelSettingsValues {
+        var host = HostSettings(autoName: .init(enabled: true, model: []), xcslotShims: true)
+        host.panelProps = ["prs": props]
+        return PanelSettingsValues(host: host)
+    }
+
     private func row(_ value: JSONValue, default fallback: JSONValue = .number(10)) -> PanelSettingsPresentation.PropRow {
         let info = PanelInfo(name: "prs", source: .host, folder: "/p/prs", propFields: [PanelProp(name: "x", defaultValue: fallback)])
-        var settings = HostSettings(autoName: .init(enabled: true, model: []), xcslotShims: true)
-        settings.panelProps = ["prs": ["x": value]]
-        return PanelSettingsPresentation.propRows(info, scope: .host, settings: settings)[0]
+        return PanelSettingsPresentation.propRows(info, scope: .host, settings: values(["x": value]))[0]
     }
 
     @Test func typedTextIsSentOnceAndTextOfTheWrongKindStaysWithWhy() {
@@ -91,10 +106,8 @@ import Testing
     @Test func aProjectsResetShowsTheHostsValueAndFootersSayWhoItIsFor() {
         let project = ProjectID(host: HostID(rawValue: "h"), local: "p1")
         let info = PanelInfo(name: "prs", source: .host, folder: "/p/prs", propFields: [PanelProp(name: "x", defaultValue: .number(10))])
-        var settings = HostSettings(
-            autoName: .init(enabled: true, model: []), xcslotShims: true,
-            projectPanels: ["p1": PanelOverrides(host: HostPanelOverrides(props: ["prs": ["x": .number(1)]]))])
-        settings.panelProps = ["prs": ["x": .number(5)]]
+        var settings = values(["x": .number(5)])
+        settings.projects[project] = ["prs": PanelSettingLayers(user: PanelSettings(props: ["x": .number(1)]))]
         let row = PanelSettingsPresentation.propRows(info, scope: .hostPanel(in: project), settings: settings)[0]
         var draft = PanelPropDraft(row)
         let sent = draft.reset(row)
@@ -110,13 +123,13 @@ import Testing
         let unset = null.commit(any)
         #expect(unset != nil && unset?.value == nil && null.draft.text == "a/b" && null.commit(any) == nil)
 
-        let own = "Not saved in the project or shared with others."
+        let own = "Saved in .percolator.local.json."
         #expect(!PanelSettingsText.propsFooter(.host).contains(own))
         for scope in [PanelSettingsPresentation.Scope.project(project), .hostPanel(in: project)] {
             #expect(PanelSettingsText.propsFooter(scope).contains(own) && PanelSettingsText.refreshFooter(scope).contains(own))
         }
-        #expect(PanelSettingsText.propsFooter(.project(project)).contains("edit panel.json and commit it"))
-        #expect(!PanelSettingsText.propsFooter(.hostPanel(in: project)).contains("commit"))
+        #expect(!PanelSettingsText.propsFooter(.project(project), hasProjectFiles: false).contains(".percolator"), "a project without git has no file")
+        #expect(PanelSettingsText.waiting(.number(3)).contains("\u{201C}3\u{201D}"))
     }
 
     @Test func aValueFromTheHostReplacesOnlyUntouchedText() {

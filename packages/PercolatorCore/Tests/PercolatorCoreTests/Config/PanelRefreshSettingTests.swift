@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-/// `panels.refresh.<name>` (#1418, ADR 0050): the host's per-panel refresh override, global config only, written through
+/// `panels.refresh.<name>` (#1418, ADR 0050): the host's per-panel refresh override, in the global config, written through
 /// `host.setSetting` and published as `HostSettings.panelRefresh`.
 @Suite(.timeLimit(.minutes(1))) final class PanelRefreshSettingTests {
     let temp: TempDir
@@ -61,30 +61,5 @@ import Testing
             }
         }
         #expect(!configText().contains("panels"))
-    }
-
-    @Test func aMistakenEntryIsDroppedAndReportedAndTheRestApplies() throws {
-        try Data(#"{"panels":{"refresh":{"a":"always","b":"often","c":true}}}"#.utf8).write(to: paths.configFile)
-        let loaded = ConfigLoader(paths: paths).load(repositoryRoot: nil)
-        #expect(loaded.config.panelRefresh == ["a": .always])
-        #expect(loaded.issues.contains { $0.message.hasPrefix(#""panels.refresh.b" isn't one of backoff, always, paused"#) })
-        #expect(loaded.issues.contains { $0.message.hasPrefix(#""panels.refresh.c" isn't one of"#) })
-        #expect(!loaded.issues.contains { $0.message.contains("Unknown") || $0.message.contains("panels.refresh.a") })
-
-        try Data(#"{"panels":{"refresh":"always"}}"#.utf8).write(to: paths.configFile)
-        let notAMap = ConfigLoader(paths: paths).load(repositoryRoot: nil)
-        #expect(notAMap.config.panelRefresh.isEmpty)
-        #expect(notAMap.issues.contains { $0.message.hasPrefix(#""panels.refresh" isn't a map"#) })
-    }
-
-    @Test(arguments: [ConfigLoader.repositoryFileName, ConfigLoader.localFileName])
-    func aRepositoryFileCannotSetIt(_ name: String) throws {
-        try Data(#"{"panels":{"refresh":{"prs":"paused"}}}"#.utf8).write(to: paths.configFile)
-        let repository = temp.url.appending(path: "repo", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: repository, withIntermediateDirectories: true)
-        try Data(#"{"panels":{"refresh":{"prs":"always","x":"always"}}}"#.utf8).write(to: repository.appending(path: name))
-        let loaded = ConfigLoader(paths: paths).load(repositoryRoot: repository)
-        #expect(loaded.config.panelRefresh == ["prs": .paused])
-        #expect(loaded.issues.contains { $0.message.contains(#""panels" is only allowed in the global config"#) })
     }
 }

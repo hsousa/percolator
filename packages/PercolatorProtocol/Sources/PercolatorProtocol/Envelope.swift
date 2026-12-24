@@ -13,6 +13,8 @@ public enum Request: Sendable, Equatable {
     case projectTrustFile(TrustFileParams)
     /// Added in 49 (#248). Result: .project.
     case projectUpdateSetting(UpdateProjectSettingParams)
+    /// Person only (ADR 0058, #1565).
+    case projectSetPanelSetting(SetPanelSettingParams)
     case projectRename(ProjectRenameParams)
     /// `project.iconImage`: the bytes of the project's resolved icon image; answered with `.projectIconImage`. Added in 52 (#133).
     case projectIconImage(ProjectIconImageParams)
@@ -400,6 +402,7 @@ public enum Request: Sendable, Equatable {
         case .projectSetTrust: "project.setTrust"
         case .projectTrustFile: "project.trustFile"
         case .projectUpdateSetting: "project.updateSetting"
+        case .projectSetPanelSetting: "project.setPanelSetting"
         case .projectRename: "project.rename"
         case .projectRemove: "project.remove"
         case .sidebarApply: "sidebar.apply"
@@ -622,6 +625,7 @@ public enum Request: Sendable, Equatable {
         case .projectSetTrust(let params): try container.encode(params, forKey: key)
         case .projectTrustFile(let params): try container.encode(params, forKey: key)
         case .projectUpdateSetting(let params): try container.encode(params, forKey: key)
+        case .projectSetPanelSetting(let params): try container.encode(params, forKey: key)
         case .projectRename(let params): try container.encode(params, forKey: key)
         case .projectRemove(let params): try container.encode(params, forKey: key)
         case .sidebarApply(let params): try container.encode(params, forKey: key)
@@ -815,6 +819,7 @@ public enum Request: Sendable, Equatable {
         case "project.setTrust": .projectSetTrust(try container.decode(SetTrustParams.self, forKey: key))
         case "project.trustFile": .projectTrustFile(try container.decode(TrustFileParams.self, forKey: key))
         case "project.updateSetting": .projectUpdateSetting(try container.decode(UpdateProjectSettingParams.self, forKey: key))
+        case "project.setPanelSetting": .projectSetPanelSetting(try container.decode(SetPanelSettingParams.self, forKey: key))
         case "project.rename": .projectRename(try container.decode(ProjectRenameParams.self, forKey: key))
         case "project.remove": .projectRemove(try container.decode(ProjectRemoveParams.self, forKey: key))
         case "sidebar.apply": .sidebarApply(try container.decode(SidebarApplyParams.self, forKey: key))

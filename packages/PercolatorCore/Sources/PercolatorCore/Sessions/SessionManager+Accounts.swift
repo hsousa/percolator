@@ -97,6 +97,10 @@ extension SessionManager {
     /// upsert), then running agents are reconciled. A local file that can't be written (symbolic link, invalid) refuses
     /// the change before anything is stored.
     public func setProjectDefault(_ params: SetProjectDefaultParams) async throws -> Project {
+        try await inFileOrder(params.projectID) { try await $0.writeProjectDefault(params) }
+    }
+
+    private func writeProjectDefault(_ params: SetProjectDefaultParams) async throws -> Project {
         guard let before = await store.project(params.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
         }

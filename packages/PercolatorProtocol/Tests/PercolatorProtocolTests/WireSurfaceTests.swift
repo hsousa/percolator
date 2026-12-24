@@ -29,6 +29,7 @@ import Testing
         case .projectSetTrust: "project.setTrust"
         case .projectTrustFile: "project.trustFile"
         case .projectUpdateSetting: "project.updateSetting"
+        case .projectSetPanelSetting: "project.setPanelSetting"
         case .projectBranches: "project.branches"
         case .projectIconImage: "project.iconImage"
         case .projectImportIcon: "project.importIcon"
@@ -662,6 +663,7 @@ import Testing
         225: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         226: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         227: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        228: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -852,6 +854,7 @@ import Testing
         225: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         226: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         227: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        228: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -879,6 +882,7 @@ import Testing
             .projectSetTrust(SetTrustParams(projectID: project.id, hash: nil)),
             .projectTrustFile(TrustFileParams(projectID: project.id, file: ".mcp.json")),
             .projectUpdateSetting(UpdateProjectSettingParams(projectID: project.id, key: .tint, user: .remove)),
+            .projectSetPanelSetting(SetPanelSettingParams(projectID: project.id, panel: "p", field: .every, user: .unset)),
             .projectBranches(ProjectBranchesParams(projectID: project.id)),
             .projectIconImage(ProjectIconImageParams(projectID: project.id)),
             .projectImportIcon(ImportProjectIconParams(projectID: project.id, data: Data(), ext: "png")),
@@ -1478,6 +1482,7 @@ import Testing
         225: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         226: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         227: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        228: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1731,6 +1736,7 @@ extension WireSurfaceTests {
         225: [64, 96, 96],
         226: [64, 96, 96],
         227: [64, 96, 96],
+        228: [64, 96, 96],
     ]
 }
 
@@ -1933,5 +1939,6 @@ extension WireSurfaceTests {
         225: ["mac", "ios", "cli", "test", "tool"],
         226: ["mac", "ios", "cli", "test", "tool"],
         227: ["mac", "ios", "cli", "test", "tool"],
+        228: ["mac", "ios", "cli", "test", "tool"],
     ]
 }

@@ -314,69 +314,40 @@ public struct ConfigLoader: Sendable {
         return issues
     }
 
-    /// What `PanelsConfig` drops from a raw global `panels` value (#1418, #1429): one issue per `refresh` entry that
-    /// isn't a known mode, per `every` entry that isn't a whole number, per `props` entry that isn't a table, the same
-    /// inside each `projects.<id>` and its `host` (#1516), and one for a value that isn't a map at all.
-    static func panelsIssues(_ panels: [String: Any], file: String) -> [ConfigIssue] {
-        var issues = panelOverrideIssues(panels, prefix: "panels", file: file)
-        guard let projects = panels["projects"], !(projects is NSNull) else { return issues }
-        guard let map = projects as? [String: Any] else {
-            return issues + [ConfigIssue(file: file, message: #""panels.projects" isn't a map of project ids to overrides; ignored"#)]
-        }
-        for (id, value) in map.sorted(by: { $0.key < $1.key }) {
-            guard let table = value as? [String: Any] else {
-                if !(value is NSNull) { issues.append(ConfigIssue(file: file, message: #""panels.projects.\#(id)" isn't a table; ignored"#)) }
-                continue
-            }
-            issues += panelOverrideIssues(table, prefix: "panels.projects.\(id)", file: file)
-            issues += unknownPanelKeys(in: table, known: ["refresh", "every", "props", "host"], prefix: "panels.projects.\(id)", file: file)
-            // #1516: what host and bundled panels use in that project.
-            guard let host = table["host"], !(host is NSNull) else { continue }
-            let prefix = "panels.projects.\(id).host"
-            guard let hostTable = host as? [String: Any] else {
-                issues.append(ConfigIssue(file: file, message: #""\#(prefix)" isn't a table; ignored"#))
-                continue
-            }
-            issues += panelOverrideIssues(hostTable, prefix: prefix, file: file)
-            issues += unknownPanelKeys(in: hostTable, known: ["refresh", "every", "props"], prefix: prefix, file: file)
-        }
-        return issues
-    }
-
-    private static func unknownPanelKeys(in table: [String: Any], known: Set<String>, prefix: String, file: String) -> [ConfigIssue] {
-        table.keys.sorted().filter { !known.contains($0) }.map { ConfigIssue(file: file, message: #"Unknown key "\#(prefix).\#($0)""#) }
-    }
-
-    private static func panelOverrideIssues(_ table: [String: Any], prefix: String, file: String) -> [ConfigIssue] {
-        var issues: [ConfigIssue] = []
+    /// What `PanelsConfig` drops from a raw `panels` value (ADR 0058): one issue per panel that isn't a table, per member of
+    /// the wrong type or unknown, and one for a value that isn't a map at all. The layout before it (`panels.refresh.<name>`,
+    /// `panels.projects.<id>`) is one issue per old table.
+    static func panelsIssues(_ panels: Any, file: String) -> [ConfigIssue] {
+        func issue(_ message: String) -> ConfigIssue { ConfigIssue(file: file, message: message) }
+        guard !(panels is NSNull) else { return [] }
+        guard let map = panels as? [String: Any] else { return [issue(#""panels" isn't a map of panel names to settings; ignored"#)] }
         let modes = PanelRefreshMode.allCases.map(\.rawValue).joined(separator: ", ")
-        if let refresh = table["refresh"], !(refresh is NSNull) {
-            if let map = refresh as? [String: Any] {
-                issues += map.sorted { $0.key < $1.key }.compactMap { name, value in
-                    (value as? String).flatMap(PanelRefreshMode.init(rawValue:)) != nil
-                        ? nil : ConfigIssue(file: file, message: #""\#(prefix).refresh.\#(name)" isn't one of \#(modes); ignored"#)
-                }
-            } else {
-                issues.append(ConfigIssue(file: file, message: #""\#(prefix).refresh" isn't a map of panel names to \#(modes); ignored"#))
+        let known: Set<String> = ["refresh", "every", "props"]
+        var issues: [ConfigIssue] = []
+        for (name, value) in map.sorted(by: { $0.key < $1.key }) where !(value is NSNull) {
+            let path = "panels.\(name)"
+            guard let table = value as? [String: Any] else {
+                issues.append(issue(#""\#(path)" isn't a table of refresh, every and props; ignored"#))
+                continue
             }
-        }
-        if let every = table["every"], !(every is NSNull) {
-            if let map = every as? [String: Any] {
-                issues += map.sorted { $0.key < $1.key }.compactMap { name, value in
-                    isWholeNumber(value)
-                        ? nil : ConfigIssue(file: file, message: #""\#(prefix).every.\#(name)" isn't a number of seconds; ignored"#)
-                }
-            } else {
-                issues.append(ConfigIssue(file: file, message: #""\#(prefix).every" isn't a map of panel names to seconds; ignored"#))
+            let unknown = table.keys.filter { !known.contains($0) }.sorted()
+            if !unknown.isEmpty, known.contains(name) || name == "projects" {
+                issues.append(issue(#""\#(path)" is the old layout; ignored: settings are per panel now, like "panels.\#(unknown[0]).refresh""#))
+                continue
             }
-        }
-        if let props = table["props"], !(props is NSNull) {
-            if let map = props as? [String: Any] {
-                issues += map.sorted { $0.key < $1.key }.compactMap { name, value in
-                    value is [String: Any] ? nil : ConfigIssue(file: file, message: #""\#(prefix).props.\#(name)" isn't a table of prop values; ignored"#)
+            issues += unknown.map { issue(#"Unknown key "\#(path).\#($0)""#) }
+            if let refresh = table["refresh"], !(refresh is NSNull), (refresh as? String).flatMap(PanelRefreshMode.init(rawValue:)) == nil {
+                issues.append(issue(#""\#(path).refresh" isn't one of \#(modes); ignored"#))
+            }
+            if let every = table["every"], !(every is NSNull), !isWholeNumber(every) {
+                issues.append(issue(#""\#(path).every" isn't a number of seconds; ignored"#))
+            }
+            if let props = table["props"] as? [String: Any] {
+                for (prop, value) in props.sorted(by: { $0.key < $1.key }) where !JSONSerialization.isValidJSONObject([value]) {
+                    issues.append(issue(#""\#(path).props.\#(prop)" holds a number JSON can't carry (Infinity or NaN); ignored"#))
                 }
-            } else {
-                issues.append(ConfigIssue(file: file, message: #""\#(prefix).props" isn't a map of panel names to prop values; ignored"#))
+            } else if let props = table["props"], !(props is NSNull) {
+                issues.append(issue(#""\#(path).props" isn't a table of prop values; ignored"#))
             }
         }
         return issues
@@ -461,10 +432,8 @@ public struct ConfigLoader: Sendable {
                 if isGlobal, let access = config.agent?.historyAccess, access.value == nil {
                     issues.append(ConfigIssue(file: url.path, message: Self.historyAccessInvalid))
                 }
-                // `PanelsConfig` drops an entry of the wrong type (#1418, #1429); say so where `panels` applies (a repo layer's is dropped whole).
-                if isGlobal, let panels = object["panels"] as? [String: Any] {
-                    issues += Self.panelsIssues(panels, file: url.path)
-                }
+                // `PanelsConfig` drops an entry of the wrong type (ADR 0058); say so.
+                if let panels = object["panels"] { issues += Self.panelsIssues(panels, file: url.path) }
                 // `SimulatorsConfig` drops an unknown service id or a value that isn't a bool (#1322); say so.
                 if let services = (object["simulators"] as? [String: Any])?["services"] {
                     issues += Self.simulatorServicesIssues(services, file: url.path)

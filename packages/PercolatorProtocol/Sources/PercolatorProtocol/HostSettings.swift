@@ -111,9 +111,8 @@ public struct HostSettings: Codable, Hashable, Sendable {
     /// The global config's `panels.every`: each host or bundled panel's refresh interval override in seconds by panel name
     /// (#1429), only the set ones. Nil from an older daemon or when none is set; lossy. Added in 213.
     public var panelEvery: [String: Int]?
-    /// The global config's `panels.projects`: each project's own panels' overrides by the project id's local part (#1429),
-    /// apart from the host panels' so a project panel of the same name never shares them. Nil from an older daemon or when
-    /// none is set; lossy. Added in 213.
+    /// Retired in 228 (#1565, ADR 0058): a project's panel settings live in its own config files (`ProjectSettings.panels`).
+    /// Never set; kept for the protocol window. Added in 213.
     public var projectPanels: [String: PanelOverrides]?
     /// The global config's `panels.props`: the prop values set for each host or bundled panel, by panel then prop name
     /// (#1486, ADR 0055), as saved: one that no longer fits its prop is ignored (`PanelProp.value(saved:)`). Nil from an
@@ -413,54 +412,12 @@ public enum HostSettingKey {
     public static func panelProp(fromKey key: String) -> (panel: String, prop: String)? {
         key.hasPrefix(panelPropsPrefix) ? panelProp(fromTail: String(key.dropFirst(panelPropsPrefix.count))) : nil
     }
-    /// `<panel>.<prop>`, split at the last dot; also the `panel` of a `ProjectPanelSetting.props` key.
+    /// `<panel>.<prop>`, split at the last dot; unvalidated.
     public static func panelProp(fromTail tail: String) -> (panel: String, prop: String)? {
         guard let dot = tail.lastIndex(of: "."), dot > tail.startIndex, tail.index(after: dot) < tail.endIndex else { return nil }
         return (String(tail[..<dot]), String(tail[tail.index(after: dot)...]))
     }
     private static let panelPropsPrefix = "panels.props."
-    /// What a `panels.project.<id>.…` key sets: the refresh mode, the interval or (218) a prop's value.
-    public enum ProjectPanelSetting: String, Sendable, CaseIterable { case refresh, every, props }
-    /// `panels.project.<project local id>.props.<panel>.<prop>` (#1486): `panelProp(_:_:)` of a project's own panel.
-    public static func projectPanelProp(_ project: ProjectID, _ panel: String, _ prop: String) -> String {
-        projectPanel(project, .props, "\(panel).\(prop)")
-    }
-    /// `panels.project.<project local id>.refresh|every.<name>` (#1429): a project panel's overrides, the values of
-    /// `panelRefresh(_:)`/`panelEvery(_:)`, kept apart from the host panels'. Added in 213.
-    public static func projectPanel(_ project: ProjectID, _ setting: ProjectPanelSetting, _ panel: String) -> String {
-        "\(projectPanelPrefix)\(project.local).\(setting.rawValue).\(panel)"
-    }
-    /// The project local id, setting and panel a `panels.project.<id>.<setting>.<name>` key names (unvalidated), else nil.
-    public static func projectPanel(fromKey key: String) -> (project: String, setting: ProjectPanelSetting, panel: String)? {
-        guard key.hasPrefix(projectPanelPrefix) else { return nil }
-        let rest = key.dropFirst(projectPanelPrefix.count)
-        guard let dot = rest.firstIndex(of: "."), dot > rest.startIndex else { return nil }
-        let project = String(rest[..<dot])
-        let tail = rest[rest.index(after: dot)...]
-        for setting in ProjectPanelSetting.allCases {
-            let prefix = setting.rawValue + "."
-            if tail.hasPrefix(prefix), tail.count > prefix.count { return (project, setting, String(tail.dropFirst(prefix.count))) }
-        }
-        return nil
-    }
-    private static let projectPanelPrefix = "panels.project."
-    /// `panels.project.<project local id>.host.refresh|every.<name>` (#1516): what a host or bundled panel uses in that
-    /// project instead of the host's value, never a project panel's. Added in 222.
-    public static func projectHostPanel(_ project: ProjectID, _ setting: ProjectPanelSetting, _ panel: String) -> String {
-        "\(projectPanelPrefix)\(project.local).\(projectHostPart)\(setting.rawValue).\(panel)"
-    }
-    /// `panels.project.<project local id>.host.props.<panel>.<prop>` (#1516).
-    public static func projectHostPanelProp(_ project: ProjectID, _ panel: String, _ prop: String) -> String {
-        projectHostPanel(project, .props, "\(panel).\(prop)")
-    }
-    /// The project local id, setting and panel a `panels.project.<id>.host.<setting>.<name>` key names (unvalidated), else nil.
-    public static func projectHostPanel(fromKey key: String) -> (project: String, setting: ProjectPanelSetting, panel: String)? {
-        guard key.hasPrefix(projectPanelPrefix) else { return nil }
-        let rest = key.dropFirst(projectPanelPrefix.count)
-        guard let dot = rest.firstIndex(of: "."), rest[rest.index(after: dot)...].hasPrefix(projectHostPart) else { return nil }
-        return projectPanel(fromKey: "\(projectPanelPrefix)\(rest[..<dot]).\(rest[dot...].dropFirst(1 + projectHostPart.count))")
-    }
-    private static let projectHostPart = "host."
     /// `xcslot.pool.<name>.budget`.
     public static func poolBudget(_ pool: String) -> String { "xcslot.pool.\(pool).budget" }
     /// The pool a `xcslot.pool.<name>.budget` key names (unvalidated), else nil.
@@ -471,7 +428,8 @@ public enum HostSettingKey {
     }
 }
 
-/// One project's panel overrides in the global config's `panels.projects.<id>` (#1429): refresh mode, interval in seconds
+/// Retired with `HostSettings.projectPanels` (228, #1565), kept for the protocol window: one project's panel overrides in the
+/// global config's old `panels.projects.<id>` (#1429): refresh mode, interval in seconds
 /// and (218, #1486) prop values of its own panels, by panel name; `host` (222, #1516) = what host and bundled panels use
 /// there. Lossy: an entry of the wrong type is dropped. Added in 213.
 public struct PanelOverrides: Codable, Hashable, Sendable {

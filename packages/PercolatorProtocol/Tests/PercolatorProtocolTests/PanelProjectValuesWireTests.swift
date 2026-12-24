@@ -2,29 +2,11 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-/// #1516, protocol 222: a project's own values for host and bundled panels, apart from its own panels'.
+/// #1516, protocol 222: the retired table of a project's values for host and bundled panels (228 sends none, #1565) still
+/// decodes, and the rule that picks the nearest value.
 @Suite(.timeLimit(.minutes(1))) struct PanelProjectValuesWireTests {
-    private let project = ProjectID(host: HostID(rawValue: "h"), local: "p1")
-
     private func decode(_ text: String) throws -> PanelOverrides {
         try PercolatorJSON.decoder().decode(PanelOverrides.self, from: Data(text.utf8))
-    }
-
-    @Test func keysBuildAndParseApartFromTheProjectsOwnPanels() throws {
-        let every = HostSettingKey.projectHostPanel(project, .every, "my.prs")
-        #expect(every == "panels.project.p1.host.every.my.prs")
-        let parsed = try #require(HostSettingKey.projectHostPanel(fromKey: every))
-        #expect(parsed.project == "p1" && parsed.setting == .every && parsed.panel == "my.prs")
-        let prop = HostSettingKey.projectHostPanelProp(project, "my.prs", "state")
-        #expect(prop == "panels.project.p1.host.props.my.prs.state")
-        #expect(HostSettingKey.projectHostPanel(fromKey: prop)?.panel == "my.prs.state")
-        // Neither kind of key reads as the other, also with a project or panel called "host".
-        #expect(HostSettingKey.projectPanel(fromKey: every) == nil && HostSettingKey.projectPanel(fromKey: prop) == nil)
-        let own = HostSettingKey.projectPanel(ProjectID(host: project.host, local: "host"), .every, "host.every.x")
-        #expect(HostSettingKey.projectHostPanel(fromKey: own) == nil && HostSettingKey.projectPanel(fromKey: own)?.project == "host")
-        for bad in ["panels.project.p1.host", "panels.project.p1.host.every.", "panels.project..host.every.a", "panels.project.p1.host.often.a", "panels.every.a"] {
-            #expect(HostSettingKey.projectHostPanel(fromKey: bad) == nil, "\(bad)")
-        }
     }
 
     @Test func theHostTableDecodesLossilyAndNeverDropsTheRest() throws {

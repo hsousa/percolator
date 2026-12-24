@@ -26,6 +26,13 @@ import PercolatorProtocol
         #expect(PersonOnly.candidate(.panelSetState(PanelSetStateParams(sessionID: session, tabID: tab, state: [:]))) == nil)
     }
 
+    /// ADR 0058: it writes the project's files and keeps their approval, so nobody else's request does, not even approved.
+    @Test func changingAProjectsPanelSettingIsThePersons() {
+        for field in [PanelSettingField.refresh, .every, .prop("repo")] {
+            #expect(PersonOnly.candidate(.projectSetPanelSetting(SetPanelSettingParams(projectID: Self.project, panel: "prs", field: field, user: .unset))) == .answer)
+        }
+    }
+
     /// #1430: these put, keep or trash the person's own panel, so a process an agent started never does; comparing only reads.
     @Test func changingACustomizedPanelIsThePersons() {
         let panel = PanelBundledParams(panel: "prs")

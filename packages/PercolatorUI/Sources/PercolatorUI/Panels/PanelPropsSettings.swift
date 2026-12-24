@@ -2,26 +2,31 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// Who a page's changes are for: a project page's reach no one else using the project (#1516).
+/// Who a page's changes are for: a project page's are the person's, in the project's `.percolator.local.json` (ADR 0058).
 enum PanelSettingsText {
-    static func audience(_ scope: PanelSettingsPresentation.Scope) -> String {
+    static func audience(_ scope: PanelSettingsPresentation.Scope, hasProjectFiles: Bool = true) -> String {
         switch scope {
         case .host: loc("Saved in this host's settings.")
-        case .project:
-            loc("Only for you, on this host. Not saved in the project or shared with others. To change the default for everyone, edit panel.json and commit it.")
-        case .hostPanel: loc("Only for you, on this host. Not saved in the project or shared with others.")
+        case .project where !hasProjectFiles, .hostPanel where !hasProjectFiles: loc("Only for you, in this project. Saved on this host.")
+        case .project, .hostPanel:
+            loc("Only for you, in this project. Saved in .percolator.local.json. To set a value for everyone, put it in .percolator.json and commit it.")
         }
     }
 
-    static func propsFooter(_ scope: PanelSettingsPresentation.Scope) -> String {
-        loc("Used by every tab of this panel that wasn't opened with its own. \(audience(scope)) Kept as plain text: don't put secrets here.")
+    static func propsFooter(_ scope: PanelSettingsPresentation.Scope, hasProjectFiles: Bool = true) -> String {
+        loc("Used by every tab of this panel that wasn't opened with its own. \(audience(scope, hasProjectFiles: hasProjectFiles)) Kept as plain text: don't put secrets here.")
     }
 
-    static func refreshFooter(_ scope: PanelSettingsPresentation.Scope) -> String {
+    static func refreshFooter(_ scope: PanelSettingsPresentation.Scope, hasProjectFiles: Bool = true) -> String {
         switch scope {
-        case .host, .project: loc("\(audience(scope)) Default follows the panel's own panel.json.")
-        case .hostPanel: loc("\(audience(scope)) This Mac's follows the panel's page in the host's settings.")
+        case .host, .project: loc("\(audience(scope, hasProjectFiles: hasProjectFiles)) Default follows the panel's own panel.json.")
+        case .hostPanel: loc("\(audience(scope, hasProjectFiles: hasProjectFiles)) This Mac's follows the panel's page in the host's settings.")
         }
+    }
+
+    /// Under a prop whose value in the project's files isn't used yet.
+    static func waiting(_ value: JSONValue) -> String {
+        loc("The project sets \u{201C}\(PanelProp.text(of: value))\u{201D}. It isn't used until you trust the project's shared settings.")
     }
 }
 
@@ -44,7 +49,7 @@ enum PanelPropText {
 struct PanelPropsSections: View {
     let info: PanelInfo
     let model: PanelSettingsModel
-    let settings: HostSettings?
+    let settings: PanelSettingsValues
     let editable: Bool
     let run: PanelSettingsRun
 
@@ -53,7 +58,7 @@ struct PanelPropsSections: View {
         if !rows.isEmpty {
             Section {
                 ForEach(rows) { row in
-                    PanelPropEditor(row: row, inheritedName: PanelSettingsPresentation.inheritedName(model.scope), editable: editable) { value, refused in
+                    PanelPropEditor(row: row, editable: editable) { value, refused in
                         run { [model] in
                             do {
                                 try await model.setProp(info.name, row.id, value)
@@ -69,7 +74,7 @@ struct PanelPropsSections: View {
             } header: {
                 Text(loc("Props"))
             } footer: {
-                Text(verbatim: PanelSettingsText.propsFooter(model.scope)).accessibilityIdentifier("panel-settings-props-footer")
+                Text(verbatim: PanelSettingsText.propsFooter(model.scope, hasProjectFiles: settings.hasProjectFiles)).accessibilityIdentifier("panel-settings-props-footer")
             }
         }
         let unused = PanelSettingsPresentation.unusedPropValues(info, scope: model.scope, settings: settings)
@@ -96,13 +101,11 @@ struct PanelPropsSections: View {
     }
 }
 
-/// One prop edited as its kind, with Reset to Default (or to the host's, for a host panel in a project) while a value is
+/// One prop edited as its kind, with Reset to Default (or to the next layer's value, in a project) while a value is
 /// set. A picker or toggle writes at once; a text on Return, leaving the field or the page; a textarea on leaving. Text that
 /// can't be the prop's value stays, unsent, with why.
 struct PanelPropEditor: View {
     let row: PanelSettingsPresentation.PropRow
-    /// What a reset goes back to, by name.
-    let inheritedName: String
     let editable: Bool
     /// Writes a value (nil = the default again); `refused` runs when the daemon refuses it.
     let write: @MainActor (_ value: JSONValue?, _ refused: @escaping @MainActor () -> Void) -> Void
@@ -110,11 +113,10 @@ struct PanelPropEditor: View {
     @FocusState private var focused: Bool
 
     init(
-        row: PanelSettingsPresentation.PropRow, inheritedName: String, editable: Bool,
+        row: PanelSettingsPresentation.PropRow, editable: Bool,
         write: @escaping @MainActor (_ value: JSONValue?, _ refused: @escaping @MainActor () -> Void) -> Void
     ) {
         self.row = row
-        self.inheritedName = inheritedName
         self.editable = editable
         self.write = write
         _draft = State(initialValue: PanelPropDraft(row))
@@ -131,8 +133,12 @@ struct PanelPropEditor: View {
             if let help = row.prop.help {
                 Text(verbatim: help).font(.caption).foregroundStyle(.secondary)
             }
+            if let waiting = row.waiting {
+                Text(verbatim: PanelSettingsText.waiting(waiting)).font(.caption).foregroundStyle(.secondary).lineLimit(4)
+                    .accessibilityIdentifier("\(identifier)-waiting")
+            }
             if row.isSet {
-                Button(loc("Reset to \(inheritedName)"), action: reset)
+                Button(loc("Reset to \(row.inheritedName)"), action: reset)
                     .font(.caption)
                     .buttonStyle(.borderless)
                     .disabled(!editable)

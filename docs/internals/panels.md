@@ -95,17 +95,16 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   plain default (`PanelPropsSpec`, strict; an object without `default` is an error). `kind`: `text`, `textarea`,
   `picker` (needs `options`, 1 ... 100), `toggle`; default `toggle` for a bool, else `text`. Names hold no dot (the last part
   of a settings key), <= 100 characters.
-- Value of a run (`PanelManifest.props(saved:own:)`): default < the scope's saved value < the tab's own by key; a host or
-  bundled panel's saved value is its project's, else the host's (#1516, `PanelOverrideSet.savedProps`, nearest first). A saved
+- Value of a run (`PanelManifest.props(saved:own:)`): default < the saved value in force < the tab's own by key; saved
+  values are read nearest first (`PanelOverrideSet.savedProps`, order under Settings below). A saved
   value is judged when read (`PanelProp.accepts`), never when written: one that no longer fits counts as unset.
-- Saved values: host settings `panels.props.<panel>.<prop>` and `panels.project.<local id>.props.<panel>.<prop>`
-  (`HostSettingValue.json`, any JSON but null; <= 16 KB per panel), scoped, stored and removed as the refresh overrides
-  below. A change reruns the open tabs whose values in force it changes (`reload`), hidden ones too: not a tab whose
+- Saved values: `panels.<panel>.props.<prop>` in a config file (any JSON but null; <= 16 KB per panel), stored and removed
+  as the refresh overrides below. A change reruns the open tabs whose values in force it changes (`reload`), hidden ones too: not a tab whose
   project replaces the changed host value.
 - `PanelInfo.propFields` = the declared props, `propValues` = their values in force, `props` = the asked ones' only (an app
   from before 218 shows a form for all of `props`). Open… asks only for `ask` props, prefilled,
   and the tab keeps those; a tool's or button's `panel.open` never asks. Agents see values in `panel_list` and can't
-  change them (`host.setSetting` is tool-denied).
+  change them (`host.setSetting` and `project.setPanelSetting` are tool-denied).
 
 ## Refresh (#1418)
 
@@ -118,13 +117,8 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   change while a run reads them; an archived one it wasn't given is no change); a `context` field
   implies its event; unknown event names are ignored. Any
   other mistake is the manifest's error. No `refresh`: the tab reruns only on open, toolbar changes and panel edits.
-- Mode and interval in force (#1429): the override of the panel's scope, else the manifest's `hidden`/`every`. Host
-  and bundled panels: host settings `panels.refresh|every.<name>` (global `config.json` `panels.refresh|every`,
-  `HostSettings.panelRefresh|panelEvery`). A project's own panels: `panels.project.<local id>.refresh|every.<name>`
-  (stored at `panels.projects.<local id>`, `HostSettings.projectPanels`); a host override never applies to a project
-  panel of the same name, nor the reverse. One project's values for host and bundled panels (#1516, protocol 222):
-  `panels.project.<local id>.host.refresh|every|props.…`, stored at `panels.projects.<local id>.host`
-  (`PanelOverrides.host`); mode, interval and each prop fall back to the host's on their own. An interval override is whole seconds, 10 ... 86400 (a hand-edited one is
+- Mode and interval in force (#1429): the nearest layer that sets each (order under Settings below), else the manifest's
+  `hidden`/`every`, each on its own. An interval override is whole seconds, 10 ... 86400 (a hand-edited one is
   clamped). A change re-plans open tabs from their last run.
 - Shown = some connection lists the tab in `session.visible` `panelTabIDs` (`SessionVisibility`; dropped when the
   connection ends). Clients that send none: every tab is hidden.
@@ -146,13 +140,23 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   `panel.check` of that panel in that scope (stderr, ms, error), memory only, gone with the project.
 - `panel.trust {projectID}` approves from Settings like a session's: the root checkout's folder must hash to what was
   shown; a name that isn't a project panel there is `panelNotFound`. Exactly one of `sessionID`/`projectID`.
-- A project's page lists its own catalog, then the host's (a second `panel.catalog`) in scope `hostPanel(in:)`: that project's
-  values over the host's, no last run or folder (the host's). A host panel its own one replaces is a dimmed row whose
-  values are kept. Hidden from a daemon before 222 (`DaemonStore.takesProjectHostPanelValues`).
-- Overrides are host settings (global `config.json`), never project files (`panels` is global-only; the local file is
-  agent-writable). Unset deletes the key and any table left empty; removing a project deletes
-  `panels.projects.<local id>`. Overrides of panels that no longer exist stay until removed from Settings (clients
-  list them as "Settings for missing panels").
+- Saved settings (ADR 0058, protocol 228) = `panels.<name>.{refresh, every, props}` in three files. Order, each mode,
+  interval and prop on its own: `panel.json` < global `config.json` (host and bundled panels only) < `.percolator.json`
+  (Shared) < `.percolator.local.json` (User; `Project.userSettings` outside git) < the tab's own props. In a project's files
+  a name means the panel in force there.
+- `props` in a project's files are trust-gated (one item per panel): unapproved, the next layer's value applies. `refresh`
+  and `every` are not. A write from Percolator keeps an approval only when it was honoured before and nothing but the
+  written value changed (`SessionManager.repinAllowedExactly`). The value the person
+  picks counts as approved in the file it goes to, also when a repo file proposes the same one unapproved. Every writer of a
+  project's files or approvals runs through `SessionManager.inFileOrder`.
+- Writes: the host's by `host.setSetting` (`panels.refresh|every.<name>`, `panels.props.<name>.<prop>` as wire keys only), a
+  project's by `project.setPanelSetting {panel, field, user?, shared?}` (person only, serialized per project). Clients read
+  `Project.settings.panels` (`PanelSettingLayers`) and, for now, write the User side only.
+- `PanelService` follows `project.upserted` and the host's settings; only tabs whose values in force changed re-plan or rerun.
+- A project's page lists its own catalog, then the host's (a second `panel.catalog`) in scope `hostPanel(in:)`: no last run or
+  folder (the host's). A host panel its own one replaces is a dimmed row.
+- Unset deletes the key and any table left empty. Overrides of panels that no longer exist stay until removed (clients list
+  the person's as "Settings for missing panels").
 
 ## Customize (#1430)
 

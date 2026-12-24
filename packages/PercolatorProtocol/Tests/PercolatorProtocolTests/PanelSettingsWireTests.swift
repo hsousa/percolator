@@ -97,18 +97,4 @@ import Testing
         #expect(HostSettingKey.panelEvery(fromKey: "panels.every.") == nil)
         #expect(HostSettingKey.panelEvery(fromKey: "panels.refresh.prs") == nil)
     }
-
-    @Test func projectPanelKeyBuildsAndParses() throws {
-        #expect(HostSettingKey.projectPanel(Self.project, .refresh, "prs") == "panels.project.p1.refresh.prs")
-        #expect(HostSettingKey.projectPanel(Self.project, .every, "my.panel") == "panels.project.p1.every.my.panel")
-        let parsed = try #require(HostSettingKey.projectPanel(fromKey: "panels.project.p1.every.my.panel"))
-        #expect(parsed.project == "p1" && parsed.setting == .every && parsed.panel == "my.panel")
-        let refresh = try #require(HostSettingKey.projectPanel(fromKey: HostSettingKey.projectPanel(Self.project, .refresh, "prs")))
-        #expect(refresh.project == "p1" && refresh.setting == .refresh && refresh.panel == "prs")
-        #expect(HostSettingKey.projectPanel(fromKey: "panels.project.p1.prs") == nil)
-        #expect(HostSettingKey.projectPanel(fromKey: "panels.project.p1.refresh") == nil)
-        #expect(HostSettingKey.projectPanel(fromKey: "panels.project.p1.refresh.") == nil)
-        #expect(HostSettingKey.projectPanel(fromKey: "panels.project..refresh.prs") == nil)
-        #expect(HostSettingKey.projectPanel(fromKey: "panels.refresh.prs") == nil)
-    }
 }

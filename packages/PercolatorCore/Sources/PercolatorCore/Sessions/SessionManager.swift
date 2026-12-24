@@ -22,6 +22,8 @@ public actor SessionManager {
     func setSimulatorServicesChanged(_ hook: (@Sendable (ProjectID) async -> Void)?) { simulatorServicesChanged = hook }
     /// Test seam: runs before `flushToLocalFile` writes a key (a throw fails that write).
     var beforeLocalWrite: (@Sendable (ProjectSettingKey) throws -> Void)?
+    /// The last `project.setPanelSetting` queued per project; the next one waits for it (`+PanelSettings`).
+    var projectFileWrites: [ProjectID: Task<Result<Project, any Error>, Never>] = [:]
     let agents: AgentSupervisor
     let terminals: TerminalSupervisor
     let accounts: AccountStore
@@ -324,6 +326,10 @@ public actor SessionManager {
     /// Approves the commands the repo has right now (`hash` must be the one the person was shown), or revokes approval
     /// (`hash` nil). Approving never applies anything the person hasn't seen: a repo that changed in between is refused.
     public func setProjectTrust(_ params: SetTrustParams) async throws -> Project {
+        try await inFileOrder(params.projectID) { try await $0.storeProjectTrust(params) }
+    }
+
+    private func storeProjectTrust(_ params: SetTrustParams) async throws -> Project {
         guard let project = await store.project(params.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
         }

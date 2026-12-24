@@ -114,9 +114,9 @@ final class PanelSettingsUITests: PercolatorUITestCase {
         }
         func waitForProject(_ props: [String: JSONValue]?) async throws {
             _ = try await daemon.poll("the project's prs props = \(String(describing: props))", timeout: .seconds(10)) {
-                let settings = try await self.hostSettings()
-                XCTAssertEqual(settings?.panelProps?["prs"], ["limit": .number(20)], "the host's value changed")
-                return settings?.projectPanels?[seed.project.id.local]?.host?.props?["prs"] == props ? true : nil
+                let snapshot = try await self.daemon.withConnection { _, welcome in welcome.snapshot }
+                XCTAssertEqual(snapshot.hostSettings?.panelProps?["prs"], ["limit": .number(20)], "the host's value changed")
+                return snapshot.projects.first { $0.id == seed.project.id }?.settings?.panels?["prs"]?.user?.props == props ? true : nil
             }
         }
         launchApp()
@@ -137,6 +137,8 @@ final class PanelSettingsUITests: PercolatorUITestCase {
         limit.typeKey("a", modifierFlags: .command)
         limit.typeText("25\r")
         try await waitForProject(["limit": .number(25)])
+        let file = try String(contentsOf: seed.repo.appending(path: ".percolator.local.json"), encoding: .utf8)
+        XCTAssertTrue(file.contains("prs") && file.contains("25"), "the value isn't in the project's own file: \(file)")
         let reset = element("panel-settings-prop-limit-reset")
         XCTAssertTrue(reset.waitForExistence(timeout: 10), "no reset for a value set here")
         reset.click()

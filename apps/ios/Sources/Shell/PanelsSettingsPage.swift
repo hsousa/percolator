@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Settings > Panels (#1429; the Mac's Panels pane and project page twin): a host's bundled and own panels (`project`
 /// nil) or a project's own and the host's with that project's values (#1516), each row pushing `PanelSettingsPage`.
-/// Overrides are written through `host.setSetting`; the new values arrive by the `host.settings` event.
+/// Overrides are written through `host.setSetting` or, in a project, `project.setPanelSetting`.
 struct PanelsSettingsPage: View {
     let host: HostConnection
     let project: ProjectID?
@@ -21,7 +21,7 @@ struct PanelsSettingsPage: View {
     var body: some View {
         Form {
             PanelsSettingsError(message: failures.message)
-            PanelSettingsSections(model: model, settings: host.store.hostSettings, editable: true, run: failures.run) { row in
+            PanelSettingsSections(model: model, settings: host.store.panelSettings(for: model.scope), editable: true, run: failures.run) { row in
                 NavigationLink(value: IOSSettingsRoute.panel(host.ref, row.scope, name: row.name)) { PanelSettingsRowLabel(row: row) }
             }
         }

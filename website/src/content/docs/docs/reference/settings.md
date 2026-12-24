@@ -36,7 +36,7 @@ If a file cannot be read, or a value has the wrong type, Percolator skips that p
 
 These apply only in `~/.percolator/config.json`. In a project file they are ignored:
 
-`claude`, `codex`, `remote`, `linkPreviews`, `xcslot`, `host`, `push`, `panels`, `disk.lowSpace`, `agent.historyAccess`, `sessions.autoName.instructions`, `sessions.planApproval` and `sessions.maxLiveChildren`.
+`claude`, `codex`, `remote`, `linkPreviews`, `xcslot`, `host`, `push`, `disk.lowSpace`, `agent.historyAccess`, `sessions.autoName.instructions`, `sessions.planApproval` and `sessions.maxLiveChildren`.
 
 ### Project-only keys
 
@@ -51,6 +51,7 @@ A project file can carry commands. If you clone a repo you do not know, those co
 - `agent.env` and `env`
 - `agent.appendSystemPrompt`
 - `worktrees.directory`
+- `panels.<panel name>.props`
 
 Until you approve, everything else in the file still applies. Approve a project from its review prompt, which lists exactly what you are trusting. If the file changes later, Percolator asks again. A personal file that git does not track is judged separately from the shared file, because an agent could write to it. Settings in your global file are always trusted.
 
@@ -244,19 +245,14 @@ Set `keep`, `olderThanDays` or both. A rule that would delete every match is ref
 
 ## Panels
 
-`panels`: global only.
+`panels.<panel name>`, in the global file or a project's. In a project it applies to the panel of that name the project
+uses. A project's own panel never uses the global file's values.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `refresh.<panel name>` | `"backoff"`, `"always"` or `"paused"` | How that panel's tabs refresh while hidden, overriding the panel's own choice. Any other value is dropped. |
-| `every.<panel name>` | whole seconds, 10 to 86400 | How often that panel refreshes, overriding the panel's own interval. Any other value is dropped. |
-| `props.<panel name>.<prop>` | any value but `null` | The value of one of that panel's [props](/percolator/docs/guides/panels/#props), instead of its default. One that doesn't fit the prop is ignored. |
-| `projects.<project id>.refresh.<panel name>` | as `refresh` | The same for a project's own panel. A Mac-wide override never applies to a project panel of the same name. |
-| `projects.<project id>.every.<panel name>` | as `every` | |
-| `projects.<project id>.props.<panel name>.<prop>` | as `props` | |
-| `projects.<project id>.host.refresh.<panel name>` | as `refresh` | What one of your own panels or a bundled one uses in that project, instead of the Mac-wide value. A project panel of the same name never uses it. |
-| `projects.<project id>.host.every.<panel name>` | as `every` | |
-| `projects.<project id>.host.props.<panel name>.<prop>` | as `props` | One that doesn't fit the prop falls back to the Mac-wide value. |
+| `refresh` | `"backoff"`, `"always"` or `"paused"` | How the panel's tabs refresh while hidden, overriding the panel's own choice. Any other value is dropped. |
+| `every` | whole seconds, 10 to 86400 | How often the panel refreshes, overriding the panel's own interval. Any other value is dropped. |
+| `props.<prop>` | any value but `null` | The value of one of the panel's [props](/percolator/docs/guides/panels/#props), instead of its default. One that doesn't fit the prop is ignored and the next layer's applies. In a project file it needs trust. |
 
 You rarely edit these by hand. **Settings > Panels** lists the panels on a host: the bundled ones and your own in
 `~/.percolator/panels`, noting a bundled panel that one of yours replaces. A project's own panels, from
@@ -268,5 +264,5 @@ often, and shows its last run with its output and any warnings. A bundled panel'
 **Customize**, and your copy's page **Compare** and **Reset to Bundled**; see
 [Customize a bundled panel](/percolator/docs/guides/panels/#customize-a-bundled-panel).
 
-Choosing Default or **Reset to Default** (in a project, This Mac's or **Reset to This Mac's**) removes the key, and removing a project removes its `projects` entry. Settings for a panel that was
+Choosing Default or **Reset to Default** (in a project, This Mac's, Shared or the matching **Reset to**) removes the key from the file the page writes: the global one, or the project's `.percolator.local.json`. Settings for a panel that was
 removed or renamed are kept: the Panels page lists them under **Settings for missing panels**, with Remove.

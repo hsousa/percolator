@@ -523,62 +523,47 @@ public struct SimulatorsConfig: Codable, Sendable, Equatable {
     }
 }
 
-/// `panels` (ADR 0050, #1418, #1429, global only): `refresh` maps a panel name to how its tabs refresh while hidden
-/// (`backoff`, `always`, `paused`), `every` to its interval in seconds, both overriding a host or bundled panel's
-/// manifest, `props` to the values set for its props (#1486, any JSON); `projects` holds a project's own panels'
-/// overrides by project local id, apart from the host's, and in its `host` what host and bundled panels use there (#1516). An entry of the wrong type is dropped (`ConfigLoader` reports it).
+/// `panels` (ADR 0058, #1565): what a config file sets for each panel, by panel name (`PanelSettings`). The same shape in the
+/// global config, `.percolator.json` and `.percolator.local.json`. A bad entry is dropped alone (`ConfigLoader` reports it).
 public struct PanelsConfig: Codable, Sendable, Equatable {
-    public var refresh: [String: PanelRefreshMode]?
-    public var every: [String: Int]?
-    public var props: [String: [String: JSONValue]]?
-    public var projects: [String: PanelOverrides]?
+    /// Only the panels something is set for.
+    public var byName: [String: PanelSettings]
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case refresh, every, props, projects }
-
-    public init(
-        refresh: [String: PanelRefreshMode]? = nil, every: [String: Int]? = nil, props: [String: [String: JSONValue]]? = nil,
-        projects: [String: PanelOverrides]? = nil
-    ) {
-        self.refresh = refresh
-        self.every = every
-        self.props = props
-        self.projects = projects
-    }
+    public init(_ byName: [String: PanelSettings]) { self.byName = byName.filter { !$0.value.isEmpty } }
 
     public init(from decoder: any Decoder) throws {
-        let container = try? decoder.container(keyedBy: CodingKeys.self)
-        refresh = (try? container?.decodeIfPresent([String: LenientMode].self, forKey: .refresh))?.compactMapValues(\.value)
-        every = (try? container?.decodeIfPresent([String: LenientInt].self, forKey: .every))?.compactMapValues(\.value)
-        props = (try? container?.decodeIfPresent([String: LenientProps].self, forKey: .props))?.compactMapValues(\.value)
-        projects = (try? container?.decodeIfPresent([String: LenientOverrides].self, forKey: .projects))?.compactMapValues(\.value)
+        self.init((try? decoder.singleValueContainer().decode([String: LenientSettings].self))?.compactMapValues(\.value) ?? [:])
     }
 
-    /// A map value that may not be a mode (nil then).
-    struct LenientMode: Decodable {
-        var value: PanelRefreshMode?
-
-        init(from decoder: any Decoder) throws { value = try? decoder.singleValueContainer().decode(PanelRefreshMode.self) }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(byName)
     }
 
-    /// A map value that may not be a whole number (nil then).
-    struct LenientInt: Decodable {
-        var value: Int?
-
-        init(from decoder: any Decoder) throws { value = try? decoder.singleValueContainer().decode(Int.self) }
+    /// Panel by panel, member by member, prop by prop: what `overlay` sets wins.
+    func merging(_ overlay: PanelsConfig?) -> PanelsConfig {
+        PanelsConfig(byName.merging(overlay?.byName ?? [:]) { $0.merging($1) })
     }
 
-    /// One panel's prop values, nil when not a table.
-    struct LenientProps: Decodable {
-        var value: [String: JSONValue]?
-
-        init(from decoder: any Decoder) throws { value = try? decoder.singleValueContainer().decode([String: JSONValue].self) }
+    /// A panel's props as one trust item's value (ADR 0058): the same values always read (and hash) the same. Nil when none
+    /// is set.
+    static func trustedText(of props: [String: JSONValue]?) -> String? {
+        guard let props, !props.isEmpty else { return nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        // Fails closed: values that can't be written out never match an approval of others.
+        guard let data = try? encoder.encode(props) else { return "unreadable \(UUID().uuidString)" }
+        return String(decoding: data, as: UTF8.self)
     }
 
-    /// A project's entry that may not be a table (nil then); `PanelOverrides` drops its own bad entries.
-    struct LenientOverrides: Decodable {
-        var value: PanelOverrides?
+    /// The trust item's key of a panel's props.
+    static func trustKey(_ panel: String) -> String { "panels.\(panel).props" }
 
-        init(from decoder: any Decoder) throws { value = try? decoder.singleValueContainer().decode(PanelOverrides.self) }
+    /// A map value that may not be a table (nil then); `PanelSettings` drops its own bad members.
+    private struct LenientSettings: Decodable {
+        var value: PanelSettings?
+
+        init(from decoder: any Decoder) throws { value = try? decoder.singleValueContainer().decode(PanelSettings.self) }
     }
 }
 
@@ -614,7 +599,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
     /// Drops keys that only trusted layers may set. They let a cloned repo run code once an agent or
     /// terminal starts (#26, #40): terminal commands, `agent.permissionMode`, `agent.appendSystemPrompt`,
     /// `agent.env`, `env`, and the worktree setup and teardown commands (ADR 0047). `worktrees.directory` too (#526):
-    /// checking a repo out into `~/.claude/skills` would make its files user-level skills in every project.
+    /// checking a repo out into `~/.claude/skills` would make its files user-level skills in every project. A panel's `props`
+    /// (ADR 0058): they are input to a program that may already be approved.
     func removingTrustedOnlyKeys(file: String, issues: inout [ConfigIssue]) -> PercolatorConfig {
         var copy = self
         func report(_ key: String) {
@@ -657,6 +643,12 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
                 copy.sessions?.autoName?.references?[index].resolve = nil
             }
         }
+        for (name, settings) in (panels?.byName ?? [:]).sorted(by: { $0.key < $1.key }) where settings.props?.isEmpty == false {
+            report(PanelsConfig.trustKey(name))
+            var kept = settings
+            kept.props = nil
+            copy.panels?.byName[name] = kept.isEmpty ? nil : kept
+        }
         if let terminals {
             for terminal in terminals where terminal.command != nil {
                 issues.append(ConfigIssue(
@@ -698,6 +690,9 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
         }
         for terminal in terminals ?? [] {
             if let command = terminal.command { add("terminals.\(terminal.name).command", command) }
+        }
+        for (name, settings) in panels?.byName ?? [:] {
+            if let text = PanelsConfig.trustedText(of: settings.props) { add(PanelsConfig.trustKey(name), text) }
         }
         return items.sorted { ($0.key, $0.value) < ($1.key, $1.value) }
     }
@@ -786,27 +781,24 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             ),
             simulators: simulators == nil && overlay.simulators == nil ? nil : SimulatorsConfig(
                 services: (simulators?.services ?? [:]).merging(overlay.simulators?.services ?? [:]) { _, new in new }),
-            panels: panels == nil && overlay.panels == nil ? nil : PanelsConfig(
-                refresh: (panels?.refresh ?? [:]).merging(overlay.panels?.refresh ?? [:]) { _, new in new },
-                every: (panels?.every ?? [:]).merging(overlay.panels?.every ?? [:]) { _, new in new },
-                props: (panels?.props ?? [:]).merging(overlay.panels?.props ?? [:]) { _, new in new },
-                projects: (panels?.projects ?? [:]).merging(overlay.panels?.projects ?? [:]) { _, new in new })
+            panels: panels == nil && overlay.panels == nil ? nil : (panels ?? PanelsConfig([:])).merging(overlay.panels)
         )
     }
 }
 
 extension PercolatorConfig {
-    /// `Project.userSettings` as a config layer (`appearance.tint`/`icon`, `agent.model`/`effort`/`permissionMode`).
+    /// `Project.userSettings` as a config layer (`appearance.tint`/`icon`, `agent.model`/`effort`/`permissionMode`, `panels`).
     init(userSettings: ProjectUserSettings) {
         self.init(
             agent: AgentConfig(model: userSettings.model, effort: userSettings.effort, permissionMode: userSettings.permissionMode),
             appearance: AppearanceConfig(tint: userSettings.tint, icon: userSettings.icon),
-            attachments: userSettings.imageSize.map { AttachmentsConfig(imageSize: $0) }
+            attachments: userSettings.imageSize.map { AttachmentsConfig(imageSize: $0) },
+            panels: userSettings.panels.map(PanelsConfig.init)
         )
     }
 
     /// Drops what only the global config may set (a repo file's `claude`, `codex`, `remote`, `linkPreviews`,
-    /// `xcslot`, `browser`, `host`, `push`, `sessions.autoName.instructions`, `agent.historyAccess`, `disk.lowSpace`, `panels`), reporting each.
+    /// `xcslot`, `browser`, `host`, `push`, `sessions.autoName.instructions`, `agent.historyAccess`, `disk.lowSpace`), reporting each.
     func removingGlobalOnlyKeys(file: String, issues: inout [ConfigIssue]) -> PercolatorConfig {
         var copy = self
         func report(_ key: String) {
@@ -867,10 +859,6 @@ extension PercolatorConfig {
         if disk?.lowSpace != nil {
             report("disk.lowSpace")
             copy.disk?.lowSpace = nil
-        }
-        if panels != nil {
-            report("panels")
-            copy.panels = nil
         }
         return copy
     }

@@ -224,33 +224,17 @@ public struct ResolvedConfig: Sendable, Equatable {
     /// `simulators.services` merged per id over every layer (#1322, ADR 0045): the overrides of the built-in defaults the
     /// checkout's private simulators run with (`SimulatorServiceSettings`).
     public var simulatorServices: [String: Bool]
-    /// `panels.refresh` (#1418, global only): each panel's hidden-refresh override by name.
-    public var panelRefresh: [String: PanelRefreshMode]
-    /// `panels.every` (#1429, global only): each host or bundled panel's interval override in seconds by name.
-    public var panelEvery: [String: Int]
-    /// `panels.props` (#1486, global only): the prop values set for each host or bundled panel, by panel then prop name.
-    public var panelProps: [String: [String: JSONValue]]
-    /// `panels.projects` (#1429, global only): each project's own panels' overrides by the project id's local part, and
-    /// in `host` what host and bundled panels use there (#1516).
-    public var projectPanels: [String: PanelOverrides]
+    /// `panels` (ADR 0058) merged over the layers read, by panel name. A project's own layers are `ProjectSettings.panels`:
+    /// only the global read's is used (`HostSettings.panelRefresh|panelEvery|panelProps`).
+    public var panels: [String: PanelSettings]
+    public var panelRefresh: [String: PanelRefreshMode] { panels.compactMapValues(\.refresh) }
+    public var panelEvery: [String: Int] { panels.compactMapValues(\.every) }
+    public var panelProps: [String: [String: JSONValue]] { panels.compactMapValues(\.props).filter { !$0.value.isEmpty } }
 
     init(_ config: PercolatorConfig) {
         disposable = config.disk?.disposable ?? []
         simulatorServices = config.simulators?.services ?? [:]
-        panelRefresh = config.panels?.refresh ?? [:]
-        panelEvery = config.panels?.every ?? [:]
-        panelProps = (config.panels?.props ?? [:]).filter { !$0.value.isEmpty }
-        // An empty map reads as none, so a hand-edited `{}` never publishes an empty entry.
-        projectPanels = (config.panels?.projects ?? [:]).compactMapValues { overrides in
-            func set<Value>(_ map: [String: Value]?) -> [String: Value]? { map?.isEmpty == false ? map : nil }
-            let host = overrides.host.map {
-                HostPanelOverrides(refresh: set($0.refresh), every: set($0.every), props: set($0.props?.filter { !$0.value.isEmpty }))
-            }
-            let normalized = PanelOverrides(
-                refresh: set(overrides.refresh), every: set(overrides.every), props: set(overrides.props?.filter { !$0.value.isEmpty }),
-                host: host?.isEmpty == false ? host : nil)
-            return normalized.isEmpty ? nil : normalized
-        }
+        panels = config.panels?.byName ?? [:]
         lowSpaceGB = config.disk?.lowSpace
         let auto = config.sessions?.autoName
         autoName = ResolvedAutoName(

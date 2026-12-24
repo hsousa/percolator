@@ -19,20 +19,22 @@ import PercolatorProtocol
     }
 
     private func settings(
-        refresh: [String: PanelRefreshMode]? = nil, every: [String: Int]? = nil, projects: [String: PanelOverrides]? = nil
-    ) -> HostSettings {
-        HostSettings(autoName: .init(enabled: true, model: []), xcslotShims: true, panelRefresh: refresh, panelEvery: every, projectPanels: projects)
+        refresh: [String: PanelRefreshMode]? = nil, every: [String: Int]? = nil, props: [String: [String: JSONValue]]? = nil, project mine: [String: PanelSettings] = [:]
+    ) -> PanelSettingsValues {
+        var host = HostSettings(autoName: .init(enabled: true, model: []), xcslotShims: true, panelRefresh: refresh, panelEvery: every)
+        host.panelProps = props
+        return PanelSettingsValues(host: host, projects: [project: mine.mapValues { PanelSettingLayers(user: $0) }])
     }
 
     @Test func theHostListGroupsBundledAndThisMacAndKeepsAReplacedBundledPanelListed() {
         let panels = [info("prs", .host, shadows: .bundled), info("board", .bundled), info("notes", .host)]
-        let groups = P.groups(panels, scope: .host, settings: nil)
+        let groups = P.groups(panels, scope: .host, settings: PanelSettingsValues())
         #expect(groups.map(\.title) == ["Bundled", "This Mac"])
         #expect(groups[0].rows.map(\.name) == ["board", "prs"])
         #expect(groups[0].rows[1].caption == "Replaced by This Mac's" && groups[0].rows[1].info == nil)
         #expect(groups[1].rows.map(\.name) == ["notes", "prs"])
         #expect(groups[1].rows[1].caption == "Replaces the bundled one · Every 1 min")
-        #expect(P.groups([], scope: .host, settings: nil).isEmpty)
+        #expect(P.groups([], scope: .host, settings: PanelSettingsValues()).isEmpty)
     }
 
     @Test func aProjectListCaptionsItsStateFirst() {
@@ -43,51 +45,51 @@ import PercolatorProtocol
         broken.error = "panel.json is missing"
         var failed = info("ci", .project, every: nil)
         failed.lastRun = PanelLastRun(at: Date(), error: PanelRunError(message: "x", at: Date()))
-        let groups = P.groups([waiting, broken, failed], scope: .project(project), settings: nil)
+        let groups = P.groups([waiting, broken, failed], scope: .project(project), settings: PanelSettingsValues())
         #expect(groups.map(\.title) == ["This project"])
         #expect(groups[0].rows.map(\.caption) == ["Doesn't load", "Last run failed · No background refresh", "Changed: needs approval · Replaces This Mac's · Every 1 min"])
     }
 
     @Test func overridesAreReadAndWrittenPerScope() async throws {
-        let all = settings(refresh: ["prs": .always], every: ["prs": 300], projects: ["p1": PanelOverrides(refresh: ["prs": .paused], every: ["prs": 30])])
+        let all = settings(refresh: ["prs": .always], every: ["prs": 300], project: ["prs": PanelSettings(refresh: .paused, every: 30)])
         #expect(P.overrides("prs", in: .host, settings: all) == (.always, 300))
         #expect(P.overrides("prs", in: .project(project), settings: all) == (.paused, 30))
         #expect(P.refreshSummary(info("prs", .host), scope: .host, settings: all) == "Every 5 min")
         #expect(P.refreshSummary(info("prs", .project), scope: .project(project), settings: all) == "Every 30 s while shown")
-        #expect(P.refreshSummary(info("prs", .host, every: nil), scope: .host, settings: nil) == "No background refresh")
+        #expect(P.refreshSummary(info("prs", .host, every: nil), scope: .host, settings: PanelSettingsValues()) == "No background refresh")
 
         var writes: [String] = []
         let model = PanelSettingsModel(
             scope: .project(project), catalog: { [] }, approve: { _, _ in },
-            setSetting: { key, value in writes.append("\(key)=\(value)") })
+            setSetting: { panel, field, value in writes.append("\(panel).\(field.rawValue)=\(value)") })
         try await model.setRefresh("prs", .always)
         try await model.setRefresh("prs", nil)
         try await model.setInterval("prs", 90)
         try await model.setInterval("prs", nil)
         #expect(writes == [
-            "panels.project.p1.refresh.prs=\(HostSettingValue.string("always"))", "panels.project.p1.refresh.prs=\(HostSettingValue.unset)",
-            "panels.project.p1.every.prs=\(HostSettingValue.int(90))", "panels.project.p1.every.prs=\(HostSettingValue.unset)",
+            "prs.refresh=\(HostSettingValue.string("always"))", "prs.refresh=\(HostSettingValue.unset)",
+            "prs.every=\(HostSettingValue.int(90))", "prs.every=\(HostSettingValue.unset)",
         ])
     }
 
-    @Test func overridesOfPanelsNoLongerThereAreListedWithTheKeysThatRemoveThem() async throws {
+    @Test func overridesOfPanelsNoLongerThereAreListedWithTheSettingsToRemove() async throws {
         let all = settings(
             refresh: ["gone": .paused, "prs": .always], every: ["gone": 120, "old": 30],
-            projects: ["p1": PanelOverrides(every: ["left": 60]), "p2": PanelOverrides(every: ["other": 60])])
+            project: ["left": PanelSettings(every: 60), "empty": PanelSettings()])
         let host = P.missingOverrides([info("prs", .host)], scope: .host, settings: all)
         #expect(host.map(\.panel) == ["gone", "old"])
         #expect(host[0].summary == "Pause while hidden, every 2 min")
-        #expect(host[0].keys == [HostSettingKey.panelRefresh("gone"), HostSettingKey.panelEvery("gone")])
+        #expect(host[0].fields == [.refresh, .every])
         let mine = P.missingOverrides([], scope: .project(project), settings: all)
-        #expect(mine.map(\.panel) == ["left"] && mine[0].keys == [HostSettingKey.projectPanel(project, .every, "left")])
-        #expect(P.missingOverrides([], scope: .host, settings: nil).isEmpty)
+        #expect(mine.map(\.panel) == ["left"] && mine[0].fields == [.every])
+        #expect(P.missingOverrides([], scope: .host, settings: PanelSettingsValues()).isEmpty)
 
         var unset: [String] = []
-        let model = PanelSettingsModel(scope: .host, catalog: { [] }, approve: { _, _ in }, setSetting: { key, value in
-            if value == .unset { unset.append(key) }
+        let model = PanelSettingsModel(scope: .host, catalog: { [] }, approve: { _, _ in }, setSetting: { panel, field, value in
+            if value == .unset { unset.append("\(panel).\(field.rawValue)") }
         })
         try await model.remove(host[0])
-        #expect(unset == host[0].keys)
+        #expect(unset == ["gone.refresh", "gone.every"])
     }
 
     /// #1486: a prop's row shows the value in force; a saved one that no longer fits is listed apart, and written per scope.
@@ -97,8 +99,9 @@ import PercolatorProtocol
             PanelProp(name: "limit", defaultValue: .number(10)), PanelProp(name: "note", defaultValue: .string("d"), kind: .textarea),
             PanelProp(name: "repo", defaultValue: .string("x"), ask: true),
         ]
-        var all = settings(projects: ["p1": PanelOverrides(props: ["prs": ["repo": .string("project")]])])
-        all.panelProps = ["prs": ["limit": .string("many"), "note": .string("mine"), "gone": .array([.number(1)]), "a.b": .bool(true)]]
+        let all = settings(
+            props: ["prs": ["limit": .string("many"), "note": .string("mine"), "gone": .array([.number(1)]), "a.b": .bool(true)]],
+            project: ["prs": PanelSettings(props: ["repo": .string("project")])])
 
         let rows = P.propRows(panel, scope: .host, settings: all)
         #expect(rows.map(\.id) == ["limit", "note", "repo"])
@@ -108,7 +111,7 @@ import PercolatorProtocol
         #expect(P.propRows(panel, scope: .project(project), settings: all).map(\.value) == [.number(10), .string("d"), .string("project")])
         #expect(P.unusedPropValues(panel, scope: .project(project), settings: all).isEmpty)
         // An older daemon says no props; a broken panel.json leaves nothing to judge by.
-        #expect(P.propRows(info("prs", .host), scope: .host, settings: nil).isEmpty)
+        #expect(P.propRows(info("prs", .host), scope: .host, settings: PanelSettingsValues()).isEmpty)
         var broken = info("prs", .host)
         broken.error = "bad"
         #expect(P.unusedPropValues(broken, scope: .host, settings: all).isEmpty)
@@ -116,24 +119,25 @@ import PercolatorProtocol
         var writes: [String] = []
         for scope in [P.Scope.host, .project(project)] {
             let model = PanelSettingsModel(
-                scope: scope, catalog: { [] }, approve: { _, _ in }, setSetting: { key, value in writes.append("\(key)=\(value)") })
+                scope: scope, catalog: { [] }, approve: { _, _ in }, setSetting: { panel, field, value in writes.append("\(panel).\(field.rawValue)=\(value)") })
             try await model.setProp("prs", "limit", .number(5))
             try await model.setProp("prs", "limit", nil)
         }
         #expect(writes == [
-            "panels.props.prs.limit=\(HostSettingValue.json(.number(5)))", "panels.props.prs.limit=\(HostSettingValue.unset)",
-            "panels.project.p1.props.prs.limit=\(HostSettingValue.json(.number(5)))", "panels.project.p1.props.prs.limit=\(HostSettingValue.unset)",
+            "prs.props.limit=\(HostSettingValue.json(.number(5)))", "prs.props.limit=\(HostSettingValue.unset)",
+            "prs.props.limit=\(HostSettingValue.json(.number(5)))", "prs.props.limit=\(HostSettingValue.unset)",
         ])
     }
 
     @Test func aMissingPanelsPropsAreRemovedWithItsOtherOverrides() {
-        var all = settings(every: ["gone": 120], projects: ["p1": PanelOverrides(props: ["left": ["x": .bool(true)]])])
-        all.panelProps = ["gone": ["b": .number(1), "a": .number(2)], "prs": ["x": .number(1)]]
+        let all = settings(
+            every: ["gone": 120], props: ["gone": ["b": .number(1), "a": .number(2)], "prs": ["x": .number(1)]],
+            project: ["left": PanelSettings(props: ["x": .bool(true)])])
         let host = P.missingOverrides([info("prs", .host)], scope: .host, settings: all)
         #expect(host.map(\.panel) == ["gone"] && host[0].summary == "Every 2 min, 2 props")
-        #expect(host[0].keys == [HostSettingKey.panelEvery("gone"), HostSettingKey.panelProp("gone", "a"), HostSettingKey.panelProp("gone", "b")])
+        #expect(host[0].fields == [.every, .prop("a"), .prop("b")])
         let mine = P.missingOverrides([], scope: .project(project), settings: all)
-        #expect(mine.map(\.summary) == ["1 prop"] && mine[0].keys == [HostSettingKey.projectPanelProp(project, "left", "x")])
+        #expect(mine.map(\.summary) == ["1 prop"] && mine[0].fields == [.prop("x")])
     }
 
     @Test func wordsForIntervalsRunsAndOutput() {
@@ -148,14 +152,14 @@ import PercolatorProtocol
         #expect(P.output(of: failed) == "boom" && P.hasOutput(failed))
         #expect(P.output(of: PanelLastRun(at: now, error: PanelRunError(message: "Timed out", at: now))) == "Timed out")
         #expect(!P.hasOutput(PanelLastRun(at: now)) && !P.hasOutput(nil))
-        #expect(P.defaultModeTitle(info("a", .host, hidden: .always), scope: .host, settings: nil) == "Default (keep refreshing while hidden)")
-        #expect(P.defaultIntervalTitle(info("a", .host, every: nil), scope: .host, settings: nil) == "Default (none)")
+        #expect(P.defaultModeTitle(info("a", .host, hidden: .always), scope: .host, settings: PanelSettingsValues()) == "Default (keep refreshing while hidden)")
+        #expect(P.defaultIntervalTitle(info("a", .host, every: nil), scope: .host, settings: PanelSettingsValues()) == "Default (none)")
         var titled = info("a", .host)
         titled.title = "  "
         #expect(P.title(of: titled) == "a")
         titled.title = "Pull requests"
         #expect(P.title(of: titled) == "Pull requests")
-        let row = P.groups([titled], scope: .host, settings: nil)[0]
+        let row = P.groups([titled], scope: .host, settings: PanelSettingsValues())[0]
         #expect(row.id == .host && row.rows[0].id == "a")
         #expect(P.missingOverrides([], scope: .host, settings: settings(every: ["x": 30]))[0].id == "x")
     }
@@ -165,7 +169,7 @@ import PercolatorProtocol
         var approved: [String] = []
         let model = PanelSettingsModel(
             scope: .project(project), catalog: { answers.isEmpty ? [] : answers.removeFirst() },
-            approve: { panel, hash in approved.append("\(panel)@\(hash)") }, setSetting: { _, _ in })
+            approve: { panel, hash in approved.append("\(panel)@\(hash)") }, setSetting: { _, _, _ in })
         await model.load()
         #expect(model.panels?.map(\.name) == ["a"] && model.panel(named: "a") != nil)
         var waiting = info("a", .project)
@@ -186,7 +190,7 @@ import PercolatorProtocol
                 if reads == 1 { throw ProtocolError(code: .unsupported, message: "old") }
                 return []
             },
-            approve: { _, _ in throw ProtocolError(code: .panelUntrusted, message: "changed") }, setSetting: { _, _ in })
+            approve: { _, _ in throw ProtocolError(code: .panelUntrusted, message: "changed") }, setSetting: { _, _, _ in })
         await model.load()
         #expect((model.failure as? ProtocolError)?.code == .unsupported && model.panels == nil)
         var waiting = info("a", .project)
@@ -198,9 +202,15 @@ import PercolatorProtocol
     @Test func theStoreSendsCatalogAndProjectApprovalAsPlainRequests() async throws {
         let projectModel = Fixtures.project()
         let panels = [info("prs", .project)]
+        let updated = {
+            var project = projectModel
+            project.settings = ProjectSettings(panels: ["prs": PanelSettingLayers(user: PanelSettings(every: 60))])
+            return project
+        }()
         let link = ScriptedLink(welcome: Fixtures.welcome(projects: [projectModel], sessions: []), responder: { request in
             switch request {
             case .panelCatalog: .panels(panels)
+            case .projectSetPanelSetting: .project(updated)
             default: .accepted
             }
         })
@@ -219,7 +229,9 @@ import PercolatorProtocol
         await projectPage.load()
         try await projectPage.approve(waiting)
         try await projectPage.setInterval("prs", 60)
+        #expect(P.overrides("prs", in: projectPage.scope, settings: store.panelSettings(for: projectPage.scope)).every == 60, "the answer shows at once")
         let hostPage = PanelSettingsModel(store: store, scope: .host)
+        try await hostPage.setProp("prs", "limit", .number(5))
         await #expect(throws: ProtocolError.self) { try await hostPage.approve(waiting) }
         #expect(link.intents == [
             .panelCatalog(PanelCatalogParams(projectID: projectModel.id)), .panelCatalog(PanelCatalogParams()),
@@ -228,7 +240,8 @@ import PercolatorProtocol
             .panelCatalog(PanelCatalogParams(projectID: projectModel.id)), .panelCatalog(PanelCatalogParams()),
             .panelTrust(PanelTrustParams(projectID: projectModel.id, panel: "prs", hash: "h2")),
             .panelCatalog(PanelCatalogParams(projectID: projectModel.id)), .panelCatalog(PanelCatalogParams()),
-            .hostSetSetting(HostSettingParams(key: HostSettingKey.projectPanel(projectModel.id, .every, "prs"), value: .int(60))),
+            .projectSetPanelSetting(SetPanelSettingParams(projectID: projectModel.id, panel: "prs", field: .every, user: .int(60))),
+            .hostSetSetting(HostSettingParams(key: "panels.props.prs.limit", value: .json(.number(5)))),
             // A refused approval lists again.
             .panelCatalog(PanelCatalogParams()),
         ])

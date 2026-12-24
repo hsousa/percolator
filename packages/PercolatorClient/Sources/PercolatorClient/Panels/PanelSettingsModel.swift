@@ -3,8 +3,8 @@ import Observation
 import PercolatorProtocol
 
 /// One Settings > Panels page (#1429): the last `panel.catalog` answer of its scope. Reads may answer out of order (a
-/// reload after an approval): only the newest request's answer is applied. Overrides are read from the host settings
-/// mirror and written with `host.setSetting`, never kept here.
+/// reload after an approval): only the newest request's answer is applied. Overrides are read from the store's mirror
+/// (`PanelSettingsValues`) and written with `host.setSetting` or, in a project, `project.setPanelSetting` (ADR 0058); never kept here.
 @MainActor @Observable
 public final class PanelSettingsModel {
     public typealias Catalog = @MainActor () async throws -> [PanelInfo]
@@ -13,13 +13,13 @@ public final class PanelSettingsModel {
     public typealias Approve = @MainActor (_ panel: String, _ hash: String) async throws -> Void
     public typealias Customize = @MainActor (_ panel: String) async throws -> PanelInfo
     public typealias Reset = @MainActor (_ panel: String) async throws -> Void
-    public typealias SetSetting = @MainActor (_ key: String, _ value: HostSettingValue) async throws -> Void
+    public typealias SetSetting = @MainActor (_ panel: String, _ field: PanelSettingField, _ value: HostSettingValue) async throws -> Void
 
     public let scope: PanelSettingsPresentation.Scope
     /// Nil until the first answer.
     public private(set) var panels: [PanelInfo]?
-    /// A project page's host and bundled panels, as the host lists them (#1516); nil until they arrive, for the other
-    /// scopes and from a daemon that takes no values for them.
+    /// A project page's host and bundled panels, as the host lists them (#1516); nil until they arrive and for the other
+    /// scopes.
     public private(set) var hostPanels: [PanelInfo]?
     /// The first read's refusal while nothing is shown; nil once an answer arrives.
     public private(set) var failure: (any Error)?
@@ -54,14 +54,19 @@ public final class PanelSettingsModel {
             scope: scope,
             catalog: { try await store.panelCatalog(project: project) },
             hostCatalog: {
-                guard listsHostPanels, project != nil, store.takesProjectHostPanelValues else { return nil }
+                guard listsHostPanels, project != nil else { return nil }
                 return try await store.panelCatalog(project: nil)
             },
             approve: { panel, hash in
                 guard let project else { throw ProtocolError(code: .invalidRequest, message: "Only a project's panels need approval") }
                 try await store.trustPanel(project: project, panel: panel, hash: hash)
             },
-            setSetting: { key, value in try await store.setHostSetting(key, value) },
+            setSetting: { panel, field, value in
+                switch scope {
+                case .host: try await store.setHostSetting(PanelSettingsPresentation.hostKey(panel, field), value)
+                case .project(let id), .hostPanel(let id): try await store.setPanelSetting(id, panel: panel, field: field, user: value)
+                }
+            },
             customize: { try await store.customizePanel($0) }, reset: { try await store.resetPanelToBundled($0) })
     }
 
@@ -124,23 +129,23 @@ public final class PanelSettingsModel {
         await load()
     }
 
-    /// The panel's hidden-refresh override; nil = the manifest decides, or the host in `hostPanel` (the key is removed).
+    /// The panel's hidden-refresh override; nil = the manifest decides, or the next layer in a project (the key is removed).
     public func setRefresh(_ panel: String, _ mode: PanelRefreshMode?) async throws {
-        try await setSetting(PanelSettingsPresentation.refreshKey(panel, in: scope), mode.map { .string($0.rawValue) } ?? .unset)
+        try await setSetting(panel, .refresh, mode.map { .string($0.rawValue) } ?? .unset)
     }
 
     /// The panel's interval override in seconds; nil = the manifest decides (the key is removed).
     public func setInterval(_ panel: String, _ seconds: Int?) async throws {
-        try await setSetting(PanelSettingsPresentation.everyKey(panel, in: scope), seconds.map { .int($0) } ?? .unset)
+        try await setSetting(panel, .every, seconds.map { .int($0) } ?? .unset)
     }
 
     /// The value of the panel's prop (#1486); nil = the manifest's default (the key is removed).
     public func setProp(_ panel: String, _ prop: String, _ value: JSONValue?) async throws {
-        try await setSetting(PanelSettingsPresentation.propKey(panel, prop, in: scope), value.map { .json($0) } ?? .unset)
+        try await setSetting(panel, .prop(prop), value.map { .json($0) } ?? .unset)
     }
 
     /// Removes the overrides of a panel that isn't there anymore.
     public func remove(_ missing: PanelSettingsPresentation.MissingOverride) async throws {
-        for key in missing.keys { try await setSetting(key, .unset) }
+        for field in missing.fields { try await setSetting(missing.panel, field, .unset) }
     }
 }

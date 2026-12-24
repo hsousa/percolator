@@ -148,7 +148,7 @@ actor ProjectSettingsService {
                 user: user, userApplied: userApplied, shared: shared, sharedApplied: applied, inherited: inherited)
             if entry != ProjectSettingEntry() { entries[key] = entry }
         }
-        var settings = ProjectSettings(entries: entries, sharedAvailable: project.isGitRepository, localFileTracked: read.localTracked)
+        var settings = ProjectSettings(entries: entries, sharedAvailable: project.isGitRepository, localFileTracked: read.localTracked, panels: Self.panels(read, of: project))
         let icon = resolvedIcon(entries[.icon], project: project, root: root)
         settings.resolvedIcon = icon.resolved
         if case .image(let path, _)? = icon.resolved {
@@ -161,6 +161,37 @@ actor ProjectSettingsService {
         issueLog.report(global, source: ConfigIssueLog.globalSource)
         logIfChanged(read.issues.filter { !global.contains($0) } + issues + icon.issues, project: project)
         return (settings, read.config)
+    }
+
+    /// `ProjectSettings.panels` (ADR 0058): each panel's User and Shared settings, with whether their props apply. The User
+    /// side is the local file's over `userSettings`' (outside git only the latter); props the local file waits to have
+    /// approved leave the fallback's showing when it has some, like any other setting.
+    static func panels(_ read: ProjectConfigs.Read, of project: Project) -> [String: PanelSettingLayers]? {
+        let fallback = project.userSettings?.panels ?? [:]
+        let local = project.isGitRepository ? read.layers.local?.panels?.byName ?? [:] : [:]
+        let shared = project.isGitRepository ? read.layers.shared?.panels?.byName ?? [:] : [:]
+        let localHonoured = (read.localTracked ? read.trust.shared : read.trust.local).honoured
+        func shown(_ settings: PanelSettings?) -> PanelSettings? {
+            guard var settings, !settings.isEmpty else { return nil }
+            // As the timer runs it (`PanelOverrideSet.interval`).
+            let range = HostSettingsService.panelEveryRange
+            settings.every = settings.every.map { min(max($0, range.lowerBound), range.upperBound) }
+            return settings
+        }
+        var panels: [String: PanelSettingLayers] = [:]
+        for name in Set(fallback.keys).union(local.keys).union(shared.keys) {
+            var user = (fallback[name] ?? PanelSettings()).merging(local[name] ?? PanelSettings())
+            var userApplied = localHonoured || (local[name]?.props ?? [:]).isEmpty
+            if !userApplied, let own = fallback[name]?.props, !own.isEmpty {
+                user.props = own
+                userApplied = true
+            }
+            let layers = PanelSettingLayers(
+                user: shown(user), userApplied: userApplied, shared: shown(shared[name]),
+                sharedApplied: read.trust.shared.honoured || (shared[name]?.props ?? [:]).isEmpty)
+            if !layers.isEmpty { panels[name] = layers }
+        }
+        return panels.isEmpty ? nil : panels
     }
 
     /// The icon in force (User, else Shared when applied, else global), resolved against the project root.

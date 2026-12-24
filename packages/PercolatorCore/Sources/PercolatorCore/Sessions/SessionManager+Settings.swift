@@ -17,6 +17,10 @@ extension SessionManager {
     /// Publishes at most one `project.upserted`, carrying the final settings. `approvesTrust` false (an agent's write,
     /// #1382): no pin follows, so a gated value it wrote stays withheld until the person trusts it.
     public func updateProjectSetting(_ params: UpdateProjectSettingParams, approvesTrust: Bool = true) async throws -> Project {
+        try await inFileOrder(params.projectID) { try await $0.writeProjectSetting(params, approvesTrust: approvesTrust) }
+    }
+
+    private func writeProjectSetting(_ params: UpdateProjectSettingParams, approvesTrust: Bool) async throws -> Project {
         guard let before = await store.project(params.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
         }
@@ -378,11 +382,25 @@ extension SessionManager {
     static func localRepinAllowed(
         before: [TrustItem], beforeHonoured: Bool, after: [TrustItem], wrote written: [(key: ProjectSettingKey, value: String?)]
     ) -> Bool {
+        repinAllowedExactly(
+            before: before, beforeHonoured: beforeHonoured, after: after,
+            wrote: written.map { TrustWrite(file: ConfigLoader.localFileName, key: $0.key.rawValue, value: $0.value) })
+    }
+
+    /// A trust-gated item the daemon wrote; `value` nil = removed.
+    struct TrustWrite: Equatable {
+        var file: String
+        var key: String
+        var value: String?
+    }
+
+    /// Whether a gate's approval may move to `after`: it was honoured before the write and `after` is exactly `before` with
+    /// each `written` item. An edit nobody approved, before or racing the write, is never approved by it.
+    static func repinAllowedExactly(before: [TrustItem], beforeHonoured: Bool, after: [TrustItem], wrote written: [TrustWrite]) -> Bool {
         guard beforeHonoured else { return false }
-        let keys = Set(written.map(\.key.rawValue))
-        var expected = Set(before.filter { !keys.contains($0.key) })
-        for (key, value) in written {
-            if let value { expected.insert(TrustItem(file: ConfigLoader.localFileName, key: key.rawValue, value: value)) }
+        var expected = Set(before.filter { item in !written.contains { $0.file == item.file && $0.key == item.key } })
+        for write in written {
+            if let value = write.value { expected.insert(TrustItem(file: write.file, key: write.key, value: value)) }
         }
         return Set(after) == expected && after.count == expected.count
     }

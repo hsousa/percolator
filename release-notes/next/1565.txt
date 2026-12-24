@@ -1,0 +1,1 @@
+INTERNAL: Panel settings per project live in the project's config files. (#1414, #1565)

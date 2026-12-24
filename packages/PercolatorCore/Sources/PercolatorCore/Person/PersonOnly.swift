@@ -17,6 +17,8 @@ public enum PersonOnly: Hashable, Sendable {
              .sessionDetach, .heldMessageAnswer: .answer
         // #1416 (ADR 0050): a panel click may run a verb; only the person's own click does.
         case .panelAct: .answer
+        // ADR 0058: it writes the project's files and keeps their approval, so an agent's values are never approved this way.
+        case .projectSetPanelSetting: .answer
         // #1430: they put, keep or trash the person's own panel. `panel.compare` only reads.
         case .panelCustomize, .panelKeepCustomized, .panelResetToBundled: .answer
         case .pairingApprove: .approvable(summary: "Pair a new device with this Mac")

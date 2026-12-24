@@ -24,9 +24,9 @@ import PercolatorProtocol
 
     @Test func onlyTheHostsRowSaysTheBundledVersionChanged() {
         let project = ProjectID(host: Fixtures.host, local: "p1")
-        #expect(P.caption(info(.outdated), scope: .host, settings: nil) == "Replaces the bundled one · Bundled version updated · Every 1 min")
-        #expect(P.caption(info(.customized), scope: .host, settings: nil) == "Replaces the bundled one · Every 1 min")
-        #expect(!P.caption(info(.outdated), scope: .hostPanel(in: project), settings: nil).contains(P.outdatedTitle))
+        #expect(P.caption(info(.outdated), scope: .host, settings: PanelSettingsValues()) == "Replaces the bundled one · Bundled version updated · Every 1 min")
+        #expect(P.caption(info(.customized), scope: .host, settings: PanelSettingsValues()) == "Replaces the bundled one · Every 1 min")
+        #expect(!P.caption(info(.outdated), scope: .hostPanel(in: project), settings: PanelSettingsValues()).contains(P.outdatedTitle))
     }
 
     @Test func thePageListsAgainAfterEachChangeAndEachRefusal() async throws {
@@ -34,7 +34,7 @@ import PercolatorProtocol
         var refuses = false
         let refusal = ProtocolError(code: .fileExists, message: "there")
         let model = PanelSettingsModel(
-            scope: .host, catalog: { reads += 1; return [] }, approve: { _, _ in }, setSetting: { _, _ in },
+            scope: .host, catalog: { reads += 1; return [] }, approve: { _, _ in }, setSetting: { _, _, _ in },
             customize: { _ in if refuses { throw refusal }; return self.info(.customized) }, reset: { _ in if refuses { throw refusal } })
         try await model.customize("prs")
         try await model.resetToBundled("prs")

@@ -389,11 +389,15 @@ public struct ProjectSettings: Codable, Hashable, Sendable {
     public var localFileTracked: Bool
     /// The icon the daemon resolved for display (nil: none yet, or an older daemon). Added in 52 (#133).
     public var resolvedIcon: ResolvedProjectIcon?
+    /// What the project's own files set for panels, by panel name (ADR 0058), only the panels one sets something for. A name
+    /// means the panel in force in the project. Nil from an older daemon or when none is set; lossy. Added in 228 (#1565).
+    public var panels: [String: PanelSettingLayers]?
 
     public init(
         entries: [ProjectSettingKey: ProjectSettingEntry] = [:], sharedAvailable: Bool = false, localFileTracked: Bool = false,
-        resolvedIcon: ResolvedProjectIcon? = nil
+        resolvedIcon: ResolvedProjectIcon? = nil, panels: [String: PanelSettingLayers]? = nil
     ) {
+        self.panels = panels
         self.entries = entries
         self.sharedAvailable = sharedAvailable
         self.localFileTracked = localFileTracked
@@ -420,7 +424,13 @@ public struct ProjectSettings: Codable, Hashable, Sendable {
         self[.defaultWorkspace].effective?.stringValue.flatMap(DefaultWorkspace.init(rawValue:))
     }
 
-    private enum CodingKeys: String, CodingKey { case entries, sharedAvailable, localFileTracked, resolvedIcon }
+    private enum CodingKeys: String, CodingKey { case entries, sharedAvailable, localFileTracked, resolvedIcon, panels }
+
+    /// A `panels` entry that may not be an object (nil then).
+    private struct LossyPanel: Decodable {
+        var value: PanelSettingLayers?
+        init(from decoder: any Decoder) throws { value = try? decoder.singleValueContainer().decode(PanelSettingLayers.self) }
+    }
 
     private struct EntryKey: CodingKey {
         var stringValue: String
@@ -446,6 +456,7 @@ public struct ProjectSettings: Codable, Hashable, Sendable {
         localFileTracked = try container.decodeIfPresent(Bool.self, forKey: .localFileTracked) ?? false
         // Tolerant: a kind a newer daemon added reads as no icon rather than failing the whole settings value.
         resolvedIcon = try? container.decodeIfPresent(ResolvedProjectIcon.self, forKey: .resolvedIcon)
+        panels = (try? container.decodeIfPresent([String: LossyPanel].self, forKey: .panels))?.compactMapValues(\.value)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -454,6 +465,7 @@ public struct ProjectSettings: Codable, Hashable, Sendable {
         try container.encode(sharedAvailable, forKey: .sharedAvailable)
         try container.encode(localFileTracked, forKey: .localFileTracked)
         try container.encodeIfPresent(resolvedIcon, forKey: .resolvedIcon)
+        try container.encodeIfPresent(panels, forKey: .panels)
     }
 }
 
@@ -467,11 +479,14 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
     public var permissionMode: String?
     /// Added in 82 (#271).
     public var imageSize: String?
+    /// A non-git project's panel settings, by panel name (ADR 0058); never set in a git project. Added in 228 (#1565).
+    public var panels: [String: PanelSettings]?
 
     public init(
         tint: String? = nil, icon: ProjectIcon? = nil, model: String? = nil, effort: String? = nil, permissionMode: String? = nil,
-        imageSize: String? = nil
+        imageSize: String? = nil, panels: [String: PanelSettings]? = nil
     ) {
+        self.panels = panels
         self.imageSize = imageSize
         self.tint = tint
         self.icon = icon
@@ -514,9 +529,9 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
         }
     }
 
-    public var isEmpty: Bool { tint == nil && icon == nil && model == nil && effort == nil && permissionMode == nil && imageSize == nil }
+    public var isEmpty: Bool { tint == nil && icon == nil && model == nil && effort == nil && permissionMode == nil && imageSize == nil && (panels ?? [:]).isEmpty }
 
-    private enum CodingKeys: String, CodingKey { case tint, icon, model, effort, permissionMode, imageSize }
+    private enum CodingKeys: String, CodingKey { case tint, icon, model, effort, permissionMode, imageSize, panels }
 
     /// Tolerant per field for the icon: a shape this peer doesn't know (including the withdrawn `{"automatic": true}`
     /// and its `iconAutomatic` marker, which is ignored) reads as no icon, the rest still decodes (#133).
@@ -528,6 +543,7 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
         effort = try container.decodeIfPresent(String.self, forKey: .effort)
         permissionMode = try container.decodeIfPresent(String.self, forKey: .permissionMode)
         imageSize = (try? container.decodeIfPresent(String.self, forKey: .imageSize)) ?? nil
+        panels = PanelSettings.lossyMap(container, forKey: .panels)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -538,6 +554,7 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
         try container.encodeIfPresent(effort, forKey: .effort)
         try container.encodeIfPresent(permissionMode, forKey: .permissionMode)
         try container.encodeIfPresent(imageSize, forKey: .imageSize)
+        try container.encodeIfPresent(panels, forKey: .panels)
     }
 }
 

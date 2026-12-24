@@ -75,12 +75,6 @@ import Testing
         for bad in ["panels.props.", "panels.props.prs", "panels.props.prs.", "panels.props..state", "panels.every.prs.state"] {
             #expect(HostSettingKey.panelProp(fromKey: bad) == nil, "\(bad)")
         }
-        let key = HostSettingKey.projectPanelProp(ProjectID(host: HostID(rawValue: "h"), local: "p1"), "my.prs", "state")
-        #expect(key == "panels.project.p1.props.my.prs.state")
-        let parsed = try #require(HostSettingKey.projectPanel(fromKey: key))
-        #expect(parsed.project == "p1" && parsed.setting == .props)
-        let tail = try #require(HostSettingKey.panelProp(fromTail: parsed.panel))
-        #expect(tail.panel == "my.prs" && tail.prop == "state")
     }
 
     @Test func aJSONSettingValueIsPinned() throws {

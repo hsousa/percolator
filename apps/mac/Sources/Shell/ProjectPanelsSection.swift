@@ -46,7 +46,7 @@ private struct ProjectPanelsPage: View {
         let store = host.store
         let reveal: ((String) -> Void)? = host.ref == .local ? { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: $0)]) } : nil
         Form {
-            PanelSettingsSections(model: model, settings: store.hostSettings, editable: true, run: run) { row in
+            PanelSettingsSections(model: model, settings: store.panelSettings(for: model.scope), editable: true, run: run) { row in
                 NavigationLink {
                     PanelSettingsDetail(store: store, scope: row.scope, name: row.name, editable: true, run: run, reveal: reveal)
                         .onDisappear { shown += 1 }

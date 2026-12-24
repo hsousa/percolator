@@ -12,22 +12,21 @@ import PercolatorProtocol
         defer { temp.remove() }
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         try paths.createRoot()
-        try Data(#"{"panels":{"refresh":{"ci":"paused"},"props":{"ci":{"repo":"a/b"}}}}"#.utf8).write(to: paths.configFile)
+        try Data(#"{"panels":{"ci":{"refresh":"paused","props":{"repo":"a/b"}}}}"#.utf8).write(to: paths.configFile)
         let daemon = try await Daemon(
             paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: ProcessGroupRegistry(),
             xcslotBinary: nil)
         try await daemon.start()
         #expect(await daemon.panels.overridesInForce == ["ci": .paused])
-        #expect(await daemon.panels.overrides.savedProps(for: "ci", in: .host, project: nil) == [[:], ["repo": .string("a/b")]])
+        #expect(await daemon.panels.savedProps(for: "ci", in: .host, of: nil) == [["repo": .string("a/b")]])
 
         try await daemon.hostSettings.set(HostSettingParams(key: HostSettingKey.panelRefresh("ci"), value: .string("always")))
         #expect(await waitFor { await daemon.panels.overridesInForce == ["ci": .always] })
         await daemon.stop()
     }
 
-    /// #1429: removing a project drops its `panels.projects.<id>` table (no empty one left) and its panels' last runs;
-    /// another project's and the host's stay.
-    @Test func removingAProjectDropsItsPanelOverridesAndLastRuns() async throws {
+    /// #1429, ADR 0058: removing a project forgets its panels' last runs and settings; its files keep them, the host's stay.
+    @Test func removingAProjectForgetsItsPanelsAndLeavesItsFiles() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
@@ -43,16 +42,20 @@ import PercolatorProtocol
         guard case .project(let project) = try await admin.request(.projectAdd(ProjectAddParams(path: repo.path))) else {
             Issue.record("expected a project"); return
         }
-        let other = ProjectID(host: project.id.host, local: "other")
-        try await daemon.hostSettings.set(HostSettingParams(key: HostSettingKey.projectPanel(project.id, .every, "prs"), value: .int(60)))
-        try await daemon.hostSettings.set(HostSettingParams(key: HostSettingKey.projectPanel(other, .every, "prs"), value: .int(90)))
-        try await daemon.hostSettings.set(HostSettingParams(key: HostSettingKey.projectPanelProp(project.id, "prs", "repo"), value: .json(.string("mine"))))
+        let change = SetPanelSettingParams(projectID: project.id, panel: "prs", field: .every, user: .int(60))
+        guard case .project(let changed) = try await admin.request(.projectSetPanelSetting(change)) else { Issue.record("expected the project"); return }
+        #expect(changed.settings?.panels?["prs"]?.user?.every == 60)
+        #expect(await waitFor { await daemon.panels.overrides.projects[project.id]?["prs"]?.user?.every == 60 })
+        // After missed events, a project it knew nothing of is read too.
+        await daemon.panels.forgetSettings(of: project.id)
+        await daemon.panels.syncSettings()
+        #expect(await daemon.panels.overrides.projects[project.id]?["prs"]?.user?.every == 60)
         await daemon.panels.recordRun("prs", scope: .project(project.id), PanelLastRun(at: Date()))
         await daemon.panels.recordRun("prs", scope: .host, PanelLastRun(at: Date()))
 
         _ = try await admin.request(.projectRemove(ProjectRemoveParams(projectID: project.id, removeWorktrees: false, force: false)))
-        let text = try String(contentsOf: paths.configFile, encoding: .utf8)
-        #expect(!text.contains(project.id.local) && !text.contains("mine") && text.contains("other"))
+        #expect(try String(contentsOf: repo.appending(path: ConfigLoader.localFileName), encoding: .utf8).contains("prs"))
+        #expect(await waitFor { await daemon.panels.overrides.projects[project.id] == nil })
         #expect(await daemon.panels.lastRunCount == 1)
     }
 }

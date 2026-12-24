@@ -362,6 +362,8 @@ import PercolatorProtocol
             .projectSetTrust(SetTrustParams(projectID: project, hash: nil)),
             .projectTrustFile(TrustFileParams(projectID: project, file: ".mcp.json")),
             .projectUpdateSetting(UpdateProjectSettingParams(projectID: project, key: .tint, user: .remove)),
+            // ADR 0058: panel settings of a project are the person's to change.
+            .projectSetPanelSetting(SetPanelSettingParams(projectID: project, panel: "prs", field: .every, user: .int(60))),
             .projectBranches(ProjectBranchesParams(projectID: project)),
             .projectIconImage(ProjectIconImageParams(projectID: project)),
             .projectImportIcon(ImportProjectIconParams(projectID: project, data: Data(), ext: "png")),
@@ -595,7 +597,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 212
+    static let kindCount = 213
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -638,6 +640,7 @@ import PercolatorProtocol
         case .projectTrust: 3
         case .projectSetTrust: 4
         case .projectUpdateSetting: 5
+        case .projectSetPanelSetting: 212
         case .projectBranches: 6
         case .projectIconImage: 7
         case .projectImportIcon: 8

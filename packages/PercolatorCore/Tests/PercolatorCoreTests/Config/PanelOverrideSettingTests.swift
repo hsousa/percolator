@@ -3,15 +3,13 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-/// #1429: `panels.every.<name>` (a host or bundled panel's interval) and `panels.project.<id>.refresh|every.<name>` (a
-/// project panel's overrides, kept apart from the host's), global config only, written through `host.setSetting`. Unset
-/// removes the key and any table it leaves empty; removing a project removes its table.
+/// #1429, ADR 0058: `panels.every.<name>` written through `host.setSetting` into the global config's `panels.<name>.every`, that
+/// file's shape and what it reports. Unset removes the key and any table it leaves empty.
 @Suite(.timeLimit(.minutes(1))) final class PanelOverrideSettingTests {
     let temp: TempDir
     let paths: PercolatorPaths
     let published = HostSettingsPublished()
     let service: HostSettingsService
-    let project = ProjectID(host: HostID(rawValue: "h"), local: "p1")
 
     init() throws {
         temp = try TempDir()
@@ -38,31 +36,18 @@ import Testing
         #expect(!configText().contains("panels"))
     }
 
-    @Test func aProjectPanelsOverridesStayApartFromTheHostPanelOfTheSameName() async throws {
+    @Test func onePanelsSettingsShareOneTable() async throws {
         try await service.set(HostSettingParams(key: HostSettingKey.panelRefresh("prs"), value: .string("always")))
-        try await service.set(HostSettingParams(key: HostSettingKey.projectPanel(project, .refresh, "prs"), value: .string("paused")))
-        try await service.set(HostSettingParams(key: HostSettingKey.projectPanel(project, .every, "prs"), value: .int(60)))
-        #expect(published.last?.panelRefresh == ["prs": .always])
-        #expect(published.last?.projectPanels == ["p1": PanelOverrides(refresh: ["prs": .paused], every: ["prs": 60])])
-        let loaded = ConfigLoader(paths: paths).load(repositoryRoot: nil).config
-        #expect(loaded.projectPanels == ["p1": PanelOverrides(refresh: ["prs": .paused], every: ["prs": 60])])
-
-        try await service.set(HostSettingParams(key: HostSettingKey.projectPanel(project, .refresh, "prs"), value: .unset))
-        try await service.set(HostSettingParams(key: HostSettingKey.projectPanel(project, .every, "prs"), value: .unset))
+        try await service.set(HostSettingParams(key: HostSettingKey.panelEvery("prs"), value: .int(60)))
+        try await service.set(HostSettingParams(key: HostSettingKey.panelProp("prs", "limit"), value: .json(.number(5))))
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: paths.configFile)) as? [String: Any]
+        let table = (json?["panels"] as? [String: Any])?["prs"] as? [String: Any]
+        #expect(table?["refresh"] as? String == "always" && table?["every"] as? Int == 60 && table?["props"] as? [String: Int] == ["limit": 5])
+        // Unsetting one leaves the others.
+        try await service.set(HostSettingParams(key: HostSettingKey.panelProp("prs", "limit"), value: .unset))
+        #expect(!configText().contains("props"))
+        #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.panels == ["prs": PanelSettings(refresh: .always, every: 60)])
         #expect(published.last?.projectPanels == nil)
-        #expect(!configText().contains("p1"))
-        #expect(!configText().contains("projects"))
-    }
-
-    @Test func removingAProjectRemovesItsOverridesOnly() async throws {
-        let other = ProjectID(host: project.host, local: "p2")
-        try await service.set(HostSettingParams(key: HostSettingKey.projectPanel(project, .every, "a"), value: .int(60)))
-        try await service.set(HostSettingParams(key: HostSettingKey.projectPanel(other, .every, "a"), value: .int(90)))
-        try await service.removeProjectPanels(project)
-        #expect(published.last?.projectPanels == ["p2": PanelOverrides(every: ["a": 90])])
-        #expect(!configText().contains("p1"))
-        // Nothing to remove: no write, no error.
-        try await service.removeProjectPanels(ProjectID(host: project.host, local: "gone"))
     }
 
     @Test func badKeysAndValuesAreRefusedAndNothingIsWritten() async {
@@ -72,13 +57,9 @@ import Testing
             (HostSettingKey.panelEvery("prs"), .string("60")),
             (HostSettingKey.panelEvery("a/b"), .int(60)),
             ("panels.every.", .int(60)),
-            (HostSettingKey.projectPanel(project, .refresh, "prs"), .string("sometimes")),
-            (HostSettingKey.projectPanel(project, .refresh, "prs"), .int(60)),
-            (HostSettingKey.projectPanel(project, .every, "prs"), .int(0)),
-            (HostSettingKey.projectPanel(project, .every, ".."), .int(60)),
-            ("panels.project.p1.refresh.", .string("always")),
-            ("panels.project.p1.often.prs", .string("always")),
-            ("panels.project..refresh.prs", .string("always")),
+            // Retired in 228 (ADR 0058): a project's values are its own files'.
+            ("panels.project.p1.refresh.prs", .string("always")),
+            ("panels.project.p1.host.every.prs", .int(60)),
         ]
         for (key, value) in refused {
             do {
@@ -92,38 +73,53 @@ import Testing
     }
 
     @Test func mistakenEntriesAreDroppedAndReportedAndTheRestApplies() throws {
-        let text = #"{"panels":{"every":{"a":60,"b":"often"},"projects":{"p1":{"refresh":{"x":"always","y":"often"},"every":{"x":30,"z":true}}}}}"#
+        let text = #"{"panels":{"a":{"every":60,"refresh":"often"},"b":{"every":"often","props":3},"c":7,"d":{"every":1.5,"often":1},"e":null}}"#
         try Data(text.utf8).write(to: paths.configFile)
         let loaded = ConfigLoader(paths: paths).load(repositoryRoot: nil)
-        #expect(loaded.config.panelEvery == ["a": 60])
-        #expect(loaded.config.projectPanels == ["p1": PanelOverrides(refresh: ["x": .always], every: ["x": 30])])
-        #expect(loaded.issues.contains { $0.message.hasPrefix(#""panels.every.b" isn't a number of seconds"#) })
-        #expect(loaded.issues.contains { $0.message.hasPrefix(#""panels.projects.p1.refresh.y" isn't one of"#) })
-        #expect(loaded.issues.contains { $0.message.hasPrefix(#""panels.projects.p1.every.z" isn't a number of seconds"#) })
-        #expect(!loaded.issues.contains { $0.message.contains("Unknown") })
+        #expect(loaded.config.panels == ["a": PanelSettings(every: 60)])
+        let expected = [
+            #""panels.a.refresh" isn't one of backoff, always, paused"#, #""panels.b.every" isn't a number of seconds"#,
+            #""panels.b.props" isn't a table of prop values"#, #""panels.c" isn't a table"#, #"Unknown key "panels.d.often""#,
+            #""panels.d.every" isn't a number of seconds"#,
+        ]
+        for issue in expected { #expect(loaded.issues.contains { $0.message.hasPrefix(issue) }, "\(issue): \(loaded.issues.map(\.message))") }
+        #expect(loaded.issues.count == expected.count)
     }
 
-    @Test(arguments: [
-        (#"{"panels":{"projects":["p1"]}}"#, #""panels.projects" isn't a map of project ids"#),
-        (#"{"panels":{"projects":{"p1":3}}}"#, #""panels.projects.p1" isn't a table"#),
-        (#"{"panels":{"projects":{"p1":{"often":{}}}}}"#, #"Unknown key "panels.projects.p1.often""#),
-        (#"{"panels":{"every":[60]}}"#, #""panels.every" isn't a map of panel names to seconds"#),
-        (#"{"panels":{"every":{"a":1.5}}}"#, #""panels.every.a" isn't a number of seconds"#),
-    ])
-    func aHostileShapeIsReportedAndNothingApplies(_ text: String, _ issue: String) throws {
+    @Test func numbersJSONCantCarryAreDroppedAndReported() throws {
+        try Data(#"{"panels":{"a":{"props":{"bad":[NaN],"far":Infinity,"ok":1}}}}"#.utf8).write(to: paths.configFile)
+        let loaded = ConfigLoader(paths: paths).load(repositoryRoot: nil)
+        #expect(loaded.config.panels == ["a": PanelSettings(props: ["ok": .number(1)])])
+        #expect(loaded.issues.map { String($0.message.prefix(21)) } == [#""panels.a.props.bad" "#, #""panels.a.props.far" "#])
+    }
+
+    /// The layout before ADR 0058 is ignored and said so, once per old table; the new one beside it applies.
+    @Test func theOldLayoutIsIgnoredAndReported() throws {
+        let text = #"{"panels":{"refresh":{"prs":"always"},"every":{"prs":60},"props":{"prs":{"limit":5}},"projects":{"p1":{"every":{"a":30}}},"prs":{"every":90}}}"#
         try Data(text.utf8).write(to: paths.configFile)
         let loaded = ConfigLoader(paths: paths).load(repositoryRoot: nil)
-        #expect(loaded.config.panelEvery.isEmpty && loaded.config.projectPanels.isEmpty)
-        #expect(loaded.issues.contains { $0.message.hasPrefix(issue) }, "\(loaded.issues.map(\.message))")
+        #expect(loaded.config.panels == ["prs": PanelSettings(every: 90)])
+        for name in ["refresh", "every", "props", "projects"] {
+            #expect(loaded.issues.contains { $0.message.hasPrefix("\"panels.\(name)\" is the old layout") }, "\(loaded.issues.map(\.message))")
+        }
+        #expect(loaded.issues.count == 4)
     }
 
+    @Test(arguments: [#"{"panels":[60]}"#, #"{"panels":"always"}"#])
+    func aValueThatIsntAMapIsReported(_ text: String) throws {
+        try Data(text.utf8).write(to: paths.configFile)
+        let loaded = ConfigLoader(paths: paths).load(repositoryRoot: nil)
+        #expect(loaded.config.panels.isEmpty)
+        #expect(loaded.issues.contains { $0.message.hasPrefix(#""panels" isn't a map of panel names"#) })
+    }
+
+    /// A project's files are layers of their own (`ProjectSettings.panels`): the host's published values never take them.
     @Test(arguments: [ConfigLoader.repositoryFileName, ConfigLoader.localFileName])
-    func aRepositoryFileCannotSetThem(_ name: String) throws {
+    func aRepositoryFilesValuesNeverReachTheHosts(_ name: String) async throws {
         let repository = temp.url.appending(path: "repo", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: repository, withIntermediateDirectories: true)
-        try Data(#"{"panels":{"every":{"prs":10},"projects":{"p1":{"every":{"prs":10}}}}}"#.utf8).write(to: repository.appending(path: name))
-        let loaded = ConfigLoader(paths: paths).load(repositoryRoot: repository)
-        #expect(loaded.config.panelEvery.isEmpty)
-        #expect(loaded.config.projectPanels.isEmpty)
+        try Data(#"{"panels":{"prs":{"every":10}}}"#.utf8).write(to: repository.appending(path: name))
+        #expect(ConfigLoader(paths: paths).load(repositoryRoot: repository).issues.isEmpty)
+        #expect(await service.current().panelEvery == nil)
     }
 }

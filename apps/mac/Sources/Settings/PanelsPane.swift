@@ -25,7 +25,7 @@ struct PanelsPane: View {
         HostSettingsPaneShell(paneID: "panels-pane", loadingID: "panels-loading", isLoading: store.hostSettings == nil, editor: editor) {
             Form {
                 if store.supports(method: "panel.catalog") {
-                    PanelSettingsSections(model: model, settings: store.hostSettings, editable: !readOnly, run: run) { row in
+                    PanelSettingsSections(model: model, settings: store.panelSettings(for: model.scope), editable: !readOnly, run: run) { row in
                         NavigationLink(value: SettingsPage.panel(row.name)) { PanelSettingsRowLabel(row: row) }
                     }
                 } else {

@@ -13,6 +13,8 @@ actor SimulatorServicesSync {
     static let interval = Duration.seconds(60)
     /// How long a new session waits for its checkout's list to reach xcslot (`prepare`).
     static let prepareLimit = Duration.seconds(5)
+    /// How long a boot waits for xcslot to write the device's stored list (`prepareBoot`).
+    static let bootLimit = Duration.seconds(10)
 
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "simulators")
 
@@ -38,7 +40,7 @@ actor SimulatorServicesSync {
     private var stored: [String: [String]] = [:]
     /// The last store per checkout: one at a time, in order.
     private var storing: [String: Task<Void, Never>] = [:]
-    /// Sessions waiting in `prepare`.
+    /// Callers waiting in `wait(atMost:for:)`.
     private var preparing: [UUID: CheckedContinuation<Void, Never>] = [:]
 
     init(
@@ -113,18 +115,43 @@ actor SimulatorServicesSync {
         guard !stopped else { return }
         // A checkout made again at the same path: xcslot may have dropped the old one's list.
         stored[worktree] = nil
+        await wait(atMost: Self.prepareLimit) {
+            guard let settings = await self.settings(worktree, .full) else { return }
+            await self.store(settings, for: worktree)
+            if await !self.stopped, let list = await self.registry.list(registryOnly: true) {
+                await self.applyIfStale(settings, worktree: worktree, list: list)
+            }
+        }
+    }
+
+    /// `udid` is about to be booted by `simctl` (#1577): xcslot writes a private simulator's stored list into its file first
+    /// (no change to the list; a booted one's file is left alone). A set changed while it was up applies only this way
+    /// once it was shut down. Never fails; waits at most `bootLimit`. Another simulator is left alone.
+    func prepareBoot(udid: String) async {
+        await wait(atMost: Self.bootLimit) { await self.writeStored(udid: udid) }
+    }
+
+    private func writeStored(udid: String) async {
+        guard !stopped else { return }
+        active += 1
+        defer { finishedOne() }
+        // xcslot matches the udid exactly: the entry's own spelling.
+        guard let sim = await registry.list(registryOnly: true)?.sims.first(where: { $0.udid.uppercased() == udid.uppercased() }),
+              sim.servicesOff != nil, !stopped else { return }
+        if case .failure(let error) = await registry.call(.services(udid: sim.udid, overrides: nil), as: SlotsSimServicesState.self) {
+            log("simulator \(sim.udid): services not written before its boot (\(error.message))")
+        }
+    }
+
+    /// Returns once `work` is done or `limit` has passed (`work` goes on behind it).
+    private func wait(atMost limit: Duration, for work: @escaping @Sendable () async -> Void) async {
         let id = UUID()
         Task {
-            if let settings = await settings(worktree, .full) {
-                await store(settings, for: worktree)
-                if !stopped, let list = await registry.list(registryOnly: true) {
-                    await applyIfStale(settings, worktree: worktree, list: list)
-                }
-            }
+            await work()
             prepared(id)
         }
         let timer = Task {
-            do { try await sleep(Self.prepareLimit) } catch { return }
+            do { try await sleep(limit) } catch { return }
             prepared(id)
         }
         // Both tasks run on this actor only once this suspends.

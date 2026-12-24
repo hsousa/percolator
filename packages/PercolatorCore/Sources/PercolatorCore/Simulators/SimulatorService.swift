@@ -74,6 +74,7 @@ actor SimulatorService {
     private var onDetach: (@Sendable (String) async -> Void)?
     private var onRelease: (@Sendable (ReleasedHold) async -> Void)?
     private var onChange: (@Sendable () async -> Void)?
+    private var beforeBoot: (@Sendable (String) async -> Void)?
     private var uses: SimulatorUses?
     /// Last read-back per attached udid (`refreshSettings`); dropped on detach.
     private var settings: [String: SimulatorSettingValues] = [:]
@@ -208,12 +209,15 @@ actor SimulatorService {
         return devices
     }
 
-    /// Boots, then re-reads an attached worker's capabilities (in the background: `rederiveCapabilities`).
+    /// Boots (its stored services written first, `setBeforeBoot`), then re-reads an attached worker's capabilities (in the
+    /// background: `rederiveCapabilities`).
     func boot(_ params: SimulatorDeviceParams) async throws {
+        try validator(params.udid)
+        await beforeBoot?(params.udid)
         try await boot(udid: params.udid)
     }
 
-    /// `boot(_:)` for the daemon's own boots (a services reboot, #1322).
+    /// `boot(_:)` for a services reboot (#1322), which wrote the device's services itself.
     func boot(udid: String) async throws {
         try await provider.boot(udid: udid)
         rederiveCapabilities(udid: udid)
@@ -414,6 +418,9 @@ actor SimulatorService {
     /// Runs at the end of every successful state-changing call (wire attach, release, detach, control, button, rotate,
     /// erase, recover, boot, shutdown; `connectionEnded` when it detached something): `Daemon` pushes `deviceStates()`.
     func setOnChange(_ hook: @escaping @Sendable () async -> Void) { onChange = hook }
+
+    /// Runs before each `boot(_:)`, for a valid udid (#1577: xcslot writes the device's stored services).
+    func setBeforeBoot(_ hook: @escaping @Sendable (String) async -> Void) { beforeBoot = hook }
 
     /// Publishes held and attaching devices to other daemons (#1029).
     func setUses(_ uses: SimulatorUses) {

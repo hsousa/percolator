@@ -66,6 +66,7 @@ extension Daemon {
                 return await BlockingIO.runToCompletion { open.filter(isFolder) }
             },
             settings: serviceSettings(store: store, loader: loader, entitlements: entitlements))
+        await service.setBeforeBoot { [weak services] udid in await services?.prepareBoot(udid: udid) }
         // A session's checkout is there (#1517): before its setup command or first prompt can create a simulator.
         await parts.manager.setCheckoutReady { session, project in
             await services.prepare(worktree: await BlockingIO.runToCompletion {

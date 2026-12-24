@@ -7,7 +7,8 @@ import SlotsClient
 /// a device is shut down, so a booted one whose set changed is rebooted as soon as nothing uses it: owned and reason
 /// `idle` in the booted inventory (no lease, hold, attach, live stream, other daemon's use or pin: never mid-test), through
 /// `OwnedSimulatorShutdown` (holds re-checked right before), then its file written (`sim services`) and booted again.
-/// One reboot at a time, never awaited by a look. A device that went down meanwhile needs nothing: its next boot applies.
+/// One reboot at a time, never awaited by a look. A device that went down meanwhile needs nothing: its next boot applies
+/// (`SimulatorServicesSync.prepareBoot`, or xcslot's own).
 actor SimulatorServicesReboot {
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "simulators")
 

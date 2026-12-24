@@ -203,6 +203,19 @@ private struct BootedB2Simctl: SimctlRunning {
         }
     }
 
+    /// #1577: `simulator.boot` of a shut-down private device has xcslot write its stored set (no change) first.
+    @Test func aBootByUdidHasTheStoredSetWrittenFirst() async throws {
+        try await run { rig in
+            rig.registry.update { $0.sims[0].state = "Shutdown" }
+            let boot = Request.simulatorBoot(SimulatorDeviceParams(sessionID: rig.session, udid: "B2"))
+            let answer = try await rig.client.request(boot)
+            #expect(answer == .accepted)
+            let written = rig.registry.requests.count { $0 == SimRegistryRequest.services(udid: "B2", overrides: nil) }
+            #expect(written == 1)
+            #expect(rig.b2?.servicesOff == SlotsSimServices.defaultOff)
+        }
+    }
+
     @Test func aConfigChangePushesToTheProjectsSimulators() async throws {
         try await run { rig in
             try #"{"simulators": {"services": {"siri": true}}}"#.write(

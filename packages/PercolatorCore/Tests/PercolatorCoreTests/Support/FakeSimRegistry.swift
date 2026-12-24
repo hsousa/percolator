@@ -39,6 +39,8 @@ final class FakeSimRegistry: SimulatorRegistry, Sendable {
         var serviceDrift: [String: [String]] = [:]
         /// udids whose `sim services` answers an error.
         var servicesFailing: Set<String> = []
+        /// Set: `sim services` answers only once it opens (an xcslot that hangs).
+        var servicesGate: Gate?
         /// #1363: labels a booted device's change turns on that don't load live (they start at its next boot).
         var notStartingLive: Set<String> = []
         /// An xcslot older than #1363: no live start, `started`/`startsAtNextBoot` absent.
@@ -97,6 +99,7 @@ final class FakeSimRegistry: SimulatorRegistry, Sendable {
             return state.onRequest
         }
         hook?(request)
+        if case .services = request { await state.withLock { $0.servicesGate }?.wait() }
         return state.withLock { state -> Data? in
             guard !state.unavailable else { return nil }
             if let live = state.liveState {

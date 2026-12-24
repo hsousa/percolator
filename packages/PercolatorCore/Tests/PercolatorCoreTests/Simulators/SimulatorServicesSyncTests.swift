@@ -96,6 +96,19 @@ private final class Looks: Sendable {
             BootedSimulator(udid: udid, name: "n", outside: false, reason: reason)
         }
 
+        /// `simulator.boot`.
+        func open(_ udid: String) async throws {
+            try await service.boot(SimulatorDeviceParams(sessionID: SessionID(host: HostID(rawValue: "h"), local: "s"), udid: udid))
+        }
+
+        /// The devices whose stored list xcslot was asked to write (or read), no change.
+        var writes: [String] {
+            sims.requests.compactMap { request in
+                if case .services(let udid, nil) = request { return udid }
+                return nil
+            }
+        }
+
         func look(_ list: [BootedSimulator]) async {
             await reboots.observe(list)
             await reboots.settled()
@@ -140,6 +153,7 @@ private final class Looks: Sendable {
                 await settingsGate?.wait()
                 return settings.withLock { $0[worktree] }
             })
+        await service.setBeforeBoot { [weak sync] in await sync?.prepareBoot(udid: $0) }
         let rig = Rig(
             temp: temp, simctl: simctl, sims: sims, service: service, reboots: reboots, sync: sync, settings: settings, clock: clock,
             looks: looks)
@@ -487,6 +501,87 @@ private final class Looks: Sendable {
             await rig.look([])
             #expect(await !rig.reboots.isPending(deviceA))
             #expect(rig.simctl.boots.isEmpty)
+        }
+    }
+
+    // MARK: Boot by udid (#1577)
+
+    /// Turned off while booted, then closed and opened again before the reboot: the file is written before the boot.
+    @Test func reopeningADeviceWhoseRebootWasDroppedWritesItsSetFirst() async throws {
+        try await Self.run(booted: [deviceA]) { rig in
+            rig.set(["icloud.cloudkit": true])
+            await rig.sync.sync(worktree: rig.worktree)
+            rig.set([:])
+            await rig.sync.sync(worktree: rig.worktree)
+            #expect(await rig.reboots.isPending(deviceA))
+            rig.simctl.shutDown(deviceA)
+            await rig.look([])
+            #expect(await !rig.reboots.isPending(deviceA))
+            let (before, simctl) = (rig.writes.count, rig.simctl)
+            let bootedAtWrite = Mutex<[Bool]>([])
+            rig.sims.update { state in
+                state.onRequest = { request in
+                    guard case .services = request else { return }
+                    bootedAtWrite.withLock { $0.append(simctl.isBooted(deviceA)) }
+                }
+            }
+            // xcslot knows it by its own spelling.
+            try await rig.open(deviceA.lowercased())
+            #expect(rig.writes.dropFirst(before) == [deviceA])
+            #expect(bootedAtWrite.withLock { $0 } == [false])
+            #expect(rig.simctl.boots == [deviceA.lowercased()])
+            #expect(rig.entry(deviceA)?.servicesOff == SlotsSimServices.defaultOff)
+        }
+    }
+
+    @Test func bootingASimulatorThatIsNotPrivateAsksXcslotForNothing() async throws {
+        try await Self.run { rig in
+            let unregistered = "CCCCCCCC-0000-4000-8000-00000000000C"
+            try await rig.open(deviceB)
+            try await rig.open(unregistered)
+            #expect(rig.writes.isEmpty && rig.sets.isEmpty)
+            #expect(rig.simctl.boots == [deviceB, unregistered])
+        }
+    }
+
+    @Test func aBadUdidNeverReachesXcslot() async throws {
+        try await Self.run { rig in
+            await #expect(throws: ProtocolError.self) { try await rig.open("--all") }
+            #expect(rig.sims.requests.isEmpty && rig.simctl.boots.isEmpty)
+        }
+    }
+
+    @Test(arguments: [true, false]) func aBootGoesOnWhenXcslotFails(unavailable: Bool) async throws {
+        try await Self.run { rig in
+            rig.sims.update { state in
+                if unavailable { state.unavailable = true } else { state.servicesFailing = [deviceA] }
+            }
+            try await rig.open(deviceA)
+            #expect(rig.simctl.boots == [deviceA])
+        }
+    }
+
+    /// xcslot stuck: the boot goes on after `bootLimit`.
+    @Test func aBootWaitsOnlySoLongForXcslot() async throws {
+        let gate = Gate()
+        try await Self.run { rig in
+            rig.sims.update { $0.servicesGate = gate }
+            let opening = Task { try await rig.open(deviceA) }
+            #expect(await waitFor { gate.entered == 1 })
+            await rig.clock.waitForSleepers()
+            #expect(rig.simctl.boots.isEmpty)
+            rig.clock.advance(by: SimulatorServicesSync.bootLimit)
+            try await opening.value
+            #expect(rig.simctl.boots == [deviceA])
+            gate.open()
+        }
+    }
+
+    @Test func aBootAfterStopAsksXcslotForNothing() async throws {
+        try await Self.run { rig in
+            await rig.sync.stop()
+            try await rig.open(deviceA)
+            #expect(rig.sims.requests.isEmpty && rig.simctl.boots == [deviceA])
         }
     }
 

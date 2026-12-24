@@ -1,0 +1,1 @@
+FIXED: Simulator services you turned off stay off after reopening a simulator. (#1577)

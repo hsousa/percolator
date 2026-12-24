@@ -25,3 +25,10 @@ Read before writing a suite with waits, timeouts, child processes or clocks. Inv
 
 - Poll = `waitFor`; negative ("stays false") = `staysFalse(for:)`; any elapsed-time bound >= `TestTiming.prompt` (`TestTiming.swift`).
 - "Linear, not quadratic" = thread CPU time (`CLOCK_THREAD_CPUTIME_ID`), best as the ratio of two sizes, never elapsed time: that includes the wait for a core (#1558, `TextLayoutTests`).
+
+## Agent state lags its conversation (#1574)
+
+- The runner publishes to the conversation first; the agent's record in the store (`turn`, `effective`, `context`, `unread`) follows. After waiting on the stream, `conversation(of:)` or `isInTurn`, poll the store for a field that update writes, never read it once.
+- Comparing two reads of an agent: first wait until its start is recorded (`effective != nil`); `agent.subscribe` fills a missing `effective` from the stored conversation.
+- Counting `session.upserted`: `manager.prompt` writes the agent's `title` and `promptedAt` after the turn started, under load even after its end, and the publish window holds quiet changes. Subscribe after `prompt` returned, with `upsertWindow: .zero`, and gate the fake with `#waitfile`, never `#sleep`.
+- UI tests: `exists` is not on screen (a keyboard can be parked below the window, #1575); compare frames.

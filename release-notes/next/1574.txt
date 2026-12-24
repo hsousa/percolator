@@ -1,0 +1,1 @@
+INTERNAL: Core agent tests wait for the stored agent state, not only the transcript. (#1574)

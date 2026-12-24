@@ -168,7 +168,8 @@ import PercolatorProtocol
 
     @Test(.timeLimit(.minutes(1)))
     func aCountChangePublishesTheSessionOnceAndProgressDoesNot() async throws {
-        let f = try await ManagerFixture.make(recordTurns: true)
+        // No publish window: every publish of the prompt itself is out before the ones counted below.
+        let f = try await ManagerFixture.make(recordTurns: true, upsertWindow: .zero)
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
@@ -176,25 +177,27 @@ import PercolatorProtocol
             "#await", FakeLine.initialize(),
             FakeLine.taskStarted(id: "b1", toolUseID: "toolu_1", title: "Sleep"),
             FakeLine.result("started"),
-            "#sleep 0.3",
+            "#waitfile progress",
             FakeLine.taskProgress(id: "b1", toolUseID: "toolu_1", tokens: 5, toolUses: 1, lastTool: "Bash"),
-            "#sleep 0.3",
+            "#waitfile finish",
             FakeLine.taskUpdated(id: "b1", status: "completed", endMs: 1_792_000_005_000),
             "#hang",
         ])
-        var events = f.hub.subscribe().makeAsyncIterator()
+        // The prompt's own late writes (the agent's title, when it was prompted) are done when it returns: under load they
+        // land after the turn's end, so counting from that end counts them too.
         try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "go"))
-        // Up to the turn's end, which already carries the count of the task it left running.
-        var ended: Session?
-        var started = false
-        while ended == nil, let event = await events.next() {
-            guard case let .sessionUpserted(upserted) = event.event, upserted.id == session.id else { continue }
-            if upserted.status == .running { started = true } else if started, upserted.status == .idle { ended = upserted }
-        }
-        guard let ended, ended.agents[0].runningTasks == 1 else {
-            Issue.record("the turn ended without the running count: \(String(describing: ended?.agents[0].runningTasks))"); return
-        }
-        // Then exactly one upsert: the task's end. The progress in between published none.
+        // The turn's end already carries the count of the task it left running.
+        #expect(await TerminalProbe.eventually {
+            let stored = await f.store.session(session.id)
+            return stored?.status == .idle && stored?.agents[0].runningTasks == 1
+        })
+        let ended = try #require(await f.store.session(session.id))
+
+        var events = f.hub.subscribe().makeAsyncIterator()
+        try f.fake.touch("progress")
+        #expect(await TerminalProbe.eventually { await f.agents.conversation(of: agent).tasks.first?.lastTool == "Bash" })
+        try f.fake.touch("finish")
+        // Exactly one upsert: the task's end. The progress before it published none.
         var later: [Session] = []
         while let event = await events.next() {
             guard case let .sessionUpserted(upserted) = event.event, upserted.id == session.id else { continue }
@@ -205,7 +208,6 @@ import PercolatorProtocol
         #expect(later.first?.status == .idle)
         #expect(later.first?.unread == ended.unread)
         #expect(later.first?.lastActivityAt == ended.lastActivityAt)
-        #expect(await f.agents.conversation(of: agent).tasks.first?.lastTool == "Bash")
         await f.agents.stop([agent])
     }
 

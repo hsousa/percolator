@@ -201,6 +201,9 @@ import PercolatorStore
         try await r.f.manager.prompt(AgentPromptParams(agentID: r.first, text: "one"))
         try await r.f.manager.prompt(AgentPromptParams(agentID: r.first, text: "two"))
         let conversation = try await r.now().agents[0].conversationID
+        // Its start is on the agent before the close cuts it off: else the subscribe below fills `effective` in from the
+        // stored conversation, between the two reopens compared at the end (#1574).
+        #expect(await r.eventually { await r.f.store.session(r.session.id)?.agents.first?.effective != nil })
         _ = try await r.close(r.first, force: true)
         #expect(r.f.queueLog(r.session).read(r.first).items.map(\.text) == ["two"], "the queue outlives the close")
 
@@ -214,8 +217,10 @@ import PercolatorStore
         #expect(snapshot.conversation.queue?.paused == true)
         #expect(snapshot.conversation.items.contains { if case .user(let message) = $0 { message.text == "one" } else { false } })
         let again = try await r.reopen(r.first)
-// Not the whole session: its git summary may be read meanwhile.
-        #expect(again.agents == back.agents && again.closedAgents == nil && again.layout == back.layout)
+        // Not the whole session: its git summary may be read meanwhile.
+        #expect(again.agents == back.agents)
+        #expect(again.closedAgents == nil)
+        #expect(again.layout == back.layout)
         #expect(again.lastActivityAt == back.lastActivityAt, "an open agent is left as it is")
         await r.finish()
     }

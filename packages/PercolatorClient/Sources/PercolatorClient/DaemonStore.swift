@@ -1001,16 +1001,16 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         return session
     }
 
-    /// Answers the session's pending approval or question `requestID` with `decision`, via the agent holding it. Sent
-    /// only while connected and while an agent of the session still holds that request (a stale click, or none pending,
-    /// sends nothing: `.stale`); a request already gone (`notFound`, answered
+    /// Answers `agent`'s pending approval or question `requestID` with `decision`. Sent only while connected and while that
+    /// agent still holds that request (request ids are an agent's own: another agent may wait on the same one). A stale
+    /// click, or none pending, sends nothing: `.stale`; a request already gone (`notFound`, answered
     /// elsewhere) is `.stale` too. Not connected (no snapshot yet, or reconnecting) → `.notLoaded`, nothing sent.
     @discardableResult
-    public func respondToPending(session: SessionID, requestID: String, decision: PermissionDecision) async throws -> PendingResponse {
+    public func respondToPending(session: SessionID, agent: AgentID, requestID: String, decision: PermissionDecision) async throws -> PendingResponse {
         guard case .connected = connection else { return .notLoaded }
-        guard let agent = sessionStore[session]?.agents.first(where: { $0.pendingRequest?.requestID == requestID }) else { return .stale }
+        guard currentRequestID(session: session, agent: agent) == requestID else { return .stale }
         do {
-            guard case .accepted = try await send(.agentRespond(AgentRespondParams(agentID: agent.id, requestID: requestID, decision: decision))) else {
+            guard case .accepted = try await send(.agentRespond(AgentRespondParams(agentID: agent, requestID: requestID, decision: decision))) else {
                 throw ClientError.unexpectedResponse
             }
         } catch let error as ProtocolError where error.code == .notFound {

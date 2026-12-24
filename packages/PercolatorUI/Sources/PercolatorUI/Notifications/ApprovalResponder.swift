@@ -5,11 +5,11 @@ import PercolatorProtocol
 /// Something that answers a pending request (`DaemonStore`); a seam for tests.
 @MainActor
 public protocol ApprovalAnswering {
-    func respondToPending(session: SessionID, requestID: String, decision: PermissionDecision) async throws -> PendingResponse
+    func respondToPending(session: SessionID, agent: AgentID, requestID: String, decision: PermissionDecision) async throws -> PendingResponse
     /// The id of the request `agent` waits on now (any kind; nil agent: the session's first), nil when none.
     func currentRequestID(session: SessionID, agent: AgentID?) -> String?
-    /// A Reply's text to the agent holding `requestID`, declining it (`DaemonStore.replyToPending`, #438).
-    func replyToPending(session: SessionID, requestID: String, text: String) async throws -> PendingResponse
+    /// A Reply's text to `agent` holding `requestID`, declining it (`DaemonStore.replyToPending`, #438).
+    func replyToPending(session: SessionID, agent: AgentID, requestID: String, text: String) async throws -> PendingResponse
     /// A person approval's answer (#482).
     func answerPersonApproval(_ id: String, allow: Bool) async throws
     /// Waits up to `timeout` for the store to have a snapshot; true once it has.
@@ -68,20 +68,20 @@ public struct ApprovalResponder {
         self.budget = budget
     }
 
-    public func respond(host: HostRef, session: SessionID, agent: AgentID? = nil, request: String, allow: Bool) async {
+    public func respond(host: HostRef, session: SessionID, agent: AgentID, request: String, allow: Bool) async {
         guard let answerer = resolve(host) else { return }
         let decision: PermissionDecision = allow ? .allow : .deny(message: nil)
         let outcome = await answer(host: host, session: session, agent: agent, on: answerer, what: "approval answer") {
-            try await answerer.respondToPending(session: session, requestID: request, decision: decision)
+            try await answerer.respondToPending(session: session, agent: agent, requestID: request, decision: decision)
         }
         await settle(outcome, host: host, session: session, agent: agent, request: request, answerer: answerer, reply: false)
     }
 
     /// A Reply (#438): the text to the agent holding `request`, declining it.
-    public func reply(host: HostRef, session: SessionID, agent: AgentID? = nil, request: String, text: String) async {
+    public func reply(host: HostRef, session: SessionID, agent: AgentID, request: String, text: String) async {
         guard let answerer = resolve(host) else { return }
         let outcome = await answer(host: host, session: session, agent: agent, on: answerer, what: "reply") {
-            try await answerer.replyToPending(session: session, requestID: request, text: text)
+            try await answerer.replyToPending(session: session, agent: agent, requestID: request, text: text)
         }
         await settle(outcome, host: host, session: session, agent: agent, request: request, answerer: answerer, reply: true)
     }
@@ -178,7 +178,7 @@ public struct ApprovalResponder {
 
     /// Removes the delivered notification or posts a follow-up, per `outcome`.
     private func settle(
-        _ outcome: Outcome, host: HostRef, session: SessionID, agent: AgentID?, request: String, answerer: any ApprovalAnswering, reply: Bool
+        _ outcome: Outcome, host: HostRef, session: SessionID, agent: AgentID, request: String, answerer: any ApprovalAnswering, reply: Bool
     ) async {
         let followUp: NotificationContent.FollowUp
         switch outcome {

@@ -50,12 +50,18 @@ struct WorkspaceActions {
         if let focus { scene.setFocus(focus, in: target) }
     }
 
-    /// Shows and focuses `agent`'s tab for a transcript jump (#1085, `WorkspacePresentation.agentJumpOps`): a closed one
-    /// opens, a collapsed region shows. An archived session's layout can't change: only a tab that shows is selected,
+    /// Shows and focuses `agent`'s tab for a transcript jump (#1085, `WorkspacePresentation.agentJumpOps`): a closed
+    /// agent comes back first (`agent.reopen`, ADR 0056: iOS has no Reopen Closed Tab), a missing tab opens, a collapsed region shows. An archived session's layout can't change: only a tab that shows is selected,
     /// else the workspace says why. False: the tab couldn't be shown.
     @discardableResult
     func openAgentTab(_ agent: AgentID) async -> Bool {
         var target = store.session(session.id) ?? session
+        if target.status != .archived, target.closedAgents?.contains(where: { $0.id == agent }) == true {
+            do { target = try await store.reopenAgent(agent) } catch {
+                errorMessage = ErrorMessage.text(for: error)
+                return false
+            }
+        }
         guard let ops = WorkspacePresentation.agentJumpOps(
             agent, in: target.effectiveLayout, isArchived: target.status == .archived) else {
             errorMessage = String(localized: "Restore \(target.name) to open that agent's tab.")

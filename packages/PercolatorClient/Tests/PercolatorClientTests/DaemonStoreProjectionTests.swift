@@ -52,8 +52,8 @@ import PercolatorProtocol
         let live = all.values.filter { $0.status != .archived }
         #expect(store.sessionIDs == Set(all.keys), sourceLocation: sourceLocation)
         #expect(store.liveSessionCount == live.count, sourceLocation: sourceLocation)
-        #expect(store.agentIDs == Set(all.values.flatMap(\.agents).map(\.id)), sourceLocation: sourceLocation)
-        for agent in all.values.flatMap(\.agents) {
+        #expect(store.agentIDs == Set(all.values.flatMap(\.ownedAgents).map(\.id)), sourceLocation: sourceLocation)
+        for agent in all.values.flatMap(\.ownedAgents) {
             #expect(store.provider(ofAgent: agent.id) == agent.resolvedProvider, sourceLocation: sourceLocation)
         }
         #expect(store.sessionBadges == Dictionary(uniqueKeysWithValues: live.map { ($0.id, SessionBadgeFacts($0)) }), sourceLocation: sourceLocation)
@@ -253,6 +253,24 @@ import PercolatorProtocol
         #expect(history.value == 1)
         #expect(notifications.value == 0)
         #expect(store.liveSessionCount == 2)
+        expectMatchesFullRecomputation(store)
+        await store.stop()
+    }
+
+    /// ADR 0056: a closed agent can come back, so what the clients keep by agent (uploads, drafts, layouts) stays.
+    @Test(.timeLimit(.minutes(1)))
+    func aClosedAgentIsStillOneOfTheHosts() async {
+        let session = Fixtures.session("a", in: Self.project)
+        var h = await connected(sessions: [session])
+        let store = h.store
+        let agents = track { _ = store.agentIDs }
+        var closed = session
+        closed.closedAgents = closed.agents
+        closed.agents = []
+        await h.emit(.sessionUpserted(closed))
+        #expect(store.agentIDs == [session.agents[0].id])
+        #expect(store.provider(ofAgent: session.agents[0].id) == session.agents[0].resolvedProvider)
+        #expect(agents.value == 0, "nothing to drop")
         expectMatchesFullRecomputation(store)
         await store.stop()
     }

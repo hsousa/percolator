@@ -183,6 +183,8 @@ To close a tab, point at the selected tab of the region with keyboard focus: its
 
 Reopen Closed Tab (`⇧⌘T`) brings back the last tab you closed in this window's session, in the same place. A browser tab comes back on its last page. A terminal comes back as a new shell, or a new run of its preset, because closing it ended its process. An agent comes back with its conversation, and messages still in its queue wait until you resume it. The list of closed tabs is forgotten when you quit.
 
+To bring back an agent you closed earlier, or on iPhone and iPad, search the palette for something said in its conversation and pick the result. The agent opens again at that message. This works until you archive the session; restore an archived session first.
+
 The region with keyboard focus has the tinted tab bar; in the others, tab titles and the underline are grey, and icons keep their colors. Click in a region to focus it, or move with `⌃⌘` and an arrow key: `⌃⌘←` and `⌃⌘→` between the left regions and the side region, `⌃⌘↑` and `⌃⌘↓` between the main and bottom regions. A hidden region is skipped with a beep.
 
 Each Mac keeps its own tab selection, window sizes and sidebar state. The layout of tabs itself belongs to the session, so another device sees the same tabs.

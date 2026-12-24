@@ -177,12 +177,7 @@ struct ShellView: View {
             guard restored else { return }
             storedScene = state.encoded()
         }
-        // A closed agent keeps what was being typed to it, for a reopen (ADR 0056).
-        .onChange(of: liveAgents) { _, live in
-            drafts.prune(Dictionary(uniqueKeysWithValues: live.map { ref, agents in
-                (ref, agents.map { _ in Set(hosts.connection(for: ref)?.store.sessions.flatMap(\.ownedAgents).map(\.id) ?? []) })
-            }))
-        }
+        .onChange(of: liveAgents) { _, live in drafts.prune(live) }
         .onChange(of: scenePhase) { _, phase in if phase != .active { drafts.flush() } }
         .onChange(of: ShownContent(host: shown?.ref, replaces: shownReplacesContent), initial: true) { _, shown in
             contentHost = shown.replaces ? nil : shown.host
@@ -602,7 +597,7 @@ struct ShellView: View {
             openSettingsPage: { route in showSettings(.settings(nil, route)) },
             pair: showPairing, openPalette: openPalette(on:), closePalette: { palette?.model.close() },
             showError: { actionError = $0 }, isUITesting: app.isUITesting,
-            newSessionDrafts: newSessionDrafts, newAgentDrafts: newAgentDrafts, currentPalette: { palette?.model }, prompts: prompts,
+            newSessionDrafts: newSessionDrafts, newAgentDrafts: newAgentDrafts, drafts: drafts, currentPalette: { palette?.model }, prompts: prompts,
             presentPrompt: { present in if !presentAfterPalette(present) { present() } })
     }
 

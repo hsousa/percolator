@@ -93,9 +93,9 @@ struct SessionProjections {
         let needsYou: [SessionProjection<Bool>.Update]
     }
 
-    /// Each session's agents and the provider each runs on.
+    /// Each session's agents and the provider each runs on; closed ones too, which can come back (ADR 0056).
     private(set) var agents = SessionProjection<[AgentID: ProviderID]> { session in
-        Dictionary(session.agents.map { ($0.id, $0.resolvedProvider) }, uniquingKeysWith: { first, _ in first })
+        Dictionary(session.ownedAgents.map { ($0.id, $0.resolvedProvider) }, uniquingKeysWith: { first, _ in first })
     }
     /// Live sessions only.
     private(set) var badges = SessionProjection<SessionBadgeFacts> { $0.status == .archived ? nil : SessionBadgeFacts($0) }

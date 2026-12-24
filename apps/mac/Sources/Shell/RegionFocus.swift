@@ -263,7 +263,7 @@ final class RegionFocusView: NSView, RegionFocusing {
         if current == .region(target) { return true }
         if !chosen, current == .outside || current == .swiftUI { return true }
         // A pending request's card takes the keys while no field has them (`PendingShortcuts`).
-        if case .agent(let agent) = surface, session.firstPendingRequest?.agent == agent {
+        if case .agent(let agent) = surface, session.pendingRequest(of: agent) != nil {
             window.makeFirstResponder(nil)
             return true
         }

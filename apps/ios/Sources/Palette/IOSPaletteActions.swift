@@ -30,6 +30,8 @@ import UIKit
     let newSessionDrafts: NewSessionDrafts
     /// The scene's New Agent drafts, one per session (#1454).
     let newAgentDrafts: NewAgentDrafts
+    /// The scene's composer drafts (#1076).
+    let drafts: ComposerDrafts
     /// The palette up now, if any (New Session closes it after a create only while it still shows that draft).
     let currentPalette: @MainActor () -> PaletteModel?
     /// The scene's Archive and Remove Project questions (#439).

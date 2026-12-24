@@ -855,15 +855,15 @@ struct SidebarView: View {
         return offers ? agent : nil
     }
 
-    /// Allow / Deny for the row's pending approval: answered through the session (a request already gone counts as
+    /// Allow / Deny for the row's pending approval: answered to the agent holding it (a request already gone counts as
     /// done); a failure shows in the window's alert. Nil when nothing the row can answer waits. `.notLoaded` (the host
     /// went reconnecting under the click) sends nothing and leaves the row as it is.
     private func respond(to row: SidebarModel.Row, store: DaemonStore) -> ((PermissionDecision) -> Void)? {
-        guard let requestID = SidebarRowInputs.respondableRequest(row) else { return nil }
+        guard let requestID = SidebarRowInputs.respondableRequest(row), let agent = row.pendingAgentID else { return nil }
         let session = row.id
         return { decision in
             Task {
-                do { try await store.respondToPending(session: session, requestID: requestID, decision: decision) } catch {
+                do { try await store.respondToPending(session: session, agent: agent, requestID: requestID, decision: decision) } catch {
                     scene.errorMessage = ErrorMessage.text(for: error)
                 }
             }

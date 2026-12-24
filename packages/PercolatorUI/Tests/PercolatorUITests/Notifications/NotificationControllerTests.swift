@@ -567,13 +567,13 @@ import Testing
         answerer.current = "r1"
         let responder = ApprovalResponder(resolve: { $0 == Self.studio ? answerer : nil }, center: rig.center)
         for (action, allow) in [("approval.deny", false), ("approval.allow", true)] {
-            guard case .respond(let host, let session, _, let request, let decided)? =
+            guard case .respond(let host, let session, let agent, let request, let decided)? =
                 NotificationAction(userInfo: posted.userInfo, actionIdentifier: action) else {
                 Issue.record("no respond action for \(action)")
                 return
             }
             #expect(decided == allow)
-            await responder.respond(host: host, session: session, request: request, allow: decided)
+            await responder.respond(host: host, session: session, agent: agent, request: request, allow: decided)
         }
         // The first tap answered it (deny); the second found it answered.
         #expect(answerer.answers.map(\.2) == [.deny(message: nil)])
@@ -609,6 +609,8 @@ import Testing
 
     @MainActor final class FakeAnswerer: ApprovalAnswering {
         var answers: [(SessionID, String, PermissionDecision)] = []
+        /// The agent of each answer asked for.
+        var answeredAgents: [AgentID] = []
         var failure: (any Error)?
         /// The session's current pending request, as the store would report it; answering the current one clears it.
         var current: String?
@@ -619,7 +621,8 @@ import Testing
         /// Whether `waitUntilLoaded` sees the store load within its timeout (it then becomes loaded).
         var loadsWhileWaiting = false
         var waits: [Duration] = []
-        func respondToPending(session: SessionID, requestID: String, decision: PermissionDecision) async throws -> PendingResponse {
+        func respondToPending(session: SessionID, agent: AgentID, requestID: String, decision: PermissionDecision) async throws -> PendingResponse {
+            answeredAgents.append(agent)
             guard loaded else { return .notLoaded }
             if modelsPending {
                 guard current == requestID else { return .stale }
@@ -632,7 +635,7 @@ import Testing
             if let failure { throw failure }
             return .sent
         }
-        func replyToPending(session: SessionID, requestID: String, text: String) async throws -> PendingResponse { .stale }
+        func replyToPending(session: SessionID, agent: AgentID, requestID: String, text: String) async throws -> PendingResponse { .stale }
         func answerPersonApproval(_ id: String, allow: Bool) async throws {}
         var askedAgents: [AgentID?] = []
         func currentRequestID(session: SessionID, agent: AgentID?) -> String? {
@@ -653,7 +656,7 @@ import Testing
         answerer.current = "A"
         answerer.loaded = false
         let responder = ApprovalResponder(resolve: { _ in answerer }, center: center, budget: .seconds(3))
-        await responder.respond(host: .local, session: Self.id, request: "A", allow: true)
+        await responder.respond(host: .local, session: Self.id, agent: Self.agentID, request: "A", allow: true)
         #expect(answerer.waits == [.seconds(3)])
         #expect(answerer.answers.isEmpty)
         #expect(center.removed.isEmpty)
@@ -667,7 +670,7 @@ import Testing
         answerer.loaded = false
         answerer.loadsWhileWaiting = true
         let responder = ApprovalResponder(resolve: { _ in answerer }, center: center)
-        await responder.respond(host: .local, session: Self.id, request: "A", allow: false)
+        await responder.respond(host: .local, session: Self.id, agent: Self.agentID, request: "A", allow: false)
         #expect(answerer.waits.count == 1)
         #expect(answerer.answers.count == 1)
         #expect(answerer.answers.first?.2 == .deny(message: nil))
@@ -680,7 +683,7 @@ import Testing
         answerer.modelsPending = true
         answerer.current = nil
         let responder = ApprovalResponder(resolve: { _ in answerer }, center: center)
-        await responder.respond(host: .local, session: Self.id, request: "A", allow: true)
+        await responder.respond(host: .local, session: Self.id, agent: Self.agentID, request: "A", allow: true)
         #expect(answerer.answers.isEmpty)
         #expect(answerer.waits.isEmpty)
         #expect(center.removed == [Self.sessionKey])
@@ -691,21 +694,22 @@ import Testing
         let local = FakeAnswerer()
         let studio = FakeAnswerer()
         let responder = ApprovalResponder(resolve: { $0 == .local ? local : (($0 == Self.studio) ? studio : nil) }, center: center)
-        await responder.respond(host: Self.studio, session: Self.id, request: "r1", allow: true)
+        await responder.respond(host: Self.studio, session: Self.id, agent: Self.agentID, request: "r1", allow: true)
         #expect(local.answers.isEmpty)
         #expect(studio.answers.count == 1)
         #expect(studio.answers.first?.0 == Self.id)
         #expect(studio.answers.first?.1 == "r1")
+        #expect(studio.answeredAgents == [Self.agentID])
         #expect(studio.answers.first?.2 == .allow)
         #expect(center.removed == [HostSession(host: Self.studio, session: Self.id)])
-        await responder.respond(host: .local, session: Self.id, request: "r2", allow: false)
+        await responder.respond(host: .local, session: Self.id, agent: Self.agentID, request: "r2", allow: false)
         #expect(local.answers.first?.2 == .deny(message: nil))
     }
 
     @Test func respondingForAnUnknownHostDoesNothing() async {
         let center = FakeCenter()
         let responder = ApprovalResponder(resolve: { _ in nil }, center: center)
-        await responder.respond(host: Self.studio, session: Self.id, request: "r1", allow: true)
+        await responder.respond(host: Self.studio, session: Self.id, agent: Self.agentID, request: "r1", allow: true)
         #expect(center.removed.isEmpty)
     }
 
@@ -715,7 +719,7 @@ import Testing
         let answerer = FakeAnswerer()
         answerer.failure = Boom()
         let responder = ApprovalResponder(resolve: { _ in answerer }, center: center)
-        await responder.respond(host: .local, session: Self.id, request: "r1", allow: true)
+        await responder.respond(host: .local, session: Self.id, agent: Self.agentID, request: "r1", allow: true)
         #expect(answerer.answers.count == 1)
         #expect(center.removed.isEmpty)
     }
@@ -843,7 +847,7 @@ import Testing
         answerer.modelsPending = true
         answerer.current = "B"
         let responder = ApprovalResponder(resolve: { _ in answerer }, center: center)
-        await responder.respond(host: .local, session: Self.id, request: "A", allow: true)
+        await responder.respond(host: .local, session: Self.id, agent: Self.agentID, request: "A", allow: true)
         #expect(answerer.answers.isEmpty)
         #expect(center.removed.isEmpty)
     }
@@ -854,7 +858,7 @@ import Testing
         answerer.modelsPending = true
         answerer.current = "A"
         let responder = ApprovalResponder(resolve: { _ in answerer }, center: center)
-        await responder.respond(host: .local, session: Self.id, request: "A", allow: true)
+        await responder.respond(host: .local, session: Self.id, agent: Self.agentID, request: "A", allow: true)
         #expect(answerer.answers.count == 1)
         #expect(center.removed == [Self.sessionKey])
     }
@@ -865,8 +869,8 @@ import Testing
         answerer.modelsPending = true
         answerer.current = "A"
         let responder = ApprovalResponder(resolve: { _ in answerer }, center: center)
-        await responder.respond(host: .local, session: Self.id, request: "A", allow: true)
-        await responder.respond(host: .local, session: Self.id, request: "A", allow: false)
+        await responder.respond(host: .local, session: Self.id, agent: Self.agentID, request: "A", allow: true)
+        await responder.respond(host: .local, session: Self.id, agent: Self.agentID, request: "A", allow: false)
         #expect(answerer.answers.count == 1)
         #expect(answerer.answers.first?.2 == .allow)
     }

@@ -45,6 +45,12 @@ import SwiftUI
         return draft
     }
 
+    /// Puts `text` in `agent`'s composer on `host` (a first prompt that couldn't start), its tab already open or not.
+    func seed(_ text: String, for agent: AgentID, on host: HostRef, scene: Binding<ClientSceneState>) {
+        scene.wrappedValue.setDraft(text, for: agent)
+        entries[agent]?[host]?.draft.setText(text)
+    }
+
     /// Writes every draft's text to its scene: typing doesn't (every key would redraw the shell), so this runs as a tab
     /// goes and as the scene leaves the foreground.
     func flush() {

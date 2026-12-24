@@ -64,7 +64,7 @@ import PercolatorProtocol
         let client = try #require(store.client)
         let (_, events) = try await client.subscribe(agent: agent)
         let answer = QuestionAnswer(question: "When a pigeon gets lost, should the delivery be refunded or retried with a new pigeon?", answer: "Refund")
-        let result = try await store.respondToPending(session: fixtures.sessionID("Lost Pigeon Delivery Limits"), requestID: fixtures.requestID("Lost Pigeon Delivery Limits"), decision: .answers([answer]))
+        let result = try await store.respondToPending(session: fixtures.sessionID("Lost Pigeon Delivery Limits"), agent: fixtures.agentID("Lost Pigeon Delivery Limits"), requestID: fixtures.requestID("Lost Pigeon Delivery Limits"), decision: .answers([answer]))
         #expect(result == .sent)
         await clock.waitForSleepers()
         clock.advance(by: DemoDaemon.replyDelay)
@@ -144,7 +144,7 @@ import PercolatorProtocol
         let client = try #require(store.client)
         let (_, events) = try await client.subscribe(agent: agent)
         try await client.prompt("hi", to: agent)
-        _ = try await store.respondToPending(session: fixtures.sessionID("Shame the Snooze Button"), requestID: fixtures.requestID("Shame the Snooze Button"), decision: .allow)
+        _ = try await store.respondToPending(session: fixtures.sessionID("Shame the Snooze Button"), agent: fixtures.agentID("Shame the Snooze Button"), requestID: fixtures.requestID("Shame the Snooze Button"), decision: .allow)
         await clock.waitForSleepers()
         clock.advance(by: DemoDaemon.replyDelay)
         let streamed = await streamedTexts(events)
@@ -164,7 +164,7 @@ import PercolatorProtocol
         let clock = ManualClock()
         let store = await connected(clock: clock)
         let pushing = fixtures.sessionID("Shame the Snooze Button")
-        let result = try await store.respondToPending(session: pushing, requestID: fixtures.requestID("Shame the Snooze Button"), decision: .allow)
+        let result = try await store.respondToPending(session: pushing, agent: fixtures.agentID("Shame the Snooze Button"), requestID: fixtures.requestID("Shame the Snooze Button"), decision: .allow)
         #expect(result == .sent)
         await waitUntil { session("Shame the Snooze Button", in: store)?.status == .running }
         #expect(session("Shame the Snooze Button", in: store)?.agents.first?.pendingRequest == nil)
@@ -178,7 +178,7 @@ import PercolatorProtocol
     @Test func aSecondAnswerToTheSameRequestIsStale() async throws {
         let store = await connected()
         let pushing = fixtures.sessionID("Shame the Snooze Button")
-        _ = try await store.respondToPending(session: pushing, requestID: fixtures.requestID("Shame the Snooze Button"), decision: .allow)
+        _ = try await store.respondToPending(session: pushing, agent: fixtures.agentID("Shame the Snooze Button"), requestID: fixtures.requestID("Shame the Snooze Button"), decision: .allow)
         do {
             _ = try await store.send(.agentRespond(AgentRespondParams(agentID: fixtures.agentID("Shame the Snooze Button"), requestID: fixtures.requestID("Shame the Snooze Button"), decision: .allow)))
             Issue.record("expected a refusal")
@@ -259,7 +259,7 @@ import PercolatorProtocol
     @Test func denyingTheApprovalEndsTheTurnWithoutBuilding() async throws {
         let clock = ManualClock()
         let store = await connected(clock: clock)
-        let result = try await store.respondToPending(session: fixtures.sessionID("Shame the Snooze Button"), requestID: fixtures.requestID("Shame the Snooze Button"), decision: .deny(message: nil))
+        let result = try await store.respondToPending(session: fixtures.sessionID("Shame the Snooze Button"), agent: fixtures.agentID("Shame the Snooze Button"), requestID: fixtures.requestID("Shame the Snooze Button"), decision: .deny(message: nil))
         #expect(result == .sent)
         await clock.waitForSleepers()
         clock.advance(by: DemoDaemon.replyDelay)

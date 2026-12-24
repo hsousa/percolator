@@ -261,6 +261,23 @@ import Testing
         await hosted.close()
     }
 
+    /// ADR 0056: the agent's own request counts, also behind another agent's.
+    @Test func anAgentWaitingBehindAnotherLeavesTheKeysToItsCard() async throws {
+        var session = Self.session()
+        let index = try #require(session.agents.firstIndex { $0.id == W.agent })
+        session.agents[index].pendingRequest = PendingRequestSummary(requestID: "r", kind: .approval, tool: "Bash")
+        var other = session.agents[index]
+        other.id = AgentID(host: W.agent.host, local: "waits-first")
+        session.agents.insert(other, at: 0)
+        let hosted = await hosted(session)
+        hosted.window.makeFirstResponder(hosted.views[.side])
+        #expect(await F.eventually { hosted.focused == .side })
+        hosted.scene.select(.agent(W.agent), in: hosted.session)
+        #expect(await F.eventually { hosted.window.firstResponder === hosted.window })
+        #expect(await staysFalse(for: .milliseconds(100)) { hosted.window.firstResponder !== hosted.window })
+        await hosted.close()
+    }
+
     @Test func aSheetRefusesTheFocusCommands() async {
         let hosted = await hosted()
         var beeps = 0

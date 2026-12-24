@@ -6,6 +6,8 @@ import PercolatorProtocol
 @MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonStoreRespondTests {
     nonisolated private static let project = Fixtures.project()
 
+    nonisolated private static let ghost = AgentID(host: Fixtures.host, local: "ghost")
+
     private static func waiting(_ name: String = "w") -> Session {
         var session = Fixtures.session(name, in: project, status: .waiting)
         var second = session.agents[0]
@@ -26,10 +28,10 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func respondsToTheFirstAgentWithAPendingRequest() async throws {
+    func respondsToTheAgentWithThePendingRequest() async throws {
         let session = Self.waiting()
         let (store, link) = await connected(session) { _ in .accepted }
-        let result = try await store.respondToPending(session: session.id, requestID: "req-1", decision: .allow)
+        let result = try await store.respondToPending(session: session.id, agent: session.agents[1].id, requestID: "req-1", decision: .allow)
         #expect(result == .sent)
         #expect(link.intents == [
             .agentRespond(AgentRespondParams(agentID: session.agents[1].id, requestID: "req-1", decision: .allow)),
@@ -41,7 +43,7 @@ import PercolatorProtocol
     func aRequestAlreadyAnsweredElsewhereCountsAsDone() async throws {
         let session = Self.waiting()
         let (store, link) = await connected(session) { _ in .failure(ProtocolError(code: .notFound, message: "gone")) }
-        let result = try await store.respondToPending(session: session.id, requestID: "req-1", decision: .deny(message: nil))
+        let result = try await store.respondToPending(session: session.id, agent: session.agents[1].id, requestID: "req-1", decision: .deny(message: nil))
         #expect(result == .stale)
         #expect(link.intents.count == 1)
         await store.stop()
@@ -53,7 +55,7 @@ import PercolatorProtocol
     func aStoreThatIsNotConnectedSaysNotLoaded() async throws {
         let store = DaemonStore(connector: ScriptedConnector(), sleep: SleepGate().sleeper)
         let result = try await store.respondToPending(
-            session: SessionID(host: Fixtures.host, local: "s"), requestID: "req-1", decision: .allow)
+            session: SessionID(host: Fixtures.host, local: "s"), agent: Self.ghost, requestID: "req-1", decision: .allow)
         #expect(result == .notLoaded)
         #expect(await store.waitUntilConnected(timeout: .milliseconds(50)) == false)
     }
@@ -67,7 +69,7 @@ import PercolatorProtocol
         let store = DaemonStore(connector: connector, sleep: SleepGate().sleeper)
         store.start()
         #expect(await store.waitUntilConnected(timeout: .seconds(30)))
-        #expect(try await store.respondToPending(session: session.id, requestID: "req-1", decision: .allow) == .sent)
+        #expect(try await store.respondToPending(session: session.id, agent: session.agents[1].id, requestID: "req-1", decision: .allow) == .sent)
         await store.stop()
     }
 
@@ -75,7 +77,7 @@ import PercolatorProtocol
     func anyOtherFailureIsThrown() async {
         let session = Self.waiting()
         let (store, _) = await connected(session) { _ in .failure(ProtocolError(code: .invalidRequest, message: "bad")) }
-        let error = await #expect(throws: ProtocolError.self) { try await store.respondToPending(session: session.id, requestID: "req-1", decision: .allow) }
+        let error = await #expect(throws: ProtocolError.self) { try await store.respondToPending(session: session.id, agent: session.agents[1].id, requestID: "req-1", decision: .allow) }
         #expect(error?.code == .invalidRequest)
         await store.stop()
     }
@@ -84,7 +86,7 @@ import PercolatorProtocol
     func aStaleRequestIDSendsNothing() async throws {
         let session = Self.waiting()
         let (store, link) = await connected(session) { _ in .accepted }
-        #expect(try await store.respondToPending(session: session.id, requestID: "req-old", decision: .allow) == .stale)
+        #expect(try await store.respondToPending(session: session.id, agent: session.agents[1].id, requestID: "req-old", decision: .allow) == .stale)
         #expect(link.intents.isEmpty)
         await store.stop()
     }
@@ -97,9 +99,32 @@ import PercolatorProtocol
         let (store, link) = await connected(session) { _ in .accepted }
         #expect(store.currentRequestID(session: session.id, agent: nil) == "req-0")
         #expect(store.currentRequestID(session: session.id, agent: session.agents[1].id) == "req-1")
-        #expect(try await store.respondToPending(session: session.id, requestID: "req-1", decision: .allow) == .sent)
+        #expect(try await store.respondToPending(session: session.id, agent: session.agents[1].id, requestID: "req-1", decision: .allow) == .sent)
         #expect(link.intents == [
             .agentRespond(AgentRespondParams(agentID: session.agents[1].id, requestID: "req-1", decision: .allow)),
+        ])
+        await store.stop()
+    }
+
+    /// Request ids are an agent's own (Codex restarts them per process): the answer goes to the agent asked about, and an
+    /// agent that no longer waits gets none, though another waits on the same id.
+    @Test(.timeLimit(.minutes(1)))
+    func anotherAgentsRequestWithTheSameIDIsNeverAnswered() async throws {
+        var session = Self.waiting()
+        session.agents[0].pendingRequest = PendingRequestSummary(requestID: "req-1", kind: .approval, tool: "Edit")
+        var third = session.agents[0]
+        third.id = Self.ghost
+        third.pendingRequest = nil
+        session.agents.append(third)
+        let second = session.agents[1].id
+        let (store, link) = await connected(session) { _ in .accepted }
+        #expect(try await store.respondToPending(session: session.id, agent: second, requestID: "req-1", decision: .allow) == .sent)
+        #expect(try await store.replyToPending(session: session.id, agent: second, requestID: "req-1", text: "x") == .sent)
+        #expect(try await store.respondToPending(session: session.id, agent: Self.ghost, requestID: "req-1", decision: .allow) == .stale)
+        #expect(try await store.replyToPending(session: session.id, agent: Self.ghost, requestID: "req-1", text: "x") == .stale)
+        #expect(link.intents == [
+            .agentRespond(AgentRespondParams(agentID: second, requestID: "req-1", decision: .allow)),
+            .agentPrompt(AgentPromptParams(agentID: second, text: "x", declining: "req-1")),
         ])
         await store.stop()
     }
@@ -108,9 +133,9 @@ import PercolatorProtocol
     func nothingPendingOrAnUnknownSessionSendsNothing() async throws {
         let idle = Fixtures.session("idle", in: Self.project)
         let (store, link) = await connected(idle) { _ in .accepted }
-        #expect(try await store.respondToPending(session: idle.id, requestID: "req-1", decision: .allow) == .stale)
+        #expect(try await store.respondToPending(session: idle.id, agent: idle.agents[0].id, requestID: "req-1", decision: .allow) == .stale)
         #expect(try await store.respondToPending(
-            session: SessionID(host: Fixtures.host, local: "ghost"), requestID: "req-1", decision: .allow) == .stale)
+            session: SessionID(host: Fixtures.host, local: "ghost"), agent: Self.ghost, requestID: "req-1", decision: .allow) == .stale)
         #expect(link.intents.isEmpty)
         await store.stop()
     }
@@ -122,7 +147,7 @@ import PercolatorProtocol
     func aReplySendsAPromptDecliningThePendingRequestToItsAgent() async throws {
         let session = Self.waiting()
         let (store, link) = await connected(session) { _ in .accepted }
-        let result = try await store.replyToPending(session: session.id, requestID: "req-1", text: "use files")
+        let result = try await store.replyToPending(session: session.id, agent: session.agents[1].id, requestID: "req-1", text: "use files")
         #expect(result == .sent)
         #expect(link.intents == [
             .agentPrompt(AgentPromptParams(agentID: session.agents[1].id, text: "use files", declining: "req-1")),
@@ -134,8 +159,8 @@ import PercolatorProtocol
     func aReplyToARequestNoLongerPendingSendsNothing() async throws {
         let session = Self.waiting()
         let (store, link) = await connected(session) { _ in .accepted }
-        #expect(try await store.replyToPending(session: session.id, requestID: "req-old", text: "x") == .stale)
-        #expect(try await store.replyToPending(session: SessionID(host: Fixtures.host, local: "ghost"), requestID: "req-1", text: "x") == .stale)
+        #expect(try await store.replyToPending(session: session.id, agent: session.agents[1].id, requestID: "req-old", text: "x") == .stale)
+        #expect(try await store.replyToPending(session: SessionID(host: Fixtures.host, local: "ghost"), agent: Self.ghost, requestID: "req-1", text: "x") == .stale)
         #expect(link.intents.isEmpty)
         await store.stop()
     }
@@ -144,7 +169,7 @@ import PercolatorProtocol
     func anEmptyReplySendsNothing() async throws {
         let session = Self.waiting()
         let (store, link) = await connected(session) { _ in .accepted }
-        #expect(try await store.replyToPending(session: session.id, requestID: "req-1", text: "  \n") == .stale)
+        #expect(try await store.replyToPending(session: session.id, agent: session.agents[1].id, requestID: "req-1", text: "  \n") == .stale)
         #expect(link.intents.isEmpty)
         await store.stop()
     }
@@ -152,20 +177,20 @@ import PercolatorProtocol
     @Test(.timeLimit(.minutes(1)))
     func aReplyBeforeTheWelcomeSaysNotLoaded() async throws {
         let store = DaemonStore(connector: ScriptedConnector(), sleep: SleepGate().sleeper)
-        #expect(try await store.replyToPending(session: SessionID(host: Fixtures.host, local: "s"), requestID: "req-1", text: "x") == .notLoaded)
+        #expect(try await store.replyToPending(session: SessionID(host: Fixtures.host, local: "s"), agent: Self.ghost, requestID: "req-1", text: "x") == .notLoaded)
     }
 
     @Test(.timeLimit(.minutes(1)))
     func aReplyTheDaemonNoLongerFindsIsStaleAndOtherFailuresThrow() async throws {
         let session = Self.waiting()
         let (gone, _) = await connected(session) { _ in .failure(ProtocolError(code: .notFound, message: "gone")) }
-        #expect(try await gone.replyToPending(session: session.id, requestID: "req-1", text: "x") == .stale)
+        #expect(try await gone.replyToPending(session: session.id, agent: session.agents[1].id, requestID: "req-1", text: "x") == .stale)
         await gone.stop()
         let (bad, _) = await connected(session) { _ in .failure(ProtocolError(code: .invalidRequest, message: "bad")) }
-        await #expect(throws: ProtocolError.self) { try await bad.replyToPending(session: session.id, requestID: "req-1", text: "x") }
+        await #expect(throws: ProtocolError.self) { try await bad.replyToPending(session: session.id, agent: session.agents[1].id, requestID: "req-1", text: "x") }
         await bad.stop()
         let (odd, _) = await connected(session) { _ in .session(session) }
-        await #expect(throws: ClientError.self) { try await odd.replyToPending(session: session.id, requestID: "req-1", text: "x") }
+        await #expect(throws: ClientError.self) { try await odd.replyToPending(session: session.id, agent: session.agents[1].id, requestID: "req-1", text: "x") }
         await odd.stop()
     }
 }

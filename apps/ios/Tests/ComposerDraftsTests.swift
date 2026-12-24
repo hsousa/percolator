@@ -56,6 +56,20 @@ import Testing
         #expect(window.state.draftAttachments(for: Self.agent).items.map(\.info) == [Self.info])
     }
 
+    /// New Agent's first prompt that couldn't start (#1454): its tab may be on screen already, with an empty composer.
+    @Test func aSeededPromptReachesTheComposerShownAndOneMadeLater() throws {
+        let window = Window(), drafts = ComposerDrafts()
+        let connection = try Self.connection()
+        let scope = try Self.scope(connection)
+        let shown = drafts.draft(for: Self.agent, scope: scope, scene: window.binding)
+        drafts.seed("fix the bug", for: Self.agent, on: scope.ref, scene: window.binding)
+        #expect(shown.text == "fix the bug")
+        drafts.flush()
+        #expect(window.state.draft(for: Self.agent) == "fix the bug", "a flush doesn't bring the empty text back")
+        drafts.seed("and this", for: Self.other, on: scope.ref, scene: window.binding)
+        #expect(drafts.draft(for: Self.other, scope: scope, scene: window.binding).text == "and this")
+    }
+
     @Test func aReplacedScopeMakesANewDraftFromWhatWasTyped() throws {
         let window = Window(), drafts = ComposerDrafts()
         let connection = try Self.connection()

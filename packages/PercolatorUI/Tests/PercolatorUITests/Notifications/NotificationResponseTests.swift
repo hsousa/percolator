@@ -135,8 +135,8 @@ import UserNotifications
         var replyFailure: (any Error)?
         /// Whether `waitUntilLoaded` sees the store load.
         var loadsOnWait = true
-        func respondToPending(session: SessionID, requestID: String, decision: PermissionDecision) async throws -> PendingResponse { .sent }
-        func replyToPending(session: SessionID, requestID: String, text: String) async throws -> PendingResponse {
+        func respondToPending(session: SessionID, agent: AgentID, requestID: String, decision: PermissionDecision) async throws -> PendingResponse { .sent }
+        func replyToPending(session: SessionID, agent: AgentID, requestID: String, text: String) async throws -> PendingResponse {
             if let replyFailure { throw replyFailure }
             guard loaded else { return .notLoaded }
             guard pending.remove(requestID) != nil else { return .stale }
@@ -158,7 +158,7 @@ import UserNotifications
         let center = FakeCenter()
         let answerer = Answerer()
         let responder = ApprovalResponder(resolve: { $0 == Self.studio ? answerer : nil }, center: center)
-        await responder.reply(host: Self.studio, session: Self.id, request: "q1", text: "use files")
+        await responder.reply(host: Self.studio, session: Self.id, agent: Self.agent, request: "q1", text: "use files")
         #expect(answerer.replies.map(\.2) == ["use files"])
         #expect(center.removed == [HostSession(host: Self.studio, session: Self.id)])
     }
@@ -168,7 +168,7 @@ import UserNotifications
         let answerer = Answerer()
         answerer.loaded = false
         let responder = ApprovalResponder(resolve: { _ in answerer }, center: center)
-        await responder.reply(host: Self.studio, session: Self.id, request: "q1", text: "x")
+        await responder.reply(host: Self.studio, session: Self.id, agent: Self.agent, request: "q1", text: "x")
         #expect(answerer.replies.count == 1)
     }
 
@@ -177,7 +177,7 @@ import UserNotifications
         let answerer = Answerer()
         answerer.pending = []
         let responder = ApprovalResponder(resolve: { _ in answerer }, center: center)
-        await responder.reply(host: Self.studio, session: Self.id, request: "q1", text: "x")
+        await responder.reply(host: Self.studio, session: Self.id, agent: Self.agent, request: "q1", text: "x")
         #expect(answerer.replies.isEmpty)
         #expect(center.removed == [HostSession(host: Self.studio, session: Self.id)])
     }
@@ -185,7 +185,7 @@ import UserNotifications
     @Test func aReplyForAnUnknownHostDoesNothing() async {
         let center = FakeCenter()
         let responder = ApprovalResponder(resolve: { _ in nil }, center: center)
-        await responder.reply(host: Self.studio, session: Self.id, request: "q1", text: "x")
+        await responder.reply(host: Self.studio, session: Self.id, agent: Self.agent, request: "q1", text: "x")
         #expect(center.removed.isEmpty)
     }
 
@@ -240,11 +240,11 @@ import UserNotifications
         answerer.loaded = false
         answerer.loadsOnWait = false
         let responder = ApprovalResponder(resolve: { _ in answerer }, center: center)
-        await responder.reply(host: Self.studio, session: Self.id, request: "q1", text: "x")
+        await responder.reply(host: Self.studio, session: Self.id, agent: Self.agent, request: "q1", text: "x")
         #expect(answerer.replies.isEmpty)
         answerer.loaded = true
         answerer.replyFailure = ProtocolError(code: .invalidRequest, message: "bad")
-        await responder.reply(host: Self.studio, session: Self.id, request: "q1", text: "x")
+        await responder.reply(host: Self.studio, session: Self.id, agent: Self.agent, request: "q1", text: "x")
         #expect(center.removed.isEmpty)
     }
 }

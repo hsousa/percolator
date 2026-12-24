@@ -169,10 +169,10 @@ How-it-works and id lists for shared UI. Invariants: `packages/PercolatorUI/AGEN
 
 ## Transcript search in the palette (#871)
 
-- `TranscriptsPalettePlugin` ("In transcripts", async, after Files): `history.search` per host in scope, 10 hits at the root, 50 scoped. Dropped: `current == false` hits, sessions or agents the client doesn't know, repeats by conversation + position. Archived sessions say "Archived". Only terms under 3 characters: nothing at the root, a hint row scoped (once across hosts).
+- `TranscriptsPalettePlugin` ("In transcripts", async, after Files): `history.search` per host in scope, 10 hits at the root, 50 scoped. Dropped: `current == false` hits, sessions or agents the client doesn't know, repeats by conversation + position. Archived sessions say "Archived", closed agents (`ownedAgents`) "Closed": a pick reopens them (ADR 0056). Only terms under 3 characters: nothing at the root, a hint row scoped (once across hosts).
 - Scopes: `transcripts` (⇥) and `transcripts-agent` (⌘F, `PaletteModel(scope:)`; ⌫/Esc widen to the root). `PaletteContext.scope` is set only for async searches; plugins with no async section in scope aren't asked.
 - ⌘F = `search-transcript` command, `ShortcutScope.agentFocused` (elsewhere the key stays the terminal's or page's).
-- A pick: `PaletteActions.openTranscript` shows the session, opens the agent tab (`WorkspaceActions.openAgentTab`; archived: only a tab already shown, layouts are frozen) then, only if it shows, calls `AgentSurfaceState.show` (`transcript-layout.md` Jump to a message).
+- A pick: `PaletteActions.openTranscript` shows the session, opens the agent tab (`WorkspaceActions.openAgentTab`; a closed agent `agent.reopen`s first; archived: only a tab already shown, layouts are frozen) then, only if it shows, calls `AgentSurfaceState.show` (`transcript-layout.md` Jump to a message).
 - Rows with a `PaletteSnippet` draw it over the subtitle; `recordsUse: false` keeps them out of Recent. UI test `TranscriptSearchUITests`.
 
 ## Browser remote viewer

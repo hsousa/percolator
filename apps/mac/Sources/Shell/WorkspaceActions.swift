@@ -113,12 +113,20 @@ struct WorkspaceActions {
         await show(surface, in: session)
     }
 
-    /// Shows and focuses `agent`'s tab for a transcript jump (#871): a closed one opens, a collapsed region shows. An
+    /// Shows and focuses `agent`'s tab for a transcript jump (#871): a closed agent comes back first (`agent.reopen`, ADR
+    /// 0056), a missing tab opens, a collapsed region shows. An
     /// archived session's layout can't change: only a tab already on screen is selected, else the window says why.
     /// False: the tab couldn't be shown.
     @discardableResult
     func openAgentTab(_ agent: AgentID, in session: Session) async -> Bool {
         let surface = Surface.agent(agent)
+        var session = store.session(session.id) ?? session
+        if session.status != .archived, session.closedAgents?.contains(where: { $0.id == agent }) == true {
+            do { session = try await store.reopenAgent(agent) } catch {
+                scene.errorMessage = ErrorMessage.text(for: error)
+                return false
+            }
+        }
         let layout = session.effectiveLayout
         var target = session
         if session.status == .archived {

@@ -45,7 +45,7 @@ import PercolatorUI
     /// The first prompt couldn't start: it goes back to its agent's composer, the reason in the alert.
     private static func showStartError(of created: CreatedSession, prompt: String?, on host: HostRef, shell: PaletteShell) {
         guard shell.shownHost?.ref == host, let error = created.promptError, let agent = created.agentID else { return }
-        if let prompt { shell.scene.setDraft(prompt, for: agent) }
+        if let prompt { shell.drafts.seed(prompt, for: agent, on: host, scene: shell.$scene) }
         shell.showError(ErrorMessage.text(for: error))
     }
 

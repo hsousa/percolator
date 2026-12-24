@@ -16,7 +16,7 @@ Detail for bullets marked (D): `docs/internals/client.md` section "Invariant det
 - Mismatch drain (#494, hook stores only), drain hold (#1248) (D).
 - `AgentSession.questionDrafts` = the ONE home of a question card's answers (never view `@State`; shared by every window, not persisted); lives only while its request is pending with the draft's questions (pruned in `publish()`).
 - `AgentSession`: one stored conversation, never a second copy. A new `AgentEvent` editing an item or tool result/activity in place must be noted in `ConversationJournal.note`. Read `docs/internals/agent-session.md` before changing publish/fold/`setShown`/the journal.
-- `Session.firstPendingRequest` = the ONE current-request rule (row, notification policy, `currentRequestID`, `respondToPending`).
+- `Session.firstPendingRequest` = the ONE current-request rule of a session as a whole (row, needs-you count); one agent's = `pendingRequest(of:)`. Request ids are an agent's own: answers (`respondToPending`, `replyToPending`) always name the agent.
 - `ProviderInfo.effective(_:)` = ONE rule for UI provider info. `ProviderAvailability` reads RAW `DaemonStore.providers`; empty list = no block. Wording via `ProviderLoss.block`/`explanation`. `ProviderLossTracker`: first non-empty list = baseline per connection; `forget(host:)` on host removal/store replacement. Configured-default sites stay `defaultProvider ?? .claude`.
 - Hierarchy, selection/history, `layout.revealed`/`disk.lowSpace` one-shots, `ClientSceneState.reveal` (D): `ClientSceneState.selection` = session XOR project; client-only; `reveal` = ONE apply rule; `detachSession(DetachConfirmation)` always person-confirmed.
 - Tab drag (macOS 27 SwiftUI): read `docs/internals/client.md` Tab drag before changing drop routing.

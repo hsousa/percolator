@@ -137,6 +137,37 @@ import Testing
         #expect(await items().first?.subtitle == "You · Fix login › Claude · Archived")
     }
 
+    /// ADR 0056: finding a closed agent's conversation is a way to bring it back, so its hits stay and say so.
+    @Test func aClosedAgentsHitsStayAndSaySo() async throws {
+        var closed = session
+        var second = closed.agents[0]
+        second.id = AgentID(host: F.localID, local: "second")
+        closed.closedAgents = [second]
+        source.sessions[.local] = [closed]
+        source.hits[.local] = [hit(1), hit(2, agent: second.id)]
+        let items = await items()
+        #expect(items.map(\.subtitle) == ["You · Fix login › Claude", "You · Fix login › Claude 2 · Closed"])
+        #expect(try #require(items.last).run("open"))
+        #expect(actions.log == ["transcript \(second.id) \(session.id) local @2 login"])
+        // Archived: it comes back once the session is restored, as any of its agents.
+        closed.status = .archived
+        source.sessions[.local] = [closed]
+        #expect(await self.items().last?.subtitle == "You · Fix login › Claude 2 · Archived")
+    }
+
+    @Test func aRowNamesItsAgentAsItsTabDoes() async {
+        var several = session
+        several.agents[0].name = "Reviewer"
+        var second = several.agents[0]
+        second.id = AgentID(host: F.localID, local: "second")
+        second.name = nil
+        second.title = "Fix the tests"
+        several.closedAgents = [second]
+        source.sessions[.local] = [several]
+        source.hits[.local] = [hit(1), hit(2, agent: second.id)]
+        #expect(await items().map(\.subtitle) == ["You · Fix login › Reviewer", "You · Fix login › Fix the tests · Closed"])
+    }
+
     @Test func choosingARowOpensItsAgentAtThePosition() async throws {
         source.sessions[.local] = [session]
         source.hits[.local] = [hit(42)]

@@ -46,7 +46,7 @@ import UserNotifications
         let center = FakeCenter()
         let links = Links()
         let answerer = pending("r1")
-        await responder(answerer, center: center, links: links).respond(host: Self.studio, session: Self.id, request: "r1", allow: true)
+        await responder(answerer, center: center, links: links).respond(host: Self.studio, session: Self.id, agent: Self.agent, request: "r1", allow: true)
         #expect(answerer.answers.map(\.2) == [.allow])
         #expect(links.held == [Self.studio])
         #expect(links.released == [Self.studio])
@@ -58,7 +58,7 @@ import UserNotifications
         let center = FakeCenter()
         let links = Links()
         let responder = responder(NotificationResponseTests.Answerer(), center: center, links: links)
-        await responder.reply(host: Self.studio, session: Self.id, request: "q1", text: "use files")
+        await responder.reply(host: Self.studio, session: Self.id, agent: Self.agent, request: "q1", text: "use files")
         await responder.answerPerson(host: Self.studio, id: "p1", allow: true)
         #expect(links.held == [Self.studio, Self.studio])
         #expect(links.released == [Self.studio, Self.studio])
@@ -67,7 +67,7 @@ import UserNotifications
     @Test func anUnknownHostHoldsNothing() async {
         let center = FakeCenter()
         let links = Links()
-        await responder(nil, center: center, links: links).respond(host: Self.studio, session: Self.id, request: "r1", allow: true)
+        await responder(nil, center: center, links: links).respond(host: Self.studio, session: Self.id, agent: Self.agent, request: "r1", allow: true)
         #expect(links.held.isEmpty)
         #expect(center.posted.isEmpty)
     }
@@ -81,7 +81,7 @@ import UserNotifications
         let answerer = pending("r1")
         answerer.loaded = false
         await responder(answerer, center: center, links: links, budget: .seconds(7))
-            .respond(host: Self.studio, session: Self.id, request: "r1", allow: true)
+            .respond(host: Self.studio, session: Self.id, agent: Self.agent, request: "r1", allow: true)
         #expect(answerer.waits == [.seconds(7)])
         #expect(answerer.answers.isEmpty)
         #expect(links.released == [Self.studio])
@@ -91,13 +91,13 @@ import UserNotifications
         #expect(followUp.body == "Couldn't reach Studio. Tap to answer.")
         #expect(followUp.categoryIdentifier == nil, "no actions: a tap opens the session")
         #expect(followUp.userInfo["live"] == nil, "never withdrawn by a reconcile")
-        #expect(NotificationClick(userInfo: followUp.userInfo) == .session(HostSession(host: Self.studio, session: Self.id)))
-        #expect(followUp.identifier == NotificationContent.identifier(host: Self.studio, session: Self.id), "read with its session")
+        #expect(NotificationClick(userInfo: followUp.userInfo) == .session(HostSession(host: Self.studio, session: Self.id), agent: Self.agent))
+        #expect(followUp.identifier == NotificationContent.identifier(host: Self.studio, session: Self.id, agent: Self.agent), "read with its agent")
     }
 
     @Test func anAlreadyAnsweredRequestSaysSo() async throws {
         let center = FakeCenter()
-        await responder(pending(nil), center: center).respond(host: Self.studio, session: Self.id, request: "r1", allow: false)
+        await responder(pending(nil), center: center).respond(host: Self.studio, session: Self.id, agent: Self.agent, request: "r1", allow: false)
         #expect(try #require(center.posted.first).body == "Already answered elsewhere.")
         #expect(center.removed == [HostSession(host: Self.studio, session: Self.id)])
     }
@@ -105,7 +105,7 @@ import UserNotifications
     /// A newer request replaced the one tapped: its own notification shows; a follow-up would replace it.
     @Test func aStaleTapWithANewerRequestPostsNothing() async {
         let center = FakeCenter()
-        await responder(pending("r2"), center: center).respond(host: Self.studio, session: Self.id, request: "r1", allow: true)
+        await responder(pending("r2"), center: center).respond(host: Self.studio, session: Self.id, agent: Self.agent, request: "r1", allow: true)
         #expect(center.posted.isEmpty)
         #expect(center.removed.isEmpty)
     }
@@ -114,7 +114,7 @@ import UserNotifications
         let center = FakeCenter()
         let answerer = pending("r1")
         answerer.failure = ProtocolError(code: .invalidRequest, message: "no")
-        await responder(answerer, center: center).respond(host: Self.studio, session: Self.id, request: "r1", allow: true)
+        await responder(answerer, center: center).respond(host: Self.studio, session: Self.id, agent: Self.agent, request: "r1", allow: true)
         #expect(try #require(center.posted.first).body == "Couldn't answer on Studio. Tap to answer.")
     }
 
@@ -123,7 +123,7 @@ import UserNotifications
         let center = FakeCenter()
         let answerer = pending("r1")
         answerer.failure = ClientError.connectionClosed
-        await responder(answerer, center: center).respond(host: Self.studio, session: Self.id, request: "r1", allow: true)
+        await responder(answerer, center: center).respond(host: Self.studio, session: Self.id, agent: Self.agent, request: "r1", allow: true)
         #expect(try #require(center.posted.first).body == "Couldn't reach Studio. Tap to answer.")
     }
 
@@ -131,12 +131,12 @@ import UserNotifications
         let center = FakeCenter()
         let answerer = NotificationResponseTests.Answerer()
         answerer.pending = []
-        await responder(answerer, center: center).reply(host: Self.studio, session: Self.id, request: "q1", text: "x")
+        await responder(answerer, center: center).reply(host: Self.studio, session: Self.id, agent: Self.agent, request: "q1", text: "x")
         #expect(try #require(center.posted.last).body == "Reply not sent: already answered elsewhere.")
         answerer.pending = ["q1"]
         answerer.loaded = false
         answerer.loadsOnWait = false
-        await responder(answerer, center: center).reply(host: Self.studio, session: Self.id, request: "q1", text: "x")
+        await responder(answerer, center: center).reply(host: Self.studio, session: Self.id, agent: Self.agent, request: "q1", text: "x")
         #expect(try #require(center.posted.last).body == "Couldn't reach Studio. Tap to answer.")
         #expect(center.posted.count == 2)
     }
@@ -145,7 +145,7 @@ import UserNotifications
         let center = FakeCenter()
         let answerer = pending("r1")
         answerer.loaded = false
-        await responder(answerer, center: center).respond(host: .local, session: Self.id, request: "r1", allow: true)
+        await responder(answerer, center: center).respond(host: .local, session: Self.id, agent: Self.agent, request: "r1", allow: true)
         #expect(try #require(center.posted.first).body == "Couldn't reach This Mac. Tap to answer.")
     }
 
@@ -158,7 +158,7 @@ import UserNotifications
         let clock = ManualClock()
         let answerer = Hanging()
         let responder = responder(answerer, center: center, links: links, clock: clock, budget: .seconds(20))
-        let answering = Task { await responder.respond(host: Self.studio, session: Self.id, request: "r1", allow: true) }
+        let answering = Task { await responder.respond(host: Self.studio, session: Self.id, agent: Self.agent, request: "r1", allow: true) }
         await clock.waitForSleepers()
         #expect(await waitFor { answerer.sent })
         clock.advance(by: .seconds(19))
@@ -180,7 +180,7 @@ import UserNotifications
         private(set) var cancelled = false
         private var continuation: CheckedContinuation<Void, Never>?
         private var finished = false
-        func respondToPending(session: SessionID, requestID: String, decision: PermissionDecision) async throws -> PendingResponse {
+        func respondToPending(session: SessionID, agent: AgentID, requestID: String, decision: PermissionDecision) async throws -> PendingResponse {
             sent = true
             if !finished {
                 await withTaskCancellationHandler {
@@ -191,7 +191,7 @@ import UserNotifications
             }
             return .sent
         }
-        func replyToPending(session: SessionID, requestID: String, text: String) async throws -> PendingResponse { .stale }
+        func replyToPending(session: SessionID, agent: AgentID, requestID: String, text: String) async throws -> PendingResponse { .stale }
         func answerPersonApproval(_ id: String, allow: Bool) async throws {}
         func currentRequestID(session: SessionID, agent: AgentID?) -> String? { nil }
         func waitUntilLoaded(timeout: Duration) async -> Bool { true }

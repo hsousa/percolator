@@ -2,8 +2,8 @@ import Foundation
 import PercolatorClient
 import PercolatorProtocol
 
-/// The palette's "In transcripts" section (#871): `history.search` on each host in scope. A row jumps to its message.
-/// Hits that can't be jumped to (a cleared conversation, a session or agent the client doesn't know) are left out.
+/// The palette's "In transcripts" section (#871): `history.search` on each host in scope. A row jumps to its message; a
+/// closed agent's brings the agent back first (ADR 0056: the only way back but Reopen Closed Tab). Hits that can't be jumped to (a cleared conversation, a session or agent the client doesn't know) are left out.
 @MainActor public final class TranscriptsPalettePlugin: PalettePlugin {
     public static let section = PaletteSection(id: "transcripts", title: paletteText("In transcripts"), order: 70, isAsync: true)
     /// ⇥ on a hit: every transcript of the hosts in scope.
@@ -52,7 +52,7 @@ import PercolatorProtocol
         let sessions = Dictionary(source.sessions(on: host).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var seen = Set<String>()
         return hits.compactMap { hit in
-            guard hit.current, let session = sessions[hit.sessionID], let agent = session.agents.first(where: { $0.id == hit.agentID })
+            guard hit.current, let session = sessions[hit.sessionID], let agent = session.ownedAgents.first(where: { $0.id == hit.agentID })
             else { return nil }
             let id = "transcript:\(host.rawValue):\(hit.conversationID):\(hit.position)"
             guard seen.insert(id).inserted else { return nil }
@@ -68,7 +68,8 @@ import PercolatorProtocol
         let place = "\(session.name) › \(Self.name(of: agent, in: session))"
         let subtitle = [
             Self.speaker(hit.role), place, hit.time?.formatted(.relative(presentation: .named)),
-            session.status == .archived ? paletteText("Archived") : nil,
+            session.status == .archived ? paletteText("Archived")
+                : session.closedAgents?.contains { $0.id == agent.id } == true ? paletteText("Closed") : nil,
         ].compactMap(\.self).joined(separator: " · ")
         return PaletteItem(
             id: id, title: hit.snippet, subtitle: subtitle, symbol: "text.magnifyingglass", section: Self.section.id, host: host,
@@ -89,8 +90,12 @@ import PercolatorProtocol
         }
     }
 
-    /// The agent's provider, numbered when the session has more than one of it.
+    /// What its tab says (`Session.name(of:)`), closed agents counted; without a name of its own its provider, numbered
+    /// when the session has more than one of it.
     private static func name(of agent: Agent, in session: Session) -> String {
+        var session = session
+        if session.closedAgents?.contains(where: { $0.id == agent.id }) == true { session.agents = session.ownedAgents }
+        if let name = session.name(of: agent.id) { return name }
         let provider = agent.resolvedProvider
         let name = provider == .claude ? ProviderDisplay.claudeName : provider.rawValue
         let alike = session.agents.filter { $0.resolvedProvider == provider }

@@ -22,7 +22,14 @@ extension TranscriptTableCoordinator {
         /// The table's state logged with the last new mismatches (`geometryState`), and how many were logged.
         var lastState: String?
         var states = 0
+        /// The checks to come after a switch (`checkGeometryAfterSwitch`), and their clock (tests).
+        var afterSwitch: Task<Void, Never>?
+        var clock: any Clock<Duration> = ContinuousClock()
     }
+
+    /// When the rows are checked after a switch, from the last check: once landings settle, and later for what a check
+    /// in the middle of a change skipped.
+    static let switchCheckDelays: [Duration] = [.seconds(1), .seconds(3)]
 
     /// The table changed its rows' geometry (`event`: what did it).
     func noteGeometryChange(_ event: String) {
@@ -40,6 +47,19 @@ extension TranscriptTableCoordinator {
     func geometryRetargeted() {
         geometryCheck.logged.removeAll()
         noteGeometryChange("retarget")
+        checkGeometryAfterSwitch()
+    }
+
+    /// The rows in view checked with their frames a little after a switch, without waiting for a hover (#1571: a reply
+    /// drawn off its row after a switch, nothing logged). Another switch or the table going away drops them.
+    private func checkGeometryAfterSwitch() {
+        geometryCheck.afterSwitch?.cancel()
+        geometryCheck.afterSwitch = Task { [weak self, clock = geometryCheck.clock] in
+            for delay in Self.switchCheckDelays {
+                do { try await clock.sleep(for: delay) } catch { return }
+                self?.checkGeometry("switch", frames: true)
+            }
+        }
     }
 
     /// What is out of step among the rows in view, one line each: `<row id> <what>: <found>` (points to 0.1). Rows in

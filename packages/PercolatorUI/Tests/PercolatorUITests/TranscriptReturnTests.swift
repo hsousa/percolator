@@ -461,6 +461,28 @@ import Testing
         #expect(opened.coordinator.counters.geometryMismatches == 1)
     }
 
+    /// After a switch the row views' frames are checked without a hover (#1571).
+    @Test func aRowViewAwayFromItsRectIsFoundAfterASwitch() async throws {
+        let opened = try await Opened(Rows.proseRows(12))
+        let coordinator = opened.coordinator
+        let clock = ManualClock()
+        coordinator.geometryCheck.clock = clock
+        let rowsB = TranscriptRetargetTests.rowsB(0 ..< 20)
+        await opened.warmB(rowsB)
+        opened.retarget(to: rowsB)
+        await opened.settle()
+        await clock.waitForSleepers()
+        let table = try #require(opened.probe.table)
+        let row = try #require(coordinator.tableRow(forID: "b-19"))
+        try #require(table.rowView(atRow: row, makeIfNecessary: false)).frame.origin.y += 40
+        #expect(coordinator.counters.geometryMismatches == 0)
+
+        clock.advance(by: TranscriptTableCoordinator.switchCheckDelays[0])
+
+        #expect(await waitUntil { coordinator.counters.geometryMismatches == 1 })
+        #expect(coordinator.geometryCheck.logged.contains { $0.hasPrefix("b-19 row view:") })
+    }
+
     /// A mismatch is logged with the table's state (#1241: row views offset uniformly, not reproduced in tests): its
     /// tiling, the clip's bounds, the last offset set and the layout contexts, once per check that found something new.
     @Test func aMismatchIsLoggedWithTheTablesState() async throws {

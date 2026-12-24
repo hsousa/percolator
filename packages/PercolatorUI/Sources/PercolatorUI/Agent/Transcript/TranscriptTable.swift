@@ -243,6 +243,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         ]
         for name in names { center.removeObserver(self, name: name, object: nil) }
         stopObservingWindow()
+        geometryCheck.afterSwitch?.cancel()
         core.close()
         wheelRouter.stop()
         chrome.pointerInWindow = nil

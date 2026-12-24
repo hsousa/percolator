@@ -1,0 +1,1 @@
+INTERNAL mac: Transcript row frames are checked and logged after a session switch. (#1571)

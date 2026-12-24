@@ -29,6 +29,9 @@ import PercolatorProtocol
         session.terminals = [TerminalInfo(id: TerminalID(host: Fixtures.host, local: "t"), name: long, command: nil, cwd: "/", createdAt: .distantPast)]
         session.browserTabs = [BrowserTab(id: BrowserTabID(host: Fixtures.host, local: "b"), url: "https://a.test/", title: hostile)]
         session.agents[0].outcome = SessionOutcome(state: .blocked, summary: hostile, at: .distantPast)
+        session.agents[0].name = hostile
+        session.agents[0].title = long
+        session.closedAgents = [Agent(id: AgentID(host: Fixtures.host, local: "closed"), conversationID: nil, previousConversationIDs: [], name: hostile)]
         session.panelTabs = [PanelTab(id: PanelTabID(host: Fixtures.host, local: "pn"), panel: "prs", title: hostile, badge: PanelBadge(text: hostile))]
         return session
     }
@@ -76,6 +79,8 @@ import PercolatorProtocol
         #expect(mirrored?.panelTabs?.map(\.badge?.text) == ["Evil"])
         #expect(mirrored?.outcome?.summary == "Evil")
         #expect(mirrored?.outcome?.state == .blocked)
+        #expect(mirrored?.agents.map(\.name) == ["Evil"] && mirrored?.agents.map(\.title) == [Self.cut])
+        #expect(mirrored?.closedAgents?.map(\.name) == ["Evil"])
         #expect(groupNames(store) == ["Evil"])
         #expect(store.accounts.map(\.label) == ["Evil"])
         #expect(store.accounts.map(\.orgName) == [Self.cut])

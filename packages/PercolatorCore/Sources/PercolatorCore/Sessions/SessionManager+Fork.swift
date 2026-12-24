@@ -61,7 +61,7 @@ extension SessionManager {
         let timestamp = now()
         let forked = Agent(
             id: forkedID, conversationID: conversationID, previousConversationIDs: [], settings: agent.settings,
-            provider: agent.provider, accountID: agent.accountID
+            provider: agent.provider, accountID: agent.accountID, title: agent.title
         )
         let session = Session(
             id: SessionID(host: hostID), projectID: project.id, name: name, workspace: workspace, status: .idle, agents: [forked],

@@ -143,6 +143,21 @@ import PercolatorProtocol
         await rig.teardown()
     }
 
+    /// #1454: an agent added with its own mode is judged like a new session's.
+    @Test func anAddedAgentsLooserModeIsThePersons() async throws {
+        let rig = try await Rig.make()
+        let session = try await rig.f.rootSession()
+        func add(_ mode: String?) -> Request {
+            .agentCreate(AgentCreateParams(sessionID: session.id, prompt: "p", settings: mode.map { AgentSettings(permissionMode: $0) }))
+        }
+        #expect(await rig.handler.personOnly(add("bypassPermissions"))
+            == .approvable(summary: "Add an agent to “main” with the permission mode bypassPermissions"))
+        #expect(await rig.handler.personOnly(add("plan")) == nil)
+        #expect(await rig.handler.personOnly(add(nil)) == nil)
+        #expect(Self.isApprovable(PersonOnly.candidate(add("plan"))))
+        await rig.teardown()
+    }
+
     @Test func anUnknownAgentIsLeftToTheHandler() async throws {
         let rig = try await Rig.make()
         #expect(await rig.handler.personOnly(rig.settings(AgentID(host: ManagerFixture.host, local: "nope"), "bypassPermissions")) == nil)

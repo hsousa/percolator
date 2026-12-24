@@ -28,6 +28,8 @@ public enum PersonOnly: Hashable, Sendable {
         case .agentSetSettings: .approvable(summary: "Change an agent's permission mode")
         case .sessionCreate(let params) where params.settings?.permissionMode != nil:
             .approvable(summary: "Create a session with its own permission mode")
+        case .agentCreate(let params) where params.settings?.permissionMode != nil:
+            .approvable(summary: "Add an agent with its own permission mode")
         case .projectUpdateSetting(let params) where params.key == .permissionMode:
             .approvable(summary: "Change a project's default permission mode")
         case .hostSetUserShims(let params):

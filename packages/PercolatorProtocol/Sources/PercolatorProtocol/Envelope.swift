@@ -121,6 +121,14 @@ public enum Request: Sendable, Equatable {
     case historyRead(HistoryReadParams)
     /// `agent.clear`: the agent starts a fresh Claude session in the same tab; answered with `.agent`. Added in 30.
     case agentClear(AgentTarget)
+    /// Adds an agent to a session and sends it its first prompt; answered with `sessionCreated`. Added in 225 (#1454).
+    case agentCreate(AgentCreateParams)
+    /// Closes an agent and its tabs, keeping its record in `Session.closedAgents`; answered with `session`. Added in 225.
+    case agentClose(AgentCloseParams)
+    /// Brings a closed agent back with its tab, its queue paused; answered with `session`. Added in 225.
+    case agentReopen(AgentTarget)
+    /// Names an agent; answered with `session`. Added in 225.
+    case agentRename(AgentRenameParams)
     /// `agent.setProvider`: move an agent that has no conversation to another provider; answered with `.agent`. Added in 85
     /// (#457).
     case agentSetProvider(AgentSetProviderParams)
@@ -455,6 +463,10 @@ public enum Request: Sendable, Equatable {
         case .historySearch: "history.search"
         case .historyRead: "history.read"
         case .agentClear: "agent.clear"
+        case .agentCreate: "agent.create"
+        case .agentClose: "agent.close"
+        case .agentReopen: "agent.reopen"
+        case .agentRename: "agent.rename"
         case .agentSetProvider: "agent.setProvider"
         case .agentCompact: "agent.compact"
         case .agentQueueSendNow: "agent.queueSendNow"
@@ -672,6 +684,10 @@ public enum Request: Sendable, Equatable {
         case .vmImageDelete(let params): try container.encode(params, forKey: key)
         case .vmImageSetup(let params): try container.encode(params, forKey: key)
         case .agentClear(let params): try container.encode(params, forKey: key)
+        case .agentCreate(let params): try container.encode(params, forKey: key)
+        case .agentClose(let params): try container.encode(params, forKey: key)
+        case .agentReopen(let params): try container.encode(params, forKey: key)
+        case .agentRename(let params): try container.encode(params, forKey: key)
         case .agentSetProvider(let params): try container.encode(params, forKey: key)
         case .agentCompact(let params): try container.encode(params, forKey: key)
         case .agentQueueSendNow(let params): try container.encode(params, forKey: key)
@@ -862,6 +878,10 @@ public enum Request: Sendable, Equatable {
         case "history.search": .historySearch(try container.decode(HistorySearchParams.self, forKey: key))
         case "history.read": .historyRead(try container.decode(HistoryReadParams.self, forKey: key))
         case "agent.clear": .agentClear(try container.decode(AgentTarget.self, forKey: key))
+        case "agent.create": .agentCreate(try container.decode(AgentCreateParams.self, forKey: key))
+        case "agent.close": .agentClose(try container.decode(AgentCloseParams.self, forKey: key))
+        case "agent.reopen": .agentReopen(try container.decode(AgentTarget.self, forKey: key))
+        case "agent.rename": .agentRename(try container.decode(AgentRenameParams.self, forKey: key))
         case "agent.setProvider": .agentSetProvider(try container.decode(AgentSetProviderParams.self, forKey: key))
         case "agent.compact": .agentCompact(try container.decode(AgentCompactParams.self, forKey: key))
         case "agent.queueSendNow": .agentQueueSendNow(try container.decode(QueuedPromptTarget.self, forKey: key))

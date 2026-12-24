@@ -424,7 +424,7 @@ actor AccountService {
     /// The account exists, has never signed in and no session pins it.
     private func looksNew(_ id: AccountID) async -> Bool {
         guard let account = await store.account(id), account.email == nil else { return false }
-        return await !state.snapshot.sessions.contains { $0.agents.contains { $0.accountID == id } }
+        return await !state.snapshot.sessions.contains { $0.ownedAgents.contains { $0.accountID == id } }
     }
 
     private func loginEnded(_ id: AccountID, _ end: AccountLoginEnd, removable: Bool) async {

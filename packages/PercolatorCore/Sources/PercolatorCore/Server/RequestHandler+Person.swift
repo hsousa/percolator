@@ -29,7 +29,12 @@ extension RequestHandler {
                 return true
             }
         case .sessionCreate(let params):
-            return await createModeLoosen(params)
+            return await createModeLoosen(params.settings, provider: params.provider, in: params.projectID) { "Create a session in \($0)" }
+        case .agentCreate(let params):
+            guard let session = await store.session(params.sessionID) else { return nil }
+            return await createModeLoosen(params.settings, provider: params.provider, in: session.projectID) { _ in
+                "Add an agent to \(PersonOnly.quoted(session.name, or: "a session"))"
+            }
         case .remoteConfigure(let params):
             guard let remote else { return nil }
             let old = remote.current
@@ -41,14 +46,17 @@ extension RequestHandler {
         }
     }
 
-    /// #866: a create's own settings (`SessionCreateParams.settings`) judged like a pick on the agent it would make: its
+    /// #866: a create's own settings (`SessionCreateParams.settings`, `AgentCreateParams.settings`) judged like a pick on the agent it would make: its
     /// resolved mode with them against without them (the provider the create would run, the project's layers). No mode
     /// in them, or an unknown project (the handler refuses), is open.
-    private func createModeLoosen(_ params: SessionCreateParams) async -> PersonOnly? {
-        guard let settings = params.settings, settings.permissionMode != nil,
-              let project = await store.project(params.projectID) else { return nil }
+    /// `summary`: what is made, given the project's quoted name.
+    private func createModeLoosen(
+        _ settings: AgentSettings?, provider requested: ProviderID?, in projectID: ProjectID, summary: (String) -> String
+    ) async -> PersonOnly? {
+        guard let settings, settings.permissionMode != nil,
+              let project = await store.project(projectID) else { return nil }
         let fallback = await manager.usableDefaultProvider(of: project)
-        let provider = params.provider ?? fallback ?? .claude
+        let provider = requested ?? fallback ?? .claude
         let bare = Agent(id: AgentID(host: hostID), conversationID: nil, previousConversationIDs: [], provider: provider)
         var picked = bare
         picked.settings = settings
@@ -57,7 +65,7 @@ extension RequestHandler {
         let after = await agents.resolvedSettings(for: picked, config: config).permissionMode
         guard PersonOnly.loosens(from: before, to: after) else { return nil }
         let mode = PersonOnly.modeName(after).map { " with the permission mode \($0)" } ?? ""
-        return .approvable(summary: "Create a session in \(PersonOnly.quoted(project.name, or: "a project"))\(mode)")
+        return .approvable(summary: summary(PersonOnly.quoted(project.name, or: "a project")) + mode)
     }
 
     /// The agent's effective permission mode after `change` against before it (project and global layers included:

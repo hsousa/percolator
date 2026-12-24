@@ -420,6 +420,11 @@ import PercolatorProtocol
             .historySearch(HistorySearchParams(query: "needle", sessionID: SessionID(host: HostID(rawValue: "away"), local: "s"))),
             .historyRead(HistoryReadParams(agentID: AgentID(host: HostID(rawValue: "away"), local: "a"))),
             .agentClear(target),
+            // #1454: the person's; an agent gets its own way to add one, behind consent.
+            .agentCreate(AgentCreateParams(sessionID: session, prompt: "hi")),
+            .agentClose(AgentCloseParams(agentID: agent, force: true)),
+            .agentReopen(target),
+            .agentRename(AgentRenameParams(agentID: agent, name: "n")),
             .agentSetProvider(AgentSetProviderParams(agentID: agent, provider: .codex)),
             // Allowed only for the caller's own agent (`agentCompactIsAllowedForTheCallersOwnAgentOnly`): another's is denied.
             .agentCompact(AgentCompactParams(agentID: rig.other.agents[0].id)),
@@ -658,6 +663,10 @@ import PercolatorProtocol
         case .agentUnsubscribe: 28
         case .agentHistory: 29
         case .agentClear: 30
+        case .agentCreate: 208
+        case .agentClose: 209
+        case .agentReopen: 210
+        case .agentRename: 211
         case .agentQueueSendNow: 31
         case .agentQueueCancel: 32
         case .agentQueueTake: 33

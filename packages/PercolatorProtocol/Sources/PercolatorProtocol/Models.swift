@@ -372,6 +372,11 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
     /// What this agent reported (`session.report`); nil until it does and after its next turn starts. Added in 225 (#1454).
     public var outcome: SessionOutcome?
 
+    /// The name the person gave the agent; nil when they gave none (`Session.name(of:)` decides what shows). Added in 225 (#1454).
+    public var name: String?
+    /// The daemon's own name for the agent, from its conversation's first prompt; nil before one. Added in 225 (#1454).
+    public var title: String?
+
     /// `provider`, with nil read as Claude.
     public var resolvedProvider: ProviderID { provider ?? .claude }
 
@@ -385,7 +390,7 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         settings: AgentSettings? = nil, effective: AgentSettings? = nil, context: ContextUsage? = nil, runningTasks: Int? = nil,
         provider: ProviderID? = nil, turnStartedAt: Date? = nil, pendingRequest: PendingRequestSummary? = nil,
         modelProblem: AgentModelProblem? = nil, deliversMidTurn: Bool? = nil, accountID: AccountID? = nil, unread: Bool = false,
-        outcome: SessionOutcome? = nil
+        outcome: SessionOutcome? = nil, name: String? = nil, title: String? = nil
     ) {
         self.id = id
         self.conversationID = conversationID
@@ -405,11 +410,13 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         self.accountID = accountID
         self.unread = unread
         self.outcome = outcome
+        self.name = name
+        self.title = title
     }
 
     fileprivate enum CodingKeys: String, CodingKey {
         case id, conversationID, previousConversationIDs, lastExit, turn, limit, settings, effective, context, runningTasks, provider
-        case turnStartedAt, pendingRequest, modelProblem, deliversMidTurn, accountID, unread, outcome
+        case turnStartedAt, pendingRequest, modelProblem, deliversMidTurn, accountID, unread, outcome, name, title
         /// Read only: the names before #220, still found in older state files and from older peers.
         case legacyConversationID = "claudeSessionID", legacyPreviousConversationIDs = "previousClaudeSessionIDs"
     }
@@ -439,6 +446,8 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         accountID = try container.decodeIfPresent(AccountID.self, forKey: .accountID)
         unread = (try? container.decodeIfPresent(Bool.self, forKey: .unread)) == true
         outcome = (try? container.decodeIfPresent(SessionOutcome.self, forKey: .outcome)) ?? nil
+        name = (try? container.decodeIfPresent(String.self, forKey: .name)) ?? nil
+        title = (try? container.decodeIfPresent(String.self, forKey: .title)) ?? nil
         // Missing or null is Claude; any other non-string is an unknown provider (never Claude, never a failed file).
         if (try? container.decodeNil(forKey: .provider)) ?? true {
             provider = nil
@@ -469,6 +478,8 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         // Always written: its presence says the agent carries its own state (`Session.init(from:)`).
         try container.encode(unread, forKey: .unread)
         try container.encodeIfPresent(outcome, forKey: .outcome)
+        try container.encodeIfPresent(name, forKey: .name)
+        try container.encodeIfPresent(title, forKey: .title)
     }
 }
 
@@ -494,7 +505,11 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
     public var name: String
     public var workspace: Workspace
     public var status: SessionStatus
+    /// The live agents, all equal, in the order they were added; may be empty (ADR 0056).
     public var agents: [Agent]
+    /// The agents closed with `agent.close`, oldest first: their conversations and queues are kept for `agent.reopen`. Nil
+    /// when none. Added in 225 (#1454).
+    public var closedAgents: [Agent]?
     public var terminals: [TerminalInfo]
     public var createdAt: Date
     public var lastActivityAt: Date
@@ -551,7 +566,8 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         xcode: String? = nil,
         plan: SpawnPlan? = nil,
         spawnGrant: PlanApproval? = nil,
-        startHead: String? = nil
+        startHead: String? = nil,
+        closedAgents: [Agent]? = nil
     ) {
         self.id = id
         self.projectID = projectID
@@ -575,11 +591,12 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         self.plan = plan
         self.spawnGrant = spawnGrant
         self.startHead = startHead
+        self.closedAgents = closedAgents
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt, layout, unread, accountID, namePending, retitle, git, browserTabs,
-            simulatorTabs, previewTabs, panelTabs, outcome, parentID, xcode, plan, spawnGrant, startHead
+            simulatorTabs, previewTabs, panelTabs, outcome, parentID, xcode, plan, spawnGrant, startHead, closedAgents
     }
 
     /// Tolerant: state files and peers that predate `terminals` decode it as empty.
@@ -608,6 +625,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         plan = (try? container.decodeIfPresent(SpawnPlan.self, forKey: .plan)) ?? nil
         spawnGrant = (try? container.decodeIfPresent(PlanApproval.self, forKey: .spawnGrant)) ?? nil
         startHead = ((try? container.decodeIfPresent(String.self, forKey: .startHead)) ?? nil).flatMap { DiffCommit.isValidSHA($0) ? $0 : nil }
+        closedAgents = (try? container.decodeIfPresent([Agent].self, forKey: .closedAgents)) ?? nil
         try adoptSessionWideState(from: container)
     }
 
@@ -656,6 +674,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         try container.encodeIfPresent(plan, forKey: .plan)
         try container.encodeIfPresent(spawnGrant, forKey: .spawnGrant)
         try container.encodeIfPresent(startHead, forKey: .startHead)
+        try container.encodeIfPresent(closedAgents, forKey: .closedAgents)
     }
 }
 
@@ -665,12 +684,11 @@ extension Session {
 }
 
 extension Session {
-    /// The agent the session was created with. Its tab is permanent: not stored, derived from creation order.
     public var coreAgentID: AgentID? { agents.first?.id }
 
-    /// False for the core agent's tab; every other tab can be closed.
+    /// Whether `layout.apply` may close the tab: any but an agent's, which goes with its agent (`agent.close`).
     public func canClose(_ surface: Surface) -> Bool {
-        if case .agent(let id) = surface { return id != coreAgentID }
+        if case .agent = surface { return false }
         return true
     }
 }

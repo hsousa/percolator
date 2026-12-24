@@ -38,7 +38,7 @@ extension AgentSupervisor {
     func requirePending(_ agent: AgentID) async throws {
         guard let attachmentStore else { throw Self.attachmentsUnavailable }
         try AttachmentService.checkPendingShape(agent, host: attachmentStore.host)
-        if await store.session(containingAgent: agent) != nil {
+        if await store.session(owningAgent: agent) != nil {
             throw ProtocolError(code: .invalidRequest, message: "\(agent) is an existing agent, not a pending one")
         }
     }

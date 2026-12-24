@@ -665,25 +665,31 @@ actor AgentSupervisor {
     /// seeds the conversation read-only from the store and the idle sweep drops it again. That is why an open
     /// `AgentSession` resubscribes after `streamDropped`.
     func forget(_ agentIDs: [AgentID]) async {
-        for id in agentIDs {
-            limitTimers.removeValue(forKey: id)?.task.cancel()
-            dropHeldUnread(agent: id)
-            await idleCompactor.cancel(id)
-            cacheTTLs[id] = nil
-            // A change in flight ends with the stop below (its control requests fail at once) and finds no runner after it.
-            settingsQueue[id] = nil
-            pendingWindows[id] = nil
-            settingsBaselines[id] = nil
-            await runners[id]?.stop()
-            agentsInTurn.remove(id)
-            silentTurns.remove(id)
-            runners[id] = nil
-            books[id] = nil
-            await mcp?.tokens.revoke(agent: id)
-            if let session = await store.session(containingAgent: id) { dropQueue(id, in: session) } else { queues[id] = nil }
-            hub.remove(id)
-            touchedIndexes[id] = nil
+        for id in agentIDs { await close(id, dropsQueue: true) }
+    }
+
+    /// Ends everything live about an agent that left its session (`agent.close`, or `forget`): its process, timers, tool
+    /// token and its followers' streams. Its queue stays unless `dropsQueue` (its followers are then told, before their streams end).
+    func close(_ id: AgentID, dropsQueue: Bool = false) async {
+        limitTimers.removeValue(forKey: id)?.task.cancel()
+        dropHeldUnread(agent: id)
+        await idleCompactor.cancel(id)
+        cacheTTLs[id] = nil
+        // A change in flight ends with the stop below (its control requests fail at once) and finds no runner after it.
+        settingsQueue[id] = nil
+        pendingWindows[id] = nil
+        settingsBaselines[id] = nil
+        await runners[id]?.stop()
+        agentsInTurn.remove(id)
+        silentTurns.remove(id)
+        runners[id] = nil
+        books[id] = nil
+        await mcp?.tokens.revoke(agent: id)
+        if dropsQueue {
+            if let session = await store.session(owningAgent: id) { dropQueue(id, in: session) } else { queues[id] = nil }
         }
+        hub.remove(id)
+        touchedIndexes[id] = nil
     }
 
     // MARK: Internals

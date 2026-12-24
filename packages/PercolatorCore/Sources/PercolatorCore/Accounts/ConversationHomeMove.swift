@@ -52,7 +52,7 @@ enum ConversationHomeMove {
         var items: Set<Item> = []
         var unprepared = 0
         for session in sessions {
-            for agent in session.agents {
+            for agent in session.ownedAgents {
                 let provider = agent.provider ?? .claude
                 let ids = agent.previousConversationIDs + [agent.conversationID].compactMap(\.self)
                 guard !ids.isEmpty else { continue }

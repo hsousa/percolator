@@ -339,7 +339,10 @@ public enum ProtocolVersion {
 ///      (`PanelComparison`, `PanelFileChange`); `PanelInfo.customization` and `PanelView.customization` (optional, lossy)
 /// 225: an agent's own account, unread mark and outcome (#1454, ADR 0056): `Agent.accountID|unread|outcome` (`unread` always
 ///      sent; the session-level ones stay on the wire, derived, for older peers), `SetAccountParams.agentID` and
-///      `session.markSeen` `SessionSeenParams.agentID` (optional, strict)
+///      `session.markSeen` `SessionSeenParams.agentID` (optional, strict); several equal agents in one session: `agent.create`
+///      (`AgentCreateParams`) -> `sessionCreated`, `agent.close` (`AgentCloseParams`; a working agent without `force` is
+///      `workRunning`), `agent.reopen` (`AgentTarget`) and `agent.rename` (`AgentRenameParams`) -> `session`, all person only;
+///      `Session.closedAgents` (optional, lossy), `Agent.name|title` (optional)
     public static let current = 225
     /// The first version whose Mac app draws `panel.render` (#1427, ADR 0052).
     public static let panelRender = 211

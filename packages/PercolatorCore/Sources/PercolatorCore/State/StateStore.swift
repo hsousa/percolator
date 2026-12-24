@@ -351,6 +351,11 @@ public actor StateStore {
         sessionsByID.values.first { $0.agents.contains { $0.id == id } }
     }
 
+    /// The session `id` belongs to, open or closed (`Session.ownedAgents`): who owns its conversation, queue and files.
+    public func session(owningAgent id: AgentID) -> Session? {
+        sessionsByID.values.first { $0.ownedAgents.contains { $0.id == id } }
+    }
+
     public func session(containingTerminal id: TerminalID) -> Session? {
         sessionsByID.values.first { $0.terminals.contains { $0.id == id } }
     }

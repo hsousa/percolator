@@ -294,7 +294,7 @@ public struct RequestHandler: RequestHandling {
                 // Answered by the person gate (`PersonConnections.admit`); without one nothing raises approvals.
                 return .failure(ProtocolError(code: .notFound, message: "No such approval"))
             case .agentPrompt, .agentInterrupt, .agentRespond, .agentHistory, .historySearch, .historyRead, .agentClear,
-                .agentSetProvider, .agentSetSettings, .agentCompact, .taskOutput, .taskStop:
+                .agentCreate, .agentClose, .agentReopen, .agentRename, .agentSetProvider, .agentSetSettings, .agentCompact, .taskOutput, .taskStop:
                 return try await handleAgent(request)
             case .agentSubscribe, .agentUnsubscribe, .terminalSubscribe, .terminalUnsubscribe, .diffSubscribe, .diffUnsubscribe, .filesSubscribe,
                 .filesUnsubscribe, .filesWatch, .filesUnwatch, .editorOpen, .editorEdit, .editorClose, .editorSaveCopy, .editorSelect, .portsSubscribe, .portsUnsubscribe, .slotsSubscribe, .slotsUnsubscribe,
@@ -441,6 +441,14 @@ public struct RequestHandler: RequestHandling {
             return .historyRead(await named(try await agents.readHistory(params).page))
         case .agentClear(let target):
             return .agent(try await manager.clearAgent(target))
+        case .agentCreate(let params):
+            return .sessionCreated(try await manager.createAgent(params))
+        case .agentClose(let params):
+            return .session(try await manager.closeAgent(params))
+        case .agentReopen(let target):
+            return .session(try await manager.reopenAgent(target))
+        case .agentRename(let params):
+            return .session(try await manager.renameAgent(params))
         case .agentSetProvider(let params):
             return .agent(try await manager.setAgentProvider(params))
         case .agentSetSettings(let params):

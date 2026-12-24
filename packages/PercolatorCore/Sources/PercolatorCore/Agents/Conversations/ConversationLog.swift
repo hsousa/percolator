@@ -88,8 +88,8 @@ actor ConversationLog {
     /// The owner lookup over the daemon's sessions: the session holding the agent, its project and the agent's provider.
     static func owners(in store: StateStore) -> OwnerLookup {
         { [weak store] agent in
-            guard let session = await store?.session(containingAgent: agent),
-                  let found = session.agents.first(where: { $0.id == agent }) else { return nil }
+            guard let session = await store?.session(owningAgent: agent),
+                  let found = session.ownedAgents.first(where: { $0.id == agent }) else { return nil }
             let owner = ConversationOwner(
                 agentID: agent.description, sessionID: session.id.description, projectID: session.projectID.description,
                 provider: found.resolvedProvider.rawValue

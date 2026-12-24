@@ -37,6 +37,8 @@ extension SessionManager {
         let id = session.id
         while isOperationHeld(id) {
             await duringClaim?()
+            // Another agent's prompt is starting (ADR 0056): agents of a session never refuse each other's.
+            if let other = promptingAgents[id], other != agentID { return await waitForOperation(on: id) }
             if queueOperations.contains(id) { return await waitForOperation(on: id) }
             if await !agents.queue(of: agentID, in: session).isEmpty { return await waitForOperation(on: id) }
             if isOperationHeld(id), !queueOperations.contains(id) { throw await busyError(id) }
@@ -67,6 +69,7 @@ extension SessionManager {
             // A request can wait with no turn running (a background task's): denied before the message starts one.
             if let declining { _ = await agents.decline(declining, of: agentID) }
             try await agents.startTurn(text, attachments: attachments, agent: agentID, in: session, project: project, origin: origin, next: next)
+            if origin == nil { await titleAgent(agentID, from: text, in: session) }
             return
         }
         queueOperations.insert(session.id)

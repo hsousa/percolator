@@ -2450,7 +2450,7 @@ extension WireSurfaceTests {
         ],
         225: [
             "Session": [
-                "accountID", "agents", "browserTabs", "createdAt", "git", "id", "lastActivityAt", "layout", "name", "namePending", "panelTabs", "previewTabs", "projectID",
+                "accountID", "agents", "browserTabs", "closedAgents", "createdAt", "git", "id", "lastActivityAt", "layout", "name", "namePending", "panelTabs", "previewTabs", "projectID",
                 "retitle", "simulatorTabs", "status", "terminals", "unread", "workspace", "xcode",
             ],
             "SessionCreateParams": ["accountID", "agentID", "attachments", "autoName", "name", "projectID", "prompt", "provider", "settings", "workspace"],
@@ -2483,6 +2483,7 @@ extension WireSurfaceTests {
         session.previewTabs = [PreviewTab(id: PreviewTabID(host: host, local: "pv"), path: "a.md")]
         session.panelTabs = [PanelTab(id: PanelTabID(host: host, local: "pn"), panel: "prs")]
         session.xcode = "27C5050"
+        session.closedAgents = [agent]
         let current = try [
             "Session": keys(session),
             "SessionCreateParams": keys(SessionCreateParams(

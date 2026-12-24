@@ -92,6 +92,10 @@ import Testing
         case .historySearch: "history.search"
         case .historyRead: "history.read"
         case .agentClear: "agent.clear"
+        case .agentCreate: "agent.create"
+        case .agentClose: "agent.close"
+        case .agentReopen: "agent.reopen"
+        case .agentRename: "agent.rename"
         case .agentSetProvider: "agent.setProvider"
         case .agentCompact: "agent.compact"
         case .agentQueueSendNow: "agent.queueSendNow"
@@ -914,6 +918,10 @@ import Testing
             .historySearch(HistorySearchParams(query: "q")),
             .historyRead(HistoryReadParams()),
             .agentClear(target),
+            .agentCreate(AgentCreateParams(sessionID: SessionID(host: agent.host, local: "s"), prompt: "p")),
+            .agentClose(AgentCloseParams(agentID: agent)),
+            .agentReopen(target),
+            .agentRename(AgentRenameParams(agentID: agent, name: "n")),
             .agentSetProvider(AgentSetProviderParams(agentID: agent, provider: .codex)),
             .agentCompact(AgentCompactParams(agentID: agent, focus: nil, minTokens: nil)),
             .agentQueueSendNow(QueuedPromptTarget(agentID: agent, id: "q")),

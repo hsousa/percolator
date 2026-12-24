@@ -71,7 +71,7 @@ extension SessionManager {
             let agentIDs = session.agents.map(\.id)
             await agents.stop(agentIDs)
             await stopTerminals(of: session.id)
-            await agents.forget(agentIDs)
+            await agents.forget(agentIDs + (session.closedAgents ?? []).map(\.id))
             await namer?.cancel(session: session.id)
         }
         let kept = removeWorktrees ? await removeOwnedWorktrees(of: sessions, in: project) : []

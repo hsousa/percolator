@@ -37,6 +37,7 @@ enum RemoteNames {
         switch response {
         case .project(let project): .project(clean(project))
         case .session(let session): .session(clean(session))
+        case .agent(let agent): .agent(clean(agent))
         case .sessionCreated(let created): .sessionCreated(SessionCreated(session: clean(created.session), promptError: created.promptError))
         case .sidebarLayout(let layout): .sidebarLayout(clean(layout))
         case .accounts(let accounts): .accounts(accounts.map(clean))
@@ -133,13 +134,21 @@ enum RemoteNames {
         session.browserTabs = session.browserTabs?.map(clean)
         // #1419: a panel tab's title and badge come from a remote panel program.
         session.panelTabs = session.panelTabs?.map(clean)
-        // #698: the agent's one-line report is shown in the sidebar tooltip.
-        for index in session.agents.indices {
-            guard var outcome = session.agents[index].outcome else { continue }
-            outcome.summary = DeviceName.cleaned(outcome.summary)
-            session.agents[index].outcome = outcome
-        }
+        session.agents = session.agents.map(clean)
+        session.closedAgents = session.closedAgents?.map(clean)
         return session
+    }
+
+    static func clean(_ agent: Agent) -> Agent {
+        var agent = agent
+        agent.name = agent.name.map(DeviceName.cleaned)
+        agent.title = agent.title.map(DeviceName.cleaned)
+        // #698: the agent's one-line report is shown in the sidebar tooltip.
+        if var outcome = agent.outcome {
+            outcome.summary = DeviceName.cleaned(outcome.summary)
+            agent.outcome = outcome
+        }
+        return agent
     }
 
     static func clean(_ tab: BrowserTab) -> BrowserTab {

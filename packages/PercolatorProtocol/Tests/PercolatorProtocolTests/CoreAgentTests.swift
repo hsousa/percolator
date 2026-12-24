@@ -15,11 +15,11 @@ import Testing
         )
     }
 
-    @Test func theFirstAgentIsTheCoreAndItsTabCannotClose() {
+    /// ADR 0056: no agent is special, and an agent's tab closes with its agent (`agent.close`), never as a layout change.
+    @Test func noAgentsTabClosesAsALayoutChange() {
         let session = Self.session(agents: [Self.core, Self.extra])
-        #expect(session.coreAgentID == Self.core)
         #expect(!session.canClose(.agent(Self.core)))
-        #expect(session.canClose(.agent(Self.extra)))
+        #expect(!session.canClose(.agent(Self.extra)))
         #expect(session.canClose(.tasks(Self.core)))
         #expect(session.canClose(.diff))
     }
@@ -30,9 +30,10 @@ import Testing
         #expect(session.canClose(.unknown(kind: "home", id: nil)))
     }
 
-    @Test func aSessionWithoutAgentsHasNoCore() {
+    @Test func aSessionWithoutAgentsHasNothingToShowAndSurvivesTheWire() throws {
         let session = Self.session(agents: [])
-        #expect(session.coreAgentID == nil)
-        #expect(session.canClose(.agent(Self.core)))
+        #expect(session.effectiveLayout.main.isEmpty)
+        #expect(!session.unread && session.outcome == nil && session.soleAgent == nil)
+        #expect(try PercolatorJSON.decoder().decode(Session.self, from: PercolatorJSON.encoder().encode(session)) == session)
     }
 }

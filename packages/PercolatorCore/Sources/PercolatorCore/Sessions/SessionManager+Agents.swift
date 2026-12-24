@@ -1,0 +1,206 @@
+import Foundation
+import PercolatorProtocol
+
+/// Adding, closing, reopening and naming a session's agents (#1454, ADR 0056). All of them are equal: none is refused a close
+/// for being the first or the last. Everything that changes the list holds the session's operation guard, waiting for it: a
+/// sibling's prompt starting is no reason to refuse.
+extension SessionManager {
+    /// `agent.create`: an agent with its first prompt, its tab last in the main region. Everything is checked before anything
+    /// changes (a refusal leaves no agent and keeps the uploaded files for a retry); a first prompt that can't start leaves
+    /// the agent, reported as `promptError`, as `session.create` does.
+    public func createAgent(_ params: AgentCreateParams) async throws -> SessionCreated {
+        let attachments = params.attachments ?? []
+        try Self.validateAttachmentList(attachments)
+        guard !attachments.isEmpty || !params.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw ProtocolError(code: .invalidRequest, message: "The prompt is empty")
+        }
+        guard attachments.isEmpty || params.agentID != nil else {
+            throw ProtocolError(code: .invalidRequest, message: "Attachments need the agent id they were uploaded under")
+        }
+        let (current, project) = try await claimForAgents(params.sessionID)
+        defer { endOperation(on: params.sessionID) }
+
+        let provider = try await resolveProvider(request: params.provider, project: project)
+        let account = try await accountForNewSession(request: params.accountID, project: project, provider: provider)
+        let settings = params.settings.flatMap { $0.isEmpty ? nil : $0 }
+        if let settings { try await validateSettings(settings, provider: provider, project: project) }
+        let id = params.agentID ?? AgentID(host: hostID)
+        // Held until the agent exists, so nothing else takes the pending id or its files meanwhile.
+        guard agents.pendingClaims.claim(id) else { throw PendingAgentClaims.busy }
+        defer { agents.pendingClaims.release(id) }
+        var checked: [PromptAttachment] = []
+        if params.agentID != nil {
+            try await agents.requirePending(id)
+            checked = try await agents.checkAttachments(attachments, agent: id, project: project.id)
+        }
+
+        let agent = Agent(
+            id: id, conversationID: nil, previousConversationIDs: [], settings: settings, provider: provider, accountID: account,
+            title: Self.agentTitle(from: params.prompt))
+        let timestamp = now()
+        let added = try await saveAgents(of: current.id) {
+            $0.agents.append(agent)
+            $0.lastActivityAt = timestamp
+            $0.showAgentTab(id)
+        }
+        var promptError: ProtocolError?
+        promptingAgents[current.id] = id
+        defer { promptingAgents[current.id] = nil }
+        do {
+            try await deliver(params.prompt, attachments: checked, agent: id, in: added, project: project)
+        } catch let error as ProtocolError {
+            promptError = error
+        } catch {
+            promptError = ProtocolError(code: .internalError, message: "\(error)")
+        }
+        return SessionCreated(session: await store.session(current.id) ?? added, promptError: promptError)
+    }
+
+    /// `agent.close`: the agent leaves the session with its tabs. Its record, conversation and queue (paused) are kept for
+    /// `reopenAgent`. In a turn, or with background tasks running, it is refused `workRunning` unless `force`, which stops them.
+    public func closeAgent(_ params: AgentCloseParams) async throws -> Session {
+        guard let found = await store.session(containingAgent: params.agentID) else { throw Self.noAgent(params.agentID) }
+        let (current, _) = try await claimForAgents(found.id, missingAllowed: true)
+        defer { endOperation(on: found.id) }
+        guard let agent = current.agents.first(where: { $0.id == params.agentID }) else { throw Self.noAgent(params.agentID) }
+        if params.force != true {
+            let inTurn = await agents.isInTurn(agent.id)
+            let busy = await agents.isBusy([agent.id])
+            if inTurn || busy || (agent.runningTasks ?? 0) > 0 {
+                throw ProtocolError(code: .workRunning, message: "The agent is still working.")
+            }
+        }
+        sendNowArmed[agent.id] = nil
+        await agents.setQueuePaused(true, agent: agent.id, in: current)
+        // Out of the session first: what its process says while it stops is then no longer the session's news (no unread mark,
+        // no "stopped" notification), and a failed save leaves the agent running.
+        let closed = try await saveAgents(of: current.id) { $0.closeAgent(params.agentID) }
+        await agents.close(agent.id)
+        return await store.session(current.id) ?? closed
+    }
+
+    /// `agent.reopen`: a closed agent back in its session, its tab last in the main region and its queue still paused. An
+    /// account removed since is cleared to the default one, as unarchiving a session does.
+    public func reopenAgent(_ target: AgentTarget) async throws -> Session {
+        guard let found = await store.session(owningAgent: target.agentID) else { throw Self.noAgent(target.agentID) }
+        let (current, _) = try await claimForAgents(found.id)
+        defer { endOperation(on: found.id) }
+        // Already open (two clients' ⇧⌘T): what was asked for.
+        if current.agents.contains(where: { $0.id == target.agentID }) { return current }
+        guard current.closedAgents?.contains(where: { $0.id == target.agentID }) == true else { throw Self.noAgent(target.agentID) }
+        // The registry, not `account(_:)`: an account mid-removal whose removal then fails must keep its pin.
+        let known = await Set(accounts.list().map(\.id))
+        let timestamp = now()
+        return try await saveAgents(of: current.id) {
+            $0.lastActivityAt = timestamp
+            $0.reopenAgent(target.agentID, knownAccounts: known)
+        }
+    }
+
+    /// `agent.rename`: the person's name for an agent; nil or blank gives it its automatic one back.
+    public func renameAgent(_ params: AgentRenameParams) async throws -> Session {
+        guard let session = await store.session(containingAgent: params.agentID) else { throw Self.noAgent(params.agentID) }
+        guard session.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(session.name) is archived") }
+        let name = params.name.map(DeviceName.cleaned).flatMap { $0.isEmpty ? nil : $0 }
+        return try await saveAgents(of: session.id) {
+            guard let index = $0.agents.firstIndex(where: { $0.id == params.agentID }) else { return }
+            $0.agents[index].name = name
+        }
+    }
+
+    /// The automatic name of an agent whose conversation starts with `prompt`; nil when it says nothing (only files).
+    static func agentTitle(from prompt: String) -> String? {
+        let text = NameNormalizer.withoutAttachmentTokens(prompt).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        return NameNormalizer.placeholderName(prompt: prompt, match: nil)
+    }
+
+    /// Names an agent from the prompt that just started its conversation, when it has no automatic name yet.
+    func titleAgent(_ id: AgentID, from prompt: String, in session: Session) async {
+        guard let agent = session.agents.first(where: { $0.id == id }), agent.conversationID == nil, agent.title == nil,
+              let title = Self.agentTitle(from: prompt) else { return }
+        // Best effort: without it the tab shows the provider's name.
+        _ = try? await saveAgents(of: session.id) {
+            guard let index = $0.agents.firstIndex(where: { $0.id == id }) else { return }
+            $0.agents[index].title = title
+        }
+    }
+
+    /// The session under its operation guard, usable: not archived nor (unless `missingAllowed`) missing. The guard is held
+    /// only when this returns.
+    private func claimForAgents(_ id: SessionID, missingAllowed: Bool = false) async throws -> (Session, Project) {
+        guard await store.session(id) != nil else { throw ProtocolError(code: .notFound, message: "No such session \(id)") }
+        await waitForOperation(on: id)
+        do {
+            guard let current = await store.session(id), let project = await store.project(current.projectID) else {
+                throw ProtocolError(code: .notFound, message: "No such session \(id)")
+            }
+            switch current.status {
+            case .archived: throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived")
+            case .missing where !missingAllowed: throw ProtocolError(code: .invalidRequest, message: "\(current.name)'s workspace is missing")
+            default: return (current, project)
+            }
+        } catch {
+            endOperation(on: id)
+            throw error
+        }
+    }
+
+    /// One change to a session's agents, on disk before it returns: an agent that is stopped or prompted next must be found again
+    /// after a crash.
+    private func saveAgents(of id: SessionID, _ change: @escaping @Sendable (inout Session) -> Void) async throws -> Session {
+        do {
+            return try await store.updateSession(id, durable: true) { change(&$0) }
+        } catch {
+            throw ProtocolError(code: .internalError, message: "Couldn't save the session: \(error.localizedDescription)")
+        }
+    }
+
+    private static func noAgent(_ id: AgentID) -> ProtocolError { ProtocolError(code: .notFound, message: "No such agent \(id)") }
+}
+
+extension Session {
+    /// Shows `agent`'s tab: last in the main region of a stored layout; a default one already lists it.
+    fileprivate mutating func showAgentTab(_ agent: AgentID) {
+        guard var layout, layout.region(of: .agent(agent)) == nil else { return }
+        layout.setSurfaces(layout.surfaces(in: .main) + [.agent(agent)], in: .main)
+        self.layout = layout
+    }
+
+    /// Moves `agent` to `closedAgents` as it is at rest: nothing live, unseen or waiting survives a close.
+    fileprivate mutating func closeAgent(_ id: AgentID) {
+        guard let index = agents.firstIndex(where: { $0.id == id }) else { return }
+        var agent = agents.remove(at: index)
+        agent.turn = nil
+        agent.turnStartedAt = nil
+        agent.pendingRequest = nil
+        agent.runningTasks = nil
+        agent.lastExit = nil
+        agent.limit = nil
+        agent.modelProblem = nil
+        agent.deliversMidTurn = nil
+        agent.unread = false
+        closedAgents = (closedAgents ?? []) + [agent]
+        if var layout {
+            for region in LayoutRegion.allCases {
+                layout.setSurfaces(layout.surfaces(in: region).filter { $0 != .agent(id) && $0 != .tasks(id) }, in: region)
+            }
+            self.layout = layout
+        }
+        followAgents()
+    }
+
+    fileprivate mutating func reopenAgent(_ id: AgentID, knownAccounts: Set<AccountID>) {
+        guard let index = closedAgents?.firstIndex(where: { $0.id == id }), var agent = closedAgents?.remove(at: index) else { return }
+        if closedAgents?.isEmpty == true { closedAgents = nil }
+        if let pin = agent.accountID, !Account.isSystem(pin), !knownAccounts.contains(pin) { agent.accountID = nil }
+        agents.append(agent)
+        showAgentTab(id)
+        followAgents()
+    }
+
+    /// The status follows the agents left (idle with none), unless something else decides it.
+    private mutating func followAgents() {
+        if status != .missing, status != .archived { status = AgentSupervisor.status(of: agents) }
+    }
+}

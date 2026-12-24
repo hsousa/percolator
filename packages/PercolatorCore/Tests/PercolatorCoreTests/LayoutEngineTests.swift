@@ -66,14 +66,15 @@ import PercolatorProtocol
         #expect(try LayoutEngine.apply(.closeTab(.diff), to: Self.layout(), in: Self.session()) == Self.layout())
     }
 
-    @Test func theMainAgentTabCannotBeClosedButOtherAgentTabsCan() throws {
-        #expect(code(.closeTab(.agent(Self.agent))) == .invalidRequest)
+    /// ADR 0056: an agent's tab closes with its agent (`agent.close`), whichever agent it is.
+    @Test func noAgentTabCanBeClosed() throws {
         var session = Self.session()
         let extra = AgentID(host: Self.host, local: "extra")
         session.agents.append(Agent(id: extra, conversationID: nil, previousConversationIDs: []))
         let opened = try LayoutEngine.apply(.openTab(.agent(extra), in: .main, at: nil), to: Self.layout(), in: session)
-        let closed = try LayoutEngine.apply(.closeTab(.agent(extra)), to: opened, in: session)
-        #expect(closed.main == [.agent(Self.agent)])
+        for agent in [Self.agent, extra] {
+            #expect(throws: ProtocolError.self) { try LayoutEngine.apply(.closeTab(.agent(agent)), to: opened, in: session) }
+        }
     }
 
     // MARK: A retired Home tab (#893)

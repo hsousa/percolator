@@ -316,6 +316,7 @@ extension SessionManager {
         let timestamp = now()
         var agent = Agent(id: params.agentID ?? AgentID(host: hostID), conversationID: nil, previousConversationIDs: [], provider: provider, accountID: accountID)
         agent.settings = settings
+        agent.title = naming.prompt.flatMap(Self.agentTitle(from:))
         var session = Session(
             id: sessionID,
             projectID: project.id,

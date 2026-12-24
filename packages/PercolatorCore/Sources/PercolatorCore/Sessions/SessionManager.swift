@@ -72,6 +72,8 @@ public actor SessionManager {
     var judgedFinished: [AgentID: String] = [:]
     /// Sessions whose guard queue work holds (a dispatch, a Send now, a prompt joining the queue): `claimForPrompt` waits.
     var queueOperations: Set<SessionID> = []
+    /// The agent whose prompt holds a session's operation guard now: a prompt to another agent of it waits (`claimForPrompt`).
+    var promptingAgents: [SessionID: AgentID] = [:]
     /// Test seam: runs in `deliver` once it saw a turn running, before the prompt joins the queue.
     var afterTurnCheck: (@Sendable () async -> Void)?
     /// Test seam: runs in `claimForPrompt` each time it finds the guard held, before deciding to wait or refuse.
@@ -958,7 +960,11 @@ public actor SessionManager {
             throw ProtocolError(code: .notFound, message: "No such agent \(params.agentID)")
         }
         try await claimForPrompt(params.agentID, in: session)
-        defer { endOperation(on: session.id) }
+        promptingAgents[session.id] = params.agentID
+        defer {
+            promptingAgents[session.id] = nil
+            endOperation(on: session.id)
+        }
         // Re-read under the guard: an archive may have completed since the lookup.
         guard let current = await store.session(session.id), let project = await store.project(current.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such agent \(params.agentID)")

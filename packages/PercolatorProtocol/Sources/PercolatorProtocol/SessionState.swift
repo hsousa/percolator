@@ -17,6 +17,16 @@ extension Session {
     /// The session's agent while it has exactly one: what a request or a row about the whole session can stand for.
     public var soleAgent: Agent? { agents.count == 1 ? agents[0] : nil }
 
+    /// The agent's own name: the person's, else, beside other agents, the one from its first prompt. Nil means the provider's
+    /// name shows (an agent alone needs no other).
+    public func name(of agent: AgentID) -> String? {
+        guard let found = agents.first(where: { $0.id == agent }) else { return nil }
+        return found.name ?? (agents.count > 1 ? found.title : nil)
+    }
+
+    /// Every agent the session holds, the closed ones last: what owns a conversation, a queue or files on disk.
+    public var ownedAgents: [Agent] { agents + (closedAgents ?? []) }
+
     /// Clears the unread mark of `agent`, or of every agent when nil.
     public mutating func markSeen(_ agent: AgentID? = nil) {
         for index in agents.indices where agent == nil || agents[index].id == agent { agents[index].unread = false }

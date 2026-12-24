@@ -49,6 +49,7 @@ extension SessionManager {
         for index in session.agents.indices where agentIDs.contains(session.agents[index].id) {
             if let old = session.agents[index].conversationID { session.agents[index].previousConversationIDs.append(old) }
             session.agents[index].conversationID = nil
+            session.agents[index].title = nil
             session.agents[index].context = nil
             session.agents[index].turn = nil
             session.agents[index].turnStartedAt = nil

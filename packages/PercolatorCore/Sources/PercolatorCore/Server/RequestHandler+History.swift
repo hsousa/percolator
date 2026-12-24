@@ -66,7 +66,7 @@ extension RequestHandler {
     private func inProject(_ own: ProjectID, project: ProjectID?, session: SessionID?, agent: AgentID?) async -> Bool {
         if let project, project != own { return false }
         if let session, await store.session(session)?.projectID != own { return false }
-        if let agent, await store.session(containingAgent: agent)?.projectID != own { return false }
+        if let agent, await store.session(owningAgent: agent)?.projectID != own { return false }
         return true
     }
 

@@ -46,6 +46,28 @@ public enum SidebarReorder {
         return index == from ? [] : [.moveSession(project, id, index: index)]
     }
 
+    /// Moves project `id` to the end of `space`'s top level (#1579), out of its group if it is in one.
+    public static func ops(moveProject id: ProjectID, toSpace space: SpaceID, in layout: SidebarLayout) -> [SidebarOp] {
+        guard let from = layout.space(containing: id), from != space, layout.spaces.contains(where: { $0.id == space }) else { return [] }
+        return [.moveProject(id, group: nil, index: layout.entries(in: space).count, space: space)]
+    }
+
+    /// Moves group `id`, with its projects, to the end of `space` (#1579).
+    public static func ops(moveGroup id: GroupID, toSpace space: SpaceID, in layout: SidebarLayout) -> [SidebarOp] {
+        guard let entry = layout.entries.first(where: { isGroup($0, id) }), layout.space(of: entry) != space,
+              layout.spaces.contains(where: { $0.id == space }) else { return [] }
+        return [.moveGroup(id, index: layout.entries(in: space).count, space: space)]
+    }
+
+    /// Moves space `id` before `target` (nil, or a space that isn't there = the end) (#1579).
+    public static func ops(moveSpace id: SpaceID, before target: SpaceID?, in layout: SidebarLayout) -> [SidebarOp] {
+        var order = layout.spaces.map(\.id)
+        guard target != id, let from = order.firstIndex(of: id) else { return [] }
+        order.remove(at: from)
+        let index = target.flatMap { order.firstIndex(of: $0) } ?? order.count
+        return index == from ? [] : [.moveSpace(id, index: index)]
+    }
+
     private struct Position: Equatable {
         var group: GroupID?
         var index: Int

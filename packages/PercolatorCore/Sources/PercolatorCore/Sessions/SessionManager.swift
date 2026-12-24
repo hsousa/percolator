@@ -250,7 +250,8 @@ public actor SessionManager {
 
     // MARK: Projects
 
-    public func addProject(path: String) async throws -> Project {
+    /// `space`: where a new project goes (#1579); nil or a gone one = the first.
+    public func addProject(path: String, space: SpaceID? = nil) async throws -> Project {
         let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true).canonicalized
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
@@ -271,7 +272,7 @@ public actor SessionManager {
         let project: Project
         let made = prototype
         do {
-            project = try await store.addProject(at: key) {
+            project = try await store.addProject(at: key, space: space) {
                 var project = made
                 project.settings = settings
                 return project

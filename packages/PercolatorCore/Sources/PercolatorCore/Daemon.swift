@@ -293,6 +293,7 @@ public final class Daemon: Sendable {
         let opened = await BlockingIO.runToCompletion { DaemonDatabaseOpening.open(paths: paths, now: Date()) }
         let store = StateStore(paths: paths, hub: hub, database: opened.database, recovered: opened.recovery != nil, databaseProblem: opened.problem)
         try await store.load()
+        await store.ensureSpace(host: hostID)
         let conversations = ConversationLog(opened: opened, owner: ConversationLog.owners(in: store))
         let database = conversations.database
         let attachmentService = AttachmentService.make(paths: paths, host: hostID, sessions: store, database: database)

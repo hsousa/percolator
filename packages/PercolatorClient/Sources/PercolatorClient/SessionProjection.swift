@@ -30,12 +30,15 @@ struct SessionProjection<Value: Equatable> {
 /// What a live session's sidebar badge depends on: `HostConnection.activity` counts from these, at read time (a limit
 /// expires with the clock, not with an upsert).
 public struct SessionBadgeFacts: Equatable, Sendable {
+    /// What places it in a space (`HostActivity.bySpace`).
+    public let projectID: ProjectID
     public let status: SessionStatus
     public let unread: Bool
     /// Every agent's limit, in agent order (`Session.activeLimit(at:)` picks the first active one).
     public let limits: [AgentLimit]
 
     public init(_ session: Session) {
+        projectID = session.projectID
         status = session.status
         unread = session.unread
         limits = session.agents.compactMap(\.limit)

@@ -17,8 +17,10 @@ import PercolatorProtocol
         return store
     }
 
-    nonisolated static func layout(_ entries: [SidebarEntry], sessionOrder: [ProjectID: [SessionID]] = [:]) -> SidebarLayout {
-        SidebarLayout(entries: entries, sessionOrder: sessionOrder)
+    nonisolated static func layout(
+        _ entries: [SidebarEntry], sessionOrder: [ProjectID: [SessionID]] = [:], projectSpaces: [ProjectID: SpaceID] = [:]
+    ) -> SidebarLayout {
+        SidebarLayout(entries: entries, sessionOrder: sessionOrder, projectSpaces: projectSpaces)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -185,7 +187,7 @@ import PercolatorProtocol
         let s = Fixtures.session("s", in: a)
         let layout = Self.layout(
             [.project(a.id), .group(SidebarGroup(id: Self.group, name: "G", projectIDs: [b.id, a.id])), .project(c.id)],
-            sessionOrder: [a.id: [s.id], b.id: []]
+            sessionOrder: [a.id: [s.id], b.id: []], projectSpaces: [a.id: SpaceID(host: Fixtures.host, local: "w")]
         )
         let link = ScriptedLink(welcome: Fixtures.welcome(projects: [a, b, c], sessions: [s], seq: 1, sidebar: layout))
         let store = await connect(link)

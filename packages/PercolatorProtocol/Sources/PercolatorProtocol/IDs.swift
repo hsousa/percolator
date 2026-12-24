@@ -13,6 +13,8 @@ public enum AgentTag {}
 public enum TerminalTag {}
 public enum BrowserTabTag {}
 public enum GroupTag {}
+/// Added in 231 (#1579).
+public enum SpaceTag {}
 /// Added in 67 (#290).
 public enum SimulatorTabTag {}
 /// Added in 88 (#475).
@@ -62,6 +64,8 @@ public typealias AgentID = QualifiedID<AgentTag>
 public typealias TerminalID = QualifiedID<TerminalTag>
 public typealias BrowserTabID = QualifiedID<BrowserTabTag>
 public typealias GroupID = QualifiedID<GroupTag>
+/// One of `SidebarLayout.spaces`. Added in 231 (#1579).
+public typealias SpaceID = QualifiedID<SpaceTag>
 /// A tab of `Session.simulatorTabs`. Added in 67 (#290).
 public typealias SimulatorTabID = QualifiedID<SimulatorTabTag>
 /// A tab of `Session.previewTabs`. Added in 88 (#475).

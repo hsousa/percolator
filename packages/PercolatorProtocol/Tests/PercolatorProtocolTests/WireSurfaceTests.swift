@@ -667,6 +667,7 @@ import Testing
         228: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         229: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         230: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        231: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -860,6 +861,7 @@ import Testing
         228: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         229: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         230: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        231: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -872,7 +874,9 @@ import Testing
             .moveProject(project.id, group: sidebarGroup, index: 0), .moveGroup(sidebarGroup, index: 0),
             .createGroup(sidebarGroup, name: "g", index: 0, projectIDs: [project.id]), .renameGroup(sidebarGroup, name: "g"),
             .deleteGroup(sidebarGroup), .moveSession(project.id, session.id, index: 0), .setProjectSort(.alphabetical),
-            .setSessionSort(.recentActivity)
+            .setSessionSort(.recentActivity), .createSpace(sidebarSpace, name: "s", icon: .letter, color: .blue, index: 0),
+            .editSpace(sidebarSpace, name: "s", icon: .letter, color: .blue), .moveSpace(sidebarSpace, index: 0),
+            .deleteSpace(sidebarSpace, into: sidebarSpace)
         ]
     }
 
@@ -1491,6 +1495,7 @@ import Testing
         228: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         229: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         230: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        231: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1747,6 +1752,7 @@ extension WireSurfaceTests {
         228: [64, 96, 96],
         229: [64, 96, 96],
         230: [64, 96, 96],
+        231: [64, 96, 96],
     ]
 }
 
@@ -1952,5 +1958,6 @@ extension WireSurfaceTests {
         228: ["mac", "ios", "cli", "test", "tool"],
         229: ["mac", "ios", "cli", "test", "tool"],
         230: ["mac", "ios", "cli", "test", "tool"],
+        231: ["mac", "ios", "cli", "test", "tool"],
     ]
 }

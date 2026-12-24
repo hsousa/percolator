@@ -358,7 +358,12 @@ public enum ProtocolVersion {
     ///      event `simulator.highCPU` (`SimulatorHighCPU`), once per episode
     /// 230: entitlements turn on simulator services (#1517, ADR 0059): `SimulatorServicesState.Service.entitlement`
     ///      (`Entitlement`, optional, lossy) and its source `entitlement` (an older client reads `builtIn`)
-    public static let current = 230
+    /// 231: spaces (#1579, ADR 0060): `SidebarLayout.spaces` (`SidebarSpace`, `SpaceIcon`, `SpaceColor`), `space` on a layout's
+    ///      project entries and groups, `SidebarOp` `createSpace|editSpace|moveSpace|deleteSpace` and `space` on
+    ///      `moveProject|moveGroup|createGroup`, `ProjectAddParams.space` (all optional)
+    public static let current = 231
+    /// The first version whose sidebar layout has spaces (#1579, ADR 0060).
+    public static let spaces = 231
     /// The first version whose Mac app draws `panel.render` (#1427, ADR 0052).
     public static let panelRender = 211
     /// The first version whose daemon keeps a project's panel settings in the project's config files (#1565, ADR 0058).

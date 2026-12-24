@@ -903,8 +903,8 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     }
 
     @discardableResult
-    public func addProject(path: String) async throws -> Project {
-        guard case .project(let project) = try await send(.projectAdd(ProjectAddParams(path: path))) else { throw ClientError.unexpectedResponse }
+    public func addProject(path: String, space: SpaceID? = nil) async throws -> Project {
+        guard case .project(let project) = try await send(.projectAdd(ProjectAddParams(path: path, space: space))) else { throw ClientError.unexpectedResponse }
         if !projects.contains(where: { $0.id == project.id }) { upsert(project) }
         return project
     }

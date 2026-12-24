@@ -175,6 +175,11 @@ enum RemoteNames {
             group.name = DeviceName.cleaned(group.name)
             return .group(group)
         }
+        layout.spaces = layout.spaces.map { space in
+            var space = space
+            space.name = DeviceName.cleaned(space.name)
+            return space
+        }
         return layout
     }
 

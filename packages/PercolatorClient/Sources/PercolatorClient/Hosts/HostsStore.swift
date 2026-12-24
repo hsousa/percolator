@@ -19,6 +19,32 @@ public struct HostActivity: Equatable, Sendable {
         self.unread = unread
     }
 
+    init(_ badges: some Sequence<SessionBadgeFacts>, now: Date) {
+        self.init()
+        for facts in badges {
+            // The same badge the sidebar shows: a limited idle session is a wait, not unread.
+            switch facts.badge(at: now) {
+            case .waiting: waiting += 1
+            case .unread: unread += 1
+            default: break
+            }
+        }
+    }
+
+    /// The same counts for each of `layout`'s spaces with any (#1579); a project the layout doesn't have yet counts in the
+    /// first, where it will show.
+    static func bySpace(_ badges: some Sequence<SessionBadgeFacts>, in layout: SidebarLayout, now: Date) -> [SpaceID: HostActivity] {
+        guard let first = layout.spaces.first?.id else { return [:] }
+        var spaces: [ProjectID: SpaceID] = [:]
+        for entry in layout.entries {
+            let projects = if case .group(let group) = entry { group.projectIDs } else if case .project(let id) = entry { [id] } else { [ProjectID]() }
+            for id in projects { spaces[id] = layout.space(of: entry) }
+        }
+        return Dictionary(grouping: badges) { spaces[$0.projectID] ?? first }
+            .mapValues { HostActivity($0, now: now) }
+            .filter { $0.value != HostActivity() }
+    }
+
     static func + (lhs: HostActivity, rhs: HostActivity) -> HostActivity {
         HostActivity(waiting: lhs.waiting + rhs.waiting, unread: lhs.unread + rhs.unread)
     }
@@ -176,17 +202,13 @@ public final class HostConnection {
     /// `sessionBadges` (#636): woken by a badge input changing, not by every session update.
     public var activity: HostActivity {
         guard case .connected = store.connection else { return HostActivity() }
-        var result = HostActivity()
-        let now = Date()
-        for facts in store.sessionBadges.values {
-            // The same badge the sidebar shows: a limited idle session is a wait, not unread.
-            switch facts.badge(at: now) {
-            case .waiting: result.waiting += 1
-            case .unread: result.unread += 1
-            default: break
-            }
-        }
-        return result
+        return HostActivity(store.sessionBadges.values, now: Date())
+    }
+
+    /// `activity` per space (#1579), only spaces with something to say; also woken by a layout change.
+    public var spaceActivity: [SpaceID: HostActivity] {
+        guard case .connected = store.connection else { return [:] }
+        return HostActivity.bySpace(store.sessionBadges.values, in: store.sidebar, now: Date())
     }
 
     // MARK: Lifecycle (driven by `HostsStore`; each returns its place on the chain)

@@ -895,7 +895,7 @@ public struct RequestHandler: RequestHandling {
     private func handleProject(_ request: Request) async throws -> Response {
         switch request {
         case .projectAdd(let params):
-            return .project(try await manager.addProject(path: params.path))
+            return .project(try await manager.addProject(path: params.path, space: params.space))
         case .projectTrust(let target):
             return .projectTrust(try await manager.projectTrust(target))
         case .projectSetTrust(let params):

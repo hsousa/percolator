@@ -276,10 +276,12 @@ public struct SidebarModel: Equatable, Sendable {
     /// `layout` is the host's (the mirror's `sidebar`): its effective form gives the project order, the groups and each
     /// project's session order; projects it lacks are appended (`SidebarLayout.effective`). Archived sessions are not listed,
     /// except those in `keeping`: a window's own archive keeps its row in place until the row's fade starts.
+    /// `space` (`ClientSceneState.shownSpace(in:)`) lists only that space, `sessionOrder` included; the counts stay the
+    /// host's. Nil lists every one.
     public init(
         projects: [Project], sessions: [Session], layout: SidebarLayout = .empty, collapsedGroups: Set<GroupID> = [],
         collapsedProjects: Set<ProjectID> = [], collapsedParents: Set<SessionID> = [], keeping: Set<SessionID> = [],
-        now: Date = Date()
+        space: SpaceID? = nil, now: Date = Date()
     ) {
         let effective = layout.effective(projects: projects, sessions: sessions)
         let byActivity = effective.sessionSort == .recentActivity
@@ -303,7 +305,7 @@ public struct SidebarModel: Equatable, Sendable {
         }
 
         var items: [Item] = []
-        for entry in effective.entries {
+        for entry in space.map(effective.entries(in:)) ?? effective.entries {
             switch entry {
             case .project(let id):
                 if let section = section(id, group: nil) { items.append(.project(section)) }

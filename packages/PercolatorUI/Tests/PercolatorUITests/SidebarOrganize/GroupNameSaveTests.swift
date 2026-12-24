@@ -63,7 +63,7 @@ import Testing
         let (store, link) = await connected()
         try await GroupNameRules.save(GroupNameRequest(mode: .create(project: Self.a)), name: "  Side ", store: store)
         let op = try #require(link.ops.first?.first)
-        guard case .createGroup(_, let name, let index, let projects) = op else { Issue.record("\(op)"); return }
+        guard case .createGroup(_, let name, let index, let projects, _) = op else { Issue.record("\(op)"); return }
         #expect(name == "Side")
         #expect(index == 0)
         #expect(projects == [Self.a])

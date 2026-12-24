@@ -1,0 +1,1 @@
+INTERNAL: Spaces: daemon-owned sidebar spaces and the client model. (#1578, #1579)

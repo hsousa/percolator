@@ -103,7 +103,8 @@ struct DemoFixtures {
                 projectIDs: group.projects.map { projectID($0.name) }
             ))
         }
-        return SidebarLayout(entries: groups, sessionOrder: order)
+        let main = SidebarSpace(id: SpaceID(host: host, local: "main"), name: SidebarSpace.defaultName, color: .blue)
+        return SidebarLayout(entries: groups, sessionOrder: order, spaces: [main])
     }
 
     // MARK: Sessions

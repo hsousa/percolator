@@ -22,12 +22,27 @@ extension DaemonStore {
     }
 
     /// Creates a group named `name` holding `projects` (moved from wherever they are) at top-level `index` (nil = last)
-    /// and returns its id, generated here on this store's host. Throws `connectionClosed` before the first Welcome.
+    /// and returns its id, generated here on this store's host. With `space` (#1579) it goes there, `index` counting that
+    /// space's entries. Throws `connectionClosed` before the first Welcome.
     @discardableResult
-    public func createGroup(name: String, containing projects: [ProjectID] = [], at index: Int? = nil) async throws -> GroupID {
+    public func createGroup(name: String, containing projects: [ProjectID] = [], at index: Int? = nil, in space: SpaceID? = nil) async throws -> GroupID {
         guard let hostID else { throw ClientError.connectionClosed }
         let id = GroupID(host: hostID)
-        try await applySidebar([.createGroup(id, name: name, index: index ?? sidebar.entries.count, projectIDs: projects)])
+        let last = (space.map(sidebar.entries(in:)) ?? sidebar.entries).count
+        try await applySidebar([.createGroup(id, name: name, index: index ?? last, projectIDs: projects, space: space)])
+        return id
+    }
+
+    /// The connected daemon knows spaces (#1579, ADR 0060); without them the UI offers none. An older one would refuse a
+    /// whole batch with a space op in it, and ignore the `space` of the others.
+    public var supportsSpaces: Bool { (peerProtocol ?? 0) >= ProtocolVersion.spaces }
+
+    /// Creates an empty space after the others and returns its id, generated like `createGroup`'s.
+    @discardableResult
+    public func createSpace(name: String, icon: SpaceIcon, color: SpaceColor) async throws -> SpaceID {
+        guard let hostID else { throw ClientError.connectionClosed }
+        let id = SpaceID(host: hostID)
+        try await applySidebar([.createSpace(id, name: name, icon: icon, color: color, index: sidebar.spaces.count)])
         return id
     }
 
@@ -43,6 +58,7 @@ extension DaemonStore {
             }
         }
         result.sessionOrder[id] = nil
+        result.projectSpaces[id] = nil
         return result
     }
 }

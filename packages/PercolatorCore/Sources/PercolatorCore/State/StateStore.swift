@@ -84,6 +84,9 @@ public actor StateStore {
     /// The stored sidebar layout (`sidebar` row, #304): manual order and sort modes, normalised but never sorted.
     /// Clients and `projects` see `sidebar` (the effective layout).
     private var sidebarLayout = SidebarLayout.empty
+    /// The `sidebar` row as last read or written: unlike `sidebarLayout` it still names projects that failed to load, so
+    /// `ensureSpace` and `addProject` add to it. Nil while the row is unreadable (it stays in place until an op replaces it).
+    private var storedSidebar: SidebarLayout?
     /// The effective layout as last published or loaded, to tell whether a change moved anything.
     private var lastPublished = SidebarLayout.empty
 
@@ -202,8 +205,13 @@ public actor StateStore {
                 return nil
             }
         }
-        if let sidebarRow, let layout = decode(SidebarLayout.self, sidebarRow, "sidebar") {
-            sidebarLayout = layout
+        if let sidebarRow {
+            if let layout = decode(SidebarLayout.self, sidebarRow, "sidebar") {
+                sidebarLayout = layout
+                storedSidebar = layout
+            }
+        } else {
+            storedSidebar = .empty
         }
         for row in projectRows {
             guard var project = decode(Project.self, row.json, "project \(row.id)") else { continue }
@@ -253,6 +261,26 @@ public actor StateStore {
     private func finishSidebarLoad() {
         sidebarLayout = normalizedSidebar()
         lastPublished = sidebar
+    }
+
+    /// Gives a layout without spaces its first one (#1579, ADR 0060) and stores it, so its id lasts. Startup, after `load`.
+    /// Stores the row as it was read plus the space: normalised, it would lose the places of projects that failed to
+    /// load. An unreadable row is left alone and a failed write is only logged: the space is then made anew next time.
+    func ensureSpace(host: HostID) {
+        guard sidebarLayout.spaces.isEmpty else { return }
+        let first = SidebarSpace(id: SpaceID(host: host), name: SidebarSpace.defaultName, color: .blue)
+        if var stored = storedSidebar {
+            stored.spaces = [first]
+            storedSidebar = stored
+            do {
+                let row = try Self.encode(stored)
+                try write { try $0.setSidebar(row) }
+            } catch {
+                Self.logger.error("Couldn't store the first space: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        sidebarLayout.spaces = [first]
+        finishSidebarLoad()
     }
 
     /// Providers a project keeps a slash command list for; a hand-edited row's further ones are dropped on load.
@@ -316,6 +344,7 @@ public actor StateStore {
             let row = try Self.encode(layout)
             try write { try $0.setSidebar(row) }
             sidebarLayout = layout
+            storedSidebar = layout
         }
         publishSidebarIfChanged()
         return sidebar
@@ -417,11 +446,30 @@ public actor StateStore {
     /// Commits the project's row, its folder made first: the stores below it (attachments, scrollback, turn and queue
     /// logs) only write under an existing one, so a removed project's is never recreated. A folder left by a failed
     /// commit is unowned (swept at load).
-    private func save(_ project: Project) throws {
+    private func save(_ project: Project, sidebar: SidebarLayout? = nil) throws {
         let row = try Self.row(of: project)
+        let stored = sidebar.flatMap(storedSidebar(placing:))
+        let sidebarRow = try stored.map { try Self.encode($0) }
         try FileManager.default.createDirectory(at: paths.projectDirectory(project.id), withIntermediateDirectories: true)
-        try write { try $0.upsertProject(row) }
+        try write { tx in
+            try tx.upsertProject(row)
+            if let sidebarRow { try tx.setSidebar(sidebarRow) }
+        }
         projectsByID[project.id] = project
+        if let sidebar { sidebarLayout = sidebar }
+        if let stored { storedSidebar = stored }
+    }
+
+    /// The stored row plus the top-level projects of `layout` it doesn't name yet, in their spaces; nil when the row is
+    /// unreadable.
+    private func storedSidebar(placing layout: SidebarLayout) -> SidebarLayout? {
+        guard var stored = storedSidebar else { return nil }
+        let named = Set(stored.projectIDs)
+        for case .project(let id) in layout.entries where !named.contains(id) {
+            stored.entries.append(.project(id))
+            stored.projectSpaces[id] = layout.projectSpaces[id]
+        }
+        return stored
     }
 
     /// Commits `session`'s row now, then stores it (creation, status changes, `durable`).
@@ -599,12 +647,20 @@ public actor StateStore {
     /// The project already registered at `path`, or the one `make` builds, saved and published.
     /// Check and insert happen in one actor turn, so concurrent adds of a path can't duplicate it.
     @discardableResult
-    public func addProject(at path: String, make: @Sendable () -> Project) throws -> Project {
+    public func addProject(at path: String, space: SpaceID? = nil, make: @Sendable () -> Project) throws -> Project {
         if let existing = projectsByID.values.first(where: { $0.path == path }) {
             return existing
         }
         let project = make()
-        try save(project)
+        // Placed in the same write as the project, so it never shows (or stays) in another space.
+        var placed: SidebarLayout?
+        if let space, sidebarLayout.spaces.contains(where: { $0.id == space }) {
+            var layout = normalizedSidebar()
+            layout.entries.append(.project(project.id))
+            layout.projectSpaces[project.id] = space
+            placed = layout
+        }
+        try save(project, sidebar: placed)
         publishProject(project, was: nil)
         publishSidebarIfChanged()
         return project
@@ -653,6 +709,7 @@ public actor StateStore {
         sessionsByID = sessionsByID.filter { $0.value.projectID != id }
         markClean(removed)
         sidebarLayout = pruned
+        if sidebarRow != nil { storedSidebar = pruned }
         publish(.projectRemoved(ProjectRemoved(projectID: id)))
         upsertWindows = upsertWindows.filter { $0.value.edge.projectID != id }
         publishSidebarIfChanged()

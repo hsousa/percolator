@@ -26,7 +26,7 @@ import PercolatorProtocol
         var result = layout
         for op in ops {
             switch op {
-            case .moveProject(let id, let group, let index):
+            case .moveProject(let id, let group, let index, _):
                 result.entries = result.entries.compactMap { entry in
                     switch entry {
                     case .project(let project): return project == id ? nil : entry
@@ -42,7 +42,7 @@ import PercolatorProtocol
                 } else {
                     result.entries.insert(.project(id), at: min(max(index, 0), result.entries.count))
                 }
-            case .moveGroup(let id, let index):
+            case .moveGroup(let id, let index, _):
                 guard let at = result.entries.firstIndex(where: { if case .group(let g) = $0 { g.id == id } else { false } }) else { continue }
                 let entry = result.entries.remove(at: at)
                 result.entries.insert(entry, at: min(max(index, 0), result.entries.count))

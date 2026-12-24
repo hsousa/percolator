@@ -95,6 +95,13 @@ private struct TolerantComposerAttachments: Decodable {
     init(from decoder: any Decoder) { value = try? ComposerAttachments(from: decoder) }
 }
 
+/// One map entry decoded on its own, so an unreadable one drops alone.
+private struct Tolerant<Value: Decodable>: Decodable {
+    let value: Value?
+
+    init(from decoder: any Decoder) { value = try? Value(from: decoder) }
+}
+
 /// What a window selects (#892, ADR 0020): a session, or a project (its page). Client-only.
 public enum SceneSelection: Hashable, Codable, Sendable {
     case session(SessionID)
@@ -174,13 +181,18 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     public var sidebarWidth: Double?
     /// iOS's local split per session (#1263), keyed like `selections`; the Mac ignores it. Empty splits are not stored.
     public var splits: [String: SessionSplit]
+    /// The space each host's sidebar shows (#1579), keyed by `HostRef.rawValue`. Read it through `shownSpace(in:)`.
+    public internal(set) var shownSpaces: [String: SpaceID]
+    /// What was last selected in each space, keyed like `collapsedGroups` (`<host>\n<SpaceID.description>`).
+    public internal(set) var spaceSelections: [String: SceneSelection]
 
     public init(
         selectedHost: HostRef? = nil, selectedSession: SessionID? = nil, selectedProject: ProjectID? = nil, selections: [String: SurfaceSelection] = [:],
         focus: [String: Surface] = [:], drafts: [String: String] = [:],
         draftAttachments: [String: ComposerAttachments] = [:], collapsedGroups: Set<String> = [],
         collapsedProjectKeys: Set<String> = [], collapsedParentKeys: Set<String> = [], files: [String: FilesViewState] = [:], simulatorShowsFrame: Bool = true,
-        sidebarCollapsed: Bool = false, sidebarWidth: Double? = nil, splits: [String: SessionSplit] = [:]
+        sidebarCollapsed: Bool = false, sidebarWidth: Double? = nil, splits: [String: SessionSplit] = [:],
+        shownSpaces: [String: SpaceID] = [:], spaceSelections: [String: SceneSelection] = [:]
     ) {
         self.selectedHost = selectedHost == .local ? nil : selectedHost
         self.selectedSession = selectedSession
@@ -198,11 +210,13 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         self.sidebarCollapsed = sidebarCollapsed
         self.sidebarWidth = sidebarWidth
         self.splits = splits.filter { !$0.value.isEmpty }
+        self.shownSpaces = shownSpaces
+        self.spaceSelections = spaceSelections
     }
 
     private enum CodingKeys: String, CodingKey {
         case selectedHost, selectedSession, selectedProject, selections, focus, drafts, draftAttachments, collapsedGroups, collapsedProjectKeys, collapsedParentKeys, files,
-             simulatorShowsFrame, sidebarCollapsed, sidebarWidth, history, splits
+             simulatorShowsFrame, sidebarCollapsed, sidebarWidth, history, splits, shownSpaces, spaceSelections
     }
 
     /// Tolerant: any field may be missing (an older app version wrote the string); unknown keys (an older version's
@@ -234,6 +248,10 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         sidebarWidth = (try? container.decodeIfPresent(Double.self, forKey: .sidebarWidth)) ?? nil
         let splits = (try? container.decodeIfPresent([String: TolerantSessionSplit].self, forKey: .splits)) ?? nil
         self.splits = (splits ?? [:]).compactMapValues { entry in entry.split.flatMap { $0.isEmpty ? nil : $0 } }
+        let shown = (try? container.decodeIfPresent([String: Tolerant<SpaceID>].self, forKey: .shownSpaces)) ?? nil
+        shownSpaces = (shown ?? [:]).compactMapValues(\.value)
+        let last = (try? container.decodeIfPresent([String: Tolerant<SceneSelection>].self, forKey: .spaceSelections)) ?? nil
+        spaceSelections = (last ?? [:]).compactMapValues(\.value)
     }
 
     public func selection(in session: Session) -> SurfaceSelection {
@@ -334,6 +352,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         result.draftAttachments = result.draftAttachments.filter { keptAgents.contains($0.key) }
         result.files = result.files.filter { keptKeys.contains($0.key) }
         result.splits = result.splits.filter { keptKeys.contains($0.key) }
+        result.dropSpaceSelections { if case .session(let id) = $0 { !keptIDs.contains(id) } else { false } }
         return result
     }
 
@@ -347,7 +366,14 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         let prefix = groupKeyPrefix
         let kept = Set(projects.map { projectKey($0.id) })
         result.collapsedProjectKeys = collapsedProjectKeys.filter { !$0.hasPrefix(prefix) || kept.contains($0) }
+        result.dropSpaceSelections { if case .project(let id) = $0 { !keptProjects.contains(id) } else { false } }
         return result
+    }
+
+    /// Forgets the shown host's last selections (#1579) that are gone; other hosts' wait for when they are shown.
+    private mutating func dropSpaceSelections(where isGone: (SceneSelection) -> Bool) {
+        let prefix = groupKeyPrefix
+        spaceSelections = spaceSelections.filter { !$0.key.hasPrefix(prefix) || !isGone($0.value) }
     }
 
     // MARK: Collapsed projects (#894)
@@ -399,7 +425,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
 
     // MARK: Collapsed groups (#304)
 
-    private var groupKeyPrefix: String { "\((selectedHost ?? .local).rawValue)\n" }
+    var groupKeyPrefix: String { "\((selectedHost ?? .local).rawValue)\n" }
 
     private func groupKey(_ id: GroupID) -> String { groupKeyPrefix + id.description }
 
@@ -469,6 +495,8 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         result.collapsedGroups = result.collapsedGroups.filter { key in known.contains { key.hasPrefix($0) } }
         result.collapsedProjectKeys = result.collapsedProjectKeys.filter { key in known.contains { key.hasPrefix($0) } }
         result.collapsedParentKeys = result.collapsedParentKeys.filter { key in known.contains { key.hasPrefix($0) } }
+        result.shownSpaces = result.shownSpaces.filter { known.contains("\($0.key)\n") }
+        result.spaceSelections = result.spaceSelections.filter { entry in known.contains { entry.key.hasPrefix($0) } }
         return result
     }
 

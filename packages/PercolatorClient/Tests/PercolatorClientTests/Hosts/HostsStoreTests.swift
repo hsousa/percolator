@@ -288,6 +288,27 @@ import PercolatorProtocol
         await hosts.stopAll()
     }
 
+    /// #1579: the same counts per space, from the host's own layout; none while it is not connected.
+    @Test(.timeLimit(.minutes(1)))
+    func activityPerSpaceFollowsTheConnectedHostsLayout() async throws {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        let session = HostFixtures.session("w", host: "local", status: .waiting)
+        let home = SpaceID(host: session.id.host, local: "home"), work = SpaceID(host: session.id.host, local: "work")
+        var welcome = HostFixtures.welcome(host: "local", sessions: [session])
+        welcome.snapshot.sidebar = SidebarLayout(
+            entries: [.project(session.projectID)], spaces: [SidebarSpace(id: home, name: "Home"), SidebarSpace(id: work, name: "Work")],
+            projectSpaces: [session.projectID: work])
+        harness.local.enqueue(ScriptedLink(welcome: welcome))
+        let hosts = harness.makeStore()
+        #expect(hosts.local!.spaceActivity.isEmpty)
+        hosts.startAll()
+        await waitUntil { isConnected(hosts.local!.store) }
+        #expect(hosts.local!.spaceActivity == [work: HostActivity(waiting: 1, unread: 0)])
+        await hosts.stopAll()
+        #expect(hosts.local!.spaceActivity.isEmpty)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func activityCountsWaitingAndUnreadOnConnectedHostsOtherThanTheGivenOne() async throws {
         let harness = Harness()

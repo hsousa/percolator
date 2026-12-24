@@ -289,7 +289,13 @@ public struct Welcome: Codable, Hashable, Sendable {
 
 public struct ProjectAddParams: Codable, Hashable, Sendable {
     public var path: String
-    public init(path: String) { self.path = path }
+    /// The space a new project goes to (#1579); nil, or a space that is gone, = the first. A folder already added stays
+    /// where it is. Added in 231.
+    public var space: SpaceID?
+    public init(path: String, space: SpaceID? = nil) {
+        self.path = path
+        self.space = space
+    }
 }
 
 /// How the client wants a new session's workspace created. `nil` in `SessionCreateParams` means "project default".

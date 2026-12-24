@@ -17,14 +17,17 @@ public struct SidebarGroup: Codable, Hashable, Sendable, Identifiable {
     public var id: GroupID
     public var name: String
     public var projectIDs: [ProjectID]
+    /// The space it and its members are in (`SidebarLayout.space(of:)` reads it). Added in 231 (#1579).
+    public var space: SpaceID?
 
-    public init(id: GroupID, name: String, projectIDs: [ProjectID] = []) {
+    public init(id: GroupID, name: String, projectIDs: [ProjectID] = [], space: SpaceID? = nil) {
         self.id = id
         self.name = name
         self.projectIDs = projectIDs
+        self.space = space
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, projectIDs }
+    private enum CodingKeys: String, CodingKey { case id, name, projectIDs, space }
 
     /// `id` and `name` are required (else the group fails to decode and `SidebarLayout` drops it); malformed or non-array
     /// `projectIDs` drop only the bad ids.
@@ -34,6 +37,7 @@ public struct SidebarGroup: Codable, Hashable, Sendable, Identifiable {
         name = try container.decode(String.self, forKey: .name)
         let raw = try? container.decodeIfPresent([Lossy<ProjectID>].self, forKey: .projectIDs)
         projectIDs = (raw ?? nil)?.compactMap(\.value) ?? []
+        space = (try? container.decodeIfPresent(SpaceID.self, forKey: .space)) ?? nil
     }
 }
 
@@ -69,6 +73,32 @@ public enum SidebarEntry: Codable, Hashable, Sendable {
     }
 }
 
+/// A top-level entry as `SidebarLayout` sends it: the entry's own keys, plus a loose project's `space` (a group carries its
+/// own). An older peer ignores the key.
+private struct PlacedEntry: Codable {
+    let entry: SidebarEntry
+    let space: SpaceID?
+
+    private enum CodingKeys: String, CodingKey { case space }
+
+    init(entry: SidebarEntry, space: SpaceID?) {
+        self.entry = entry
+        self.space = space
+    }
+
+    init(from decoder: any Decoder) throws {
+        entry = try SidebarEntry(from: decoder)
+        space = (try? decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(SpaceID.self, forKey: .space)) ?? nil
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        try entry.encode(to: encoder)
+        guard let space else { return }
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(space, forKey: .space)
+    }
+}
+
 /// The host-wide sidebar layout the daemon owns: manual order, custom groups, per-project session order and the two sort modes.
 /// `effective(projects:sessions:)` is the one ordering rule, used by the daemon and every client. Added in 66 (#304).
 ///
@@ -79,24 +109,41 @@ public struct SidebarLayout: Codable, Hashable, Sendable {
     public var sessionOrder: [ProjectID: [SessionID]]
     public var projectSort: ProjectSort
     public var sessionSort: SessionSort
+    /// The host's spaces, in order (#1579, ADR 0060). The daemon always has one; empty = a daemon before 231. Sent only
+    /// when there are any. Added in 231.
+    public var spaces: [SidebarSpace]
+    /// The space of each top-level project; one in a group is in its group's (`SidebarGroup.space`). Read both through
+    /// `space(of:)` / `space(containing:)`. Wire: `space` on the project's entry. Added in 231.
+    public var projectSpaces: [ProjectID: SpaceID]
 
     public static let empty = SidebarLayout()
 
     public init(
         entries: [SidebarEntry] = [], sessionOrder: [ProjectID: [SessionID]] = [:],
-        projectSort: ProjectSort = .manual, sessionSort: SessionSort = .manual
+        projectSort: ProjectSort = .manual, sessionSort: SessionSort = .manual,
+        spaces: [SidebarSpace] = [], projectSpaces: [ProjectID: SpaceID] = [:]
     ) {
         self.entries = entries
         self.sessionOrder = sessionOrder
         self.projectSort = projectSort
         self.sessionSort = sessionSort
+        self.spaces = spaces
+        self.projectSpaces = projectSpaces
     }
 
-    private enum CodingKeys: String, CodingKey { case entries, sessionOrder, projectSort, sessionSort }
+    private enum CodingKeys: String, CodingKey { case entries, sessionOrder, projectSort, sessionSort, spaces }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        entries = (try container.decodeIfPresent([Lossy<SidebarEntry>].self, forKey: .entries) ?? []).compactMap(\.value)
+        let placed = (try container.decodeIfPresent([Lossy<PlacedEntry>].self, forKey: .entries) ?? []).compactMap(\.value)
+        entries = placed.map(\.entry)
+        var projectSpaces: [ProjectID: SpaceID] = [:]
+        for item in placed {
+            // The first occurrence of a project wins (`effective`), so its space does too.
+            if case .project(let id) = item.entry, let space = item.space, projectSpaces[id] == nil { projectSpaces[id] = space }
+        }
+        self.projectSpaces = projectSpaces
+        spaces = ((try? container.decodeIfPresent([Lossy<SidebarSpace>].self, forKey: .spaces)) ?? nil)?.compactMap(\.value) ?? []
         var order: [ProjectID: [SessionID]] = [:]
         let raw = try container.decodeIfPresent([String: Lossy<[Lossy<SessionID>]>].self, forKey: .sessionOrder) ?? [:]
         for (key, ids) in raw {
@@ -110,7 +157,10 @@ public struct SidebarLayout: Codable, Hashable, Sendable {
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(entries, forKey: .entries)
+        try container.encode(entries.map { entry in
+            if case .project(let id) = entry { PlacedEntry(entry: entry, space: projectSpaces[id]) } else { PlacedEntry(entry: entry, space: nil) }
+        }, forKey: .entries)
+        if !spaces.isEmpty { try container.encode(spaces, forKey: .spaces) }
         try container.encode(Dictionary(uniqueKeysWithValues: sessionOrder.map { ($0.key.description, $0.value) }), forKey: .sessionOrder)
         try container.encode(projectSort, forKey: .projectSort)
         try container.encode(sessionSort, forKey: .sessionSort)
@@ -125,8 +175,9 @@ public struct SidebarLayout: Codable, Hashable, Sendable {
     ///
     /// Order of rules: the first occurrence of a project id wins (across top level and groups; unknown ids dropped), the first
     /// group with an id wins (empty groups stay), projects missing from the layout are appended top-level by `createdAt` (nil
-    /// first) then id, then `projectSort == .alphabetical` fills the project slots (top level; each group's members) with
-    /// projects sorted by name then id while group entries keep their position. Each project's session order drops ids of other
+    /// first) then id, every entry names its space (`resolvingSpaces`), then `projectSort == .alphabetical` fills the project
+    /// slots (each space's top level; each group's members) with projects sorted by name then id while group entries keep
+    /// their position. Each project's session order drops ids of other
     /// projects and duplicates, appends missing sessions by `createdAt` then id, and
     /// `sessionSort == .recentActivity` sorts it by `lastActivityAt` descending then id.
     public func effective(projects: [Project], sessions: [Session]) -> SidebarLayout {
@@ -153,17 +204,22 @@ public struct SidebarLayout: Codable, Hashable, Sendable {
             }
         }
         result += missing.map { .project($0.id) }
-        if projectSort == .alphabetical { result = Self.alphabetical(result, projects: byID) }
+        var placedLayout = SidebarLayout(entries: result, spaces: spaces, projectSpaces: projectSpaces).resolvingSpaces()
+        if projectSort == .alphabetical { placedLayout.sortAlphabetically(projects: byID) }
 
         let sessionsByProject = Dictionary(grouping: sessions, by: \.projectID)
         var order: [ProjectID: [SessionID]] = [:]
         for (id, project) in byID {
             order[id] = sessionIDs(of: project, sessions: sessionsByProject[id] ?? [])
         }
-        return SidebarLayout(entries: result, sessionOrder: order, projectSort: projectSort, sessionSort: sessionSort)
+        return SidebarLayout(
+            entries: placedLayout.entries, sessionOrder: order, projectSort: projectSort, sessionSort: sessionSort,
+            spaces: placedLayout.spaces, projectSpaces: placedLayout.projectSpaces
+        )
     }
 
-    private static func alphabetical(_ entries: [SidebarEntry], projects: [ProjectID: Project]) -> [SidebarEntry] {
+    /// Each space's loose projects sort among the slots they hold, so none trades places with one of another space.
+    private mutating func sortAlphabetically(projects: [ProjectID: Project]) {
         func sorted(_ ids: [ProjectID]) -> [ProjectID] {
             ids.sorted {
                 let lhs = projects[$0]?.name ?? "", rhs = projects[$1]?.name ?? ""
@@ -174,11 +230,12 @@ public struct SidebarLayout: Codable, Hashable, Sendable {
                 }
             }
         }
-        var topLevel = sorted(entries.compactMap { if case .project(let id) = $0 { id } else { nil } })[...]
-        return entries.map { entry in
+        let loose = entries.compactMap { if case .project(let id) = $0 { id } else { nil } }
+        var bySpace = Dictionary(grouping: loose) { projectSpaces[$0] }.mapValues { sorted($0)[...] }
+        entries = entries.map { entry in
             switch entry {
-            case .project:
-                return .project(topLevel.removeFirst())
+            case .project(let id):
+                return bySpace[projectSpaces[id]]?.popFirst().map(SidebarEntry.project) ?? entry
             case .group(var group):
                 group.projectIDs = sorted(group.projectIDs)
                 return .group(group)
@@ -214,18 +271,29 @@ public struct SidebarLayout: Codable, Hashable, Sendable {
 
 /// One edit of the layout; `sidebar.apply` takes an atomic batch. Added in 66 (#304).
 public enum SidebarOp: Codable, Hashable, Sendable {
-    /// `group` nil = top level; `index` among that container's items, clamped.
-    case moveProject(ProjectID, group: GroupID?, index: Int)
-    /// `index` among the top-level entries, clamped.
-    case moveGroup(GroupID, index: Int)
-    /// Client-generated id; members move from wherever they are.
-    case createGroup(GroupID, name: String, index: Int, projectIDs: [ProjectID])
+    /// `group` nil = top level; `index` among that container's items, clamped. At the top level `space` (231) moves it to
+    /// that space, `index` then among the space's entries; nil keeps the space it is in (its old group's when it leaves
+    /// one). Into a group it takes the group's space, whatever `space` says.
+    case moveProject(ProjectID, group: GroupID?, index: Int, space: SpaceID? = nil)
+    /// `index` among the top-level entries, clamped; with `space` (231) among that space's, which it moves to.
+    case moveGroup(GroupID, index: Int, space: SpaceID? = nil)
+    /// Client-generated id; members move from wherever they are. `space` (231) as in `moveGroup`; nil = its first member's,
+    /// or the first space without members.
+    case createGroup(GroupID, name: String, index: Int, projectIDs: [ProjectID], space: SpaceID? = nil)
     case renameGroup(GroupID, name: String)
     /// Its projects become top-level entries in the group's position.
     case deleteGroup(GroupID)
     case moveSession(ProjectID, SessionID, index: Int)
     case setProjectSort(ProjectSort)
     case setSessionSort(SessionSort)
+    /// Client-generated id; `index` among the spaces, clamped. Added in 231 (#1579), as are the three below: only for a
+    /// daemon that has spaces (an older one refuses the whole batch).
+    case createSpace(SpaceID, name: String, icon: SpaceIcon, color: SpaceColor, index: Int)
+    /// Changes what isn't nil.
+    case editSpace(SpaceID, name: String? = nil, icon: SpaceIcon? = nil, color: SpaceColor? = nil)
+    case moveSpace(SpaceID, index: Int)
+    /// Its entries move to the end of `into`, in their order. The last space can't be deleted.
+    case deleteSpace(SpaceID, into: SpaceID)
 }
 
 /// `sidebar.apply` parameters: an atomic batch (any invalid op rejects the batch).

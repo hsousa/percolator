@@ -135,6 +135,8 @@ The agent opens in a tab of its own, with its own conversation, account and sett
 
 A tab shows its provider's name while the agent is alone. With several, each is named after its first message. To name one yourself, choose Rename… in its tab's menu, or Rename Agent… in the command palette. Clear the name to go back to the automatic one.
 
+An agent's tab shows its provider's icon while the agent rests. Otherwise the icon says what that agent is doing or needs: working, waiting for you, unread, stopped and so on. The session's row in the sidebar shows the most urgent of its agents: one that needs you comes first, then one that works.
+
 Agents in one session share the same files, so two of them can edit the same file. To keep their work apart, use a session with its own worktree for each.
 
 ## Child sessions

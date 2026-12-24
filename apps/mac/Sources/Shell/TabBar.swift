@@ -273,7 +273,7 @@ struct TabItem: View {
         }
         .onChange(of: isTinted) { _, isTinted in reveal.tintChanged(isTinted: isTinted) }
         .onDisappear { commandKey.stop() }
-        .help(presentation.programTitle ?? presentation.title)
+        .help(help)
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
         .onMiddleClick(perform: close)
@@ -304,11 +304,17 @@ struct TabItem: View {
         .accessibilityIdentifier("tab-\(surface.id)")
         // The tint's and the spinner's words: which region has keyboard focus is otherwise colour alone.
         .accessibilityValue(Text(verbatim: TabLoadingText.spoken(
-            isSelected && isRegionFocused ? String(localized: "Focused") : nil, isLoading: isLoading)))
+            isSelected && isRegionFocused ? String(localized: "Focused") : nil, presentation.stateText, isLoading: isLoading)))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(named: "Select Tab", select)
         // Without ⌘ only the tinted tab has the close button.
         .accessibilityAction(named: "Close Tab", close)
+    }
+
+    /// The full title, with a terminal's program or an agent's state.
+    private var help: String {
+        let title = presentation.programTitle ?? presentation.title
+        return presentation.stateText.map { String(localized: "\(title): \($0)") } ?? title
     }
 
     /// The region with keyboard focus, in the active window (#1502): elsewhere titles and the underline are grey. Icons are
@@ -370,9 +376,16 @@ struct TabItem: View {
             TabLoadingIcon(isLoading: isLoading, color: symbolColor) {
                 // Over the glyph's room, so a program starting or ending never resizes the tab.
                 Image(systemName: presentation.symbol)
-                    .opacity(presentation.programIcon == nil ? 1 : 0)
+                    .opacity(presentation.programIcon == nil && presentation.providerIcon == nil && presentation.state == nil ? 1 : 0)
                     .overlay {
-                        if let icon = presentation.programIcon { ProgramIconView(icon: icon, size: Self.programIconSide) }
+                        if let state = presentation.state {
+                            // Its own colour in every region: state never dims with focus.
+                            StatusGlyph(state)
+                        } else if let icon = presentation.programIcon {
+                            ProgramIconView(icon: icon, size: Self.programIconSide)
+                        } else if let icon = presentation.providerIcon {
+                            ProviderMark(icon: icon, size: Self.programIconSide, tinted: true)
+                        }
                     }
             }
         }

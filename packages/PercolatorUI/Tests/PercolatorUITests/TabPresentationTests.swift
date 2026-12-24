@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorClient
 import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
@@ -33,6 +34,32 @@ import Testing
         #expect(tasks.title == "Tasks")
         #expect(tasks.symbol == "list.bullet.rectangle")
         #expect(!tasks.isExited)
+    }
+
+    /// #1454: the provider's mark at rest, the agent's own state otherwise; a neighbour's never shows.
+    @Test func anAgentsTabShowsItsMarkOrItsState() {
+        var session = Self.session()
+        let agent = session.agents[0].id
+        session.agents.append(Agent(id: AgentID(host: Self.host, local: "b"), conversationID: nil, previousConversationIDs: [], turn: .running))
+        session.status = .running
+        let claude = ProviderInfo(id: .claude, displayName: "Claude", available: true)
+        let tab = { TabPresentation(surface: .agent($0), session: session, providers: [claude]) }
+        #expect(tab(agent).state == nil && tab(agent).stateText == nil)
+        #expect(tab(agent).providerIcon == ProviderIcon.icon(for: claude))
+        #expect(tab(session.agents[1].id).state == .working && tab(session.agents[1].id).stateText == "Working")
+        session.agents[0].unread = true
+        #expect(tab(agent).state == .unread)
+        #expect(TabPresentation(surface: .agent(agent), session: session).providerIcon == nil, "not reported yet: the plain symbol")
+        #expect(TabPresentation(surface: .diff, session: session).state == nil)
+    }
+
+    @Test func aTasksTabNamesItsAgentBesideOthers() {
+        var session = Self.session()
+        let agent = session.agents[0].id
+        session.agents[0].title = "Fix login"
+        #expect(TabPresentation(surface: .tasks(agent), session: session).title == "Tasks")
+        session.agents.append(Agent(id: AgentID(host: Self.host, local: "b"), conversationID: nil, previousConversationIDs: []))
+        #expect(TabPresentation(surface: .tasks(agent), session: session).title == "Tasks: Fix login")
     }
 
     /// ADR 0056: an agent alone is its provider's name, beside others its own; the person's name always wins.

@@ -14,6 +14,13 @@ public struct TabPresentation: Equatable, Sendable {
     /// A running terminal's program icon (#1393), in place of `symbol`; nil: a shell at its prompt, a program without an
     /// icon, an exited terminal, an older daemon.
     public private(set) var programIcon: ProgramIcon?
+    /// An agent tab's icon at rest (#1454): its provider's mark, in place of `symbol`; nil elsewhere and until the host's
+    /// providers are known.
+    public private(set) var providerIcon: ProviderIcon?
+    /// An agent tab's state (#1454), its own and never a neighbour's: `StatusGlyph` in place of the mark. Nil at rest.
+    public private(set) var state: SidebarModel.GlyphState?
+    /// `state` in words, for the tooltip and VoiceOver.
+    public var stateText: String? { state.map { String(localized: StatusGlyphStyle(state: $0).label) } }
     /// `title` and the program running in a terminal, for the tooltip and VoiceOver ("Terminal, running nvim"); nil
     /// where the title says it all.
     public private(set) var programTitle: String?
@@ -41,15 +48,23 @@ public struct TabPresentation: Equatable, Sendable {
         return name.isEmpty || name == "/" ? nil : name
     }
 
-    /// `providers`: the host's, for an agent's name (`Agent` until they are reported).
-    public init(surface: Surface, session: Session, providers: [ProviderInfo] = []) {
+    /// Its own name (`Session.name(of:)`), else its provider's (`Agent` until they are reported).
+    private static func agentTitle(_ id: AgentID, in session: Session, provider: ProviderInfo?) -> String {
+        session.name(of: id) ?? provider.map { ProviderDisplay.name(for: $0) } ?? String(localized: "Agent", bundle: #bundle)
+    }
+
+    /// `providers`: the host's, for an agent's name and mark.
+    public init(surface: Surface, session: Session, providers: [ProviderInfo] = [], now: Date = Date()) {
         switch surface {
         case .agent(let id):
-            // Its own name (`Session.name(of:)`), else its provider's.
-            let provider = session.agents.first { $0.id == id }.flatMap { agent in providers.first { $0.id == agent.resolvedProvider } }
-            title = session.name(of: id) ?? provider.map { ProviderDisplay.name(for: $0) } ?? String(localized: "Agent", bundle: #bundle)
+            let agent = session.agents.first { $0.id == id }
+            let provider = agent.flatMap { agent in providers.first { $0.id == agent.resolvedProvider } }
+            title = Self.agentTitle(id, in: session, provider: provider)
             symbol = "sparkles"
             isExited = false
+            providerIcon = provider.map { ProviderIcon.icon(for: $0) }
+            let glyph = agent.map { SidebarModel.glyph(of: $0, now: now) }
+            state = glyph == .idle ? nil : glyph
         case .diff:
             title = String(localized: "Diff", bundle: #bundle)
             symbol = "plusminus"
@@ -71,8 +86,11 @@ public struct TabPresentation: Equatable, Sendable {
             title = String(localized: "Settings", bundle: #bundle)
             symbol = "gearshape"
             isExited = false
-        case .tasks:
-            title = String(localized: "Tasks", bundle: #bundle)
+        case .tasks(let id):
+            // Named beside other agents, whose Tasks tabs would read the same.
+            title = session.agents.count > 1
+                ? session.name(of: id).map { String(localized: "Tasks: \($0)", bundle: #bundle) } ?? String(localized: "Tasks", bundle: #bundle)
+                : String(localized: "Tasks", bundle: #bundle)
             symbol = "list.bullet.rectangle"
             isExited = false
         case .browser(let id):

@@ -77,6 +77,63 @@ import PercolatorProtocol
         #expect(Self.row(session).glyph == c.expected)
     }
 
+    // MARK: Several agents (ADR 0056)
+
+    private static func outcome(_ state: SessionOutcomeState) -> SessionOutcome { SessionOutcome(state: state, summary: "s", at: now) }
+
+    /// Agents in each resting state, the most urgent first.
+    private static func resting() -> [(SidebarModel.GlyphState, Agent)] {
+        func agent(_ id: String, _ change: (inout Agent) -> Void) -> Agent {
+            var agent = Agent(id: AgentID(host: Fixtures.host, local: id), conversationID: "c", previousConversationIDs: [])
+            change(&agent)
+            return agent
+        }
+        return [
+            (.limited, agent("limited") { $0.limit = AgentLimit(kind: .session, resetsAt: now.addingTimeInterval(60)) }),
+            (.blocked, agent("blocked") { $0.outcome = outcome(.blocked) }),
+            (.unread, agent("unread") { $0.unread = true }),
+            (.handoff, agent("handoff") { $0.outcome = outcome(.handoff) }),
+            (.done, agent("done") { ($0.outcome, $0.unread) = (outcome(.done), true) }),
+            (.background, agent("background") { $0.runningTasks = 1 }),
+            (.idle, agent("idle") { _ in }),
+        ]
+    }
+
+    /// In any order the agents come: each pair shows the more urgent one.
+    @Test func aRowShowsItsMostUrgentAgent() {
+        let states = Self.resting()
+        for (index, first) in states.enumerated() {
+            #expect(SidebarModel.glyph(of: first.1, now: Self.now) == first.0)
+            for second in states[index...] {
+                for agents in [[first.1, second.1], [second.1, first.1]] {
+                    var session = Fixtures.session("g", in: Self.project)
+                    session.agents = agents
+                    #expect(Self.row(session).glyph == first.0, "\(first.0) beside \(second.0)")
+                }
+            }
+        }
+    }
+
+    /// A tab says what its own agent does, never what the session's status says of a neighbour.
+    @Test func anAgentsGlyphIsItsOwn() {
+        var agent = Self.resting()[2].1
+        agent.turn = .running
+        #expect(SidebarModel.glyph(of: agent, now: Self.now) == .working)
+        agent.turn = .waiting
+        #expect(SidebarModel.glyph(of: agent, now: Self.now) == .waitingQuestion)
+        agent.pendingRequest = Self.pending(.approval)
+        #expect(SidebarModel.glyph(of: agent, now: Self.now) == .waitingApproval)
+        (agent.turn, agent.pendingRequest) = (nil, nil)
+        agent.lastExit = AgentExit(reason: .crashed, message: "gone", at: Self.now)
+        #expect(SidebarModel.glyph(of: agent, now: Self.now) == .stopped)
+    }
+
+    @Test func aSessionWithoutAgentsIsIdle() {
+        var session = Fixtures.session("g", in: Self.project)
+        session.agents = []
+        #expect(Self.row(session).glyph == .idle)
+    }
+
     @Test func theRowCarriesTheReportedOutcomeForItsTooltip() {
         var session = Fixtures.session("g", in: Self.project)
         #expect(Self.row(session).outcome == nil)

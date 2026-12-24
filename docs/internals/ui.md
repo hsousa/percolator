@@ -262,6 +262,7 @@ New action: declare ONLY in `MessageActions.actions(for:context:)` per `MessageK
 
 ## Sidebar (`Sidebar/`)
 - Row views take `SidebarRowContent`/`SidebarModel.Row`, never the store. Style/wording pure (`StatusGlyphStyle`, `ProjectTileStyle`, `SidebarRowStyle`, `SidebarRowText`); selection never changes colours.
+- State glyphs (#1454): `SidebarModel.glyph(of: Agent)` = one agent's (its tab's icon via `TabPresentation.state`, nil at rest: the provider's mark), `glyph(of: Session)` = the session's status, or while idle the most urgent resting agent (limit > blocked/failed > unread > handoff > done > background). An agent's report stands for its own unread turn, never a neighbour's. The glyph keeps its colour in unfocused regions.
 - Geometry: read `\.sidebarGeometry` (default `.mac`, iOS `.touch`), never a host-differing static metric (`ui.md` Sidebar geometry). Session rows ONE line (#894): provider/account/branch/shared/kind only in tooltip + label; header = tile + name (no home). Tree lines per row: List rows take NO vertical inset, or the trunk breaks. Rows hold and show no git changes (#589).
 - Header `+` = `SidebarAddIcon`, `.plain`; project/group rows share the trailing padding.
 - Draw `SidebarRowContent.displayGlyph`, never `glyph` (#924: build/queue = UI layer; priority in `ui.md`). No activity icons at the trailing edge.

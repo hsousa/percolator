@@ -37,11 +37,10 @@ import Testing
         let base = Self.session()
         var changed = base
         changed.agents[0].context = ContextUsage(usedTokens: 5000, windowTokens: 200_000)
-        changed.agents[0].runningTasks = 2
         changed.git = GitSummary(branch: "main", additions: 4)
         changed.lastActivityAt = Date(timeIntervalSince1970: 99)
         changed.status = .running
-        changed.agents[0].unread = true
+        changed.agents[0].activeAt = Date(timeIntervalSince1970: 99)
         #expect(Self.facts(changed) == Self.facts(base))
     }
 
@@ -57,6 +56,9 @@ import Testing
         var exited = Self.session()
         exited.terminals[0].state = .exited
         #expect(Self.facts(exited).tabs(in: .bottom).map(\.presentation.isExited) == [true], "a tab's exited look")
+        var working = Self.session()
+        working.agents[0].turn = .running
+        #expect(Self.facts(working) != base, "an agent tab's state")
         var moved = Self.session()
         moved.layout?.bottomCollapsed = true
         #expect(Self.facts(moved) != base, "the layout")

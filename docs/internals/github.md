@@ -7,7 +7,7 @@ Read before creating, moving or cancelling an issue by hand (the `/ptr:*` comman
 - **Priority** issue field `IFSS_kgDOAwiokA` (GraphQL `setIssueFieldValue`, no gh flag): Urgent `IFSSO_kgDOBVAF5A`, High `IFSSO_kgDOBVAF5Q`, Medium `IFSSO_kgDOBVAF5g`, Low `IFSSO_kgDOBVAF5w`. Effort, Start/Target date fields unused.
 - **Status** (GraphQL `setIssueStatus`, no gh flag; public preview): Backlog `IS_kgAC` (not ready: needs scoping, design or breakdown), Todo `IS_kgAD` (ready), In progress `IS_kgAE` (`/ptr:issue`), In review `IS_kgAI`, Done `IS_kgAF`, Not planned `IS_kgAG`, Duplicate `IS_kgAH`. New issues default to Backlog (`/ptr:create-issue` sets Todo when scoped). Closing sets Done (`/ptr:done`); cancel with `gh issue close --reason "not planned"`, duplicates with `--duplicate-of <n>`.
 - **Labels**: `area:*`; `agent` = opened by an AI agent (every `/ptr:create-issue` issue, the maintainer's included).
-- No Projects board: issue statuses replaced the private board "Percolator" (user project 3, closed), which GitHub doesn't sync with issue status. Board view: a repository saved view in board layout grouped by status.
+- Projects board: private user project 3 "Percolator" is in use, and its Status stays in sync with the issue status set below (maintainer, 2026-12-24). Set the issue status, never the board item by hand.
 
 ## Repo settings (#1189)
 

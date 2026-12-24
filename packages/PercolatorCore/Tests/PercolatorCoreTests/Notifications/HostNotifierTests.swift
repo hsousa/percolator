@@ -58,7 +58,8 @@ actor Collected {
     static func session(_ local: String, status: SessionStatus = .idle, unread: Bool = false, project: ProjectID = project) -> Session {
         Session(
             id: SessionID(host: host, local: local), projectID: project, name: local, workspace: .root, status: status,
-            agents: [Agent(id: AgentID(host: host, local: "a-\(local)"), conversationID: nil, previousConversationIDs: [], unread: unread)],
+            agents: [Agent(id: AgentID(host: host, local: "a-\(local)"), conversationID: nil, previousConversationIDs: [],
+                           lastExit: status == .stopped ? AgentExit(reason: .crashed, message: nil, at: .distantPast) : nil, unread: unread)],
             createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
         )
     }

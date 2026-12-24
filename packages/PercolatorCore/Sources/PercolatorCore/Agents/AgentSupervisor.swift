@@ -828,6 +828,7 @@ actor AgentSupervisor {
                     session.agents[index].limit = nil
                     session.status = Self.status(of: session.agents)
                     session.lastActivityAt = timestamp
+                    session.agents[index].activeAt = timestamp
                     session.agents[index].unread = false
                     // #698: a new turn starts: the agent's last report no longer describes its work.
                     session.agents[index].outcome = nil
@@ -848,6 +849,7 @@ actor AgentSupervisor {
                     // A task's progress turn (#484): only what it showed (a wait on the person) goes; unread stays as it was.
                     guard update != .quietTurnEnded else { return }
                     session.lastActivityAt = timestamp
+                    session.agents[index].activeAt = timestamp
                     if !holdsUnread { session.agents[index].unread = true }
                 case .sessionIdentified(let id):
                     let current = session.agents[index].conversationID

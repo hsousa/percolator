@@ -17,6 +17,26 @@ extension Session {
     /// The session's agent while it has exactly one: what a request or a row about the whole session can stand for.
     public var soleAgent: Agent? { agents.count == 1 ? agents[0] : nil }
 
+    /// The agent that takes what names none (ADR 0056): the one the person last prompted, else the most recently active, else
+    /// (nothing ran yet) the first added. Nil only without agents.
+    public var defaultAgent: Agent? {
+        latest(\.promptedAt) ?? latest(\.activeAt) ?? agents.first
+    }
+
+    /// Who takes something meant for `agent`: that agent while the session has it, else the default one.
+    public func recipient(for agent: AgentID?) -> AgentID? {
+        agents.contains { $0.id == agent } ? agent : defaultAgent?.id
+    }
+
+    /// The agent with the latest `date`, the earlier agent on a tie; nil when none has one.
+    private func latest(_ date: KeyPath<Agent, Date?>) -> Agent? {
+        agents.reduce(nil) { best, next in
+            guard let time = next[keyPath: date] else { return best }
+            guard let bestTime = best?[keyPath: date] else { return next }
+            return time > bestTime ? next : best
+        }
+    }
+
     /// The agent's own name: the person's, else, beside other agents, the one from its first prompt. Nil means the provider's
     /// name shows (an agent alone needs no other).
     public func name(of agent: AgentID) -> String? {

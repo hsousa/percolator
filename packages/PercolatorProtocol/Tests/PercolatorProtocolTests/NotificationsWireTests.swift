@@ -12,7 +12,7 @@ import Testing
         id: "n1", sessionID: session, kind: .waiting,
         approval: HostNotificationApproval(agent: agent, request: "r1"),
         limitKind: .weekly, resetsAt: Date(timeIntervalSince1970: 0),
-        terminalID: terminal, title: "t", body: "b"
+        terminalID: terminal, title: "t", body: "b", agentID: agent
     )
     static let terminal = TerminalID(host: HostID(rawValue: "h"), local: "t1")
 

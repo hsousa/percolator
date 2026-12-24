@@ -48,6 +48,7 @@ final class FakeRelay: PushHTTP {
         var agent = Agent(id: AgentID(host: host, local: "a-\(local)"), conversationID: nil, previousConversationIDs: [])
         agent.pendingRequest = pending
         agent.unread = unread
+        if status == .stopped { agent.lastExit = AgentExit(reason: .crashed, message: nil, at: .distantPast) }
         return Session(
             id: SessionID(host: host, local: local), projectID: project, name: local, workspace: .root, status: status,
             agents: [agent], createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0))
@@ -283,6 +284,27 @@ final class FakeRelay: PushHTTP {
         rig.clock.advance(by: .seconds(2))
         let clear = try #require(await rig.sent("/clear", count: 1).first)
         #expect(try Self.open(clear, as: PushClear.self).notificationIDs == [alert.notificationID])
+        await rig.stop()
+    }
+
+    /// ADR 0056: a push is about one agent; it goes once that one is read or closed, whatever the others hold.
+    @Test(arguments: [true, false]) func aPushFollowsItsOwnAgent(closes: Bool) async throws {
+        var base = Self.session("s", unread: true)
+        base.agents.append(Agent(id: AgentID(host: Self.host, local: "b"), conversationID: nil, previousConversationIDs: []))
+        let rig = await Rig([base], registrations: ["d": Self.registration("r")])
+        var both = base
+        both.agents[1].unread = true
+        await rig.upsert(both)
+        let alert = try Self.open(try #require(await rig.sent("/send", count: 1).first), as: PushAlert.self)
+        var otherRead = both
+        otherRead.agents[0].unread = false
+        await rig.upsert(otherRead)
+        #expect(await rig.sender.trackedIDs == [alert.notificationID], "the other agent was read, not this one")
+        await rig.upsert(both)
+        var resolved = both
+        if closes { resolved.agents.removeLast() } else { resolved.agents[1].unread = false }
+        await rig.upsert(resolved)
+        #expect(await !rig.sender.trackedIDs.contains(alert.notificationID), "the first is still unread")
         await rig.stop()
     }
 

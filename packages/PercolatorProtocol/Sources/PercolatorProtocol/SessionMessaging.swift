@@ -19,7 +19,7 @@ public struct SessionDigest: Codable, Hashable, Sendable, Identifiable {
     /// The caller started this session (attached child).
     public var isChild: Bool?
     public var git: GitSummary?
-    /// The session's first agent's own model/effort pick (132, #938); nil = none picked (the host/project default applies).
+    /// The own model/effort pick of the session's `defaultAgent` (132, #938); nil = none picked (the host/project default applies).
     public var model: String?
     public var effort: String?
 
@@ -117,8 +117,11 @@ public struct SessionSendParams: Codable, Hashable, Sendable {
     public var sessionID: SessionID
     public var to: SessionID
     public var text: String
+    /// The agent of `to` it is for (225, #1454); nil = its `Session.defaultAgent`.
+    public var toAgent: AgentID?
 
-    public init(sessionID: SessionID, to: SessionID, text: String) {
+    public init(sessionID: SessionID, to: SessionID, text: String, toAgent: AgentID? = nil) {
+        self.toAgent = toAgent
         self.sessionID = sessionID
         self.to = to
         self.text = text

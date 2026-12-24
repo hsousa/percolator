@@ -22,6 +22,8 @@ struct ChildEvent: Equatable, Sendable {
         case revoked(summary: String)
         /// A new plan replaced a pending one: its `count` waiting session requests won't start.
         case replaced(count: Int)
+        /// Another agent of the session declared a plan, which took the place of this one's.
+        case replacedByAnother
         case started(title: String, child: SessionID, name: String)
         case startFailed(title: String, reason: String)
     }
@@ -34,8 +36,11 @@ struct ChildEvent: Equatable, Sendable {
     var child: SessionID?
     var childName: String
     var kind: Kind
+    /// The agent it is for (the child's starter, the plan's declarer); nil, or one that closed = the session's default agent.
+    var agent: AgentID?
 
-    init(child: SessionID? = nil, childName: String, kind: Kind) {
+    init(child: SessionID? = nil, childName: String, kind: Kind, agent: AgentID? = nil) {
+        self.agent = agent
         self.child = child
         self.childName = childName
         self.kind = kind
@@ -76,6 +81,8 @@ struct ChildEvent: Equatable, Sendable {
         case let .revoked(summary): return "The person ended \(plan(summary)); ask again with session_plan if you still need sessions"
         case let .replaced(count):
             return "Your new plan replaced the pending one: \(count) session request\(count == 1 ? "" : "s") waiting for the person won't start"
+        case .replacedByAnother:
+            return "Another agent in this session declared a new plan, which replaced yours; ask again with session_plan if you still need sessions"
         case let .started(title, child, name):
             return "Started child “\(quoted(name))” (\(child)) for “\(quoted(title))”"
         case let .startFailed(title, reason): return "Couldn't start “\(quoted(title))”: \(quoted(reason))"

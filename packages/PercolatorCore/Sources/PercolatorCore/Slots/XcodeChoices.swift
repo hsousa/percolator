@@ -101,7 +101,7 @@ actor XcodeChoices {
     }
 
     /// `base` for a launch in `session`: `DEVELOPER_DIR` set to the chosen Xcode's when one is chosen and installed.
-    /// `notify` = the agent a failure notice goes to (the launching agent; nil = the session's first).
+    /// `notify` = the agent a failure notice goes to (the launching agent; nil = the session's default one).
     func adding(to base: [String: String], session: Session, project: Project, notify: AgentID?) async -> [String: String] {
         guard let (value, source) = Self.choice(session: session, project: project) else { return base }
         let problem: String
@@ -122,7 +122,7 @@ actor XcodeChoices {
         }
         Self.logger.warning("Xcode \(value, privacy: .public) for \(session.id.description, privacy: .public) \(problem, privacy: .public)")
         // Recorded only once someone was told: a launch nobody could be told about leaves it to the next one.
-        guard warned[session.id] != value, let agent = notify ?? session.coreAgentID, let warn else { return base }
+        guard warned[session.id] != value, let agent = notify ?? session.defaultAgent?.id, let warn else { return base }
         warned[session.id] = value
         await warn(agent, "Xcode \(value) (\(source) choice) \(problem): new agents and terminals use the default Xcode.")
         return base

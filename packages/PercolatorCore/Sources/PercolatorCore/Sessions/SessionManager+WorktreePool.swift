@@ -511,7 +511,7 @@ extension SessionManager {
         if let owned, let tip {
             cleanup = WorktreeCleanup(
                 repository: repository, trashed: nil, originalPath: worktree.canonicalized.path, branch: owned, verifiedTip: tip,
-                force: false, subject: "Archived \(session.name)", agentID: session.agents.first?.id
+                force: false, subject: "Archived \(session.name)", agentID: session.defaultAgent?.id
             )
         }
         do {

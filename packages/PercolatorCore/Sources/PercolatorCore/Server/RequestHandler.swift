@@ -246,19 +246,19 @@ public struct RequestHandler: RequestHandling {
             case .sessionSpawn(let params):
                 // Only a tool's agent spawns (`allows` pins its own session); the person and the apps never send it.
                 guard tool != nil else { return .failure(ProtocolError(code: .permissionDenied, message: "session.spawn is only for an agent's tool")) }
-                switch try await manager.spawnSession(params) {
+                switch try await manager.spawnSession(params, agent: tool?.agentID) {
                 case .created(let created): return .sessionCreated(created)
                 case .pending(let pending): return .spawnPending(pending)
                 }
             case .sessionPlan(let params):
                 guard tool != nil else { return .failure(ProtocolError(code: .permissionDenied, message: "session.plan is only for an agent's tool")) }
-                return .spawnPlan(try await manager.planSessions(params))
+                return .spawnPlan(try await manager.planSessions(params, agent: tool?.agentID))
             case .sessionList(let params):
                 guard tool != nil else { return .failure(ProtocolError(code: .permissionDenied, message: "session.list is only for an agent's tool")) }
                 return .sessionDigests(try await manager.listSessions(for: params.sessionID))
             case .sessionSend(let params):
                 guard tool != nil else { return .failure(ProtocolError(code: .permissionDenied, message: "session.send is only for an agent's tool")) }
-                return .sessionSent(try await manager.sendSessionMessage(params))
+                return .sessionSent(try await manager.sendSessionMessage(params, agent: tool?.agentID))
             case .heldMessageAnswer(let params):
                 // Person-only (`PersonOnly.candidate`): the gate admitted it.
                 try await manager.answerHeldMessage(params)

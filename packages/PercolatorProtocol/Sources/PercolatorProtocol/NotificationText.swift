@@ -35,11 +35,13 @@ public struct NotificationText: Equatable, Sendable {
         public var title: String?
         /// `terminal`: the terminal's sanitized body; `reported*`: the summary.
         public var body: String?
+        /// The agent's name, when its session has several (ADR 0056).
+        public var agentName: String?
 
         public init(
             kind: NotificationKind, sessionName: String, projectName: String, hostName: String? = nil, detail: String? = nil,
             tool: String? = nil, hasApproval: Bool = false, limitKind: AgentLimit.Kind? = nil, resetsAt: Date? = nil,
-            title: String? = nil, body: String? = nil
+            title: String? = nil, body: String? = nil, agentName: String? = nil
         ) {
             self.kind = kind
             self.sessionName = sessionName
@@ -52,10 +54,11 @@ public struct NotificationText: Equatable, Sendable {
             self.resetsAt = resetsAt
             self.title = title
             self.body = body
+            self.agentName = agentName
         }
 
         /// `notification`'s facts with names and details from `session` (the host's or the mirror's current state): the
-        /// `stopped` exit message is the first agent's; a `waiting` approval's tool and detail come from its agent while
+        /// `stopped` exit message is its agent's (an older daemon names none: the first one's); a `waiting` approval's tool and detail come from its agent while
         /// that agent still holds the request, else none.
         public init(_ notification: HostNotification, session: Session, projectName: String, hostName: String?) {
             let pending = notification.approval.flatMap { approval in
@@ -65,7 +68,8 @@ public struct NotificationText: Equatable, Sendable {
             let question = notification.kind == .waiting && notification.approval == nil
                 ? session.firstPendingRequest.flatMap { $0.request.kind == .question ? $0.request : nil } : nil
             let detail: String? = switch notification.kind {
-            case .stopped: session.agents.lazy.compactMap { $0.lastExit?.message }.first
+            case .stopped:
+                session.agents.lazy.filter { notification.agentID == nil || $0.id == notification.agentID }.compactMap { $0.lastExit?.message }.first
             case .waiting: pending?.detail ?? question?.detail
             case .finished, .limitReached, .limitReset, .terminal, .browserApproval, .reportedDone, .reportedBlocked, .reportedFailed,
                 .reportedHandoff, .test: nil
@@ -73,7 +77,8 @@ public struct NotificationText: Equatable, Sendable {
             self.init(
                 kind: notification.kind, sessionName: session.name, projectName: projectName, hostName: hostName, detail: detail,
                 tool: pending?.tool, hasApproval: notification.approval != nil, limitKind: notification.limitKind,
-                resetsAt: notification.resetsAt, title: notification.title, body: notification.body)
+                resetsAt: notification.resetsAt, title: notification.title, body: notification.body,
+                agentName: session.agents.count > 1 ? notification.agentID.flatMap(session.name(of:)) : nil)
         }
     }
 
@@ -95,6 +100,7 @@ public struct NotificationText: Equatable, Sendable {
         default: break
         }
         var title = facts.projectName.isEmpty ? facts.sessionName : "\(facts.projectName) · \(facts.sessionName)"
+        if let agentName = facts.agentName { title += " · \(agentName)" }
         if let hostName = facts.hostName { title = "\(hostName) · \(title)" }
         let body: String = switch facts.kind {
         case .waiting where facts.hasApproval: approvalBody(tool: facts.tool ?? String(localized: "a tool"), detail: facts.detail)

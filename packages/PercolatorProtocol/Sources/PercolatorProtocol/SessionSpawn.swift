@@ -50,11 +50,13 @@ public struct SpawnPlanItem: Codable, Hashable, Sendable, Identifiable {
     public var request: SessionSpawnParams?
     /// An implicit item's prompt as the person sees it (whitespace collapsed, cut at `maxPurposeLength`); nil for a declared item.
     public var promptExcerpt: String?
+    /// The agent an implicit item was asked by (225, #1454); nil for a declared item and from before.
+    public var agentID: AgentID?
 
     public init(
         id: String, title: String, purpose: String, provider: ProviderID? = nil, model: String? = nil,
         workspace: SpawnWorkspaceKind = .worktree, projectID: ProjectID? = nil, childID: SessionID? = nil, request: SessionSpawnParams? = nil,
-        promptExcerpt: String? = nil
+        promptExcerpt: String? = nil, agentID: AgentID? = nil
     ) {
         self.id = id
         self.title = title
@@ -66,13 +68,14 @@ public struct SpawnPlanItem: Codable, Hashable, Sendable, Identifiable {
         self.childID = childID
         self.request = request
         self.promptExcerpt = promptExcerpt
+        self.agentID = agentID
     }
 
     public var isSpent: Bool { childID != nil }
     /// An item the daemon starts itself on Allow (it carries the agent's request).
     public var isImplicit: Bool { request != nil }
 
-    private enum CodingKeys: String, CodingKey { case id, title, purpose, provider, model, workspace, projectID, childID, request, promptExcerpt }
+    private enum CodingKeys: String, CodingKey { case id, title, purpose, provider, model, workspace, projectID, childID, request, promptExcerpt, agentID }
 
     /// Tolerant optionals (malformed -> nil); an unknown `workspace` reads `worktree`.
     public init(from decoder: any Decoder) throws {
@@ -87,6 +90,7 @@ public struct SpawnPlanItem: Codable, Hashable, Sendable, Identifiable {
         childID = (try? container.decodeIfPresent(SessionID.self, forKey: .childID)) ?? nil
         request = (try? container.decodeIfPresent(SessionSpawnParams.self, forKey: .request)) ?? nil
         promptExcerpt = (try? container.decodeIfPresent(String.self, forKey: .promptExcerpt)) ?? nil
+        agentID = (try? container.decodeIfPresent(AgentID.self, forKey: .agentID)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -100,6 +104,7 @@ public struct SpawnPlanItem: Codable, Hashable, Sendable, Identifiable {
         try container.encodeIfPresent(projectID, forKey: .projectID)
         try container.encodeIfPresent(childID, forKey: .childID)
         try container.encodeIfPresent(promptExcerpt, forKey: .promptExcerpt)
+        try container.encodeIfPresent(agentID, forKey: .agentID)
         if encoder.userInfo[.persistsSpawnRequests] as? Bool == true {
             try container.encodeIfPresent(request, forKey: .request)
         }
@@ -133,10 +138,13 @@ public struct SpawnPlan: Codable, Hashable, Sendable, Identifiable {
     /// Set once approved.
     public var approvedBy: SpawnPlanApprover?
     public var requestedAt: Date
+    /// The agent that declared the plan (for one of implicit items only, that asked first): an item's nil provider is its own,
+    /// and it hears the answer. Nil from before 225 (#1454).
+    public var agentID: AgentID?
 
     public init(
         id: String, summary: String, mode: SpawnPlanMode = .sequential, items: [SpawnPlanItem], state: SpawnPlanState = .pending,
-        approvedBy: SpawnPlanApprover? = nil, requestedAt: Date
+        approvedBy: SpawnPlanApprover? = nil, requestedAt: Date, agentID: AgentID? = nil
     ) {
         self.id = id
         self.summary = summary
@@ -145,13 +153,14 @@ public struct SpawnPlan: Codable, Hashable, Sendable, Identifiable {
         self.state = state
         self.approvedBy = approvedBy
         self.requestedAt = requestedAt
+        self.agentID = agentID
     }
 
     public var isPending: Bool { state == .pending }
     public var unspentItems: [SpawnPlanItem] { items.filter { !$0.isSpent } }
     public var isSpent: Bool { !items.isEmpty && items.allSatisfy(\.isSpent) }
 
-    private enum CodingKeys: String, CodingKey { case id, summary, mode, items, state, approvedBy, requestedAt }
+    private enum CodingKeys: String, CodingKey { case id, summary, mode, items, state, approvedBy, requestedAt, agentID }
 
     /// `id`, `items`, `state` and `requestedAt` required (else the plan is dropped by `Session`); items lossy (a bad item
     /// is dropped alone, more than `maxItems` cut); unknown `mode` reads `sequential`, `approvedBy` malformed nil.
@@ -164,6 +173,7 @@ public struct SpawnPlan: Codable, Hashable, Sendable, Identifiable {
         state = try container.decode(SpawnPlanState.self, forKey: .state)
         approvedBy = (try? container.decodeIfPresent(SpawnPlanApprover.self, forKey: .approvedBy)) ?? nil
         requestedAt = try container.decode(Date.self, forKey: .requestedAt)
+        agentID = (try? container.decodeIfPresent(AgentID.self, forKey: .agentID)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -175,6 +185,7 @@ public struct SpawnPlan: Codable, Hashable, Sendable, Identifiable {
         try container.encode(state, forKey: .state)
         try container.encodeIfPresent(approvedBy, forKey: .approvedBy)
         try container.encode(requestedAt, forKey: .requestedAt)
+        try container.encodeIfPresent(agentID, forKey: .agentID)
     }
 }
 

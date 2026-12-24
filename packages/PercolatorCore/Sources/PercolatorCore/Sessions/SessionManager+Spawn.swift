@@ -10,16 +10,16 @@ public enum SpawnOutcome: Sendable, Equatable {
 extension SessionManager {
     /// `session.spawn` (#699, ADR 0012; consent ADR 0032): a session's agent creates a child session. Depth 1: a child's
     /// spawn is refused (`permissionDenied`). Child defaults: the parent's project, a new worktree off `base` (else the
-    /// default base) or the project root, the parent's provider (unless `provider`) and account, named from the
-    /// prompt.
+    /// default base) or the project root, the asking agent's (`agentID`: the calling tool's; nil: the
+    /// session's default one) provider (unless `provider`) and account, named from the prompt. What happens to it is told to that agent.
     ///
     /// Never blocks on the person. Refused at once (`invalidRequest`) when the parent already has `maxLiveChildren` live
     /// children. Then: an unspent item of the approved plan that matches (provider, model, workspace) is spent and the
     /// child created; else the `allow` policy creates it; else it joins the pending plan as an implicit item (`.pending`;
     /// the daemon starts it on Allow). An approved plan with unspent items that don't match refuses it (`invalidRequest`):
     /// the agent matches an item or declares a new plan.
-    public func spawnSession(_ params: SessionSpawnParams) async throws -> SpawnOutcome {
-        let request = try await checkedSpawn(params)
+    public func spawnSession(_ params: SessionSpawnParams, agent agentID: AgentID? = nil) async throws -> SpawnOutcome {
+        let request = try await checkedSpawn(params, agent: agentID)
         let parent = request.parent
         try await reserveChildSlot(of: parent)
         defer { releaseChildSlot(of: parent.id) }
@@ -27,7 +27,7 @@ extension SessionManager {
         let claimed = SpawnClaim()
         _ = try await store.updateSession(parent.id, durable: true) { session in
             guard var plan = session.plan, plan.state == .approved,
-                  let index = plan.items.firstIndex(where: { !$0.isSpent && !$0.isImplicit && request.matches($0) }) else { return }
+                  let index = plan.items.firstIndex(where: { !$0.isSpent && !$0.isImplicit && request.matches($0, in: plan) }) else { return }
             plan.items[index].childID = childID
             claimed.itemID = plan.items[index].id
             session.plan = plan
@@ -47,6 +47,9 @@ extension SessionManager {
     struct SpawnRequest: Sendable {
         var params: SessionSpawnParams
         var parent: Session
+        /// The parent's agent that asks: the child's defaults are its own, and it hears of the child. One that closed since
+        /// still gives them.
+        var starter: Agent?
         var prompt: String
         var completion: String?
         var root: Bool
@@ -59,19 +62,19 @@ extension SessionManager {
         /// The project as a plan item stores it: nil for the parent's own.
         var itemProject: ProjectID? { project == parent.projectID ? nil : project }
 
-        /// An unspent item covers this spawn: same project (nil = the parent's), effective provider (nil = the parent's),
-        /// model and workspace kind.
-        func matches(_ item: SpawnPlanItem) -> Bool {
-            let parentProvider = parent.agents.first?.provider
+        /// An unspent item of `plan` covers this spawn: same project (nil = the parent's), effective provider (nil = that of the
+        /// agent that declared the plan), model and workspace kind.
+        func matches(_ item: SpawnPlanItem, in plan: SpawnPlan) -> Bool {
+            let declared = parent.starter(plan.agentID)?.resolvedProvider
             return (item.projectID ?? parent.projectID) == project
-                && (item.provider ?? parentProvider) == (provider ?? parentProvider)
+                && (item.provider ?? declared) == (provider ?? starter?.resolvedProvider)
                 && item.model == settings.model
                 && (item.workspace == .root) == root
         }
     }
 
     /// Validates a spawn before anything is asked or spent: prompt, completion, parent (exists, live, depth 1), model/effort.
-    func checkedSpawn(_ params: SessionSpawnParams) async throws -> SpawnRequest {
+    func checkedSpawn(_ params: SessionSpawnParams, agent agentID: AgentID?) async throws -> SpawnRequest {
         let prompt = params.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty, prompt.utf8.count <= SessionSpawnParams.maxPromptBytes else {
             throw ProtocolError(code: .invalidRequest, message: "A spawned session needs a prompt of at most \(SessionSpawnParams.maxPromptBytes) bytes")
@@ -82,19 +85,20 @@ extension SessionManager {
             throw ProtocolError(code: .invalidRequest, message: "A completion request is at most \(SessionSpawnParams.maxCompletionBytes) bytes")
         }
         let parent = try await spawningParent(params.sessionID)
+        let starter = parent.starter(agentID)
         let target = params.projectID ?? parent.projectID
         // A project that vanished meanwhile makes the create itself fail `notFound`; another one must exist now (#1132).
         let project = try await spawnTarget(target, of: parent)
         let root = params.projectRoot == true || project?.isGitRepository != true
         let base = params.base.flatMap { $0.isEmpty ? nil : $0 }
         // The child's own pick (#938), checked like the status bar's before the person is asked or a plan item spent.
-        let provider = params.provider ?? parent.agents.first?.provider
+        let provider = params.provider ?? starter?.provider
         let settings = AgentSettings(model: params.model, effort: params.effort)
         if !settings.isEmpty {
             try await validateSettings(settings, provider: await childProvider(provider, project: project), project: project)
         }
         return SpawnRequest(
-            params: params, parent: parent, prompt: prompt, completion: completion, root: root, base: base,
+            params: params, parent: parent, starter: starter, prompt: prompt, completion: completion, root: root, base: base,
             provider: params.provider, settings: settings, project: target
         )
     }
@@ -120,16 +124,18 @@ extension SessionManager {
     /// Creates the child (`id` minted by the caller, so a plan item can name it before the create). A failed create gives
     /// `spending` back: the item is unspent again.
     func startChild(_ request: SpawnRequest, id: SessionID, spending itemID: String?) async throws -> SessionCreated {
+        let sharesAccount = request.itemProject == nil
+            && (request.params.provider == nil || request.params.provider == request.starter?.resolvedProvider)
         var create = SessionCreateParams(
             projectID: request.project, name: "", workspace: request.root ? .root : .newWorktree(branch: nil, baseRef: request.base),
-            // In another project the target's default account applies (#1132), never the parent's pin.
-            accountID: request.itemProject == nil ? request.parent.agents.first?.accountID : nil, prompt: request.prompt, autoName: true,
-            provider: request.params.provider ?? request.parent.agents.first?.provider,
+            // In another project, or on another provider, the default account applies (#1132), never the asking agent's pin.
+            accountID: sharesAccount ? request.starter?.accountID : nil, prompt: request.prompt, autoName: true,
+            provider: request.params.provider ?? request.starter?.provider,
             settings: request.settings.isEmpty ? nil : request.settings
         )
         create.sessionID = id
         do {
-            return try await createSession(create, parentID: request.parent.id, promptSuffix: request.completion.map(Self.completionInstruction))
+            return try await createSession(create, parentID: request.parent.id, startedBy: request.starter?.id, promptSuffix: request.completion.map(Self.completionInstruction))
         } catch {
             if let itemID { await unspend(itemID, of: request.parent.id) }
             throw error
@@ -189,8 +195,8 @@ extension SessionManager {
     public func detachSession(_ sessionID: SessionID) async throws -> Session {
         guard let session = await store.session(sessionID) else { throw ProtocolError(code: .notFound, message: "No such session \(sessionID)") }
         guard let parent = session.parentID else { throw ProtocolError(code: .invalidRequest, message: "The session has no parent to detach from") }
-        let detached = try await store.updateSession(sessionID, durable: true) { $0.parentID = nil }
-        await noteChildDetached(sessionID, from: parent)
+        let detached = try await store.updateSession(sessionID, durable: true) { $0.clearParent() }
+        await noteChildDetached(sessionID, from: parent, startedBy: session.parentAgentID)
         return detached
     }
 
@@ -207,7 +213,7 @@ extension SessionManager {
     /// went with it.
     func detachChildren(of parent: SessionID) async {
         for child in await store.children(of: parent) {
-            _ = try? await store.updateSession(child.id, durable: true) { $0.parentID = nil }
+            _ = try? await store.updateSession(child.id, durable: true) { $0.clearParent() }
         }
     }
 
@@ -232,10 +238,19 @@ extension SessionManager {
     }
 }
 
+extension Session {
+    /// The agent (open or closed since) that asks for a child or declared a plan; the default one when it isn't known.
+    func starter(_ agent: AgentID?) -> Agent? { ownedAgents.first { $0.id == agent } ?? defaultAgent }
+
+    fileprivate mutating func clearParent() {
+        parentID = nil
+        parentAgentID = nil
+    }
+}
+
 /// Set by a store mutation that ran on the store's actor, read after it returns.
 final class SpawnClaim: @unchecked Sendable {
     var itemID: String?
     var refusal: ProtocolError?
     var plan: SpawnPlan?
-    var replaced: [SpawnPlanItem] = []
 }

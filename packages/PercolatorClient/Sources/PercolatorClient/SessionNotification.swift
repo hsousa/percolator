@@ -44,12 +44,15 @@ public struct SessionNotification: Equatable, Sendable {
     /// For `.terminal`: the daemon-sanitized text the terminal supplied (plain text, never markup); nil when it sent none.
     public let title: String?
     public let body: String?
+    /// The agent's name, when its session has several (ADR 0056).
+    public let agentName: String?
 
     public init(
         sessionID: SessionID, kind: Kind, sessionName: String, projectName: String, detail: String?, resetsAt: Date? = nil,
         limitKind: AgentLimit.Kind? = nil, approval: ApprovalRef? = nil, tool: String? = nil,
-        terminalID: TerminalID? = nil, title: String? = nil, body: String? = nil, question: ApprovalRef? = nil
+        terminalID: TerminalID? = nil, title: String? = nil, body: String? = nil, question: ApprovalRef? = nil, agentName: String? = nil
     ) {
+        self.agentName = agentName
         self.question = question
         self.terminalID = terminalID
         self.title = title

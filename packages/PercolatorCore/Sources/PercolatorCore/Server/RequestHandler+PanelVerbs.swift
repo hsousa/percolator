@@ -71,14 +71,14 @@ extension RequestHandler {
         }
     }
 
-    /// THE agent a panel's `agent.prompt` and `composer.insert` reach: the session's main agent (#1425). A later `agent`
-    /// field (#1454, gated by the manifest's `panelAPI`) picks another here.
+    /// THE agent a panel's `agent.prompt` and `composer.insert` reach: `Session.defaultAgent` (#1425, ADR 0056). A later `agent`
+    /// field (gated by the manifest's `panelAPI`) picks another here.
     private func panelAgent(of target: PanelTabTarget) async throws -> AgentID {
         guard let session = await store.session(target.sessionID) else {
             throw ProtocolError(code: .notFound, message: "No such session \(target.sessionID)")
         }
         guard session.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(session.name) is archived") }
-        guard let agent = session.coreAgentID else {
+        guard let agent = session.defaultAgent?.id else {
             throw ProtocolError(code: .invalidRequest, message: "\(session.name) has no agent")
         }
         return agent

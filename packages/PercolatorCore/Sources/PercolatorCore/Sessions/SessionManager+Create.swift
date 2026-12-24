@@ -263,8 +263,11 @@ extension SessionManager {
     }
 
     /// `parentID`: set on the session in the same insert (`session.spawn`, #699), so a child never exists without its parent.
+    /// `startedBy` = the parent's agent that asked for it.
     /// `promptSuffix` (#943) is added to the first prompt as sent; the name and the namer see the prompt without it.
-    func createSession(_ params: SessionCreateParams, parentID: SessionID?, promptSuffix: String? = nil) async throws -> SessionCreated {
+    func createSession(
+        _ params: SessionCreateParams, parentID: SessionID?, startedBy: AgentID? = nil, promptSuffix: String? = nil
+    ) async throws -> SessionCreated {
         await adoptGitIfNeeded(params.projectID)
         // Counted with no suspension after the lookup: a removal marked before this refuses it, one marked after waits for it.
         guard let project = await store.project(params.projectID), beginProjectCreate(params.projectID) else {
@@ -329,7 +332,8 @@ extension SessionManager {
             // Pending only when something will name it (no namer: `PERCOLATOR_AUTONAME=0`, or tests).
             namePending: naming.autoNaming && namer != nil ? true : nil,
             parentID: parentID,
-            startHead: startHead
+            startHead: startHead,
+            parentAgentID: startedBy
         )
         // A fresh id: never busy. Held until the session is ready, so an archive, prompt or terminal is refused meanwhile.
         try await beginOperation(on: session.id)
@@ -386,13 +390,13 @@ extension SessionManager {
                 let sessionID = session.id
                 Task {
                     guard await self.finishWorktreeSetup(setupRun) else { return }
-                    do { try await self.prompt(first) } catch {
+                    do { try await self.prompt(first, origin: nil, next: nil, byPerson: parentID == nil) } catch {
                         Self.logger.error("First prompt of \(sessionID, privacy: .public) after setup failed: \(String(describing: error), privacy: .public)")
                     }
                 }
             } else {
                 do {
-                    try await self.prompt(first)
+                    try await self.prompt(first, origin: nil, next: nil, byPerson: parentID == nil)
                 } catch let error as ProtocolError {
                     promptError = error
                 } catch {

@@ -313,7 +313,7 @@ import PercolatorProtocol
         // step (the latter itself would wait for the parent's guard, held by this archive).
         await manager.setAfterStopForTesting {
             do { _ = try await manager.spawningParent(parentID) } catch { refused.value = (error as? ProtocolError)?.message }
-            do { _ = try await manager.checkedSpawn(request) } catch { implicitRefused.value = (error as? ProtocolError)?.message }
+            do { _ = try await manager.checkedSpawn(request, agent: nil) } catch { implicitRefused.value = (error as? ProtocolError)?.message }
             // A spawn already past `spawningParent` when the archive began is refused at its reservation.
             if let parent = await manager.store.session(parentID) {
                 do { try await manager.reserveChildSlot(of: parent) } catch { reserveRefused.value = (error as? ProtocolError)?.message }

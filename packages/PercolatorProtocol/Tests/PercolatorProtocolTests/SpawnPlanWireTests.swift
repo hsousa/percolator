@@ -14,7 +14,8 @@ import Testing
             id: "i", title: "Wire", purpose: "add the plan", provider: .codex, model: "m", workspace: .root, childID: child,
             request: SessionSpawnParams(sessionID: session, prompt: "full prompt"), promptExcerpt: "full prompt"
         )],
-        state: .approved, approvedBy: .person, requestedAt: Date(timeIntervalSince1970: 0)
+        state: .approved, approvedBy: .person, requestedAt: Date(timeIntervalSince1970: 0),
+        agentID: AgentID(host: HostID(rawValue: "h"), local: "a")
     )
 
     private func json(_ value: some Encodable, persisting: Bool = false) throws -> String {

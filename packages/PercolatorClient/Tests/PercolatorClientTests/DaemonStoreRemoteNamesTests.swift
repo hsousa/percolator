@@ -187,6 +187,12 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    @Test func aCleanedNotificationKeepsItsAgent() {
+        let agent = AgentID(host: Fixtures.host, local: "a")
+        let note = HostNotification(id: "n", sessionID: SessionID(host: Fixtures.host, local: "s"), kind: .finished, agentID: agent)
+        #expect(RemoteNames.clean(note) == note)
+    }
+
     @Test func hostsStoreCleansRemoteStoresOnly() throws {
         let directory = HostFixtures.directory()
         defer { try? FileManager.default.removeItem(at: directory) }

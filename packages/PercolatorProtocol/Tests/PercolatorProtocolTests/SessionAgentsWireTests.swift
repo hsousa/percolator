@@ -86,4 +86,44 @@ import Testing
         #expect(two.name(of: Self.second) == nil, "no prompt yet: the provider's")
         #expect(two.name(of: AgentID(host: Self.host, local: "ghost")) == nil)
     }
+
+    // MARK: Who takes what names no agent
+
+    private func at(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: seconds) }
+
+    @Test func theDefaultAgentIsTheOneThePersonLastPromptedElseTheLastActive() {
+        var session = made([agent(Self.first), agent(Self.second)])
+        #expect(session.defaultAgent?.id == Self.first, "nothing ran yet")
+        session.agents[1].activeAt = at(5)
+        #expect(session.defaultAgent?.id == Self.second)
+        session.agents[0].activeAt = at(5)
+        #expect(session.defaultAgent?.id == Self.first, "a tie is the earlier agent's")
+        session.agents[0].promptedAt = at(1)
+        session.agents[1].activeAt = at(9)
+        #expect(session.defaultAgent?.id == Self.first, "activity never beats the person's prompt")
+        session.agents[1].promptedAt = at(2)
+        #expect(session.defaultAgent?.id == Self.second)
+        #expect(made([]).defaultAgent == nil)
+    }
+
+    @Test func anAgentThatClosedLeavesItsPlaceToTheDefaultOne() {
+        var session = made([agent(Self.first), agent(Self.second)])
+        session.agents[1].promptedAt = at(2)
+        #expect(session.recipient(for: Self.first) == Self.first)
+        #expect(session.recipient(for: nil) == Self.second)
+        #expect(session.recipient(for: AgentID(host: Self.host, local: "closed")) == Self.second)
+        #expect(made([]).recipient(for: Self.first) == nil)
+    }
+
+    @Test func theNewIdsAreOptionalAndTolerant() throws {
+        func read<T: Decodable>(_ type: T.Type, _ json: String) throws -> T { try PercolatorJSON.decoder().decode(type, from: Data(json.utf8)) }
+        #expect(try read(SessionSendParams.self, #"{"sessionID":"h:s","to":"h:t","text":"x"}"#).toAgent == nil)
+        #expect(throws: (any Error).self) { try read(SessionSendParams.self, #"{"sessionID":"h:s","to":"h:t","text":"x","toAgent":4}"#) }
+        #expect(try read(HostNotification.self, #"{"id":"n","kind":"finished","sessionID":"h:s"}"#).agentID == nil)
+        var object = try #require(try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(made([agent(Self.first)]))) as? [String: Any])
+        object["parentAgentID"] = 7
+        object["agents"] = [["id": "h:a1", "previousConversationIDs": [], "unread": false, "promptedAt": "soon", "activeAt": 3]]
+        let session = try PercolatorJSON.decoder().decode(Session.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(session.parentAgentID == nil && session.agents[0].promptedAt == nil && session.agents[0].activeAt == nil)
+    }
 }

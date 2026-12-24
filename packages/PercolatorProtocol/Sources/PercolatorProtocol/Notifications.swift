@@ -80,11 +80,13 @@ public struct HostNotification: Codable, Hashable, Sendable {
     /// `browserApproval`: the site host (77, #321).
     public let title: String?
     public let body: String?
+    /// The agent it is about; nil for `terminal` and `browserApproval`, and from a daemon before 225 (#1454).
+    public let agentID: AgentID?
 
     public init(
         id: String, sessionID: SessionID, kind: NotificationKind,
         approval: HostNotificationApproval? = nil, limitKind: AgentLimit.Kind? = nil, resetsAt: Date? = nil,
-        terminalID: TerminalID? = nil, title: String? = nil, body: String? = nil
+        terminalID: TerminalID? = nil, title: String? = nil, body: String? = nil, agentID: AgentID? = nil
     ) {
         self.id = id
         self.sessionID = sessionID
@@ -95,5 +97,6 @@ public struct HostNotification: Codable, Hashable, Sendable {
         self.terminalID = terminalID
         self.title = title
         self.body = body
+        self.agentID = agentID
     }
 }

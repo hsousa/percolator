@@ -207,7 +207,7 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   120x32 in the panel's session (the layout's opening rule) and is revealed. Project/host workspaces (#1412) keep the
   rule: a terminal in the layout holding the tab, at that layout's root.
 - `agent.prompt` (`text`) and `composer.insert` (`text`, or `path` through the read scope as `open.file`) reach the
-  session's main agent (`panelAgent(of:)`; #1454 adds an `agent` pick gated by `panelAPI`). A prompt goes like a typed
+  session's default agent (`panelAgent(of:)`, `Session.defaultAgent`; a later `agent` pick is gated by `panelAPI`). A prompt goes like a typed
   one (queued while a turn runs) and reveals the agent. An insert answers `insert(PanelComposerInsert)`: text, or the
   file copied into the agent's attachment store (unsent, swept like any upload; `O_NOFOLLOW_ANY`, <= `maxFileBytes`) as
   one chip. The client holds it on the window's `AgentSurfaceState` until that agent's surface shows, selects the

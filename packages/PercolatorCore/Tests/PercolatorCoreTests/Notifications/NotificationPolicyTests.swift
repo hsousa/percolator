@@ -17,7 +17,9 @@ import PercolatorProtocol
             agents: limits.enumerated().map { index, limit in
                 var agent = Agent(
                     id: AgentID(host: host, local: "a-\(local)-\(index)"), conversationID: nil, previousConversationIDs: [],
-                    lastExit: index == 0 ? exit : nil)
+                    lastExit: index == 0 ? exit ?? (status == .stopped ? AgentExit(reason: .crashed, message: nil, at: .distantPast) : nil) : nil)
+                if index == 0, status == .running || status == .waiting { agent.turn = status == .running ? .running : .waiting }
+                agent.activeAt = Date(timeIntervalSince1970: activity)
                 agent.limit = limit
                 agent.unread = unread
                 return agent
@@ -50,7 +52,8 @@ import PercolatorProtocol
 
     @Test func aSessionThatStartsWaitingNotifiesOnce() {
         let before = [Self.session(status: .running)]
-        #expect(notify(before, [Self.session(status: .waiting)]) == [HostNotification(id: "n", sessionID: before[0].id, kind: .waiting)])
+        #expect(notify(before, [Self.session(status: .waiting)]) == [HostNotification(
+            id: "n", sessionID: before[0].id, kind: .waiting, agentID: before[0].agents[0].id)])
         // Already waiting before: no repeat.
         #expect(notify([Self.session(status: .waiting)], [Self.session(status: .waiting)]).isEmpty)
     }
@@ -168,7 +171,8 @@ import PercolatorProtocol
     @Test func aNewActiveLimitNotifiesOnceWithItsKindAndResetTime() {
         let before = [Self.session()]
         #expect(notify(before, [Self.session(limits: [Self.future])]) == [HostNotification(
-            id: "n", sessionID: before[0].id, kind: .limitReached, limitKind: .session, resetsAt: Self.future.resetsAt)])
+            id: "n", sessionID: before[0].id, kind: .limitReached, limitKind: .session, resetsAt: Self.future.resetsAt,
+            agentID: before[0].agents[0].id)])
         #expect(notify([Self.session(limits: [Self.future])], [Self.session(limits: [Self.future])]).isEmpty)
     }
 
@@ -248,5 +252,98 @@ import PercolatorProtocol
         #expect(notify([Self.session(limits: [Self.future])], [gone]).isEmpty)
         // Another agent without a limit doesn't stand in for the one that carried it.
         #expect(notify([Self.session(limits: [nil, Self.future])], [Self.session(limits: [nil])]).isEmpty)
+    }
+
+    // MARK: Several agents (ADR 0056)
+
+    private static func pair(_ edit: (inout [Agent]) -> Void = { _ in }, status: SessionStatus = .idle) -> Session {
+        var session = Self.session(status: status, limits: [nil, nil])
+        edit(&session.agents)
+        return session
+    }
+
+    private func agents(_ notes: [HostNotification]) -> [String] { notes.map { $0.agentID?.local ?? "-" } }
+
+    @Test func aSecondAgentThatFinishesWhileTheFirstIsUnreadIsNews() {
+        let before = Self.pair({ $0[0].unread = true })
+        var after = before
+        after.agents[1].unread = true
+        let notes = notify([before], [after])
+        #expect(notes.map(\.kind) == [.finished] && agents(notes) == ["a-s-1"])
+    }
+
+    @Test func eachAgentPostsItsOwnReport() {
+        let at = Date(timeIntervalSince1970: 5)
+        let before = Self.pair({
+            $0[0].unread = true
+            $0[0].outcome = SessionOutcome(state: .blocked, summary: "needs the key", at: at)
+        })
+        var after = before
+        after.agents[1].unread = true
+        after.agents[1].outcome = SessionOutcome(state: .done, summary: "reviewed", at: at)
+        let notes = notify([before], [after])
+        #expect(notes.map(\.kind) == [.reportedDone] && notes.map(\.body) == ["reviewed"] && agents(notes) == ["a-s-1"])
+    }
+
+    @Test func twoAgentsInOneChangeBothPost() {
+        let after = Self.pair({
+            $0[0].unread = true
+            $0[0].lastExit = nil
+            $0[1].lastExit = AgentExit(reason: .crashed, message: nil, at: .distantPast)
+        }, status: .stopped)
+        let notes = notify([Self.pair(status: .running)], [after])
+        #expect(notes.map(\.kind) == [.finished, .stopped] && agents(notes) == ["a-s-0", "a-s-1"])
+    }
+
+    @Test func anAgentThatCrashesWhileAnotherRunsIsNews() {
+        let before = Self.pair(status: .running)
+        var after = before
+        after.agents[1].lastExit = AgentExit(reason: .crashed, message: nil, at: .distantPast)
+        #expect(agents(notify([before], [after])) == ["a-s-1"])
+        #expect(notify([after], [after]).isEmpty)
+    }
+
+    /// The current request moves to another agent's, also when that is a question: the row now shows that one.
+    @Test func aWaitThatPassesToAnotherAgentIsNews() {
+        let approval = PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Bash")
+        let question = PendingRequestSummary(requestID: "q1", kind: .question, tool: "AskUserQuestion")
+        let notes = notify([Self.waiting([approval, question])], [Self.waiting([nil, question])])
+        #expect(notes.map(\.kind) == [.waiting] && agents(notes) == ["w-1"] && notes[0].approval == nil)
+        #expect(notify([Self.waiting([approval, nil])], [Self.waiting([approval, question])]).isEmpty, "the first is still the current one")
+    }
+
+    @Test func agentsOnOneAccountPostItsLimitOnce() {
+        let one = Self.pair({ $0[0].limit = Self.future })
+        let both = Self.pair({ $0[0].limit = Self.future; $0[1].limit = Self.future })
+        #expect(agents(notify([Self.pair()], [both])) == ["a-s-0"])
+        #expect(notify([one], [both]).isEmpty)
+        #expect(notify([both], [one]).isEmpty, "one of them still shows it")
+        #expect(notify([one], [Self.pair()]).map(\.kind) == [.limitReset])
+        #expect(notify([both], [Self.pair()]).map(\.kind) == [.limitReset])
+    }
+
+    @Test func anotherAccountsLimitIsItsOwnNews() {
+        var one = Self.pair({ $0[0].limit = Self.future })
+        one.agents[1].accountID = "work"
+        var both = one
+        both.agents[1].limit = Self.future
+        let notes = notify([one], [both])
+        #expect(notes.map(\.kind) == [.limitReached] && agents(notes) == ["a-s-1"])
+    }
+
+    /// Another agent's turn says nothing about this one's limit.
+    @Test func aResetIsNewsWhileAnotherAgentRuns() {
+        var before = Self.pair({ $0[0].limit = Self.future }, status: .running)
+        (before.agents[0].turn, before.agents[1].turn) = (nil, .running)
+        var after = before
+        after.agents[0].limit = nil
+        after.lastActivityAt = Date(timeIntervalSince1970: 50)
+        #expect(notify([before], [after]).map(\.kind) == [.limitReset])
+    }
+
+    @Test func anAgentAddedSinceStartsFromNothing() {
+        let before = Self.session(limits: [nil])
+        #expect(notify([before], [Self.pair()]).isEmpty)
+        #expect(agents(notify([before], [Self.pair({ $0[1].unread = true })])) == ["a-s-1"])
     }
 }

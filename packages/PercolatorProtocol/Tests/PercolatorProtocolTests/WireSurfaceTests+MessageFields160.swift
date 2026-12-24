@@ -24,7 +24,8 @@ extension WireSurfaceTests {
             sessionID: session, prompt: "p", base: "b", projectRoot: true, provider: .codex, model: "m", effort: "e", completion: "c", projectID: project
         )
         let item = SpawnPlanItem(
-            id: "i", title: "t", purpose: "p", provider: .codex, model: "m", workspace: .root, projectID: project, childID: session, promptExcerpt: "x"
+            id: "i", title: "t", purpose: "p", provider: .codex, model: "m", workspace: .root, projectID: project, childID: session, promptExcerpt: "x",
+            agentID: AgentID(host: host, local: "a")
         )
         let draft = SpawnPlanDraftItem(title: "t", purpose: "p", provider: .codex, model: "m", projectRoot: true, projectID: project)
         let digest = ProjectDigest(id: project, name: "n")

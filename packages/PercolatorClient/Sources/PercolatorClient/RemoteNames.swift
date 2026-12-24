@@ -65,7 +65,7 @@ enum RemoteNames {
         HostNotification(
             id: note.id, sessionID: note.sessionID, kind: note.kind, approval: note.approval, limitKind: note.limitKind,
             resetsAt: note.resetsAt, terminalID: note.terminalID, title: note.title.map(DeviceName.cleaned),
-            body: note.body.map(DeviceName.cleaned)
+            body: note.body.map(DeviceName.cleaned), agentID: note.agentID
         )
     }
 

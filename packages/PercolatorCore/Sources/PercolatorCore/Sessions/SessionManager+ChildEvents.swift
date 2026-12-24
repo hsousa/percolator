@@ -6,8 +6,9 @@ private let childEventLogger = Logger(subsystem: "dev.percolator.daemon", catego
 
 /// Child events (#700, ADR 0012): a child's report, needs-you or crash prompts its parent with a turn (`TurnKind.childEvent`:
 /// the transcript row is an info notice, never the person's message), so an orchestrator reacts instead of polling.
+/// Each goes to the agent that started the child or declared the plan (ADR 0056), else to the session's default agent.
 /// Events wait in memory per parent (lost with the daemon: the children's outcomes and requests stay on their sessions).
-/// While the parent's agent runs a turn they accumulate and go out as one turn once it settles successfully; after an
+/// While that agent runs a turn they accumulate and go out as one turn once it settles successfully; after an
 /// unsuccessful end (a stop, a failure) they wait for the next event or settle. An archived parent drops them; an event
 /// about a child no longer parented by it (detached, archived-away) is dropped at delivery, except the detach and archive notices.
 extension SessionManager {
@@ -23,7 +24,7 @@ extension SessionManager {
 
     /// A child's report stored (`reportSession`): queued for its parent, if it has one.
     func noteChildReported(_ outcome: SessionOutcome, by child: Session) async {
-        await enqueueChildEvent(ChildEvent(child: child.id, childName: child.name, kind: .reported(outcome.state, outcome.summary)), of: child)
+        await enqueueChildEvent(ChildEvent(child: child.id, childName: child.name, kind: .reported(outcome.state, outcome.summary), agent: child.parentAgentID), of: child)
     }
 
     /// A child's agent needs the person or crashed.
@@ -36,20 +37,20 @@ extension SessionManager {
             guard exit.reason != .daemonRestart else { return }
             kind = .crashed(exit.message)
         }
-        await enqueueChildEvent(ChildEvent(child: child.id, childName: child.name, kind: kind), of: child)
+        await enqueueChildEvent(ChildEvent(child: child.id, childName: child.name, kind: kind, agent: child.parentAgentID), of: child)
     }
 
-    /// The person detached `child` from `parent` (`parentID` already cleared): the parent hears it once.
-    func noteChildDetached(_ child: SessionID, from parent: SessionID) async {
+    /// The person detached `child` from `parent` (`parentID` already cleared): `starter`, its agent there, hears it once.
+    func noteChildDetached(_ child: SessionID, from parent: SessionID, startedBy starter: AgentID? = nil) async {
         guard let session = await store.session(child), let parentSession = await store.session(parent), parentSession.status != .archived else { return }
-        append(ChildEvent(child: child, childName: session.name, kind: .detached), to: parent)
+        append(ChildEvent(child: child, childName: session.name, kind: .detached, agent: starter), to: parent)
         await deliverChildEvents(to: parent)
     }
 
     /// The person archived `child` (#1268; not `parent`'s own tool): the parent hears it once, also when it was its last.
     func noteChildArchived(_ child: SessionID, from parent: SessionID) async {
         guard let session = await store.session(child), let parentSession = await store.session(parent), parentSession.status != .archived else { return }
-        append(ChildEvent(child: child, childName: session.name, kind: .archived), to: parent)
+        append(ChildEvent(child: child, childName: session.name, kind: .archived, agent: session.parentAgentID), to: parent)
         await deliverChildEvents(to: parent)
     }
 
@@ -78,33 +79,62 @@ extension SessionManager {
     /// Drops what waits for `parent` (it was archived).
     func dropChildEvents(of parent: SessionID) { childEvents.removeValue(forKey: parent) }
 
-    /// Starts one turn on `parent`'s agent with every waiting event, unless a turn runs (its settle comes back here), the
-    /// daemon drains, or nothing can start. `turnSettled` calls it only after a successful end.
-    func deliverChildEvents(to parent: SessionID) async {
-        guard !shuttingDown, !draining, childEvents[parent]?.isEmpty == false else { return }
-        guard let session = await store.session(parent), session.status != .archived, session.status != .missing, let agent = session.agents.first,
-              await !agents.isInTurn(agent.id) else { return }
-        await waitForOperation(on: parent)
-        defer { endOperation(on: parent) }
-        guard !shuttingDown, !draining, let current = await store.session(parent), current.status != .archived, current.status != .missing,
-              let project = await store.project(current.projectID), let live = current.agents.first(where: { $0.id == agent.id }),
-              await !agents.isInTurn(agent.id) else { return }
-        // Events about children this parent no longer has are stale; a detach notice is the one about exactly that.
-        var events: [ChildEvent] = []
-        for event in childEvents.removeValue(forKey: parent) ?? [] {
-            if case .detached = event.kind { events.append(event); continue }
-            if case .archived = event.kind { events.append(event); continue }
-            if event.isAboutPlan { events.append(event); continue }
-            if let child = event.child, await store.session(child)?.parentID == parent { events.append(event) }
+    /// Whether something waits for `agent`'s next turn, as `session` stands: a child event or a message.
+    func hasWaitingEvents(for agent: AgentID, in session: Session) -> Bool {
+        (childEvents[session.id] ?? []).contains { session.recipient(for: $0.agent) == agent }
+            || (sessionMessages[session.id] ?? []).contains { session.recipient(for: $0.toAgent) == agent }
+    }
+
+    /// Starts a turn on each agent of `parent` that events wait for (`only`: just that one), with all of its events, unless
+    /// it runs a turn (its settle comes back here), the daemon drains, or nothing can start. `turnSettled` calls it for the
+    /// agent that settled, only after a successful end. A session without agents keeps them for the next one.
+    func deliverChildEvents(to parent: SessionID, only: AgentID? = nil) async {
+        guard let waiting = childEvents[parent], !waiting.isEmpty, let session = await store.session(parent) else { return }
+        for agent in session.recipients(for: waiting.map(\.agent)) where only == nil || agent == only {
+            await deliverChildEvents(to: parent, agent: agent)
         }
-        guard !events.isEmpty, let prompt = await agents.continuationPrompt(ChildEvent.body(for: events), for: live) else { return }
-        do {
-            try await agents.startTurn(prompt, agent: live.id, in: current, project: project, kind: .childEvent(notice: ChildEvent.notice(for: events)))
-        } catch {
-            childEventLogger.error("Couldn't prompt \(parent.local, privacy: .public) about its children: \(String(describing: error), privacy: .public)")
-            // Kept for the next try (an event or a settle), ahead of anything that arrived meanwhile.
-            childEvents[parent] = events + (childEvents[parent] ?? [])
+    }
+
+    private func deliverChildEvents(to parent: SessionID, agent: AgentID) async {
+        await startWaitingTurn(on: agent, in: parent) { current, live, project in
+            let mine = (childEvents[parent] ?? []).filter { current.recipient(for: $0.agent) == agent }
+            guard !mine.isEmpty else { return }
+            let others = (childEvents[parent] ?? []).filter { current.recipient(for: $0.agent) != agent }
+            childEvents[parent] = others.isEmpty ? nil : others
+            // Events about children this parent no longer has are stale; a detach notice is the one about exactly that.
+            var events: [ChildEvent] = []
+            for event in mine {
+                if event.kind == .detached || event.kind == .archived || event.isAboutPlan { events.append(event); continue }
+                if let child = event.child, await store.session(child)?.parentID == parent { events.append(event) }
+            }
+            guard !events.isEmpty, let prompt = await agents.continuationPrompt(ChildEvent.body(for: events), for: live) else { return }
+            do {
+                try await agents.startTurn(prompt, agent: agent, in: current, project: project, kind: .childEvent(notice: ChildEvent.notice(for: events)))
+            } catch {
+                childEventLogger.error("Couldn't prompt \(parent.local, privacy: .public) about its children: \(String(describing: error), privacy: .public)")
+                // Kept for the next try (an event or a settle), ahead of anything that arrived meanwhile.
+                childEvents[parent] = events + (childEvents[parent] ?? [])
+            }
         }
+    }
+
+    /// Runs `body` under `session`'s operation guard with its state then, when a turn the daemon starts may begin on `agent`:
+    /// it is idle, the session usable, and nothing is shutting down or draining. A prompt to another agent waits meanwhile.
+    func startWaitingTurn(
+        on agent: AgentID, in session: SessionID, _ body: (_ current: Session, _ agent: Agent, _ project: Project) async -> Void
+    ) async {
+        guard !shuttingDown, !draining, let found = await store.session(session), found.status != .archived, found.status != .missing,
+              await !agents.isInTurn(agent) else { return }
+        await waitForOperation(on: session)
+        promptingAgents[session] = agent
+        defer {
+            promptingAgents[session] = nil
+            endOperation(on: session)
+        }
+        guard !shuttingDown, !draining, let current = await store.session(session), current.status != .archived, current.status != .missing,
+              let project = await store.project(current.projectID), let live = current.agents.first(where: { $0.id == agent }),
+              await !agents.isInTurn(agent) else { return }
+        await body(current, live, project)
     }
 
     /// Every parent with events waiting (a drain that ended, a cancelled one).
@@ -113,4 +143,13 @@ extension SessionManager {
     }
 
     static let maxPendingChildEvents = 64
+}
+
+extension Session {
+    /// Who takes things meant for `agents` (nil = no one in particular), each once, in order; none without agents.
+    func recipients(for agents: [AgentID?]) -> [AgentID] {
+        agents.reduce(into: []) { found, agent in
+            if let recipient = recipient(for: agent), !found.contains(recipient) { found.append(recipient) }
+        }
+    }
 }

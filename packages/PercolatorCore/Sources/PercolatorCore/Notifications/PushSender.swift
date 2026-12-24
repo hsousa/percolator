@@ -27,7 +27,9 @@ actor PushSender {
         let kind: NotificationKind
         /// For `waiting`: the request it asks about (answered once it is no longer the session's first pending one).
         let requestID: String?
-        /// The session was unread when pushed: it resolves once read (`unread` false).
+        /// The agent it is about; nil: the session as a whole.
+        let agentID: AgentID?
+        /// That agent (without one, the session) was unread when pushed: it resolves once read (`unread` false).
         let unreadAtPush: Bool
         var targets: [Target]
     }
@@ -317,7 +319,8 @@ actor PushSender {
             ? notification.approval?.request ?? session.firstPendingRequest?.request.requestID : nil
         if pushed[notification.id] == nil { pushOrder.append(notification.id) }
         pushed[notification.id] = Pushed(
-            sessionID: session.id, kind: notification.kind, requestID: requestID, unreadAtPush: session.unread, targets: targets)
+            sessionID: session.id, kind: notification.kind, requestID: requestID, agentID: notification.agentID,
+            unreadAtPush: Self.isUnread(notification.agentID, in: session), targets: targets)
         while pushOrder.count > maxTracked { pushed[pushOrder.removeFirst()] = nil }
     }
 
@@ -482,12 +485,19 @@ actor PushSender {
         }
     }
 
-    /// Whether `session` (nil = gone) shows `record` resolved: archived or gone, read since (`unread` cleared by
-    /// `session.markSeen` or a new turn) or its waiting request answered.
+    /// Whether `agent` has unread work; nil = any agent of `session`.
+    private static func isUnread(_ agent: AgentID?, in session: Session) -> Bool {
+        guard let agent else { return session.unread }
+        return session.agents.contains { $0.id == agent && $0.unread }
+    }
+
+    /// Whether `session` (nil = gone) shows `record` resolved: archived or gone, its agent closed or read since (`unread`
+    /// cleared by `session.markSeen` or a new turn) or its waiting request answered.
     /// A state, never an edge: a re-seed after a gap reads it the same.
     private func isResolved(_ record: Pushed, by session: Session?) -> Bool {
         guard let session, session.status != .archived else { return true }
-        if record.unreadAtPush && !session.unread { return true }
+        if let agent = record.agentID, !session.agents.contains(where: { $0.id == agent }) { return true }
+        if record.unreadAtPush && !Self.isUnread(record.agentID, in: session) { return true }
         switch record.kind {
         case .waiting:
             guard let requestID = record.requestID else { return session.status != .waiting }

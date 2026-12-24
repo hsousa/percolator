@@ -29,7 +29,7 @@ import PercolatorProtocol
     ])
     func aTurnEndingWithAReportPostsItsKindInsteadOfFinished(state: SessionOutcomeState, kind: NotificationKind) {
         let result = notify(session(.running), session(unread: true, outcome: outcome(state, "tests red")))
-        #expect(result == [HostNotification(id: "n", sessionID: result[0].sessionID, kind: kind, body: "tests red")])
+        #expect(result == [HostNotification(id: "n", sessionID: result[0].sessionID, kind: kind, body: "tests red", agentID: result[0].agentID)])
     }
 
     @Test func aTurnEndingWithoutAReportStillPostsFinished() {

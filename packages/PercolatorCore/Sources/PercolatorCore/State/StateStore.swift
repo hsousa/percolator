@@ -1309,7 +1309,7 @@ public actor StateStore {
     /// The session without its quiet fields. A change to anything left (status, unread, agents but their context,
     /// layout, name, account, workspace…) is what notifications, services and a person's clicks wait on: never held.
     /// Quiet: activity time, git, terminals, browser/simulator/preview/panel tabs (opening or closing one changes the layout),
-    /// the retitle countdown, context usage (`agent.context`).
+    /// the retitle countdown, context usage (`agent.context`), when an agent was last prompted or active.
     static func edge(of session: Session) -> Session {
         var edge = session
         edge.lastActivityAt = .distantPast
@@ -1320,7 +1320,11 @@ public actor StateStore {
         edge.previewTabs = nil
         edge.panelTabs = nil
         edge.retitle = nil
-        for index in edge.agents.indices { edge.agents[index].context = nil }
+        for index in edge.agents.indices {
+            edge.agents[index].context = nil
+            edge.agents[index].promptedAt = nil
+            edge.agents[index].activeAt = nil
+        }
         return edge
     }
 

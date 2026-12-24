@@ -207,7 +207,7 @@ import PercolatorProtocol
         let rig = try await rig(recipientScript: ["#await", "#exit 1"])
         defer { Task { await stop(rig) } }
         #expect(try await send(rig, "try me").status == .delivered)
-        let ended = await waitFor { await rig.f.manager.messageTurnHops(of: rig.recipient.id) == nil }
+        let ended = await waitFor { await rig.f.manager.messageTurnHops(of: rig.recipient.agents[0].id) == nil }
         #expect(ended)
         #expect(await rig.f.manager.pendingSessionMessageCount(for: rig.recipient.id) == 0)
         #expect(await staysFalse(for: .milliseconds(300)) { rig.f.fake.launches().count > 1 })
@@ -219,7 +219,7 @@ import PercolatorProtocol
         try FileManager.default.removeItem(at: rig.f.fake.executable)
         #expect(try await send(rig, "try me").status == .queued)
         #expect(await rig.f.manager.pendingSessionMessageCount(for: rig.recipient.id) == 1)
-        #expect(await rig.f.manager.messageTurnHops(of: rig.recipient.id) == nil)
+        #expect(await rig.f.manager.messageTurnHops(of: rig.recipient.agents[0].id) == nil)
         #expect(await staysFalse(for: .milliseconds(300)) { await rig.f.manager.pendingSessionMessageCount(for: rig.recipient.id) != 1 })
     }
 
@@ -230,9 +230,9 @@ import PercolatorProtocol
         defer { Task { await stop(rig) } }
         _ = try await send(rig, "go look")
         #expect(await rig.f.fake.reached("busy"))
-        #expect(await rig.f.manager.messageTurnHops(of: rig.recipient.id) == 0)
+        #expect(await rig.f.manager.messageTurnHops(of: rig.recipient.agents[0].id) == 0)
         try rig.f.fake.touch("go")
-        let cleared = await waitFor { await rig.f.manager.messageTurnHops(of: rig.recipient.id) == nil }
+        let cleared = await waitFor { await rig.f.manager.messageTurnHops(of: rig.recipient.agents[0].id) == nil }
         #expect(cleared)
     }
 
@@ -241,7 +241,7 @@ import PercolatorProtocol
         let rig = try await rig(recipientScript: idle())
         defer { Task { await stop(rig) } }
         // The sender is in a turn a message started, `turnHops` deep; its send is one hop further.
-        await rig.f.manager.setMessageTurnHops(turnHops, for: rig.sender.id)
+        await rig.f.manager.setMessageTurnHops(turnHops, for: rig.sender.agents[0].id)
         let sent = try await send(rig, "reply")
         #expect(sent.status == expected)
         if expected == .held {
@@ -260,7 +260,7 @@ import PercolatorProtocol
     @Test func releasingAHeldMessageDeliversItAndDroppingDiscardsIt() async throws {
         let rig = try await rig(recipientScript: idle())
         defer { Task { await stop(rig) } }
-        await rig.f.manager.setMessageTurnHops(5, for: rig.sender.id)
+        await rig.f.manager.setMessageTurnHops(5, for: rig.sender.agents[0].id)
         _ = try await send(rig, "kept")
         _ = try await send(rig, "dropped")
         let held = await rig.f.manager.pendingHeldMessages()
@@ -277,7 +277,7 @@ import PercolatorProtocol
     @Test func noMoreThanThirtyTwoMessagesWaitForThePerson() async throws {
         let rig = try await rig(recipientScript: nil)
         defer { Task { await stop(rig) } }
-        await rig.f.manager.setMessageTurnHops(5, for: rig.sender.id)
+        await rig.f.manager.setMessageTurnHops(5, for: rig.sender.agents[0].id)
         for index in 1...SessionManager.maxHeldMessages { #expect(try await send(rig, "m\(index)").status == .held) }
         let error = await #expect(throws: ProtocolError.self) { try await send(rig, "one more") }
         #expect(error?.code == .sessionBusy)
@@ -288,7 +288,7 @@ import PercolatorProtocol
         let rig = try await rig(recipientScript: idle())
         defer { Task { await stop(rig) } }
         let handler = RequestHandler(manager: rig.f.manager, store: rig.f.store, agents: rig.f.agents, terminals: rig.f.terminals, hostID: ManagerFixture.host, gate: .test)
-        await rig.f.manager.setMessageTurnHops(5, for: rig.sender.id)
+        await rig.f.manager.setMessageTurnHops(5, for: rig.sender.agents[0].id)
         _ = try await send(rig, "kept")
         let id = try #require(await rig.f.manager.pendingHeldMessages().first?.id)
         #expect(await handler.handle(.heldMessageAnswer(HeldMessageAnswerParams(messageID: id, release: true))) == .accepted)
@@ -310,7 +310,7 @@ import PercolatorProtocol
     @Test func aHeldMessageIdIsAnsweredOnce() async throws {
         let rig = try await rig(recipientScript: idle())
         defer { Task { await stop(rig) } }
-        await rig.f.manager.setMessageTurnHops(5, for: rig.sender.id)
+        await rig.f.manager.setMessageTurnHops(5, for: rig.sender.agents[0].id)
         _ = try await send(rig, "x")
         let id = try #require(await rig.f.manager.pendingHeldMessages().first?.id)
         try await rig.f.manager.answerHeldMessage(HeldMessageAnswerParams(messageID: id, release: false))
@@ -323,7 +323,7 @@ import PercolatorProtocol
     @Test func archivingASessionDropsTheMessagesHeldForOrFromIt() async throws {
         let rig = try await rig(recipientScript: nil)
         defer { Task { await stop(rig) } }
-        await rig.f.manager.setMessageTurnHops(5, for: rig.sender.id)
+        await rig.f.manager.setMessageTurnHops(5, for: rig.sender.agents[0].id)
         _ = try await send(rig, "x")
         _ = try await rig.f.manager.archiveSession(SessionArchiveParams(sessionID: rig.recipient.id, removeWorktree: false, force: true))
         #expect(await rig.f.manager.pendingHeldMessages().isEmpty)
@@ -332,7 +332,7 @@ import PercolatorProtocol
     @Test func releasingAMessageForAnArchivedRecipientFailsNotFound() async throws {
         let rig = try await rig(recipientScript: nil)
         defer { Task { await stop(rig) } }
-        await rig.f.manager.setMessageTurnHops(5, for: rig.sender.id)
+        await rig.f.manager.setMessageTurnHops(5, for: rig.sender.agents[0].id)
         _ = try await send(rig, "x")
         let id = try #require(await rig.f.manager.pendingHeldMessages().first?.id)
         _ = try await rig.f.store.updateSession(rig.recipient.id) { $0.status = .archived }

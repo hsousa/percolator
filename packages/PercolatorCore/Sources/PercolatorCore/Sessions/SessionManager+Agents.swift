@@ -34,10 +34,10 @@ extension SessionManager {
             checked = try await agents.checkAttachments(attachments, agent: id, project: project.id)
         }
 
+        let timestamp = now()
         let agent = Agent(
             id: id, conversationID: nil, previousConversationIDs: [], settings: settings, provider: provider, accountID: account,
-            title: Self.agentTitle(from: params.prompt))
-        let timestamp = now()
+            title: Self.agentTitle(from: params.prompt), promptedAt: timestamp)
         let added = try await saveAgents(of: current.id) {
             $0.agents.append(agent)
             $0.lastActivityAt = timestamp
@@ -58,7 +58,18 @@ extension SessionManager {
 
     /// `agent.close`: the agent leaves the session with its tabs. Its record, conversation and queue (paused) are kept for
     /// `reopenAgent`. In a turn, or with background tasks running, it is refused `workRunning` unless `force`, which stops them.
+    /// What waited for its next turn (child events, messages) goes to the agent that now takes it.
     public func closeAgent(_ params: AgentCloseParams) async throws -> Session {
+        let before = await store.session(containingAgent: params.agentID)
+        let closed = try await close(params)
+        if let before, let heir = closed.defaultAgent?.id, hasWaitingEvents(for: params.agentID, in: before) {
+            await deliverChildEvents(to: closed.id, only: heir)
+            await deliverSessionMessages(to: closed.id, only: heir)
+        }
+        return await store.session(closed.id) ?? closed
+    }
+
+    private func close(_ params: AgentCloseParams) async throws -> Session {
         guard let found = await store.session(containingAgent: params.agentID) else { throw Self.noAgent(params.agentID) }
         let (current, _) = try await claimForAgents(found.id, missingAllowed: true)
         defer { endOperation(on: found.id) }
@@ -76,6 +87,7 @@ extension SessionManager {
         // no "stopped" notification), and a failed save leaves the agent running.
         let closed = try await saveAgents(of: current.id) { $0.closeAgent(params.agentID) }
         await agents.close(agent.id)
+        messageHops[agent.id] = nil
         return await store.session(current.id) ?? closed
     }
 

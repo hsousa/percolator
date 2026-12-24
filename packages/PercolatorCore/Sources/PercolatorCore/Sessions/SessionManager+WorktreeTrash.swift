@@ -59,10 +59,10 @@ extension SessionManager {
     ) async throws -> WorktreeCleanup? {
         let original = worktree.canonicalized.path
         func cleanup(trashed: URL?) -> WorktreeCleanup {
-            // An archive's cleanup: its warning goes to the session's first agent.
+            // An archive's cleanup: its warning goes to the session's default agent.
             WorktreeCleanup(
                 repository: repository, trashed: trashed, originalPath: original, branch: branch, verifiedTip: verifiedTip, force: force,
-                subject: "Archived \(session.name)", agentID: session.agents.first?.id
+                subject: "Archived \(session.name)", agentID: session.defaultAgent?.id
             )
         }
         guard FileManager.default.fileExists(atPath: worktree.path) else {

@@ -169,7 +169,8 @@ public struct NotificationContent: Equatable, Sendable {
         NotificationText.make(NotificationText.Facts(
             kind: notification.kind.wire, sessionName: notification.sessionName, projectName: notification.projectName,
             hostName: hostName, detail: notification.detail, tool: notification.tool, hasApproval: notification.approval != nil,
-            limitKind: notification.limitKind, resetsAt: notification.resetsAt, title: notification.title, body: notification.body))
+            limitKind: notification.limitKind, resetsAt: notification.resetsAt, title: notification.title, body: notification.body,
+            agentName: notification.agentName))
     }
 
     /// A terminal's notification: its own title (else the session's name, else "Terminal") over its body. Both are the

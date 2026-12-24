@@ -38,8 +38,8 @@ public actor SessionManager {
     var heldMessages: [String: SessionMessage] = [:]
     var heldOrder: [String] = []
     var heldReasons: [String: String] = [:]
-    /// Hops of the message-triggered turn each session is running now; absent = the turn is not a message's.
-    var messageHops: [SessionID: Int] = [:]
+    /// Hops of the message-triggered turn each agent is running now; absent = the turn is not a message's.
+    var messageHops: [AgentID: Int] = [:]
     var messageGuard = MessageGuard()
     /// Time since an origin, for the hop guard's window (`ManualClock` in tests).
     let messageElapsed: @Sendable () -> Duration
@@ -647,7 +647,7 @@ public actor SessionManager {
             await namer?.cancel(session: archived.id)
             dropChildEvents(of: archived.id)
             await detachChildren(of: archived.id)
-            dropMessages(of: archived.id)
+            dropMessages(of: archived)
             if committed.value, let project = await store.project(archived.projectID) {
                 await simulatorsAbandoned?(AbandonedSimulators(project: project, sessions: [archived], projectRemoved: false))
             }
@@ -950,7 +950,9 @@ public actor SessionManager {
 
     /// `prompt` with the daemon's own `origin` (#1333: an agent-requested compaction's prompts, which get no user row).
     /// Never reachable from the wire: `AgentPromptParams` has no origin.
-    func prompt(_ params: AgentPromptParams, origin: PromptOrigin?, next: String?) async throws {
+    /// `byPerson` false: another agent's words (a child session's first prompt), which never make this the agent the person
+    /// last prompted (`Session.defaultAgent`).
+    func prompt(_ params: AgentPromptParams, origin: PromptOrigin?, next: String?, byPerson: Bool = true) async throws {
         let attachments = params.attachments ?? []
         try Self.validateAttachmentList(attachments)
         guard !attachments.isEmpty || !params.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -981,6 +983,13 @@ public actor SessionManager {
         try await deliver(
             params.text, attachments: checked, declining: params.declining, delivery: params.delivery, origin: origin, next: next,
             agent: params.agentID, in: current, project: project)
+        guard byPerson, origin == nil else { return }
+        let timestamp = now()
+        // Best effort: the prompt is on its way whatever this says.
+        _ = try? await store.updateSession(current.id) { session in
+            guard let index = session.agents.firstIndex(where: { $0.id == params.agentID }) else { return }
+            session.agents[index].promptedAt = timestamp
+        }
     }
 
     /// Opens a terminal in the session's workspace. Takes the shared terminal guard: concurrent opens in one session are

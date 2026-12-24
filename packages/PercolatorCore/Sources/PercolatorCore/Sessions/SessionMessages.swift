@@ -20,6 +20,8 @@ struct SessionMessage: Equatable, Sendable {
     var hops: Int
     /// The sender is the recipient's parent: an instruction, not information.
     var fromParent: Bool
+    /// The recipient's agent the sender named; nil, or one that closed since = the session's default agent.
+    var toAgent: AgentID?
 
     /// One line, no markup that could end the prompt's element early.
     static func quotedName(_ raw: String) -> String {

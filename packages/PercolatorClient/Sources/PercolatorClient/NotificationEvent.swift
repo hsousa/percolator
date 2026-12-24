@@ -5,7 +5,7 @@ import PercolatorProtocol
 /// names and text resolved from the store's mirror at post time. Pure.
 enum NotificationEvent {
     /// nil when the mirror doesn't know the session (the event raced its `session.upserted`, or the session is gone).
-    /// `stopped`: the first agent's exit message. `waiting`:
+    /// `stopped`: its agent's exit message. `waiting`:
     /// the event's approval (none for a question); its tool and detail from the mirror's agent while it still holds that
     /// request, else nil.
     static func map(_ notification: HostNotification, sessions: [SessionID: Session], projects: [Project]) -> SessionNotification? {
@@ -21,7 +21,8 @@ enum NotificationEvent {
         return SessionNotification(
             sessionID: session.id, kind: kind, sessionName: facts.sessionName, projectName: facts.projectName,
             detail: facts.detail, resetsAt: notification.resetsAt, limitKind: notification.limitKind, approval: approval, tool: facts.tool,
-            terminalID: notification.terminalID, title: notification.title, body: notification.body, question: question)
+            terminalID: notification.terminalID, title: notification.title, body: notification.body, question: question,
+            agentName: facts.agentName)
     }
 
     /// nil for `test`: only phone pushes carry it (#1131).

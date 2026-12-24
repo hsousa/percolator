@@ -40,6 +40,16 @@ import PercolatorProtocol
             sessionID: session.id, kind: expected, sessionName: "main", projectName: "demo", detail: nil, body: "tests red"))
     }
 
+    /// ADR 0056: among several agents the banner names the one it is about.
+    @Test func amongSeveralAgentsTheNotificationNamesItsOwn() {
+        var session = Self.session()
+        let second = AgentID(host: Self.host, local: "b")
+        session.agents.append(Agent(id: second, conversationID: nil, previousConversationIDs: [], title: "Review it"))
+        let note = HostNotification(id: "n1", sessionID: session.id, kind: .finished, agentID: second)
+        #expect(map(note, [session])?.agentName == "Review it")
+        #expect(map(note, [Self.session()])?.agentName == nil)
+    }
+
     @Test func aBrowserApprovalFromAnOlderDaemonMapsToNil() {
         let session = Self.session()
         let note = HostNotification(id: "n1", sessionID: session.id, kind: .browserApproval, title: "example.com")

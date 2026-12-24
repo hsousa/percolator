@@ -154,6 +154,22 @@ import Testing
         #expect(NotificationText.make(facts) == NotificationText(title: "main", body: "crashed"))
     }
 
+    /// ADR 0056: with several agents the words name the one it is about, and take its exit message.
+    @Test func amongSeveralAgentsItNamesTheOneItIsAbout() {
+        var session = Self.session(exit: "first crashed")
+        let second = AgentID(host: Self.host, local: "b")
+        let exit = AgentExit(reason: .crashed, message: "second crashed", at: .distantPast)
+        session.agents.append(Agent(id: second, conversationID: nil, previousConversationIDs: [], lastExit: exit, title: "Review it"))
+        func text(_ agent: AgentID?) -> NotificationText {
+            NotificationText.make(NotificationText.Facts(
+                HostNotification(id: "n", sessionID: session.id, kind: .stopped, agentID: agent), session: session, projectName: "demo", hostName: "Mac"))
+        }
+        #expect(text(second) == NotificationText(title: "Mac · demo · main · Review it", body: "second crashed"))
+        #expect(text(nil) == NotificationText(title: "Mac · demo · main", body: "first crashed"), "an older daemon names none")
+        session.agents.removeFirst()
+        #expect(text(second).title == "Mac · demo · main", "alone, the session's name says it")
+    }
+
     @Test func eachKindHasItsWords() {
         func body(_ kind: NotificationKind, body: String? = nil) -> String {
             NotificationText.make(NotificationText.Facts(kind: kind, sessionName: "s", projectName: "p", body: body)).body

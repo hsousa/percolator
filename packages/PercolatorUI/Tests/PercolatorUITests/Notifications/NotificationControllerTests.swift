@@ -279,6 +279,17 @@ import Testing
         #expect(body(.reportedHandoff, nil) == "Your turn.")
     }
 
+    /// ADR 0056: with several agents the banner says which one.
+    @Test func theTitleNamesTheAgentWhenItIsGiven() {
+        func title(_ agent: String?) -> String {
+            let note = SessionNotification(
+                sessionID: Self.id, kind: .finished, sessionName: "main", projectName: "demo", detail: nil, agentName: agent)
+            return NotificationContent.make(from: note, host: .local, hostName: nil).title
+        }
+        #expect(title("Review it") == "demo · main · Review it")
+        #expect(title(nil) == "demo · main")
+    }
+
     @Test func aReportedOutcomeReplacesTheTurnsEarlierNotification() async throws {
         let rig = Rig()
         let note = SessionNotification(sessionID: Self.id, kind: .reportedDone, sessionName: "main", projectName: "demo", detail: nil, body: "ok")

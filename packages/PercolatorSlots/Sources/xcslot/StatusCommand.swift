@@ -46,6 +46,7 @@ enum StatusCommand {
             if let priority = pool.priority {
                 lines.append("  priority \(priority.worktree) until \(priority.until.formatted(date: .omitted, time: .shortened))")
             }
+            lines += (pool.lenders ?? []).map { "  priority \($0.worktree) while it holds \($0.pool)" }
             lines += table(pool.running.map { row("running", $0, now: now) } + pool.waiting.map { waiting in
                 // Held by its build folder (#815): who holds it, not just the age.
                 row("waiting", waiting, now: now) + (pool.folderHold(waiting, now: now).map { [folderText($0, now: now)] }

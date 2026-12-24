@@ -74,7 +74,7 @@ public struct SlotStore: Sendable {
     /// Throws when the sweep does (unlistable tickets dir, failed lock probe): the CLI then fails open.
     public func enqueue(
         pool: String, weight: Int, identity: WorkspaceIdentity, label: String, command: [String], maxRun: Int? = nil, maxIdle: Int? = nil,
-        cold: Bool? = nil, buildFolder: String? = nil, now: Date = Date(),
+        cold: Bool? = nil, buildFolder: String? = nil, lendsPriority: Bool = false, now: Date = Date(),
         terminate: @escaping Terminate = SlotStore.terminateWithSIGTERM,
         grace: TimeInterval = SlotStore.overdueGrace
     ) throws -> HeldTicket {
@@ -94,7 +94,8 @@ public struct SlotStore: Sendable {
                 seq: seq, pid: pid, pool: pool, weight: weight, project: identity.project, worktree: identity.worktree,
                 label: label, command: Ticket.commandLine(command), enqueuedAt: place.map { min($0.enqueuedAt, enqueuedAt) } ?? enqueuedAt,
                 maxRun: maxRun, maxIdle: maxIdle, cold: cold, buildFolder: buildFolder, orderSeq: place.map { min($0.lineSeq, seq) },
-                commandHash: commandHash, writerStartedAt: QueueAPI.processStart(pid)
+                commandHash: commandHash, writerStartedAt: QueueAPI.processStart(pid),
+                lendsPriority: lendsPriority ? true : nil
             )
             let url = tickets.appending(path: Self.ticketName(seq: seq, pid: pid))
             let (data, onDisk) = try StoreCoding.encodeRoundTrip(ticket)
@@ -144,24 +145,57 @@ public struct SlotStore: Sendable {
         }
         // The history only when some pool's order depends on it (the daemon polls this; each run end changes the file).
         let now = Date()
-        let needed = scanned.contains { Admission.needsPrediction($0.live.filter { $0.admittedAt == nil }, priority: $0.priority, now: now) }
+        let lenders = scanned.flatMap { Self.lenders($0.live, pool: $0.name) }
+        let needed = scanned.contains {
+            Admission.needsPrediction(
+                $0.live.filter { $0.admittedAt == nil }, priority: $0.priority, now: now, lent: PriorityLender.worktrees(lenders, in: $0.name)
+            )
+        }
         let predicted = needed ? predictions.prediction(history) : .none
         let pools = scanned.map { name, live, priority in
             let active = priority.flatMap { $0.isActive(now: now) ? $0 : nil }
             let running = Admission.holders(live), waiting = live.filter { $0.admittedAt == nil }
+            let lent = lenders.filter { lender in
+                lender.pool != name && waiting.contains { Admission.isLifted($0, lent: [lender.worktree]) }
+            }
             // No pool lock held here: probes never run under one (#1009).
             let outside = Self.outsideHolds(Self.probedFolders(waiting: waiting, running: running), probe: buildLock)
             return StoreSnapshot.Pool(
                 name: name, budget: budget(pool: name, environment: environment), running: running,
-                waiting: Admission.order(waiting, priority: active, now: now, predicted: predicted),
+                waiting: Admission.order(waiting, priority: active, now: now, predicted: predicted, lent: Set(lent.map(\.worktree))),
                 priority: active, memory: MemoryGate.gatingLevel(pool: name, environment: environment) { kernel },
                 outsideHolds: outside.isEmpty ? nil : outside,
-                coresPerBuild: name == PoolConfig.xcodePool ? coresPerBuild(environment: environment) : nil
+                coresPerBuild: name == PoolConfig.xcodePool ? coresPerBuild(environment: environment) : nil,
+                lenders: lent.isEmpty ? nil : lent
             )
         }
         // No `devices` here: probing device locks can delay an acquirer, and the daemon refreshes this often
         // (`xcslot status` adds `devices.snapshot()`).
         return StoreSnapshot(pools: pools)
+    }
+
+    /// Running tickets that lend their worktree priority (`run --prioritize-worktree`, #1561), in every pool that may
+    /// (`PoolConfig.canLendPriority`). Read-only and without those pools' locks: a ticket is locked before its rename, so
+    /// an unlocked one is dead. Fails open: what can't be read or probed lends nothing.
+    func lenders() -> [PriorityLender] {
+        ((try? poolNames()) ?? []).filter(PoolConfig.canLendPriority).flatMap { pool -> [PriorityLender] in
+            let dir = ticketsDir(pool)
+            let live = ((try? StoreFiles.list(dir)) ?? []).compactMap { name -> Ticket? in
+                guard let (_, pid) = Self.parseTicketName(name) else { return nil }
+                let url = dir.appending(path: name)
+                guard let data = StoreFiles.read(url, limit: StoreFiles.maxTicketBytes),
+                      let ticket = try? StoreCoding.decoder().decode(Ticket.self, from: data), ticket.lendsPriority == true,
+                      (try? liveness.isLive(path: url.path, pid: pid)) == true else { return nil }
+                return ticket
+            }
+            return Self.lenders(live, pool: pool)
+        }
+    }
+
+    static func lenders(_ live: [Ticket], pool: String) -> [PriorityLender] {
+        guard PoolConfig.canLendPriority(pool) else { return [] }
+        return live.filter { $0.admittedAt != nil && $0.lendsPriority == true && !$0.worktree.isEmpty }
+            .map { PriorityLender(pool: pool, worktree: $0.worktree) }
     }
 
     /// The folders to ask `BuildLock` about: waiting tickets' ones that no running ticket owns.

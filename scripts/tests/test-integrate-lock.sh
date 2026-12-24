@@ -132,6 +132,23 @@ until_true 30 pool_is "1 1"; check "b waits again" $?
 wait "$b_acquire"
 lock a release
 
+# The holder's worktree goes first in the build queue (#1561); an xcslot without the option still locks.
+lends() { cat "$work"/slots/v1/pools/integrate/tickets/*.json 2> /dev/null | jq -e '.lendsPriority == true' > /dev/null; }
+lock a acquire
+lends; check "the held lock lends its worktree priority" $?
+lock a release
+cat > "$work/old-xcslot" <<SH
+#!/bin/sh
+[ \$# -gt 0 ] || { echo "usage: xcslot run [--pool P] -- cmd" >&2; exit 64; }
+for arg; do [ "\$arg" != --prioritize-worktree ] || exit 64; done
+exec "$PERCOLATOR_XCSLOT" "\$@"
+SH
+chmod +x "$work/old-xcslot"
+(cd "$work/a" && PERCOLATOR_XCSLOT="$work/old-xcslot" "$script" acquire) > "$work/out" 2>&1
+check "an xcslot without --prioritize-worktree still holds the lock" $?
+! lends; check "and lends nothing" $?
+lock a release
+
 lock a bogus; [[ $? -eq 2 ]]; check "unknown command exits 2" $?
 
 echo "integrate-lock: $failures failures"

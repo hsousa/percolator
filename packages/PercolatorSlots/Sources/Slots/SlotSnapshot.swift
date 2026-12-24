@@ -19,10 +19,13 @@ public struct StoreSnapshot: Codable, Sendable, Equatable {
         public var outsideHolds: [String: Int32]?
         /// "Cores per build" in force, `xcode` only (#1299); nil elsewhere or in older JSON.
         public var coresPerBuild: SlotsCoresPerBuild?
+        /// The running lock tickets that lift some of `waiting` (#1561); nil = none or older JSON.
+        public var lenders: [PriorityLender]?
 
         public init(
             name: String, budget: Int, running: [Ticket], waiting: [Ticket], priority: Priority? = nil, memory: MemoryPressure? = nil,
-            outsideHolds: [String: Int32]? = nil, coresPerBuild: SlotsCoresPerBuild? = nil
+            outsideHolds: [String: Int32]? = nil, coresPerBuild: SlotsCoresPerBuild? = nil,
+            lenders: [PriorityLender]? = nil
         ) {
             self.name = name
             self.budget = budget
@@ -32,6 +35,7 @@ public struct StoreSnapshot: Codable, Sendable, Equatable {
             self.memory = memory
             self.outsideHolds = outsideHolds
             self.coresPerBuild = coresPerBuild
+            self.lenders = lenders
         }
 
         public init(from decoder: any Decoder) throws {
@@ -44,6 +48,7 @@ public struct StoreSnapshot: Codable, Sendable, Equatable {
             memory = try? container.decodeIfPresent(MemoryPressure.self, forKey: .memory)
             outsideHolds = try? container.decodeIfPresent([String: Int32].self, forKey: .outsideHolds)
             coresPerBuild = try? container.decodeIfPresent(SlotsCoresPerBuild.self, forKey: .coresPerBuild)
+            lenders = try? container.decodeIfPresent([PriorityLender].self, forKey: .lenders)
         }
 
         /// The level `ticket` waits on when only the memory gate holds it: `Admission.decide`'s rule (fits, pool not

@@ -24,6 +24,8 @@ public struct RunOptions: Sendable, Equatable {
     /// Always set by `CLIParse` (`--max-idle`, else `XCSLOT_MAX_IDLE`, else 10 min); `.zero` = no idle watchdog.
     public var maxIdle: Duration?
     public var command: [String]
+    /// `--prioritize-worktree` (#1561): while the run holds its slot, its worktree's waiters go first in the other pools.
+    public var lendsPriority = false
     /// The unparsable `XCSLOT_MAX_WAIT` value the default replaced; nil when the variable was valid, unset, or not
     /// consulted (`--max-wait` / `--no-wait` given).
     public var ignoredMaxWait: String?
@@ -129,7 +131,7 @@ public enum CLIParse {
 
     public static let usage = """
         usage: xcslot run [--pool P] [--weight N|auto[:N]] [--label L] [--max-wait D] [--no-wait]
-                          [--max-run D] [--max-idle D] -- cmd args…
+                          [--max-run D] [--max-idle D] [--prioritize-worktree] -- cmd args…
                xcslot status [--json [--api N]] [--pool P] [--no-devices]
                xcslot watch --json [--api N] [--pool P] [--devices]     status JSON lines, one per change
                xcslot api [--json]                                    JSON API versions
@@ -159,6 +161,8 @@ public enum CLIParse {
         D: seconds, or 90s, 30m, 2h.
         --weight auto:N: the weight this label's recent runs used (xcslot history), N until there are enough of them.
         --max-run D (default 60m, XCSLOT_MAX_RUN) / --max-idle D (default 10m, XCSLOT_MAX_IDLE): a run past either is killed, exit 124; 0 disables.
+        --prioritize-worktree: only for a lock others wait on, in its own pool (--pool merge): while it is held, this worktree's
+        queued builds and tests go first.
         """
 
     public static func parse(_ args: [String], environment: [String: String]) throws(UsageError) -> CLICommand {
@@ -310,12 +314,16 @@ public enum CLIParse {
                 guard let value = duration(text) else { throw UsageError("--max-idle: invalid duration '\(text)'") }
                 maxIdle = value
             case "--no-wait": noWait = true
+            case "--prioritize-worktree": options.lendsPriority = true
             default: throw UsageError("run: unexpected argument '\(arg)' (the command goes after --)")
             }
         }
         guard sawSeparator else { throw UsageError("run: missing -- before the command") }
         options.command = rest.remaining()
         guard !options.command.isEmpty else { throw UsageError("run: missing command after --") }
+        guard !options.lendsPriority || PoolConfig.canLendPriority(options.pool) else {
+            throw UsageError("run: --prioritize-worktree needs a --pool of its own (a lock others wait on), not '\(options.pool)'")
+        }
         if noWait {
             options.maxWait = .zero
         } else if let maxWait {

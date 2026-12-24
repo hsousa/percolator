@@ -107,7 +107,7 @@ struct RunCommand {
                 label: label, command: options.command,
                 maxRun: options.maxRun.flatMap { $0 > .zero ? Int($0.components.seconds) : nil },
                 maxIdle: options.maxIdle.flatMap { $0 > .zero ? Int($0.components.seconds) : nil }, cold: build.cold,
-                buildFolder: build.folder, grace: reapGrace
+                buildFolder: build.folder, lendsPriority: options.lendsPriority, grace: reapGrace
             )
         } catch {
             return failOpen(error, lease: lease)

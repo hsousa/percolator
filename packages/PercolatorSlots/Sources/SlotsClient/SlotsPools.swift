@@ -5,6 +5,10 @@ public enum SlotsPools {
     /// Test execution after a ticketed build (#684): mostly waiting (launches, simulators, VMs), so it holds no `xcode`
     /// budget; the ticket exists for the watchdog, hang reports, device leases and `xcslot status`.
     public static let tests = "tests"
+    /// Mac UI tests on this screen: one lane at a time.
+    public static let screen = "screen"
+    /// The pools `xcslot` itself queues in; any other is a caller's own lock.
+    public static let builtIn = [xcode, vm, tests, screen]
     /// The pools the memory gate holds back (builds, simulator boots, VM boots); the others are mostly waiting.
     public static let memoryGated = [xcode, vm]
     /// The largest budget `xcslot budget` writes.

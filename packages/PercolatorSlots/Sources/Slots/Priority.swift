@@ -21,6 +21,18 @@ public struct Priority: Codable, Sendable, Equatable {
     }
 }
 
+/// A running ticket that lends its worktree priority (`Ticket.lendsPriority`, #1561): ends with the ticket, no timer.
+public struct PriorityLender: Codable, Sendable, Equatable {
+    /// The lock's pool: its own line keeps its order.
+    public var pool: String
+    public var worktree: String
+
+    /// The worktrees whose waiters `lenders` lift in `pool`.
+    static func worktrees(_ lenders: [PriorityLender], in pool: String) -> Set<String> {
+        Set(lenders.lazy.filter { $0.pool != pool }.map(\.worktree))
+    }
+}
+
 /// Lock order between pools: `vm` < `xcode` < every other pool (alphabetical). Also the order of pools in a snapshot.
 public enum PoolRank {
     public static func rank(_ pool: String) -> (Int, String) {

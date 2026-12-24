@@ -19,19 +19,24 @@ public enum Admission {
     public static let agingThreshold: TimeInterval = 300
 
     /// Tickets inside an unexpired priority worktree first, by `lineSeq` (= `seq` unless a retry inherited a place, #1008).
+    /// Then tickets of a worktree in `lent` (exact path; a running lock ticket lends it priority, #1561), by `lineSeq`; never
+    /// an older writer's (`Ticket.lentOrder`).
     /// Then ranked tickets (`Ticket.ratioOrder` writer, a `predicted` run) by response ratio (wait + run) / run, highest
     /// first: short runs go first, and every waiter's ratio grows until it does (no starvation). Then the rest (older writers, a pool without history: FIFO) by `lineSeq`; an
     /// older writer orders by `seq` itself, so ranking its tickets last means a ranked ticket never waits on one that may
     /// be waiting on it. Ratio ties by `lineSeq`. `lineSeq` ≤ `seq`, so whenever an older writer (by `seq`) puts a
     /// ticket ahead of another, `lineSeq` agrees: no mutual wait.
-    public static func order(_ waiting: [Ticket], priority: Priority?, now: Date, predicted: RunPrediction = .none) -> [Ticket] {
+    public static func order(
+        _ waiting: [Ticket], priority: Priority?, now: Date, predicted: RunPrediction = .none, lent: Set<String> = []
+    ) -> [Ticket] {
         let active = priority.flatMap { $0.isActive(now: now) ? $0 : nil }
         // Rank computed once per ticket, not per comparison.
         let ranked = waiting.map { ticket -> (ticket: Ticket, tier: Int, ratio: Double) in
             if active?.matches(ticket) == true { return (ticket, 0, 0) }
-            guard ticket.ratioOrder == true, let seconds = predicted.seconds(for: ticket) else { return (ticket, 2, 0) }
+            if isLifted(ticket, lent: lent) { return (ticket, 1, 0) }
+            guard ticket.ratioOrder == true, let seconds = predicted.seconds(for: ticket) else { return (ticket, 3, 0) }
             let run = max(1, seconds)  // a 0 s history (no-op runs) must not divide by zero
-            return (ticket, 1, (max(0, now.timeIntervalSince(ticket.enqueuedAt)) + run) / run)
+            return (ticket, 2, (max(0, now.timeIntervalSince(ticket.enqueuedAt)) + run) / run)
         }
         return ranked.sorted { a, b in
             if a.tier != b.tier { return a.tier < b.tier }
@@ -42,12 +47,14 @@ public enum Admission {
         }.map(\.ticket)
     }
 
-    /// Whether `order` could depend on predictions: two or more ranked-writer waiters outside the active priority. The
+    /// Whether `order` could depend on predictions: two or more ranked-writer waiters outside the active and lent priority. The
     /// store reads the history only then (`HeldTicket.tryAdmit`, `SlotStore.snapshot`).
-    static func needsPrediction(_ waiting: [Ticket], priority: Priority?, now: Date) -> Bool {
+    static func needsPrediction(_ waiting: [Ticket], priority: Priority?, now: Date, lent: Set<String> = []) -> Bool {
         let active = priority.flatMap { $0.isActive(now: now) ? $0 : nil }
-        return waiting.lazy.filter { $0.ratioOrder == true && active?.matches($0) != true }.prefix(2).count == 2
+        return waiting.lazy.filter { $0.ratioOrder == true && active?.matches($0) != true && !isLifted($0, lent: lent) }.prefix(2).count == 2
     }
+
+    static func isLifted(_ ticket: Ticket, lent: Set<String>) -> Bool { ticket.lentOrder == true && lent.contains(ticket.worktree) }
 
     /// Running tickets, oldest admission first (`seq` breaks ties).
     public static func holders(_ live: [Ticket]) -> [Ticket] {
@@ -68,7 +75,7 @@ public enum Admission {
     /// nothing runs.
     public static func decide(
         own: Ticket, live: [Ticket], budget: Int, priority: Priority?, now: Date, memory: MemoryPressure = .normal,
-        predicted: RunPrediction = .none, outside: [String: Int32] = [:]
+        predicted: RunPrediction = .none, outside: [String: Int32] = [:], lent: Set<String> = []
     ) -> AdmissionResult {
         if own.admittedAt != nil { return .admitted }
         let budget = max(1, budget)
@@ -79,7 +86,7 @@ public enum Admission {
         }
         if let folder = own.buildFolder, let pid = outside[folder] { return .waitingForOutsideBuild(folder: folder, pid: pid) }
         let used = usedWeight(running)
-        let line = order(others.filter { $0.admittedAt == nil } + [own], priority: priority, now: now, predicted: predicted)
+        let line = order(others.filter { $0.admittedAt == nil } + [own], priority: priority, now: now, predicted: predicted, lent: lent)
         let index = line.firstIndex { isSame($0, own) } ?? 0
         let held = folders(running).union(outside.keys)
         switch walk(index, line: line, free: budget - used, idle: used == 0, now: now, held: held) {

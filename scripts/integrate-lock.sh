@@ -66,8 +66,12 @@ case "$1" in
     state=$2
     echo $$ > "$state/launcher"
     rc=0
+    # The holder's queued checks go first (#1561): everyone else's merge waits on them. An xcslot without the option
+    # (an installed app older than this checkout) refuses it, so only when its usage names it.
+    lend=()
+    [[ "$("$xcslot" 2>&1 || true)" == *--prioritize-worktree* ]] && lend=(--prioritize-worktree)
     env XCSLOT_MAX_IDLE=0 XCSLOT_MAX_RUN="${PERCOLATOR_INTEGRATE_MAX_HOLD:-60m}" \
-      "$xcslot" run --pool integrate --label integrate -- "$self" hold "$state" || rc=$?
+      "$xcslot" run --pool integrate --label integrate ${lend[@]+"${lend[@]}"} -- "$self" hold "$state" || rc=$?
     rm -f "$state/held"
     echo "$rc" > "$state/exit.tmp" && mv "$state/exit.tmp" "$state/exit"
     exit 0 ;;

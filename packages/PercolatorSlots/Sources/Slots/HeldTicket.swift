@@ -32,7 +32,7 @@ public final class HeldTicket: Sendable {
     /// only: other readers never need it.
     public var usedAtAdmission: Int? { state.withLock { $0.usedAtAdmission } }
 
-    /// An unexpired priority covered this ticket when it was admitted (`RunQoS`: keeps default QoS); false until then.
+    /// An unexpired or lent priority covered this ticket when it was admitted (`RunQoS`: keeps default QoS); false until then.
     public var prioritizedAtAdmission: Bool { state.withLock { $0.prioritizedAtAdmission } }
 
     /// Sweeps stale tickets and decides under the pool `.lock`. On admission the ticket is rewritten with `admittedAt`
@@ -49,7 +49,8 @@ public final class HeldTicket: Sendable {
     ) throws -> AdmissionResult {
         // Predictions (only when the line needs them) and outside build locks are read outside the lock: decoding the
         // history or probing a folder must never hold it. Each is read once, so at most three passes.
-        var inputs = LineInputs()
+        // Other pools' tickets, so also outside this pool's lock; a lock taken or freed meanwhile shows at the next wake.
+        var inputs = LineInputs(lent: PriorityLender.worktrees(store.lenders(), in: ticket.pool))
         while true {
             switch try attempt(budget: budget, now: now, memory: memory, terminate: terminate, grace: grace, inputs: inputs) {
             case .decided(let result): return result
@@ -64,6 +65,8 @@ public final class HeldTicket: Sendable {
         var predicted: RunPrediction?
         /// A folder first seen after the probe counts as free (fail open; the next wake probes it).
         var outside: [String: Int32]?
+        /// Worktrees a running lock ticket lends priority (#1561).
+        var lent: Set<String>
     }
 
     private enum Attempt {
@@ -85,14 +88,14 @@ public final class HeldTicket: Sendable {
                 let live = try store.scan(pool, reaping: .init(now: now, grace: grace, terminate: terminate)).live
                 let priority = store.readPriority(pool)
                 let waiting = live.filter { $0.admittedAt == nil }
-                if inputs.predicted == nil, Admission.needsPrediction(waiting, priority: priority, now: now) { return .needsPredictions }
+                if inputs.predicted == nil, Admission.needsPrediction(waiting, priority: priority, now: now, lent: inputs.lent) { return .needsPredictions }
                 if inputs.outside == nil {
                     let folders = SlotStore.probedFolders(waiting: waiting, running: Admission.holders(live))
                     if !folders.isEmpty { return .needsProbe(folders) }
                 }
                 let result = Admission.decide(
                     own: state.ticket, live: live, budget: budget, priority: priority, now: now, memory: memory,
-                    predicted: inputs.predicted ?? .none, outside: inputs.outside ?? [:]
+                    predicted: inputs.predicted ?? .none, outside: inputs.outside ?? [:], lent: inputs.lent
                 )
                 guard result == .admitted else { return .decided(result) }
                 var admitted = state.ticket
@@ -104,6 +107,7 @@ public final class HeldTicket: Sendable {
                 state.ticket = onDisk
                 state.usedAtAdmission = Admission.used(besides: onDisk, live: live)
                 state.prioritizedAtAdmission = priority.map { $0.isActive(now: now) && $0.matches(onDisk) } ?? false
+                    || Admission.isLifted(onDisk, lent: inputs.lent)
                 return .decided(.admitted)
             }
         }

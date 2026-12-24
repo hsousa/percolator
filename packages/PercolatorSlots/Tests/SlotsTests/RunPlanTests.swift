@@ -33,6 +33,16 @@ import Testing
         #expect(try !run(["run", "--weight", "auto:2", "--weight", "1", "--", "x"]).autoWeight)
     }
 
+    @Test func prioritizeWorktreeNeedsALockPool() throws {
+        #expect(try run(["run", "--prioritize-worktree", "--pool", "integrate", "--", "x"]).lendsPriority)
+        #expect(try !run(["run", "--pool", "integrate", "--", "x"]).lendsPriority)
+        #expect(CLIParse.usage.contains("--prioritize-worktree"), "scripts/integrate-lock.sh looks for it")
+    }
+
+    @Test(arguments: ["xcode", "vm", "tests", "screen"]) func builtInPoolsNeverLendPriority(pool: String) {
+        #expect(throws: UsageError.self) { try parse(["run", "--pool", pool, "--prioritize-worktree", "--", "x"]) }
+    }
+
     @Test func noWaitIsZeroMaxWait() throws {
         #expect(try run(["run", "--no-wait", "--", "true"]).maxWait == .zero)
         #expect(try run(["run", "--max-wait", "10", "--no-wait", "--", "true"]).maxWait == .zero)
@@ -71,6 +81,7 @@ import Testing
         ["run", "--max-wait", "3x", "--", "true"],
         ["run", "--label", "--", "true"],
         ["run", "--bogus", "--", "true"],
+        ["run", "--prioritize-worktree", "--", "true"],
         [],
         ["frobnicate"],
         ["status", "--pool", "UP"],

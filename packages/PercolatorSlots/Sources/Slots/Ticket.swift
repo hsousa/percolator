@@ -45,12 +45,19 @@ public struct Ticket: Codable, Sendable, Equatable {
     /// When the writer's process started (`QueueAPI.processStart` at enqueue): `cancel` signals only that process. nil =
     /// an older writer, or unreadable. Not `enqueuedAt`, which a retry inherits.
     public var writerStartedAt: Date?
+    /// `run --prioritize-worktree` (#1561): while this ticket runs, its worktree's waiters go first in every other pool
+    /// (`SlotStore.lenders`). nil = no.
+    public var lendsPriority: Bool?
+    /// The writer orders the line with lent priority: set by every enqueue since #1561. nil = an older writer, which
+    /// doesn't see the lift; `Admission.order` never lifts its tickets, so the two never wait on each other.
+    public var lentOrder: Bool?
 
     public init(
         formatVersion: Int = Ticket.currentFormatVersion, seq: UInt64, pid: Int32, pool: String, weight: Int,
         project: String, worktree: String, label: String, command: String, enqueuedAt: Date, admittedAt: Date? = nil,
         maxRun: Int? = nil, maxIdle: Int? = nil, lastActivityAt: Date? = nil, cold: Bool? = nil, ratioOrder: Bool? = true,
-        buildFolder: String? = nil, orderSeq: UInt64? = nil, commandHash: String? = nil, writerStartedAt: Date? = nil
+        buildFolder: String? = nil, orderSeq: UInt64? = nil, commandHash: String? = nil, writerStartedAt: Date? = nil,
+        lendsPriority: Bool? = nil, lentOrder: Bool? = true
     ) {
         self.formatVersion = formatVersion
         self.seq = seq
@@ -72,6 +79,8 @@ public struct Ticket: Codable, Sendable, Equatable {
         self.orderSeq = orderSeq
         self.commandHash = commandHash
         self.writerStartedAt = writerStartedAt
+        self.lendsPriority = lendsPriority
+        self.lentOrder = lentOrder
     }
 
     /// 16 hex of FNV-1a 64 over `argv`, each argument followed by NUL (`["a b"]` and `["a", "b"]` differ).
@@ -103,7 +112,7 @@ public struct Ticket: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case formatVersion, seq, pid, pool, weight, project, worktree, label, command, enqueuedAt, admittedAt, maxRun, maxIdle, lastActivityAt, cold
-        case ratioOrder, buildFolder, orderSeq, commandHash, writerStartedAt
+        case ratioOrder, buildFolder, orderSeq, commandHash, writerStartedAt, lendsPriority, lentOrder
     }
 
     public init(from decoder: any Decoder) throws {
@@ -128,6 +137,8 @@ public struct Ticket: Codable, Sendable, Equatable {
         orderSeq = (try? c.decodeIfPresent(UInt64.self, forKey: .orderSeq)) ?? nil
         commandHash = ((try? c.decodeIfPresent(String.self, forKey: .commandHash)) ?? nil).flatMap { $0.isEmpty ? nil : $0 }
         writerStartedAt = (try? c.decodeIfPresent(Date.self, forKey: .writerStartedAt)) ?? nil
+        lendsPriority = (try? c.decodeIfPresent(Bool.self, forKey: .lendsPriority)) ?? nil
+        lentOrder = (try? c.decodeIfPresent(Bool.self, forKey: .lentOrder)) ?? nil
     }
 
     /// Whether this ticket's worktree is `root` or inside it (path-component prefix: `/a/wt` contains `/a/wt/x`, not `/a/wt2`).

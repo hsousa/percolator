@@ -24,6 +24,10 @@ public enum PoolConfig {
     /// The largest budget `setBudget` writes.
     public static let maxBudget = SlotsPools.maxBudget
 
+    /// `run --prioritize-worktree` (#1561) works only in a pool of the caller's own (a lock others wait on): in a built-in
+    /// one any build could ask to skip the line.
+    public static func canLendPriority(_ pool: String) -> Bool { !SlotsPools.builtIn.contains(pool) }
+
     public static func isValidPoolName(_ name: String) -> Bool { SlotsPools.isValidName(name) }
 
     static func validate(_ pool: String) throws {

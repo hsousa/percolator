@@ -62,6 +62,27 @@ Change a budget in Settings > Build queue > Limits. The same section sets the pr
 A higher budget does not make a build faster. It lets more run together. If your Mac struggles, lower the budget.
 :::
 
+## Let a merge go first
+
+If several sessions merge into the same branch, you may want them to take turns. A script can use the queue as a lock: name a pool of your own, and only one command at a time runs in it.
+
+```sh
+held=$(mktemp -d)/held
+xcslot run --pool myapp-merge --prioritize-worktree --max-idle 0 -- \
+  sh -c 'touch "$1"; while [ -e "$1" ] && kill -0 "$2"; do sleep 1; done' lock "$held" $$ &
+until [ -e "$held" ]; do kill -0 $! || exit 1; sleep 1; done
+
+# Your turn: rebase, build, test and push here.
+
+rm -f "$held"
+```
+
+The lock runs beside your commands, not around them: a build started inside `xcslot run --pool myapp-merge` skips the queue. It ends when you remove the file, when the script exits, or after 60 minutes.
+
+With `--prioritize-worktree`, queued builds and tests from the same checkout go to the front of the line while the lock is held, because every other merge is waiting for it. Commands that are already running are not interrupted, and a job you picked with **Run next** still goes first.
+
+Use it only for work that others wait on. The queue refuses it for ordinary builds and tests, and if every script asks to go first, none does.
+
 ## Turning the queue on or off
 
 In Settings > Build queue:

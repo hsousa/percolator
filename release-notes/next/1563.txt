@@ -1,0 +1,1 @@
+INTERNAL: The website build pins domutils 4.1.2, fixing Dependabot alert 5 that Dependabot could not update itself. (#1563)

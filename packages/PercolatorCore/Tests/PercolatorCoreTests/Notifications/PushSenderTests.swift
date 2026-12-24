@@ -246,6 +246,16 @@ final class FakeRelay: PushHTTP {
         let question = HostNotification(id: "n", sessionID: Self.session("s").id, kind: .waiting)
         #expect(PushSender.stillWaiting(question, in: Self.session("s", status: .waiting)))
         #expect(!PushSender.stillWaiting(question, in: Self.session("s", status: .running)))
+        // An agent's own question: another agent of the session waiting isn't it (ADR 0056).
+        let own = HostNotification(id: "n", sessionID: Self.session("s").id, kind: .waiting, agentID: agent)
+        var session = Self.session("s", status: .waiting)
+        session.agents[0].turn = .waiting
+        var other = session.agents[0]
+        other.id = AgentID(host: Self.host, local: "b-s")
+        session.agents.append(other)
+        #expect(session.agents[0].id == agent && PushSender.stillWaiting(own, in: session))
+        session.agents[0].turn = nil
+        #expect(!PushSender.stillWaiting(own, in: session))
         #expect(PushSender.stillWaiting(HostNotification(id: "n", sessionID: Self.session("s").id, kind: .finished), in: Self.session("s")))
     }
 

@@ -2,8 +2,8 @@ import Foundation
 import PercolatorProtocol
 
 /// `files.read`'s content rules over an already-confined URL: images by extension and magic bytes up to
-/// `FileContent.maxImageBytes`, else UTF-8 text (first `maxTextBytes`), else binary. Opens `O_NOFOLLOW_ANY | O_NONBLOCK`
-/// (no symlink in any component: `Confinement` can leave a dangling or swapped-in one) and checks with `fstat`, so a FIFO
+/// `FileContent.maxImageBytes`, audio and video by the same two (`MediaKind`, answered without bytes, #1572), else UTF-8
+/// text (first `maxTextBytes`), else binary. Opens `O_NOFOLLOW_ANY | O_NONBLOCK` (no symlink in any component: `Confinement` can leave a dangling or swapped-in one) and checks with `fstat`, so a FIFO
 /// swapped in never blocks.
 enum FileReader {
     /// A NUL in this many leading bytes makes a file binary.
@@ -57,7 +57,8 @@ enum FileReader {
     }
 
     private enum Opened {
-        case content(Data, size: Int64)
+        /// `version`: the open file's `stamp`.
+        case content(Data, size: Int64, version: String)
         case directory
         case notRegular(size: Int64)
         case failed(Int32)
@@ -72,7 +73,10 @@ enum FileReader {
             return .binary(size: size)
         case .failed(let code):
             throw error(errno: code, path: path)
-        case let .content(data, size):
+        case let .content(data, size, version):
+            if let media = MediaKind(extension: url.pathExtension), media.matches(data) {
+                return .media(type: media.mimeType, size: size, version: version)
+            }
             if let image, image.matches(data) {
                 if size <= Int64(FileContent.maxImageBytes) { return .image(data, type: image.mimeType, size: size) }
                 // Too big for one answer: the client reads it with `files.readRange` (#474).
@@ -88,8 +92,8 @@ enum FileReader {
     }
 
     /// `files.readRange` (#474): up to `length` (1...`FileChunk.maxLength`) bytes from `offset` (>= 0) of a regular file
-    /// of at most `FileChunk.maxFileBytes` (else `fileTooLarge`), opened like `content` (no symlink in any component, never
-    /// blocking). `version` = device, inode, size and modification time, so a change or a rename-over between two chunks
+    /// of at most `FileChunk.maxFileBytes` (else `fileTooLarge`; audio and video of any size, #1572), opened
+    /// like `content` (no symlink in any component, never blocking). `version` = device, inode, size and modification time, so a change or a rename-over between two chunks
     /// shows. Folders and non-regular files are `invalidRequest`.
     static func range(at url: URL, path: String, offset: Int, length: Int) throws -> FileChunk {
         guard offset >= 0 else { throw ProtocolError(code: .invalidRequest, message: "A read can't start before the file") }
@@ -110,7 +114,7 @@ enum FileReader {
         default: throw ProtocolError(code: .invalidRequest, message: "\(path) isn't a regular file")
         }
         let total = Int64(info.st_size)
-        guard total <= Int64(FileChunk.maxFileBytes) else {
+        guard total <= Int64(FileChunk.maxFileBytes) || isMedia(descriptor, extension: url.pathExtension) else {
             throw ProtocolError(code: .fileTooLarge, message: "\(path) is too large to preview")
         }
         let version = stamp(info)
@@ -128,6 +132,15 @@ enum FileReader {
         }
         data.count = read
         return FileChunk(data: data, total: total, version: version)
+    }
+
+    /// The open file is audio or video by `MediaKind`'s two rules.
+    private static func isMedia(_ descriptor: Int32, extension ext: String) -> Bool {
+        guard let kind = MediaKind(extension: ext) else { return false }
+        var head = [UInt8](repeating: 0, count: MediaKind.magicBytes)
+        var got: Int
+        repeat { got = pread(descriptor, &head, head.count, 0) } while got < 0 && errno == EINTR
+        return got > 0 && kind.matches(Data(head.prefix(got)))
     }
 
     /// Device, inode, size and modification time (ns): equal stamps = the same unchanged file.
@@ -178,7 +191,7 @@ enum FileReader {
             total += count
         }
         data.count = total
-        return .content(data, size: Int64(info.st_size))
+        return .content(data, size: Int64(info.st_size), version: stamp(info))
     }
 
     private static func error(errno code: Int32, path: String) -> ProtocolError {

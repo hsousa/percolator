@@ -32,7 +32,7 @@ extension DaemonStore {
         switch content {
         case .bytes(let data, _, _): return data
         case .tooLarge: throw ProtocolError(code: .fileTooLarge, message: "The file is too large to preview.")
-        case .text, .binary: throw Self.notAnImage
+        case .text, .media, .binary: throw Self.notAnImage
         }
     }
 

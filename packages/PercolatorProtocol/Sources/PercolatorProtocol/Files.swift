@@ -77,6 +77,9 @@ public enum FileContent: Hashable, Sendable {
     /// An image or PDF over `maxImageBytes` but within `FileChunk.maxFileBytes`: read it with `files.readRange`. Added in
     /// 86 (#474).
     case oversized(type: String, size: Int64)
+    /// Audio or video of any size, without bytes: play it from `files.readRange`. `type` is its MIME type; `version` is
+    /// `FileChunk.version`, so an unchanged file reads equal. Added in 232 (#1572).
+    case media(type: String, size: Int64, version: String)
     /// Anything else: not UTF-8, a NUL in its first 8 KiB, an image over `FileChunk.maxFileBytes`, or not a regular file.
     case binary(size: Int64)
 
@@ -85,15 +88,15 @@ public enum FileContent: Hashable, Sendable {
 
     public var size: Int64 {
         switch self {
-        case .text(_, _, let size), .image(_, _, let size), .oversized(_, let size), .binary(let size): size
+        case .text(_, _, let size), .image(_, _, let size), .oversized(_, let size), .media(_, let size, _), .binary(let size): size
         }
     }
 }
 
 extension FileContent: Codable {
-    private enum CodingKeys: String, CodingKey { case kind, text, truncated, data, type, size }
+    private enum CodingKeys: String, CodingKey { case kind, text, truncated, data, type, size, version }
 
-    /// Tolerant: a kind from a newer peer (or an `oversized` without its type) decodes as `.binary`.
+    /// Tolerant: a kind from a newer peer (or an `oversized` or `media` without its fields) decodes as `.binary`.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let size = try container.decodeIfPresent(Int64.self, forKey: .size) ?? 0
@@ -108,6 +111,13 @@ extension FileContent: Codable {
         case "oversized":
             if let type = try? container.decodeIfPresent(String.self, forKey: .type) {
                 self = .oversized(type: type, size: size)
+            } else {
+                self = .binary(size: size)
+            }
+        case "media":
+            if let type = try? container.decodeIfPresent(String.self, forKey: .type),
+               let version = try? container.decodeIfPresent(String.self, forKey: .version) {
+                self = .media(type: type, size: size, version: version)
             } else {
                 self = .binary(size: size)
             }
@@ -133,6 +143,11 @@ extension FileContent: Codable {
             try container.encode("oversized", forKey: .kind)
             try container.encode(type, forKey: .type)
             try container.encode(size, forKey: .size)
+        case let .media(type, size, version):
+            try container.encode("media", forKey: .kind)
+            try container.encode(type, forKey: .type)
+            try container.encode(size, forKey: .size)
+            try container.encode(version, forKey: .version)
         case let .binary(size):
             try container.encode("binary", forKey: .kind)
             try container.encode(size, forKey: .size)
@@ -190,7 +205,7 @@ public struct FileRangeParams: Codable, Hashable, Sendable {
 public struct FileChunk: Codable, Hashable, Sendable {
     /// Largest `length` a request may ask for (the base64 answer stays well under the frame).
     public static let maxLength = 4 << 20
-    /// Files over this are refused (`fileTooLarge`).
+    /// Files over this are refused (`fileTooLarge`), except audio and video (232, #1572): a player reads parts of them.
     public static let maxFileBytes = 64 << 20
 
     /// At most `length` bytes; fewer at the end of the file, none at or past it.

@@ -58,6 +58,17 @@ import Testing
         #expect(try Self.decode(FileContent.self, #"{"kind":"oversized","size":3}"#) == .binary(size: 3))
     }
 
+    /// #1572: audio and video carry no bytes; a malformed answer is binary, never a failed envelope.
+    @Test func mediaContentGoldenAndMalformedIsBinary() throws {
+        let content = FileContent.media(type: "video/mp4", size: 9_000_000_000, version: "v1")
+        #expect(try Self.json(content) == #"{"kind":"media","size":9000000000,"type":"video/mp4","version":"v1"}"#)
+        #expect(try Self.decode(FileContent.self, try Self.json(content)) == content)
+        #expect(content.size == 9_000_000_000)
+        #expect(try Self.decode(FileContent.self, #"{"kind":"media","size":3,"version":"v"}"#) == .binary(size: 3))
+        #expect(try Self.decode(FileContent.self, #"{"kind":"media","size":3,"type":"video/mp4"}"#) == .binary(size: 3))
+        #expect(try Self.decode(FileContent.self, #"{"kind":"media","size":3,"type":1,"version":"v"}"#) == .binary(size: 3))
+    }
+
     @Test func fileChangedEnvelopeGoldenAndTolerantChange() throws {
         let changed = FileChanged(sessionID: Self.session, path: "/tmp/a.png", change: .deleted)
         let envelope = Envelope.fileChanged(changed)

@@ -43,6 +43,7 @@ import PercolatorProtocol
         ("odd.pdf", bytes(Data([1, 2, 3]), "application/pdf"), .pdf),
         ("blob.md", .binary(size: 3), .other),
         ("huge.png", .tooLarge(size: 1 << 30), .other),
+        ("clip.mp4", .media(MediaFile(type: "video/mp4", size: 9, version: "v")), .media),
     ] as [(String, FilePreviewSession.Content, P.Kind)])
     func kindDetection(path: String, content: FilePreviewSession.Content, expected: P.Kind) {
         #expect(P.kind(path: path, content: content) == expected)
@@ -57,6 +58,9 @@ import PercolatorProtocol
         #expect(P.opensEditor(path: "notes.txt"))
         #expect(!P.opensEditor(path: "shot.PNG"))
         #expect(!P.opensEditor(path: "doc.pdf"))
+        #expect(!P.opensEditor(path: "clip.MP4"))
+        #expect(!P.opensEditor(path: "song.mp3"))
+        #expect(P.opensEditor(path: "index.ts"))
     }
 
     @Test func bodyFollowsTheKind() {
@@ -84,6 +88,27 @@ import PercolatorProtocol
         #expect(reason("a.md", Self.text("old"), ProtocolError(code: .outsideWorkspace, message: "x")) == .refused)
         #expect(reason("a.md", nil, ProtocolError(code: .permissionDenied, message: "x")) == .refused)
         #expect(reason("a.md", nil, ProtocolError(code: .internalError, message: "timed out")) == .failed)
+    }
+
+    /// #1572: media plays whatever its size; an unplayable one says so.
+    @Test func mediaPlaysOrSaysItCant() {
+        let video = MediaFile(type: "video/mp4", size: 1 << 40, version: "v")
+        #expect(P.body(path: "a.mp4", content: .media(video), failure: nil) == .media(video))
+        #expect(P.unplayable(video).id == "preview-placeholder-unplayable")
+        #expect(P.unplayable(video).retry)
+        #expect(P.unplayable(video).symbol == "video.slash")
+        #expect(P.unplayable(MediaFile(type: "audio/ogg", size: 1, version: "v")).symbol == "waveform.slash")
+        #expect(P.symbol(forPath: "a.MOV") == "film")
+        #expect(P.symbol(forPath: "a.flac") == "waveform")
+    }
+
+    @Test func aReloadedFileKeepsItsTimeWhileItHasIt() {
+        #expect(P.keptTime(3, duration: 10) == 3)
+        #expect(P.keptTime(10, duration: 10) == 0)
+        #expect(P.keptTime(12, duration: 10) == 0)
+        #expect(P.keptTime(.nan, duration: 10) == 0)
+        #expect(P.keptTime(3, duration: .nan) == 0)
+        #expect(P.keptTime(-1, duration: 10) == 0)
     }
 
     @Test func retryIsOfferedOnlyWhereReadingAgainCanHelp() {

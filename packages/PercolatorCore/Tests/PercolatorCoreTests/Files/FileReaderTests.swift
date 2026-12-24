@@ -131,6 +131,87 @@ import Testing
         #expect(try FileReader.content(at: over, path: "b.pdf") == .binary(size: Int64(FileChunk.maxFileBytes + 1)))
     }
 
+    // MARK: Media (#1572)
+
+    static let mp4 = Data("\u{0}\u{0}\u{0}\u{18}ftypisom\u{0}\u{0}\u{2}\u{0}".utf8)
+
+    /// `text` at `offset`, zeros before it and two after.
+    private static func head(_ text: String, at offset: Int = 0, then more: String = "") -> Data {
+        var data = Data(count: offset)
+        data.append(Data(text.utf8))
+        if !more.isEmpty {
+            data.append(Data([1, 0, 0, 0]))
+            data.append(Data(more.utf8))
+        }
+        data.append(Data(count: 2))
+        return data
+    }
+
+    struct MediaCase: Sendable {
+        let name: String
+        let bytes: Data
+        let type: String
+    }
+
+    static let mediaCases: [MediaCase] = [
+        MediaCase(name: "a.mp4", bytes: mp4, type: "video/mp4"),
+        MediaCase(name: "a.M4V", bytes: mp4, type: "video/x-m4v"),
+        MediaCase(name: "a.mov", bytes: head("wide", at: 4), type: "video/quicktime"),
+        MediaCase(name: "a.m4a", bytes: mp4, type: "audio/mp4"),
+        MediaCase(name: "tagged.mp3", bytes: head("ID3"), type: "audio/mpeg"),
+        MediaCase(name: "bare.mp3", bytes: Data([0xFF, 0xFB, 0x90, 0]), type: "audio/mpeg"),
+        MediaCase(name: "a.aac", bytes: Data([0xFF, 0xF1, 0x50, 0]), type: "audio/aac"),
+        MediaCase(name: "a.wav", bytes: head("RIFF", then: "WAVE"), type: "audio/wav"),
+        MediaCase(name: "a.aiff", bytes: head("FORM", then: "AIFC"), type: "audio/aiff"),
+        MediaCase(name: "a.caf", bytes: head("caff"), type: "audio/x-caf"),
+        MediaCase(name: "a.flac", bytes: head("fLaC"), type: "audio/flac"),
+        MediaCase(name: "a.webm", bytes: Data([0x1A, 0x45, 0xDF, 0xA3, 0]), type: "video/webm"),
+        MediaCase(name: "a.mkv", bytes: Data([0x1A, 0x45, 0xDF, 0xA3, 0]), type: "video/x-matroska"),
+        MediaCase(name: "a.opus", bytes: head("OggS"), type: "audio/ogg"),
+    ]
+
+    @Test(arguments: mediaCases)
+    func mediaIsRecognisedByExtensionAndMagicBytes(media: MediaCase) throws {
+        let (name, bytes, type) = (media.name, media.bytes, media.type)
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let url = try write(bytes, name, in: temp)
+        let version = try FileReader.range(at: url, path: name, offset: 0, length: 1).version
+        #expect(try FileReader.content(at: url, path: name) == .media(type: type, size: Int64(bytes.count), version: version))
+    }
+
+    @Test func aMediaExtensionOverOtherBytesKeepsItsOwnKind() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let text = try write(Data("not a video".utf8), "a.mp4", in: temp)
+        #expect(try FileReader.content(at: text, path: "a.mp4") == .text("not a video", truncated: false, size: 11))
+        let empty = try write(Data(), "empty.mp3", in: temp)
+        #expect(try FileReader.content(at: empty, path: "empty.mp3") == .text("", truncated: false, size: 0))
+        let renamed = try write(Self.mp4, "a.dat", in: temp)
+        #expect(try FileReader.content(at: renamed, path: "a.dat") == .binary(size: Int64(Self.mp4.count)))
+        let script = try write(Data("let a: number = 1".utf8), "a.ts", in: temp)
+        #expect(try FileReader.content(at: script, path: "a.ts") == .text("let a: number = 1", truncated: false, size: 17))
+    }
+
+    /// Over the chunked limit media still answers its ranges (a player reads parts), other files stay refused: also ones
+    /// only named like media.
+    @Test func mediaOverTheChunkedLimitIsReadInRanges() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let size = FileChunk.maxFileBytes + 10
+        let video = try sparse(Self.mp4, size: size, "a.mp4", in: temp)
+        guard case .media("video/mp4", Int64(size), _) = try FileReader.content(at: video, path: "a.mp4") else {
+            Issue.record("expected media")
+            return
+        }
+        let end = try FileReader.range(at: video, path: "a.mp4", offset: size - 4, length: 100)
+        #expect(end.data == Data(count: 4))
+        #expect(end.total == Int64(size))
+        #expect(rangeCode(video, length: FileChunk.maxLength + 1) == .invalidRequest)
+        let fake = try sparse(Data("nope".utf8), size: size, "b.mp4", in: temp)
+        #expect(rangeCode(fake) == .fileTooLarge)
+    }
+
     // MARK: Ranges (#474)
 
     private func rangeCode(_ url: URL, offset: Int = 0, length: Int = 1) -> ProtocolError.Code? {

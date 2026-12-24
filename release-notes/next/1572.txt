@@ -1,0 +1,1 @@
+NEW: Play videos and sounds in preview tabs, also from a remote host. (#1572)

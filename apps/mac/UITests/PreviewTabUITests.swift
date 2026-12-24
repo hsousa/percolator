@@ -77,6 +77,41 @@ final class PreviewTabUITests: PercolatorUITestCase {
         }
     }
 
+    /// #1572: a sound file shows the system player (its bytes ranged from the daemon); a file with only a container's
+    /// first bytes says it can't play.
+    func testAMediaFileShowsThePlayerAndABrokenOneSaysSo() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        try Self.silence(seconds: 5).write(to: seed.repo.appending(path: "tone.wav"))
+        try (Data([0x1A, 0x45, 0xDF, 0xA3]) + Data(count: 4096)).write(to: seed.repo.appending(path: "broken.mkv"))
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        _ = try await openPreview("tone.wav", in: seed.root.id)
+        XCTAssertTrue(element("preview-media").waitForExistence(timeout: 15), "no player: \(element("preview-surface").debugDescription)")
+        XCTAssertFalse(element("preview-placeholder-unplayable").waitForExistence(timeout: 2), "a playable sound was refused")
+        XCTAssertTrue(element("preview-open-default").waitForExistence(timeout: 10), "media offers Open in Default App")
+        // Opened beside the first, which stays selected.
+        let broken = try await openPreview("broken.mkv", in: seed.root.id)
+        let brokenTab = element("tab-\(Surface.preview(broken.id).id)")
+        XCTAssertTrue(brokenTab.waitForExistence(timeout: 10))
+        brokenTab.click()
+        XCTAssertTrue(element("preview-placeholder-unplayable").waitForExistence(timeout: 15), "a broken video said nothing")
+    }
+
+    /// 16-bit mono PCM at 8 kHz.
+    private static func silence(seconds: Int) -> Data {
+        let count = UInt32(seconds * 16_000)
+        var data = Data("RIFF".utf8)
+        func number(_ value: some FixedWidthInteger) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+        number(36 + count)
+        data.append(Data("WAVEfmt ".utf8))
+        number(UInt32(16)); number(UInt16(1)); number(UInt16(1)); number(UInt32(8000)); number(UInt32(16_000)); number(UInt16(2)); number(UInt16(16))
+        data.append(Data("data".utf8))
+        number(count)
+        data.append(Data(count: Int(count)))
+        return data
+    }
+
     /// #521 (ADR 0007): a previewed Markdown file's non-web link asks first, showing the real destination; Escape cancels.
     func testANonWebLinkInPreviewedMarkdownAsksFirst() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])

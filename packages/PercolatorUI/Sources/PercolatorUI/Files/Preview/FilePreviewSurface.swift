@@ -166,7 +166,7 @@ public struct FilePreviewSurface: View {
             // The file's view stays in the tree under Changes, hidden: removing it would lose its scroll offset, PDF
             // page and image zoom on the way back.
             ZStack {
-                content
+                content(isShown: shown == .file)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .opacity(shown == .file ? 1 : 0)
                     .allowsHitTesting(shown == .file)
@@ -264,7 +264,7 @@ public struct FilePreviewSurface: View {
     }
 
     @ViewBuilder
-    private var content: some View {
+    private func content(isShown: Bool) -> some View {
         switch shownBody {
         case .loading:
             DelayedProgressView().accessibilityIdentifier("preview-loading")
@@ -283,19 +283,10 @@ public struct FilePreviewSurface: View {
             PDFPreviewView(data: data, label: FilePreviewPresentation.name(path))
         case let .image(data, size):
             ImagePreviewView(name: FilePreviewPresentation.name(path), data: data, size: size)
+        case .media(let file):
+            MediaPreviewView(preview: preview, file: file, label: FilePreviewPresentation.name(path), isShown: isShown)
         case .placeholder(let placeholder):
-            ContentUnavailableView {
-                Label { Text(placeholder.title, bundle: .module) } icon: { Image(systemName: placeholder.symbol) }
-            } description: {
-                if let description = placeholder.description { Text(verbatim: description) }
-            } actions: {
-                if placeholder.retry {
-                    Button(String(localized: "Retry", bundle: .module)) { preview.reload() }.accessibilityIdentifier("preview-retry")
-                }
-            }
-            .emptyStateFill()
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier(placeholder.id)
+            PreviewPlaceholderView(placeholder: placeholder) { preview.reload() }
         }
     }
 

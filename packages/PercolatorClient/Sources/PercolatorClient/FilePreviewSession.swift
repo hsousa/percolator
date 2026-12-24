@@ -24,7 +24,9 @@ public final class FilePreviewSession {
         case text(String, truncated: Bool, size: Int64)
         /// An image or PDF, whole (one answer or assembled from chunks); `type` is the daemon's MIME type.
         case bytes(Data, type: String, size: Int64)
-        /// Not text and not an image or PDF the daemon recognised.
+        /// Audio or video, never read here: a player asks `mediaReader(for:)` for the parts it needs.
+        case media(MediaFile)
+        /// Not text and not an image, PDF or media the daemon recognised.
         case binary(size: Int64)
         /// An image or PDF over `FileChunk.maxFileBytes`.
         case tooLarge(size: Int64)
@@ -32,6 +34,7 @@ public final class FilePreviewSession {
         public var size: Int64 {
             switch self {
             case .text(_, _, let size), .bytes(_, _, let size), .binary(let size), .tooLarge(let size): size
+            case .media(let file): file.size
             }
         }
     }
@@ -78,6 +81,7 @@ public final class FilePreviewSession {
     /// Set by `stop`: Retry reads nothing after it.
     @ObservationIgnored private var stopped = false
     @ObservationIgnored private let hold: TopicHold
+    @ObservationIgnored private let mediaLink: MediaReadLink
 
     public init(
         key: FilePreviewKey,
@@ -93,6 +97,7 @@ public final class FilePreviewSession {
         self.clock = clock
         self.chunkLength = max(1, min(chunkLength, FileChunk.maxLength))
         hold = TopicHold(topic)
+        mediaLink = MediaReadLink { source() }
     }
 
     public func start(after previous: Task<Void, Never>? = nil) {
@@ -107,6 +112,7 @@ public final class FilePreviewSession {
     public func stop() async {
         stopped = true
         generation += 1
+        mediaLink.end()
         let running = task
         running?.cancel()
         await running?.value
@@ -139,6 +145,19 @@ public final class FilePreviewSession {
     public func fullBytes() async throws -> Data {
         guard let source = provider() else { throw ClientError.connectionClosed }
         return try await Self.assemble(key, from: source, chunkLength: chunkLength)
+    }
+
+    /// Reads parts of `file`, this preview's `.media` content (#1572). Reads wait out a lost connection and end with
+    /// `CancellationError` once the preview stopped.
+    public func mediaReader(for file: MediaFile) -> MediaFileReader {
+        if !stopped { mediaLink.refresh() }
+        return MediaFileReader(key: key, file: file, backoff: backoff, clock: clock, link: mediaLink)
+    }
+
+    /// Reads again after a player met another version than `file`; whether something else is there now.
+    public func rereadMedia(after file: MediaFile) async -> Bool {
+        if !stopped, let source = provider() { await read(source) }
+        return content != .media(file)
     }
 
     // MARK: Following
@@ -251,6 +270,8 @@ public final class FilePreviewSession {
             return .bytes(data, type: type, size: size)
         case let .binary(size):
             return .binary(size: size)
+        case let .media(type, size, version):
+            return .media(MediaFile(type: type, size: size, version: version))
         case let .oversized(type, size):
             do {
                 let data = try await assemble(key, from: source, chunkLength: chunkLength)

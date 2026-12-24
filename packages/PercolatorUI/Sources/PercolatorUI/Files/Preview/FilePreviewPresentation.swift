@@ -9,12 +9,17 @@ import SwiftUI
 public enum FilePreviewPresentation {
     /// The renderer a file gets.
     public enum Kind: Equatable, Sendable {
-        case markdown, pdf, image, text, other
+        case markdown, pdf, image, media, text, other
     }
 
     static let markdownExtensions: Set<String> = ["md", "markdown", "mdown", "mkd", "mkdn", "mdx"]
     /// Extensions the daemon reads as an image or PDF (`FileReader`): past `FileChunk.maxFileBytes` it answers `binary`.
     static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "svg"]
+    /// Extensions the daemon reads as video or audio (Core `MediaKind`, #1572).
+    static let videoExtensions: Set<String> = ["mp4", "m4v", "mov", "qt", "webm", "mkv"]
+    static let audioExtensions: Set<String> = [
+        "m4a", "m4b", "mp3", "aac", "wav", "wave", "aif", "aiff", "aifc", "caf", "flac", "ogg", "oga", "opus",
+    ]
 
     public static func fileExtension(_ path: String) -> String {
         let name = path.split(separator: "/").last.map(String.init) ?? path
@@ -31,6 +36,7 @@ public enum FilePreviewPresentation {
         switch content {
         case .text: markdownExtensions.contains(fileExtension(path)) ? .markdown : .text
         case let .bytes(data, type, _): kind(magic: data, type: type)
+        case .media: .media
         case .binary, .tooLarge: .other
         }
     }
@@ -62,6 +68,8 @@ public enum FilePreviewPresentation {
         if markdownExtensions.contains(ext) { return "doc.richtext" }
         if ext == "pdf" { return "doc.text.image" }
         if imageExtensions.contains(ext) { return "photo" }
+        if videoExtensions.contains(ext) { return "film" }
+        if audioExtensions.contains(ext) { return "waveform" }
         if Languages.canonical(DiffPresentation.language(forPath: path)) != nil { return "chevron.left.forwardslash.chevron.right" }
         return "doc.text"
     }
@@ -70,7 +78,7 @@ public enum FilePreviewPresentation {
 
     /// A centred message in place of the file's content.
     struct Placeholder: Equatable {
-        enum Reason: String, Equatable { case binary, tooLarge = "too-large", notFound = "not-found", refused, failed }
+        enum Reason: String, Equatable { case binary, tooLarge = "too-large", notFound = "not-found", refused, failed, unplayable }
 
         let reason: Reason
         let title: LocalizedStringKey
@@ -87,6 +95,7 @@ public enum FilePreviewPresentation {
         case text(String, truncated: Bool)
         case pdf(Data)
         case image(Data, size: Int64)
+        case media(MediaFile)
         case placeholder(Placeholder)
     }
 
@@ -98,6 +107,7 @@ public enum FilePreviewPresentation {
         case let (_, .text(text, truncated, _)): return .text(text, truncated: truncated)
         case let (.pdf, .bytes(data, _, _)): return .pdf(data)
         case let (.image, .bytes(data, _, size)): return .image(data, size: size)
+        case let (_, .media(file)): return .media(file)
         case let (_, .tooLarge(size)): return .placeholder(tooLarge(size: size))
         case let (_, .binary(size)) where size > Int64(FileChunk.maxFileBytes) && isImageOrPDF(path):
             return .placeholder(tooLarge(size: size))
@@ -105,9 +115,12 @@ public enum FilePreviewPresentation {
         }
     }
 
-    /// A preview tab opens the file's editor too (#1170): anything but an image or PDF by extension (the daemon answers
-    /// read-only for what it can't hold).
-    public static func opensEditor(path: String) -> Bool { !isImageOrPDF(path) }
+    /// A preview tab opens the file's editor too (#1170): anything but an image, PDF, video or audio by extension (the
+    /// daemon answers read-only for what it can't hold).
+    public static func opensEditor(path: String) -> Bool {
+        let ext = fileExtension(path)
+        return !isImageOrPDF(path) && !videoExtensions.contains(ext) && !audioExtensions.contains(ext)
+    }
 
     static func isImageOrPDF(_ path: String) -> Bool {
         let ext = fileExtension(path)
@@ -116,6 +129,15 @@ public enum FilePreviewPresentation {
 
     static func binary(size: Int64) -> Placeholder {
         Placeholder(reason: .binary, title: "No Preview", symbol: "doc.zipper", description: FilePresentation.binaryText(size: size), retry: false)
+    }
+
+    /// Audio or video this device's player can't open, or whose reads failed. Retry: a lost read may work now.
+    static func unplayable(_ file: MediaFile) -> Placeholder {
+        let audio = file.type.hasPrefix("audio/")
+        return Placeholder(
+            reason: .unplayable, title: "Can't Play This File", symbol: audio ? "waveform.slash" : "video.slash",
+            description: FilePresentation.sizeText(file.size), retry: true
+        )
     }
 
     static func tooLarge(size: Int64) -> Placeholder {
@@ -249,6 +271,12 @@ public enum FilePreviewPresentation {
     static func keptPage(_ page: Int?, pageCount: Int) -> Int {
         guard pageCount > 0 else { return 0 }
         return min(max(0, page ?? 0), pageCount - 1)
+    }
+
+    /// Where a reloaded file plays on: the time it showed, or the start when the new one ends before it.
+    static func keptTime(_ seconds: Double, duration: Double) -> Double {
+        guard seconds.isFinite, duration.isFinite, seconds > 0, seconds < duration else { return 0 }
+        return seconds
     }
 
     /// Under the toolbar while the follow isn't running.

@@ -8,6 +8,7 @@ How-it-works for per-session models and hosts. Invariants: `packages/PercolatorC
 - Follow then read; read again per change inside the loop (the stream's buffer coalesces a burst). `deleted`/`notFound` with content = `isDeleted` over it, without = `failure`.
 - Watch refused (non-`internalError`) = `.notLive`, one read, no retry.
 - `oversized` = `files.readRange` chunks; a version/total change, overshoot or early empty chunk restarts (`maxChunkRestarts` 3, then `unstableMessage`).
+- Media (#1572): `files.read` answers `.media(type, size, version)` without bytes; `mediaReader(for:)` = `MediaFileReader` (`files.readRange` in `pieceLength` 512 KiB pieces). Another version/total or an empty piece = `Changed` (the follow brings the new `MediaFile`); a lost connection (any transport error) or `notSubscribed` waits (`Backoff`); the connection is kept in `MediaReadLink`, so pieces don't need the main actor, `internalError` 3 times, then thrown; after `stop` `CancellationError`. An unchanged file reads equal after a reconnect, so a player isn't reloaded.
 - Reads serialised (`readTail`), nothing stored after `stop`. `fullBytes()` = whole file for Save….
 - `DaemonStore.readImageBytes` (#477) = same read (`FileReadSource`) under the session topic, images/PDF only.
 

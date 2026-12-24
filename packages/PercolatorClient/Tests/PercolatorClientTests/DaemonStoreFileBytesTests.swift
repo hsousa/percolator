@@ -65,6 +65,7 @@ import PercolatorProtocol
             switch params.path {
             case "a.txt": return .fileContent(.text("hi", truncated: false, size: 2))
             case "a.bin": return .fileContent(.binary(size: 4))
+            case "a.mp4": return .fileContent(.media(type: "video/mp4", size: 4, version: "v"))
             case "gone.png": return .failure(refusal)
             default: return .accepted
             }
@@ -72,6 +73,7 @@ import PercolatorProtocol
         let store = await store(link, joinsTopics: true)
         await #expect(throws: ProtocolError.self) { _ = try await store.readImageBytes(session: session.id, path: "a.txt") }
         await #expect(throws: ProtocolError.self) { _ = try await store.readImageBytes(session: session.id, path: "a.bin") }
+        await #expect(throws: ProtocolError.self) { _ = try await store.readImageBytes(session: session.id, path: "a.mp4") }
         await #expect(throws: refusal) { _ = try await store.readImageBytes(session: session.id, path: "gone.png") }
         await #expect(throws: ClientError.unexpectedResponse) { _ = try await store.readImageBytes(session: session.id, path: "odd.png") }
         #expect(store.topicHolds.isEmpty)

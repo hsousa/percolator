@@ -121,8 +121,9 @@ public enum FilePresentation {
             .text(text, truncated: truncated)
         case let .content(_, .image(data, _, size)):
             .image(data, size: size)
-        // The Files tab reads whole files only: an oversized image or PDF (#474, chunked reads) shows as binary here.
-        case let .content(_, .binary(size)), let .content(_, .oversized(_, size)):
+        // The Files tab reads whole files only: an oversized image or PDF (#474, chunked reads), audio and video (#1572) show
+        // as binary here.
+        case let .content(_, .binary(size)), let .content(_, .oversized(_, size)), let .content(_, .media(_, size, _)):
             .placeholder(Placeholder(title: "No Preview", symbol: "doc.zipper", description: binaryText(size: size), id: "files-preview-binary", retry: false))
         case .removed:
             .placeholder(Placeholder(title: "File Removed", symbol: "doc.badge.ellipsis", description: nil, id: "files-preview-removed", retry: false))

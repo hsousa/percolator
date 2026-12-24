@@ -74,7 +74,7 @@ Set these in Settings > Simulators. See the [build queue guide](/percolator/docs
 
 ### File preview and files
 
-The Files tab browses the session's files. Open one in a tab to read it or edit it in place, with find, replace and autosave. A preview tab shows a single file, such as a document or a picture. When an agent opens a file for you, it appears in a preview tab. An HTML file is opened in a browser tab, rendered, rather than shown as source.
+The Files tab browses the session's files. Open one in a tab to read it or edit it in place, with find, replace and autosave. A preview tab shows a single file, such as a document, a picture, a video or a sound. Videos and sounds play in place, also from a remote host, and wait for you to press play. A format the system can't play says so. When an agent opens a file for you, it appears in a preview tab. An HTML file is opened in a browser tab, rendered, rather than shown as source.
 
 ### Diff
 

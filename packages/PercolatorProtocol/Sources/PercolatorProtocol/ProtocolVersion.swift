@@ -361,7 +361,8 @@ public enum ProtocolVersion {
     /// 231: spaces (#1579, ADR 0060): `SidebarLayout.spaces` (`SidebarSpace`, `SpaceIcon`, `SpaceColor`), `space` on a layout's
     ///      project entries and groups, `SidebarOp` `createSpace|editSpace|moveSpace|deleteSpace` and `space` on
     ///      `moveProject|moveGroup|createGroup`, `ProjectAddParams.space` (all optional)
-    public static let current = 231
+    /// 232: FileContent kind `media` (type, size, version; no bytes); files.readRange reads audio and video of any size (#1572)
+    public static let current = 232
     /// The first version whose sidebar layout has spaces (#1579, ADR 0060).
     public static let spaces = 231
     /// The first version whose Mac app draws `panel.render` (#1427, ADR 0052).

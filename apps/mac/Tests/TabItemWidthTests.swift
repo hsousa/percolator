@@ -7,12 +7,12 @@ import SwiftUI
 import Testing
 @testable import Percolator_Dev
 
-/// #355: a tab's width is capped (`TabItem.maxWidth`) whatever its title; a long title truncates instead of widening
-/// the tab, a short one keeps its natural width.
+/// A bar's tabs share its width (`TabWidth`), and a tab is that wide whatever its title: a long one truncates.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct TabItemWidthTests {
     static let host = HostID(rawValue: "h")
     static let browser = BrowserTabID(host: host, local: "b")
     static let preview = PreviewTabID(host: host, local: "p")
+    static let width: CGFloat = 140
     static let longTitle = String(repeating: "A very long page title that keeps going ", count: 8)
 
     static let session = Session(
@@ -25,38 +25,29 @@ import Testing
     private func width(of surface: Surface, in session: Session = Self.session) -> CGFloat {
         let item = TabItem(
             surface: surface, presentation: TabPresentation(surface: surface, session: session),
-            isSelected: false, isRegionFocused: true, moveTargets: [], select: {}, close: {}, move: { _ in }
+            width: Self.width, isSelected: false, isRegionFocused: true, moveTargets: [], select: {}, close: {}, clickClose: {}, move: { _ in }
         )
-        // Like the tab bar: a horizontal ScrollView proposes no width, so the tab takes its ideal width.
+        // Like the tab bar: a horizontal ScrollView proposes no width.
         let view = NSHostingView(rootView: item.fixedSize())
         return view.fittingSize.width
     }
 
-    @Test func aBrowserTabWithAVeryLongTitleStaysWithinTheCap() {
-        let width = width(of: .browser(Self.browser))
-        #expect(width <= TabItem.maxWidth + 0.5)
-        // A truncated title ends on a whole glyph plus ellipsis, so it may stop a few points short of the cap.
-        #expect(width > TabItem.maxWidth - 8, "a long title fills the cap: \(width)")
+    @Test func aTabIsAsWideAsItsShareWhateverItsTitle() {
+        #expect(width(of: .browser(Self.browser)) == Self.width)
+        #expect(width(of: .preview(Self.preview)) == Self.width)
+        #expect(width(of: .files) == Self.width)
     }
 
-    @Test func aLongPreviewFileNameIsCappedToo() {
-        #expect(width(of: .preview(Self.preview)) <= TabItem.maxWidth + 0.5)
+    @Test func tabsShareTheBarDownToTheMinimum() {
+        #expect(TabWidth.width(bar: 604, count: 1) == 600)
+        #expect(TabWidth.width(bar: 604, count: 4) == 150)
+        #expect(TabWidth.width(bar: 604, count: 7) == TabWidth.minimum)
+        #expect(TabWidth.width(bar: 0, count: 0) == TabWidth.minimum)
     }
 
-    @Test func aShortTitleKeepsItsNaturalWidth() {
-        #expect(width(of: .files) < TabItem.maxWidth - 40)
-    }
-
-    /// #1393: the program icon takes the terminal glyph's room.
-    @Test func aRunningProgramNeverResizesItsTab() {
-        let id = TerminalID(host: Self.host, local: "t")
-        let widths = [nil, ["nvim"], ["make"], ["claude"]].map { (program: [String]?) in
-            var session = Self.session
-            session.terminals = [TerminalInfo(
-                id: id, name: "zsh", command: nil, cwd: "/", createdAt: Date(timeIntervalSince1970: 0), program: program)]
-            return width(of: .terminal(id), in: session)
-        }
-        #expect(Set(widths).count == 1, "\(widths)")
+    @Test func aHeldWidthStopsTabsGrowingButNotShrinking() {
+        #expect(TabWidth.width(bar: 604, count: 3, held: 150) == 150, "a tab closed")
+        #expect(TabWidth.width(bar: 604, count: 5, held: 150) == 120, "a tab opened meanwhile")
     }
 
     /// The toolbar title: a fractional width would shift its tile half a point from session to session.

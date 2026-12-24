@@ -13,6 +13,8 @@ enum RegionCard {
     static let safeAreaGap: CGFloat = 1
     /// The drag area of a resize handle, centred on its gutter.
     static let handle: CGFloat = 8
+    /// The divider `tabBarChrome()` draws over a tab bar's last point: the bar's content centres above it.
+    static let hairline: CGFloat = 1
 
     /// Concentric with the window's corners, whatever radius macOS gives them; `cornerRadius` everywhere else. Needs the
     /// window's shape around it: `windowCorners(leading:trailing:)`.
@@ -45,7 +47,7 @@ extension View {
         modifier(RegionGutters())
     }
 
-    /// A region's tab bar heading its card: solid, a hairline under it, which the selected tab's underline sits on;
+    /// A region's tab bar heading its card: solid, a hairline under it;
     /// nothing scrolls under it (#1501, #1485).
     func tabBarChrome() -> some View {
         overlay(alignment: .bottom) { Divider() }

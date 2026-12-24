@@ -96,12 +96,12 @@ final class TabMoveUITests: PercolatorUITestCase {
         assertNoOverlay("after the drop")
     }
 
-    /// The focused region's selected tab drags by its icon, where its close button is.
-    func testTheSelectedTabDragsByItsIcon() async throws {
+    /// A tab drags from its close button too.
+    func testATabDragsByItsCloseButton() async throws {
         let session = try await launchWithDiff(extra: [.openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)])
         tabTitle("diff").click()
         let close = element("tab-close-diff")
-        XCTAssertTrue(close.waitForExistence(timeout: 5), "the focused tab has no close button")
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "the tab has no close button")
         drag(close, to: tabTitle("files").coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
         try await waitForLayout("Diff in the side", of: session) { $0.side.contains(.diff) && !$0.main.contains(.diff) }
     }
@@ -322,7 +322,6 @@ final class TabMoveUITests: PercolatorUITestCase {
     func testClosingTheLastSideTabClosesTheSide() async throws {
         let session = try await launchWithDiff(extra: [.openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)])
         XCTAssertTrue(element("side-region").waitForExistence(timeout: 10))
-        // Only the focused region's selected tab has the close button without ⌘.
         element("tab-files").click()
         let close = element("tab-close-files")
         if close.waitForExistence(timeout: 5) {

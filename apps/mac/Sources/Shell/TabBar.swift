@@ -4,8 +4,8 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// A region's tab bar: reorderable tabs whose icon turns into a close button (`TabCloseReveal`), the same in every region
-/// (main, bottom, side). A drop only sends layout ops; the order changes when the daemon's `session.upserted` arrives.
+/// A region's tab bar: reorderable tabs that share its width as in Safari (`TabWidth`), the same in every region (main,
+/// bottom, side). A drop only sends layout ops; the order changes when the daemon's `session.upserted` arrives.
 ///
 /// Tab drag (#265): every tab drags (`dragContainer`, a `TabDragPayload`: session + surface); the
 /// drag session's phases begin and end `SceneModel.tabDrag`. A drop (own tab or another region's, through the reorder
@@ -39,6 +39,8 @@ struct TabBar: View {
         // Tabs are keyed by `TabDragID` (session + surface id) in the reorder, drag and drop containers alike, so a
         // drop from another session's tab bar never names this session's same-kind tab.
         let payloads = surfaces.map { TabDragPayload(session: facts.sessionID, surface: $0) }
+        GeometryReader { geometry in
+        let tabWidth = TabWidth.width(bar: geometry.size.width, count: surfaces.count, held: heldTabWidth)
         ScrollViewReader { proxy in
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 0) {
@@ -47,7 +49,7 @@ struct TabBar: View {
                     // The ZStack is load-bearing (#860): on macOS 27.0 a drag lift traps in SwiftUI ("Unexpected
                     // identifier type. Expected TabDragID, got TabDragID") when a reorderable item's subtree holds a
                     // conditional (`tabIfOpen`'s `if let`, `TabItem`'s favicon and close button). 27.2 is fixed.
-                    ZStack { tabIfOpen(bySurface[payload.surface], isRegionFocused: isFocused) }
+                    ZStack { tabIfOpen(bySurface[payload.surface], isRegionFocused: isFocused, width: tabWidth) }
                         .transition(.opacity.combined(with: .scale(scale: 0.9)))
                 }
                 .reorderable()
@@ -60,7 +62,7 @@ struct TabBar: View {
             // tab bar's first reorderable tab took the whole row's frame (every container modifier alone did it), so
             // the tabs after it sat inside it and XCUITest and pointer-driven assistive tools hit the first tab.
             .accessibilityElement(children: .contain)
-            .padding(.horizontal, Spacing.s)
+            .padding(.horizontal, TabWidth.barInset)
             // Every drop (own tab reordered, another region's tab moved here) goes through `TabDrop.drop`: the latch
             // makes it one batch even when the tab bar's drop destination or the workspace's sees the same drop.
             // A release may run here, on the tab bar the drag started in (the live hover target picks the zone:
@@ -138,6 +140,19 @@ struct TabBar: View {
         // The insertion line reads the drag itself: pointer updates never re-run this body.
         .overlay { TabInsertionLine(scene: scene, region: region, surfaces: surfaces, frames: barFrames) }
         }
+        }
+        .frame(height: TabDropFrames.stripHeight)
+        .onHover { if !$0 { releaseTabWidth() } }
+        .onChange(of: facts.sessionID) { heldTabWidth = nil }
+    }
+
+    /// The tabs' width when one was closed by a click, kept until the pointer leaves the bar: the next tab's close button
+    /// lands under the pointer.
+    @State private var heldTabWidth: CGFloat?
+
+    private func releaseTabWidth() {
+        guard heldTabWidth != nil else { return }
+        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { heldTabWidth = nil }
     }
 
     /// The bar's and tabs' frames, for the insertion line only.
@@ -173,17 +188,22 @@ struct TabBar: View {
 
     /// `bySurface` and `payloads` come from the same surfaces: an entry is always found (optional for the lookup).
     @ViewBuilder
-    private func tabIfOpen(_ entry: WorkspaceFacts.Tab?, isRegionFocused: Bool) -> some View {
-        if let entry { tab(entry, isRegionFocused: isRegionFocused) }
+    private func tabIfOpen(_ entry: WorkspaceFacts.Tab?, isRegionFocused: Bool, width: CGFloat) -> some View {
+        if let entry { tab(entry, isRegionFocused: isRegionFocused, width: width) }
     }
 
-    private func tab(_ entry: WorkspaceFacts.Tab, isRegionFocused: Bool) -> some View {
+    private func tab(_ entry: WorkspaceFacts.Tab, isRegionFocused: Bool, width: CGFloat) -> some View {
         let surface = entry.surface
         return TabItem(
             surface: surface, presentation: entry.presentation,
-            isSelected: surface == selected, isRegionFocused: isRegionFocused, moveTargets: entry.moveTargets,
+            width: width, isSelected: surface == selected, isRegionFocused: isRegionFocused, moveTargets: entry.moveTargets,
             select: { if let session = current { scene.select(surface, in: session) } },
             close: { requestClose(surface) },
+            clickClose: {
+                // The last tab has no next one to bring under the pointer.
+                heldTabWidth = facts.tabs(in: region).last?.surface == surface ? nil : width
+                requestClose(surface)
+            },
             move: { region in move(surface, to: region) },
             rename: rename(surface),
             panelMenu: PanelTabMenu(surface: surface, sessionID: facts.sessionID, host: host, scene: scene),
@@ -225,22 +245,40 @@ struct TabBar: View {
     }
 }
 
+/// How wide a bar's tabs are: they share it equally, never under `minimum` (the bar scrolls then).
+enum TabWidth {
+    static let minimum: CGFloat = 100
+    /// Before the first tab and after the last: with a capsule's own inset, the same gap as above and under it.
+    static let barInset: CGFloat = Spacing.xxs
+
+    /// `held`: the width before a click closed a tab, which the others don't grow past yet.
+    static func width(bar: CGFloat, count: Int, held: CGFloat? = nil) -> CGFloat {
+        let share = ((bar - 2 * barInset) / CGFloat(max(count, 1))).rounded(.down)
+        return max(minimum, min(share, held ?? share))
+    }
+}
+
+/// A tab as in Safari: a capsule with its icon and title centred, and a close button at its leading edge under the pointer.
+/// The button takes no room: it covers the icon when the title needs the whole width.
 struct TabItem: View {
-    /// The widest a tab gets (#355): a longer title truncates at the tail, its full text in the tooltip.
-    static let maxWidth: CGFloat = 200
-    /// The underline's inset: neighbours' underlines are twice this apart.
-    private static let underlineInset: CGFloat = 3
-    /// The close button's circle, centred on the icon it replaces.
-    private static let closeSide: CGFloat = 20
+    /// The capsule's insets in the tab: neighbours' capsules are twice the horizontal one apart.
+    private static let capsuleInset = CGSize(width: 2, height: 4)
+    private static let closeSide: CGFloat = 18
+    /// Centres the close button on the icon of a tab whose title fills it.
+    private static let closeInset: CGFloat = 9
     /// A terminal's program icon (#1393), about as tall as the terminal glyph it covers.
     private static let programIconSide: CGFloat = 16
-    @State private var reveal = TabCloseReveal()
-    @State private var commandKey = CommandKeyMonitor()
+    private static let space = "tab"
+    @State private var isHovered = false
+    @State private var isOverClose = false
+    /// The icon is where the close button shows.
+    @State private var isIconUnderClose = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appearsActive) private var appearsActive
 
     let surface: Surface
     let presentation: TabPresentation
+    let width: CGFloat
     let isSelected: Bool
     /// Its region has keyboard focus (#1502).
     let isRegionFocused: Bool
@@ -248,6 +286,8 @@ struct TabItem: View {
     let moveTargets: [LayoutRegion]
     let select: () -> Void
     let close: () -> Void
+    /// Closes from a click on the tab, with the pointer over the bar.
+    let clickClose: () -> Void
     let move: (LayoutRegion) -> Void
     /// An agent tab's Rename… item; nil for other tabs.
     var rename: (() -> Void)?
@@ -257,26 +297,19 @@ struct TabItem: View {
     var isLoading = false
 
     var body: some View {
-        CappedWidth(limit: Self.maxWidth - 2 * Spacing.m) {
-            content
-        }
-        .padding(.horizontal, Spacing.m)
-        .frame(height: TabDropFrames.stripHeight)
+        content
+        .padding(.horizontal, Spacing.m + Self.capsuleInset.width)
+        .frame(width: width, height: TabDropFrames.stripHeight - RegionCard.hairline)
         .background { look }
-        .onHover { isHovered in
-            reveal.hovered(isHovered)
-            if isHovered { commandKey.start { reveal.isCommandDown = $0 } } else { commandKey.stop() }
-        }
-        // A ⌘ released in another app (⌘⇥) never reaches the monitor.
-        .onChange(of: appearsActive) { _, isActive in
-            if isActive { commandKey.refresh() } else { reveal.isCommandDown = false }
-        }
-        .onChange(of: isTinted) { _, isTinted in reveal.tintChanged(isTinted: isTinted) }
-        .onDisappear { commandKey.stop() }
+        .overlay(alignment: .leading) { closeButton.padding(.leading, Self.closeInset) }
+        .padding(.bottom, RegionCard.hairline)
+        .coordinateSpace(.named(Self.space))
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: isHovered)
+        .onHover { isHovered = $0 }
         .help(help)
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
-        .onMiddleClick(perform: close)
+        .onMiddleClick(perform: clickClose)
         .contextMenu {
             if let panelMenu, !panelMenu.isEmpty {
                 if let refresh = panelMenu.refresh { Button("Refresh", action: refresh) }
@@ -307,7 +340,6 @@ struct TabItem: View {
             isSelected && isRegionFocused ? String(localized: "Focused") : nil, presentation.stateText, isLoading: isLoading)))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(named: "Select Tab", select)
-        // Without ⌘ only the tinted tab has the close button.
         .accessibilityAction(named: "Close Tab", close)
     }
 
@@ -317,22 +349,24 @@ struct TabItem: View {
         return presentation.stateText.map { String(localized: "\(title): \($0)") } ?? title
     }
 
-    /// The region with keyboard focus, in the active window (#1502): elsewhere titles and the underline are grey. Icons are
+    /// The region with keyboard focus, in the active window (#1502): elsewhere titles and the capsule are grey. Icons are
     /// never greyed for it: colour of their own stays, only the accent follows focus.
     private var isLit: Bool { isRegionFocused && appearsActive }
 
-    /// The one tab in the window with the accent underline.
+    /// The one tab in the window with the accent capsule.
     private var isTinted: Bool { isSelected && isLit }
 
-    /// A 2 pt line on the bar's hairline (#1501): under the selected tab accent, grey in an unfocused region; lighter grey
-    /// under the pointer.
-    @ViewBuilder
+    /// The selected tab's capsule: accent, grey in an unfocused region; fainter under the pointer.
     private var look: some View {
-        if isSelected || reveal.isHovered {
-            Capsule().fill(!isSelected ? AnyShapeStyle(.tertiary) : isLit ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary)).frame(height: 2)
-                .padding(.horizontal, Self.underlineInset)
-                .frame(maxHeight: .infinity, alignment: .bottom)
-        }
+        Capsule().fill(capsuleStyle)
+            .padding(.horizontal, Self.capsuleInset.width)
+            .padding(.vertical, Self.capsuleInset.height)
+    }
+
+    private var capsuleStyle: AnyShapeStyle {
+        if isTinted { return AnyShapeStyle(.tint.opacity(0.22)) }
+        if isSelected { return AnyShapeStyle(.quaternary) }
+        return isHovered ? AnyShapeStyle(.quinary) : AnyShapeStyle(.clear)
     }
 
     private func title(_ weight: Font.Weight) -> some View {
@@ -352,13 +386,15 @@ struct TabItem: View {
     private var content: some View {
         HStack(spacing: Spacing.s) {
             icon
-                .opacity(showsClose ? 0 : 1)
-                .overlay { closeButton }
-                .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsClose)
-            // Sized by its semibold (selected) form either way, so selecting a tab never shifts the tab bar.
+                .opacity(isHovered && isIconUnderClose ? 0 : 1)
+                .onGeometryChange(for: Bool.self) {
+                    $0.frame(in: .named(Self.space)).minX < Self.closeInset + Self.closeSide
+                } action: { isIconUnderClose = $0 }
+            // Sized by its semibold (selected) form either way, so selecting a tab never shifts its icon.
             title(.semibold)
                 .hidden()
                 .overlay(alignment: .leading) { title(isSelected ? .semibold : .regular) }
+                .layoutPriority(-1)
             if let badge = presentation.badge {
                 PanelTabBadgeView(badge: badge)
             }
@@ -374,7 +410,7 @@ struct TabItem: View {
                 .frame(width: 14, height: 14)
         } else {
             TabLoadingIcon(isLoading: isLoading, color: symbolColor) {
-                // Over the glyph's room, so a program starting or ending never resizes the tab.
+                // Over the glyph's room, so a program starting or ending never shifts the title.
                 Image(systemName: presentation.symbol)
                     .opacity(presentation.programIcon == nil && presentation.providerIcon == nil && presentation.state == nil ? 1 : 0)
                     .overlay {
@@ -391,48 +427,26 @@ struct TabItem: View {
         }
     }
 
-    private var showsClose: Bool { reveal.showsClose(isTinted: isTinted) }
-
-    /// Takes the icon's place. On the tinted tab only its look hides otherwise, so the button stays there for
-    /// VoiceOver; on another tab it is there only while it shows, so a click on the icon selects the tab.
-    /// A tap gesture, not a `Button`: a button takes the press, and the tab must still drag by its icon.
+    /// Always there for VoiceOver; only its look waits for the pointer.
+    /// A tap gesture, not a `Button`: a button takes the press, and the tab must still drag from here.
     private var closeButton: some View {
         ZStack {
-            if isTinted || showsClose {
-                ZStack {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(isLit ? .primary : .secondary)
-                        .frame(width: Self.closeSide, height: Self.closeSide)
-                        .background(.quaternary.opacity(reveal.isOverIcon ? 1 : 0), in: .circle)
-                        .opacity(showsClose ? 1 : 0)
-                }
-                .contentShape(.circle)
-                .onTapGesture(perform: closeClicked)
-                .help("Close Tab")
-                .accessibilityElement()
-                .accessibilityLabel("Close Tab")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction(.default, close)
-                .accessibilityIdentifier("tab-close-\(surface.id)")
-            }
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(isLit ? .primary : .secondary)
+                .frame(width: Self.closeSide, height: Self.closeSide)
+                .background(.quaternary.opacity(isOverClose ? 1 : 0), in: .circle)
+                .opacity(isHovered ? 1 : 0)
         }
-        .frame(width: Self.closeSide, height: Self.closeSide)
-        .contentShape(.rect)
-        .onHover { reveal.overIcon($0) }
-    }
-
-    /// Reads the click itself: ⌘ may have been released where the monitor didn't see it.
-    private func closeClicked() {
-        let event = NSApp.currentEvent
-        let isMouse = event?.type == .leftMouseUp || event?.type == .leftMouseDown
-        let click = reveal.click(
-            isTinted: isTinted, isCommandDown: NSEvent.modifierFlags.contains(.command), isRepeat: isMouse && (event?.clickCount ?? 1) > 1
-        )
-        switch click {
-        case .close: close()
-        case .select: select()
-        case .ignore: break
-        }
+        .contentShape(.circle)
+        .onTapGesture(perform: clickClose)
+        .onHover { isOverClose = $0 }
+        .help("Close Tab")
+        .accessibilityElement()
+        .accessibilityLabel("Close Tab")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default, close)
+        .accessibilityIdentifier("tab-close-\(surface.id)")
     }
 
     private static func moveTitle(_ region: LayoutRegion) -> LocalizedStringKey {
@@ -444,9 +458,9 @@ struct TabItem: View {
     }
 }
 
-/// Sizes its one child to the child's ideal width, at most `limit` (#355). A `.frame(maxWidth:)` would only clamp its own
-/// frame under the tab bar's scroll view (no width proposed), leaving the title overflowing untruncated; this proposes
-/// the capped width, so the title's `Text` truncates.
+/// Sizes its one child to the child's ideal width, at most `limit`. A `.frame(maxWidth:)` would only clamp its own frame
+/// where no width is proposed, leaving a title overflowing untruncated; this proposes the capped width, so its `Text`
+/// truncates.
 struct CappedWidth: Layout {
     let limit: CGFloat
     /// Takes a whole number of points, the child at the leading edge: a toolbar item centers content of a fractional

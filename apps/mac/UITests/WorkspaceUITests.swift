@@ -118,33 +118,46 @@ final class WorkspaceUITests: PercolatorUITestCase {
         waitUntilGone("tab-diff")
     }
 
-    /// Another tab's icon selects it, a double-click included; with ⌘ held it is the close button.
-    func testAnotherTabsIconSelectsItAndClosesItWithCommand() async throws {
+    /// The close button works on a tab that isn't selected, in one click, and leaves the selection.
+    func testAnotherTabClosesWithOneClick() async throws {
         let seed = try await launchAndSelectHome()
         let agentTab = "tab-agent:\(seed.sessions[0].agents[0].id)"
         app.typeKey("d", modifierFlags: .command)
         assertSelected("tab-diff")
         element(agentTab).click()
         assertSelected(agentTab)
-        let icon = element("tab-diff").coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 15, dy: 0))
-        icon.doubleClick()
-        assertSelected("tab-diff")
-        element(agentTab).click()
-        assertSelected(agentTab)
-        XCUIElement.perform(withKeyModifiers: .command) {
-            icon.hover()
-            XCTAssertTrue(element("tab-close-diff").waitForExistence(timeout: 5), "⌘ shows no close button")
-            icon.click()
-        }
+        element("tab-close-diff").click()
         waitUntilGone("tab-diff")
+        assertSelected(agentTab)
     }
 
-    /// The session's main agent tab is permanent: it has no close button.
-    func testTheMainAgentTabHasNoCloseButton() async throws {
+    /// Widths hold while the pointer stays on the bar: clicking on in one place closes tab after tab.
+    func testClickingOnClosesTheNextTab() async throws {
         let seed = try await launchAndSelectHome()
-        let agent = seed.sessions[0].agents[0].id
-        XCTAssertTrue(element("tab-agent:\(agent)").waitForExistence(timeout: 10))
-        XCTAssertFalse(element("tab-close-agent:\(agent)").exists)
+        let agentTab = "tab-agent:\(seed.sessions[0].agents[0].id)"
+        app.typeKey("d", modifierFlags: .command)
+        assertSelected("tab-diff")
+        let session = seed.sessions[0].id
+        try await daemon.withConnection { client, _ in
+            _ = try await client.applyLayout(.openTab(.files, in: .side, at: nil), to: session)
+        }
+        XCTAssertTrue(element("tab-files").waitForExistence(timeout: 10))
+        let close = element("tab-close-diff")
+        // Files' arrival animates the widths.
+        let deadline = Date.now.addingTimeInterval(10)
+        var last = CGRect.null
+        while close.frame != last, Date.now < deadline {
+            last = close.frame
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        let window = app.windows.firstMatch
+        let point = window.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: close.frame.midX - window.frame.minX, dy: close.frame.midY - window.frame.minY))
+        point.click()
+        waitUntilGone("tab-diff")
+        point.click()
+        waitUntilGone("tab-files")
+        XCTAssertTrue(element(agentTab).exists)
     }
 
     func testANewTerminalOpensABottomTabAndTheShortcutTogglesThePanel() async throws {

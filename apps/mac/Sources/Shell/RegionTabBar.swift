@@ -14,7 +14,7 @@ struct RegionTabBar: View {
     @Environment(\.openTabPalette) private var openTabPalette
 
     var body: some View {
-        HStack {
+        HStack(spacing: Spacing.xs) {
             TabBar(facts: facts, region: region, selected: selected, scene: scene, host: host, frames: frames)
             Button("Open in \(PaletteDestination(region: region).title)…", systemImage: "plus") {
                 openTabPalette?(PaletteDestination(region: region))
@@ -23,6 +23,7 @@ struct RegionTabBar: View {
             .buttonStyle(.borderless)
             .help("Open a tab or panel here")
             .padding(.trailing, Spacing.m)
+            .padding(.bottom, RegionCard.hairline)
             .accessibilityIdentifier("region-add-\(region.rawValue)")
         }
         .tabBarChrome()

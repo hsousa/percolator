@@ -9,7 +9,7 @@ covers:
   - packages/PercolatorCore/Sources/PercolatorCore/Sessions/SessionManager+Setup.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Palette/ForkSession/*
   - packages/PercolatorProtocol/Sources/PercolatorProtocol/OpeningRegion.swift
-  - apps/mac/Sources/Shell/TabCloseReveal.swift
+  - apps/mac/Sources/Shell/TabBar.swift
   - packages/PercolatorUI/Sources/PercolatorUI/TabCloseConfirmation.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Palette/RenameAgent/*
   - packages/PercolatorUI/Sources/PercolatorUI/ProgramIcons/ProgramIcon.swift
@@ -187,13 +187,13 @@ Drag a tab to move it between regions. Toggle the side region with Toggle Side R
 
 To give the regions the whole window, choose Hide Sidebar in the View menu (`⌃⌘S`). Drag the sidebar's edge to resize it, and double-click the edge to go back to the standard width.
 
-To close a tab, point at the selected tab of the region with keyboard focus: its icon turns into a close button. Hold `⌘` to get the button on any other tab you point at, or middle-click the tab. `⌘W` closes the tab you are in, and `⇧⌘W` closes the window. Closing an agent's tab closes the agent. If it is still working, or has background tasks running, Percolator asks first and then stops that work. Its conversation is kept. On iPhone and iPad, choose Close Agent or Close Tab in the title menu.
+To close a tab, point at it and click the close button at its left edge, or middle-click the tab. The tabs keep their width until you move the pointer off the tab bar, so you can close several in a row by clicking in the same place. `⌘W` closes the tab you are in, and `⇧⌘W` closes the window. Closing an agent's tab closes the agent. If it is still working, or has background tasks running, Percolator asks first and then stops that work. Its conversation is kept. On iPhone and iPad, choose Close Agent or Close Tab in the title menu.
 
 Reopen Closed Tab (`⇧⌘T`) brings back the last tab you closed in this window's session, in the same place. A browser tab comes back on its last page. A terminal comes back as a new shell, or a new run of its preset, because closing it ended its process. An agent comes back with its conversation, and messages still in its queue wait until you resume it. The list of closed tabs is forgotten when you quit.
 
 To bring back an agent you closed earlier, or on iPhone and iPad, search the palette for something said in its conversation and pick the result. The agent opens again at that message. This works until you archive the session; restore an archived session first.
 
-The region with keyboard focus has the tinted tab bar; in the others, tab titles and the underline are grey, and icons keep their colors. Click in a region to focus it, or move with `⌃⌘` and an arrow key: `⌃⌘←` and `⌃⌘→` between the left regions and the side region, `⌃⌘↑` and `⌃⌘↓` between the main and bottom regions. A hidden region is skipped with a beep.
+The region with keyboard focus has the tinted tab bar; in the others, tab titles and the selected tab are grey, and icons keep their colors. Click in a region to focus it, or move with `⌃⌘` and an arrow key: `⌃⌘←` and `⌃⌘→` between the left regions and the side region, `⌃⌘↑` and `⌃⌘↓` between the main and bottom regions. A hidden region is skipped with a beep.
 
 Each Mac keeps its own tab selection, window sizes and sidebar state. The layout of tabs itself belongs to the session, so another device sees the same tabs.
 

@@ -9,8 +9,8 @@ import Testing
 @MainActor @Suite(.timeLimit(.minutes(1))) struct PaletteGlueTests {
     /// New Session (#1083), Rename and Add Project (#1084) pages on both; New Window only on an iPad; never Finder.
     @Test func onlyAnIPadOpensNewWindowsAndNothingRevealsInFinder() {
-        #expect(IOSPaletteActions.capabilities(multipleScenes: true) == [.newWindow, .newSession, .renameSession, .addProject])
-        #expect(IOSPaletteActions.capabilities(multipleScenes: false) == [.newSession, .renameSession, .addProject])
+        #expect(IOSPaletteActions.capabilities(multipleScenes: true) == [.newWindow, .newSession, .renameSession, .addProject, .agents])
+        #expect(IOSPaletteActions.capabilities(multipleScenes: false) == [.newSession, .renameSession, .addProject, .agents])
     }
 
     @Test func iOSRunsOnlyTheCommandsItHasAndTheRestAreUnsupported() throws {

@@ -22,6 +22,16 @@ import Testing
         #expect(try PercolatorJSON.decoder().decode(PushAlert.self, from: opened) == Self.alert())
     }
 
+    /// #1454: optional both ways, so an older host's alert opens and an older phone ignores it.
+    @Test func anAlertNamesItsAgentAndOneWithoutStillReads() throws {
+        var alert = Self.alert()
+        let plain = try PercolatorJSON.encoder().encode(alert)
+        #expect(!String(decoding: plain, as: UTF8.self).contains("agentID"))
+        #expect(try PercolatorJSON.decoder().decode(PushAlert.self, from: plain).agentID == nil)
+        alert.agentID = AgentID(host: HostID(rawValue: "h"), local: "a")
+        #expect(try PercolatorJSON.decoder().decode(PushAlert.self, from: PercolatorJSON.encoder().encode(alert)) == alert)
+    }
+
     @Test func anotherKeyOrDeviceIDOrAFlippedByteNeverOpens() throws {
         let sealed = try PushSeal.seal(Data("{}".utf8), key: Self.key, deviceID: "dev-1")
         #expect(throws: (any Error).self) { try PushSeal.open(sealed, key: Self.otherKey, deviceID: "dev-1") }

@@ -31,9 +31,10 @@ public struct HostHeaderModel: Equatable {
 
 /// Rules of the iOS sessions list that aren't drawing.
 public enum SessionsListRules {
-    /// Showing a session clears its unread mark (the daemon keeps it until `markSeen` or a new turn), only while the app is
-    /// in front: a backgrounded app isn't being read.
-    public static func marksSeen(_ session: Session?, isActive: Bool) -> Bool {
-        isActive && session?.unread == true
+    /// The unread agents that showing `shown` (their tabs) of `session` reads, sorted: only those (ADR 0056), and only while
+    /// the app is in front: a backgrounded app isn't being read. The daemon keeps a mark until `markSeen` or a new turn.
+    public static func agentsRead(in session: Session, shown: Set<AgentID>, isActive: Bool) -> [AgentID] {
+        guard isActive else { return [] }
+        return session.agents.filter { $0.unread && shown.contains($0.id) }.map(\.id).sorted { $0.description < $1.description }
     }
 }

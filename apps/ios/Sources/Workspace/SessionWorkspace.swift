@@ -8,7 +8,7 @@ import SwiftUI
 /// a draggable divider. No captions (#1262): every pane scrolls under the glass nav bar, where each pane's title menu
 /// (`TabsMenu`) names its tab, lists every open tab by area and changes the tab set only through the daemon
 /// (`WorkspaceActions`). Rules: PercolatorUI `WorkspacePresentation`, `WorkspaceSplitGeometry`.
-/// Showing the session clears its unread mark while the app is in front (`SessionsListRules.marksSeen`).
+/// Showing an agent's tab clears that agent's unread mark while the app is in front (`SessionsListRules.agentsRead`).
 /// Kept across sessions (ADR 0016, #796): its view state is the shown session's `WorkspaceViewState` in the scene's
 /// `SceneViewMemory`, never `@State`, so the agent surface below stays when another session is shown.
 struct SessionWorkspace: View {
@@ -25,6 +25,8 @@ struct SessionWorkspace: View {
     let textOptions: PreviewTextOptions
     /// The window's width (the shell's) and the workspace's (written here): the split's rules read both.
     let width: SceneWidth
+    /// The shown session's agents whose tabs are on screen (ADR 0056): what the scene reports as being looked at.
+    let reportShown: @MainActor (ShownAgentTabs) -> Void
 
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.scenePhase) private var scenePhase
@@ -41,7 +43,7 @@ struct SessionWorkspace: View {
         return WorkspacePresentation(
             session: session, selection: scene.selections[session.id.description] ?? SurfaceSelection(),
             focus: scene.focus(in: session), lastSecondary: state.lastSecondary, unseen: state.unseen,
-            split: scene.split(for: session.id), width: widths
+            split: scene.split(for: session.id), width: widths, providers: host.store.providers
         )
     }
 
@@ -49,7 +51,7 @@ struct SessionWorkspace: View {
         let state = Bindable(state)
         return WorkspaceActions(
             store: host.store, session: session, width: widths, scene: $scene, lastSecondary: state.lastSecondary,
-            errorMessage: state.errorMessage
+            errorMessage: state.errorMessage, confirmingClose: state.confirmingClose
         )
     }
 
@@ -94,9 +96,14 @@ struct SessionWorkspace: View {
             .onChange(of: presentation.fullScreenKept(state.fullScreen)) { _, kept in
                 if kept != state.fullScreen { state.fullScreen = kept }
             }
-            .task(id: SeenKey(id: session.id, unread: session.unread, active: scenePhase == .active)) {
-                guard SessionsListRules.marksSeen(session, isActive: scenePhase == .active) else { return }
-                _ = try? await host.store.markSeen(session.id)
+            .task(id: SeenKey(id: session.id, agents: SessionsListRules.agentsRead(
+                in: session, shown: presentation.shownAgents, isActive: scenePhase == .active))) {
+                for agent in SessionsListRules.agentsRead(in: session, shown: presentation.shownAgents, isActive: scenePhase == .active) {
+                    _ = try? await host.store.markSeen(session.id, agent: agent)
+                }
+            }
+            .onChange(of: ShownAgentTabs(session: session.id, agents: presentation.shownAgents), initial: true) { _, shown in
+                reportShown(shown)
             }
             // One subscription per store, never per session (the stream replays nothing: a resubscribe on each switch
             // could miss a reveal); each reveal is matched against the session shown when it arrives.
@@ -128,7 +135,7 @@ struct SessionWorkspace: View {
                 ), presenting: state.confirmingClose
             ) { confirmation in
                 Button(confirmation.confirmLabel, role: .destructive) {
-                    Task { await actions.close(confirmation.surface) }
+                    Task { await actions.close(confirmation.surface, stoppingWork: true) }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { confirmation in
@@ -371,7 +378,7 @@ struct SessionWorkspace: View {
         })
     }
 
-    /// Asks first where the shared rule says so (an agent tab); closes at once otherwise.
+    /// Asks first where the shared rule says so (a working agent); closes at once otherwise.
     private func confirmClose(_ surface: Surface, _ actions: WorkspaceActions) {
         if let confirmation = TabCloseConfirmation(closing: surface, in: session) {
             state.confirmingClose = confirmation
@@ -444,9 +451,14 @@ struct SessionWorkspace: View {
 
     private struct SeenKey: Equatable {
         let id: SessionID
-        let unread: Bool
-        let active: Bool
+        let agents: [AgentID]
     }
+}
+
+/// The agents' tabs one session shows on this scene.
+struct ShownAgentTabs: Equatable {
+    let session: SessionID
+    let agents: Set<AgentID>
 }
 
 /// The split's divider (#1263): a 1 pt line through the bar, in a 44 pt hit area. A drag resizes live (memory) and stores
@@ -640,10 +652,11 @@ struct SurfacePlaceholderView: View {
     }
 }
 
-/// Safety net: a session whose layout lost every tab (the core agent's can't be closed).
+/// A session whose every tab was closed, its agents' too (ADR 0056).
 private struct NoTabsView: View {
     let kinds: [NewTabKind]
     let actions: WorkspaceActions
+    @Environment(\.agentPages) private var agentPages
 
     var body: some View {
         ContentUnavailableView {
@@ -651,6 +664,11 @@ private struct NoTabsView: View {
         } description: {
             Text("Every tab of this session was closed.")
         } actions: {
+            if let agentPages {
+                Button("New Agent", systemImage: "sparkles") { agentPages.new() }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("workspace.empty.newAgent")
+            }
             NewTabMenu(kinds: kinds, actions: actions)
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("workspace.empty.newTab")

@@ -45,19 +45,17 @@ import Testing
         #expect(header.state == HostStateModel.none)
     }
 
-    /// Selecting a session marks it seen only while it is unread and the app is in front.
-    @Test func selectingMarksSeenOnlyAnUnreadSessionWhileActive() {
+    /// ADR 0056: showing an agent's tab reads that agent, while the app is in front; one behind another tab stays unread.
+    @Test func onlyTheUnreadAgentsOnScreenAreReadWhileActive() {
         let host = HostID(rawValue: "h")
-        func session(unread: Bool, status: SessionStatus = .idle) -> Session {
-            Session(
-                id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "s", workspace: .root,
-                status: status, agents: [Agent(id: AgentID(host: host, local: "a"), conversationID: nil, previousConversationIDs: [], unread: unread)],
-                createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
-            )
-        }
-        #expect(SessionsListRules.marksSeen(session(unread: true), isActive: true))
-        #expect(!SessionsListRules.marksSeen(session(unread: true), isActive: false))
-        #expect(!SessionsListRules.marksSeen(session(unread: false), isActive: true))
-        #expect(!SessionsListRules.marksSeen(nil, isActive: true))
+        let ids = ["a", "b", "c"].map { AgentID(host: host, local: $0) }
+        let agents = zip(ids, [true, true, false]).map { Agent(id: $0, conversationID: nil, previousConversationIDs: [], unread: $1) }
+        let session = Session(
+            id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "s", workspace: .root,
+            status: .idle, agents: agents, createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0))
+        #expect(SessionsListRules.agentsRead(in: session, shown: [ids[1], ids[2]], isActive: true) == [ids[1]])
+        #expect(SessionsListRules.agentsRead(in: session, shown: Set(ids), isActive: true) == [ids[0], ids[1]])
+        #expect(SessionsListRules.agentsRead(in: session, shown: Set(ids), isActive: false).isEmpty)
+        #expect(SessionsListRules.agentsRead(in: session, shown: [], isActive: true).isEmpty)
     }
 }

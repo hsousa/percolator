@@ -1,1 +1,1 @@
-INTERNAL: Each agent of a session has its own account, unread mark, report and notifications. (#1454)
+NEW: Run several agents side by side in one session. (#1454)

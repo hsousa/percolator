@@ -172,7 +172,7 @@ actor PushSender {
             notification, session: session, projectName: projectNames[session.projectID] ?? "", hostName: hostName)
         let text = NotificationText.make(facts, now: now())
         let alert = PushAlert(
-            hostID: hostID, hostName: hostName, sessionID: session.id, notificationID: notification.id, kind: notification.kind,
+            hostID: hostID, hostName: hostName, sessionID: session.id, agentID: notification.agentID, notificationID: notification.id, kind: notification.kind,
             title: text.title, body: text.body, subtitle: text.subtitle, approval: notification.approval,
             needsYouCount: needsYouCount, sentAt: now())
         guard let json = alert.fittedJSON() else { return }

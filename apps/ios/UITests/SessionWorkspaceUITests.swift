@@ -40,9 +40,9 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
         assertTranscriptRunsUnderTheBar(app)
 
         // The title names the agent's pane; its menu lists the tabs flat, no area, Move or Full Screen (#1284).
-        XCTAssertEqual(element(app, "workspace.tabs").label, "Tabs, Agent")
+        XCTAssertTrue(waitForLabel(element(app, "workspace.tabs"), containing: "Tabs, Claude"), element(app, "workspace.tabs").label)
         openTabsMenu(app)
-        XCTAssertTrue(tabsMenuItem(app, "Agent").exists, app.debugDescription)
+        XCTAssertTrue(tabsMenuItem(app, "Claude").exists, app.debugDescription)
         XCTAssertFalse(app.collectionViews.staticTexts["Main"].exists, app.debugDescription)
         XCTAssertFalse(tabsMenuItem(app, "Move Tab").exists)
         XCTAssertFalse(tabsMenuItem(app, "Full Screen").exists, "the agent's pane has no full screen")
@@ -72,12 +72,13 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
 
         // Tap a row: the agent's pane shows again.
         openTabsMenu(app)
-        tabsMenuItem(app, "Agent").tap()
+        tabsMenuItem(app, "Claude").tap()
         XCTAssertTrue(element(app, "agent-surface").waitForExistence(timeout: 10))
         XCTAssertTrue(placeholder.waitForNonExistence(timeout: 5))
 
-        // The agent tab can't close (the session's last agent): no Close for it.
+        // An agent's tab closes its agent (ADR 0056), and says so.
         openTabsMenu(app)
+        XCTAssertTrue(tabsMenuItem(app, "Close Agent").exists)
         XCTAssertFalse(tabsMenuItem(app, "Close Tab").exists)
         // Show Files, then close it from the menu: it leaves the menu.
         tabsMenuItem(app, "Files").tap()
@@ -86,8 +87,45 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
         tabsMenuItem(app, "Close Tab").tap()
         XCTAssertTrue(element(app, "agent-surface").waitForExistence(timeout: 10))
         openTabsMenu(app)
-        XCTAssertTrue(tabsMenuItem(app, "Agent").exists)
+        XCTAssertTrue(tabsMenuItem(app, "Claude").exists)
         XCTAssertFalse(tabsMenuItem(app, "Files").exists)
+    }
+
+    /// #1454: New Tab ▸ New Agent adds a second agent whose tab shows at once; both close, the last one too, and the empty
+    /// session offers New Agent.
+    func testNewAgentOpensItsOwnTabAndEveryAgentCloses() async throws {
+        let app = try await openFeature()
+        XCTAssertTrue(element(app, "agent-surface").waitForExistence(timeout: 10))
+        openTabsMenu(app)
+        tabsMenuItem(app, "New Tab").tap()
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'palette-row-open:' AND identifier ENDSWITH ':agent'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+        app.typeText("New Agent\n")
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5), app.debugDescription)
+        let sheet = element(app, "palette")
+        let field = sheet.descendants(matching: .any)["composer-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), app.debugDescription)
+        field.tap()
+        field.typeText("Tidy the changelog")
+        sheet.descendants(matching: .any)["composer-send"].firstMatch.tap()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 20), "a create closes the palette")
+
+        // Named from its prompt now that there are two, and shown.
+        let title = element(app, "workspace.tabs")
+        XCTAssertTrue(waitForLabel(title, containing: "Tidy the changelog"), title.label)
+        let working = NSPredicate(format: "label CONTAINS 'Working'")
+        let rested = XCTNSPredicateExpectation(predicate: NSCompoundPredicate(notPredicateWithSubpredicate: working), object: title)
+        XCTAssertEqual(XCTWaiter().wait(for: [rested], timeout: 20), .completed, title.label)
+
+        openTabsMenu(app)
+        tabsMenuItem(app, "Close Agent").tap()
+        XCTAssertTrue(waitForLabel(title, containing: "Tabs, Claude"), title.label)
+        openTabsMenu(app)
+        tabsMenuItem(app, "Close Agent").tap()
+        let newAgent = element(app, "workspace.empty.newAgent")
+        XCTAssertTrue(newAgent.waitForExistence(timeout: 10), app.debugDescription)
+        newAgent.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 10), app.debugDescription)
     }
 
     /// #1263, #1284: in landscape (room for two panes, below 900 pt: no split by default) ◫ pairs Files beside the agent,
@@ -102,7 +140,7 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
         let placeholder = element(app, "workspace.placeholder")
         XCTAssertTrue(waitForLabel(placeholder, containing: "Files tabs"))
         openTabsMenu(app)
-        tabsMenuItem(app, "Agent").tap()
+        tabsMenuItem(app, "Claude").tap()
         XCTAssertTrue(placeholder.waitForNonExistence(timeout: 10))
         let before = try await harness.layoutChrome(fixture, session: feature.id)
 
@@ -117,7 +155,7 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(right.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(waitForLabel(right.descendants(matching: .any)["workspace.placeholder"], containing: "Files tabs"))
         XCTAssertTrue(element(app, "agent-surface").exists)
-        XCTAssertEqual(element(app, "workspace.tabs").label, "Left Tabs, Agent")
+        XCTAssertTrue(waitForLabel(element(app, "workspace.tabs"), containing: "Left Tabs, Claude"), element(app, "workspace.tabs").label)
         let rightTitle = element(app, "workspace.tabs.right")
         XCTAssertEqual(rightTitle.label, "Right Tabs, Files")
         // The right half's title starts at the divider.
@@ -135,7 +173,7 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
         XCTAssertFalse(tabsMenuItem(app, "Close Split").exists)
         tabsMenuItem(app, "Swap Sides").tap()
         XCTAssertTrue(waitForLabel(element(app, "workspace.tabs"), containing: "Files"), element(app, "workspace.tabs").label)
-        XCTAssertTrue(waitForLabel(rightTitle, containing: "Agent"), rightTitle.label)
+        XCTAssertTrue(waitForLabel(rightTitle, containing: "Claude"), rightTitle.label)
 
         // The left half has Show Alone too: it keeps the left tab (Files).
         element(app, "workspace.tabs").tap()

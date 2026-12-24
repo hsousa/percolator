@@ -297,6 +297,7 @@ final class FakeRelay: PushHTTP {
         both.agents[1].unread = true
         await rig.upsert(both)
         let alert = try Self.open(try #require(await rig.sent("/send", count: 1).first), as: PushAlert.self)
+        #expect(alert.agentID == both.agents[1].id, "a tap shows its tab")
         var otherRead = both
         otherRead.agents[0].unread = false
         await rig.upsert(otherRead)

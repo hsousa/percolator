@@ -27,9 +27,9 @@ Percolator tells you when an agent needs you or has finished, so you can leave a
 
 A notification names the host, project and session, and says what happened. An approval shows the tool and what it wants to do.
 
-In a session with several agents, each agent has its own notification, which also names the agent. Clicking it on the Mac opens that agent's tab.
+In a session with several agents, each agent has its own notification, which also names the agent. Clicking or tapping it opens that agent's tab.
 
-Percolator doesn't notify you about an agent whose tab you are looking at. If its tab is behind another one, you still hear from it. On the iPhone, looking at a session counts for all its agents.
+Percolator doesn't notify you about an agent whose tab you are looking at. If its tab is behind another one, you still hear from it.
 
 ## On the Mac
 

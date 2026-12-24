@@ -376,7 +376,7 @@ final class AgentTabUITests: PercolatorCompanionUITestCase {
         openNewTab(app, "Files")
         XCTAssertTrue(element(app, "workspace.placeholder").waitForExistence(timeout: 10))
         openTabsMenu(app)
-        let agent = tabsMenuItem(app, "Agent")
+        let agent = tabsMenuItem(app, "Claude")
         XCTAssertTrue(agent.waitForExistence(timeout: 5))
         agent.tap()
         XCTAssertTrue(transcriptText(app, containing: "Hello from Claude").waitForExistence(timeout: 10), app.debugDescription)

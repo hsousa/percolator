@@ -190,7 +190,8 @@ public final class SceneViewMemory {
     public func retain(sessions: [Session]) {
         let ids = Set(sessions.map(\.id))
         workspaces = workspaces.filter { ids.contains($0.key) }
-        let agents = Set(sessions.flatMap(\.agents).map(\.id))
+        // A closed agent keeps its state for a reopen.
+        let agents = Set(sessions.flatMap(\.ownedAgents).map(\.id))
         surfaces.retain(agents: agents)
         tasksModels = tasksModels.filter { agents.contains($0.key) }
         let tabs = Set(sessions.flatMap { $0.previewTabs ?? [] }.map(\.id))

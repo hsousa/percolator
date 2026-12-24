@@ -47,7 +47,7 @@ Everything runs on the Mac. The phone is a thin client for it.
 
 - **Browse sessions.** The sidebar lists projects and sessions of the host you are looking at. Sessions that need you show a badge.
 - **Create and organize sessions.** Start a new session from the compose button, the command palette or a project's `+`. Rename, fork, stop and archive from a session's long-press menu. Drag to reorder.
-- **Read the transcript and write to the agent.** The agent tab has the same transcript as the Mac and a composer to send messages, queue them and interrupt a turn.
+- **Read the transcript and write to the agent.** The agent tab has the same transcript as the Mac and a composer to send messages, queue them and interrupt a turn. With [several agents in a session](/percolator/docs/guides/sessions-and-worktrees/#several-agents-in-one-session), tap the tab's title to switch between them, add one, rename it or close it.
 - **Answer the agent.** Approval requests and questions appear in the transcript. You can answer them there or from a notification.
 - **Look at the work.** Open the diff, a browser tab or a simulator tab of the session. The browser and the simulator stream from the Mac, and the video stops shortly after you leave the app.
 - **Use the command palette.** Open it from the bottom bar to change an agent's model, effort and mode or run other actions.

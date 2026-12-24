@@ -15,6 +15,7 @@ struct WorkspaceActions {
     @Binding var scene: ClientSceneState
     @Binding var lastSecondary: LayoutRegion?
     @Binding var errorMessage: String?
+    @Binding var confirmingClose: TabCloseConfirmation?
 
     /// The store's current copy: another client may have changed the layout since the view's.
     private var layout: SessionLayout { (store.session(session.id) ?? session).effectiveLayout }
@@ -38,7 +39,7 @@ struct WorkspaceActions {
         return WorkspacePresentation(
             session: target, selection: scene.selections[target.id.description] ?? SurfaceSelection(),
             focus: scene.focus(in: target), lastSecondary: lastSecondary, unseen: [], split: scene.split(for: target.id),
-            width: width)
+            width: width, providers: store.providers)
     }
 
     /// Stores a split change (nil = none), focusing `focus` (the tab kept alone when the split closes).
@@ -99,11 +100,31 @@ struct WorkspaceActions {
         }
     }
 
-    /// Closes a tab the session lets close; a terminal through `terminal.close`, its emptied region collapsing after.
-    func close(_ surface: Surface) async {
+    /// Shows `agent`'s open tab (a tapped notification, an agent just added); a closed agent has none: nothing changes.
+    func showAgent(_ agent: AgentID) {
+        guard layout.region(of: .agent(agent)) != nil else { return }
+        show(.agent(agent))
+    }
+
+    /// An agent New Agent just added to `added`, its tab last in main: shown, in `region` when Open… named another.
+    func showAdded(_ agent: AgentID, in added: Session, region: LayoutRegion?) async {
+        let surface = Surface.agent(agent)
+        place(surface, in: added)
+        guard let region, region != .main,
+              let moved = await apply(TabMove.ops(moving: surface, to: region, before: nil, in: added.effectiveLayout)) else { return }
+        select(surface, in: moved)
+    }
+
+    /// Closes a tab: a terminal through `terminal.close`, an agent with its tabs through `agent.close` (ADR 0056; one the
+    /// daemon says works asks, `stoppingWork` is that answer), their emptied regions collapsing after.
+    func close(_ surface: Surface, stoppingWork: Bool = false) async {
         let layout = layout
         do {
-            if case .terminal(let id) = surface {
+            if case .agent(let id) = surface {
+                let emptying = TabClose.emptying(removing: [surface, .tasks(id)], from: layout)
+                try await store.closeAgent(id, force: stoppingWork)
+                if !emptying.isEmpty { _ = try await store.applyLayout(emptying, to: session.id) }
+            } else if case .terminal(let id) = surface {
                 let emptied = TabClose.emptiedRegion(removing: surface, from: layout)
                 try await store.closeTerminal(id)
                 if let emptied { _ = try await store.applyLayout(TabClose.emptying(emptied), to: session.id) }
@@ -113,7 +134,11 @@ struct WorkspaceActions {
                 _ = try await store.applyLayout(ops, to: session.id)
             }
         } catch {
-            errorMessage = ErrorMessage.text(for: error)
+            if case .agent(let id) = surface, (error as? ProtocolError)?.code == .workRunning {
+                confirmingClose = TabCloseConfirmation(stopping: id, in: store.session(session.id) ?? session)
+            } else {
+                errorMessage = ErrorMessage.text(for: error)
+            }
         }
     }
 

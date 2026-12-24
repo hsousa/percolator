@@ -50,6 +50,10 @@ struct ShellView: View {
     @State private var newWindowTarget: HostSession?
     /// New Session's drafts, one per host (#1083): kept while the scene lives (✎ / ⌘N reopens one), dropped with it.
     @State private var newSessionDrafts = NewSessionDrafts()
+    /// New Agent's drafts, one per session (#1454), kept and dropped alike.
+    @State private var newAgentDrafts = NewAgentDrafts()
+    /// The agents' tabs the workspace last said it shows (`SessionWorkspace.reportShown`).
+    @State private var shownAgents: ShownAgentTabs?
     /// Archive and Remove Project questions (#439).
     @State private var prompts = SessionControlPrompts()
 
@@ -162,7 +166,9 @@ struct ShellView: View {
         .onChange(of: liveSessionIDs, initial: true) { reconcileLive() }
         .onChange(of: shown?.ref, initial: true) { _, ref in memory.show(host: ref) }
         .onChange(of: liveSessions, initial: true) { _, live in
-            if let live { memory.retain(sessions: live.sessions) }
+            guard let live else { return }
+            memory.retain(sessions: live.sessions)
+            if let host = shown?.ref { newAgentDrafts.prune(on: host, keeping: live.sessions) }
         }
         .onChange(of: liveGroupIDs, initial: true) { reconcileLive() }
         .onChange(of: liveProjectIDs, initial: true) { reconcileLive() }
@@ -171,16 +177,24 @@ struct ShellView: View {
             guard restored else { return }
             storedScene = state.encoded()
         }
-        .onChange(of: liveAgents) { _, live in drafts.prune(live) }
+        // A closed agent keeps what was being typed to it, for a reopen (ADR 0056).
+        .onChange(of: liveAgents) { _, live in
+            drafts.prune(Dictionary(uniqueKeysWithValues: live.map { ref, agents in
+                (ref, agents.map { _ in Set(hosts.connection(for: ref)?.store.sessions.flatMap(\.ownedAgents).map(\.id) ?? []) })
+            }))
+        }
         .onChange(of: scenePhase) { _, phase in if phase != .active { drafts.flush() } }
         .onChange(of: ShownContent(host: shown?.ref, replaces: shownReplacesContent), initial: true) { _, shown in
             contentHost = shown.replaces ? nil : shown.host
         }
         // Keyed on the hosts' stores too: a replaced store (new route, re-pairing) starts empty and needs the set again.
-        .onChange(of: ShownReport(session: shownSession, stores: hosts.hosts.map { ObjectIdentifier($0.store) }), initial: true) { _, report in
-            app.setShown(sceneID, report.session, hosts: hosts)
+        .onChange(of: ShownReport(session: shownSession, agents: shownSessionAgents, stores: hosts.hosts.map { ObjectIdentifier($0.store) }), initial: true) { _, report in
+            app.setShown(sceneID, report.session, agents: report.agents, hosts: hosts)
         }
-        .onChange(of: draftHostsKey) { newSessionDrafts.prune(draftHosts) }
+        .onChange(of: draftHostsKey) {
+            newSessionDrafts.prune(draftHosts)
+            newAgentDrafts.prune(hosts: Set(hosts.hosts.map(\.ref)))
+        }
         // Before any New Session can open: its drafts' Files then attach the UI test's file (#909).
         .onAppear { newSessionDrafts.testAttachFile = app.testAttachFile }
         // A tapped notification (#438): shown once its host is linked and has the session, by the active scene.
@@ -196,6 +210,7 @@ struct ShellView: View {
         .onDisappear {
             app.setShown(sceneID, nil, hosts: hosts)
             newSessionDrafts.removeAll()
+            newAgentDrafts.prune(hosts: [])
         }
     }
 
@@ -227,9 +242,13 @@ struct ShellView: View {
 
     private func takeRoute() {
         guard scenePhase == .active else { return }
+        // Read first: taking the selection clears it.
+        let agent = app.routes.agent
         if let target = app.routes.takeSelection(readiness: readiness) {
-            scene.selectHost(target.host)
-            scene.selectedSession = target.session
+            let shell = paletteShell
+            if let (host, session) = shell.show(target.session, on: target.host), let agent {
+                shell.workspace(session, on: host).showAgent(agent)
+            }
         }
         if let host = app.routes.takeHost(isKnown: { ref in hosts.hosts.contains { $0.ref == ref } }) {
             scene.selectHost(host)
@@ -286,7 +305,13 @@ struct ShellView: View {
 
     private struct ShownReport: Equatable {
         let session: HostSession?
+        let agents: Set<AgentID>
         let stores: [ObjectIdentifier]
+    }
+
+    /// The agents' tabs shown of the shown session; none until its workspace said so.
+    private var shownSessionAgents: Set<AgentID> {
+        shownAgents.flatMap { $0.session == scene.selectedSession ? $0.agents : nil } ?? []
     }
 
     /// The session this scene shows while it is in the foreground (#728): its git summary refreshes first.
@@ -354,7 +379,15 @@ struct ShellView: View {
                 SessionWorkspace(
                     session: session, host: host, scope: app.scopes?.scope(for: host.ref), drafts: drafts,
                     testAttachFile: app.testAttachFile, scene: $scene, memory: memory, textOptions: app.previewTextOptions,
-                    width: width)
+                    width: width, reportShown: { shownAgents = $0 })
+                    // New Agent and Rename Agent (#1454): the palette's pages.
+                    .environment(\.agentPages, AgentPages(
+                        new: { [ref = host.ref] in
+                            if let page = IOSPaletteActions(shell: paletteShell).newAgent(in: id, region: nil, on: ref) { openPalette(on: page) }
+                        },
+                        rename: { [ref = host.ref] agent in
+                            if let page = IOSPaletteActions(shell: paletteShell).renameAgent(agent, in: id, on: ref) { openPalette(on: page) }
+                        }))
                     // The editor's Go to Line button (#1173): the palette on `:`.
                     .environment(\.editorGoToLine, { openGoToLine() })
                     // New Tab (#1428): the palette in its Open… scope.
@@ -395,7 +428,7 @@ struct ShellView: View {
     private struct LiveSessions: Equatable {
         let sessions: [Session]
         static func == (lhs: Self, rhs: Self) -> Bool { lhs.keys == rhs.keys }
-        private var keys: [[String]] { sessions.map { [$0.id.description] + $0.agents.map(\.id.description) } }
+        private var keys: [[String]] { sessions.map { [$0.id.description] + $0.ownedAgents.map(\.id.description) } }
     }
 
     /// The shown host's projects while it is connected (a removed project's page drops, #892).
@@ -569,7 +602,7 @@ struct ShellView: View {
             openSettingsPage: { route in showSettings(.settings(nil, route)) },
             pair: showPairing, openPalette: openPalette(on:), closePalette: { palette?.model.close() },
             showError: { actionError = $0 }, isUITesting: app.isUITesting,
-            newSessionDrafts: newSessionDrafts, currentPalette: { palette?.model }, prompts: prompts,
+            newSessionDrafts: newSessionDrafts, newAgentDrafts: newAgentDrafts, currentPalette: { palette?.model }, prompts: prompts,
             presentPrompt: { present in if !presentAfterPalette(present) { present() } })
     }
 

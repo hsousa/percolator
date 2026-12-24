@@ -126,10 +126,10 @@ final class AppModel {
         return HostStorage(registryFile: directory.appending(path: "hosts.json"), secrets: InMemorySecretStore())
     }
 
-    /// A scene reports the host and session it shows while it is in the foreground (nil otherwise, or once gone); every
-    /// host's store gets the sessions shown on it (sent again by the store on each reconnect).
-    func setShown(_ scene: UUID, _ session: HostSession?, hosts: HostsStore) {
-        shown.set(scene, session)
+    /// A scene reports the host, session and agents' tabs it shows while it is in the foreground (nil otherwise, or once
+    /// gone); every host's store gets the sessions shown on it (sent again by the store on each reconnect).
+    func setShown(_ scene: UUID, _ session: HostSession?, agents: Set<AgentID> = [], hosts: HostsStore) {
+        shown.set(scene, session, agents: agents)
         for host in hosts.hosts { host.store.setVisibleSessions(shown.sessions(on: host.ref)) }
     }
 

@@ -56,6 +56,8 @@ public struct PushAlert: Codable, Equatable, Sendable {
     public var hostName: String
     /// The session it is about; nil for a test push (`kind` `test`, #1131): omitted.
     public var sessionID: SessionID?
+    /// The agent it is about (#1454): a tap shows its tab. Omitted for the session's own news and by older hosts.
+    public var agentID: AgentID?
     /// The `HostNotification.id`: the clear names it.
     public var notificationID: String
     public var kind: NotificationKind
@@ -71,13 +73,14 @@ public struct PushAlert: Codable, Equatable, Sendable {
     public var sentAt: Date
 
     public init(
-        hostID: String, hostName: String, sessionID: SessionID?, notificationID: String, kind: NotificationKind, title: String,
+        hostID: String, hostName: String, sessionID: SessionID?, agentID: AgentID? = nil, notificationID: String, kind: NotificationKind, title: String,
         body: String, subtitle: String? = nil, approval: HostNotificationApproval? = nil, needsYouCount: Int, sentAt: Date
     ) {
         v = 1
         self.hostID = hostID
         self.hostName = hostName
         self.sessionID = sessionID
+        self.agentID = agentID
         self.notificationID = notificationID
         self.kind = kind
         self.title = title

@@ -24,6 +24,7 @@ struct TabsMenu: View {
     var barMidX: Double?
     /// The shown tab loads (#1539): the title's icon spins.
     let isLoading: (Surface) -> Bool
+    @Environment(\.agentPages) private var agentPages
     /// A split half's room (`SplitTitleBar`): the label truncates within it rather than run into the other half.
     @Environment(\.paneTitleMaxWidth) private var maxWidth
 
@@ -52,8 +53,11 @@ struct TabsMenu: View {
                     Button("Show Alone", systemImage: "rectangle") { closeSplit(pane) }
                 }
             }
-            if let row = presentation.titleRow(for: pane), row.canClose {
+            if let row = presentation.titleRow(for: pane) {
                 Section {
+                    if case .agent(let agent) = row.surface, let agentPages {
+                        Button("Rename Agent…", systemImage: "pencil") { agentPages.rename(agent) }
+                    }
                     Button(Self.closeTitle(row.surface), systemImage: "xmark", role: .destructive) {
                         confirmClose(row.surface)
                     }
@@ -71,7 +75,11 @@ struct TabsMenu: View {
     }
 
     static func closeTitle(_ surface: Surface) -> LocalizedStringKey {
-        if case .terminal = surface { "Close Terminal" } else { "Close Tab" }
+        switch surface {
+        case .terminal: "Close Terminal"
+        case .agent: "Close Agent"
+        default: "Close Tab"
+        }
     }
 }
 
@@ -94,6 +102,16 @@ struct NewTabMenu: View {
             }
         }
     }
+}
+
+/// The palette pages about the shown session's agents (#1454): New Agent's composer, Rename Agent.
+struct AgentPages {
+    let new: @MainActor () -> Void
+    let rename: @MainActor (AgentID) -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var agentPages: AgentPages?
 }
 
 /// The pane's icon and name with a chevron (its dot = an unseen reveal), the session under them; 44 pt tall. Centred
@@ -120,11 +138,22 @@ private struct TitleLabel: View {
             .onGeometryChange(for: Double.self) { $0.frame(in: .global).midX } action: { midX = $0 }
     }
 
+    /// An agent's state, else its provider's mark (#1454), as its tab shows on the Mac; any other tab its symbol.
+    @ViewBuilder private func icon(of row: WorkspacePresentation.Row) -> some View {
+        if let state = row.state {
+            StatusGlyph(state)
+        } else if let icon = row.providerIcon {
+            ProviderMark(icon: icon, tinted: true)
+        } else {
+            Image(systemName: row.symbol).imageScale(.small)
+        }
+    }
+
     private var label: some View {
         VStack(alignment: alignsLeading ? .leading : .center, spacing: 0) {
             HStack(spacing: Spacing.s) {
                 if let row {
-                    TabLoadingIcon(isLoading: isLoading, color: .primary) { Image(systemName: row.symbol).imageScale(.small) }
+                    TabLoadingIcon(isLoading: isLoading, color: .primary) { icon(of: row) }
                     Text(verbatim: row.title).lineLimit(1)
                 } else {
                     Text("Tabs")

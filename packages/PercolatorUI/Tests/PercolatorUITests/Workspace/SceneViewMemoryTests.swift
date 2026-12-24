@@ -73,6 +73,18 @@ import Testing
         #expect(memory.surfaces.state(for: Self.other) !== other)
     }
 
+    /// ADR 0056: a closed agent can come back, with what the window kept of it.
+    @Test func aClosedAgentKeepsItsState() {
+        let memory = SceneViewMemory()
+        memory.show(host: .local)
+        let state = memory.surfaces.state(for: W.second), tasks = memory.tasks(for: W.second)
+        var session = Self.session("a", agents: [W.core, W.second])
+        session.closedAgents = [session.agents.removeLast()]
+        memory.retain(sessions: [session])
+        #expect(memory.surfaces.state(for: W.second) === state)
+        #expect(memory.tasks(for: W.second) === tasks)
+    }
+
     /// #926: an agent's Tasks tab state (selection, cleared rows) is the window's, kept across tab switches and dropped
     /// with its agent or host.
     @Test func anAgentKeepsItsTasksStateUntilItOrItsHostIsGone() {

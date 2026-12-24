@@ -28,6 +28,8 @@ import UIKit
     let isUITesting: Bool
     /// The scene's New Session drafts, one per host (#1083).
     let newSessionDrafts: NewSessionDrafts
+    /// The scene's New Agent drafts, one per session (#1454).
+    let newAgentDrafts: NewAgentDrafts
     /// The palette up now, if any (New Session closes it after a create only while it still shows that draft).
     let currentPalette: @MainActor () -> PaletteModel?
     /// The scene's Archive and Remove Project questions (#439).
@@ -68,7 +70,7 @@ import UIKit
         let state = Bindable(memory.workspace(for: session.id))
         return WorkspaceActions(
             store: connection.store, session: session, width: width.value, scene: $scene,
-            lastSecondary: state.lastSecondary, errorMessage: state.errorMessage)
+            lastSecondary: state.lastSecondary, errorMessage: state.errorMessage, confirmingClose: state.confirmingClose)
     }
 
     /// Opens (or shows, when open) a Diff, Files or terminal tab in `session` after showing it.
@@ -199,7 +201,7 @@ import UIKit
 
     /// iPad windows are scenes; an iPhone has one. No Finder.
     nonisolated static func capabilities(multipleScenes: Bool) -> PaletteCapabilities {
-        let pages: PaletteCapabilities = [.newSession, .renameSession, .addProject]
+        let pages: PaletteCapabilities = [.newSession, .renameSession, .addProject, .agents]
         return multipleScenes ? pages.union(.newWindow) : pages
     }
 
@@ -218,9 +220,19 @@ import UIKit
         IOSNewSession.page(shell: shell, requested: project, on: host)
     }
 
-    /// Not offered here yet (`capabilities` has no `.agents`).
-    func newAgent(in session: SessionID, region: LayoutRegion?, on host: HostRef) -> PalettePage? { nil }
-    func renameAgent(_ agent: AgentID, in session: SessionID, on host: HostRef) -> PalettePage? { nil }
+    /// New Agent's page (#1454), pushed in this palette like New Session's.
+    func newAgent(in session: SessionID, region: LayoutRegion?, on host: HostRef) -> PalettePage? {
+        IOSNewSession.agentPage(shell: shell, in: session, region: region, on: host)
+    }
+
+    /// Rename Agent's page (#1454); nil when the agent is closed.
+    func renameAgent(_ agent: AgentID, in session: SessionID, on host: HostRef) -> PalettePage? {
+        guard let store = shell.connection(host)?.store, let target = store.session(session) else { return nil }
+        let provider = store.providerInfo(for: target.agents.first { $0.id == agent }?.resolvedProvider)
+        return RenameAgentPage.make(agent: agent, in: target, providerName: ProviderDisplay.name(for: provider)) { name in
+            try await store.renameAgent(agent, name: name)
+        }
+    }
 
     /// Rename Session's page (#1084); nil for a session that can't be renamed (archived, workspace missing).
     func renameSession(_ session: SessionID, on host: HostRef) -> PalettePage? {

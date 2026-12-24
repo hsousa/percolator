@@ -22,11 +22,15 @@ public struct WorkspacePresentation: Equatable, Sendable {
         public let isShown: Bool
         /// Revealed (#67) while another tab was shown, and not shown since.
         public let isUnseen: Bool
-        public let canClose: Bool
         /// What the tab says about itself under its title (a browser page's host); nil = nothing of its own.
         public let subtitle: String?
         /// A panel tab's badge as its tab draws it (#1422); nil elsewhere.
         public let badge: String?
+        /// An agent tab's icon in the title (#1454): its state, else its provider's mark, else `symbol`.
+        public let state: SidebarModel.GlyphState?
+        public let providerIcon: ProviderIcon?
+        /// `state` in words; nil at rest.
+        public let stateText: String?
 
         public var id: String { surface.id }
 
@@ -34,7 +38,7 @@ public struct WorkspacePresentation: Equatable, Sendable {
         public var detail: String? {
             let stat = added.flatMap { added in removed.map { "\(added) \($0)" } }
             let parts = [
-                isUnseen ? String(localized: "New", bundle: #bundle) : nil, stat, badge,
+                isUnseen ? String(localized: "New", bundle: #bundle) : nil, stateText, stat, badge,
                 isExited ? String(localized: "Exited", bundle: #bundle) : nil,
             ].compactMap(\.self)
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
@@ -80,7 +84,7 @@ public struct WorkspacePresentation: Equatable, Sendable {
 
     public init(
         session: Session, selection: SurfaceSelection, focus: Surface?, lastSecondary: LayoutRegion?,
-        unseen: Set<Surface>, split stored: SessionSplit?, width: WorkspaceWidth
+        unseen: Set<Surface>, split stored: SessionSplit?, width: WorkspaceWidth, providers: [ProviderInfo] = [], now: Date = Date()
     ) {
         let layout = session.effectiveLayout
         self.layout = layout
@@ -113,15 +117,15 @@ public struct WorkspacePresentation: Equatable, Sendable {
         let stat = Self.diffStat(session.git)
         rows = Self.regions.flatMap { region in
             layout.surfaces(in: region).map { surface in
-                let tab = TabPresentation(surface: surface, session: session)
+                let tab = TabPresentation(surface: surface, session: session, providers: providers, now: now)
                 let isDiff = surface == .diff
                 return Row(
                     surface: surface, region: region, title: tab.title, symbol: tab.symbol, isExited: tab.isExited,
                     added: isDiff ? stat?.added : nil, removed: isDiff ? stat?.removed : nil,
                     isShown: shown.contains(surface), isUnseen: pruned.contains(surface),
-                    canClose: session.canClose(surface),
                     subtitle: Self.subtitle(of: surface, in: session),
-                    badge: tab.badge.map(PanelTabBadge.text)
+                    badge: tab.badge.map(PanelTabBadge.text),
+                    state: tab.state, providerIcon: tab.providerIcon, stateText: tab.stateText
                 )
             }
         }
@@ -166,7 +170,7 @@ public struct WorkspacePresentation: Equatable, Sendable {
         case .right?: String(localized: "Right Tabs", bundle: #bundle)
         }
         let parts = [
-            name, titleRow(for: pane)?.title,
+            name, titleRow(for: pane)?.title, titleRow(for: pane)?.stateText,
             hasUnseen && pane != .right ? String(localized: "new tab revealed", bundle: #bundle) : nil,
         ]
         return parts.compactMap(\.self).joined(separator: ", ")
@@ -197,6 +201,11 @@ public struct WorkspacePresentation: Equatable, Sendable {
 
     /// The tabs on screen: the one pane's, or the split's two.
     public var shown: Set<Surface> { split.map { Set([$0.left, $0.right]) } ?? Set([single].compactMap(\.self)) }
+
+    /// The agents whose tabs are on screen: what the person is looking at, so what is read (ADR 0056).
+    public var shownAgents: Set<AgentID> {
+        Set(shown.compactMap { if case .agent(let id) = $0 { id } else { nil } })
+    }
 
     /// The one tab on screen whose surface answers the keyboard (an agent's pending-request shortcuts): the focused tab
     /// while shown, else the one pane's or the split's left.
@@ -302,12 +311,6 @@ public struct WorkspacePresentation: Equatable, Sendable {
     }
 
     // MARK: Ops
-
-    /// A tab other than a terminal (terminals close through `terminal.close`, then `TabClose.emptiedRegion`).
-    public func closeOps(_ surface: Surface) -> [LayoutOp] {
-        guard row(for: surface)?.canClose == true else { return [] }
-        return TabClose.ops(closing: surface, in: layout)
-    }
 
     /// Showing `agent`'s tab for a transcript jump (#1085, the Mac's `WorkspaceActions.openAgentTab`): a closed tab opens
     /// where tabs open (`openOps`), an open one shows without a layout change.

@@ -125,15 +125,15 @@ With Same workspace the fork works in the original's folder and branch. You cann
 
 ## Several agents in one session
 
-A session starts with one agent. On the Mac you can add more, and they work side by side in the same folder and branch.
+A session starts with one agent. You can add more, on the Mac, iPhone and iPad, and they work side by side in the same folder and branch.
 
-1. Press `⌘T` and choose New Agent.
+1. Press `⌘T` and choose New Agent. On iPhone and iPad, tap the tab's title, then New Tab and New Agent.
 2. Pick its provider, account, model and mode as you would for a new session.
-3. Type its first message and press Return.
+3. Type its first message and press Return, or tap Send.
 
 The agent opens in a tab of its own, with its own conversation, account and settings. No agent is the main one: you can close any of them, including the last. A session without agents keeps its files, terminals and other tabs, and New Agent adds one again.
 
-A tab shows its provider's name while the agent is alone. With several, each is named after its first message. To name one yourself, choose Rename… in its tab's menu, or Rename Agent… in the command palette. Clear the name to go back to the automatic one.
+A tab shows its provider's name while the agent is alone. With several, each is named after its first message. To name one yourself, choose Rename… in its tab's menu (on iPhone and iPad, Rename Agent… in the title menu), or Rename Agent… in the command palette. Clear the name to go back to the automatic one.
 
 An agent's tab shows its provider's icon while the agent rests. Otherwise the icon says what that agent is doing or needs: working, waiting for you, unread, stopped and so on. The session's row in the sidebar shows the most urgent of its agents: one that needs you comes first, then one that works.
 
@@ -179,7 +179,7 @@ A terminal's tab shows the icon of the program running in it, such as Neovim, Do
 
 Drag a tab to move it between regions. Toggle the side region with Toggle Side Region (`⌥⌘S`) and the bottom region with Toggle Bottom Region (`⌘J`). Next Tab and Previous Tab are `⌥⌘]` and `⌥⌘[`.
 
-To close a tab, point at the selected tab of the region with keyboard focus: its icon turns into a close button. Hold `⌘` to get the button on any other tab you point at, or middle-click the tab. `⌘W` closes the tab you are in, and `⇧⌘W` closes the window. Closing an agent's tab closes the agent. If it is still working, or has background tasks running, Percolator asks first and then stops that work. Its conversation is kept.
+To close a tab, point at the selected tab of the region with keyboard focus: its icon turns into a close button. Hold `⌘` to get the button on any other tab you point at, or middle-click the tab. `⌘W` closes the tab you are in, and `⇧⌘W` closes the window. Closing an agent's tab closes the agent. If it is still working, or has background tasks running, Percolator asks first and then stops that work. Its conversation is kept. On iPhone and iPad, choose Close Agent or Close Tab in the title menu.
 
 Reopen Closed Tab (`⇧⌘T`) brings back the last tab you closed in this window's session, in the same place. A browser tab comes back on its last page. A terminal comes back as a new shell, or a new run of its preset, because closing it ended its process. An agent comes back with its conversation, and messages still in its queue wait until you resume it. The list of closed tabs is forgotten when you quit.
 

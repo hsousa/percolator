@@ -551,12 +551,41 @@ import Testing
         #expect(reopened.splitAfterRevealing(.terminal(Self.zsh))?.right == .terminal(Self.zsh))
     }
 
-    // MARK: Row actions
+    // MARK: Agents (#1454)
 
-    @Test func closeFollowsTheSessionsRule() {
-        let p = Self.presentation()
-        #expect(p.row(for: .agent(Self.core))?.canClose == false)
-        #expect(p.row(for: .diff)?.canClose == true)
+    static func agents(_ agents: [Agent], layout: SessionLayout, focus: Surface? = nil, split: SessionSplit? = nil, width: WorkspaceWidth = narrow)
+        -> WorkspacePresentation {
+        var session = session(layout: layout)
+        session.agents = agents
+        return WorkspacePresentation(
+            session: session, selection: SurfaceSelection(), focus: focus, lastSecondary: nil, unseen: [], split: split, width: width,
+            providers: [ProviderInfo(id: .claude, displayName: "Claude", available: true)], now: Date(timeIntervalSince1970: 0))
+    }
+
+    /// Each agent's tab says its own state, under its name and to VoiceOver; at rest it shows its provider's mark.
+    @Test func anAgentsTabSaysItsOwnStateAndRestsOnItsProvidersMark() throws {
+        var working = Agent(id: Self.core, conversationID: nil, previousConversationIDs: [])
+        working.turn = .running
+        let idle = Agent(id: Self.second, conversationID: nil, previousConversationIDs: [])
+        let p = Self.agents([working, idle], layout: SessionLayout(main: [.agent(Self.core), .agent(Self.second)]))
+        let first = try #require(p.row(for: .agent(Self.core))), second = try #require(p.row(for: .agent(Self.second)))
+        #expect(first.state == .working)
+        #expect(first.detail == "Working")
+        #expect(p.titleAccessibilityLabel(for: nil) == "Tabs, \(first.title), Working")
+        #expect(second.state == nil && second.detail == nil)
+        #expect(second.providerIcon != nil)
+        #expect(p.row(for: .diff) == nil)
+    }
+
+    /// Only the agents on screen are read: the one pane's, or both halves' of a split.
+    @Test func onlyTheAgentsOnScreenAreShown() {
+        let both = [Self.core, Self.second].map { Agent(id: $0, conversationID: nil, previousConversationIDs: []) }
+        let layout = SessionLayout(main: [.agent(Self.core), .agent(Self.second), .files])
+        #expect(Self.agents(both, layout: layout).shownAgents == [Self.core])
+        #expect(Self.agents(both, layout: layout, focus: .agent(Self.second)).shownAgents == [Self.second])
+        #expect(Self.agents(both, layout: layout, focus: .files).shownAgents.isEmpty)
+        let split = SessionSplit(isShown: true, left: .agent(Self.core), right: .agent(Self.second))
+        #expect(Self.agents(both, layout: layout, split: split, width: Self.wide).shownAgents == [Self.core, Self.second])
     }
 
     /// #893: a retired Home tab from an older layout is listed and closes like any other.
@@ -564,12 +593,5 @@ import Testing
         let home = Surface.unknown(kind: "home", id: nil)
         let p = Self.presentation(SessionLayout(main: [home, .agent(Self.core)]))
         #expect(p.rows.map(\.surface) == [home, .agent(Self.core)])
-        #expect(p.row(for: home)?.canClose == true)
-    }
-
-    @Test func closeOpsCollapseAnEmptiedRegion() {
-        let p = Self.presentation()
-        #expect(p.closeOps(.diff) == [.closeTab(.diff), .setCollapsed(.side, true), .setFraction(.side, 0.5)])
-        #expect(p.closeOps(.agent(Self.core)).isEmpty)
     }
 }

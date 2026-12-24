@@ -20,6 +20,35 @@ import PercolatorUI
         }
     }
 
+    /// New Agent's page for `session` (#1454), pushed by Open… or opened from the workspace: the scene's draft for it. The
+    /// agent's tab shows (in `region`, nil: main) once listed, while the scene still shows that session.
+    static func agentPage(shell: PaletteShell, in session: SessionID, region: LayoutRegion?, on host: HostRef) -> PalettePage? {
+        guard let connection = shell.connection(host), case .connected = connection.store.connection,
+              let target = connection.store.session(session), target.status != .archived else { return nil }
+        let draft = shell.newAgentDrafts.draft(in: target, on: host, source: connection.store)
+        draft.region = region
+        let (showing, progress) = wireCommit(draft, shell: shell)
+        let isShown = { shell.shownHost?.ref == host && shell.scene.selectedSession == session }
+        draft.onAgentListed = { [weak draft] agent, listed in
+            guard progress.committed || showing() != nil, isShown() else { return }
+            let region = draft?.region
+            Task { await shell.workspace(listed, on: connection).showAdded(agent, in: listed, region: region) }
+        }
+        draft.onCreated = { created, prompt in
+            progress.committed = false
+            showing()?.close()
+            showStartError(of: created, prompt: prompt, on: host, shell: shell)
+        }
+        return draft.page
+    }
+
+    /// The first prompt couldn't start: it goes back to its agent's composer, the reason in the alert.
+    private static func showStartError(of created: CreatedSession, prompt: String?, on host: HostRef, shell: PaletteShell) {
+        guard shell.shownHost?.ref == host, let error = created.promptError, let agent = created.agentID else { return }
+        if let prompt { shell.scene.setDraft(prompt, for: agent) }
+        shell.showError(ErrorMessage.text(for: error))
+    }
+
     /// The project the scene shows on `host`: its selected session's, else its selected project.
     private static func selected(_ shell: PaletteShell, _ store: DaemonStore, _ host: HostRef) -> ProjectID? {
         guard shell.shownHost?.ref == host else { return nil }
@@ -32,20 +61,32 @@ import PercolatorUI
         var listed: SessionID?
     }
 
-    /// The draft's page, its callbacks set for this scene (each palette open sets them again).
-    private static func wire(_ draft: NewSessionDraft, shell: PaletteShell) -> PalettePage {
-        let host = draft.host
-        let showing = { [weak draft] () -> PaletteModel? in
+    /// What both composers' pages share: a commit closes the palette at once (its answer still opens what it made), and a
+    /// refusal the palette no longer shows goes to the alert.
+    private static func wireCommit(
+        _ draft: NewSessionDraft, shell: PaletteShell
+    ) -> (showing: @MainActor () -> PaletteModel?, progress: Progress) {
+        let showing = { @MainActor [weak draft] () -> PaletteModel? in
             guard let draft, let model = shell.currentPalette(), model.newSession === draft else { return nil }
             return model
         }
         let progress = Progress()
-        // A commit closes the palette at once; its answer then still opens the session.
         draft.onCommitted = {
             guard let model = showing() else { return }
             progress.committed = true
             model.close()
         }
+        draft.onRefused = { text in
+            progress.committed = false
+            if showing() == nil { shell.showError(text) }
+        }
+        return (showing, progress)
+    }
+
+    /// The draft's page, its callbacks set for this scene (each palette open sets them again).
+    private static func wire(_ draft: NewSessionDraft, shell: PaletteShell) -> PalettePage {
+        let host = draft.host
+        let (showing, progress) = wireCommit(draft, shell: shell)
         // The session is listed before the answer: shown now (the prompt start and naming follow).
         draft.onListed = { session in
             guard progress.committed || showing() != nil, shell.shownHost?.ref == host else { return }
@@ -61,14 +102,7 @@ import PercolatorUI
             let session = created.session.id
             if progress.listed != session { shell.show(session, on: host) }
             progress.listed = nil
-            // Its first prompt couldn't start: the prompt goes back to its agent's composer, the reason in the alert.
-            guard let error = created.promptError, let agent = created.agentID else { return }
-            if let prompt { shell.scene.setDraft(prompt, for: agent) }
-            shell.showError(ErrorMessage.text(for: error))
-        }
-        draft.onRefused = { text in
-            progress.committed = false
-            if showing() == nil { shell.showError(text) }
+            showStartError(of: created, prompt: prompt, on: host, shell: shell)
         }
         return draft.page
     }

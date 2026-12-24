@@ -27,7 +27,7 @@ final class TranscriptFileLinksUITests: PercolatorCompanionUITestCase {
     /// Back to the agent's tab from the title menu (compact shows one tab).
     private func showAgent(_ app: XCUIApplication) {
         openTabsMenu(app)
-        let tab = tabsMenuItem(app, "Agent")
+        let tab = tabsMenuItem(app, "Claude")
         XCTAssertTrue(tab.waitForExistence(timeout: 10), app.debugDescription)
         tab.tap()
         XCTAssertTrue(element(app, "agent-surface").waitForExistence(timeout: 10), app.debugDescription)

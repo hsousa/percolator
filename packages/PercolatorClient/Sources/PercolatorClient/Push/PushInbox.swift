@@ -214,8 +214,8 @@ public struct PushNotice: Equatable, Sendable {
         var info = [Self.hostKey: Self.hostValue(host), Self.notificationKey: alert.notificationID]
         // A test push has no session: a tap only opens the app.
         if let session = alert.sessionID { info[Self.sessionKey] = session.description }
+        if let agent = alert.approval?.agent ?? alert.agentID { info[Self.agentKey] = agent.description }
         if let approval = alert.approval {
-            info[Self.agentKey] = approval.agent.description
             info[Self.requestKey] = approval.request
         }
         return info

@@ -44,7 +44,7 @@ struct PendingApprovalContent: Equatable {
         )
     }
 
-    /// A spawn plan (#1069, ADR 0032): every planned session listed (the scroll caps the height), the summary as the agent's claim.
+    /// A spawn plan (#1069, ADR 0032): every planned session and agent listed (the scroll caps the height), the summary as the agent's claim.
     @MainActor static func spawn(_ model: SpawnApprovalModel) -> Self {
         let meta = [model.summaryLine, model.modeLine].compactMap { $0 }
         let body = model.items.map { item in
@@ -53,14 +53,10 @@ struct PendingApprovalContent: Equatable {
             if !item.text.isEmpty { line += "\n   \(item.text)" }
             return line
         }.joined(separator: "\n")
-        let count = model.items.count
-        let footnote = count == 1
-            ? String(localized: "Allow starts this session only; anything else the agent wants asks you again.", bundle: #bundle)
-            : String(localized: "Allow covers exactly these \(count) sessions; anything else the agent wants asks you again.", bundle: #bundle)
         return Self(
-            kind: .spawn, eyebrow: String(localized: "New sessions · from “\(model.pending.sessionName)”", bundle: #bundle),
+            kind: .spawn, eyebrow: model.eyebrow,
             question: model.title, meta: meta.isEmpty ? nil : meta.joined(separator: " · "), body: body,
-            footnote: footnote, denyTitle: String(localized: "Deny", bundle: #bundle), allowTitle: model.allowTitle,
+            footnote: model.footnote, denyTitle: String(localized: "Deny", bundle: #bundle), allowTitle: model.allowTitle,
             cardID: "spawn-approval", allowID: "spawn-approval-allow", denyID: "spawn-approval-deny"
         )
     }

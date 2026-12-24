@@ -428,7 +428,13 @@ public struct WorkspacePreview: Codable, Hashable, Sendable {
 public struct SessionCreated: Codable, Hashable, Sendable {
     public var session: Session
     public var promptError: ProtocolError?
-    public init(session: Session, promptError: ProtocolError? = nil) { self.session = session; self.promptError = promptError }
+    /// The agent `session.spawn` `asAgent` added to `session` (227, #1454); nil for a new session.
+    public var agentID: AgentID?
+    public init(session: Session, promptError: ProtocolError? = nil, agentID: AgentID? = nil) {
+        self.session = session
+        self.promptError = promptError
+        self.agentID = agentID
+    }
 }
 
 /// Where `session.fork` puts the new session. Added in 50 (#147).

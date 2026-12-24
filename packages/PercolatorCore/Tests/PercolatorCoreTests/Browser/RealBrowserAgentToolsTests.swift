@@ -41,7 +41,9 @@ actor HostToolContext: ToolContext {
     func spawnSession(prompt: String, base: String?, projectRoot: Bool?, provider: String?, model: String?, effort: String?, completion: String?, project: ProjectID?) async throws -> SpawnedSession { throw Self.unused }
     func planSessions(summary: String, mode: SpawnPlanMode, items: [SpawnPlanDraftItem]) async throws -> SpawnPlan { throw Self.unused }
     func listSessions() async throws -> SessionDigests { throw Self.unused }
-    func sendSession(to: String, text: String) async throws -> SessionSent { throw Self.unused }
+    func sendSession(to: String?, agent: String?, text: String) async throws -> SessionSent { throw Self.unused }
+    func addAgent(prompt: String, provider: String?, model: String?, effort: String?, completion: String?) async throws -> AddedAgent { throw Self.unused }
+    func closeAgent(_ id: String, stopWork: Bool) async throws { throw Self.unused }
     func stopSession(_ id: String) async throws { throw Self.unused }
     func archiveSession(_ id: String) async throws -> ArchivedSession { throw Self.unused }
     func compactSession(focus: String?, minTokens: Int?, next: String?) async throws -> AgentCompactResult { throw Self.unused }

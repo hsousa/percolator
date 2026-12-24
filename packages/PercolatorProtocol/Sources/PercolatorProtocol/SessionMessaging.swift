@@ -22,11 +22,14 @@ public struct SessionDigest: Codable, Hashable, Sendable, Identifiable {
     /// The own model/effort pick of the session's `defaultAgent` (132, #938); nil = none picked (the host/project default applies).
     public var model: String?
     public var effort: String?
+    /// Its open agents, in tab order (227, #1454); nil from an older daemon.
+    public var agents: [AgentDigest]?
 
     public init(
         id: SessionID, name: String, projectID: ProjectID, projectName: String, status: SessionStatus, outcome: SessionOutcome? = nil,
-        isChild: Bool? = nil, git: GitSummary? = nil, model: String? = nil, effort: String? = nil
+        isChild: Bool? = nil, git: GitSummary? = nil, model: String? = nil, effort: String? = nil, agents: [AgentDigest]? = nil
     ) {
+        self.agents = agents
         self.model = model
         self.effort = effort
         self.id = id
@@ -39,7 +42,7 @@ public struct SessionDigest: Codable, Hashable, Sendable, Identifiable {
         self.git = git
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, projectID, projectName, status, outcome, isChild, git, model, effort }
+    private enum CodingKeys: String, CodingKey { case id, name, projectID, projectName, status, outcome, isChild, git, model, effort, agents }
 
     /// Tolerant: the optional extras read nil when malformed.
     public init(from decoder: any Decoder) throws {
@@ -54,6 +57,35 @@ public struct SessionDigest: Codable, Hashable, Sendable, Identifiable {
         git = (try? container.decodeIfPresent(GitSummary.self, forKey: .git)) ?? nil
         model = (try? container.decodeIfPresent(String.self, forKey: .model)) ?? nil
         effort = (try? container.decodeIfPresent(String.self, forKey: .effort)) ?? nil
+        agents = (try? container.nestedUnkeyedContainer(forKey: .agents)).map { SessionDigests.lossy(AgentDigest.self, $0) }
+    }
+}
+
+/// One open agent of a session as `session.list` shows it (227, #1454): what `session.send`'s `toAgent` may name.
+public struct AgentDigest: Codable, Hashable, Sendable, Identifiable {
+    public var id: AgentID
+    /// What its tab says (`Session.name(of:)`); nil = its provider's name shows.
+    public var name: String?
+    public var provider: ProviderID
+    /// Set while a turn is in flight.
+    public var turn: AgentTurnState?
+    public var outcome: SessionOutcome?
+    /// The agent that asked for the list.
+    public var isCaller: Bool?
+    /// The asking agent added it, so it may close it.
+    public var isAddedByCaller: Bool?
+
+    public init(
+        id: AgentID, name: String? = nil, provider: ProviderID, turn: AgentTurnState? = nil, outcome: SessionOutcome? = nil,
+        isCaller: Bool? = nil, isAddedByCaller: Bool? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.provider = provider
+        self.turn = turn
+        self.outcome = outcome
+        self.isCaller = isCaller
+        self.isAddedByCaller = isAddedByCaller
     }
 }
 
@@ -94,7 +126,7 @@ public struct SessionDigests: Codable, Hashable, Sendable {
         try container.encodeIfPresent(projects, forKey: .projects)
     }
 
-    private static func lossy<T: Decodable>(_ type: T.Type, _ container: UnkeyedDecodingContainer) -> [T] {
+    fileprivate static func lossy<T: Decodable>(_ type: T.Type, _ container: UnkeyedDecodingContainer) -> [T] {
         var list = container
         var items: [T] = []
         while !list.isAtEnd {
@@ -109,7 +141,8 @@ public struct SessionDigests: Codable, Hashable, Sendable {
 }
 
 /// `session.send` (126, #701): tool connections only. The calling session's agent (`sessionID`) sends `text` to another
-/// live session (`to`) on the same host -> `.sessionSent`.
+/// live session (`to`) on the same host, or (227, #1454) to another agent of its own (`to` = `sessionID`, `toAgent` required)
+/// -> `.sessionSent`.
 public struct SessionSendParams: Codable, Hashable, Sendable {
     /// Longest `text` accepted, in UTF-8 bytes.
     public static let maxTextBytes = 64 * 1024

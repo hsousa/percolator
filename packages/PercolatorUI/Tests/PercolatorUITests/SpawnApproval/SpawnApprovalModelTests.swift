@@ -89,6 +89,23 @@ import Testing
         #expect(items[1].detail == "in another project · project root · codex · m")
     }
 
+    /// #1454: agents in the asking session itself, alone or beside sessions; what they share is said.
+    @Test func agentsAreNamedAsSuch() {
+        var pending = Self.pending()
+        #expect(model(pending).eyebrow == "New sessions · from “epic”" && !model(pending).footnote.contains("checkout"))
+        pending.plan.items[0].workspace = .session
+        let mixed = model(pending)
+        #expect(mixed.title == "Start 2 sessions and agents?" && mixed.eyebrow == "New sessions and agents · from “epic”")
+        #expect(mixed.items[0].detail == "agent in this session" && mixed.items[1].detail == "project root · codex · m")
+        #expect(mixed.footnote.contains("Agents work in this session's checkout") && mixed.footnote.contains("exactly these 2"))
+        pending.plan.items[1].workspace = .session
+        let agents = model(pending)
+        #expect(agents.title == "Add 2 agents?" && agents.eyebrow == "New agents · from “epic”" && agents.footnote.contains("these 2 agents"))
+        #expect(agents.items[1].detail == "agent in this session · codex · m")
+        pending.plan.items.removeLast()
+        #expect(model(pending).title == "Add an agent?" && model(pending).footnote.contains("adds this agent only"))
+    }
+
     @Test func aLongPlanCollapsesAfterFiveUntilExpanded() {
         let model = model(Self.pending(items: 8))
         #expect(model.visibleItems.count == SpawnApprovalModel.collapsedItems && model.hiddenCount == 3)

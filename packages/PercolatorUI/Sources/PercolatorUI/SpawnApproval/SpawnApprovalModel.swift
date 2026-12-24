@@ -17,14 +17,14 @@ public final class SpawnApprovalModel {
 
     public enum Choice: Sendable { case allow, deny }
 
-    /// One planned session as a row shows it.
+    /// One planned session or agent as a row shows it.
     public struct Item: Equatable, Sendable, Identifiable {
         public var id: String
         public var title: String
         /// The agent's purpose; an implicit item's prompt excerpt (`isPrompt`).
         public var text: String
         public var isPrompt: Bool
-        /// Non-default choices: "in <project>" (another project, #1132), "project root", provider, model; nil when none.
+        /// "agent in this session" (#1454), and non-default choices: "in <project>" (another project, #1132), "project root", provider, model; nil when none.
         public var detail: String?
     }
 
@@ -55,9 +55,38 @@ public final class SpawnApprovalModel {
 
     private var count: Int { pending.plan.items.count }
 
-    /// "Start 4 sessions?" / "Start a session?".
+    /// "Start 4 sessions?" / "Start a session?"; "Add 2 agents?" / "Add an agent?" to the asking session (#1454).
     public var title: String {
-        count == 1 ? String(localized: "Start a session?", bundle: #bundle) : String(localized: "Start \(count) sessions?", bundle: #bundle)
+        switch pending.plan.contents {
+        case .sessions: count == 1 ? String(localized: "Start a session?", bundle: #bundle) : String(localized: "Start \(count) sessions?", bundle: #bundle)
+        case .agents: count == 1 ? String(localized: "Add an agent?", bundle: #bundle) : String(localized: "Add \(count) agents?", bundle: #bundle)
+        case .mixed: String(localized: "Start \(count) sessions and agents?", bundle: #bundle)
+        }
+    }
+
+    /// What Allow covers, and that agents share the asking session's checkout.
+    public var footnote: String {
+        switch pending.plan.contents {
+        case .sessions:
+            count == 1
+                ? String(localized: "Allow starts this session only; anything else the agent wants asks you again.", bundle: #bundle)
+                : String(localized: "Allow covers exactly these \(count) sessions; anything else the agent wants asks you again.", bundle: #bundle)
+        case .agents:
+            count == 1
+                ? String(localized: "It works in this session's checkout. Allow adds this agent only; anything else the agent wants asks you again.", bundle: #bundle)
+                : String(localized: "They work in this session's checkout. Allow covers exactly these \(count) agents; anything else the agent wants asks you again.", bundle: #bundle)
+        case .mixed:
+            String(localized: "Agents work in this session's checkout. Allow covers exactly these \(count); anything else the agent wants asks you again.", bundle: #bundle)
+        }
+    }
+
+    /// "New sessions · from “epic”".
+    public var eyebrow: String {
+        switch pending.plan.contents {
+        case .sessions: String(localized: "New sessions · from “\(pending.sessionName)”", bundle: #bundle)
+        case .agents: String(localized: "New agents · from “\(pending.sessionName)”", bundle: #bundle)
+        case .mixed: String(localized: "New sessions and agents · from “\(pending.sessionName)”", bundle: #bundle)
+        }
     }
 
     /// "“epic” asks", plus "on Studio" for a remote host.
@@ -71,7 +100,7 @@ public final class SpawnApprovalModel {
         pending.plan.summary.isEmpty ? nil : String(localized: "As described by the agent: \(pending.plan.summary)", bundle: #bundle)
     }
 
-    /// "Parallel" / "One at a time": only for more than one session.
+    /// "Parallel" / "One at a time": only for more than one item.
     public var modeLine: String? {
         guard count > 1 else { return nil }
         return pending.plan.mode == .parallel ? String(localized: "In parallel", bundle: #bundle) : String(localized: "One at a time", bundle: #bundle)
@@ -84,6 +113,7 @@ public final class SpawnApprovalModel {
                 details.append(pending.projectNames[project].map { String(localized: "in \($0)", bundle: #bundle) }
                     ?? String(localized: "in another project", bundle: #bundle))
             }
+            if item.isAgent { details.append(String(localized: "agent in this session", bundle: #bundle)) }
             if item.workspace == .root { details.append(String(localized: "project root", bundle: #bundle)) }
             if let provider = item.provider { details.append(provider.rawValue) }
             if let model = item.model { details.append(model) }

@@ -106,6 +106,19 @@ import Testing
         #expect(made([]).defaultAgent == nil)
     }
 
+    /// An added agent's own turns never make it the one that takes what names nobody, unless the person prompts it or it is alone.
+    @Test func anAddedAgentIsTheDefaultOneOnlyOnceThePersonPromptsItOrItIsAlone() {
+        var session = made([agent(Self.first), agent(Self.second)])
+        session.agents[1].addedBy = Self.first
+        session.agents[1].activeAt = at(9)
+        #expect(session.defaultAgent?.id == Self.first)
+        session.agents[1].promptedAt = at(10)
+        #expect(session.defaultAgent?.id == Self.second)
+        session.agents[1].promptedAt = nil
+        session.agents.removeFirst()
+        #expect(session.defaultAgent?.id == Self.second)
+    }
+
     @Test func anAgentThatClosedLeavesItsPlaceToTheDefaultOne() {
         var session = made([agent(Self.first), agent(Self.second)])
         session.agents[1].promptedAt = at(2)

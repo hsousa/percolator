@@ -44,7 +44,7 @@ import Testing
     @Test func aParentsTooltipHasItsPlanLine() {
         let plan = SpawnPlan(id: "p", summary: "", items: [SpawnPlanItem(id: "i", title: "t", purpose: "")], state: .approved, requestedAt: .distantPast)
         let content = SidebarRowContent(name: "epic", glyph: .idle, plan: plan)
-        #expect(SidebarRowText.help(content, now: Self.now) == "Plan: 1 of 1 sessions left")
+        #expect(SidebarRowText.help(content, now: Self.now) == "Plan: 1 of 1 session left")
         #expect(!SidebarRowText.accessibilityLabel(content, provider: nil, now: Self.now).contains("Plan"))
     }
 

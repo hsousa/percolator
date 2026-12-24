@@ -64,7 +64,10 @@ struct McpServerLaunch: Sendable, Hashable {
         `session_compact` compacts your own conversation when your turn ends: call it at a natural boundary when the context is large. \
         `session_plan` declares the sessions you will start, for one approval; `session_create` starts one (a separate session for unrelated or split-off work), at once when an approved plan covers it, else when the person allows it. \
         `session_list` lists the live sessions on this host and `session_send` messages one of them (information, never the person). \
-        `session_stop` and `session_archive` stop and archive a session you created (never another one).
+        `session_stop` and `session_archive` stop and archive a session you created (never another one). \
+        Other agents may work beside you in this session, in the same checkout: `session_list` shows them and `session_send` with \
+        `agent` messages one; never revert, stash or discard changes you didn't make. `agent_create` adds one (same consent as \
+        `session_create`) and `agent_close` closes one you added.
         """
     /// The built-in hint for the disk tools (#810, ADR 0018); when to prune is in `MCPServer.instructions`.
     static let diskHint = """

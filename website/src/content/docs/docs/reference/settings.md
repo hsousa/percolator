@@ -69,7 +69,7 @@ A project's `.claude/settings.json` and `.mcp.json` are approved on their own. P
 | `autoName.references` | list | Patterns in a prompt that name something outside, such as an issue. Each has `pattern` (with a named group `id`), `label` and `resolve` (a command that fetches the text, needs trust). Unset uses the built-in issue reference. A list, even an empty one, replaces it. |
 | `autoName.instructions` | string | Extra naming instructions. Global only. |
 | `planApproval` | `"ask"` or `"allow"` | Whether a plan an agent makes needs your answer. `ask` by default. Global only. |
-| `maxLiveChildren` | number, 1 to 50 | How many attached, unfinished child sessions one session may have. Default 8. Global only. |
+| `maxLiveChildren` | number, 1 to 50 | How many unfinished child sessions and agents added by agents one session may have. Default 8. Global only. |
 
 ## Worktrees
 

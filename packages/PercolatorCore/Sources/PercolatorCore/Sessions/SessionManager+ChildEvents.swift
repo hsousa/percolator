@@ -11,24 +11,49 @@ private let childEventLogger = Logger(subsystem: "dev.percolator.daemon", catego
 /// While that agent runs a turn they accumulate and go out as one turn once it settles successfully; after an
 /// unsuccessful end (a stop, a failure) they wait for the next event or settle. An archived parent drops them; an event
 /// about a child no longer parented by it (detached, archived-away) is dropped at delivery, except the detach and archive notices.
+/// An agent added by another one of its session (#1454) tells that one the same way, and only it: never the parent session,
+/// and nobody once it closed.
 extension SessionManager {
     /// Makes the supervisor tell this manager when a child's agent needs the person or crashes. Call once, with `installQueueHooks`.
     func installChildEventHooks() async {
-        await agents.setChildSignalHandler { [weak self] session, signal in
-            await self?.noteChildSignal(signal, from: session)
+        await agents.setChildSignalHandler { [weak self] session, agent, signal in
+            await self?.noteChildSignal(signal, from: session, agent: agent)
         }
     }
 
     /// How many events wait for `parent`'s next turn.
     func pendingChildEventCount(for parent: SessionID) -> Int { childEvents[parent]?.count ?? 0 }
 
-    /// A child's report stored (`reportSession`): queued for its parent, if it has one.
-    func noteChildReported(_ outcome: SessionOutcome, by child: Session) async {
-        await enqueueChildEvent(ChildEvent(child: child.id, childName: child.name, kind: .reported(outcome.state, outcome.summary), agent: child.parentAgentID), of: child)
+    /// A report of `agent` stored (`reportSession`): queued for whoever started it, the agent that added it or the parent.
+    func noteChildReported(_ outcome: SessionOutcome, by agent: AgentID, in session: Session) async {
+        await enqueue(.reported(outcome.state, outcome.summary), of: agent, in: session)
     }
 
-    /// A child's agent needs the person or crashed.
-    func noteChildSignal(_ signal: ChildSignal, from sessionID: SessionID) async {
+    /// The person closed an agent another one added: that one hears it.
+    func noteAgentClosed(_ agent: Agent, name: String, in session: Session) async {
+        guard let adder = agent.addedBy else { return }
+        await enqueueAgentEvent(.closed, name: name, for: adder, in: session)
+    }
+
+    /// `kind` happened to `agent` of `session`.
+    private func enqueue(_ kind: ChildEvent.Kind, of agent: AgentID?, in session: Session) async {
+        if let agent = session.ownedAgents.first(where: { $0.id == agent }), let adder = agent.addedBy {
+            // Closed since: what its stopping process still said is nobody's news, least of all the parent session's.
+            guard session.agents.contains(where: { $0.id == agent.id }) else { return }
+            await enqueueAgentEvent(kind, name: await agentName(agent), for: adder, in: session)
+        } else {
+            await enqueueChildEvent(ChildEvent(child: session.id, childName: session.name, kind: kind, agent: session.parentAgentID), of: session)
+        }
+    }
+
+    private func enqueueAgentEvent(_ kind: ChildEvent.Kind, name: String, for adder: AgentID, in session: Session) async {
+        guard session.status != .archived, session.agents.contains(where: { $0.id == adder }) else { return }
+        append(ChildEvent(childName: name, kind: kind, agent: adder, isAboutAgent: true), to: session.id)
+        await deliverChildEvents(to: session.id)
+    }
+
+    /// A child's agent, or one another agent added, needs the person or crashed.
+    func noteChildSignal(_ signal: ChildSignal, from sessionID: SessionID, agent: AgentID? = nil) async {
         guard let child = await store.session(sessionID) else { return }
         let kind: ChildEvent.Kind
         switch signal {
@@ -37,7 +62,7 @@ extension SessionManager {
             guard exit.reason != .daemonRestart else { return }
             kind = .crashed(exit.message)
         }
-        await enqueueChildEvent(ChildEvent(child: child.id, childName: child.name, kind: kind, agent: child.parentAgentID), of: child)
+        await enqueue(kind, of: agent, in: child)
     }
 
     /// The person detached `child` from `parent` (`parentID` already cleared): `starter`, its agent there, hears it once.
@@ -104,6 +129,8 @@ extension SessionManager {
             // Events about children this parent no longer has are stale; a detach notice is the one about exactly that.
             var events: [ChildEvent] = []
             for event in mine {
+                // The one that added the agent closed: nobody else asked for this.
+                if event.isAboutAgent { if event.agent == agent { events.append(event) }; continue }
                 if event.kind == .detached || event.kind == .archived || event.isAboutPlan { events.append(event); continue }
                 if let child = event.child, await store.session(child)?.parentID == parent { events.append(event) }
             }

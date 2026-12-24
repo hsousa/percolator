@@ -142,7 +142,7 @@ import PercolatorProtocol
         defer { Task { await rig.teardown() } }
         // Over the hop limit the daemon answers at once, held, without starting the other session's agent.
         await rig.f.manager.setMessageTurnHops(5, for: rig.mine.agents[0].id)
-        let sent = try await Self.session(rig).sendSession(to: rig.other.id.description, text: "hello")
+        let sent = try await Self.session(rig).sendSession(to: rig.other.id.description, agent: nil, text: "hello")
         #expect(sent.status == .held)
         #expect(await rig.f.manager.pendingHeldMessages().map(\.excerpt) == ["hello"])
     }
@@ -150,7 +150,7 @@ import PercolatorProtocol
     @Test func aSendWithAMalformedIDIsAToolErrorBeforeTheDaemon() async throws {
         let rig = try await ToolConnectionTests.rig()
         defer { Task { await rig.teardown() } }
-        await #expect(throws: ToolError.self) { try await Self.session(rig).sendSession(to: "nocolon", text: "x") }
+        await #expect(throws: ToolError.self) { try await Self.session(rig).sendSession(to: "nocolon", agent: nil, text: "x") }
     }
 
     @Test func aSendToAnUnknownSessionThroughTheDaemonIsAToolError() async throws {

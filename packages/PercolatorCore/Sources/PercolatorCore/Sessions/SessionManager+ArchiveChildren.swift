@@ -8,16 +8,19 @@ import PercolatorProtocol
 /// `forceChildren`). Then `archive` archives every attached child (work stopped; `force` only with `forceChildren`);
 /// `keep` (or no unfinished child) leaves them to `detachChildren` after the parent's commit.
 extension SessionManager {
-    /// Whether `child` counts as unfinished: THE live rule, also `maxLiveChildren`'s (ADR 0032).
+    /// Whether `child` counts as unfinished: what a parent's archive asks about.
     static func isUnfinished(_ child: Session) -> Bool {
         guard child.status != .archived else { return false }
         // Each of its agents has to be finished (ADR 0056).
-        return child.agents.contains { agent in
-            switch agent.outcome?.state {
-            // A hand-off (#1120) finished the child's part: the person acts next, not the child.
-            case .done, .failed, .handoff: false
-            case .blocked, nil: true
-            }
+        return child.agents.contains(where: isUnfinished)
+    }
+
+    /// THE live rule for one agent, also `maxLiveChildren`'s (ADR 0032).
+    static func isUnfinished(_ agent: Agent) -> Bool {
+        switch agent.outcome?.state {
+        // A hand-off (#1120) finished the child's part: the person acts next, not the child.
+        case .done, .failed, .handoff: false
+        case .blocked, nil: true
         }
     }
 
@@ -39,7 +42,7 @@ extension SessionManager {
             .sorted { ($0.createdAt, $0.id.local) < ($1.createdAt, $1.id.local) }
         // A spawn already past `spawningParent` when the archive began: its child isn't readable yet, so nobody could be asked about it.
         if startingChildren[parent.id, default: 0] > 0 {
-            throw ProtocolError(code: .sessionBusy, message: "A child session of \(parent.name) is starting; try again in a moment.")
+            throw ProtocolError(code: .sessionBusy, message: "A child session or agent of \(parent.name) is starting; try again in a moment.")
         }
         guard !attached.isEmpty else { return false }
         switch params.children {

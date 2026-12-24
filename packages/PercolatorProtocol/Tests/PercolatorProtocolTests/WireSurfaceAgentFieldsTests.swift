@@ -763,6 +763,10 @@ extension WireSurfaceTests {
             "accountID", "activeAt", "context", "conversationID", "deliversMidTurn", "effective", "id", "lastExit", "limit", "modelProblem", "name", "outcome",
             "pendingRequest", "previousConversationIDs", "promptedAt", "provider", "runningTasks", "settings", "title", "turn", "turnStartedAt", "unread",
         ],
+        227: [
+            "accountID", "activeAt", "addedBy", "context", "conversationID", "deliversMidTurn", "effective", "id", "lastExit", "limit", "modelProblem", "name", "outcome",
+            "pendingRequest", "previousConversationIDs", "promptedAt", "provider", "runningTasks", "settings", "title", "turn", "turnStartedAt", "unread",
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedAgentFields() throws {
@@ -774,7 +778,8 @@ extension WireSurfaceTests {
             turnStartedAt: Date(timeIntervalSince1970: 0), pendingRequest: PendingRequestSummary(requestID: "r", kind: .approval, tool: "Bash"),
             modelProblem: AgentModelProblem(model: "m", source: .agent), deliversMidTurn: true, accountID: "acc", unread: true,
             outcome: SessionOutcome(state: .done, summary: "s", at: Date(timeIntervalSince1970: 0)), name: "n", title: "t",
-            promptedAt: Date(timeIntervalSince1970: 0), activeAt: Date(timeIntervalSince1970: 0)
+            promptedAt: Date(timeIntervalSince1970: 0), activeAt: Date(timeIntervalSince1970: 0),
+            addedBy: AgentID(host: HostID(rawValue: "h"), local: "b")
         )
         let json = try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(agent)) as? [String: Any]
         #expect(Self.agentFields[ProtocolVersion.current] == json?.keys.sorted())

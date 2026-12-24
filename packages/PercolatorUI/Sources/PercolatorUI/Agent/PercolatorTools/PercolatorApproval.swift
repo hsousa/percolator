@@ -186,6 +186,7 @@ struct PercolatorApproval {
             Field("provider", String(localized: "Provider", bundle: #bundle)),
             Field("model", String(localized: "Model", bundle: #bundle)),
             Field("project_root", String(localized: "Project root", bundle: #bundle), .bool),
+            Field("agent", String(localized: "Agent in this session", bundle: #bundle), .bool),
         ]
     }
 
@@ -198,6 +199,7 @@ struct PercolatorApproval {
         let reveal = Field("reveal", String(localized: "Show the tab", bundle: #bundle), .bool)
         let udid = Field("udid", String(localized: "Simulator", bundle: #bundle))
         let session = Field("session", String(localized: "Session", bundle: #bundle))
+        let agent = Field("agent", String(localized: "Agent", bundle: #bundle))
         let text = Field("text", String(localized: "Text", bundle: #bundle), .text)
         func number(_ key: String, _ label: String) -> Field { Field(key, label, .number) }
         return switch tool {
@@ -277,15 +279,21 @@ struct PercolatorApproval {
              Field("effort", String(localized: "Effort", bundle: #bundle)),
              Field("completion", String(localized: "Report back", bundle: #bundle), .text),
              Field("prompt", String(localized: "Prompt", bundle: #bundle), .text)]
-        case .sessionSend: [session, Field("text", String(localized: "Message", bundle: #bundle), .text)]
+        case .sessionSend: [session, agent, Field("text", String(localized: "Message", bundle: #bundle), .text)]
         case .sessionStop, .sessionArchive: [session]
+        case .agentCreate:
+            [Field("provider", String(localized: "Provider", bundle: #bundle)), Field("model", String(localized: "Model", bundle: #bundle)),
+             Field("effort", String(localized: "Effort", bundle: #bundle)),
+             Field("completion", String(localized: "Report back", bundle: #bundle), .text),
+             Field("prompt", String(localized: "Prompt", bundle: #bundle), .text)]
+        case .agentClose: [agent, Field("stop_work", String(localized: "Stop its work", bundle: #bundle), .bool)]
         case .diskPrune: [Field("dry_run", String(localized: "Dry run", bundle: #bundle), .bool)]
         case .historySearch:
             [Field("query", String(localized: "Search", bundle: #bundle)), session,
-             Field("agent", String(localized: "Agent", bundle: #bundle)), Field("project", String(localized: "Project", bundle: #bundle)),
+             agent, Field("project", String(localized: "Project", bundle: #bundle)),
              number("limit", String(localized: "Limit", bundle: #bundle)), Field("cursor", String(localized: "Page", bundle: #bundle))]
         case .historyRead:
-            [session, Field("agent", String(localized: "Agent", bundle: #bundle)),
+            [session, agent,
              Field("conversation", String(localized: "Conversation", bundle: #bundle)),
              number("around", String(localized: "Around", bundle: #bundle)), number("before", String(localized: "Before", bundle: #bundle)),
              number("after", String(localized: "After", bundle: #bundle)), number("limit", String(localized: "Limit", bundle: #bundle))]
@@ -357,6 +365,8 @@ struct PercolatorApproval {
         case .sessionSend: (String(localized: "Send a message", bundle: #bundle), String(localized: "Allow this message to be sent?", bundle: #bundle))
         case .sessionStop: (String(localized: "Stop a session", bundle: #bundle), String(localized: "Allow this session to be stopped?", bundle: #bundle))
         case .sessionArchive: (String(localized: "Archive a session", bundle: #bundle), String(localized: "Allow this session to be archived?", bundle: #bundle))
+        case .agentCreate: (String(localized: "Add an agent", bundle: #bundle), String(localized: "Allow an agent to be added to this session?", bundle: #bundle))
+        case .agentClose: (String(localized: "Close an agent", bundle: #bundle), String(localized: "Allow this agent to be closed?", bundle: #bundle))
         case .diskUsage: (String(localized: "Measure disk usage", bundle: #bundle), String(localized: "Allow disk usage to be measured?", bundle: #bundle))
         case .diskPrune: (String(localized: "Prune disk files", bundle: #bundle), String(localized: "Allow disposable files to be deleted?", bundle: #bundle))
         case .historySearch: (String(localized: "Search history", bundle: #bundle), String(localized: "Allow this Mac's conversation history to be searched?", bundle: #bundle))

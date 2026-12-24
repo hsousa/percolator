@@ -95,6 +95,18 @@ import Testing
         #expect(await r.generator.calls.count == 1)
     }
 
+    /// An agent another one added runs a side task (#1454): its turn neither names the session nor uses up an attempt.
+    @Test func anAddedAgentsTurnNeverRetitles() async throws {
+        let r = try await Rig()
+        defer { r.f.temp.remove() }
+        let session = try await r.armedSession(prompt: "/ptr:issue look at the sync")
+        let armed = try await r.stored(session.id).retitle
+        _ = try await r.f.store.updateSession(session.id) { $0.agents[0].addedBy = AgentID(host: ManagerFixture.host, local: "lead") }
+        try await r.turnEnds(session, reply: Self.reply)
+        #expect(await r.generator.calls.isEmpty)
+        #expect(try await r.stored(session.id).retitle == armed)
+    }
+
     // MARK: 3–6. Attempts
 
     @Test(.timeLimit(.minutes(1)))

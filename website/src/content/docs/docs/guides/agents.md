@@ -53,9 +53,9 @@ You can change them in a running session in three ways:
 
 In Plan mode Claude Code is read-only. In other modes, the agent asks in the transcript when it wants to run something your mode does not allow. Choose Allow or Deny on the card. Questions from the agent appear there too, and you answer them in place.
 
-### Approving sessions an agent plans
+### Approving sessions and agents an agent plans
 
-Agents can plan new sessions of their own. A card in the transcript asks "Allow these sessions to be planned and started?" and lists each one. Each project decides whether this needs your approval. See [Sessions and worktrees](/percolator/docs/guides/sessions-and-worktrees/#child-sessions).
+Agents can plan new sessions of their own, or more agents in their own session. A card in the transcript asks before they start and lists each one. Each project decides whether this needs your approval. See [Sessions and worktrees](/percolator/docs/guides/sessions-and-worktrees/#child-sessions).
 
 ## The composer
 
@@ -112,4 +112,4 @@ An agent may change a project's settings for you. A command it sets never runs u
 
 ## Percolator's own tools for agents
 
-Every agent session gets a `percolator` MCP server. Through it an agent can open tabs and terminals, drive the browser and simulator, start and message other sessions, and report back when it is done. See [Agent tools](/percolator/docs/reference/agent-tools/) for the full list.
+Every agent session gets a `percolator` MCP server. Through it an agent can open tabs and terminals, drive the browser and simulator, start and message other sessions, add agents to its own, and report back when it is done. See [Agent tools](/percolator/docs/reference/agent-tools/) for the full list.

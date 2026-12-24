@@ -175,6 +175,7 @@ enum TranscriptGallery {
                     id: "plan", summary: "Split the epic", items: [
                         SpawnPlanItem(id: "i1", title: "Row gallery", purpose: "Every archetype in every state"),
                         SpawnPlanItem(id: "i2", title: "Style guard", purpose: "No literal radii outside the style"),
+                        SpawnPlanItem(id: "i3", title: "Review", purpose: "A second pair of eyes on the diff", workspace: .session),
                     ], requestedAt: now
                 )
             )))]),

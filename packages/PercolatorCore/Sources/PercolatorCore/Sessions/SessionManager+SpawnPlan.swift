@@ -21,33 +21,39 @@ extension SessionManager {
         return await configs.config(for: project).planApproval
     }
 
-    /// `session.plan` (tool only): the agent declares the sessions it will start. Replaces the session's plan (a pending
+    /// `session.plan` (tool only): the agent declares the sessions it will start and the agents it will add to its own. Replaces the session's plan (a pending
     /// one's implicit requests are dropped and the agent is told); approved at once under the `allow` policy (an info row
     /// in the transcript), else pending until the person answers. Strict: 1...`SpawnPlan.maxItems` items, every title
     /// non-blank after cleaning, each model valid for its provider.
     public func planSessions(_ params: SessionPlanParams, agent agentID: AgentID? = nil) async throws -> SpawnPlan {
-        let parent = try await spawningParent(params.sessionID)
+        let onlyAgents = !params.items.isEmpty && params.items.allSatisfy { $0.asAgent == true }
+        let parent = try await spawningParent(params.sessionID, asker: agentID, forAgents: onlyAgents)
         let declarer = parent.starter(agentID)
         guard (1...SpawnPlan.maxItems).contains(params.items.count) else {
-            throw ProtocolError(code: .invalidRequest, message: "A plan lists 1...\(SpawnPlan.maxItems) sessions")
+            throw ProtocolError(code: .invalidRequest, message: "A plan lists 1...\(SpawnPlan.maxItems) sessions or agents")
         }
         var items: [SpawnPlanItem] = []
         var targets: Set<ProjectID> = []
         for draft in params.items {
+            let asAgent = draft.asAgent == true
+            guard !asAgent || (draft.projectRoot == nil && draft.projectID == nil) else {
+                throw ProtocolError(code: .invalidRequest, message: "An agent works in this session's checkout: it takes no project or project root")
+            }
             let target = draft.projectID ?? parent.projectID
             let project = try await spawnTarget(target, of: parent)
             targets.insert(target)
             let title = Self.displayText(draft.title, limit: SpawnPlanItem.maxTitleLength)
-            guard !title.isEmpty else { throw ProtocolError(code: .invalidRequest, message: "Every planned session needs a title") }
+            guard !title.isEmpty else { throw ProtocolError(code: .invalidRequest, message: "Every planned session or agent needs a title") }
             let model = draft.model?.trimmingCharacters(in: .whitespacesAndNewlines)
             let provider = draft.provider.flatMap { $0.rawValue.isEmpty ? nil : $0 }
             if let model {
-                let effective = await childProvider(provider ?? declarer?.provider, project: project)
+                let effective = await childProvider(provider ?? (asAgent ? declarer?.resolvedProvider : declarer?.provider), project: project)
                 try await validateSettings(AgentSettings(model: model), provider: effective, project: project)
             }
             items.append(SpawnPlanItem(
                 id: UUID().uuidString, title: title, purpose: Self.displayText(draft.purpose, limit: SpawnPlanItem.maxPurposeLength),
-                provider: provider, model: model, workspace: draft.projectRoot == true || project?.isGitRepository != true ? .root : .worktree,
+                provider: provider, model: model,
+                workspace: asAgent ? .session : draft.projectRoot == true || project?.isGitRepository != true ? .root : .worktree,
                 projectID: target == parent.projectID ? nil : target
             ))
         }
@@ -84,7 +90,7 @@ extension SessionManager {
         if await store.session(parentID)?.plan?.isPending != true { try await checkPendingPlanRoom(for: parentID) }
         let item = SpawnPlanItem(
             id: UUID().uuidString, title: Self.displayText(PromptExcerpt.make(request.prompt), limit: SpawnPlanItem.maxTitleLength), purpose: "",
-            provider: request.params.provider, model: request.settings.model, workspace: request.root ? .root : .worktree,
+            provider: request.params.provider, model: request.settings.model, workspace: request.workspace,
             projectID: request.itemProject, request: request.params, promptExcerpt: Self.displayText(request.prompt, limit: SpawnPlanItem.maxPurposeLength),
             agentID: request.starter?.id
         )
@@ -94,7 +100,7 @@ extension SessionManager {
         _ = try await store.updateSession(parentID, durable: true) { session in
             if var plan = session.plan, plan.isPending {
                 guard plan.items.count < SpawnPlan.maxItems else {
-                    claim.refusal = ProtocolError(code: .personDenied, message: "Too many sessions are waiting for the person's answer")
+                    claim.refusal = ProtocolError(code: .personDenied, message: "Too many sessions and agents are waiting for the person's answer")
                     return
                 }
                 plan.items.append(item)
@@ -105,8 +111,8 @@ extension SessionManager {
                 claim.refusal = ProtocolError(
                     code: .invalidRequest,
                     message: declared.isEmpty
-                        ? "The sessions the person approved are still starting: try again once you've heard they started"
-                        : "This doesn't match any session left in your approved plan (\(left)). Match one of them, or declare a new plan with session_plan (it replaces what's left)"
+                        ? "What the person approved is still starting: try again once you've heard it started"
+                        : "This doesn't match anything left in your approved plan (\(left)). Match one of them, or declare a new plan with session_plan (it replaces what's left)"
                 )
                 return
             } else {
@@ -146,14 +152,16 @@ extension SessionManager {
         guard let plan = claim.plan else { throw ProtocolError(code: .notFound, message: "No such plan") }
         guard allow else {
             for asker in plan.askers {
-                await notePlanEvent(.denied(summary: plan.summary(for: asker), implicit: plan.implicitItems(of: asker).count), for: params.sessionID, agent: asker)
+                let asked = plan.implicitItems(of: asker)
+                await notePlanEvent(.denied(summary: plan.summary(for: asker), implicit: asked.count { !$0.isAgent }, agents: asked.count(where: \.isAgent)), for: params.sessionID, agent: asker)
             }
             return
         }
-        let declared = plan.items.count { !$0.isImplicit }
         for asker in plan.askers {
+            let declared = asker == plan.agentID ? plan.items.filter { !$0.isImplicit } : []
             await notePlanEvent(
-                .approved(summary: plan.summary(for: asker), declared: asker == plan.agentID ? declared : 0), for: params.sessionID, agent: asker)
+                .approved(summary: plan.summary(for: asker), declared: declared.count { !$0.isAgent }, agents: declared.count(where: \.isAgent)),
+                for: params.sessionID, agent: asker)
         }
         for item in plan.items where item.isImplicit {
             await startImplicit(item, planID: plan.id, of: params.sessionID)
@@ -165,11 +173,11 @@ extension SessionManager {
     /// nothing once the plan `planID` ended or was replaced, or the item is gone or already spent.
     func startImplicit(_ item: SpawnPlanItem, planID: String, of parentID: SessionID) async {
         guard let params = item.request else { return }
-        let childID = SessionID(host: hostID)
+        let childID = params.asAgent == true ? parentID : SessionID(host: hostID)
         do {
             let request = try await checkedSpawn(params, agent: item.agentID)
-            try await reserveChildSlot(of: request.parent)
-            defer { releaseChildSlot(of: parentID) }
+            let slot = try await reserveChildSlot(of: request.parent)
+            defer { releaseChildSlot(of: slot) }
             let claimed = SpawnClaim()
             _ = try await store.updateSession(parentID, durable: true) { session in
                 guard session.plan?.id == planID, session.plan?.state == .approved,
@@ -179,8 +187,13 @@ extension SessionManager {
                 claimed.itemID = item.id
             }
             guard claimed.itemID != nil else { return }
-            let created = try await startChild(request, id: childID, spending: item.id)
-            await notePlanEvent(.started(title: item.title, child: created.session.id, name: created.session.name), for: parentID, agent: item.agentID)
+            let created = try await start(request, id: childID, spending: item.id)
+            let started: ChildEvent.PlanKind = if let agent = created.agentID.flatMap({ id in created.session.agents.first { $0.id == id } }) {
+                .startedAgent(title: item.title, agent: agent.id, name: await agentName(agent), problem: created.promptError?.message)
+            } else {
+                .started(title: item.title, child: created.session.id, name: created.session.name, problem: created.promptError?.message)
+            }
+            await notePlanEvent(started, for: parentID, agent: item.agentID)
         } catch {
             planLogger.error("Couldn't start a planned session for \(parentID.local, privacy: .public): \(String(describing: error), privacy: .public)")
             // An archive under way (#1268) may still be refused: the approved item stays for a later `session.spawn`.
@@ -242,8 +255,9 @@ extension SessionManager {
                 await notePlanEvent(.replacedByAnother, for: parent, agent: asker)
                 continue
             }
-            let count = old.isPending ? old.implicitItems(of: asker).count : 0
-            if count > 0 { await notePlanEvent(.replaced(count: count), for: parent, agent: asker) }
+            let asked = old.isPending ? old.implicitItems(of: asker) : []
+            guard !asked.isEmpty else { continue }
+            await notePlanEvent(.replaced(count: asked.count { !$0.isAgent }, agents: asked.count(where: \.isAgent)), for: parent, agent: asker)
         }
     }
 
@@ -256,7 +270,8 @@ extension SessionManager {
     static func approvedByPolicyNotice(_ plan: SpawnPlan, projectNames: [ProjectID: String] = [:]) -> String {
         let lead = plan.summary.isEmpty ? "Plan approved by your settings" : "Plan approved by your settings: \(plan.summary)"
         let mode = plan.mode == .parallel ? "parallel" : "one at a time"
-        return "\(lead) (\(plan.items.count) session\(plan.items.count == 1 ? "" : "s"), \(mode))\n"
+        let count = ChildEvent.startCount(sessions: plan.items.count { !$0.isAgent }, agents: plan.items.count(where: \.isAgent))
+        return "\(lead) (\(count), \(mode))\n"
             + plan.items.map { item in
                 let place = item.projectID.map { " (in \(projectNames[$0] ?? $0.description))" } ?? ""
                 return "- \(item.title)\(place)\(item.purpose.isEmpty ? "" : ": \(item.purpose)")"
@@ -270,7 +285,7 @@ extension SessionManager {
 
     /// One unspent item as the agent reads it in a refusal.
     static func itemDescription(_ item: SpawnPlanItem, projectNames: [ProjectID: String] = [:]) -> String {
-        var parts = ["“\(item.title)”", item.workspace == .root ? "project root" : "worktree"]
+        var parts = ["“\(item.title)”", item.isAgent ? "agent in this session" : item.workspace == .root ? "project root" : "worktree"]
         if let project = item.projectID { parts.append("project \(projectNames[project] ?? project.description)") }
         if let provider = item.provider { parts.append("provider \(provider.rawValue)") }
         if let model = item.model { parts.append("model \(model)") }
@@ -290,6 +305,14 @@ extension SpawnPlan {
     var waitingAskers: [AgentID?] {
         let declaredWaits = isPending || unspentItems.contains { !$0.isImplicit }
         return askers.filter { asker in (asker == agentID && declaredWaits) || implicitItems(of: asker).contains { !$0.isSpent } }
+    }
+
+    /// Without the agents `closed` asked for and still waits to add: only an open agent can add one. Nil when nothing is left.
+    func withoutAgents(askedBy closed: AgentID) -> SpawnPlan? {
+        var left = self
+        left.items.removeAll { $0.isImplicit && $0.isAgent && !$0.isSpent && $0.agentID == closed }
+        guard left.items.count < items.count else { return self }
+        return (isPending ? left.items : left.unspentItems).isEmpty ? nil : left
     }
 
     func implicitItems(of agent: AgentID?) -> [SpawnPlanItem] { items.filter { $0.isImplicit && $0.agentID == agent } }

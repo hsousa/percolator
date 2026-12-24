@@ -51,7 +51,9 @@ actor FakeToolContext: ToolContext {
         case spawn(prompt: String, base: String?, projectRoot: Bool?, provider: String?, model: String?, effort: String?, completion: String? = nil, project: ProjectID? = nil)
         case plan(summary: String, mode: SpawnPlanMode, items: [SpawnPlanDraftItem])
         case list
-        case send(to: String, text: String)
+        case send(to: String?, agent: String? = nil, text: String)
+        case addAgent(prompt: String, provider: String? = nil, model: String? = nil, effort: String? = nil, completion: String? = nil)
+        case closeAgent(String, stopWork: Bool)
         case stop(String)
         case archive(String)
         case compact(focus: String?, minTokens: Int?, next: String?)
@@ -237,10 +239,26 @@ actor FakeToolContext: ToolContext {
         return SessionDigests(sessions: listAnswer, projects: projectsAnswer)
     }
 
-    func sendSession(to: String, text: String) async throws -> SessionSent {
-        workspaceCalls.append(.send(to: to, text: text))
+    func sendSession(to: String?, agent: String?, text: String) async throws -> SessionSent {
+        workspaceCalls.append(.send(to: to, agent: agent, text: text))
         if let failure { throw failure }
         return sendAnswer
+    }
+
+    /// What the daemon answers `session.spawn` `asAgent` (#1454).
+    var addAnswer = AddedAgent.created(id: "test:agent-2", name: "Review the diff")
+
+    func answerAdds(with answer: AddedAgent) { addAnswer = answer }
+
+    func addAgent(prompt: String, provider: String?, model: String?, effort: String?, completion: String?) async throws -> AddedAgent {
+        workspaceCalls.append(.addAgent(prompt: prompt, provider: provider, model: model, effort: effort, completion: completion))
+        if let failure { throw failure }
+        return addAnswer
+    }
+
+    func closeAgent(_ id: String, stopWork: Bool) async throws {
+        workspaceCalls.append(.closeAgent(id, stopWork: stopWork))
+        if let failure { throw failure }
     }
 
     /// What the daemon answers `session.archive` (#702).

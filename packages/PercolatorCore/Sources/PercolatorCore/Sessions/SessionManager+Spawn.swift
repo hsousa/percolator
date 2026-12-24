@@ -18,12 +18,15 @@ extension SessionManager {
     /// child created; else the `allow` policy creates it; else it joins the pending plan as an implicit item (`.pending`;
     /// the daemon starts it on Allow). An approved plan with unspent items that don't match refuses it (`invalidRequest`):
     /// the agent matches an item or declares a new plan.
+    ///
+    /// `asAgent` (#1454, ADR 0056) adds an agent to the asking session itself instead (`+SpawnAgent`), under the same plan,
+    /// policy and cap: its spent item names the asking session.
     public func spawnSession(_ params: SessionSpawnParams, agent agentID: AgentID? = nil) async throws -> SpawnOutcome {
         let request = try await checkedSpawn(params, agent: agentID)
         let parent = request.parent
-        try await reserveChildSlot(of: parent)
-        defer { releaseChildSlot(of: parent.id) }
-        let childID = SessionID(host: hostID)
+        let slot = try await reserveChildSlot(of: parent)
+        defer { releaseChildSlot(of: slot) }
+        let childID = request.asAgent ? parent.id : SessionID(host: hostID)
         let claimed = SpawnClaim()
         _ = try await store.updateSession(parent.id, durable: true) { session in
             guard var plan = session.plan, plan.state == .approved,
@@ -33,12 +36,12 @@ extension SessionManager {
             session.plan = plan
         }
         if let itemID = claimed.itemID {
-            let created = try await startChild(request, id: childID, spending: itemID)
+            let created = try await start(request, id: childID, spending: itemID)
             await clearSpentPlan(of: parent.id)
             return .created(created)
         }
         if await planApproval(for: parent, project: request.project) == .allow {
-            return .created(try await startChild(request, id: childID, spending: nil))
+            return .created(try await start(request, id: childID, spending: nil))
         }
         return .pending(try await addImplicitItem(request))
     }
@@ -58,7 +61,10 @@ extension SessionManager {
         var settings: AgentSettings
         /// The project the child works in (#1132): the requested one, else the parent's.
         var project: ProjectID
+        /// An agent in the parent itself, not a session (#1454).
+        var asAgent = false
 
+        var workspace: SpawnWorkspaceKind { asAgent ? .session : root ? .root : .worktree }
         /// The project as a plan item stores it: nil for the parent's own.
         var itemProject: ProjectID? { project == parent.projectID ? nil : project }
 
@@ -69,7 +75,7 @@ extension SessionManager {
             return (item.projectID ?? parent.projectID) == project
                 && (item.provider ?? declared) == (provider ?? starter?.resolvedProvider)
                 && item.model == settings.model
-                && (item.workspace == .root) == root
+                && item.workspace == workspace
         }
     }
 
@@ -77,14 +83,18 @@ extension SessionManager {
     func checkedSpawn(_ params: SessionSpawnParams, agent agentID: AgentID?) async throws -> SpawnRequest {
         let prompt = params.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty, prompt.utf8.count <= SessionSpawnParams.maxPromptBytes else {
-            throw ProtocolError(code: .invalidRequest, message: "A spawned session needs a prompt of at most \(SessionSpawnParams.maxPromptBytes) bytes")
+            throw ProtocolError(code: .invalidRequest, message: "\(params.asAgent == true ? "An added agent" : "A spawned session") needs a prompt of at most \(SessionSpawnParams.maxPromptBytes) bytes")
         }
         let trimmedCompletion = params.completion?.trimmingCharacters(in: .whitespacesAndNewlines)
         let completion = trimmedCompletion?.isEmpty == false ? trimmedCompletion : nil
         guard (completion?.utf8.count ?? 0) <= SessionSpawnParams.maxCompletionBytes else {
             throw ProtocolError(code: .invalidRequest, message: "A completion request is at most \(SessionSpawnParams.maxCompletionBytes) bytes")
         }
-        let parent = try await spawningParent(params.sessionID)
+        let asAgent = params.asAgent == true
+        guard !asAgent || (params.base == nil && params.projectRoot == nil && params.projectID == nil) else {
+            throw ProtocolError(code: .invalidRequest, message: "An agent works in this session's checkout: it takes no project, base or project root")
+        }
+        let parent = try await spawningParent(params.sessionID, asker: agentID, forAgents: asAgent)
         let starter = parent.starter(agentID)
         let target = params.projectID ?? parent.projectID
         // A project that vanished meanwhile makes the create itself fail `notFound`; another one must exist now (#1132).
@@ -92,14 +102,14 @@ extension SessionManager {
         let root = params.projectRoot == true || project?.isGitRepository != true
         let base = params.base.flatMap { $0.isEmpty ? nil : $0 }
         // The child's own pick (#938), checked like the status bar's before the person is asked or a plan item spent.
-        let provider = params.provider ?? starter?.provider
+        let provider = params.provider ?? (asAgent ? starter?.resolvedProvider : starter?.provider)
         let settings = AgentSettings(model: params.model, effort: params.effort)
         if !settings.isEmpty {
             try await validateSettings(settings, provider: await childProvider(provider, project: project), project: project)
         }
         return SpawnRequest(
             params: params, parent: parent, starter: starter, prompt: prompt, completion: completion, root: root, base: base,
-            provider: params.provider, settings: settings, project: target
+            provider: params.provider, settings: settings, project: target, asAgent: asAgent
         )
     }
 
@@ -121,25 +131,31 @@ extension SessionManager {
         return await usableDefaultProvider(of: project) ?? .claude
     }
 
-    /// Creates the child (`id` minted by the caller, so a plan item can name it before the create). A failed create gives
-    /// `spending` back: the item is unspent again.
-    func startChild(_ request: SpawnRequest, id: SessionID, spending itemID: String?) async throws -> SessionCreated {
+    /// Starts what `request` asks for: a child session `id`, or an agent in the parent.
+    func start(_ request: SpawnRequest, id: SessionID, spending itemID: String?) async throws -> SessionCreated {
+        do {
+            return try await request.asAgent ? startAgent(request) : startChild(request, id: id)
+        } catch {
+            if let itemID { await unspend(itemID, of: request.parent.id) }
+            throw error
+        }
+    }
+
+    /// Creates the child (`id` minted by the caller, so a plan item can name it before the create).
+    private func startChild(_ request: SpawnRequest, id: SessionID) async throws -> SessionCreated {
         let sharesAccount = request.itemProject == nil
             && (request.params.provider == nil || request.params.provider == request.starter?.resolvedProvider)
         var create = SessionCreateParams(
             projectID: request.project, name: "", workspace: request.root ? .root : .newWorktree(branch: nil, baseRef: request.base),
             // In another project, or on another provider, the default account applies (#1132), never the asking agent's pin.
-            accountID: sharesAccount ? request.starter?.accountID : nil, prompt: request.prompt, autoName: true,
+            accountID: sharesAccount ? request.starter?.explicitAccountID : nil, prompt: request.prompt, autoName: true,
             provider: request.params.provider ?? request.starter?.provider,
             settings: request.settings.isEmpty ? nil : request.settings
         )
         create.sessionID = id
-        do {
-            return try await createSession(create, parentID: request.parent.id, startedBy: request.starter?.id, promptSuffix: request.completion.map(Self.completionInstruction))
-        } catch {
-            if let itemID { await unspend(itemID, of: request.parent.id) }
-            throw error
-        }
+        return try await createSession(
+            create, parentID: request.parent.id, startedBy: request.starter?.id,
+            promptSuffix: request.completion.map { Self.completionInstruction($0) })
     }
 
     private func unspend(_ itemID: String, of parent: SessionID) async {
@@ -149,26 +165,31 @@ extension SessionManager {
         }
     }
 
-    /// Refuses a spawn while `parent` has `maxLiveChildren` live children: attached, not archived, not reported done/failed.
+    /// Refuses a spawn while `maxLiveChildren` are live (`liveChildren`), counted on the original session: a child session's
+    /// agents count toward its parent's. Answers the session to release the slot of.
     ///
-    /// Reserves a slot for the child about to be created (counted with the live ones until `releaseChildSlot`), so
+    /// Reserves a slot for the child or agent about to be created (counted with the live ones until `releaseChildSlot`), so
     /// concurrent spawns can't pass the cap; no await between the count and the reservation. A child counts twice while
     /// it is inserted and not yet released: errs on refusing.
-    func reserveChildSlot(of parent: Session) async throws {
+    @discardableResult
+    func reserveChildSlot(of parent: Session) async throws -> SessionID {
+        var root = parent
+        if let original = parent.parentID, let found = await store.session(original), found.status != .archived { root = found }
         let cap: Int
-        if let project = await store.project(parent.projectID) { cap = await configs.config(for: project).maxLiveChildren } else { cap = LiveChildrenCap.defaultValue }
+        if let project = await store.project(root.projectID) { cap = await configs.config(for: project).maxLiveChildren } else { cap = LiveChildrenCap.defaultValue }
         if await store.session(parent.id)?.status == .archived { throw ProtocolError(code: .invalidRequest, message: "The session is archived") }
-        let live = await liveChildren(of: parent.id) + startingChildren[parent.id, default: 0]
+        let live = await liveChildren(of: root.id) + startingChildren[root.id, default: 0]
         // Checked again with no await before the increment (#1268): an archive that began after `spawningParent` sees this
         // reservation or refuses it here.
-        guard !archivingSessions.contains(parent.id) else { throw Self.beingArchived }
+        guard !archivingSessions.contains(parent.id), !archivingSessions.contains(root.id) else { throw Self.beingArchived }
         guard live < cap else {
             throw ProtocolError(
                 code: .invalidRequest,
-                message: "This session has \(live) live child sessions (the limit is \(cap)): wait until one reports done or failed, or archive one, then try again"
+                message: "This session has \(live) live child sessions and added agents (the limit is \(cap)): wait until one reports done or failed, or archive or close one, then try again"
             )
         }
-        startingChildren[parent.id, default: 0] += 1
+        startingChildren[root.id, default: 0] += 1
+        return root.id
     }
 
     func releaseChildSlot(of parentID: SessionID) {
@@ -176,17 +197,25 @@ extension SessionManager {
         startingChildren[parentID] = left > 0 ? left : nil
     }
 
-    /// Children that count against the cap (ADR 0032).
-    func liveChildren(of parent: SessionID) async -> Int {
-        await store.children(of: parent).filter(Self.isUnfinished).count
+    /// What counts against `root`'s cap (ADR 0032, 0056): its attached children with an agent of their own unfinished, and
+    /// every unfinished agent another agent added, in `root` and those children. What the person added never counts.
+    func liveChildren(of root: SessionID) async -> Int {
+        let children = await store.children(of: root).filter { $0.status != .archived }
+        let sessions = children.count { $0.agents.contains { $0.addedBy == nil && Self.isUnfinished($0) } }
+        let owners = await [store.session(root)].compactMap(\.self) + children
+        return sessions + owners.flatMap(\.agents).count { $0.addedBy != nil && Self.isUnfinished($0) }
     }
+
+    /// How every `completionInstruction` starts.
+    static let completionLead = "\n\n[Percolator] When your work is finished, blocked or failed, call `session_report`;"
 
     /// The daemon-worded line appended to a child's first prompt (#943): the parent's authorisation at creation, so the child
     /// reports through `session_report` and never needs a `session_send` nobody approved. `completion` is one parent-written
     /// request; markup that could end the prompt's element is neutralised like a relayed message.
-    static func completionInstruction(_ completion: String) -> String {
-        "\n\n[Percolator] When your work is finished, blocked or failed, call `session_report`; it reaches the session that started you, "
-            + "so don't `session_send` for it. That session asked you to include in the report: \(SessionMessage.quotedText(completion))"
+    static func completionInstruction(_ completion: String, forAgent: Bool = false) -> String {
+        completionLead + " it reaches the "
+            + "\(forAgent ? "agent that added" : "session that started") you, "
+            + "so don't `session_send` for it. That \(forAgent ? "agent" : "session") asked you to include in the report: \(SessionMessage.quotedText(completion))"
     }
 
     /// `session.detach` (person-only, #704): the child stops being its parent's (`parentID` nil), saved at once and published
@@ -217,13 +246,18 @@ extension SessionManager {
         }
     }
 
-    /// The parent a spawn or plan runs for: it exists, isn't archived and isn't itself a child (depth 1).
-    func spawningParent(_ id: SessionID) async throws -> Session {
+    /// The parent a spawn or plan of `asker` runs for: it exists and isn't archived. Nesting (ADR 0056): an agent another agent
+    /// added starts nothing; a child session starts no sessions, but its own agents may add agents (`forAgents`).
+    func spawningParent(_ id: SessionID, asker: AgentID? = nil, forAgents: Bool = false) async throws -> Session {
         guard let parent = await store.session(id) else { throw ProtocolError(code: .notFound, message: "No such session \(id)") }
         guard parent.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "The session is archived") }
         guard !archivingSessions.contains(id) else { throw Self.beingArchived }
-        guard parent.parentID == nil else {
-            throw ProtocolError(code: .permissionDenied, message: "A session created by another session can't create sessions itself")
+        if let asker, parent.ownedAgents.first(where: { $0.id == asker })?.addedBy != nil {
+            throw ProtocolError(code: .permissionDenied, message: "An agent another agent added can't add agents or create sessions itself")
+        }
+        guard forAgents || parent.parentID == nil else {
+            throw ProtocolError(
+                code: .permissionDenied, message: "A session created by another session can't create sessions itself (it can add agents: agent_create)")
         }
         return parent
     }

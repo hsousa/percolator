@@ -40,5 +40,11 @@ import Testing
         var pending = approved
         pending.state = .pending
         #expect(pending.menuLabel == "Plan waiting for you (3 sessions)")
+        pending.items[0].workspace = .session
+        #expect(pending.contents == .mixed && pending.menuLabel == "Plan waiting for you (3 sessions and agents)")
+        pending.items = [pending.items[0]]
+        #expect(pending.contents == .agents && pending.menuLabel == "Plan waiting for you (1 agent)")
+        pending.state = .approved
+        #expect(pending.menuLabel == "Plan: 0 of 1 agent left")
     }
 }

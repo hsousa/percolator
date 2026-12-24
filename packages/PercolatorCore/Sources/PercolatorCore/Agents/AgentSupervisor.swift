@@ -81,7 +81,7 @@ actor AgentSupervisor {
     /// started since (#1161).
     var turnStarts: [AgentID: Int] = [:]
     /// Told when an agent needs the person or crashes (`setChildSignalHandler`): the parent's child events (#700).
-    var childSignalHandler: (@Sendable (SessionID, ChildSignal) async -> Void)?
+    var childSignalHandler: (@Sendable (SessionID, AgentID, ChildSignal) async -> Void)?
     /// Agents whose `.turnStarted` was recorded and whose turn hasn't ended since, so an `.exited` can tell a turn ending
     /// (it settles, unsuccessfully) from an idle process going away or a launch failing (nothing settles).
     var agentsInTurn: Set<AgentID> = []
@@ -285,27 +285,27 @@ actor AgentSupervisor {
             let checksAccount = true
             // Just before the start, after every refusal above: a refused start never stamps `sentAt`.
             if let location { await recordSent(resolved, in: location, agent: agentID) }
-            // A move the agent wasn't told of yet (#758) leads the person's next prompt, once. Never a daemon turn (its text
-            // must start with its own element) nor a slash command (it would no longer run as one): those keep it.
-            let move = kind == .prompt && !AgentNoteLog.isCommand(text) ? noteLog(for: session)?.move(of: agentID) : nil
+            // A note the agent wasn't told of yet (a move, #758; its briefing, #1454) leads its next prompt, once. Never a daemon
+            // turn (its text must start with its own element) nor a slash command (it would no longer run as one): those keep it.
+            let note = kind == .prompt && !AgentNoteLog.isCommand(text) ? noteLog(for: session)?.note(of: agentID) : nil
             // Taken before the write, given back when nothing was sent (a throw, a signed-out account) or the provider
             // refuses the written prompt: the refusal may arrive before this resumes, so it never races a later removal.
-            if move != nil { removeNote(of: agentID, in: session) }
+            if note != nil { removeNote(of: agentID, in: session) }
             var onRefused: (@Sendable () async -> Void)?
-            if let move {
-                onRefused = { [weak self] in await self?.restoreNote(move, of: agentID, in: session) }
+            if let note {
+                onRefused = { [weak self] in await self?.restoreNote(note, of: agentID, in: session) }
             }
             let sent: Bool
             do {
                 sent = try await runner(for: agentID, in: session, provider: provider).startTurn(
                     text, attachments: resolved, idleTimeout: .seconds(config.idleTimeoutSeconds), checksAccount: checksAccount, kind: kind,
-                    queued: queued, origin: origin, next: next, preamble: move.map(AgentNoteLog.preamble(for:)), onRefused: onRefused, launchWithSettings: launch
+                    queued: queued, origin: origin, next: next, preamble: note.map(AgentNoteLog.preamble(for:)), onRefused: onRefused, launchWithSettings: launch
                 )
             } catch {
-                if let move { restoreNote(move, of: agentID, in: session) }
+                if let note { restoreNote(note, of: agentID, in: session) }
                 throw error
             }
-            if !sent, let move { restoreNote(move, of: agentID, in: session) }
+            if !sent, let note { restoreNote(note, of: agentID, in: session) }
         } catch {
             if let mintedID {
                 await forgetUnusedSessionID(mintedID, agent: agentID, in: session.id, history: history, provider: provider)
@@ -728,10 +728,17 @@ actor AgentSupervisor {
         }
     }
 
-    /// Arms `move` again: the prompt that carried it was refused.
-    private func restoreNote(_ move: AgentNoteLog.Move, of agentID: AgentID, in session: Session) {
-        do { try noteLog(for: session)?.noteMove(of: agentID, from: move.from, to: move.to) } catch {
+    /// Arms `note` again: the prompt that carried it was refused.
+    private func restoreNote(_ note: AgentNoteLog.Note, of agentID: AgentID, in session: Session) {
+        do { try noteLog(for: session)?.restore(note, of: agentID) } catch {
             Self.logger.error("Couldn't restore the note of \(agentID.description, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Arms the briefing `agentID`'s first prompt carries (#1454). A failure only logs: the agent starts without it.
+    func brief(_ agentID: AgentID, _ text: String, in session: Session) {
+        do { try noteLog(for: session)?.noteBriefing(of: agentID, text) } catch {
+            Self.logger.error("Couldn't store the briefing of \(agentID.description, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -891,7 +898,7 @@ actor AgentSupervisor {
             } else {
                 await adjustHeldUnread(after: update, agent: agentID)
             }
-            announceChildSignal(for: update, session: stored)
+            announceChildSignal(for: update, agent: agentID, session: stored)
             await armIdleCompaction(after: update, agent: agentID, at: timestamp, stored: stored)
         } catch {
             Self.logger.error("Couldn't record \(String(describing: update), privacy: .public) for \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")

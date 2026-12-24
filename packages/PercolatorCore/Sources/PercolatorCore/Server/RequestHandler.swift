@@ -255,7 +255,7 @@ public struct RequestHandler: RequestHandling {
                 return .spawnPlan(try await manager.planSessions(params, agent: tool?.agentID))
             case .sessionList(let params):
                 guard tool != nil else { return .failure(ProtocolError(code: .permissionDenied, message: "session.list is only for an agent's tool")) }
-                return .sessionDigests(try await manager.listSessions(for: params.sessionID))
+                return .sessionDigests(try await manager.listSessions(for: params.sessionID, agent: tool?.agentID))
             case .sessionSend(let params):
                 guard tool != nil else { return .failure(ProtocolError(code: .permissionDenied, message: "session.send is only for an agent's tool")) }
                 return .sessionSent(try await manager.sendSessionMessage(params, agent: tool?.agentID))
@@ -295,7 +295,7 @@ public struct RequestHandler: RequestHandling {
                 return .failure(ProtocolError(code: .notFound, message: "No such approval"))
             case .agentPrompt, .agentInterrupt, .agentRespond, .agentHistory, .historySearch, .historyRead, .agentClear,
                 .agentCreate, .agentClose, .agentReopen, .agentRename, .agentSetProvider, .agentSetSettings, .agentCompact, .taskOutput, .taskStop:
-                return try await handleAgent(request)
+                return try await handleAgent(request, tool: tool)
             case .agentSubscribe, .agentUnsubscribe, .terminalSubscribe, .terminalUnsubscribe, .diffSubscribe, .diffUnsubscribe, .filesSubscribe,
                 .filesUnsubscribe, .filesWatch, .filesUnwatch, .editorOpen, .editorEdit, .editorClose, .editorSaveCopy, .editorSelect, .portsSubscribe, .portsUnsubscribe, .slotsSubscribe, .slotsUnsubscribe,
                 .slotsFollow, .slotsUnfollow, .sub, .unsub, .notificationsSubscribe, .clientActivity,
@@ -422,7 +422,7 @@ public struct RequestHandler: RequestHandling {
     }
 
     /// An agent's turns, history (and the search over every stored one), provider and settings, and its background tasks.
-    private func handleAgent(_ request: Request) async throws -> Response {
+    private func handleAgent(_ request: Request, tool: ToolScope?) async throws -> Response {
         switch request {
         case .agentPrompt(let params):
             try await manager.prompt(params)
@@ -444,7 +444,7 @@ public struct RequestHandler: RequestHandling {
         case .agentCreate(let params):
             return .sessionCreated(try await manager.createAgent(params))
         case .agentClose(let params):
-            return .session(try await manager.closeAgent(params))
+            return .session(try await manager.closeAgent(params, by: tool?.agentID))
         case .agentReopen(let target):
             return .session(try await manager.reopenAgent(target))
         case .agentRename(let params):
@@ -560,6 +560,9 @@ public struct RequestHandler: RequestHandling {
         case .sessionPlan(let params):
             // `session_plan` (#1069): the calling session's own plan only.
             return params.sessionID == scope.sessionID
+        case .agentClose(let params):
+            // `agent_close` (#1454, ADR 0056): an agent of its own session that the calling one added.
+            return await store.session(scope.sessionID)?.agents.first { $0.id == params.agentID }?.addedBy == scope.agentID
         case .agentCompact(let params):
             // `session_compact` (#905): the calling agent's own conversation only.
             return params.agentID == scope.agentID

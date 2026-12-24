@@ -89,7 +89,7 @@ extension SessionManager {
 
     private static func isWorking(_ agent: Agent) -> Bool { agent.turn != nil || (agent.runningTasks ?? 0) > 0 }
 
-    /// Never told to a parent session (`noteChildReported`): that channel carries the child agent's own claims.
+    /// Never told to a parent session or an adding agent (`noteChildReported`): that channel carries the child agent's own claims.
     private func storeInferredDone(_ agentID: AgentID, in sessionID: SessionID, replacing: SessionOutcomeState? = nil) async {
         let outcome = SessionOutcome(state: .done, summary: Self.inferredSummary, at: now(), inferred: true)
         _ = try? await store.updateSession(sessionID) { session in

@@ -17,8 +17,9 @@ extension SessionManager {
     // MARK: List
 
     /// `session.list` for `caller`: every live session on the host (not archived, missing or still being created), newest
-    /// activity first. Metadata only; the caller's own children also carry their git summary.
-    public func listSessions(for caller: SessionID) async throws -> SessionDigests {
+    /// activity first, each with its open agents (#1454; `agent` = the calling one). Metadata only; the caller's own children
+    /// also carry their git summary.
+    public func listSessions(for caller: SessionID, agent: AgentID? = nil) async throws -> SessionDigests {
         guard await store.session(caller) != nil else { throw ProtocolError(code: .notFound, message: "No such session \(caller)") }
         var names: [ProjectID: String] = [:]
         var digests: [SessionDigest] = []
@@ -30,7 +31,8 @@ extension SessionManager {
             digests.append(SessionDigest(
                 id: session.id, name: session.name, projectID: session.projectID, projectName: names[session.projectID] ?? "",
                 status: session.status, outcome: session.outcome, isChild: own ? true : nil, git: own ? session.git : nil,
-                model: session.defaultAgent?.settings?.model, effort: session.defaultAgent?.settings?.effort
+                model: session.defaultAgent?.settings?.model, effort: session.defaultAgent?.settings?.effort,
+                agents: session.agents.map { Self.digest(of: $0, in: session, for: agent) }
             ))
         }
         // Every project added on the host, so an agent can name one for a child (#1132), even with no live session.
@@ -38,9 +40,16 @@ extension SessionManager {
         return SessionDigests(sessions: digests, projects: projects)
     }
 
+    private static func digest(of agent: Agent, in session: Session, for caller: AgentID?) -> AgentDigest {
+        AgentDigest(
+            id: agent.id, name: session.name(of: agent.id), provider: agent.resolvedProvider, turn: agent.turn, outcome: agent.outcome,
+            isCaller: caller != nil && agent.id == caller ? true : nil, isAddedByCaller: caller != nil && agent.addedBy == caller ? true : nil)
+    }
+
     // MARK: Send
 
-    /// `session.send`: `sessionID` (the calling session) messages `to`. `invalidRequest` for another host, itself, an archived
+    /// `session.send`: `sessionID` (the calling session) messages `to`: another session, or itself with
+    /// `toAgent` naming another of its agents (#1454). `invalidRequest` for another host, the calling agent, an archived
     /// or agentless recipient, or text that is blank or over `SessionSendParams.maxTextBytes`; `notFound` for an unknown
     /// session or a `toAgent` it doesn't have (else its default agent takes it). `agentID` = the calling tool's agent, whose
     /// turn's hops the message continues (nil: the session's only one). A parent's message to its own child is an instruction. Past the hop or rate limit it is held for the person.
@@ -52,7 +61,6 @@ extension SessionManager {
         guard params.to.host == hostID else {
             throw ProtocolError(code: .invalidRequest, message: "A session can only message sessions on its own host")
         }
-        guard params.to != params.sessionID else { throw ProtocolError(code: .invalidRequest, message: "A session can't message itself") }
         guard let sender = await store.session(params.sessionID), sender.status != .archived else {
             throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
         }
@@ -64,16 +72,27 @@ extension SessionManager {
         if let named = params.toAgent, !recipient.agents.contains(where: { $0.id == named }) {
             throw ProtocolError(code: .notFound, message: "Session \(PersonOnly.quoted(recipient.name, or: "that session")) has no open agent \(named)")
         }
-        let hops = (agentID ?? sender.soleAgent?.id).flatMap { messageHops[$0] }
+        let from = (agentID ?? sender.soleAgent?.id).flatMap { id in sender.agents.first { $0.id == id } }
+        let inside = recipient.id == sender.id
+        if inside {
+            guard let named = params.toAgent else {
+                throw ProtocolError(code: .invalidRequest, message: "Name the agent of your session the message is for (session_list shows them)")
+            }
+            guard let from, named != from.id else { throw ProtocolError(code: .invalidRequest, message: "An agent can't message itself") }
+        }
+        let hops = from.flatMap { messageHops[$0.id] }
+        let namesSender = inside || sender.agents.count > 1
         let message = SessionMessage(
             from: sender.id, fromName: sender.name, fromProject: await store.project(sender.projectID)?.name ?? "", to: recipient.id, text: text,
-            hops: (hops ?? -1) + 1, fromParent: recipient.parentID == sender.id, toAgent: params.toAgent
+            hops: (hops ?? -1) + 1, fromParent: recipient.parentID == sender.id, toAgent: params.toAgent,
+            fromAgent: namesSender ? from?.id : nil, fromAgentName: namesSender ? await optionalAgentName(from) : nil,
+            fromAdder: inside && recipient.agents.contains { $0.id == params.toAgent && $0.addedBy == from?.id }
         )
         if let hold = messageGuard.admit(sender: sender.id, hops: message.hops, at: messageElapsed()) {
             guard heldMessages.count < Self.maxHeldMessages else {
                 throw ProtocolError(code: .sessionBusy, message: "\(hold.reason) Too many messages already wait for the person.")
             }
-            holdMessage(message, recipientName: recipient.name, reason: hold.reason)
+            await holdMessage(message, recipient: recipient, reason: hold.reason)
             return SessionSent(status: .held, reason: hold.reason)
         }
         await enqueueMessage(message)
@@ -93,16 +112,33 @@ extension SessionManager {
 
     // MARK: Held
 
-    private func holdMessage(_ message: SessionMessage, recipientName: String, reason: String) {
+    private func holdMessage(_ message: SessionMessage, recipient: Session, reason: String) async {
         heldMessages[message.id] = message
         heldReasons[message.id] = reason
         heldOrder.append(message.id)
+        let held = await heldCard(message, recipient: recipient, reason: reason)
+        // Its recipient's agent may have closed while its name was read.
+        guard heldMessages[message.id] != nil else { return }
+        publishMessageEvent(.heldMessageHeld(held))
+    }
+
+    /// What the person sees of a held message: agents named alone inside one session, beside their session's name elsewhere.
+    private func heldCard(_ message: SessionMessage, recipient: Session, reason: String) async -> HeldSessionMessage {
         let excerpt = message.text.count > HeldSessionMessage.maxExcerptLength
             ? String(message.text.prefix(HeldSessionMessage.maxExcerptLength - 1)) + "…" : message.text
-        let held = HeldSessionMessage(
-            id: message.id, from: message.from, fromName: message.fromName, to: message.to, toName: recipientName, excerpt: excerpt, reason: reason
-        )
-        publishMessageEvent(.heldMessageHeld(held))
+        let toAgent = recipient.agents.count > 1 ? await optionalAgentName(recipient.agents.first { $0.id == message.toAgent }) : nil
+        func name(_ session: String, _ agent: String?) -> String {
+            guard let agent else { return session }
+            return message.isInside ? agent : "\(session) · \(agent)"
+        }
+        return HeldSessionMessage(
+            id: message.id, from: message.from, fromName: name(message.fromName, message.fromAgentName), to: message.to,
+            toName: name(recipient.name, toAgent), excerpt: excerpt, reason: reason)
+    }
+
+    private func optionalAgentName(_ agent: Agent?) async -> String? {
+        guard let agent else { return nil }
+        return await agentName(agent)
     }
 
     /// `session.heldMessage.answer` (person-only): release delivers the held message, else it is dropped. `notFound` when no
@@ -115,6 +151,9 @@ extension SessionManager {
         guard let recipient = await store.session(message.to), recipient.status != .archived, recipient.status != .missing else {
             throw ProtocolError(code: .notFound, message: "The session this message was for is gone")
         }
+        guard !message.isInside || recipient.agents.contains(where: { $0.id == message.toAgent }) else {
+            throw ProtocolError(code: .notFound, message: "The agent this message was for is gone")
+        }
         await enqueueMessage(message)
     }
 
@@ -123,12 +162,7 @@ extension SessionManager {
         var held: [HeldSessionMessage] = []
         for id in heldOrder {
             guard let message = heldMessages[id], let recipient = await store.session(message.to) else { continue }
-            let excerpt = message.text.count > HeldSessionMessage.maxExcerptLength
-                ? String(message.text.prefix(HeldSessionMessage.maxExcerptLength - 1)) + "…" : message.text
-            held.append(HeldSessionMessage(
-                id: id, from: message.from, fromName: message.fromName, to: message.to, toName: recipient.name, excerpt: excerpt,
-                reason: heldReasons[id] ?? ""
-            ))
+            held.append(await heldCard(message, recipient: recipient, reason: heldReasons[id] ?? ""))
         }
         return held
     }
@@ -171,11 +205,12 @@ extension SessionManager {
 
     private func deliverSessionMessages(to recipient: SessionID, agent: AgentID) async {
         await startWaitingTurn(on: agent, in: recipient) { current, live, project in
-            let messages = (sessionMessages[recipient] ?? []).filter { current.recipient(for: $0.toAgent) == agent }
-            guard !messages.isEmpty else { return }
+            var messages = (sessionMessages[recipient] ?? []).filter { current.recipient(for: $0.toAgent) == agent }
             let others = (sessionMessages[recipient] ?? []).filter { current.recipient(for: $0.toAgent) != agent }
             sessionMessages[recipient] = others.isEmpty ? nil : others
-            guard let prompt = await agents.continuationPrompt(SessionMessage.body(for: messages), for: live) else { return }
+            // One between two agents of this session whose recipient closed is for nobody else, least of all its sender.
+            messages.removeAll { $0.isInside && $0.toAgent != agent }
+            guard !messages.isEmpty, let prompt = await agents.continuationPrompt(SessionMessage.body(for: messages, toAdded: live.addedBy != nil), for: live) else { return }
             // The turn's own sends are one hop deeper than the deepest message that started it.
             messageHops[agent] = messages.map(\.hops).max() ?? 0
             do {

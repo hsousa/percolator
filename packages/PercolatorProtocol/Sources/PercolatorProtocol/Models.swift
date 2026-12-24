@@ -376,6 +376,9 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
     public var name: String?
     /// The daemon's own name for the agent, from its conversation's first prompt; nil before one. Added in 225 (#1454).
     public var title: String?
+    /// The agent of this session that added this one (`session.spawn` `asAgent`); nil when the person did, or the session was
+    /// made with it. It hears this agent's reports, needs-you and crashes. Added in 227 (#1454).
+    public var addedBy: AgentID?
     /// When the person last prompted this agent; nil when they never did (`Session.defaultAgent`). Added in 225 (#1454).
     public var promptedAt: Date?
     /// When a turn of this agent last started or ended; nil before one. Added in 225 (#1454).
@@ -394,8 +397,10 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         settings: AgentSettings? = nil, effective: AgentSettings? = nil, context: ContextUsage? = nil, runningTasks: Int? = nil,
         provider: ProviderID? = nil, turnStartedAt: Date? = nil, pendingRequest: PendingRequestSummary? = nil,
         modelProblem: AgentModelProblem? = nil, deliversMidTurn: Bool? = nil, accountID: AccountID? = nil, unread: Bool = false,
-        outcome: SessionOutcome? = nil, name: String? = nil, title: String? = nil, promptedAt: Date? = nil, activeAt: Date? = nil
+        outcome: SessionOutcome? = nil, name: String? = nil, title: String? = nil, promptedAt: Date? = nil, activeAt: Date? = nil,
+        addedBy: AgentID? = nil
     ) {
+        self.addedBy = addedBy
         self.id = id
         self.conversationID = conversationID
         self.previousConversationIDs = previousConversationIDs
@@ -423,6 +428,7 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
     fileprivate enum CodingKeys: String, CodingKey {
         case id, conversationID, previousConversationIDs, lastExit, turn, limit, settings, effective, context, runningTasks, provider
         case turnStartedAt, pendingRequest, modelProblem, deliversMidTurn, accountID, unread, outcome, name, title, promptedAt, activeAt
+        case addedBy
         /// Read only: the names before #220, still found in older state files and from older peers.
         case legacyConversationID = "claudeSessionID", legacyPreviousConversationIDs = "previousClaudeSessionIDs"
     }
@@ -456,6 +462,7 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         title = (try? container.decodeIfPresent(String.self, forKey: .title)) ?? nil
         promptedAt = (try? container.decodeIfPresent(Date.self, forKey: .promptedAt)) ?? nil
         activeAt = (try? container.decodeIfPresent(Date.self, forKey: .activeAt)) ?? nil
+        addedBy = (try? container.decodeIfPresent(AgentID.self, forKey: .addedBy)) ?? nil
         // Missing or null is Claude; any other non-string is an unknown provider (never Claude, never a failed file).
         if (try? container.decodeNil(forKey: .provider)) ?? true {
             provider = nil
@@ -490,6 +497,7 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         try container.encodeIfPresent(title, forKey: .title)
         try container.encodeIfPresent(promptedAt, forKey: .promptedAt)
         try container.encodeIfPresent(activeAt, forKey: .activeAt)
+        try container.encodeIfPresent(addedBy, forKey: .addedBy)
     }
 }
 

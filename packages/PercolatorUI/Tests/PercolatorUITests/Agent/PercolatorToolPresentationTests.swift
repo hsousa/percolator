@@ -106,6 +106,16 @@ import Testing
         #expect(content.body == "Session: mac:s2\nMessage:\n  done")
     }
 
+    @Test func theAgentToolsShowWhatTheyAskFor() {
+        let create = Self.card("agent_create", ["prompt": .string("go"), "provider": .string("codex"), "completion": .string("findings")])
+        #expect(create.question == "Allow an agent to be added to this session?")
+        #expect(create.body == "Provider: codex\nReport back:\n  findings\nPrompt:\n  go")
+        #expect(Self.card("agent_close", ["agent": .string("mac:a"), "stop_work": .bool(true)]).body == "Agent: mac:a\nStop its work: yes")
+        #expect(Self.card("session_send", ["agent": .string("mac:a"), "text": .string("hi")]).body == "Agent: mac:a\nMessage:\n  hi")
+        let plan = Self.card("session_plan", ["sessions": .array([.object(["title": .string("t"), "purpose": .string("p"), "agent": .bool(true)])])])
+        #expect(plan.body.contains("Agent in this session: yes"))
+    }
+
     /// #1120: a confirmed `done` says so on the card.
     @Test func aConfirmedReportShowsTheConfirm() {
         let content = Self.card("session_report", ["state": .string("done"), "summary": .string("shipped"), "confirm": .bool(true)])
@@ -335,6 +345,14 @@ import Testing
         ("session_send", ["session": .string("mac:s2")], "Sent a message to mac:s2"),
         ("session_stop", ["session": .string("mac:s2")], "Stopped mac:s2"),
         ("session_archive", ["session": .string("mac:s2")], "Archived mac:s2"),
+        ("session_plan", ["sessions": .array([.object(["agent": .bool(true)])])], "Planned 1 agent"),
+        ("session_plan", ["sessions": .array([.object(["agent": .bool(true)]), .object(["agent": .bool(true)])])], "Planned 2 agents"),
+        ("session_plan", ["sessions": .array([.object(["agent": .bool(true)]), .object([:])])], "Planned 2 sessions and agents"),
+        ("session_send", ["session": .string("mac:s2"), "agent": .string("mac:a2")], "Sent a message to mac:a2"),
+        ("agent_create", ["prompt": .string("Review it\nmore")], "Asked for an agent: Review it"),
+        ("agent_create", [:], "Asked for an agent"),
+        ("agent_close", ["agent": .string("mac:a2")], "Closed agent mac:a2"),
+        ("agent_close", [:], "Closed an agent"),
         ("browser_reload", [:], "Reloaded page"),
         ("simulator_button", ["button": .string("home")], "Pressed home"),
         ("simulator_run", ["steps": .array([.object(["action": .string("tap")]), .object(["action": .string("wait")])])], "Ran 2 simulator steps"),

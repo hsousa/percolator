@@ -7,7 +7,7 @@ import PercolatorProtocol
 /// answer first and send nothing. Tabs are named by references (`WorkspaceTab`): `diff`, `files`, `settings`,
 /// `agent:<id>`, `tasks:<id>`, `terminal:<id>`, `browser:<id>`, `simulator:<id>`, `preview:<id>`.
 public enum WorkspaceTools {
-    public static let all: [ToolDefinition] = [layout, open, close, move, reveal, region, rename, compact, report, plan, create, list, send, stop, archive]
+    public static let all: [ToolDefinition] = [layout, open, close, move, reveal, region, rename, compact, report, plan, create, list, send, stop, archive, createAgent, closeAgent]
 
     /// The `tab` argument of close/move/reveal. Etiquette lives in `MCPServer.instructions`.
     static let tabProperty: JSONValue = .object([
@@ -241,7 +241,7 @@ public enum WorkspaceTools {
             uncommitted changes or commits on neither the base branch nor a remote is not stored: the answer says what is \
             left; report `handoff`, or `done` again with `confirm` true when ending with that work left is intended. A report \
             replaces the ordinary "finished" notification for this turn and clears when the next turn starts. When this \
-            session was started by another one, this is also how the parent hears the outcome: `session_report` is the \
+            session was started by another one, or another agent added you to this session, this is also how it hears the outcome: `session_report` is the \
             completion channel, and you need no `session_send` for it. `summary` is one line (at most \(SessionOutcome.maxSummaryLength) characters).
             """,
         inputSchema: SimulatorTools.schema([
@@ -277,15 +277,16 @@ public enum WorkspaceTools {
     static let plan = ToolDefinition(
         name: "session_plan",
         description: """
-            Before starting more than one session with session_create, declare them here: the person approves the whole plan \
-            once instead of one card per session. `summary` is one line saying what the sessions are for; `sessions` lists each \
+            Before starting more than one session with session_create, or adding more than one agent with agent_create, declare them here: the person approves the whole plan \
+            once instead of one card each. `summary` is one line saying what the sessions are for; `sessions` lists each \
             one's `title` and `purpose` (one line each), and its `provider`, `model`, `project_root` or `project` if it won't \
-            use the defaults (`project`: another project added on this host, by id or name as session_list lists it); `mode` \
+            use the defaults (`project`: another project added on this host, by id or name as session_list lists it); `agent: true` declares an agent in this \
+            session, sharing its checkout, instead of a session; `mode` \
             says whether you will run them in `parallel` or `sequential` (one at a time). The answer comes at once: approved \
             (the person's settings allow plans) or waiting for the person, who answers in a later turn of yours. Once approved, \
-            each session_create matching an unstarted entry (same project, provider, model and workspace) starts at once. A new \
-            plan replaces what is left of the last one. Declare only what you mean to start, and only standalone work (see \
-            session_create).
+            each session_create matching an unstarted entry (same project, provider, model and workspace), or agent_create (same \
+            provider and model), starts at once. A new plan replaces what is left of the last one. Declare only what you mean to \
+            start, and as sessions only standalone work (see session_create).
             """,
         inputSchema: SimulatorTools.schema([
             "summary": .object(["type": .string("string"), "description": .string("One line: what the sessions are for.")]),
@@ -307,6 +308,9 @@ public enum WorkspaceTools {
                         "project": .object([
                             "type": .string("string"), "description": .string("Another project on this host, by id or name as session_list lists it."),
                         ]),
+                        "agent": .object([
+                            "type": .string("boolean"), "description": .string("An agent in this session (agent_create), not a session of its own."),
+                        ]),
                     ]),
                     "required": .array([.string("title"), .string("purpose")]),
                 ]),
@@ -321,7 +325,7 @@ public enum WorkspaceTools {
             throw ToolError("sessions must list 1...\(SpawnPlan.maxItems) sessions")
         }
         let drafts = try entries.map { entry -> (SpawnPlanDraftItem, String?) in
-            let item = try Arguments(entry, allowed: ["title", "purpose", "provider", "model", "project_root", "project"])
+            let item = try Arguments(entry, allowed: ["title", "purpose", "provider", "model", "project_root", "project", "agent"])
             let title = try item.string("title").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !title.isEmpty else { throw ToolError("every session needs a title") }
             func short(_ name: String) throws -> String? {
@@ -329,10 +333,15 @@ public enum WorkspaceTools {
                 guard value.utf8.count <= 256, !value.contains(where: \.isNewline) else { throw ToolError("\(name) must be one short line") }
                 return value
             }
+            let asAgent = try item.optionalBool("agent") == true
+            let projectRoot = try item.optionalBool("project_root"), project = try short("project")
+            guard !asAgent || (projectRoot == nil && project == nil) else {
+                throw ToolError("an agent works in this session's checkout: leave out project and project_root")
+            }
             return (SpawnPlanDraftItem(
                 title: title, purpose: try item.string("purpose"), provider: try short("provider").map { ProviderID(rawValue: $0) },
-                model: try short("model"), projectRoot: try item.optionalBool("project_root")
-            ), try short("project"))
+                model: try short("model"), projectRoot: projectRoot, asAgent: asAgent ? true : nil
+            ), project)
         }
         // One list for every named project, and only when one is named.
         let projects = drafts.contains { $0.1 != nil } ? try await context.listSessions().projects : nil
@@ -342,9 +351,14 @@ public enum WorkspaceTools {
             return draft
         }
         let plan = try await context.planSessions(summary: summary, mode: mode, items: items)
-        let count = "\(plan.items.count) session\(plan.items.count == 1 ? "" : "s")"
+        let agents = plan.items.count(where: \.isAgent), sessions = plan.items.count - agents
+        var counts: [String] = []
+        if sessions > 0 { counts.append("\(sessions) session\(sessions == 1 ? "" : "s")") }
+        if agents > 0 { counts.append("\(agents) agent\(agents == 1 ? "" : "s")") }
+        let count = counts.joined(separator: " and ")
         if plan.state == .approved {
-            return ToolResult(text: "Plan approved (\(count)): the person's settings allow it. Start each with session_create.")
+            let how = agents == 0 ? "session_create" : sessions == 0 ? "agent_create" : "session_create or agent_create"
+            return ToolResult(text: "Plan approved (\(count)): the person's settings allow it. Start each with \(how).")
         }
         return ToolResult(text: "Plan of \(count) is waiting for the person; you'll hear their answer in a later turn. Carry on with other work meanwhile.")
     }
@@ -358,11 +372,11 @@ public enum WorkspaceTools {
             work that stands on its own: it can be finished, checked and landed by itself (its own issue or fix), like an \
             unrelated bug you found or an independent part of a bigger job. Its result comes back as its own branch or commit, \
             never as edits to your files. To spread work on your current branch (parallel edits, research, review), use your own \
-            sub-agents, which share your checkout. Starting several? Declare them first with session_plan. The person decides: a \
+            sub-agents, which share your checkout, or agent_create for an agent the person can follow in a tab of its own. Starting several? Declare them first with session_plan. The person decides: a \
             session your approved plan covers (same project, provider, model and workspace) starts at once; otherwise the request waits \
             for the person and the answer comes in a later turn of yours (the call itself never waits). Don't use it for work \
             that belongs in this session. `prompt` is the new agent's whole task, written so it needs no other context. A session \
-            made this way can't create sessions itself, and only a limited number may be unfinished at once. `base` is the branch to start \
+            made this way can't create sessions itself (it can add agents), and only a limited number may be unfinished at once. `base` is the branch to start \
             from (default: the project's default branch), `project_root: true` works in the project folder instead of a new \
             worktree, `provider` picks another agent (default: this session's), `project` starts it in another project added on this \
             host, by id or name as session_list lists it (default: this session's project; `base` is that project's branch). `model` and `effort` choose the new agent's model and \
@@ -386,26 +400,8 @@ public enum WorkspaceTools {
         ], required: ["prompt"])
     ) { arguments, context in
         let args = try Arguments(arguments, allowed: ["prompt", "base", "project_root", "provider", "model", "effort", "completion", "project"])
-        let prompt = try args.string("prompt").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty, prompt.utf8.count <= SessionSpawnParams.maxPromptBytes else {
-            throw ToolError("prompt must be 1...\(SessionSpawnParams.maxPromptBytes) bytes")
-        }
-        func oneLine(_ name: String) throws -> String? {
-            guard let value = try args.optionalString(name) else { return nil }
-            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard trimmed.utf8.count <= 256, !trimmed.contains(where: { $0.isNewline || $0.asciiValue.map { $0 < 32 } == true }) else {
-                throw ToolError("\(name) must be one short line")
-            }
-            return trimmed.isEmpty ? nil : trimmed
-        }
-        var completion: String?
-        if let raw = try args.optionalString("completion") {
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard trimmed.utf8.count <= SessionSpawnParams.maxCompletionBytes else {
-                throw ToolError("completion must be at most \(SessionSpawnParams.maxCompletionBytes) bytes")
-            }
-            completion = trimmed.isEmpty ? nil : trimmed
-        }
+        let prompt = try spawnPrompt(args), completion = try spawnCompletion(args)
+        func oneLine(_ name: String) throws -> String? { try WorkspaceTools.oneLine(name, args) }
         var project: ProjectID?
         if let name = try oneLine("project") { project = try ProjectChoice.resolve(name, in: try await context.listSessions().projects) }
         let spawned = try await context.spawnSession(
@@ -421,13 +417,126 @@ public enum WorkspaceTools {
         }
     }
 
+    /// `prompt` of `session_create` and `agent_create`.
+    private static func spawnPrompt(_ args: Arguments) throws -> String {
+        let prompt = try args.string("prompt").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty, prompt.utf8.count <= SessionSpawnParams.maxPromptBytes else {
+            throw ToolError("prompt must be 1...\(SessionSpawnParams.maxPromptBytes) bytes")
+        }
+        return prompt
+    }
+
+    /// Their `completion`; blank is none.
+    private static func spawnCompletion(_ args: Arguments) throws -> String? {
+        guard let trimmed = try args.optionalString("completion")?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        guard trimmed.utf8.count <= SessionSpawnParams.maxCompletionBytes else {
+            throw ToolError("completion must be at most \(SessionSpawnParams.maxCompletionBytes) bytes")
+        }
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// An optional one-line argument; blank is none.
+    private static func oneLine(_ name: String, _ args: Arguments) throws -> String? {
+        guard let trimmed = try args.optionalString(name)?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        guard trimmed.utf8.count <= 256, !trimmed.contains(where: { $0.isNewline || $0.asciiValue.map { $0 < 32 } == true }) else {
+            throw ToolError("\(name) must be one short line")
+        }
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// `agent_create` (#1454, ADR 0056): an agent in this session, under `session_create`'s plan, policy and cap.
+    static let createAgent = ToolDefinition(
+        name: "agent_create",
+        description: """
+            Add an agent to this session: it works beside you in this same checkout, in a tab of its own where the person can \
+            follow and prompt it. Use it for work on what is here that deserves its own conversation (a review by another \
+            provider, a long investigation while you go on); for short helpers use your own sub-agents, and for work that \
+            lands by itself session_create. You both edit the same files: split the work so you don't touch the same ones. \
+            The person decides: an agent your approved plan covers (session_plan with `agent: true`; same provider and model) \
+            starts at once; otherwise the request waits for the person and the answer comes in a later turn of yours (the call \
+            itself never waits). `prompt` is its whole task, written so it needs no other context: it knows nothing of your \
+            conversation. `provider` picks another agent (default: yours); `model` and `effort` default to the host's, not \
+            yours; its permissions are never looser than yours. `completion` is what you want back when it is done: it puts it \
+            in its `session_report`, which reaches you. You also hear when it needs the person or crashes; to tell it more use \
+            `session_send` with its `agent` id, and `agent_close` when you are done with it. It can't add agents or create \
+            sessions itself, and only a limited number may be unfinished at once.
+            """,
+        inputSchema: SimulatorTools.schema([
+            "prompt": .object(["type": .string("string"), "description": .string("The task for the new agent.")]),
+            "provider": .object(["type": .string("string"), "description": .string("Agent provider id, e.g. claude or codex (default: yours).")]),
+            "model": .object(["type": .string("string"), "description": .string("Model for the new agent (default: the host default, not yours).")]),
+            "effort": .object(["type": .string("string"), "description": .string("Effort level for the new agent, as the provider lists them, e.g. low, medium, high.")]),
+            "completion": .object([
+                "type": .string("string"),
+                "description": .string("What you want back when it is done (e.g. the findings). It goes in its session_report."),
+            ]),
+        ], required: ["prompt"])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["prompt", "provider", "model", "effort", "completion"])
+        let added = try await context.addAgent(
+            prompt: try spawnPrompt(args), provider: try oneLine("provider", args), model: try oneLine("model", args),
+            effort: try oneLine("effort", args), completion: try spawnCompletion(args))
+        switch added {
+        case let .created(id, name, problem):
+            let named = name.map { " \"\(SimulatorFormat.sanitized($0, max: 200))\"" } ?? ""
+            if let problem {
+                return ToolResult(text: "Added agent \(id)\(named), but its prompt didn't start: \(SimulatorFormat.sanitized(problem, max: 400)). Send it the task with session_send, or close it with agent_close.")
+            }
+            return ToolResult(text: "Added agent \(id)\(named) to this session; it is working on the prompt.")
+        case .pending:
+            return ToolResult(text: "Waiting for the person to allow this agent; you'll hear their answer (and the new agent's id) in a later turn. Carry on meanwhile.")
+        }
+    }
+
+    /// `agent_close` (#1454): closes an agent this one added.
+    static let closeAgent = ToolDefinition(
+        name: "agent_close",
+        description: """
+            Close an agent you added to this session with agent_create (find ids with `session_list`); never another one. \
+            Refused while it works, unless `stop_work` is true, which stops it. The person can reopen it.
+            """,
+        inputSchema: SimulatorTools.schema([
+            "agent": .object(["type": .string("string"), "description": .string("The agent's id as session_list shows it (host:local).")]),
+            "stop_work": .object(["type": .string("boolean"), "description": .string("Close it even while it works, stopping it.")]),
+        ], required: ["agent"])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["agent", "stop_work"])
+        let agent = try agentReference(args.string("agent"))
+        do {
+            try await context.closeAgent(agent, stopWork: try args.optionalBool("stop_work") ?? false)
+        } catch let error as ToolError where error.code == .workRunning {
+            throw ToolError("\(agent) is still working: wait for its report, or close it with `stop_work: true`", code: .workRunning)
+        }
+        return ToolResult(text: "Closed \(agent).")
+    }
+
+    private static func agentReference(_ raw: String) throws -> String {
+        let agent = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard AgentID(string: agent) != nil else { throw ToolError("agent must be an agent id as session_list shows it (host:local)") }
+        return agent
+    }
+
+    /// `session_list`'s lines for the agents of `digest`: always this session's (the one holding the caller), another's when
+    /// it has several.
+    private static func agentLines(_ digest: SessionDigest) -> [String] {
+        guard let agents = digest.agents, agents.count > 1 || agents.contains(where: { $0.isCaller == true }) else { return [] }
+        return agents.map { agent in
+            var line = "  agent \(agent.id) \"\(SimulatorFormat.sanitized(agent.name ?? agent.provider.rawValue, max: 120))\" (\(SimulatorFormat.sanitized(agent.provider.rawValue, max: 32))) [\(agent.turn == nil ? "idle" : "working")]"
+            if agent.isCaller == true { line += " (you)" }
+            if agent.isAddedByCaller == true { line += " (added by you)" }
+            if let outcome = agent.outcome { line += " reported \(outcome.state.rawValue): \(SimulatorFormat.sanitized(outcome.summary, max: SessionOutcome.maxSummaryLength))" }
+            return line
+        }
+    }
+
     /// `session_list` (#701, ADR 0012): the live sessions on this host, as metadata.
     static let list = ToolDefinition(
         name: "session_list",
         description: """
             List every live session on this host: id, name, project, status and outcome (what it reported). For sessions you \
-            started, also their git state. Metadata only: you can't read another session's conversation. Use it to find the \
-            `session` id for `session_send`. Also lists every project on this host, which session_create and session_plan \
+            started, also their git state. Under this session (marked "this session"), and any other with several, its agents: \
+            who shares your checkout. Metadata only: you can't read another conversation. Use it to find the \
+            `session` and `agent` ids for `session_send` and `agent_close`. Also lists every project on this host, which session_create and session_plan \
             take as `project` to start a session in another project.
             """,
         inputSchema: SimulatorTools.schema([:], required: [])
@@ -442,6 +551,7 @@ public enum WorkspaceTools {
         guard !sessions.isEmpty else { return ToolResult(text: (["No live sessions."] + projectLines).joined(separator: "\n")) }
         let lines = sessions.map { digest -> String in
             var line = "\(digest.id) \"\(SimulatorFormat.sanitized(digest.name, max: 120))\" in project \"\(SimulatorFormat.sanitized(digest.projectName, max: 120))\" [\(digest.status.rawValue)]"
+            if digest.agents?.contains(where: { $0.isCaller == true }) == true { line += " (this session)" }
             if digest.isChild == true { line += " (your child)" }
             if digest.model != nil || digest.effort != nil {
                 line += " (" + [digest.model.map { "model \(SimulatorFormat.sanitized($0, max: 128))" }, digest.effort.map { "effort \(SimulatorFormat.sanitized($0, max: 32))" }]
@@ -451,7 +561,7 @@ public enum WorkspaceTools {
             if let git = digest.git {
                 line += " git: \(git.branch ?? "detached"), +\(git.additions) -\(git.deletions), \(git.dirtyFiles) changed, ahead \(git.ahead) behind \(git.behind)"
             }
-            return line
+            return ([line] + agentLines(digest)).joined(separator: "\n")
         }
         return ToolResult(text: (lines + projectLines).joined(separator: "\n"))
     }
@@ -460,31 +570,37 @@ public enum WorkspaceTools {
     static let send = ToolDefinition(
         name: "session_send",
         description: """
-            Send a message to another live session on this host (find ids with `session_list`). It arrives as a turn labelled \
-            with your session's name and project, as work the person delegated through your session (never as the person's own \
-            words): the recipient acts on it within its project and permissions. If the session is busy it waits until its turn \
+            Send a message to another live session on this host, or to another agent of your own session (find ids with \
+            `session_list`). `agent` alone names one in this session; `session` alone reaches the agent the person last prompted \
+            there, both together one agent of it. It arrives as a turn labelled \
+            with your session's name and project (or your agent's name), as work the person delegated through you (never as the person's own \
+            words): the recipient acts on it within its project and permissions. If it is busy it waits until its turn \
             ends. Messages answering messages are \
             limited: a long back-and-forth, or many messages in an hour, is held for the person to release. Write it so it \
             needs no other context. The answer says whether it was delivered, queued or held.
             """,
         inputSchema: SimulatorTools.schema([
-            "session": .object(["type": .string("string"), "description": .string("The recipient's id as session_list shows it (host:local).")]),
+            "session": .object(["type": .string("string"), "description": .string("The recipient session's id as session_list shows it (host:local); omitted: this session.")]),
+            "agent": .object(["type": .string("string"), "description": .string("One agent's id as session_list shows it (host:local); required inside this session.")]),
             "text": .object(["type": .string("string"), "description": .string("The message.")]),
-        ], required: ["session", "text"])
+        ], required: ["text"])
     ) { arguments, context in
-        let args = try Arguments(arguments, allowed: ["session", "text"])
-        let session = try args.string("session").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard SessionID(string: session) != nil else { throw ToolError("session must be a session id as session_list shows it (host:local)") }
+        let args = try Arguments(arguments, allowed: ["session", "agent", "text"])
+        let session = try args.optionalString("session")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let agent = try args.optionalString("agent").map(agentReference)
+        guard session != nil || agent != nil else { throw ToolError("name the recipient: session, agent or both, as session_list shows them") }
+        guard session.map({ SessionID(string: $0) != nil }) ?? true else { throw ToolError("session must be a session id as session_list shows it (host:local)") }
         let text = try args.string("text").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.utf8.count <= SessionSendParams.maxTextBytes else {
             throw ToolError("text must be 1...\(SessionSendParams.maxTextBytes) bytes")
         }
-        let sent = try await context.sendSession(to: session, text: text)
+        let sent = try await context.sendSession(to: session, agent: agent, text: text)
+        let recipient = agent ?? session ?? ""
         switch sent.status {
-        case .delivered: return ToolResult(text: "Delivered to \(session): its agent is working on it.")
-        case .queued: return ToolResult(text: "Queued for \(session): it is busy and gets the message when its turn ends.")
-        case .held: return ToolResult(text: "Held for the person: \(sent.reason ?? "a limit on messages between sessions"). \(session) hears nothing unless they release it.")
-        case .unknown: return ToolResult(text: "Sent to \(session).")
+        case .delivered: return ToolResult(text: "Delivered to \(recipient): \(agent == nil ? "its agent" : "it") is working on it.")
+        case .queued: return ToolResult(text: "Queued for \(recipient): it is busy and gets the message when its turn ends.")
+        case .held: return ToolResult(text: "Held for the person: \(sent.reason ?? "a limit on messages between sessions"). \(recipient) hears nothing unless they release it.")
+        case .unknown: return ToolResult(text: "Sent to \(recipient).")
         }
     }
 

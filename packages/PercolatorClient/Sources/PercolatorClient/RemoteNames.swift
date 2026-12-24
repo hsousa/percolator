@@ -38,7 +38,7 @@ enum RemoteNames {
         case .project(let project): .project(clean(project))
         case .session(let session): .session(clean(session))
         case .agent(let agent): .agent(clean(agent))
-        case .sessionCreated(let created): .sessionCreated(SessionCreated(session: clean(created.session), promptError: created.promptError))
+        case .sessionCreated(let created): .sessionCreated(SessionCreated(session: clean(created.session), promptError: created.promptError, agentID: created.agentID))
         case .sidebarLayout(let layout): .sidebarLayout(clean(layout))
         case .accounts(let accounts): .accounts(accounts.map(clean))
         case .account(let account): .account(clean(account))

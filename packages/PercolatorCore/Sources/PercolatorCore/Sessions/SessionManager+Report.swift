@@ -22,12 +22,14 @@ extension SessionManager {
             throw ProtocolError(code: .notFound, message: "No agent \(reporter) in session \(params.sessionID)")
         }
         guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "The session is archived") }
-        if params.state == .done, params.confirm != true, let pending = await pendingWork(of: current), !pending.isEmpty {
+        // An agent another one added shares that one's checkout, whose changes are not its own to answer for (#1454).
+        let isAdded = current.agents.contains { $0.id == reporter && $0.addedBy != nil }
+        if params.state == .done, params.confirm != true, !isAdded, let pending = await pendingWork(of: current), !pending.isEmpty {
             throw ProtocolError(code: .reportUnconfirmed, message: Self.unconfirmedMessage(pending, worktree: current.workspace != .root))
         }
         let outcome = SessionOutcome(state: params.state, summary: summary, at: now())
         let stored = try await storeReport(outcome, by: reporter, in: params.sessionID)
-        await noteChildReported(outcome, by: stored)
+        await noteChildReported(outcome, by: reporter, in: stored)
         await noteReported(outcome.state, by: reporter, in: stored)
         return stored
     }

@@ -346,7 +346,11 @@ public enum ProtocolVersion {
 ///      `Session.parentAgentID`, `SpawnPlan.agentID`, `SpawnPlanItem.agentID`, `HostNotification.agentID`,
 ///      `SessionSendParams.toAgent` (all optional)
     /// 226: `NotificationsSubscribeParams.viewingAgents` (optional, strict), the agents whose tabs a client shows (#1454)
-    public static let current = 226
+    /// 227: agents adding agents (#1454, ADR 0056): `SpawnWorkspaceKind.session`, `SessionSpawnParams.asAgent` and
+    ///      `SpawnPlanDraftItem.asAgent` (optional, strict) ask for an agent in the asking session itself, `SessionCreated.agentID`
+    ///      (optional) names it, `Agent.addedBy` (optional) the agent that added it; `SessionDigest.agents` (`AgentDigest`, optional,
+    ///      lossy); a tool may send `agent.close` for an agent its own one added, and `session.send` inside its own session
+    public static let current = 227
     /// The first version whose Mac app draws `panel.render` (#1427, ADR 0052).
     public static let panelRender = 211
     /// The first version whose daemon takes a project's own values for host and bundled panels (#1516).

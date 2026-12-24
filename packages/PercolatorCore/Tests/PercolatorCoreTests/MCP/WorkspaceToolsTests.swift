@@ -12,7 +12,7 @@ import PercolatorProtocol
     static let terminal = TerminalID(host: host, local: "t9")
     static let browser = BrowserTabID(host: host, local: "b1")
 
-    static let workspaceToolNames = ["workspace_layout", "workspace_open", "workspace_close", "workspace_move", "workspace_reveal", "workspace_region", "session_rename", "session_compact", "session_report", "session_plan", "session_create", "session_list", "session_send", "session_stop", "session_archive"]
+    static let workspaceToolNames = ["workspace_layout", "workspace_open", "workspace_close", "workspace_move", "workspace_reveal", "workspace_region", "session_rename", "session_compact", "session_report", "session_plan", "session_create", "session_list", "session_send", "session_stop", "session_archive", "agent_create", "agent_close"]
 
     private func run(_ context: FakeToolContext, _ tool: String, _ arguments: String = "{}") async -> (text: String?, isError: Bool?) {
         let harness = MCPHarness(context: context)
@@ -24,7 +24,7 @@ import PercolatorProtocol
     @Test func theRegistryServesTheWorkspaceToolsBeforeTheDiskTools() async throws {
         #expect(ToolRegistry.workspace().tools.map(\.name) == Self.workspaceToolNames)
         let served = MCPLaunch.registry.tools.map(\.name)
-        #expect(Array(served.suffix(26)) == Self.workspaceToolNames + DiskToolsTests.diskToolNames + HistoryToolsTests.historyToolNames
+        #expect(Array(served.suffix(28)) == Self.workspaceToolNames + DiskToolsTests.diskToolNames + HistoryToolsTests.historyToolNames
             + EditorToolsTests.editorToolNames + ProjectToolsTests.projectToolNames + PanelToolsTests.panelToolNames)
         let harness = MCPHarness(registry: .workspace(), context: FakeToolContext())
         let tools = try #require(await harness.call(id: 1, method: "tools/list")?["result"]?["tools"]?.arrayValue)

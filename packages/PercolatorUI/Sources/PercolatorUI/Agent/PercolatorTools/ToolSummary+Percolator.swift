@@ -21,7 +21,7 @@ extension PercolatorTool {
         case .workspaceLayout, .workspaceOpen, .workspaceClose, .workspaceMove, .workspaceReveal, .workspaceRegion:
             .workspace
         case .sessionRename, .sessionCompact, .sessionReport, .sessionPlan, .sessionCreate, .sessionList, .sessionSend,
-             .sessionStop, .sessionArchive:
+             .sessionStop, .sessionArchive, .agentCreate, .agentClose:
             .sessions
         case .diskUsage, .diskPrune:
             .disk
@@ -254,8 +254,14 @@ extension ToolSummary {
     }
 
     private static func sessionTitle(_ tool: PercolatorTool, _ arguments: PercolatorArguments) -> String {
-        let session = arguments.long("session")
+        let session = arguments.long("session"), agent = arguments.long("agent")
+        let prompt = arguments.input["prompt"]?.stringValue?.split(whereSeparator: \.isNewline).first
+            .map { oneLine(String($0), limit: PercolatorArguments.longLimit) }
         switch tool {
+        case .agentCreate:
+            return prompt.map { String(localized: "Asked for an agent: \($0)", bundle: #bundle) } ?? String(localized: "Asked for an agent", bundle: #bundle)
+        case .agentClose:
+            return agent.map { String(localized: "Closed agent \($0)", bundle: #bundle) } ?? String(localized: "Closed an agent", bundle: #bundle)
         case .sessionRename:
             return arguments.long("title").map { String(localized: "Renamed session to \($0)", bundle: #bundle) }
                 ?? String(localized: "Renamed session", bundle: #bundle)
@@ -264,20 +270,23 @@ extension ToolSummary {
             return arguments.short("state").map { String(localized: "Reported session \($0)", bundle: #bundle) }
                 ?? String(localized: "Reported session", bundle: #bundle)
         case .sessionPlan:
-            guard let count = arguments.input["sessions"]?.arrayValue?.count else {
+            guard let planned = arguments.input["sessions"]?.arrayValue else {
                 return String(localized: "Planned sessions", bundle: #bundle)
+            }
+            let count = planned.count, agents = planned.count { $0["agent"]?.boolValue == true }
+            if agents > 0 {
+                guard agents == count else { return String(localized: "Planned \(count) sessions and agents", bundle: #bundle) }
+                return count == 1 ? String(localized: "Planned 1 agent", bundle: #bundle) : String(localized: "Planned \(count) agents", bundle: #bundle)
             }
             return count == 1 ? String(localized: "Planned 1 session", bundle: #bundle)
                 : String(localized: "Planned \(count) sessions", bundle: #bundle)
         case .sessionCreate:
             // "Asked": the person may still have to allow it.
-            let prompt = arguments.input["prompt"]?.stringValue?.split(whereSeparator: \.isNewline).first
-                .map { oneLine(String($0), limit: PercolatorArguments.longLimit) }
             return prompt.map { String(localized: "Asked for a session: \($0)", bundle: #bundle) }
                 ?? String(localized: "Asked for a session", bundle: #bundle)
         case .sessionList: return String(localized: "Listed sessions", bundle: #bundle)
         case .sessionSend:
-            return session.map { String(localized: "Sent a message to \($0)", bundle: #bundle) }
+            return (agent ?? session).map { String(localized: "Sent a message to \($0)", bundle: #bundle) }
                 ?? String(localized: "Sent a message", bundle: #bundle)
         case .sessionStop:
             return session.map { String(localized: "Stopped \($0)", bundle: #bundle) } ?? String(localized: "Stopped session", bundle: #bundle)

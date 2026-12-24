@@ -139,6 +139,12 @@ An agent's tab shows its provider's icon while the agent rests. Otherwise the ic
 
 Agents in one session share the same files, so two of them can edit the same file. To keep their work apart, use a session with its own worktree for each.
 
+### Agents that add agents
+
+An agent can add another agent to its own session, for example to split up work on the same branch or to get a review from another provider. It asks first, on the same card and with the same project setting as [child sessions](#child-sessions). The added agent never gets a looser permission mode than the agent that added it, and it can't add agents or start sessions itself.
+
+Agents in one session can send each other messages. The one that added an agent hears when it reports, needs you or crashes, and it can close only the agents it added. You can prompt or close any of them yourself.
+
 ## Child sessions
 
 An agent can start side-quest sessions of its own. A child gets its own worktree and runs its own agent. It reports back to the session that started it.

@@ -21,6 +21,7 @@ public enum PercolatorTool: String, CaseIterable, Sendable {
     case sessionRename = "session_rename", sessionCompact = "session_compact", sessionReport = "session_report"
     case sessionPlan = "session_plan", sessionCreate = "session_create", sessionList = "session_list"
     case sessionSend = "session_send", sessionStop = "session_stop", sessionArchive = "session_archive"
+    case agentCreate = "agent_create", agentClose = "agent_close"
 
     case diskUsage = "disk_usage", diskPrune = "disk_prune"
 

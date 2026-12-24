@@ -20,6 +20,8 @@ public enum SpawnWorkspaceKind: String, Codable, Hashable, Sendable {
     /// A new worktree (a non-git project's children always work in the root).
     case worktree
     case root
+    /// No new session: an agent in the asking session itself, sharing its checkout (227, #1454, ADR 0056).
+    case session
 }
 
 /// Whether the agent says it will run a plan's sessions at once or one after another: shown, never enforced.
@@ -43,7 +45,7 @@ public struct SpawnPlanItem: Codable, Hashable, Sendable, Identifiable {
     public var workspace: SpawnWorkspaceKind
     /// The project the child works in when it isn't the parent's (160, #1132, ADR 0034); nil = the parent's project.
     public var projectID: ProjectID?
-    /// The child that spent this item; nil while unspent.
+    /// The child that spent this item (for an agent item, the asking session itself); nil while unspent.
     public var childID: SessionID?
     /// An implicit item's (a `session.spawn` with no plan item to spend) full request, kept so the daemon can start it on
     /// Allow. Persistence only: decoded, encoded only under `persistsSpawnRequests`; clients see `promptExcerpt`.
@@ -74,6 +76,8 @@ public struct SpawnPlanItem: Codable, Hashable, Sendable, Identifiable {
     public var isSpent: Bool { childID != nil }
     /// An item the daemon starts itself on Allow (it carries the agent's request).
     public var isImplicit: Bool { request != nil }
+    /// An agent in the asking session, not a session of its own.
+    public var isAgent: Bool { workspace == .session }
 
     private enum CodingKeys: String, CodingKey { case id, title, purpose, provider, model, workspace, projectID, childID, request, promptExcerpt, agentID }
 
@@ -204,10 +208,14 @@ public struct SpawnPlanDraftItem: Codable, Hashable, Sendable {
     public var projectRoot: Bool?
     /// Another project added on this host for the child (160, #1132, ADR 0034); nil = the parent's.
     public var projectID: ProjectID?
+    /// An agent in the asking session, sharing its checkout, instead of a new session (227, #1454).
+    public var asAgent: Bool?
 
     public init(
-        title: String, purpose: String, provider: ProviderID? = nil, model: String? = nil, projectRoot: Bool? = nil, projectID: ProjectID? = nil
+        title: String, purpose: String, provider: ProviderID? = nil, model: String? = nil, projectRoot: Bool? = nil, projectID: ProjectID? = nil,
+        asAgent: Bool? = nil
     ) {
+        self.asAgent = asAgent
         self.title = title
         self.purpose = purpose
         self.provider = provider
@@ -260,11 +268,15 @@ public struct SessionSpawnParams: Codable, Hashable, Sendable {
     public var completion: String?
     /// Another project added on this host for the child (160, #1132, ADR 0034); nil = the parent's. `base` resolves in its repo.
     public var projectID: ProjectID?
+    /// Add an agent to the asking session, sharing its checkout, instead of starting a session (227, #1454, ADR 0056): `base`,
+    /// `projectRoot` and `projectID` are refused with it.
+    public var asAgent: Bool?
 
     public init(
         sessionID: SessionID, prompt: String, base: String? = nil, projectRoot: Bool? = nil, provider: ProviderID? = nil,
-        model: String? = nil, effort: String? = nil, completion: String? = nil, projectID: ProjectID? = nil
+        model: String? = nil, effort: String? = nil, completion: String? = nil, projectID: ProjectID? = nil, asAgent: Bool? = nil
     ) {
+        self.asAgent = asAgent
         self.projectID = projectID
         self.sessionID = sessionID
         self.prompt = prompt
@@ -276,7 +288,7 @@ public struct SessionSpawnParams: Codable, Hashable, Sendable {
         self.completion = completion
     }
 
-    private enum CodingKeys: String, CodingKey { case sessionID, prompt, base, projectRoot, provider, model, effort, completion, projectID }
+    private enum CodingKeys: String, CodingKey { case sessionID, prompt, base, projectRoot, provider, model, effort, completion, projectID, asAgent }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -289,6 +301,7 @@ public struct SessionSpawnParams: Codable, Hashable, Sendable {
         effort = try container.decodeIfPresent(String.self, forKey: .effort)
         completion = (try? container.decodeIfPresent(String.self, forKey: .completion)).flatMap { $0.isEmpty ? nil : $0 }
         projectID = try container.decodeIfPresent(ProjectID.self, forKey: .projectID)
+        asAgent = try container.decodeIfPresent(Bool.self, forKey: .asAgent)
     }
 }
 

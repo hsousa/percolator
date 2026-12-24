@@ -48,9 +48,13 @@ public protocol ToolContext: Sendable {
     func planSessions(summary: String, mode: SpawnPlanMode, items: [SpawnPlanDraftItem]) async throws -> SpawnPlan
     /// `session.list` (#701): every live session on this host, metadata only. Resent after a lost connection: it only reads.
     func listSessions() async throws -> SessionDigests
-    /// `session.send` (#701): messages the live session `to` (`host:local`). Never resent after a lost connection: the first
-    /// request may have been delivered.
-    func sendSession(to: String, text: String) async throws -> SessionSent
+    /// `session.send` (#701): messages the live session `to` (`host:local`; nil = this one, #1454), its agent `agent` when named.
+    /// Never resent after a lost connection: the first request may have been delivered.
+    func sendSession(to: String?, agent: String?, text: String) async throws -> SessionSent
+    /// `session.spawn` `asAgent` (#1454): asks for an agent in this session. Never resent, as `spawnSession`.
+    func addAgent(prompt: String, provider: String?, model: String?, effort: String?, completion: String?) async throws -> AddedAgent
+    /// `agent.close` (#1454) of an agent this one added; `stopWork` also while it works. Never resent.
+    func closeAgent(_ id: String, stopWork: Bool) async throws
     /// `session.stop` (#702): interrupts the turn of a child session this one created. Resent after a lost connection
     /// (stopping twice is the same as once).
     func stopSession(_ id: String) async throws
@@ -206,6 +210,13 @@ public struct ArchivedSession: Sendable, Equatable {
 /// the session's pending plan for the person.
 public enum SpawnedSession: Sendable, Equatable {
     case created(id: String, name: String)
+    case pending(planID: String)
+}
+
+/// What `agent_create` did (#1454): the agent it added (`problem`: why its prompt didn't start), or the request waiting in the
+/// session's pending plan for the person.
+public enum AddedAgent: Sendable, Equatable {
+    case created(id: String, name: String?, problem: String? = nil)
     case pending(planID: String)
 }
 

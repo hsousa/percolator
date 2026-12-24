@@ -175,6 +175,8 @@ import Testing
         #expect(AgentNoteLog.isCommand("/compact"))
         #expect(AgentNoteLog.isCommand("  /ptr:issue 758 \n"))
         #expect(!AgentNoteLog.isCommand("fix /tmp/x"))
+        #expect(AgentNoteLog.isCommand("/code-review" + SessionManager.completionInstruction("the findings", forAgent: true)))
+        #expect(!AgentNoteLog.isCommand("review it" + SessionManager.completionInstruction("the findings")))
         #expect(!AgentNoteLog.isCommand("/compact\nthen more"))
     }
 

@@ -162,11 +162,41 @@ public actor DaemonSession: ToolContext {
     }
 
     /// `session.send` from this session (#701). Never resent: a lost answer may hide a delivered message.
-    public func sendSession(to: String, text: String) async throws -> SessionSent {
-        guard let target = SessionID(string: to) else { throw ToolError("session must be a session id as session_list shows it (host:local)") }
-        let response = try await send(.sessionSend(SessionSendParams(sessionID: sessionID, to: target, text: text)), resend: false, what: "session_send", lost: .session)
+    public func sendSession(to: String?, agent: String?, text: String) async throws -> SessionSent {
+        guard let target = to.map({ SessionID(string: $0) }) ?? sessionID else {
+            throw ToolError("session must be a session id as session_list shows it (host:local)")
+        }
+        let named = try agent.map(Self.agentID)
+        let response = try await send(.sessionSend(SessionSendParams(sessionID: sessionID, to: target, text: text, toAgent: named)), resend: false, what: "session_send", lost: .session)
         guard case .sessionSent(let sent) = response else { throw Self.unexpected(response) }
         return sent
+    }
+
+    /// `session.spawn` `asAgent` from this session (#1454). Never resent: a lost answer may hide an agent already added.
+    public func addAgent(prompt: String, provider: String?, model: String?, effort: String?, completion: String?) async throws -> AddedAgent {
+        let params = SessionSpawnParams(
+            sessionID: sessionID, prompt: prompt, provider: provider.map { ProviderID(rawValue: $0) }, model: model, effort: effort,
+            completion: completion, asAgent: true)
+        let response = try await send(.sessionSpawn(params), resend: false, what: "agent_create", lost: .agent)
+        switch response {
+        case .sessionCreated(let created):
+            guard let id = created.agentID else { throw Self.unexpected(response) }
+            return .created(id: id.description, name: created.session.name(of: id), problem: created.promptError?.message)
+        case .spawnPending(let pending): return .pending(planID: pending.planID)
+        default: throw Self.unexpected(response)
+        }
+    }
+
+    /// `agent.close` (#1454). Never resent: a second close of a closed agent is refused as unknown.
+    public func closeAgent(_ id: String, stopWork: Bool) async throws {
+        let params = AgentCloseParams(agentID: try Self.agentID(id), force: stopWork ? true : nil)
+        let response = try await send(.agentClose(params), resend: false, what: "agent_close", lost: .agent)
+        guard case .session = response else { throw Self.unexpected(response) }
+    }
+
+    private static func agentID(_ raw: String) throws -> AgentID {
+        guard let id = AgentID(string: raw) else { throw ToolError("agent must be an agent id as session_list shows it (host:local)") }
+        return id
     }
 
     /// `session.stop` of a child (#702). Resent after a lost connection: a second stop of an idle session does nothing.
@@ -474,6 +504,8 @@ public actor DaemonSession: ToolContext {
         case session
         /// An archive of a child session (#702).
         case archive
+        /// An agent added to this session, or closed (#1454).
+        case agent
         /// A panel check's run (#1426).
         case panel
 
@@ -483,7 +515,7 @@ public actor DaemonSession: ToolContext {
             case .simulator: "simulator"
             case .workspace: "workspace"
             case .disk: "checkout"
-            case .session, .archive: "daemon"
+            case .session, .archive, .agent: "daemon"
             case .panel: "panel"
             }
         }
@@ -496,6 +528,7 @@ public actor DaemonSession: ToolContext {
             case .disk: "disk_usage"
             case .session: "the sidebar (a created session appears there)"
             case .archive: "session_list (an archived session is gone from it)"
+            case .agent: "session_list (it shows this session's agents)"
             case .panel: "panel_check again (its program may have run)"
             }
         }

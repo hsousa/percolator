@@ -312,7 +312,7 @@ import PercolatorProtocol
         _ = try await rig.f.manager.spawnSession(params(rig))
         let next = try await declare(rig, [draft("a")])
         #expect(await storedPlan(rig) == next)
-        _ = try #require(try await rig.f.fake.waitForStdinLine(containing: "replaced the pending one: 1 session request"))
+        _ = try #require(try await rig.f.fake.waitForStdinLine(containing: "replaced the pending one: the 1 session waiting"))
     }
 
     @Test(arguments: [0, SpawnPlan.maxItems + 1])

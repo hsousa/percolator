@@ -220,7 +220,9 @@ extension SessionManager {
         // A housekeeping turn (#449) has no reply to name from.
         // Also while the name is pending: the create-time naming (an issue lookup can take 5 s) may arm the marker yet; the
         // namer holds the attempt until that naming ends and re-checks the marker (#612).
-        if succeeded, !housekeeping, session.retitle != nil || session.namePending == true {
+        // Never from an agent another one added (#1454): its prompt is a side task, not the person's words.
+        let isAdded = session.agents.first { $0.id == agentID }?.addedBy != nil
+        if succeeded, !housekeeping, !isAdded, session.retitle != nil || session.namePending == true {
             await namer?.retitle(session: sessionID, agent: agentID)
         }
         // A transcript is written only once the agent ran: a name given before (or one the agent's own `/rename` replaced)

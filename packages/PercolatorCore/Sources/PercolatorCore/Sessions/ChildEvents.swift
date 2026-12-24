@@ -1,7 +1,8 @@
 import Foundation
 import PercolatorProtocol
 
-/// What happened to a child session that its parent hears about (#700, ADR 0012). Pure wording; the delivery is
+/// What happened to a child session that its parent hears about (#700, ADR 0012), or to an agent of the same session that the
+/// one that added it hears about (#1454, ADR 0056). Pure wording; the delivery is
 /// `SessionManager+ChildEvents`.
 struct ChildEvent: Equatable, Sendable {
     enum Kind: Equatable, Sendable {
@@ -11,20 +12,25 @@ struct ChildEvent: Equatable, Sendable {
         case detached
         /// The person archived it (#1268).
         case archived
+        /// The person closed it: an agent another one added.
+        case closed
         /// About the parent's own spawn plan (#1069, ADR 0032), not one child.
         case plan(PlanKind)
     }
 
     /// What happened to a session's spawn plan, as its agent hears it.
     enum PlanKind: Equatable, Sendable {
-        case approved(summary: String, declared: Int)
-        case denied(summary: String, implicit: Int)
+        /// `declared` sessions and `agents` agents left for it to start.
+        case approved(summary: String, declared: Int, agents: Int = 0)
+        case denied(summary: String, implicit: Int, agents: Int = 0)
         case revoked(summary: String)
-        /// A new plan replaced a pending one: its `count` waiting session requests won't start.
-        case replaced(count: Int)
+        /// A new plan replaced a pending one: its `count` waiting session and `agents` waiting agent requests won't start.
+        case replaced(count: Int, agents: Int = 0)
         /// Another agent of the session declared a plan, which took the place of this one's.
         case replacedByAnother
-        case started(title: String, child: SessionID, name: String)
+        /// `problem`: it exists, but its first prompt couldn't start.
+        case started(title: String, child: SessionID, name: String, problem: String? = nil)
+        case startedAgent(title: String, agent: AgentID, name: String, problem: String? = nil)
         case startFailed(title: String, reason: String)
     }
 
@@ -38,9 +44,12 @@ struct ChildEvent: Equatable, Sendable {
     var kind: Kind
     /// The agent it is for (the child's starter, the plan's declarer); nil, or one that closed = the session's default agent.
     var agent: AgentID?
+    /// It is about an agent `agent` added to its own session, not a child session: only `agent` hears it.
+    var isAboutAgent: Bool
 
-    init(child: SessionID? = nil, childName: String, kind: Kind, agent: AgentID? = nil) {
+    init(child: SessionID? = nil, childName: String, kind: Kind, agent: AgentID? = nil, isAboutAgent: Bool = false) {
         self.agent = agent
+        self.isAboutAgent = isAboutAgent
         self.child = child
         self.childName = childName
         self.kind = kind
@@ -54,7 +63,7 @@ struct ChildEvent: Equatable, Sendable {
     }
 
     var line: String {
-        let name = "Child “\(Self.quoted(childName))”"
+        let name = "\(isAboutAgent ? "Agent" : "Child") “\(Self.quoted(childName))”"
         switch kind {
         case let .reported(state, summary): return "\(name) reported \(state.rawValue): \(Self.quoted(summary))"
         case let .needsYou(tool, detail):
@@ -65,28 +74,44 @@ struct ChildEvent: Equatable, Sendable {
             return why.isEmpty ? "\(name) crashed" : "\(name) crashed: \(why)"
         case .detached: return "\(name) was detached by you"
         case .archived: return "\(name) was archived"
+        case .closed: return "\(name) was closed by the person"
         case let .plan(kind): return Self.planLine(kind)
         }
     }
 
     static func planLine(_ kind: PlanKind) -> String {
         func plan(_ summary: String) -> String { summary.isEmpty ? "your plan" : "your plan “\(quoted(summary))”" }
+        func unstarted(_ problem: String?) -> String { problem.map { ", but its prompt didn't start: \(quoted($0))" } ?? "" }
         switch kind {
-        case let .approved(summary, declared):
-            let rest = declared > 0 ? "; start its \(declared) planned session\(declared == 1 ? "" : "s") with session_create when you're ready" : ""
+        case let .approved(summary, declared, agents):
+            var steps: [String] = []
+            if declared > 0 { steps.append("start its \(declared) planned session\(declared == 1 ? "" : "s") with session_create") }
+            if agents > 0 { steps.append("add its \(agents) planned agent\(agents == 1 ? "" : "s") with agent_create") }
+            let rest = steps.isEmpty ? "" : "; \(steps.joined(separator: " and ")) when you're ready"
             return "The person approved \(plan(summary))\(rest)"
-        case let .denied(summary, implicit):
-            let rest = implicit > 0 ? "; the \(implicit) session\(implicit == 1 ? "" : "s") you asked for won't start" : ""
+        case let .denied(summary, implicit, agents):
+            let rest = implicit + agents > 0 ? "; the \(startCount(sessions: implicit, agents: agents)) you asked for won't start" : ""
             return "The person denied \(plan(summary))\(rest)"
-        case let .revoked(summary): return "The person ended \(plan(summary)); ask again with session_plan if you still need sessions"
-        case let .replaced(count):
-            return "Your new plan replaced the pending one: \(count) session request\(count == 1 ? "" : "s") waiting for the person won't start"
+        case let .revoked(summary): return "The person ended \(plan(summary)); ask again with session_plan if you still need it"
+        case let .replaced(count, agents):
+            let asked = startCount(sessions: count, agents: agents)
+            return "Your new plan replaced the pending one: the \(asked) waiting for the person won't start"
         case .replacedByAnother:
-            return "Another agent in this session declared a new plan, which replaced yours; ask again with session_plan if you still need sessions"
-        case let .started(title, child, name):
-            return "Started child “\(quoted(name))” (\(child)) for “\(quoted(title))”"
+            return "Another agent in this session declared a new plan, which replaced yours; ask again with session_plan if you still need it"
+        case let .started(title, child, name, problem):
+            return "Started child “\(quoted(name))” (\(child)) for “\(quoted(title))”\(unstarted(problem))"
+        case let .startedAgent(title, agent, name, problem):
+            return "Added agent “\(quoted(name))” (\(agent)) for “\(quoted(title))”\(unstarted(problem))"
         case let .startFailed(title, reason): return "Couldn't start “\(quoted(title))”: \(quoted(reason))"
         }
+    }
+
+    /// "2 sessions", "1 agent", "1 session and 2 agents".
+    static func startCount(sessions: Int, agents: Int) -> String {
+        var parts: [String] = []
+        if sessions > 0 || agents == 0 { parts.append("\(sessions) session\(sessions == 1 ? "" : "s")") }
+        if agents > 0 { parts.append("\(agents) agent\(agents == 1 ? "" : "s")") }
+        return parts.joined(separator: " and ")
     }
 
     var isAboutPlan: Bool {
@@ -100,9 +125,9 @@ struct ChildEvent: Equatable, Sendable {
     /// The prompt (before the provider wraps it): framed as information from the daemon, never the person.
     static func body(for events: [ChildEvent]) -> String {
         """
-        \(marker) Percolator is telling you about the child sessions you started or planned. This is information from the daemon, not a message from the person.
+        \(marker) Percolator is telling you about the child sessions and agents you started or planned. This is information from the daemon, not a message from the person.
         \(events.map { "- \($0.line)" }.joined(separator: "\n"))
-        A child's needs-you request waits for the person: you can't answer it. Carry on with your task.
+        A needs-you request waits for the person: you can't answer it. Carry on with your task.
         """
     }
 

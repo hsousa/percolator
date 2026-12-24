@@ -9,6 +9,12 @@ extension SessionManager {
     /// changes (a refusal leaves no agent and keeps the uploaded files for a retry); a first prompt that can't start leaves
     /// the agent, reported as `promptError`, as `session.create` does.
     public func createAgent(_ params: AgentCreateParams) async throws -> SessionCreated {
+        try await createAgent(params, addedBy: nil)
+    }
+
+    /// `addedBy`: the agent of the session that adds it (`+SpawnAgent`); its permission mode is then never looser than that
+    /// one's, and the prompt isn't the person's. `promptSuffix` is added to the prompt as sent, never to the title.
+    func createAgent(_ params: AgentCreateParams, addedBy adderID: AgentID?, promptSuffix: String = "") async throws -> SessionCreated {
         let attachments = params.attachments ?? []
         try Self.validateAttachmentList(attachments)
         guard !attachments.isEmpty || !params.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -22,7 +28,7 @@ extension SessionManager {
 
         let provider = try await resolveProvider(request: params.provider, project: project)
         let account = try await accountForNewSession(request: params.accountID, project: project, provider: provider)
-        let settings = params.settings.flatMap { $0.isEmpty ? nil : $0 }
+        var settings = params.settings.flatMap { $0.isEmpty ? nil : $0 }
         if let settings { try await validateSettings(settings, provider: provider, project: project) }
         let id = params.agentID ?? AgentID(host: hostID)
         // Held until the agent exists, so nothing else takes the pending id or its files meanwhile.
@@ -34,34 +40,43 @@ extension SessionManager {
             checked = try await agents.checkAttachments(attachments, agent: id, project: project.id)
         }
 
+        if let adderID {
+            guard let adder = current.agents.first(where: { $0.id == adderID }) else { throw Self.noAgent(adderID) }
+            settings = try await cappedSettings(settings, provider: provider, adder: adder, project: project)
+        }
         let timestamp = now()
         let agent = Agent(
             id: id, conversationID: nil, previousConversationIDs: [], settings: settings, provider: provider, accountID: account,
-            title: Self.agentTitle(from: params.prompt), promptedAt: timestamp)
+            title: Self.agentTitle(from: params.prompt), promptedAt: adderID == nil ? timestamp : nil, addedBy: adderID)
         let added = try await saveAgents(of: current.id) {
             $0.agents.append(agent)
             $0.lastActivityAt = timestamp
             $0.showAgentTab(id)
         }
+        await brief(agent, in: added)
         var promptError: ProtocolError?
         promptingAgents[current.id] = id
         defer { promptingAgents[current.id] = nil }
         do {
-            try await deliver(params.prompt, attachments: checked, agent: id, in: added, project: project)
+            try await deliver(params.prompt + promptSuffix, attachments: checked, agent: id, in: added, project: project)
         } catch let error as ProtocolError {
             promptError = error
         } catch {
             promptError = ProtocolError(code: .internalError, message: "\(error)")
         }
-        return SessionCreated(session: await store.session(current.id) ?? added, promptError: promptError)
+        return SessionCreated(session: await store.session(current.id) ?? added, promptError: promptError, agentID: id)
     }
 
     /// `agent.close`: the agent leaves the session with its tabs. Its record, conversation and queue (paused) are kept for
     /// `reopenAgent`. In a turn, or with background tasks running, it is refused `workRunning` unless `force`, which stops them.
     /// What waited for its next turn (child events, messages) goes to the agent that now takes it.
-    public func closeAgent(_ params: AgentCloseParams) async throws -> Session {
+    /// `closer`: the agent whose tool closes it (one it added); nil = the person, whom the agent that added it hears of.
+    public func closeAgent(_ params: AgentCloseParams, by closer: AgentID? = nil) async throws -> Session {
         let before = await store.session(containingAgent: params.agentID)
         let closed = try await close(params)
+        if closer == nil, let agent = before?.agents.first(where: { $0.id == params.agentID }) {
+            await noteAgentClosed(agent, name: await agentName(agent), in: closed)
+        }
         if let before, let heir = closed.defaultAgent?.id, hasWaitingEvents(for: params.agentID, in: before) {
             await deliverChildEvents(to: closed.id, only: heir)
             await deliverSessionMessages(to: closed.id, only: heir)
@@ -88,7 +103,10 @@ extension SessionManager {
         // no "stopped" notification), and a failed save leaves the agent running.
         let closed: Session
         do {
-            closed = try await saveAgents(of: current.id) { $0.closeAgent(params.agentID) }
+            closed = try await saveAgents(of: current.id) {
+                $0.closeAgent(params.agentID)
+                $0.plan = $0.plan?.withoutAgents(askedBy: params.agentID)
+            }
         } catch {
             sendNowArmed[agent.id] = armed
             await agents.setQueuePaused(wasPaused, agent: agent.id, in: current)
@@ -193,7 +211,7 @@ extension SessionManager {
         }
     }
 
-    private static func noAgent(_ id: AgentID) -> ProtocolError { ProtocolError(code: .notFound, message: "No such agent \(id)") }
+    static func noAgent(_ id: AgentID) -> ProtocolError { ProtocolError(code: .notFound, message: "No such agent \(id)") }
 }
 
 extension Session {

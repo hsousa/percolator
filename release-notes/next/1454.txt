@@ -1,1 +1,1 @@
-NEW: Run several agents side by side in one session. (#1454)
+NEW: Run several agents side by side in one session. Agents can add and message each other too. (#1454)

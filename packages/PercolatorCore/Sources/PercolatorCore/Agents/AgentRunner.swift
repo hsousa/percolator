@@ -1137,9 +1137,7 @@ actor AgentRunner {
         let stopped = ProtocolError(code: .launchFailed, message: "The agent was stopped while \(name) was starting")
         guard generation == stopGeneration else { throw stopped }
         let plan = try await launch()
-        var configuration = plan.configuration
-        // #644: the agent and everything it starts (builds, tools) below the daemon's request handling.
-        configuration.qos = .utility
+        let configuration = plan.configuration
         let settings = plan.settings
         let release = plan.release
         // Nothing may suspend between this check and the spawn, or a stop() could miss the new process.

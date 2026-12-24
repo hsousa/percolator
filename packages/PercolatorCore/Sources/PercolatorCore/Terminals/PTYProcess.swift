@@ -14,8 +14,6 @@ struct PTYConfiguration: Equatable, Sendable {
     var environment: [String: String]
     var currentDirectory: URL
     var size: PTYSize
-    /// The program's QoS (`SpawnQoS`; set on the helper, kept across its exec).
-    var qos: SpawnQoS = .default
 }
 
 /// A long-lived child attached to a pseudo-terminal: it is a session leader (so its process group id is its pid) with the
@@ -141,7 +139,7 @@ final class PTYProcess: Sendable {
         // SETSID makes the child a session and group leader (pgid == pid), so no SETPGROUP.
         return try Spawn.spawn(
             path: helper.path, arguments: arguments, environment: configuration.environment,
-            flags: spawnSetSID | POSIX_SPAWN_CLOEXEC_DEFAULT, qos: configuration.qos,
+            flags: spawnSetSID | POSIX_SPAWN_CLOEXEC_DEFAULT,
             configureActions: { actions in
                 try Spawn.check(posix_spawn_file_actions_addchdir(&actions, configuration.currentDirectory.path))
                 // The terminal as stdio. On macOS this open doesn't make it the controlling terminal; the helper's `TIOCSCTTY` does.

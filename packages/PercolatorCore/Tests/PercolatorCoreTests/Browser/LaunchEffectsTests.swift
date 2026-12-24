@@ -513,8 +513,8 @@ import Testing
     }
 
     /// #644: unspecified, launchd applies "light resource limits" (CPU and I/O throttled) to the daemon, so every UI
-    /// request queued behind the builds its agents started. Interactive lifts them; agent work is demoted per spawn
-    /// (`SpawnQoS`). The built bundle's copy: the Mac app's `IsolationTests`.
+    /// request queued behind the builds its agents started. Interactive lifts them and outranks agent work, which
+    /// runs at default (#1576). The built bundle's copy: the Mac app's `IsolationTests`.
     @Test func theAppsLaunchAgentRunsTheDaemonAsInteractive() throws {
         #expect(try Self.appLaunchAgent()["ProcessType"] as? String == "Interactive")
     }

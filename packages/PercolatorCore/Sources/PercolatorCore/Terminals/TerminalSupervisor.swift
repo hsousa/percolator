@@ -322,12 +322,11 @@ actor TerminalSupervisor: TerminalAttaching {
         return info
     }
 
-    /// The login shell, with a preset's command line (which comes from trusted config). No QoS attribute: the person's
-    /// shells run at default.
+    /// The login shell, with a preset's command line (which comes from trusted config).
     private func ptyConfiguration(command: String?, environment: [String: String], workspace: URL, size: PTYSize) -> PTYConfiguration {
         PTYConfiguration(
             executable: shell, arguments: TerminalLaunch.arguments(command: command), environment: environment,
-            currentDirectory: workspace, size: size, qos: .default
+            currentDirectory: workspace, size: size
         )
     }
 

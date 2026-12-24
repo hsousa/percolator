@@ -1,11 +1,9 @@
 import Darwin
 import Testing
 
-/// A process's scheduling priority as the kernel reports it (#644): its first thread's base priority, which follows the
+/// A process's scheduling priority as the kernel reports it (#1576): its first thread's base priority, which follows the
 /// thread's QoS class (default 31, utility 20).
 enum SchedulingPriority {
-    static let utility: Int32 = 20
-
     /// `pid`'s first thread's base priority; nil when it can't be read (gone, not ours).
     static func of(_ pid: pid_t) -> Int32? {
         // A just-spawned child replaces its thread at exec: an id listed before that is gone (ESRCH) by the second

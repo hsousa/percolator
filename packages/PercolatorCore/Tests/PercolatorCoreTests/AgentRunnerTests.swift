@@ -87,11 +87,10 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         await f.runner.stop()
     }
 
-    /// #644: the agent's process runs at utility QoS (its builds and tools inherit it), below the daemon's request
-    /// handling, whatever the launcher's configuration says. Started at user-initiated priority, so a spawn that merely
-    /// inherited the runner's thread QoS would read higher.
+    /// #1576: the agent's process runs at default QoS: its builds and tools inherit it, and utility makes them several
+    /// times slower. Vacuous when the test process itself runs under a utility clamp (`expectedDefault`).
     @Test(.timeLimit(.minutes(1)))
-    func theAgentProcessRunsAtUtilityQoS() async throws {
+    func theAgentProcessRunsAtDefaultQoS() async throws {
         let f = try Fixture()
         defer { f.temp.remove() }
         try f.fake.enqueue(FakeLine.textTurn(sessionID: "00000000-0000-4000-8000-000000000001", reply: "Hello"))
@@ -102,7 +101,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         }
         _ = await updates.collect { $0.endsTurn }
         let pid = try #require(await f.runner.processID)
-        #expect(SchedulingPriority.of(pid) == SchedulingPriority.utility)
+        #expect(SchedulingPriority.of(pid) == (try await SchedulingPriority.expectedDefault()))
         await f.runner.stop()
     }
 

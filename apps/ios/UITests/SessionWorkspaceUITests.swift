@@ -200,7 +200,7 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(waitForValue(surface, containing: "hello"), String(describing: surface.value))
 
         // The bar rides the software keyboard; none shows with a hardware keyboard (the simulator may have one).
-        if app.keyboards.firstMatch.waitForExistence(timeout: 5) {
+        if softwareKeyboardShows(app) {
             let pipe = element(app, "terminal-key-|")
             XCTAssertTrue(pipe.waitForExistence(timeout: 5), "a software keyboard without the bar: \(app.debugDescription)")
             XCTAssertTrue(element(app, "terminal-key-esc").exists && element(app, "terminal-key-ctrl").exists)
@@ -233,6 +233,19 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
         shot.lifetime = .keepAlways
         add(shot)
         XCTAssertTrue(row.exists, app.debugDescription)
+    }
+
+    /// Whether the software keyboard comes on screen. With a hardware keyboard it can exist parked below the screen (#1575),
+    /// so its existence alone says nothing.
+    private func softwareKeyboardShows(_ app: XCUIApplication) -> Bool {
+        let keyboard = app.keyboards.firstMatch
+        let window = app.windows.firstMatch
+        let onScreen = NSPredicate { _, _ in
+            guard keyboard.exists else { return false }
+            let shown = keyboard.frame.intersection(window.frame)
+            return !shown.isNull && shown.height > 0
+        }
+        return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: onScreen, object: nil)], timeout: 5) == .completed
     }
 
     private func waitForValue(_ element: XCUIElement, containing text: String) -> Bool {

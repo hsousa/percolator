@@ -1,0 +1,1 @@
+INTERNAL ios: iOS UI tests check that the software keyboard is on screen. (#1575)

@@ -7,11 +7,11 @@ public struct NotificationSubscription: Sendable {
     public let events: AsyncStream<HostNotification>
 }
 
-/// What the server asks for host notifications. `kinds` empty delivers nothing; sessions in `viewing` are skipped for
-/// that subscriber only.
+/// What the server asks for host notifications. `kinds` empty delivers nothing; news of what `viewing` covers is
+/// skipped for that subscriber only.
 public protocol NotificationSubscribing: Sendable {
-    func subscribe(kinds: Set<NotificationKind>, viewing: Set<SessionID>) async -> NotificationSubscription
-    func update(_ id: UUID, kinds: Set<NotificationKind>, viewing: Set<SessionID>) async
+    func subscribe(kinds: Set<NotificationKind>, viewing: ViewedAgents) async -> NotificationSubscription
+    func update(_ id: UUID, kinds: Set<NotificationKind>, viewing: ViewedAgents) async
     func unsubscribe(_ id: UUID) async
 }
 
@@ -25,7 +25,7 @@ actor HostNotifier: NotificationSubscribing {
 
     private struct Subscriber {
         var kinds: Set<NotificationKind>
-        var viewing: Set<SessionID>
+        var viewing: ViewedAgents
         let continuation: AsyncStream<HostNotification>.Continuation
     }
 
@@ -41,8 +41,8 @@ actor HostNotifier: NotificationSubscribing {
     /// Highest hub seq the baseline reflects (seed watermark or last applied event); nil until the first seed.
     private var appliedSeq: UInt64?
     private var settledWaiters: [(seq: UInt64, continuation: CheckedContinuation<Void, Never>)] = []
-    /// Told the sessions a subscriber starts viewing (#1126: the push sender clears what it pushed for them).
-    private var viewingObserver: (@Sendable (Set<SessionID>) -> Void)?
+    /// Told what a subscriber views now and what it viewed before (#1126: the push sender clears what it pushed for the rest).
+    private var viewingObserver: (@Sendable (ViewedAgents, ViewedAgents) -> Void)?
     /// Told every notification made, subscribers or not (#1306: the session's simulators get pinned).
     private var deliveredObserver: (@Sendable (HostNotification) -> Void)?
 
@@ -75,25 +75,25 @@ actor HostNotifier: NotificationSubscribing {
         settledWaiters = []
     }
 
-    func subscribe(kinds: Set<NotificationKind>, viewing: Set<SessionID>) -> NotificationSubscription {
+    func subscribe(kinds: Set<NotificationKind>, viewing: ViewedAgents) -> NotificationSubscription {
         let id = UUID()
         let (stream, continuation) = AsyncStream.makeStream(of: HostNotification.self, bufferingPolicy: .bufferingNewest(64))
         continuation.onTermination = { [weak self] _ in Task { await self?.remove(id) } }
         subscribers[id] = Subscriber(kinds: kinds, viewing: viewing, continuation: continuation)
-        reportViewing(viewing)
+        reportViewing(viewing, before: [])
         return NotificationSubscription(id: id, events: stream)
     }
 
-    func update(_ id: UUID, kinds: Set<NotificationKind>, viewing: Set<SessionID>) {
+    func update(_ id: UUID, kinds: Set<NotificationKind>, viewing: ViewedAgents) {
         guard let previous = subscribers[id] else { return }
         subscribers[id]?.kinds = kinds
         subscribers[id]?.viewing = viewing
-        reportViewing(viewing.subtracting(previous.viewing))
+        reportViewing(viewing, before: previous.viewing)
     }
 
-    /// Sets the one observer of sessions a subscriber starts viewing (in `subscribe` or `update`); called on the
+    /// Sets the one observer of what a subscriber views (in `subscribe` or `update`) and viewed before; called on the
     /// notifier's executor, so it must not wait.
-    func observeViewing(_ observer: @escaping @Sendable (Set<SessionID>) -> Void) {
+    func observeViewing(_ observer: @escaping @Sendable (_ viewed: ViewedAgents, _ before: ViewedAgents) -> Void) {
         viewingObserver = observer
     }
 
@@ -103,9 +103,9 @@ actor HostNotifier: NotificationSubscribing {
         deliveredObserver = observer
     }
 
-    private func reportViewing(_ started: Set<SessionID>) {
-        guard !started.isEmpty else { return }
-        viewingObserver?(started)
+    private func reportViewing(_ viewed: ViewedAgents, before: ViewedAgents) {
+        guard viewed != before, !viewed.sessions.isEmpty else { return }
+        viewingObserver?(viewed, before)
     }
 
     func unsubscribe(_ id: UUID) {
@@ -178,7 +178,7 @@ actor HostNotifier: NotificationSubscribing {
     private func deliver(_ notification: HostNotification) {
         deliveredObserver?(notification)
         for subscriber in subscribers.values
-        where subscriber.kinds.contains(notification.kind) && !subscriber.viewing.contains(notification.sessionID) {
+        where subscriber.kinds.contains(notification.kind) && !subscriber.viewing.covers(notification.sessionID, agent: notification.agentID) {
             subscriber.continuation.yield(notification)
         }
     }

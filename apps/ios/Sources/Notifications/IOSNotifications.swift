@@ -66,7 +66,7 @@ final class IOSNotifications {
             hostName: { [weak self] ref in self?.hosts.connection(for: ref)?.name })
         guard let click = await responder.perform(action) else { return }
         switch click {
-        case .session(let target): routes.requestSelection(target)
+        case .session(let target, let agent): routes.requestSelection(target, agent: agent)
         case .personApproval(let host): routes.requestHost(host)
         case .pairing: break
         }

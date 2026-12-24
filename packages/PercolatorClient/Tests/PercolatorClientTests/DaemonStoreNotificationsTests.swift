@@ -17,7 +17,7 @@ import PercolatorProtocol
     }
 
     private func connected(_ link: ScriptedLink, connector: ScriptedConnector = ScriptedConnector(), gate: SleepGate = SleepGate(),
-                           kinds: Set<NotificationKind> = all, viewing: Set<SessionID> = []) async -> DaemonStore {
+                           kinds: Set<NotificationKind> = all, viewing: ViewedAgents = []) async -> DaemonStore {
         connector.enqueue(link)
         let store = DaemonStore(connector: connector, sleep: gate.sleeper)
         store.setNotificationFilter(kinds: kinds, viewing: viewing)
@@ -283,6 +283,20 @@ import PercolatorProtocol
         #expect(store.notifications.received == 0)
         link.emit(1, .sessionUpserted(waiting))
         #expect(await next(store).first?.tool == "Bash")
+        await store.stop()
+    }
+
+    /// ADR 0056: only the shown agent's push is dropped, also when it was in flight as its tab was selected.
+    @Test func onlyTheShownAgentsPushIsDropped() async {
+        let link = ScriptedLink(welcome: Self.welcome())
+        let shown = Self.main.agents[0].id
+        let hidden = AgentID(host: Fixtures.host, local: "hidden")
+        let store = await connected(link, viewing: ViewedAgents(sessions: [Self.main.id], agents: [shown]))
+        #expect(link.subscribes.first?.viewingAgents == [shown])
+        for (id, agent) in [("a", shown), ("b", hidden)] {
+            link.notify(HostNotification(id: id, sessionID: Self.main.id, kind: .finished, agentID: agent))
+        }
+        #expect(await next(store).map(\.agentID) == [hidden])
         await store.stop()
     }
 

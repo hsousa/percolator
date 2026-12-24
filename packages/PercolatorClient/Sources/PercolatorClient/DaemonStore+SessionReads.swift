@@ -70,7 +70,7 @@ extension DaemonStore {
         return projections.badges.values
     }
 
-    /// What the notification controller follows of each session; wakes on membership, unread or the shown approval.
+    /// What the notification controller follows of each session; wakes on membership, an agent's unread mark or its request.
     public var notificationFacts: [SessionID: SessionNotificationFacts] {
         access(keyPath: \.notificationFacts)
         return projections.notifications.values

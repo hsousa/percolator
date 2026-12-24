@@ -7,7 +7,7 @@ import PercolatorProtocol
 actor HeldNotifications: NotificationSubscribing {
     struct Call: Equatable {
         let kinds: Set<NotificationKind>
-        let viewing: Set<SessionID>
+        let viewing: ViewedAgents
     }
 
     private(set) var subscribes: [Call] = []
@@ -23,12 +23,12 @@ actor HeldNotifications: NotificationSubscribing {
     var allReleased: Bool { !handedOut.isEmpty && Set(handedOut).isSubset(of: Set(unsubscribed)) }
 
     func push(_ notification: HostNotification) {
-        for feed in feeds.values where feed.call.kinds.contains(notification.kind) && !feed.call.viewing.contains(notification.sessionID) {
+        for feed in feeds.values where feed.call.kinds.contains(notification.kind) && !feed.call.viewing.covers(notification.sessionID, agent: notification.agentID) {
             feed.continuation.yield(notification)
         }
     }
 
-    func subscribe(kinds: Set<NotificationKind>, viewing: Set<SessionID>) -> NotificationSubscription {
+    func subscribe(kinds: Set<NotificationKind>, viewing: ViewedAgents) -> NotificationSubscription {
         let call = Call(kinds: kinds, viewing: viewing)
         subscribes.append(call)
         let id = UUID()
@@ -38,7 +38,7 @@ actor HeldNotifications: NotificationSubscribing {
         return NotificationSubscription(id: id, events: stream)
     }
 
-    func update(_ id: UUID, kinds: Set<NotificationKind>, viewing: Set<SessionID>) {
+    func update(_ id: UUID, kinds: Set<NotificationKind>, viewing: ViewedAgents) {
         updates.append((id, Call(kinds: kinds, viewing: viewing)))
         guard let feed = feeds[id] else { return }
         feeds[id] = (Call(kinds: kinds, viewing: viewing), feed.continuation)

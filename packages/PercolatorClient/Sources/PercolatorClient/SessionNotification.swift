@@ -31,10 +31,9 @@ public struct SessionNotification: Equatable, Sendable {
     public let resetsAt: Date?
     /// Which limit was reached, for `.limitReached`.
     public let limitKind: AgentLimit.Kind?
-    /// For `.waiting` whose first pending request (`Session.firstPendingRequest`) is a tool approval: that approval
-    /// (nil for a question first, or any other wait).
+    /// For `.waiting` whose agent's pending request is a tool approval: that approval (nil for a question, or any other wait).
     public let approval: ApprovalRef?
-    /// For `.waiting` whose first pending request is a question (#438): the request a notification's Reply declines;
+    /// For `.waiting` whose agent's pending request is a question (#438): the request a notification's Reply declines;
     /// `detail` then holds the question's own wording.
     public let question: ApprovalRef?
     /// The approval's tool (e.g. `Bash`), for `.waiting` with `approval`; its short detail is `detail`.
@@ -44,14 +43,18 @@ public struct SessionNotification: Equatable, Sendable {
     /// For `.terminal`: the daemon-sanitized text the terminal supplied (plain text, never markup); nil when it sent none.
     public let title: String?
     public let body: String?
-    /// The agent's name, when its session has several (ADR 0056).
+    /// The agent it is about (ADR 0056): each agent's notification is its own. Nil for a terminal's and an older daemon's.
+    public let agentID: AgentID?
+    /// The agent's name, when its session has several.
     public let agentName: String?
 
     public init(
         sessionID: SessionID, kind: Kind, sessionName: String, projectName: String, detail: String?, resetsAt: Date? = nil,
         limitKind: AgentLimit.Kind? = nil, approval: ApprovalRef? = nil, tool: String? = nil,
-        terminalID: TerminalID? = nil, title: String? = nil, body: String? = nil, question: ApprovalRef? = nil, agentName: String? = nil
+        terminalID: TerminalID? = nil, title: String? = nil, body: String? = nil, question: ApprovalRef? = nil,
+        agentID: AgentID? = nil, agentName: String? = nil
     ) {
+        self.agentID = agentID
         self.agentName = agentName
         self.question = question
         self.terminalID = terminalID

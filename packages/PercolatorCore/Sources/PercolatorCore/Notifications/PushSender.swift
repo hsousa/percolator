@@ -25,7 +25,7 @@ actor PushSender {
     private struct Pushed {
         let sessionID: SessionID
         let kind: NotificationKind
-        /// For `waiting`: the request it asks about (answered once it is no longer the session's first pending one).
+        /// For `waiting`: the request it asks about (answered once its agent no longer waits on it).
         let requestID: String?
         /// The agent it is about; nil: the session as a whole.
         let agentID: AgentID?
@@ -132,9 +132,11 @@ actor PushSender {
         }
     }
 
-    /// A client started showing these sessions: what was pushed for them is read.
-    func viewed(_ ids: Set<SessionID>) {
-        resolve(pushed.filter { ids.contains($0.value.sessionID) }.map(\.key))
+    /// A client shows `viewing` now, `before` until now: what was pushed about what it started showing is read.
+    func viewed(_ viewing: ViewedAgents, before: ViewedAgents = []) {
+        resolve(pushed.filter { _, record in
+            viewing.covers(record.sessionID, agent: record.agentID) && !before.covers(record.sessionID, agent: record.agentID)
+        }.map(\.key))
     }
 
     /// Internal for tests: notification ids pushed and not yet resolved.
@@ -278,13 +280,18 @@ actor PushSender {
         return results
     }
 
-    /// A `waiting` notification still asks about what the session waits on (state read after it may be newer: an
+    /// A `waiting` notification still asks about what its agent waits on (state read after it may be newer: an
     /// approval answered meanwhile is never pushed). Every other kind: true.
     static func stillWaiting(_ notification: HostNotification, in session: Session) -> Bool {
         guard notification.kind == .waiting else { return true }
-        guard let approval = notification.approval else { return session.status == .waiting }
-        guard let pending = session.firstPendingRequest else { return false }
-        return pending.agent == approval.agent && pending.request.requestID == approval.request
+        guard let approval = notification.approval else { return isWaiting(notification.agentID, in: session) }
+        return session.pendingRequest(of: approval.agent)?.request.requestID == approval.request
+    }
+
+    /// Whether `agent` waits on the person; nil = any agent of `session`.
+    private static func isWaiting(_ agent: AgentID?, in session: Session) -> Bool {
+        guard let agent else { return session.status == .waiting }
+        return session.agents.contains { $0.id == agent && $0.turn == .waiting }
     }
 
     /// The registered devices a `kind` notification goes to now: no foreground connection, not muted, the kind wanted,
@@ -316,7 +323,7 @@ actor PushSender {
 
     private func track(_ notification: HostNotification, session: Session, targets: [Target]) {
         let requestID = notification.kind == .waiting
-            ? notification.approval?.request ?? session.firstPendingRequest?.request.requestID : nil
+            ? notification.approval?.request ?? session.pendingRequest(of: notification.agentID)?.request.requestID : nil
         if pushed[notification.id] == nil { pushOrder.append(notification.id) }
         pushed[notification.id] = Pushed(
             sessionID: session.id, kind: notification.kind, requestID: requestID, agentID: notification.agentID,
@@ -500,8 +507,8 @@ actor PushSender {
         if record.unreadAtPush && !Self.isUnread(record.agentID, in: session) { return true }
         switch record.kind {
         case .waiting:
-            guard let requestID = record.requestID else { return session.status != .waiting }
-            return session.firstPendingRequest?.request.requestID != requestID
+            guard let requestID = record.requestID else { return !Self.isWaiting(record.agentID, in: session) }
+            return session.pendingRequest(of: record.agentID)?.request.requestID != requestID
         default:
             return false
         }

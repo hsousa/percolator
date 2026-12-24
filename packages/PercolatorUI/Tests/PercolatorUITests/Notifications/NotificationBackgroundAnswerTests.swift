@@ -193,7 +193,7 @@ import UserNotifications
         }
         func replyToPending(session: SessionID, requestID: String, text: String) async throws -> PendingResponse { .stale }
         func answerPersonApproval(_ id: String, allow: Bool) async throws {}
-        func currentRequestID(session: SessionID) -> String? { nil }
+        func currentRequestID(session: SessionID, agent: AgentID?) -> String? { nil }
         func waitUntilLoaded(timeout: Duration) async -> Bool { true }
         func finish() {
             finished = true
@@ -220,9 +220,9 @@ import UserNotifications
     @Test func lockedActionsOnlyOpen() {
         let session = HostSession(host: Self.studio, session: Self.id)
         #expect(NotificationAction.respond(host: Self.studio, session: Self.id, agent: Self.agent, request: "r1", allow: true).opening
-            == .open(.session(session)))
+            == .open(.session(session, agent: Self.agent)))
         #expect(NotificationAction.reply(host: Self.studio, session: Self.id, agent: Self.agent, request: "q1", text: "x").opening
-            == .open(.session(session)))
+            == .open(.session(session, agent: Self.agent)))
         #expect(NotificationAction.answerPerson(host: Self.studio, id: "p1", allow: true).opening == .open(.personApproval(Self.studio)))
         #expect(NotificationAction.open(.pairing("x")).opening == .open(.pairing("x")))
     }

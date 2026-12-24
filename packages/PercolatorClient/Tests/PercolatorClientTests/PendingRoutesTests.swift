@@ -12,6 +12,12 @@ import Testing
         routes.requestSelection(Self.here)
         #expect(routes.takeSelection { _ in true } == Self.here)
         #expect(routes.takeSelection { _ in true } == nil)
+        // A notification's agent (ADR 0056) goes with its selection, and never stays for the next one.
+        let agent = AgentID(host: Self.here.session.host, local: "a")
+        routes.requestSelection(Self.here, agent: agent)
+        #expect(routes.agent == agent)
+        _ = routes.takeSelection { _ in true }
+        #expect(routes.agent == nil)
     }
 
     @Test func aNewRequestReplacesAnUntakenOne() {

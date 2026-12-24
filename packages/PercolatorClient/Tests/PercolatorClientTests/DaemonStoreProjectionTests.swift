@@ -269,7 +269,7 @@ import PercolatorProtocol
         waiting.status = .waiting
         waiting.agents[0].pendingRequest = PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Bash")
         await h.emit(.sessionUpserted(waiting))
-        #expect(store.notificationFacts[waiting.id]?.approvalRequestID == "r1")
+        #expect(store.notificationFacts[waiting.id]?.agents.first?.pendingRequestID == "r1")
         expectMatchesFullRecomputation(store)
 
         var limited = sessions[1]
@@ -376,15 +376,5 @@ import PercolatorProtocol
         #expect(facts.badge(at: now.addingTimeInterval(120)) == .none)
         session.agents[0].unread = true
         #expect(SessionBadgeFacts(session).badge(at: now.addingTimeInterval(120)) == .unread)
-    }
-
-    @Test func approvalRequestIDNeedsAWaitingSessionWhoseFirstRequestIsAnApproval() {
-        var session = Fixtures.session("a", in: Self.project)
-        session.agents[0].pendingRequest = PendingRequestSummary(requestID: "r", kind: .approval, tool: "Bash")
-        #expect(session.approvalRequestID == nil)
-        session.status = .waiting
-        #expect(session.approvalRequestID == "r")
-        session.agents[0].pendingRequest = PendingRequestSummary(requestID: "q", kind: .question, tool: "AskUserQuestion")
-        #expect(session.approvalRequestID == nil)
     }
 }

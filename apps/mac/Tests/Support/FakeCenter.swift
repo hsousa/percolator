@@ -8,6 +8,7 @@ final class FakeCenter: NotificationPosting, Sendable {
     private struct State {
         var posted: [NotificationContent] = []
         var removed: [HostSession] = []
+        var removedAgents: [AgentID?] = []
         var pairings: [PairingNotificationContent] = []
         var removedPairings: [String] = []
         var removedHosts: [HostRef] = []
@@ -21,20 +22,25 @@ final class FakeCenter: NotificationPosting, Sendable {
     private let state = Mutex(State())
     var posted: [NotificationContent] { state.withLock { $0.posted } }
     var removed: [HostSession] { state.withLock { $0.removed } }
+    /// Whose notification each of `removed` was.
+    var removedAgents: [AgentID?] { state.withLock { $0.removedAgents } }
     var pairings: [PairingNotificationContent] { state.withLock { $0.pairings } }
     var removedPairings: [String] { state.withLock { $0.removedPairings } }
     var removedHosts: [HostRef] { state.withLock { $0.removedHosts } }
     var removedIdentifiers: [[String]] { state.withLock { $0.removedIdentifiers } }
     var personApprovals: [PersonApprovalNotificationContent] { state.withLock { $0.personApprovals } }
-    /// Sessions whose delivered list was scanned for terminal notifications (the fetch the read path must avoid).
+    /// Gone sessions whose delivered list was scanned (the fetch the read path must avoid).
     var scanned: [HostSession] { state.withLock { $0.scanned } }
 
     func post(_ content: NotificationContent) async { state.withLock { $0.posted.append(content) } }
-    func removeDelivered(host: HostRef, session: SessionID) async {
-        state.withLock { $0.removed.append(HostSession(host: host, session: session)) }
+    func removeDelivered(host: HostRef, session: SessionID, agent: AgentID?) async {
+        state.withLock {
+            $0.removed.append(HostSession(host: host, session: session))
+            $0.removedAgents.append(agent)
+        }
     }
     func removeDelivered(identifiers: [String]) { state.withLock { $0.removedIdentifiers.append(identifiers) } }
-    func removeDeliveredTerminals(host: HostRef, session: SessionID) async {
+    func removeAllDelivered(host: HostRef, session: SessionID) async {
         state.withLock { $0.scanned.append(HostSession(host: host, session: session)) }
     }
     func removeAllDelivered(host: HostRef) async { state.withLock { $0.removedHosts.append(host) } }

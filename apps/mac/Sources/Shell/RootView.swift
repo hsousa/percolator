@@ -373,6 +373,29 @@ private struct ArchiveLanding: View {
     }
 }
 
+/// Reports what this window shows (`viewed`) with the agents whose tabs are on screen. Its own view: it reads the shown
+/// session, which every upsert of it wakes.
+private struct ViewedReporter: View {
+    let app: AppModel
+    let scene: SceneModel
+    let host: HostScope
+    let viewed: HostSession?
+
+    private struct Shown: Equatable {
+        let session: HostSession?
+        let agents: Set<AgentID>
+    }
+
+    private var shown: Shown {
+        let session = viewed.flatMap { host.store.session($0.session) }
+        return Shown(session: viewed, agents: session.map { $0.shownAgents(selection: scene.selection(in: $0)) } ?? [])
+    }
+
+    var body: some View {
+        Color.clear.onChange(of: shown, initial: true) { _, shown in app.setViewing(scene.id, shown.session, agents: shown.agents) }
+    }
+}
+
 /// A session that gets selected (a click, a notification, a restore, a new session) is never left hidden inside a
 /// collapsed group: its group expands. Its own view: it reads the selected session, which every upsert of it wakes.
 private struct SelectionExpander: View {
@@ -513,7 +536,7 @@ private struct SceneSideEffects: View {
                 PaletteLauncher.openAddProject(group: request.group, app: app, scene: scene, window: nil)
             }
             .onChange(of: app.detachedAddHostOpen) { consumePendingInvitation() }
-            .onChange(of: viewed, initial: true) { _, shown in app.setViewing(scene.id, shown) }
+            .background { ViewedReporter(app: app, scene: scene, host: host, viewed: viewed) }
             .onChange(of: shownOnScreen, initial: true) { _, shown in app.setOnScreen(scene.id, shown) }
             // Daemon reveals (#67): one-shot, every window showing the session selects the tab; focus, window order,
             // activation and the shown session never change (`SceneModel.reveal`).
@@ -598,12 +621,20 @@ private struct SceneSideEffects: View {
     }
 
     private func consumePendingSelection() {
-        let simulator = app.routes.simulator
+        let simulator = app.routes.simulator, agent = app.routes.agent
         guard appearsActive, let target = app.takePendingSelection() else { return }
         scene.show(target)
         if let simulator, let store = app.scope(for: target.host)?.store {
             scene.showSimulatorTab(on: simulator, session: target.session, in: store)
         }
+        if let agent, let store = app.scope(for: target.host)?.store { showAgent(agent, in: target.session, store: store) }
+    }
+
+    /// The tab of the agent a clicked notification is about. A session not mirrored yet (a click that launched the app)
+    /// has no layout: remembered, and resolved once it has.
+    private func showAgent(_ agent: AgentID, in session: SessionID, store: DaemonStore) {
+        guard store.session(session) != nil else { return scene.willOpen(.agent(agent), in: .main, session: session) }
+        Task { await WorkspaceActions(store: store, scene: scene).revealAgent(agent, in: session) }
     }
 
     /// A remote link (#1411): the active window with no sheet up resolves it once the hosts settled, on its palette.

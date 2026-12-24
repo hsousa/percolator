@@ -6,8 +6,8 @@ import PercolatorProtocol
 @MainActor
 public protocol ApprovalAnswering {
     func respondToPending(session: SessionID, requestID: String, decision: PermissionDecision) async throws -> PendingResponse
-    /// The id of the session's current pending request (`Session.firstPendingRequest`, any kind), nil when none.
-    func currentRequestID(session: SessionID) -> String?
+    /// The id of the request `agent` waits on now (any kind; nil agent: the session's first), nil when none.
+    func currentRequestID(session: SessionID, agent: AgentID?) -> String?
     /// A Reply's text to the agent holding `requestID`, declining it (`DaemonStore.replyToPending`, #438).
     func replyToPending(session: SessionID, requestID: String, text: String) async throws -> PendingResponse
     /// A person approval's answer (#482).
@@ -30,7 +30,7 @@ extension DaemonStore: ApprovalAnswering {
 /// - Outcome: answered → the delivered notification goes unless a newer request is pending now (a stale tap must not
 ///   delete it). Answered elsewhere (`.stale`) → same, plus a follow-up "Already answered elsewhere." (none while a newer
 ///   request is pending: its own notification shows). Unreachable (not loaded within the budget) or refused → a
-///   follow-up "Couldn't reach <host>. Tap to answer." / "Couldn't answer on <host>. …" in the session's turn
+///   follow-up "Couldn't reach <host>. Tap to answer." / "Couldn't answer on <host>. …" in its agent's turn
 ///   notification slot (`NotificationContent.followUp`: no actions, a tap opens the session, read with it). A person
 ///   approval (no session to open) only logs a failure and keeps its notification. An unknown host does nothing.
 @MainActor
@@ -68,29 +68,29 @@ public struct ApprovalResponder {
         self.budget = budget
     }
 
-    public func respond(host: HostRef, session: SessionID, request: String, allow: Bool) async {
+    public func respond(host: HostRef, session: SessionID, agent: AgentID? = nil, request: String, allow: Bool) async {
         guard let answerer = resolve(host) else { return }
         let decision: PermissionDecision = allow ? .allow : .deny(message: nil)
-        let outcome = await answer(host: host, session: session, on: answerer, what: "approval answer") {
+        let outcome = await answer(host: host, session: session, agent: agent, on: answerer, what: "approval answer") {
             try await answerer.respondToPending(session: session, requestID: request, decision: decision)
         }
-        await settle(outcome, host: host, session: session, request: request, answerer: answerer, reply: false)
+        await settle(outcome, host: host, session: session, agent: agent, request: request, answerer: answerer, reply: false)
     }
 
     /// A Reply (#438): the text to the agent holding `request`, declining it.
-    public func reply(host: HostRef, session: SessionID, request: String, text: String) async {
+    public func reply(host: HostRef, session: SessionID, agent: AgentID? = nil, request: String, text: String) async {
         guard let answerer = resolve(host) else { return }
-        let outcome = await answer(host: host, session: session, on: answerer, what: "reply") {
+        let outcome = await answer(host: host, session: session, agent: agent, on: answerer, what: "reply") {
             try await answerer.replyToPending(session: session, requestID: request, text: text)
         }
-        await settle(outcome, host: host, session: session, request: request, answerer: answerer, reply: true)
+        await settle(outcome, host: host, session: session, agent: agent, request: request, answerer: answerer, reply: true)
     }
 
     /// A person approval's Allow Once / Deny (#482). Its notification goes once answered (or already resolved:
     /// `notFound`); any other failure keeps it.
     public func answerPerson(host: HostRef, id: String, allow: Bool) async {
         guard let answerer = resolve(host) else { return }
-        let outcome = await answer(host: host, session: nil, on: answerer, what: "person approval answer") {
+        let outcome = await answer(host: host, session: nil, agent: nil, on: answerer, what: "person approval answer") {
             // Sent only on a live link (a background launch is still dialling): `answer` waits once and retries.
             guard await answerer.waitUntilLoaded(timeout: .zero) else { return .notLoaded }
             do {
@@ -108,10 +108,10 @@ public struct ApprovalResponder {
     public func perform(_ action: NotificationAction) async -> NotificationClick? {
         switch action {
         case .open(let click): return click
-        case let .respond(host, session, _, request, allow):
-            await respond(host: host, session: session, request: request, allow: allow)
-        case let .reply(host, session, _, request, text):
-            await reply(host: host, session: session, request: request, text: text)
+        case let .respond(host, session, agent, request, allow):
+            await respond(host: host, session: session, agent: agent, request: request, allow: allow)
+        case let .reply(host, session, agent, request, text):
+            await reply(host: host, session: session, agent: agent, request: request, text: text)
         case let .answerPerson(host, id, allow):
             await answerPerson(host: host, id: id, allow: allow)
         }
@@ -123,7 +123,7 @@ public struct ApprovalResponder {
     /// `attempt` with the host's link held, once more after the store loads when it had no snapshot yet, all within the
     /// budget. Given up, but landed after all: the session's follow-up is removed (`session`; nil: none posted).
     private func answer(
-        host: HostRef, session: SessionID?, on answerer: any ApprovalAnswering, what: String,
+        host: HostRef, session: SessionID?, agent: AgentID?, on answerer: any ApprovalAnswering, what: String,
         _ attempt: @escaping @MainActor () async throws -> PendingResponse
     ) async -> Outcome {
         let link = hold(host)
@@ -148,7 +148,7 @@ public struct ApprovalResponder {
         } late: { [center] late in
             // Given up at the budget, but it landed after all: the "Couldn't reach" follow-up is wrong.
             guard late == .sent, let session else { return }
-            Task { await center.removeDelivered(host: host, session: session) }
+            Task { await center.removeDelivered(host: host, session: session, agent: agent) }
         } ?? .unreachable
         await link?.release()
         if outcome == .unreachable { Self.log.error("\(what) not sent: the host didn't answer in time") }
@@ -178,21 +178,21 @@ public struct ApprovalResponder {
 
     /// Removes the delivered notification or posts a follow-up, per `outcome`.
     private func settle(
-        _ outcome: Outcome, host: HostRef, session: SessionID, request: String, answerer: any ApprovalAnswering, reply: Bool
+        _ outcome: Outcome, host: HostRef, session: SessionID, agent: AgentID?, request: String, answerer: any ApprovalAnswering, reply: Bool
     ) async {
         let followUp: NotificationContent.FollowUp
         switch outcome {
         case .sent, .stale:
             // A stale tap (a newer request replaced this one) must not delete the newer request's notification.
-            let current = answerer.currentRequestID(session: session)
+            let current = answerer.currentRequestID(session: session, agent: agent)
             guard current == nil || current == request else { return }
-            await center.removeDelivered(host: host, session: session)
+            await center.removeDelivered(host: host, session: session, agent: agent)
             guard outcome == .stale else { return }
             followUp = reply ? .replyNotSent : .answered
         case .unreachable: followUp = .unreachable
         case .failed: followUp = .failed
         }
-        await center.post(.followUp(followUp, host: host, hostName: hostName(host), session: session))
+        await center.post(.followUp(followUp, host: host, hostName: hostName(host), session: session, agent: agent))
     }
 }
 

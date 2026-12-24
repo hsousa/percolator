@@ -109,7 +109,7 @@ extension DaemonServer {
             _ = try? await send(.failure(superseded), id: requestID, on: connection)
             return
         }
-        let kinds = Set(params.kinds), viewing = Set(params.viewing)
+        let kinds = Set(params.kinds), viewing = params.viewed
         if let live = follow.subscription {
             await notifications.update(live, kinds: kinds, viewing: viewing)
             _ = try? await send(.accepted, id: requestID, on: connection)

@@ -204,7 +204,7 @@ final class AppModel {
         let settings = NotificationSettings(allowed: postsNotifications)
         notificationSettings = settings
         local = HostScope(
-            connection: self.hosts.local!, isUITesting: options.isUITesting, viewing: { viewing.sessions(on: .local) },
+            connection: self.hosts.local!, isUITesting: options.isUITesting, viewing: { viewing.viewed(on: .local) },
             kinds: { settings.kinds })
         // The delegate is set at launch, not in `start()` (a window's `.task`): a click on a notification
         // that launched the app arrives right after launch and is lost without one.
@@ -389,7 +389,7 @@ final class AppModel {
             // A follow-up (#1130) names a remote host; This Mac is nil (its own wording).
             hostName: { [weak self] ref in ref == .local ? nil : self?.hosts.connection(for: ref)?.name })
         switch await responder.perform(action) {
-        case .session(let target)?: showSession(host: target.host, session: target.session)
+        case .session(let target, let agent)?: showSession(host: target.host, session: target.session, agent: agent)
         case .pairing(let id)?: showPairingPrompt(id)
         case .personApproval(let host)?: showPersonApproval(host: host)
         case nil: break
@@ -445,7 +445,7 @@ final class AppModel {
             let ref = connection.ref
             let settings = notificationSettings
             let scope = HostScope(
-                connection: connection, isUITesting: options.isUITesting, viewing: { viewing.sessions(on: ref) },
+                connection: connection, isUITesting: options.isUITesting, viewing: { viewing.viewed(on: ref) },
                 kinds: { settings.kinds })
             if let systemNotifications { scope.notifications.useCenter(systemNotifications) }
             followProviders(of: scope)
@@ -702,10 +702,10 @@ final class AppModel {
 
     // MARK: Windows
 
-    /// A notification was clicked: show its host and session in the active window (opening one if every window was
-    /// closed). A host that is gone (removed since it posted) only brings the app forward.
-    func showSession(host: HostRef, session: SessionID) {
-        requestSelection(host: host, session: session)
+    /// A notification was clicked: show its host, session and the agent it is about in the active window (opening one if
+    /// every window was closed). A host that is gone (removed since it posted) only brings the app forward.
+    func showSession(host: HostRef, session: SessionID, agent: AgentID? = nil) {
+        requestSelection(host: host, session: session, agent: agent)
         bringAppForward()
     }
 
@@ -723,10 +723,10 @@ final class AppModel {
     }
     #endif
 
-    /// A window reports the host and session it is showing while it is the active window (nil when it isn't, shows
+    /// A window reports the host, session and agents' tabs it is showing while it is the active window (nil when it isn't, shows
     /// none, or shows a host's state instead: `SceneModel.viewed`). Every host's controller re-reads its own.
-    func setViewing(_ window: UUID, _ shown: HostSession?) {
-        viewing.set(window, shown)
+    func setViewing(_ window: UUID, _ shown: HostSession?, agents: Set<AgentID>? = nil) {
+        viewing.set(window, shown, agents: agents)
         let scopes = self.scopes
         viewingRead = Task { for scope in scopes { await scope.notifications.viewingChanged(scope.store.sessionsByID) } }
     }
@@ -854,8 +854,8 @@ final class AppModel {
     /// A host and session a notification or a session link asked to show; the active window takes it.
     var pendingSelection: HostSession? { routes.selection }
 
-    func requestSelection(host: HostRef, session: SessionID, simulator: String? = nil) {
-        routes.requestSelection(HostSession(host: host, session: session), simulator: simulator)
+    func requestSelection(host: HostRef, session: SessionID, simulator: String? = nil, agent: AgentID? = nil) {
+        routes.requestSelection(HostSession(host: host, session: session), simulator: simulator, agent: agent)
     }
 
     /// One-shot: the first window to take it wins. A host that isn't known (any more) has nothing to show: dropped.

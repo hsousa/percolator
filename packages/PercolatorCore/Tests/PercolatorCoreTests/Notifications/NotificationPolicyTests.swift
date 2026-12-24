@@ -45,6 +45,7 @@ import PercolatorProtocol
         session.agents = pendings.enumerated().map { index, pending in
             var agent = Agent(id: AgentID(host: host, local: "w-\(index)"), conversationID: nil, previousConversationIDs: [])
             agent.pendingRequest = pending
+            if pending != nil || pendings.count == 1 { agent.turn = .waiting }
             return agent
         }
         return session
@@ -79,20 +80,13 @@ import PercolatorProtocol
         #expect(result[0].approval == nil)
     }
 
-    /// The first pending request decides (the one the client's row shows): a question first means no approval.
-    @Test func aQuestionFirstMeansNoApprovalEvenWithOneBehindIt() throws {
+    /// ADR 0056: each waiting agent posts its own request, whichever comes first.
+    @Test func everyAgentThatStartsWaitingPostsItsOwnRequest() {
         let question = PendingRequestSummary(requestID: "q1", kind: .question, tool: "AskUserQuestion")
         let approval = PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Edit", detail: "a.swift")
-        let result = notify([Self.session(status: .running)], [Self.waiting([question, approval])])
-        try #require(result.count == 1)
-        #expect(result[0].approval == nil)
-    }
-
-    @Test func anApprovalFirstIsTheOneCarried() {
-        let first = PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Edit", detail: "a.swift")
-        let question = PendingRequestSummary(requestID: "q1", kind: .question, tool: "AskUserQuestion")
-        let result = notify([Self.session(status: .running)], [Self.waiting([first, question])])
-        #expect(result[0].approval == HostNotificationApproval(agent: AgentID(host: Self.host, local: "w-0"), request: "r1"))
+        let result = notify([Self.waiting([nil, nil])], [Self.waiting([question, approval])])
+        #expect(result.map(\.kind) == [.waiting, .waiting] && agents(result) == ["w-0", "w-1"])
+        #expect(result.map(\.approval) == [nil, HostNotificationApproval(agent: AgentID(host: Self.host, local: "w-1"), request: "r1")])
     }
 
     @Test func aDifferentApprovalWhileStillWaitingNotifiesAgain() throws {
@@ -303,13 +297,13 @@ import PercolatorProtocol
         #expect(notify([after], [after]).isEmpty)
     }
 
-    /// The current request moves to another agent's, also when that is a question: the row now shows that one.
-    @Test func aWaitThatPassesToAnotherAgentIsNews() {
+    /// An agent that starts to wait beside one that already does is news; the other's answer isn't news about it.
+    @Test func aSecondAgentsWaitIsNewsOnceWhenItStarts() {
         let approval = PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Bash")
         let question = PendingRequestSummary(requestID: "q1", kind: .question, tool: "AskUserQuestion")
-        let notes = notify([Self.waiting([approval, question])], [Self.waiting([nil, question])])
+        let notes = notify([Self.waiting([approval, nil])], [Self.waiting([approval, question])])
         #expect(notes.map(\.kind) == [.waiting] && agents(notes) == ["w-1"] && notes[0].approval == nil)
-        #expect(notify([Self.waiting([approval, nil])], [Self.waiting([approval, question])]).isEmpty, "the first is still the current one")
+        #expect(notify([Self.waiting([approval, question])], [Self.waiting([nil, question])]).isEmpty, "it was told when it began")
     }
 
     @Test func agentsOnOneAccountPostItsLimitOnce() {

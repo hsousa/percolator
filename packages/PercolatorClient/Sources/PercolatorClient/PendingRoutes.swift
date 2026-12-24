@@ -10,6 +10,8 @@ public final class PendingRoutes {
     public private(set) var selection: HostSession?
     /// The simulator tab (by device) to show in `selection`'s session; goes with it.
     public private(set) var simulator: String?
+    /// The agent whose tab to show in `selection`'s session (a notification about one of several); goes with it.
+    public private(set) var agent: AgentID?
     public private(set) var invitation: String?
     public let invitationLifetime: Duration
     private let clock: any Clock<Duration>
@@ -32,9 +34,10 @@ public final class PendingRoutes {
 
     /// A later request replaces an earlier one not yet taken (and restarts the lifetime): one never taken is dropped
     /// after `selectionLifetime`, so it can't hold up a later tap.
-    public func requestSelection(_ selection: HostSession, simulator: String? = nil) {
+    public func requestSelection(_ selection: HostSession, simulator: String? = nil, agent: AgentID? = nil) {
         self.selection = selection
         self.simulator = simulator
+        self.agent = agent
         selectionExpiry?.cancel()
         let lifetime = selectionLifetime
         let clock = clock
@@ -43,6 +46,7 @@ public final class PendingRoutes {
             guard let self, self.selection == selection else { return }
             self.selection = nil
             self.simulator = nil
+            self.agent = nil
         }
     }
 
@@ -72,6 +76,7 @@ public final class PendingRoutes {
     private func clearSelection() {
         selection = nil
         simulator = nil
+        agent = nil
         selectionExpiry?.cancel()
         selectionExpiry = nil
     }

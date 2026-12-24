@@ -52,15 +52,15 @@ public enum NotificationAction: Equatable, Sendable {
     public var opening: NotificationAction {
         switch self {
         case .open: self
-        case let .respond(host, session, _, _, _), let .reply(host, session, _, _, _):
-            .open(.session(HostSession(host: host, session: session)))
+        case let .respond(host, session, agent, _, _), let .reply(host, session, agent, _, _):
+            .open(.session(HostSession(host: host, session: session), agent: agent))
         case let .answerPerson(host, _, _): .open(.personApproval(host))
         }
     }
 
     /// The session, agent and request a session notification's action answers.
     private static func request(in userInfo: [AnyHashable: Any]) -> (HostSession, AgentID, String)? {
-        guard case .session(let target)? = NotificationClick(userInfo: userInfo),
+        guard case .session(let target, _)? = NotificationClick(userInfo: userInfo),
               let agent = (userInfo[agentKey] as? String).flatMap(AgentID.init(string:)),
               let request = userInfo[requestKey] as? String, !request.isEmpty else { return nil }
         return (target, agent, request)

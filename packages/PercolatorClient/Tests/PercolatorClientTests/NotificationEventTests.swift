@@ -50,6 +50,18 @@ import PercolatorProtocol
         #expect(map(note, [Self.session()])?.agentName == nil)
     }
 
+    /// ADR 0056: a question's wording and Reply are its own agent's, whatever the first agent waits on.
+    @Test func aQuestionIsItsOwnAgents() {
+        var session = Self.session(pending: PendingRequestSummary(requestID: "q1", kind: .question, tool: "AskUserQuestion", detail: "First?"))
+        let second = AgentID(host: Self.host, local: "b")
+        var agent = Agent(id: second, conversationID: nil, previousConversationIDs: [])
+        agent.pendingRequest = PendingRequestSummary(requestID: "q2", kind: .question, tool: "AskUserQuestion", detail: "Second?")
+        session.agents.append(agent)
+        let mapped = map(HostNotification(id: "n1", sessionID: session.id, kind: .waiting, agentID: second), [session])
+        #expect(mapped?.question == ApprovalRef(agent: second, request: "q2"))
+        #expect(mapped?.detail == "Second?" && mapped?.agentID == second)
+    }
+
     @Test func aBrowserApprovalFromAnOlderDaemonMapsToNil() {
         let session = Self.session()
         let note = HostNotification(id: "n1", sessionID: session.id, kind: .browserApproval, title: "example.com")

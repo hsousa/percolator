@@ -99,14 +99,14 @@ public final class HostScope {
 
     public var ref: HostRef { connection.ref }
 
-    /// `viewing` is the sessions windows are showing on this host (read by the notification controller; never
+    /// `viewing` is the sessions and agents windows are showing on this host (read by the notification controller; never
     /// another host's, whose session ids may be equal) and `kinds` the notification kinds the person wants (the app's
     /// notification settings); both are observed: a change re-sends the store's notification filter. Notifications stay
     /// unposted until the app gives the controller a centre (`notifications.useCenter`). `isUITesting`: a clicked link
     /// never opens a real browser.
     public init(
         connection: HostConnection, isUITesting: Bool,
-        viewing: @escaping @MainActor () -> Set<SessionID>,
+        viewing: @escaping @MainActor () -> ViewedAgents,
         kinds: @escaping @MainActor () -> Set<NotificationKind> = { Set(NotificationKind.allCases) }
     ) {
         self.connection = connection
@@ -140,7 +140,7 @@ public final class HostScope {
             sessions: { store.sessionsByID },
             viewing: viewing,
             kinds: kinds,
-            markSeen: { id in _ = try? await store.markSeen(id) }
+            markSeen: { id, agent in _ = try? await store.markSeen(id, agent: agent) }
         )
         let linkPreviews = LinkPreviewCache(fetch: { [store] url in try await store.linkPreview(url) })
         self.linkPreviews = linkPreviews

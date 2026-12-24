@@ -147,7 +147,7 @@ import UserNotifications
             person.append((id, allow))
             if let personFailure { throw personFailure }
         }
-        func currentRequestID(session: SessionID) -> String? { pending.first }
+        func currentRequestID(session: SessionID, agent: AgentID?) -> String? { pending.first }
         func waitUntilLoaded(timeout: Duration) async -> Bool {
             if loadsOnWait { loaded = true }
             return loaded

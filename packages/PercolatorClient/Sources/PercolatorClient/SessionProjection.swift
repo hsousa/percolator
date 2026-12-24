@@ -47,26 +47,20 @@ public struct SessionBadgeFacts: Equatable, Sendable {
     }
 }
 
-/// What the notification controller follows of a session: which sessions exist (a gone one's notifications go), its
-/// unread mark (a shown session is marked seen) and the approval it shows (an answered one's banner goes).
+/// What the notification controller follows of a session: which sessions and agents exist (a gone one's notifications go)
+/// and, per agent, its unread mark (a shown agent is marked seen) and the request it waits on, approval or question (an
+/// answered one's banner goes).
 public struct SessionNotificationFacts: Equatable, Sendable {
-    public let unread: Bool
-    public let approvalRequestID: String?
-    /// The session's first pending request of any kind (#438: a question's notification goes once it is answered).
-    public let pendingRequestID: String?
+    public struct AgentFacts: Equatable, Sendable {
+        public let id: AgentID
+        public let unread: Bool
+        public let pendingRequestID: String?
+    }
+
+    public let agents: [AgentFacts]
 
     public init(_ session: Session) {
-        unread = session.unread
-        approvalRequestID = session.approvalRequestID
-        pendingRequestID = session.firstPendingRequest?.request.requestID
-    }
-}
-
-extension Session {
-    /// The request id of the approval a waiting session shows (its `firstPendingRequest`, when that is an approval).
-    public var approvalRequestID: String? {
-        guard status == .waiting, let first = firstPendingRequest, first.request.kind == .approval else { return nil }
-        return first.request.requestID
+        agents = session.agents.map { AgentFacts(id: $0.id, unread: $0.unread, pendingRequestID: $0.pendingRequest?.requestID) }
     }
 }
 

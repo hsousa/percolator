@@ -23,8 +23,8 @@ final class RecordingNotificationCenter: NotificationPosting, @unchecked Sendabl
         await MainActor.run { list.post(entry, replacing: stale) }
     }
 
-    func removeDelivered(host: HostRef, session: SessionID) async {
-        let ids = NotificationContent.readIdentifiers(host: host, session: session)
+    func removeDelivered(host: HostRef, session: SessionID, agent: AgentID?) async {
+        let ids = NotificationContent.readIdentifiers(host: host, session: session, agent: agent)
         await MainActor.run { list.remove { ids.contains($0) } }
     }
 
@@ -32,8 +32,8 @@ final class RecordingNotificationCenter: NotificationPosting, @unchecked Sendabl
         Task { @MainActor in list.remove { identifiers.contains($0) } }
     }
 
-    func removeDeliveredTerminals(host: HostRef, session: SessionID) async {
-        await MainActor.run { list.remove { NotificationContent.isTerminal($0, host: host, session: session) } }
+    func removeAllDelivered(host: HostRef, session: SessionID) async {
+        await MainActor.run { list.remove { NotificationContent.isIdentifier($0, of: session, on: host) } }
     }
 
     func removeAllDelivered(host: HostRef) async {

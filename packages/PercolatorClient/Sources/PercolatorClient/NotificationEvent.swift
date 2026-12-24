@@ -16,13 +16,13 @@ enum NotificationEvent {
         let approval = notification.approval.map { ApprovalRef(agent: $0.agent, request: $0.request) }
         // A wait on a question (#438): the request a Reply declines (its wording is `facts.detail`).
         let question = notification.kind == .waiting && approval == nil
-            ? session.firstPendingRequest.flatMap { $0.request.kind == .question ? ApprovalRef(agent: $0.agent, request: $0.request.requestID) : nil }
+            ? session.pendingRequest(of: notification.agentID).flatMap { $0.request.kind == .question ? ApprovalRef(agent: $0.agent, request: $0.request.requestID) : nil }
             : nil
         return SessionNotification(
             sessionID: session.id, kind: kind, sessionName: facts.sessionName, projectName: facts.projectName,
             detail: facts.detail, resetsAt: notification.resetsAt, limitKind: notification.limitKind, approval: approval, tool: facts.tool,
             terminalID: notification.terminalID, title: notification.title, body: notification.body, question: question,
-            agentName: facts.agentName)
+            agentID: notification.agentID, agentName: facts.agentName)
     }
 
     /// nil for `test`: only phone pushes carry it (#1131).

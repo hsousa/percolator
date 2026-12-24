@@ -628,9 +628,9 @@ public final class Daemon: Sendable {
                 await remote?.recordPushDelivery(delivery, device: device, relayID: relayID)
             },
             hostID: hostID.rawValue, hostName: hostName, gate: gate)
-        await notifier.observeViewing { [weak sender] ids in
+        await notifier.observeViewing { [weak sender] viewed, before in
             guard let sender else { return }
-            Task { await sender.viewed(ids) }
+            Task { await sender.viewed(viewed, before: before) }
         }
         return sender
     }

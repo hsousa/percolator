@@ -64,7 +64,7 @@ public final class HostScopes {
             let viewing = self.viewing
             let kinds = self.kinds
             let scope = HostScope(
-                connection: connection, isUITesting: isUITesting, viewing: { viewing.sessions(on: ref) },
+                connection: connection, isUITesting: isUITesting, viewing: { viewing.viewed(on: ref) },
                 kinds: { [weak connection] in connection.map(kinds) ?? [] })
             if let center { scope.notifications.useCenter(center) }
             connection.store.setVisibleSessions(viewing.sessions(on: ref))

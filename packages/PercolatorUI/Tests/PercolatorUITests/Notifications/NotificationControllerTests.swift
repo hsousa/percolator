@@ -26,23 +26,27 @@ import Testing
         @ObservationIgnored let center: FakeCenter
         @ObservationIgnored let host: HostRef
         var hostName: String?
-        var viewing: Set<SessionID> = []
+        var viewing: ViewedAgents = []
         var kinds: Set<NotificationKind> = NotificationControllerTests.allKinds
         /// The store's mirror: one session by default.
         var sessions: [SessionID: Session] = NotificationControllerTests.session()
         var marked: [SessionID] = []
+        var markedAgents: [AgentID?] = []
         /// What the controller handed the store's filter, in order.
         var filters: [Filter] = []
         @ObservationIgnored lazy var controller = NotificationController(
             center: center, host: host, hostName: { [unowned self] in hostName },
             projects: { [NotificationControllerTests.project] }, sessions: { [unowned self] in sessions },
             viewing: { [unowned self] in viewing }, kinds: { [unowned self] in kinds },
-            markSeen: { [unowned self] in marked.append($0) }
+            markSeen: { [unowned self] in
+                marked.append($0)
+                markedAgents.append($1)
+            }
         )
 
         struct Filter: Equatable {
             let kinds: Set<NotificationKind>
-            let viewing: Set<SessionID>
+            let viewing: ViewedAgents
         }
 
         init(center: FakeCenter = FakeCenter(), host: HostRef = .local, hostName: String? = nil) {
@@ -86,7 +90,7 @@ import Testing
         rig.viewing = []
         #expect(await HostFixtures.eventually { rig.filters.last == Rig.Filter(kinds: Self.allKinds, viewing: []) })
         rig.viewing = [Self.id, Self.otherID]
-        #expect(await HostFixtures.eventually { rig.filters.last?.viewing == [Self.id, Self.otherID] })
+        #expect(await HostFixtures.eventually { rig.filters.last?.viewing.sessions == [Self.id, Self.otherID] })
         #expect(rig.controller.isSendingFilter)
         rig.controller.stop()
         #expect(!rig.controller.isSendingFilter)
@@ -216,9 +220,9 @@ import Testing
         var remaining = Self.twoSessions(status: .waiting, unread: true)
         remaining[Self.id] = nil
         await rig.controller.sessionsChanged(remaining)
-        #expect(rig.center.removed == [HostSession(host: .local, session: Self.id)])
+        #expect(rig.center.scanned == [HostSession(host: .local, session: Self.id)])
         await rig.controller.sessionsChanged(remaining)
-        #expect(rig.center.removed == [HostSession(host: .local, session: Self.id)])
+        #expect(rig.center.scanned == [HostSession(host: .local, session: Self.id)])
     }
 
     @Test func aReconnectPurgesOnlySessionsTheWelcomeLacks() async {
@@ -231,7 +235,7 @@ import Testing
         var remaining = Self.twoSessions(status: .waiting)
         remaining[Self.id] = nil
         await rig.controller.sessionsChanged(remaining)
-        #expect(rig.center.removed == [HostSession(host: .local, session: Self.id)])
+        #expect(rig.center.scanned == [HostSession(host: .local, session: Self.id)])
     }
 
     @Test func aVanishedSessionsApprovalIsRemovedOnce() async {
@@ -240,7 +244,7 @@ import Testing
         await rig.controller.sessionsChanged(Self.approval("r1"))
         await rig.controller.receive(Self.approvalNotification("r1"))
         await rig.controller.sessionsChanged([:])
-        #expect(rig.center.removed == [HostSession(host: .local, session: Self.id)])
+        #expect(rig.center.scanned == [HostSession(host: .local, session: Self.id)])
     }
 
     @Test func contentForEachKindIsLocalizedAndNamesTheSession() {
@@ -288,6 +292,96 @@ import Testing
         }
         #expect(title("Review it") == "demo · main · Review it")
         #expect(title(nil) == "demo · main")
+    }
+
+    // MARK: Several agents (ADR 0056)
+
+    static let secondID = AgentID(host: host, local: "b")
+
+    /// A session of two agents, each with `edit` applied (0 the first, 1 the second).
+    static func pair(_ edit: (Int, inout Agent) -> Void = { _, _ in }) -> [SessionID: Session] {
+        var sessions = session()
+        sessions[id]?.agents.append(Agent(id: secondID, conversationID: nil, previousConversationIDs: []))
+        for index in 0...1 { edit(index, &sessions[id]!.agents[index]) }
+        return sessions
+    }
+
+    static func about(_ agent: AgentID, _ kind: SessionNotification.Kind = .finished, approval: String? = nil) -> SessionNotification {
+        SessionNotification(
+            sessionID: id, kind: kind, sessionName: "main", projectName: "demo", detail: nil,
+            approval: approval.map { ApprovalRef(agent: agent, request: $0) }, agentID: agent)
+    }
+
+    @Test func eachAgentsNotificationIsItsOwnAndAClickNamesIt() async {
+        let rig = Rig()
+        rig.sessions = Self.pair()
+        await rig.controller.receive(Self.about(Self.agentID))
+        await rig.controller.receive(Self.about(Self.secondID, .waiting, approval: "r1"))
+        #expect(rig.center.posted.map(\.identifier) == ["local|h:s|agent|h:a", "local|h:s|agent|h:b"])
+        #expect(!rig.center.posted[1].staleIdentifiers.contains(rig.center.posted[0].identifier))
+        #expect(rig.center.posted[1].staleIdentifiers == ["local|h:s", "h:s"], "one that named no agent goes")
+        let here = HostSession(host: .local, session: Self.id)
+        #expect(NotificationClick(userInfo: rig.center.posted[0].userInfo) == .session(here, agent: Self.agentID))
+        #expect(NotificationClick(userInfo: rig.center.posted[1].userInfo) == .session(here, agent: Self.secondID))
+    }
+
+    /// Looking at one agent's tab reads that agent only: the other keeps its unread mark and its notification.
+    @Test func viewingOneAgentReadsOnlyThatOne() async {
+        let rig = Rig()
+        let unread = Self.pair { $1.unread = true }
+        rig.sessions = unread
+        rig.viewing = ViewedAgents(sessions: [Self.id], agents: [Self.secondID])
+        await rig.controller.receive(Self.about(Self.agentID))
+        await rig.controller.receive(Self.about(Self.secondID))
+        #expect(rig.center.posted.map(\.agentID) == [Self.agentID], "only the one on screen is not news")
+        await rig.controller.viewingChanged(unread)
+        #expect(rig.markedAgents == [Self.secondID])
+        #expect(rig.center.removedAgents == [Self.secondID])
+        // A session on screen with none of its agents' tabs: only what names no agent is read.
+        rig.viewing = ViewedAgents(sessions: [Self.id], agents: [])
+        await rig.controller.viewingChanged(unread)
+        #expect(rig.markedAgents.count == 1 && rig.center.removedAgents == [Self.secondID, nil])
+    }
+
+    /// Two approvals at once: answering one elsewhere withdraws its own notification, the other's stays.
+    @Test func anAnsweredApprovalLeavesTheOtherAgentsNotification() async {
+        let rig = Rig()
+        let both = Self.pair {
+            $1.pendingRequest = PendingRequestSummary(requestID: "r\($0)", kind: .approval, tool: "Bash")
+        }
+        rig.sessions = both
+        await rig.controller.sessionsChanged(both)
+        await rig.controller.receive(Self.about(Self.agentID, .waiting, approval: "r0"))
+        await rig.controller.receive(Self.about(Self.secondID, .waiting, approval: "r1"))
+        await rig.controller.sessionsChanged(both)
+        #expect(rig.center.removed.isEmpty)
+        var answered = both
+        answered[Self.id]?.agents[0].pendingRequest = nil
+        await rig.controller.sessionsChanged(answered)
+        #expect(rig.center.removedAgents == [Self.agentID])
+    }
+
+    @Test func aClosedAgentsNotificationGoesAndTheOthersStay() async {
+        let rig = Rig()
+        await rig.controller.sessionsChanged(Self.pair())
+        var closed = Self.pair()
+        closed[Self.id]?.agents.removeLast()
+        await rig.controller.sessionsChanged(closed)
+        await rig.controller.sessionsChanged(closed)
+        #expect(rig.center.removedAgents == [Self.secondID])
+        #expect(rig.center.scanned.isEmpty)
+    }
+
+    /// An answer looks at its own agent's request and leaves its follow-up in that agent's place.
+    @Test func anAnswerSettlesItsOwnAgentsNotification() async {
+        let center = FakeCenter()
+        let answerer = FakeAnswerer()
+        answerer.modelsPending = true
+        let responder = ApprovalResponder(resolve: { _ in answerer }, center: center)
+        _ = await responder.perform(.respond(host: .local, session: Self.id, agent: Self.secondID, request: "gone", allow: true))
+        #expect(answerer.askedAgents == [Self.secondID])
+        #expect(center.removedAgents == [Self.secondID])
+        #expect(center.posted.map(\.identifier) == ["local|h:s|agent|h:b"])
     }
 
     @Test func aReportedOutcomeReplacesTheTurnsEarlierNotification() async throws {
@@ -500,7 +594,7 @@ import Testing
         #expect(NotificationAction(userInfo: Self.info(), actionIdentifier: "approval.deny") == respond(false))
         #expect(
             NotificationAction(userInfo: Self.info(), actionIdentifier: UNNotificationDefaultActionIdentifier)
-                == .open(.session(HostSession(host: Self.studio, session: Self.id))))
+                == .open(.session(HostSession(host: Self.studio, session: Self.id), agent: Self.agentID)))
     }
 
     @Test func dismissUnknownAndIncompleteActionsMapToNothing() {
@@ -540,7 +634,11 @@ import Testing
         }
         func replyToPending(session: SessionID, requestID: String, text: String) async throws -> PendingResponse { .stale }
         func answerPersonApproval(_ id: String, allow: Bool) async throws {}
-        func currentRequestID(session: SessionID) -> String? { current }
+        var askedAgents: [AgentID?] = []
+        func currentRequestID(session: SessionID, agent: AgentID?) -> String? {
+            askedAgents.append(agent)
+            return current
+        }
         func waitUntilLoaded(timeout: Duration) async -> Bool {
             waits.append(timeout)
             if loadsWhileWaiting { loaded = true }
@@ -734,7 +832,7 @@ import Testing
     @Test func theNullCenterIsUnaffectedByStaleRemoval() async {
         let controller = NotificationController(
             host: .local, hostName: { nil }, projects: { [Self.project] }, sessions: { Self.approval("r1") },
-            viewing: { [] }, kinds: { Self.allKinds }, markSeen: { _ in })
+            viewing: { [] }, kinds: { Self.allKinds }, markSeen: { _, _ in })
         await controller.receive(Self.approvalNotification("r1"))
         await controller.sessionsChanged(Self.session(status: .idle))
     }
@@ -859,12 +957,12 @@ import Testing
         #expect(NotificationContent.isIdentifier(remote.identifier, of: Self.studio))
     }
 
-    @Test func readingOrLosingTheSessionRemovesItsTerminalNotificationsOnly() {
+    @Test func losingTheSessionRemovesEveryNotificationOfIt() {
         let first = NotificationContent.make(from: Self.terminal(title: nil, body: "a"), host: .local, hostName: nil)
         let unnamed = NotificationContent.make(from: Self.terminal(title: nil, body: "c", terminal: nil), host: .local, hostName: nil)
         let turn = NotificationContent.make(from: Self.notification(.finished), host: .local, hostName: nil)
-        for identifier in [first.identifier, unnamed.identifier, turn.identifier, "h:s", "local|h:s|slot"] {
-            #expect(NotificationContent.isRead(identifier, host: .local, session: Self.id))
+        for identifier in [first.identifier, unnamed.identifier, turn.identifier, "h:s", "local|h:s|slot", "local|h:s|agent|h:a"] {
+            #expect(NotificationContent.isIdentifier(identifier, of: Self.id, on: .local))
         }
         // Another session (one whose id merely starts the same), another host, a pairing: kept.
         let otherSession = NotificationContent.make(
@@ -873,9 +971,9 @@ import Testing
                 detail: nil, terminalID: Self.terminalID, body: "b"
             ), host: .local, hostName: nil
         )
-        #expect(!NotificationContent.isRead(otherSession.identifier, host: .local, session: Self.id))
-        #expect(!NotificationContent.isRead("remote:h-studio|h:s|terminal|h:t1", host: .local, session: Self.id))
-        #expect(!NotificationContent.isRead("pairing-p1", host: .local, session: Self.id))
+        #expect(!NotificationContent.isIdentifier(otherSession.identifier, of: Self.id, on: .local))
+        #expect(!NotificationContent.isIdentifier("remote:h-studio|h:s|terminal|h:t1", of: Self.id, on: .local))
+        #expect(!NotificationContent.isIdentifier("pairing-p1", of: Self.id, on: .local))
     }
 
     @Test func aTerminalPostKeepsTheDeliveredApprovalTracked() async {
@@ -906,8 +1004,7 @@ import Testing
         await rig.controller.receive(Self.terminal(title: nil, body: "ping"))
         await rig.controller.sessionsChanged([:])
         let gone = HostSession(host: .local, session: Self.id)
-        #expect(rig.center.removed == [gone])
-        // The delivered list is scanned too (ids from an earlier process are not tracked).
+        // The delivered list is scanned (ids from an earlier process are not tracked).
         #expect(rig.center.scanned == [gone])
     }
 

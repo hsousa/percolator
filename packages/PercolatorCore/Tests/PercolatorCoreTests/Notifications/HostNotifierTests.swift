@@ -59,7 +59,8 @@ actor Collected {
         Session(
             id: SessionID(host: host, local: local), projectID: project, name: local, workspace: .root, status: status,
             agents: [Agent(id: AgentID(host: host, local: "a-\(local)"), conversationID: nil, previousConversationIDs: [],
-                           lastExit: status == .stopped ? AgentExit(reason: .crashed, message: nil, at: .distantPast) : nil, unread: unread)],
+                           lastExit: status == .stopped ? AgentExit(reason: .crashed, message: nil, at: .distantPast) : nil,
+                           turn: status == .waiting ? .waiting : nil, unread: unread)],
             createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
         )
     }
@@ -221,6 +222,22 @@ actor Collected {
         await rig.upsert(Self.session("a", status: .stopped))
         #expect(await items(watchingB, count: 2).map(\.kind) == [.waiting, .stopped])
         #expect(await watchingA.items.count == 1)
+        await rig.notifier.stop()
+    }
+
+    /// ADR 0056: only the agent whose tab shows is being read; another's news is still pushed, a terminal's is the session's.
+    @Test func anAgentWhoseTabIsNotShownIsStillNews() async {
+        var both = Self.session("a")
+        both.agents.append(Agent(id: AgentID(host: Self.host, local: "b"), conversationID: nil, previousConversationIDs: []))
+        let rig = await Rig([both])
+        let collected = Collected.pump(await rig.notifier.subscribe(
+            kinds: Self.all, viewing: ViewedAgents(sessions: [both.id], agents: [both.agents[0].id])))
+        await rig.notifier.terminalNotification(
+            session: both.id, terminal: TerminalID(host: Self.host, local: "t"), title: "x", body: nil)
+        both.agents[0].unread = true
+        both.agents[1].unread = true
+        await rig.upsert(both)
+        #expect(await items(collected, count: 1).map(\.agentID) == [both.agents[1].id])
         await rig.notifier.stop()
     }
 

@@ -196,6 +196,15 @@ import Testing
         #expect(model.viewingSessions == [Self.here])
     }
 
+    /// ADR 0056: a click on an agent's notification asks for its session on that agent's tab.
+    @Test func clickingAnAgentsNotificationAsksForItsTab() async {
+        let model = AppModel(options: HostScopeFixtures.options(), hosts: HostScopeFixtures.hosts())
+        model.bringForward = {}
+        let agent = AgentID(host: Self.id.host, local: "b")
+        await model.handleNotification(.open(.session(Self.here, agent: agent)))
+        #expect(model.pendingSelection == Self.here && model.routes.agent == agent)
+    }
+
     @Test func withoutARealCentreNoKindIsAskedFor() {
         let model = AppModel(options: HostScopeFixtures.options(), hosts: HostScopeFixtures.hosts())
         #expect(model.notificationSettings.kinds.isEmpty)

@@ -20,17 +20,31 @@ public enum NotificationKind: String, Codable, CaseIterable, Sendable {
 /// and the sessions the client is currently showing (the daemon skips those). Answered `.accepted`; replaces the
 /// connection's previous subscription. Added in 59 (#177).
 /// Decoding drops unknown and non-string kinds (older/newer peers); a missing `viewing` decodes as `[]`.
+/// `viewingAgents` (226, #1454): of those sessions, the agents whose tabs show; the others' news is still pushed. Nil (an
+/// older client): every agent of them.
 public struct NotificationsSubscribeParams: Codable, Hashable, Sendable {
     public var kinds: [NotificationKind]
     public var viewing: [SessionID]
+    public var viewingAgents: [AgentID]?
 
-    public init(kinds: [NotificationKind], viewing: [SessionID] = []) {
+    public init(kinds: [NotificationKind], viewing: [SessionID] = [], viewingAgents: [AgentID]? = nil) {
         self.kinds = kinds
         self.viewing = viewing
+        self.viewingAgents = viewingAgents
     }
 
+    /// `viewed` in a stable order, so an equal one makes equal params.
+    public init(kinds: [NotificationKind], viewed: ViewedAgents) {
+        self.init(
+            kinds: kinds, viewing: viewed.sessions.sorted { $0.description < $1.description },
+            viewingAgents: viewed.agents?.sorted { $0.description < $1.description })
+    }
+
+    /// What the client shows.
+    public var viewed: ViewedAgents { ViewedAgents(sessions: Set(viewing), agents: viewingAgents.map(Set.init)) }
+
     private enum CodingKeys: String, CodingKey {
-        case kinds, viewing
+        case kinds, viewing, viewingAgents
     }
 
     /// Decodes one kind string or `nil` for an unknown string or a non-string.
@@ -47,6 +61,30 @@ public struct NotificationsSubscribeParams: Codable, Hashable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         kinds = try container.decode([LossyKind].self, forKey: .kinds).compactMap(\.kind)
         viewing = try container.decodeIfPresent([SessionID].self, forKey: .viewing) ?? []
+        // Strict: a malformed list read as "every agent" would silence news.
+        viewingAgents = try container.decodeIfPresent([AgentID].self, forKey: .viewingAgents)
+    }
+}
+
+/// What a client shows (ADR 0056): some sessions and, of them, the agents whose tabs are on screen (nil: every agent). THE
+/// rule for whose news is read, shared by the daemon and its clients.
+public struct ViewedAgents: Hashable, Sendable, ExpressibleByArrayLiteral {
+    public var sessions: Set<SessionID>
+    public var agents: Set<AgentID>?
+
+    public init(sessions: Set<SessionID>, agents: Set<AgentID>? = nil) {
+        self.sessions = sessions
+        self.agents = agents
+    }
+
+    /// Whole sessions.
+    public init(arrayLiteral sessions: SessionID...) { self.init(sessions: Set(sessions)) }
+
+    /// Whether `agent`'s news in `session` is on screen; `agent` nil (a terminal's, an older daemon's): the session's.
+    public func covers(_ session: SessionID, agent: AgentID?) -> Bool {
+        guard sessions.contains(session) else { return false }
+        guard let agent, let agents else { return true }
+        return agents.contains(agent)
     }
 }
 

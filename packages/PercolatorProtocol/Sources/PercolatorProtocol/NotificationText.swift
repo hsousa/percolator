@@ -66,7 +66,7 @@ public struct NotificationText: Equatable, Sendable {
             }
             // A wait on a question (#438): its own wording.
             let question = notification.kind == .waiting && notification.approval == nil
-                ? session.firstPendingRequest.flatMap { $0.request.kind == .question ? $0.request : nil } : nil
+                ? session.pendingRequest(of: notification.agentID).flatMap { $0.request.kind == .question ? $0.request : nil } : nil
             let detail: String? = switch notification.kind {
             case .stopped:
                 session.agents.lazy.filter { notification.agentID == nil || $0.id == notification.agentID }.compactMap { $0.lastExit?.message }.first

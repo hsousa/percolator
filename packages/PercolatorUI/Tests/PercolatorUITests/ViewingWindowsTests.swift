@@ -17,6 +17,19 @@ import Testing
         #expect(viewing.sessions(on: studio) == [Self.otherID])
     }
 
+    /// ADR 0056: two windows on one session, each on another agent's tab.
+    @Test func windowsAnswerTheAgentsTheyShow() {
+        let viewing = ViewingWindows()
+        let host = Self.id.host
+        let (one, two) = (AgentID(host: host, local: "a"), AgentID(host: host, local: "b"))
+        #expect(viewing.viewed(on: .local) == ViewedAgents(sessions: [], agents: []))
+        viewing.set(UUID(), HostSession(host: .local, session: Self.id), agents: [one])
+        viewing.set(UUID(), HostSession(host: .local, session: Self.otherID), agents: [two])
+        viewing.set(UUID(), HostSession(host: .remote("h-studio"), session: Self.id))
+        #expect(viewing.viewed(on: .local) == ViewedAgents(sessions: [Self.id, Self.otherID], agents: [one, two]))
+        #expect(viewing.viewed(on: .remote("h-studio")) == ViewedAgents(sessions: [Self.id]), "a window that names none shows them all")
+    }
+
     @Test func viewingIsKeyedByHostPerWindow() {
         let viewing = ViewingWindows()
         let a = UUID(), b = UUID()

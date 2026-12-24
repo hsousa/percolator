@@ -345,7 +345,8 @@ public enum ProtocolVersion {
 ///      `Session.closedAgents` (optional, lossy), `Agent.name|title` (optional); who hears what: `Agent.promptedAt|activeAt`,
 ///      `Session.parentAgentID`, `SpawnPlan.agentID`, `SpawnPlanItem.agentID`, `HostNotification.agentID`,
 ///      `SessionSendParams.toAgent` (all optional)
-    public static let current = 225
+    /// 226: `NotificationsSubscribeParams.viewingAgents` (optional, strict), the agents whose tabs a client shows (#1454)
+    public static let current = 226
     /// The first version whose Mac app draws `panel.render` (#1427, ADR 0052).
     public static let panelRender = 211
     /// The first version whose daemon takes a project's own values for host and bundled panels (#1516).

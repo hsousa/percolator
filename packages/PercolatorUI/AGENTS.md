@@ -11,11 +11,11 @@ Tokens + components of both apps (ADR 0002). UI-test ids/suites: `apps/mac/UITes
 - `AgentSurfaceView` kept across agents (ADR 0016): state in `AgentSurfaceState`, `@State` if same for all, or a guard leaf's `.id(session.agentID)`.
 - Icon-only buttons: `.help` + `.accessibilityLabel`; in a bar or glass capsule `BarSymbol.font` + `.buttonStyle(.plain)`. Ids set inside the view, never by the host. Never `.accessibilityIdentifier` on an NSViewRepresentable wrapping a scroll view.
 - New notice: a `NoticeKind` case + pure `Notice`, drawn by `NoticeStack`; never an own bar (`ui.md` Notices).
-- Provider names: `ProviderDisplay.name(for:)`/`home(for:)`, never a literal. Counts: explicit `count == 1` branches.
+- Provider names: `ProviderDisplay.name(for:)`/`home(for:)`, never a literal. Counts: `count == 1` branches.
 
 ## Shared app logic
 - `HostScope/`: one per host; new host-bound registry added here, closed in `stop()`, observers hold store/self weakly.
-- `NotificationController` = the ONE `notificationEvents` consumer per host; identifiers `<host>|<session>[|slot|terminal|<id>]`, `pairing-<id>`, `<host>|person|<id>` never change.
+- `NotificationController` = the ONE `notificationEvents` consumer per host; identifiers `<host>|<session>[|agent|<id>|slot|terminal|<id>]`, `pairing-<id>`, `<host>|person|<id>` never change.
 - Spawn plans, held messages, tool approvals = last transcript rows (never pinned); `SpawnApprovalRow`/`HeldMessageRow` iOS sessions list only. Answers leave `ToolRow.decision` marks, never a record row. Read `ui.md` Pending approvals before changing.
 - `SpawnApprovalModel`: arm 1 s; Allow N = the listed sessions (ADR 0032).
 - `HostPairing` = the ONE add-and-follow of a host (removes a half-added host on refusal/cancel, never a re-invited one); `InvitationLinkInput` = link parse for both apps.

@@ -110,7 +110,7 @@ import Testing
         let current = Self.sessions(Self.session("a"))
         let controller = NotificationController(
             center: center, host: Self.studio, hostName: { "Studio" }, projects: { [] }, sessions: { current },
-            viewing: { [] }, kinds: { [] }, markSeen: { _ in }, now: { Self.now })
+            viewing: { [] }, kinds: { [] }, markSeen: { _, _ in }, now: { Self.now })
         await controller.connected(current)
         #expect(center.removedIdentifiers.contains([answered.identifier]))
         #expect(!center.removedIdentifiers.flatMap(\.self).contains(finished.identifier))
@@ -126,7 +126,7 @@ import Testing
         let current = Self.sessions(Self.session("s"))
         let controller = NotificationController(
             center: center, host: Self.studio, hostName: { "Studio" }, projects: { [] }, sessions: { current },
-            viewing: { [] }, kinds: { [] }, markSeen: { _ in }, now: { Self.now })
+            viewing: { [] }, kinds: { [] }, markSeen: { _, _ in }, now: { Self.now })
         // Its push overtook the upsert: the mirror doesn't show the request yet.
         let note = SessionNotification(
             sessionID: SessionID(host: Self.host, local: "s"), kind: .waiting, sessionName: "s", projectName: "", detail: nil,
@@ -153,7 +153,7 @@ import Testing
         let center = FakeCenter()
         let controller = NotificationController(
             center: center, host: .local, hostName: { nil }, projects: { [] }, sessions: { store.sessionsByID },
-            viewing: { [] }, kinds: { [] }, markSeen: { _ in })
+            viewing: { [] }, kinds: { [] }, markSeen: { _, _ in })
         controller.observe(store)
         store.start()
         #expect(await F.eventually { center.deliveredFetches == 1 })

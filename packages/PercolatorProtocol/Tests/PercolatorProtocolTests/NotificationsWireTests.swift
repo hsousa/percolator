@@ -50,6 +50,31 @@ import Testing
         #expect(decoded == Self.subscribe)
     }
 
+    /// 226 (#1454): the agents whose tabs show; absent = every agent, malformed never reads as that.
+    @Test func viewingAgentsGoldenJSON() throws {
+        let agent = AgentID(host: Self.session.host, local: "a")
+        let params = NotificationsSubscribeParams(kinds: [.waiting], viewed: ViewedAgents(sessions: [Self.session], agents: [agent]))
+        let json = String(decoding: try PercolatorJSON.encoder().encode(params), as: UTF8.self)
+        #expect(json == #"{"kinds":["waiting"],"viewing":["h:s1"],"viewingAgents":["h:a"]}"#)
+        #expect(try PercolatorJSON.decoder().decode(NotificationsSubscribeParams.self, from: Data(json.utf8)) == params)
+        #expect(throws: DecodingError.self) {
+            try PercolatorJSON.decoder().decode(
+                NotificationsSubscribeParams.self, from: Data(#"{"kinds":["waiting"],"viewing":["h:s1"],"viewingAgents":7}"#.utf8))
+        }
+    }
+
+    @Test func viewedAgentsCoverOnlyWhatShows() {
+        let (one, two) = (AgentID(host: Self.session.host, local: "a"), AgentID(host: Self.session.host, local: "b"))
+        let elsewhere = SessionID(host: Self.session.host, local: "other")
+        let whole: ViewedAgents = [Self.session]
+        #expect(whole.covers(Self.session, agent: one) && whole.covers(Self.session, agent: nil))
+        #expect(!whole.covers(elsewhere, agent: one))
+        let tab = ViewedAgents(sessions: [Self.session], agents: [one])
+        #expect(tab.covers(Self.session, agent: one) && !tab.covers(Self.session, agent: two))
+        #expect(tab.covers(Self.session, agent: nil), "a terminal's news is the session's")
+        #expect(!tab.covers(elsewhere, agent: one))
+    }
+
     @Test func unknownKindsAreDroppedKnownKept() throws {
         let json = #"{"kinds":["waiting","bogus","limitReset"],"viewing":[]}"#
         let decoded = try PercolatorJSON.decoder().decode(NotificationsSubscribeParams.self, from: Data(json.utf8))

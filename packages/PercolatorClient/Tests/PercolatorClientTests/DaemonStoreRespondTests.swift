@@ -89,16 +89,18 @@ import PercolatorProtocol
         await store.stop()
     }
 
-    /// Only the session's first pending request (`Session.firstPendingRequest`, what the row shows) is current: a
-    /// later agent's request is answered once the first one is.
+    /// ADR 0056: each waiting agent has its own banner, so its request is answered whatever another agent waits on.
     @Test(.timeLimit(.minutes(1)))
-    func aRequestBehindTheFirstPendingOneIsStale() async throws {
+    func aRequestBehindAnotherAgentsIsAnsweredToItsOwnAgent() async throws {
         var session = Self.waiting()
         session.agents[0].pendingRequest = PendingRequestSummary(requestID: "req-0", kind: .question, tool: "AskUserQuestion")
         let (store, link) = await connected(session) { _ in .accepted }
-        #expect(try await store.respondToPending(session: session.id, requestID: "req-1", decision: .allow) == .stale)
-        #expect(store.currentRequestID(session: session.id) == "req-0")
-        #expect(link.intents.isEmpty)
+        #expect(store.currentRequestID(session: session.id, agent: nil) == "req-0")
+        #expect(store.currentRequestID(session: session.id, agent: session.agents[1].id) == "req-1")
+        #expect(try await store.respondToPending(session: session.id, requestID: "req-1", decision: .allow) == .sent)
+        #expect(link.intents == [
+            .agentRespond(AgentRespondParams(agentID: session.agents[1].id, requestID: "req-1", decision: .allow)),
+        ])
         await store.stop()
     }
 

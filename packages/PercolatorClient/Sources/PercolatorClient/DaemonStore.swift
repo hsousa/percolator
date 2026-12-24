@@ -1002,15 +1002,15 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     }
 
     /// Answers the session's pending approval or question `requestID` with `decision`, via the agent holding it. Sent
-    /// only while connected and while that request is still the session's current one (`Session.firstPendingRequest`;
-    /// a stale click, or none pending, sends nothing: `.stale`); a request already gone (`notFound`, answered
+    /// only while connected and while an agent of the session still holds that request (a stale click, or none pending,
+    /// sends nothing: `.stale`); a request already gone (`notFound`, answered
     /// elsewhere) is `.stale` too. Not connected (no snapshot yet, or reconnecting) → `.notLoaded`, nothing sent.
     @discardableResult
     public func respondToPending(session: SessionID, requestID: String, decision: PermissionDecision) async throws -> PendingResponse {
         guard case .connected = connection else { return .notLoaded }
-        guard let current = sessionStore[session]?.firstPendingRequest, current.request.requestID == requestID else { return .stale }
+        guard let agent = sessionStore[session]?.agents.first(where: { $0.pendingRequest?.requestID == requestID }) else { return .stale }
         do {
-            guard case .accepted = try await send(.agentRespond(AgentRespondParams(agentID: current.agent, requestID: requestID, decision: decision))) else {
+            guard case .accepted = try await send(.agentRespond(AgentRespondParams(agentID: agent.id, requestID: requestID, decision: decision))) else {
                 throw ClientError.unexpectedResponse
             }
         } catch let error as ProtocolError where error.code == .notFound {
@@ -1019,9 +1019,9 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         return .sent
     }
 
-    /// The id of the session's current pending request (`Session.firstPendingRequest`, any kind); nil when none.
-    public func currentRequestID(session: SessionID) -> String? {
-        sessionStore[session]?.firstPendingRequest?.request.requestID
+    /// The id of the request `agent` waits on (any kind; nil agent: the session's `firstPendingRequest`); nil when none.
+    public func currentRequestID(session: SessionID, agent: AgentID?) -> String? {
+        sessionStore[session]?.pendingRequest(of: agent)?.request.requestID
     }
 
     /// Waits until the store is connected (has a Welcome snapshot), up to `timeout`; true once connected. Checks every

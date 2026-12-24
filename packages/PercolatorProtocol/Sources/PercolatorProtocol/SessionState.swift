@@ -53,13 +53,19 @@ extension Session {
     }
 
     /// The session's current pending request: the first agent (in agent order) holding one, whatever its kind. The ONE
-    /// rule the client's sidebar row, the daemon's waiting notification (`NotificationPolicy`, #177) and
-    /// `DaemonStore.respondToPending` share, so a notification's Allow / Deny never answers a request the row doesn't show.
+    /// rule for what the session as a whole waits on (the client's sidebar row, the needs-you count).
     public var firstPendingRequest: (agent: AgentID, request: PendingRequestSummary)? {
         for agent in agents {
             if let request = agent.pendingRequest { return (agent.id, request) }
         }
         return nil
+    }
+
+    /// What `agent` waits on; nil (news that names no agent): the session's `firstPendingRequest`. A notification is about
+    /// one agent (ADR 0056), so everything about its request reads it here.
+    public func pendingRequest(of agent: AgentID?) -> (agent: AgentID, request: PendingRequestSummary)? {
+        guard let agent else { return firstPendingRequest }
+        return agents.first { $0.id == agent }?.pendingRequest.map { (agent, $0) }
     }
 
     /// The first of this session's agents' limits that is still in force at `date`, if any. A stored limit may be past

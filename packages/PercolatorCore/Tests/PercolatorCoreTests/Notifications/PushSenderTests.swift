@@ -48,6 +48,7 @@ final class FakeRelay: PushHTTP {
         var agent = Agent(id: AgentID(host: host, local: "a-\(local)"), conversationID: nil, previousConversationIDs: [])
         agent.pendingRequest = pending
         agent.unread = unread
+        if status == .waiting { agent.turn = .waiting }
         if status == .stopped { agent.lastExit = AgentExit(reason: .crashed, message: nil, at: .distantPast) }
         return Session(
             id: SessionID(host: host, local: local), projectID: project, name: local, workspace: .root, status: status,
@@ -108,7 +109,7 @@ final class FakeRelay: PushHTTP {
                 hostID: "h", hostName: { "Mac" }, gate: gate, http: relay, clock: clock, timeoutClock: timeoutClock,
                 now: { Date(timeIntervalSince1970: 1_000) }, hubCapacity: hubCapacity)
             self.sender = sender
-            await notifier.observeViewing { [sender] ids in Task { await sender.viewed(ids) } }
+            await notifier.observeViewing { [sender] viewed, before in Task { await sender.viewed(viewed, before: before) } }
             await notifier.start()
             await sender.start()
             if source == nil { await settle() }
@@ -319,6 +320,43 @@ final class FakeRelay: PushHTTP {
         await rig.clock.waitForSleepers(1)
         rig.clock.advance(by: .seconds(2))
         #expect(await rig.sent("/clear", count: 1).count == 1)
+        await rig.stop()
+    }
+
+    /// ADR 0056: showing one agent's tab reads only that agent's push; the one shown before isn't read again.
+    @Test func aClientViewingAnAgentClearsOnlyThatAgents() async throws {
+        var both = Self.session("s")
+        both.agents.append(Agent(id: AgentID(host: Self.host, local: "b"), conversationID: nil, previousConversationIDs: []))
+        let (one, two) = (both.agents[0].id, both.agents[1].id)
+        let rig = await Rig([both], registrations: ["d": Self.registration("r")])
+        let viewer = await rig.notifier.subscribe(kinds: [.finished], viewing: ViewedAgents(sessions: [both.id], agents: [one]))
+        both.agents[0].unread = true
+        both.agents[1].unread = true
+        await rig.upsert(both)
+        #expect(await rig.sent("/send", count: 2).count == 2)
+        await rig.notifier.update(viewer.id, kinds: [.finished], viewing: ViewedAgents(sessions: [both.id], agents: [one, two]))
+        #expect(await pollUntil { await rig.sender.trackedIDs.count == 1 }, "the first was on screen all along: nothing new was read")
+        await rig.stop()
+    }
+
+    /// ADR 0056: two agents wait at once; each push goes with its own request, whatever the other waits on.
+    @Test func aWaitingPushFollowsItsOwnAgentsRequest() async throws {
+        let pending = { (id: String) in PendingRequestSummary(requestID: id, kind: .approval, tool: "Bash") }
+        var both = Self.session("s", status: .running)
+        both.agents.append(Agent(id: AgentID(host: Self.host, local: "b"), conversationID: nil, previousConversationIDs: []))
+        let rig = await Rig([both], registrations: ["d": Self.registration("r")])
+        both.status = .waiting
+        for (index, id) in ["q1", "q2"].enumerated() {
+            both.agents[index].turn = .waiting
+            both.agents[index].pendingRequest = pending(id)
+        }
+        await rig.upsert(both)
+        let alerts = try await rig.sent("/send", count: 2).map { try Self.open($0, as: PushAlert.self) }
+        #expect(Set(alerts.compactMap(\.approval?.request)) == ["q1", "q2"])
+        both.agents[0].turn = .running
+        both.agents[0].pendingRequest = nil
+        await rig.upsert(both)
+        #expect(await rig.sender.trackedIDs == Set(alerts.filter { $0.approval?.request == "q2" }.map(\.notificationID)))
         await rig.stop()
     }
 

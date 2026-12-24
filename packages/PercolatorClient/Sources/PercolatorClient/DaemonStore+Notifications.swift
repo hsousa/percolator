@@ -32,11 +32,10 @@ extension DaemonStore {
     /// awaiting an `AsyncStream` at once crash); spans links and `stop()`/`start()`; ends on `close()` or deinit.
     public var notificationEvents: AsyncStream<SessionNotification> { notificationStream.stream }
 
-    /// Stores the filter (kinds the person wants, sessions a window shows) and brings the daemon in line: sent after each
+    /// Stores the filter (kinds the person wants, the sessions and agents windows show) and brings the daemon in line: sent after each
     /// (re)connect's Welcome and whenever it changes. Unchanged filter → nothing sent. Empty `kinds` unsubscribes.
-    public func setNotificationFilter(kinds: Set<NotificationKind>, viewing: Set<SessionID>) {
-        let params = NotificationsSubscribeParams(
-            kinds: NotificationKind.allCases.filter(kinds.contains), viewing: viewing.sorted { $0.description < $1.description })
+    public func setNotificationFilter(kinds: Set<NotificationKind>, viewing: ViewedAgents) {
+        let params = NotificationsSubscribeParams(kinds: NotificationKind.allCases.filter(kinds.contains), viewed: viewing)
         guard params != notifications.filter else { return }
         notifications.filter = params
         syncNotifications()
@@ -137,12 +136,12 @@ extension DaemonStore {
     }
 
     /// A `waiting` push the mirror can't word yet: an approval whose agent it doesn't show holding that request, or a
-    /// wait (a question, #438) on a session it shows nothing pending for.
+    /// wait (a question, #438) of an agent it shows nothing pending for.
     private func awaitsMirror(_ notification: HostNotification) -> Bool {
         guard notification.kind == .waiting else { return false }
-        guard let approval = notification.approval else { return session(notification.sessionID)?.firstPendingRequest == nil }
-        let agent = session(notification.sessionID)?.agents.first { $0.id == approval.agent }
-        return agent?.pendingRequest?.requestID != approval.request
+        let session = session(notification.sessionID)
+        guard let approval = notification.approval else { return session?.pendingRequest(of: notification.agentID) == nil }
+        return session?.pendingRequest(of: approval.agent)?.request.requestID != approval.request
     }
 
     /// Checked against the filter again (a push may have been in flight when it changed) and mapped; a session the mirror
@@ -150,7 +149,8 @@ extension DaemonStore {
     private func receive(_ notification: HostNotification) {
         notifications.received += 1
         let filter = notifications.filter
-        guard filter.kinds.contains(notification.kind), !filter.viewing.contains(notification.sessionID) else { return }
+        guard filter.kinds.contains(notification.kind),
+              !filter.viewed.covers(notification.sessionID, agent: notification.agentID) else { return }
         guard let mapped = NotificationEvent.map(notification, sessions: sessionsByID, projects: projects) else { return }
         notificationStream.continuation.yield(mapped)
     }

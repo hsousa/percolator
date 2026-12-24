@@ -71,15 +71,15 @@ extension UserNotificationCenter: NotificationPosting {
         body.userInfo = content.userInfo
         body.threadIdentifier = content.sessionID.description  // as pushed ones (#1129): one thread per session
         if let category = content.categoryIdentifier { body.categoryIdentifier = category }
-        // A turn notification replaces its session's earlier forms (This Mac's bare pre-upgrade id included); a slot or
+        // A turn notification replaces its agent's earlier one and its session's earlier forms (This Mac's bare pre-upgrade id included); a slot or
         // terminal notice only an earlier one of its own (same identifier).
         let stale = content.staleIdentifiers
         if !stale.isEmpty { center.removeDeliveredNotifications(withIdentifiers: stale) }
         await add(identifier: content.identifier, body)
     }
 
-    public func removeDelivered(host: HostRef, session: SessionID) async {
-        center.removeDeliveredNotifications(withIdentifiers: NotificationContent.readIdentifiers(host: host, session: session))
+    public func removeDelivered(host: HostRef, session: SessionID, agent: AgentID?) async {
+        center.removeDeliveredNotifications(withIdentifiers: NotificationContent.readIdentifiers(host: host, session: session, agent: agent))
     }
 
     public func removeDelivered(identifiers: [String]) {
@@ -87,9 +87,9 @@ extension UserNotificationCenter: NotificationPosting {
         center.removeDeliveredNotifications(withIdentifiers: identifiers)
     }
 
-    public func removeDeliveredTerminals(host: HostRef, session: SessionID) async {
+    public func removeAllDelivered(host: HostRef, session: SessionID) async {
         let rest = await center.deliveredNotifications().map(\.request.identifier)
-            .filter { NotificationContent.isTerminal($0, host: host, session: session) }
+            .filter { NotificationContent.isIdentifier($0, of: session, on: host) }
         removeDelivered(identifiers: rest)
     }
 

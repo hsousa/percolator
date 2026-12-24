@@ -13,7 +13,9 @@ public final class PanelSettingsModel {
     public typealias Approve = @MainActor (_ panel: String, _ hash: String) async throws -> Void
     public typealias Customize = @MainActor (_ panel: String) async throws -> PanelInfo
     public typealias Reset = @MainActor (_ panel: String) async throws -> Void
-    public typealias SetSetting = @MainActor (_ panel: String, _ field: PanelSettingField, _ value: HostSettingValue) async throws -> Void
+    public typealias Level = PanelSettingsPresentation.Level
+    /// Writes one value to `level`'s file alone.
+    public typealias SetSetting = @MainActor (_ panel: String, _ field: PanelSettingField, _ value: HostSettingValue, _ level: Level) async throws -> Void
 
     public let scope: PanelSettingsPresentation.Scope
     /// Nil until the first answer.
@@ -61,10 +63,13 @@ public final class PanelSettingsModel {
                 guard let project else { throw ProtocolError(code: .invalidRequest, message: "Only a project's panels need approval") }
                 try await store.trustPanel(project: project, panel: panel, hash: hash)
             },
-            setSetting: { panel, field, value in
-                switch scope {
-                case .host: try await store.setHostSetting(PanelSettingsPresentation.hostKey(panel, field), value)
-                case .project(let id), .hostPanel(let id): try await store.setPanelSetting(id, panel: panel, field: field, user: value)
+            setSetting: { panel, field, value, level in
+                if level == .host { return try await store.setHostSetting(PanelSettingsPresentation.hostKey(panel, field), value) }
+                guard let id = scope.project else { throw ProtocolError(code: .invalidRequest, message: "No project to save this in") }
+                if level == .user {
+                    try await store.setPanelSetting(id, panel: panel, field: field, user: value)
+                } else {
+                    try await store.setPanelSetting(id, panel: panel, field: field, shared: value)
                 }
             },
             customize: { try await store.customizePanel($0) }, reset: { try await store.resetPanelToBundled($0) })
@@ -129,23 +134,24 @@ public final class PanelSettingsModel {
         await load()
     }
 
-    /// The panel's hidden-refresh override; nil = the manifest decides, or the next layer in a project (the key is removed).
-    public func setRefresh(_ panel: String, _ mode: PanelRefreshMode?) async throws {
-        try await setSetting(panel, .refresh, mode.map { .string($0.rawValue) } ?? .unset)
+    /// The panel's hidden-refresh override at `level` (nil: the page's first); a nil value removes it there: the next level or
+    /// the manifest decides.
+    public func setRefresh(_ panel: String, _ mode: PanelRefreshMode?, at level: Level? = nil) async throws {
+        try await setSetting(panel, .refresh, mode.map { .string($0.rawValue) } ?? .unset, level ?? scope.startLevel)
     }
 
-    /// The panel's interval override in seconds; nil = the manifest decides (the key is removed).
-    public func setInterval(_ panel: String, _ seconds: Int?) async throws {
-        try await setSetting(panel, .every, seconds.map { .int($0) } ?? .unset)
+    /// The panel's interval override in seconds, as `setRefresh`.
+    public func setInterval(_ panel: String, _ seconds: Int?, at level: Level? = nil) async throws {
+        try await setSetting(panel, .every, seconds.map { .int($0) } ?? .unset, level ?? scope.startLevel)
     }
 
-    /// The value of the panel's prop (#1486); nil = the manifest's default (the key is removed).
-    public func setProp(_ panel: String, _ prop: String, _ value: JSONValue?) async throws {
-        try await setSetting(panel, .prop(prop), value.map { .json($0) } ?? .unset)
+    /// The value of the panel's prop (#1486), as `setRefresh`.
+    public func setProp(_ panel: String, _ prop: String, _ value: JSONValue?, at level: Level? = nil) async throws {
+        try await setSetting(panel, .prop(prop), value.map { .json($0) } ?? .unset, level ?? scope.startLevel)
     }
 
     /// Removes the overrides of a panel that isn't there anymore.
     public func remove(_ missing: PanelSettingsPresentation.MissingOverride) async throws {
-        for field in missing.fields { try await setSetting(missing.panel, field, .unset) }
+        for field in missing.fields { try await setSetting(missing.panel, field, .unset, scope.startLevel) }
     }
 }

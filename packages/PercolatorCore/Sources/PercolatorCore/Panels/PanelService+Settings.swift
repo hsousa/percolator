@@ -75,7 +75,7 @@ extension PanelService {
             case .success(let manifest):
                 info.title = manifest.title
                 info.symbol = manifest.symbol
-                info.refresh = PanelRefreshInfo(every: manifest.refresh.every.map(Self.seconds), hidden: manifest.refresh.hidden)
+                info.refresh = Self.refreshInfo(of: manifest)
                 info.capabilities = manifest.capabilities
                 describeProps(of: manifest, named: definition.name, in: scope, project: project, on: &info)
             case .failure(let error):
@@ -108,6 +108,10 @@ extension PanelService {
     /// never behind a change the asking client was already answered.
     func savedProps(for panel: String, in scope: PanelScope, of project: Project?) -> [[String: JSONValue]] {
         overrides.layers(for: panel, in: scope, here: project.map { $0.settings?.panels ?? [:] }).map { $0.props ?? [:] }
+    }
+
+    static func refreshInfo(of manifest: PanelManifest) -> PanelRefreshInfo {
+        PanelRefreshInfo(every: manifest.refresh.every.map(seconds), hidden: manifest.refresh.hidden)
     }
 
     /// Whole seconds, rounded up (a manifest's interval is kept in ms).

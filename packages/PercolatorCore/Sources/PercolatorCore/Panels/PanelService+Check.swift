@@ -23,6 +23,7 @@ extension PanelService {
                 info.symbol = manifest.symbol
                 describeProps(of: manifest, named: definition.name, in: PanelScope(definition, in: project.id), project: project, on: &info)
                 info.capabilities = manifest.capabilities
+                info.refresh = Self.refreshInfo(of: manifest)
             case .failure(let error):
                 info.error = error.message
             }

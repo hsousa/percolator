@@ -252,6 +252,27 @@ import PercolatorProtocol
         #expect(rig.f.fake.launches().isEmpty)
     }
 
+    // MARK: - settings.open
+
+    /// #1568: Configure on an `empty` node, in a panel that declares no capability: the click answers the sheet, writes nothing.
+    @Test func configureOnAnEmptyNodeAnswersTheSheetAndWritesNothing() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        try PanelFake.install(at: rig.hostFolder, manifest: #"{"panelAPI":1,"capabilities":[],"title":"P","run":"./run"}"#)
+        try rig.write(
+            #"{"panelAPI":1,"body":{"kind":"empty","title":"Not configured","action":{"title":"Configure","action":{"verb":"settings.open"}}}}"#, "out.json")
+        let tab = try await rig.open()
+        _ = try await rig.view(tab) { $0.tree != nil && !$0.running }
+        let runs = PanelFake.runs(in: rig.data)
+        let before = await (rig.f.store.project(rig.session.projectID), rig.f.store.hostSettings, rig.f.store.session(rig.session.id))
+        let configure = Self.verb("settings.open")
+        #expect(try effect(await click(rig, tab, configure)) == .settings)
+        let after = await (rig.f.store.project(rig.session.projectID), rig.f.store.hostSettings, rig.f.store.session(rig.session.id))
+        #expect(after == before && PanelFake.runs(in: rig.data) == runs)
+        // A click the tree doesn't carry opens nothing.
+        #expect(failure(await click(rig, tab, Self.verb("settings.open", ["panel": .string("other")])))?.code == .panelActionGone)
+    }
+
     // MARK: - composer.insert
 
     @Test func anInsertOfTextAnswersItForTheMainAgentsComposer() async throws {

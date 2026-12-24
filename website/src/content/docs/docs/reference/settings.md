@@ -13,6 +13,8 @@ covers:
   - apps/ios/Sources/Shell/PanelsSettingsPage.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Panels/PanelSettingsViews.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Panels/PanelPropsSettings.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/Panels/PanelSettingsForm.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/Panels/PanelSettingsSheet.swift
   - packages/PercolatorClient/Sources/PercolatorClient/Panels/PanelSettingsPresentation.swift
 ---
 
@@ -264,5 +266,9 @@ often, and shows its last run with its output and any warnings. A bundled panel'
 **Customize**, and your copy's page **Compare** and **Reset to Bundled**; see
 [Customize a bundled panel](/percolator/docs/guides/panels/#customize-a-bundled-panel).
 
-Choosing Default or **Reset to Default** (in a project, This Mac's, Shared or the matching **Reset to**) removes the key from the file the page writes: the global one, or the project's `.percolator.local.json`. Settings for a panel that was
+A panel's tab opens the same settings: **Settings…** in its menu, or a button the panel offers. In a project, **Save changes
+to** picks the file: **Only Me** writes `.percolator.local.json`, **Shared** writes `.percolator.json` and **This Mac** writes
+the global file. Each row says where its value comes from, and **Reset** removes the key from the file you are changing.
+
+Settings for a panel that was
 removed or renamed are kept: the Panels page lists them under **Settings for missing panels**, with Remove.

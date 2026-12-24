@@ -484,6 +484,8 @@ final class SceneModel {
 
     /// The Compare sheet of a customized panel (#1430), from its tab's menu; cleared with the host.
     var panelCompare: PanelCompareModel?
+    /// A panel tab's settings sheet (#1568), from its menu or its Configure button; cleared with the host or when its session goes.
+    var panelSettings: PanelSettingsSheetModel?
     /// The panel Reset to Bundled asks about (#1430); cleared with the host.
     var confirmingPanelReset: String?
 
@@ -522,7 +524,7 @@ final class SceneModel {
 
     /// The window's own sheet. A window presents one sheet at a time (alerts and dialogs too), so the pairing prompt,
     /// a trust review and Add Host share one presentation.
-    enum Sheet: Equatable, Sendable { case pairing, trustReview, diskReclaim, saveCopy, panelCompare, addHost }
+    enum Sheet: Equatable, Sendable { case pairing, trustReview, diskReclaim, saveCopy, panelCompare, panelSettings, addHost }
 
     /// The sheet this window shows: the pairing prompt first (`pairing`: this window has it), then a trust review,
     /// then Add Host; the others wait and show once it goes. The prompt never interrupts another sheet: a window
@@ -533,6 +535,7 @@ final class SceneModel {
         if diskReclaim != nil { return .diskReclaim }
         if saveCopy != nil { return .saveCopy }
         if panelCompare != nil { return .panelCompare }
+        if panelSettings != nil { return .panelSettings }
         if showsAddHost { return .addHost }
         return nil
     }
@@ -543,7 +546,7 @@ final class SceneModel {
         !presentations.isEmpty || errorMessage != nil || closeConfirmation != nil || confirmingArchive != nil || confirmingDetach != nil || dirtyArchive != nil
             || childArchive != nil || confirmingAccountSwitch != nil || confirmingRemoveProject != nil || removeProjectKept != nil
             || providerLoss != nil || personApprovalID != nil || diskReclaim != nil || saveCopy != nil || panelCompare != nil
-            || confirmingPanelReset != nil
+            || panelSettings != nil || confirmingPanelReset != nil
     }
 
     /// Whether `project`'s page is this window's selection (#892). Reads its own flag only, as `isSelected(_:)`.
@@ -557,7 +560,7 @@ final class SceneModel {
         switch sheet(pairing: showingPairing) {
         case .pairing: true
         case nil: !hasOtherPresentation
-        case .trustReview, .diskReclaim, .saveCopy, .panelCompare, .addHost: false
+        case .trustReview, .diskReclaim, .saveCopy, .panelCompare, .panelSettings, .addHost: false
         }
     }
 
@@ -659,6 +662,7 @@ final class SceneModel {
         diskReclaim = nil
         saveCopy = nil
         panelCompare = nil
+        panelSettings = nil
         confirmingPanelReset = nil
         personApprovalID = nil
         newSessionRequest = nil
@@ -882,6 +886,7 @@ final class SceneModel {
         if let review = trustReview, !projectIDs.contains(review.id) { trustReview = nil }
         if let reclaim = diskReclaim, !projectIDs.contains(reclaim.projectID) { diskReclaim = nil }
         if let request = saveCopy, !sessionIDs.contains(request.session) { saveCopy = nil }
+        if let sheet = panelSettings, !sessionIDs.contains(sheet.key.session) { panelSettings = nil }
         if let pending = confirmingRemoveProject, !projectIDs.contains(pending.projectID) { confirmingRemoveProject = nil }
         if let pending = confirmingArchive, !sessionIDs.contains(pending.id) { confirmingArchive = nil }
         if let pending = childArchive, !sessionIDs.contains(pending.id) { childArchive = nil }

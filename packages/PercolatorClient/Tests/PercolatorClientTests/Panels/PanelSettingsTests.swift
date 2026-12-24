@@ -52,8 +52,10 @@ import PercolatorProtocol
 
     @Test func overridesAreReadAndWrittenPerScope() async throws {
         let all = settings(refresh: ["prs": .always], every: ["prs": 300], project: ["prs": PanelSettings(refresh: .paused, every: 30)])
-        #expect(P.overrides("prs", in: .host, settings: all) == (.always, 300))
-        #expect(P.overrides("prs", in: .project(project), settings: all) == (.paused, 30))
+        let prs = info("prs", .host)
+        #expect(P.refreshMode(prs, scope: .host, settings: all).value == .always && P.refreshInterval(prs, scope: .host, settings: all).value == 300)
+        #expect(P.refreshMode(prs, scope: .project(project), settings: all).value == .paused)
+        #expect(P.refreshInterval(prs, scope: .project(project), settings: all).value == 30)
         #expect(P.refreshSummary(info("prs", .host), scope: .host, settings: all) == "Every 5 min")
         #expect(P.refreshSummary(info("prs", .project), scope: .project(project), settings: all) == "Every 30 s while shown")
         #expect(P.refreshSummary(info("prs", .host, every: nil), scope: .host, settings: PanelSettingsValues()) == "No background refresh")
@@ -61,7 +63,7 @@ import PercolatorProtocol
         var writes: [String] = []
         let model = PanelSettingsModel(
             scope: .project(project), catalog: { [] }, approve: { _, _ in },
-            setSetting: { panel, field, value in writes.append("\(panel).\(field.rawValue)=\(value)") })
+            setSetting: { panel, field, value, _ in writes.append("\(panel).\(field.rawValue)=\(value)") })
         try await model.setRefresh("prs", .always)
         try await model.setRefresh("prs", nil)
         try await model.setInterval("prs", 90)
@@ -85,7 +87,7 @@ import PercolatorProtocol
         #expect(P.missingOverrides([], scope: .host, settings: PanelSettingsValues()).isEmpty)
 
         var unset: [String] = []
-        let model = PanelSettingsModel(scope: .host, catalog: { [] }, approve: { _, _ in }, setSetting: { panel, field, value in
+        let model = PanelSettingsModel(scope: .host, catalog: { [] }, approve: { _, _ in }, setSetting: { panel, field, value, _ in
             if value == .unset { unset.append("\(panel).\(field.rawValue)") }
         })
         try await model.remove(host[0])
@@ -119,7 +121,7 @@ import PercolatorProtocol
         var writes: [String] = []
         for scope in [P.Scope.host, .project(project)] {
             let model = PanelSettingsModel(
-                scope: scope, catalog: { [] }, approve: { _, _ in }, setSetting: { panel, field, value in writes.append("\(panel).\(field.rawValue)=\(value)") })
+                scope: scope, catalog: { [] }, approve: { _, _ in }, setSetting: { panel, field, value, _ in writes.append("\(panel).\(field.rawValue)=\(value)") })
             try await model.setProp("prs", "limit", .number(5))
             try await model.setProp("prs", "limit", nil)
         }
@@ -152,8 +154,8 @@ import PercolatorProtocol
         #expect(P.output(of: failed) == "boom" && P.hasOutput(failed))
         #expect(P.output(of: PanelLastRun(at: now, error: PanelRunError(message: "Timed out", at: now))) == "Timed out")
         #expect(!P.hasOutput(PanelLastRun(at: now)) && !P.hasOutput(nil))
-        #expect(P.defaultModeTitle(info("a", .host, hidden: .always), scope: .host, settings: PanelSettingsValues()) == "Default (keep refreshing while hidden)")
-        #expect(P.defaultIntervalTitle(info("a", .host, every: nil), scope: .host, settings: PanelSettingsValues()) == "Default (none)")
+        #expect([P.Level.user, .shared, .host, nil].map(P.sourceTitle) == ["Only me", "Shared with the project", "This Mac", "Panel default"])
+        #expect(P.Level.allCases.map(\.title) == ["Only Me", "Shared", "This Mac"])
         var titled = info("a", .host)
         titled.title = "  "
         #expect(P.title(of: titled) == "a")
@@ -169,7 +171,7 @@ import PercolatorProtocol
         var approved: [String] = []
         let model = PanelSettingsModel(
             scope: .project(project), catalog: { answers.isEmpty ? [] : answers.removeFirst() },
-            approve: { panel, hash in approved.append("\(panel)@\(hash)") }, setSetting: { _, _, _ in })
+            approve: { panel, hash in approved.append("\(panel)@\(hash)") }, setSetting: { _, _, _, _ in })
         await model.load()
         #expect(model.panels?.map(\.name) == ["a"] && model.panel(named: "a") != nil)
         var waiting = info("a", .project)
@@ -190,7 +192,7 @@ import PercolatorProtocol
                 if reads == 1 { throw ProtocolError(code: .unsupported, message: "old") }
                 return []
             },
-            approve: { _, _ in throw ProtocolError(code: .panelUntrusted, message: "changed") }, setSetting: { _, _, _ in })
+            approve: { _, _ in throw ProtocolError(code: .panelUntrusted, message: "changed") }, setSetting: { _, _, _, _ in })
         await model.load()
         #expect((model.failure as? ProtocolError)?.code == .unsupported && model.panels == nil)
         var waiting = info("a", .project)
@@ -229,7 +231,7 @@ import PercolatorProtocol
         await projectPage.load()
         try await projectPage.approve(waiting)
         try await projectPage.setInterval("prs", 60)
-        #expect(P.overrides("prs", in: projectPage.scope, settings: store.panelSettings(for: projectPage.scope)).every == 60, "the answer shows at once")
+        #expect(P.refreshInterval(panels[0], scope: projectPage.scope, settings: store.panelSettings(for: projectPage.scope)).value == 60, "the answer shows at once")
         let hostPage = PanelSettingsModel(store: store, scope: .host)
         try await hostPage.setProp("prs", "limit", .number(5))
         await #expect(throws: ProtocolError.self) { try await hostPage.approve(waiting) }

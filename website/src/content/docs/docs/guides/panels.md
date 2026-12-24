@@ -176,17 +176,23 @@ says how to edit it:
 
 A mistake here, or a prop name with a dot, shows as the panel's error.
 
-Every prop, asked or not, can be set in **Settings > Panels**, on the panel's page (a project's own panels: **Panels**
-in the project's settings). Changing one reruns the panel's open tabs, and **Reset to Default** goes back to the default.
-A saved value that no longer fits, because the panel changed, is ignored and listed there so you can remove it.
+Every prop, asked or not, can be set in the panel's settings: right-click its tab and pick **Settings…** (on iPhone and
+iPad, **⋯ > Settings**), or let the panel offer a button with the `settings.open` [verb](#actions). The same settings are on
+the panel's page in **Settings > Panels**, and under **Panels** in a project's settings. Changing a value reruns the panel's
+open tabs. A saved value that no longer fits, because the panel changed, is ignored and listed there so you can remove it.
 
-One project can use other values for your own panels and the bundled ones, such as another prompt for My issues: set them
-on the same panel under **Panels** in that project's settings. What you don't set there follows the Mac's value, and
-**Reset to This Mac's** goes back to it. A tab uses the props it was opened with, then your value in the project, then the
-project's shared one, then the Mac's, then the default. A project's own panel skips the Mac's.
+**Save changes to** picks who a change is for:
 
-Everything set in Settings is yours alone. On a project's page it is saved in the project's `.percolator.local.json`, which
-isn't committed. To set a value for everyone who uses the project, put it in `.percolator.json` and commit it:
+- **Only Me**: you, in this project. Saved in the project's `.percolator.local.json`, which isn't committed.
+- **Shared**: everyone who works on the project, once you commit its `.percolator.json`. Only in a git repository.
+- **This Mac**: every project on the host that doesn't set its own. Not for a project's own panels, which never use the
+  Mac's values.
+
+A tab uses the props it was opened with, then **Only Me**, then **Shared**, then **This Mac**, then the panel's default. Each
+row says where its value comes from and, when another one is used instead, which. **Reset** removes the value from the file
+you are changing, and the row shows the one it inherits.
+
+In `.percolator.json`, a shared value looks like this:
 
 ```json
 { "panels": { "my-issues": { "every": 300, "props": { "limit": 50 } } } }
@@ -375,16 +381,31 @@ A button's `action` is a verb Percolator runs when a person clicks. A panel's ou
 | `composer.insert` | `text` or `path` | Puts text, or a file of the session as an attachment, in the agent's message field. Nothing is sent. |
 | `copy` | `text` | Copies text. |
 | `refresh` | | Runs the panel again. |
+| `settings.open` | | Shows the panel's settings: its props and how it refreshes. Changes nothing by itself. |
 | `callback` | `id`, any other fields | Runs your program with the click; see below. |
 
 Only clicks run verbs. An agent can open, check and read panels, but never click their buttons.
+
+A panel that can't work until it is configured can say so with an `empty` body and a button to its settings. Saving a value
+reruns it:
+
+```json
+{
+  "panelAPI": 1,
+  "body": {
+    "kind": "empty",
+    "title": "Pick a repository",
+    "action": { "title": "Configure", "action": { "verb": "settings.open" } }
+  }
+}
+```
 
 ### Capabilities
 
 `capabilities` in `panel.json` lists the verbs that reach past the panel which its buttons may run: `session.create`,
 `session.open`, `open.url`, `terminal.run`, `agent.prompt` and `composer.insert`. A click on one it doesn't list,
 or a callback's `then` naming one, fails and the button says which verb is missing. `open.file`, `panel.open`, `copy`,
-`refresh` and `callback` need no listing. Write `[]` for a panel whose buttons need none of them; a `panel.json`
+`refresh`, `settings.open` and `callback` need no listing. Write `[]` for a panel whose buttons need none of them; a `panel.json`
 without `capabilities` doesn't run.
 
 The list says what the panel's buttons can do, not what its program can: the program runs as you and can run any
@@ -435,7 +456,7 @@ changes (`sessions`) or the session's tabs change (`tabs`); the last two come wi
 While a panel first loads, or a rerun you caused (a toolbar change, **Refresh** or **Retry**) takes more than a moment,
 the tab's icon becomes a spinner. On iPhone and iPad it is the icon in the title. Reruns on their own show none.
 
-You can override how often each panel refreshes in **Settings > Panels**, or for one project in its settings; see
+You can override how often each panel refreshes in its settings, next to its [props](#props); see
 [Settings](/percolator/docs/reference/settings/).
 
 ## Trust

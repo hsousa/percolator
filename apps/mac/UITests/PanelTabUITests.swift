@@ -6,7 +6,8 @@ import XCTest
 /// a row action runs (#1424: `open.url` opens a browser tab; a verb the manifest doesn't declare is refused with a
 /// notice), a folder change redraws, a failed run keeps the tree under a banner, and a removed panel offers Remove.
 /// Grid and board (#1421): tiles select, a card dragged or moved by menu sends the move to the program, whose tree
-/// then decides where the card is. Nested rows (#1436): ←/→ collapse and expand.
+/// then decides where the card is. Nested rows (#1436): ←/→ collapse and expand. The settings sheet (#1568): each level
+/// writes its own file.
 final class PanelTabUITests: PercolatorUITestCase {
     /// The fixture panel prints `tree.json` from its own folder: no executable of its own (a shell from the system).
     /// Each run first appends its stdin as one line to `events` in its cache (outside its folder: a write there reruns it).
@@ -256,6 +257,99 @@ final class PanelTabUITests: PercolatorUITestCase {
         await fulfillment(of: [expectation(for: updating, evaluatedWith: tabElement)], timeout: 5)
         try FileManager.default.removeItem(at: hold)
         await fulfillment(of: [expectation(for: settled, evaluatedWith: tabElement)], timeout: 10)
+    }
+
+    /// #1568: Configure on an empty panel opens its settings sheet; each level writes its own file only, the open tab reruns
+    /// with the value in force, and Reset removes the key and shows the inherited value. The tab's menu opens the same sheet.
+    func testConfigureOpensTheSettingsSheetThatWritesEachLevel() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let folder = try installPanel(
+            tree: #"{"panelAPI":1,"body":{"kind":"empty","title":"Not set up","action":{"title":"Configure","action":{"verb":"settings.open"}}}}"#)
+        try #"{"panelAPI":1,"capabilities":[],"title":"Pull requests","run":\#(Self.loggingRun),"props":{"limit":10}}"#
+            .write(to: folder.appending(path: "panel.json"), atomically: true, encoding: .utf8)
+        let mine = seed.repo.appending(path: ".percolator.local.json")
+        let shared = seed.repo.appending(path: ".percolator.json")
+        func limit(in file: URL) -> Double? {
+            guard let data = try? Data(contentsOf: file), let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let panel = (root["panels"] as? [String: Any])?["prs"] as? [String: Any] else { return nil }
+            return ((panel["props"] as? [String: Any])?["limit"] as? NSNumber)?.doubleValue
+        }
+        func waitForFiles(mine wantMine: Double?, shared wantShared: Double?) async throws {
+            _ = try await daemon.poll("limit \(String(describing: wantMine)) for me, \(String(describing: wantShared)) shared", timeout: .seconds(10)) {
+                limit(in: mine) == wantMine && limit(in: shared) == wantShared ? true : nil
+            }
+        }
+        func waitForRun(limit: Double) async throws {
+            let log = daemon.home.appending(path: "panel-cache/host/prs/events")
+            _ = try await daemon.poll("a run with limit \(limit)", timeout: .seconds(10)) {
+                let last = try? String(contentsOf: log, encoding: .utf8).split(separator: "\n").last
+                let input = try? JSONSerialization.jsonObject(with: Data((last ?? "").utf8)) as? [String: Any]
+                return ((input?["props"] as? [String: Any])?["limit"] as? NSNumber)?.doubleValue == limit ? true : nil
+            }
+        }
+        launchApp()
+        selectRoot(timeout: 20)
+        let tab = try await openPanel(in: seed.root.id)
+        let tabElement = element("tab-\(Surface.panel(tab.id).id)")
+        XCTAssertTrue(tabElement.waitForExistence(timeout: 10), "the panel tab never showed")
+        tabElement.click()
+        let configure = element("panel-action-empty-0")
+        XCTAssertTrue(configure.waitForExistence(timeout: 15), "the empty panel has no Configure")
+        configure.click()
+        let done = element("panel-settings-sheet-done")
+        XCTAssertTrue(done.waitForExistence(timeout: 10), "Configure didn't open the settings")
+        let field = element("panel-settings-prop-limit")
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "no field for the limit prop")
+        let source = element("panel-settings-prop-limit-source")
+        XCTAssertEqual((source.value as? String).flatMap { $0.isEmpty ? nil : $0 } ?? source.label, "Panel default")
+        XCTAssertFalse(element("panel-settings-prop-limit-reset").exists, "Reset shows with nothing set")
+        func type(_ value: String) {
+            field.click()
+            field.typeKey("a", modifierFlags: .command)
+            field.typeText(value)
+        }
+
+        let level = element("panel-settings-level")
+        XCTAssertTrue(level.exists, "no choice of where to save")
+        level.radioButtons["Shared"].click()
+        // Text left in the field goes to the level it was typed at.
+        type("50")
+        level.radioButtons["Only Me"].click()
+        try await waitForFiles(mine: nil, shared: 50)
+        try await waitForRun(limit: 50)
+        XCTAssertEqual(field.value as? String, "50", "the shared value isn't shown as the one inherited")
+        type("25\r")
+        try await waitForFiles(mine: 25, shared: 50)
+        try await waitForRun(limit: 25)
+        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        shot.name = "panel settings sheet"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssertTrue(done.exists, "Return in a field closed the sheet")
+
+        let reset = element("panel-settings-prop-limit-reset")
+        XCTAssertTrue(reset.waitForExistence(timeout: 10), "no Reset for a value set here")
+        reset.click()
+        try await waitForFiles(mine: nil, shared: 50)
+        try await waitForRun(limit: 50)
+        XCTAssertTrue(waitGone(reset), "the Reset stayed")
+        XCTAssertEqual(field.value as? String, "50", "the inherited value isn't shown")
+        // Done keeps the sheet for text that can't be saved, and saves what can.
+        type("abc")
+        done.click()
+        XCTAssertTrue(element("panel-settings-prop-limit-problem").waitForExistence(timeout: 5), "nothing says why the text wasn't saved")
+        XCTAssertTrue(done.exists, "Done dropped the text")
+        type("30")
+        done.click()
+        XCTAssertTrue(waitGone(done), "Done didn't close the sheet")
+        try await waitForFiles(mine: 30, shared: 50)
+
+        tabElement.rightClick()
+        let item = app.menuItems["Settings…"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "the tab's menu has no Settings…")
+        // The app menu has its own Settings…: the tab menu's is the one on screen.
+        app.menuItems.matching(NSPredicate(format: "title == 'Settings…'")).allElementsBoundByIndex.first { $0.isHittable }?.click()
+        XCTAssertTrue(done.waitForExistence(timeout: 10), "the tab's menu didn't open the settings")
     }
 
     /// A body form and a toolbar button that opens a form in a sheet (#1420).

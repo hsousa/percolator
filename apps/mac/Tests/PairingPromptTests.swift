@@ -14,10 +14,10 @@ final class PairingLink: DaemonLink, Sendable {
     private let continuation: AsyncStream<SequencedEvent>.Continuation
     private let state = Mutex<(seq: UInt64, answer: Response, requests: [Request])>((0, .accepted, []))
 
-    init() {
+    init(projects: [Project] = [], sessions: [Session] = []) {
         welcome = Welcome(
             protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: HostID(rawValue: "mac"),
-            snapshot: Snapshot(projects: [], sessions: []), seq: 0
+            snapshot: Snapshot(projects: projects, sessions: sessions), seq: 0
         )
         (events, continuation) = AsyncStream.makeStream(of: SequencedEvent.self)
     }
@@ -257,6 +257,29 @@ enum PairingFixtures {
         #expect(scene.saveCopy != nil)
         scene.projectsChanged([project], sessions: [])
         #expect(scene.saveCopy == nil && scene.sheet(pairing: false) == nil)
+    }
+
+    /// #1568: a panel tab's settings sheet keeps the pairing prompt away and goes with its session.
+    @Test func thePanelSettingsSheetBlocksThePromptAndGoesWithItsSession() async {
+        let scene = SceneModel()
+        let project = Project(id: Self.project, name: "p", path: "/p", isGitRepository: true)
+        var session = Session(
+            id: SessionID(host: Self.project.host, local: "s"), projectID: Self.project, name: "s", workspace: .root, status: .idle,
+            agents: [], createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
+        )
+        let tab = PanelTab(id: PanelTabID(host: Self.project.host, local: "t"), panel: "prs")
+        session.panelTabs = [tab]
+        let store = DaemonStore(connector: OnceConnector(PairingLink(projects: [project], sessions: [session])))
+        store.start()
+        #expect(await waitFor { store.session(session.id) != nil })
+        scene.panelSettings = PanelSettingsSheetModel(store: store, key: PanelTabKey(session: session.id, tab: tab.id))
+        #expect(scene.sheet(pairing: false) == .panelSettings)
+        #expect(!scene.canPresentPairing(showingPairing: false) && scene.hasOtherPresentation)
+        scene.projectsChanged([project], sessions: [session])
+        #expect(scene.panelSettings != nil)
+        scene.projectsChanged([project], sessions: [])
+        #expect(scene.panelSettings == nil && scene.sheet(pairing: false) == nil)
+        await store.stop()
     }
 
     /// #1430: a panel's Compare sheet and Reset to Bundled question keep the prompt away and go with the host.

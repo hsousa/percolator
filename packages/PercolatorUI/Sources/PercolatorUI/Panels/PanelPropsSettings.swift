@@ -2,31 +2,71 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// Who a page's changes are for: a project page's are the person's, in the project's `.percolator.local.json` (ADR 0058).
+/// The words of a panel's settings (ADR 0058, #1568).
 enum PanelSettingsText {
-    static func audience(_ scope: PanelSettingsPresentation.Scope, hasProjectFiles: Bool = true) -> String {
-        switch scope {
-        case .host: loc("Saved in this host's settings.")
-        case .project where !hasProjectFiles, .hostPanel where !hasProjectFiles: loc("Only for you, in this project. Saved on this host.")
-        case .project, .hostPanel:
-            loc("Only for you, in this project. Saved in .percolator.local.json. To set a value for everyone, put it in .percolator.json and commit it.")
+    typealias Level = PanelSettingsPresentation.Level
+
+    /// Who a change at `level` is for, and the file it goes to.
+    static func audience(_ level: Level, scope: PanelSettingsPresentation.Scope, hasProjectFiles: Bool = true) -> String {
+        switch level {
+        case .user where !hasProjectFiles: loc("Only for you, in this project. Saved on this host.")
+        case .user: loc("Only for you, in this project. Saved in .percolator.local.json.")
+        case .shared: loc("For everyone who works on this project, once you commit it. Saved in .percolator.json.")
+        case .host where scope == .host: loc("Saved in this host's settings.")
+        case .host: loc("For every project on this host that doesn't set its own. Saved in this host's settings.")
         }
     }
 
-    static func propsFooter(_ scope: PanelSettingsPresentation.Scope, hasProjectFiles: Bool = true) -> String {
-        loc("Used by every tab of this panel that wasn't opened with its own. \(audience(scope, hasProjectFiles: hasProjectFiles)) Kept as plain text: don't put secrets here.")
-    }
-
-    static func refreshFooter(_ scope: PanelSettingsPresentation.Scope, hasProjectFiles: Bool = true) -> String {
-        switch scope {
-        case .host, .project: loc("\(audience(scope, hasProjectFiles: hasProjectFiles)) Default follows the panel's own panel.json.")
-        case .hostPanel: loc("\(audience(scope, hasProjectFiles: hasProjectFiles)) This Mac's follows the panel's page in the host's settings.")
-        }
+    static var propsFooter: String {
+        loc("Used by every tab of this panel that wasn't opened with its own. Kept as plain text: don't put secrets here.")
     }
 
     /// Under a prop whose value in the project's files isn't used yet.
-    static func waiting(_ value: JSONValue) -> String {
-        loc("The project sets \u{201C}\(PanelProp.text(of: value))\u{201D}. It isn't used until you trust the project's shared settings.")
+    static func waiting(_ value: String) -> String {
+        loc("Waiting for approval: the project sets \u{201C}\(value)\u{201D}. It isn't used until you trust the project's shared settings.")
+    }
+
+    /// Under a value something nearer replaces.
+    static func overridden(by winner: PanelSettingsPresentation.Winner, _ value: String) -> String {
+        switch winner {
+        case .tab: loc("This tab was opened with its own value, \u{201C}\(value)\u{201D}.")
+        case .level(.user): loc("Your own value, \u{201C}\(value)\u{201D}, is used instead.")
+        case .level(let level): loc("The \(level.title) value, \u{201C}\(value)\u{201D}, is used instead.")
+        }
+    }
+}
+
+/// Under every setting (#1568): where its value comes from, with Reset while the edited level sets one, then the value that
+/// waits for approval and the one used instead.
+struct PanelSettingSource: View {
+    let identifier: String
+    let source: PanelSettingsPresentation.Level?
+    var waiting: String?
+    var overridden: (by: PanelSettingsPresentation.Winner, value: String)?
+    let isSet: Bool
+    let editable: Bool
+    let reset: () -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(verbatim: PanelSettingsPresentation.sourceTitle(source)).foregroundStyle(.secondary).accessibilityIdentifier("\(identifier)-source")
+            Spacer()
+            if isSet {
+                Button(loc("Reset"), action: reset)
+                    .buttonStyle(.borderless)
+                    .disabled(!editable)
+                    .accessibilityIdentifier("\(identifier)-reset")
+            }
+        }
+        .font(.caption)
+        if let waiting {
+            Text(verbatim: PanelSettingsText.waiting(waiting)).font(.caption).foregroundStyle(.secondary).lineLimit(4)
+                .accessibilityIdentifier("\(identifier)-waiting")
+        }
+        if let overridden {
+            Text(verbatim: PanelSettingsText.overridden(by: overridden.by, overridden.value)).font(.caption).foregroundStyle(.secondary).lineLimit(4)
+                .accessibilityIdentifier("\(identifier)-overridden")
+        }
     }
 }
 
@@ -43,41 +83,45 @@ enum PanelPropText {
     }
 }
 
-/// A panel's props on its Settings page (#1486, ADR 0055): every declared one, asked or silent
+/// A panel's props as edited at one level (#1486, ADR 0055): every declared one, asked or silent
 /// (`panel-settings-prop-<name>`), then the kept values runs ignore, each with Remove. Nothing for a panel without props
 /// and from a daemon before 218.
 struct PanelPropsSections: View {
     let info: PanelInfo
     let model: PanelSettingsModel
     let settings: PanelSettingsValues
+    let level: PanelSettingsPresentation.Level
+    /// The props of the tab the form was opened from.
+    var tab: [String: JSONValue]?
     let editable: Bool
     let run: PanelSettingsRun
 
     var body: some View {
-        let rows = PanelSettingsPresentation.propRows(info, scope: model.scope, settings: settings)
+        let rows = PanelSettingsPresentation.propRows(info, scope: model.scope, level: level, settings: settings, tab: tab)
         if !rows.isEmpty {
             Section {
                 ForEach(rows) { row in
-                    PanelPropEditor(row: row, editable: editable) { value, refused in
-                        run { [model] in
+                    PanelPropEditor(row: row, editable: editable) { [level] value, refused in
+                        run("props.\(row.id)") { [model] in
                             do {
-                                try await model.setProp(info.name, row.id, value)
+                                try await model.setProp(info.name, row.id, value, at: level)
                             } catch {
                                 refused()
                                 throw error
                             }
                         }
                     }
-                    // A panel changed to another kind of prop starts a new editor.
-                    .id("\(row.id) \(row.prop.kind.rawValue)")
+                    // A panel changed to another kind of prop starts a new editor, as does another level: text left in a field
+                    // goes to the level it was typed at.
+                    .id("\(level.rawValue) \(row.id) \(row.prop.kind.rawValue)")
                 }
             } header: {
                 Text(loc("Props"))
             } footer: {
-                Text(verbatim: PanelSettingsText.propsFooter(model.scope, hasProjectFiles: settings.hasProjectFiles)).accessibilityIdentifier("panel-settings-props-footer")
+                Text(verbatim: PanelSettingsText.propsFooter).accessibilityIdentifier("panel-settings-props-footer")
             }
         }
-        let unused = PanelSettingsPresentation.unusedPropValues(info, scope: model.scope, settings: settings)
+        let unused = PanelSettingsPresentation.unusedPropValues(info, scope: model.scope, level: level, settings: settings)
         if !unused.isEmpty {
             Section {
                 ForEach(unused) { item in
@@ -87,7 +131,7 @@ struct PanelPropsSections: View {
                             Text(verbatim: item.value).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         }
                         Spacer()
-                        Button(loc("Remove")) { run { [model] in try await model.setProp(info.name, item.name, nil) } }
+                        Button(loc("Remove")) { run("props.\(item.name)") { [model, level] in try await model.setProp(info.name, item.name, nil, at: level) } }
                             .disabled(!editable)
                             .accessibilityIdentifier("panel-settings-prop-remove-\(item.name)")
                     }
@@ -101,16 +145,18 @@ struct PanelPropsSections: View {
     }
 }
 
-/// One prop edited as its kind, with Reset to Default (or to the next layer's value, in a project) while a value is
-/// set. A picker or toggle writes at once; a text on Return, leaving the field or the page; a textarea on leaving. Text that
-/// can't be the prop's value stays, unsent, with why.
+/// One prop edited as its kind, with where its value comes from and Reset while the edited level sets one. A picker or toggle
+/// writes at once; a text on Return, leaving the field or the page; a textarea on leaving. Text that can't be the prop's value
+/// stays, unsent, with why.
 struct PanelPropEditor: View {
     let row: PanelSettingsPresentation.PropRow
     let editable: Bool
     /// Writes a value (nil = the default again); `refused` runs when the daemon refuses it.
     let write: @MainActor (_ value: JSONValue?, _ refused: @escaping @MainActor () -> Void) -> Void
     @State private var draft: PanelPropDraft
+    @State private var id = UUID()
     @FocusState private var focused: Bool
+    @Environment(\.panelSettingsDrafts) private var drafts
 
     init(
         row: PanelSettingsPresentation.PropRow, editable: Bool,
@@ -133,19 +179,15 @@ struct PanelPropEditor: View {
             if let help = row.prop.help {
                 Text(verbatim: help).font(.caption).foregroundStyle(.secondary)
             }
-            if let waiting = row.waiting {
-                Text(verbatim: PanelSettingsText.waiting(waiting)).font(.caption).foregroundStyle(.secondary).lineLimit(4)
-                    .accessibilityIdentifier("\(identifier)-waiting")
-            }
-            if row.isSet {
-                Button(loc("Reset to \(row.inheritedName)"), action: reset)
-                    .font(.caption)
-                    .buttonStyle(.borderless)
-                    .disabled(!editable)
-                    .accessibilityIdentifier("\(identifier)-reset")
-            }
+            PanelSettingSource(
+                identifier: identifier, source: row.source, waiting: row.waiting.map(PanelProp.text(of:)),
+                overridden: row.override.map { ($0.by, PanelProp.text(of: $0.value)) }, isSet: row.isSet, editable: editable, reset: reset)
         }
         .onChange(of: row.value) { _, value in draft.follow(value, isEditing: focused) }
+        // The sheet's Done sends what is typed before it closes.
+        .onChange(of: row, initial: true) { drafts?.add(id, text: { draft.draft.text }, commit: commit) }
+        .onChange(of: draft.draft.isDirty) { _, dirty in drafts?.mark(id, unsaved: dirty) }
+        .onDisappear { drafts?.remove(id) }
     }
 
     @ViewBuilder private var control: some View {
@@ -185,9 +227,16 @@ struct PanelPropEditor: View {
             .accessibilityIdentifier(identifier)
     }
 
-    private func flush() {
-        guard editable, let sent = draft.commit(row) else { return }
-        write(sent.value) { draft.refused(sent) }
+    private func flush() { _ = commit() }
+
+    /// Sends what is typed; false when it can't be the prop's value.
+    private func commit() -> Bool {
+        guard editable else { return true }
+        var next = draft
+        let sent = next.commit(row)
+        draft = next
+        if let sent { write(sent.value) { draft.refused(sent) } }
+        return next.problem == nil
     }
 
     private func reset() {

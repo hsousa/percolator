@@ -291,7 +291,7 @@ struct TabItem: View {
     let move: (LayoutRegion) -> Void
     /// An agent tab's Rename… item; nil for other tabs.
     var rename: (() -> Void)?
-    /// A panel tab's Refresh, Reveal Source (#1419) and Customize items (#1430); nil for other tabs.
+    /// A panel tab's Refresh, Settings (#1568), Reveal Source (#1419) and Customize items (#1430); nil for other tabs.
     var panelMenu: PanelTabMenu?
     /// The spinner takes the icon's place (#1539).
     var isLoading = false
@@ -313,6 +313,7 @@ struct TabItem: View {
         .contextMenu {
             if let panelMenu, !panelMenu.isEmpty {
                 if let refresh = panelMenu.refresh { Button("Refresh", action: refresh) }
+                if let settings = panelMenu.settings { Button("Settings…", action: settings) }
                 if let reveal = panelMenu.revealSource { Button("Reveal Source in Finder", action: reveal) }
                 if !panelMenu.bundledActions.isEmpty { Divider() }
                 if panelMenu.bundledActions.contains(.compare) { Text(verbatim: PanelSettingsPresentation.outdatedTitle) }

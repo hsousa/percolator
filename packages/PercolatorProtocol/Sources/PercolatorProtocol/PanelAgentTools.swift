@@ -37,7 +37,8 @@ public struct PanelInfo: Codable, Hashable, Sendable {
     /// `panel.catalog` only: the weaker source a panel of the same name is defined in, which this one replaces (a host
     /// panel over a bundled one, a project panel over a host or bundled one); nil when it replaces none. Added in 213 (#1429).
     public var shadows: Source?
-    /// `panel.catalog` only: the manifest's `refresh`; nil when it declares none or doesn't parse. Added in 213 (#1429).
+    /// The manifest's `refresh`; nil when it declares none or doesn't parse. `panel.catalog` only before 233 (#1568). Added
+    /// in 213 (#1429).
     public var refresh: PanelRefreshInfo?
     /// `panel.catalog` only: this panel's last run on the host since the daemon started (a tab's or a check's); nil when
     /// none. Added in 213 (#1429).

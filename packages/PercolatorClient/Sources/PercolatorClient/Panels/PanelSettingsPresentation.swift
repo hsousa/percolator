@@ -19,6 +19,43 @@ public enum PanelSettingsPresentation {
             case .project(let id), .hostPanel(let id): id
             }
         }
+
+        /// The level a page starts on: the host's own page writes the host's file, any other the person's.
+        public var startLevel: Level { self == .host ? .host : .user }
+    }
+
+    /// The config file a change is saved in, nearest first (ADR 0058, #1568): the person's own in the project, the one the
+    /// project shares, the host's global one.
+    public enum Level: String, Hashable, Sendable, CaseIterable, Identifiable {
+        case user, shared, host
+        public var id: Self { self }
+
+        public var title: String {
+            switch self {
+            case .user: "Only Me"
+            case .shared: "Shared"
+            case .host: "This Mac"
+            }
+        }
+    }
+
+    /// THE levels a panel of `scope` can be set at: Shared only in git, This Mac only for the host's and bundled panels.
+    public static func levels(_ scope: Scope, settings: PanelSettingsValues) -> [Level] {
+        switch scope {
+        case .host: [.host]
+        case .project: settings.hasProjectFiles ? [.user, .shared] : [.user]
+        case .hostPanel: settings.hasProjectFiles ? [.user, .shared, .host] : [.user, .host]
+        }
+    }
+
+    /// Where a value comes from, under its row; nil = the panel's own `panel.json`.
+    public static func sourceTitle(_ source: Level?) -> String {
+        switch source {
+        case .user: "Only me"
+        case .shared: "Shared with the project"
+        case .host: "This Mac"
+        case nil: "Panel default"
+        }
     }
 
     public struct Group: Hashable, Sendable, Identifiable {
@@ -56,16 +93,43 @@ public enum PanelSettingsPresentation {
         public var id: String { panel }
     }
 
-    /// One declared prop (#1486, ADR 0055): its value before a tab's own, whether the person set one in this scope, and the
-    /// one a reset goes back to, with where that comes from.
+    /// What beats a level's value where the panel runs.
+    public enum Winner: Hashable, Sendable {
+        case level(Level)
+        /// The tab's own props, given by whoever opened it.
+        case tab
+    }
+
+    public struct Override<Value: Hashable & Sendable>: Hashable, Sendable {
+        public var by: Winner
+        public var value: Value
+    }
+
+    /// One setting as seen from the level being edited: that level and the ones below it (#1568).
+    public struct Setting<Value: Hashable & Sendable>: Hashable, Sendable {
+        /// Nil: nothing sets it, nor does the panel.
+        public var value: Value?
+        /// The level `value` comes from; nil = the panel's own.
+        public var source: Level?
+        /// The edited level sets one, which Reset removes.
+        public var isSet: Bool
+        /// What Reset goes back to.
+        public var inherited: Value?
+        /// The nearest value that isn't used until the person approves its file's (ADR 0058).
+        public var waiting: Value?
+        /// The nearer value that is used instead of this one.
+        public var override: Override<Value>?
+    }
+
+    /// One declared prop (#1486, ADR 0055), as a `Setting` whose value is never nil.
     public struct PropRow: Hashable, Sendable, Identifiable {
         public var prop: PanelProp
         public var value: JSONValue
+        public var source: Level?
         public var isSet: Bool
         public var inherited: JSONValue
-        public var inheritedName: String
-        /// The project's value that isn't used until the person approves its file's (ADR 0058), nearest first.
         public var waiting: JSONValue?
+        public var override: Override<JSONValue>?
         public var id: String { prop.name }
     }
 
@@ -85,73 +149,67 @@ public enum PanelSettingsPresentation {
         }
     }
 
-    /// A layer below the page's own, in force there.
-    struct Inherited {
-        var name: String
-        var settings: PanelSettings
-    }
-
-    /// The layers a value unset in `scope` comes from, nearest first; after them, the manifest.
-    static func inherited(_ panel: String, by scope: Scope, settings: PanelSettingsValues) -> [Inherited] {
-        guard let project = scope.project else { return [] }
-        let layers = settings.layers(panel, in: project)
-        var below: [Inherited] = []
-        if let shared = PanelSettingLayers(shared: layers.shared, sharedApplied: layers.sharedApplied).inForce.first {
-            below.append(Inherited(name: "Shared", settings: shared))
+    /// THE resolution of one setting, from `level` down, over the panel's own `fallback`. `waits`: whether an unapproved file's
+    /// value is held back (props; the refresh mode and interval aren't gated). A value that doesn't fit is passed over.
+    static func setting<Value>(
+        _ panel: String, scope: Scope, level: Level, settings: PanelSettingsValues, fallback: Value?, waits: Bool = false,
+        fits: (Value) -> Bool = { _ in true }, _ read: (PanelSettings) -> Value?
+    ) -> Setting<Value> {
+        let layers = levels(scope, settings: settings).map { level in
+            (level: level, value: read(settings.at(level, panel, in: scope)).flatMap { fits($0) ? $0 : nil },
+             applies: !waits || settings.applies(level, panel, in: scope))
         }
-        if case .hostPanel = scope { below.append(Inherited(name: "This Mac's", settings: settings.ofHost(panel))) }
-        return below
+        let here = layers.drop { $0.level != level }
+        let inForce = here.first { $0.applies && $0.value != nil }
+        let next = here.dropFirst().first { $0.applies && $0.value != nil }
+        let nearer = layers.prefix { $0.level != level }.first { $0.applies && $0.value != nil }
+        return Setting(
+            value: inForce?.value ?? fallback, source: inForce?.level, isSet: here.first?.value != nil, inherited: next?.value ?? fallback,
+            // A value in force: one waiting behind it changes nothing.
+            waiting: here.prefix { $0.level != inForce?.level }.first { !$0.applies && $0.value != nil }?.value,
+            override: nearer.flatMap { layer in layer.value.map { Override(by: .level(layer.level), value: $0) } })
     }
 
-    /// What an unset value follows when no layer sets it: the panel's own `panel.json`, reached through the host for a host panel.
-    static func fallbackName(_ scope: Scope) -> String {
-        if case .hostPanel = scope { return "This Mac's" }
-        return "Default"
-    }
-
-    /// `info`'s props to edit, in the daemon's order; empty for a panel without any and from a daemon before 218.
-    public static func propRows(_ info: PanelInfo, scope: Scope, settings: PanelSettingsValues) -> [PropRow] {
-        let layers = scope.project.map { settings.layers(info.name, in: $0) }
-        let own = settings.own(info.name, in: scope).props ?? [:]
-        let applied = layers?.userApplied ?? true
-        let below = inherited(info.name, by: scope, settings: settings)
-        return (info.propFields ?? []).map { prop in
-            let name = prop.name
-            let next = below.first { $0.settings.props?[name].map(prop.accepts) == true }
-            let inherited = prop.value(saved: next?.settings.props?[name])
-            let isSet = own[name].map(prop.accepts) ?? false
-            var held: [JSONValue?] = []
-            if !applied { held.append(own[name]) }
-            // The person's own value in force: a shared one waiting behind it changes nothing.
-            if let layers, !layers.sharedApplied, !(isSet && applied) { held.append(layers.shared?.props?[name]) }
+    /// `info`'s props to edit at `level` (nil: the page's first), in the daemon's order; empty for a panel without any and from a
+    /// daemon before 218. `tab`: the props of the tab the form was opened from, which win over every level.
+    public static func propRows(
+        _ info: PanelInfo, scope: Scope, level: Level? = nil, settings: PanelSettingsValues, tab: [String: JSONValue]? = nil
+    ) -> [PropRow] {
+        (info.propFields ?? []).map { prop in
+            let found = setting(
+                info.name, scope: scope, level: level ?? scope.startLevel, settings: settings, fallback: prop.defaultValue, waits: true,
+                fits: prop.accepts
+            ) { $0.props?[prop.name] }
             return PropRow(
-                prop: prop, value: applied ? prop.value(nearest: [own[name], inherited]) : inherited, isSet: isSet,
-                inherited: inherited, inheritedName: next?.name ?? fallbackName(scope), waiting: held.compactMap(\.self).first(where: prop.accepts))
+                prop: prop, value: found.value ?? prop.defaultValue, source: found.source, isSet: found.isSet,
+                inherited: found.inherited ?? prop.defaultValue, waiting: found.waiting,
+                override: tab?[prop.name].map { Override(by: .tab, value: $0) } ?? found.override)
         }
     }
 
-    /// The values the page's own layer keeps for `info` that runs ignore, by name; none while its `panel.json` doesn't load
+    /// The refresh while hidden as edited at `level`.
+    public static func refreshMode(
+        _ info: PanelInfo, scope: Scope, level: Level? = nil, settings: PanelSettingsValues
+    ) -> Setting<PanelRefreshMode> {
+        setting(info.name, scope: scope, level: level ?? scope.startLevel, settings: settings, fallback: info.refresh?.hidden ?? .backoff, \.refresh)
+    }
+
+    /// The interval in seconds as edited at `level`; no value: the panel doesn't refresh on its own.
+    public static func refreshInterval(
+        _ info: PanelInfo, scope: Scope, level: Level? = nil, settings: PanelSettingsValues
+    ) -> Setting<Int> {
+        setting(info.name, scope: scope, level: level ?? scope.startLevel, settings: settings, fallback: info.refresh?.every, \.every)
+    }
+
+    /// The values `level` (nil: the page's first) keeps for `info` that runs ignore, by name; none while its `panel.json` doesn't load
     /// (nothing to judge by).
-    public static func unusedPropValues(_ info: PanelInfo, scope: Scope, settings: PanelSettingsValues) -> [UnusedPropValue] {
+    public static func unusedPropValues(_ info: PanelInfo, scope: Scope, level: Level? = nil, settings: PanelSettingsValues) -> [UnusedPropValue] {
         guard info.error == nil else { return [] }
         let props = Dictionary((info.propFields ?? []).map { ($0.name, $0) }) { first, _ in first }
-        return (settings.own(info.name, in: scope).props ?? [:])
+        return (settings.at(level ?? scope.startLevel, info.name, in: scope).props ?? [:])
             .filter { PanelProp.isValid(name: $0.key) && props[$0.key]?.accepts($0.value) != true }
             .sorted { $0.key < $1.key }
             .map { UnusedPropValue(name: $0.key, value: PanelProp.text(of: $0.value)) }
-    }
-
-    /// The overrides the page's own layer sets for `panel`: the host's, or the person's in a project.
-    public static func overrides(_ panel: String, in scope: Scope, settings: PanelSettingsValues) -> (refresh: PanelRefreshMode?, every: Int?) {
-        let own = settings.own(panel, in: scope)
-        return (own.refresh, own.every)
-    }
-
-    /// The refresh `info` has where the page's own layer sets nothing.
-    static func inheritedRefresh(_ info: PanelInfo, scope: Scope, settings: PanelSettingsValues) -> (mode: PanelRefreshMode, every: Int?) {
-        let below = inherited(info.name, by: scope, settings: settings)
-        return (below.lazy.compactMap(\.settings.refresh).first ?? info.refresh?.hidden ?? .backoff,
-                below.lazy.compactMap(\.settings.every).first ?? info.refresh?.every)
     }
 
     /// The list's groups: Bundled then This Mac for the host (a bundled panel a host one replaces stays listed, captioned),
@@ -287,11 +345,8 @@ public enum PanelSettingsPresentation {
 
     /// How the panel refreshes now: the overrides over the manifest's.
     public static func refreshSummary(_ info: PanelInfo, scope: Scope, settings: PanelSettingsValues) -> String {
-        let set = overrides(info.name, in: scope, settings: settings)
-        let above = inheritedRefresh(info, scope: scope, settings: settings)
-        let mode = set.refresh ?? above.mode
-        guard let every = set.every ?? above.every else { return "No background refresh" }
-        if mode == .paused { return "Every \(interval(every)) while shown" }
+        guard let every = refreshInterval(info, scope: scope, settings: settings).value else { return "No background refresh" }
+        if refreshMode(info, scope: scope, settings: settings).value == .paused { return "Every \(interval(every)) while shown" }
         return "Every \(interval(every))"
     }
 
@@ -319,18 +374,6 @@ public enum PanelSettingsPresentation {
         case .always: "Keep refreshing while hidden"
         case .paused: "Pause while hidden"
         }
-    }
-
-    /// The unset choice's title, naming where it comes from and what it gives.
-    public static func defaultModeTitle(_ info: PanelInfo, scope: Scope, settings: PanelSettingsValues) -> String {
-        let name = inherited(info.name, by: scope, settings: settings).first { $0.settings.refresh != nil }?.name ?? fallbackName(scope)
-        return "\(name) (\(modeTitle(inheritedRefresh(info, scope: scope, settings: settings).mode).lowercased()))"
-    }
-
-    public static func defaultIntervalTitle(_ info: PanelInfo, scope: Scope, settings: PanelSettingsValues) -> String {
-        let name = inherited(info.name, by: scope, settings: settings).first { $0.settings.every != nil }?.name ?? fallbackName(scope)
-        let every = inheritedRefresh(info, scope: scope, settings: settings).every
-        return "\(name) (\(every.map { "every \(interval($0))" } ?? "none"))"
     }
 
     /// The last run in a line: when, how long, how it went.
@@ -362,7 +405,7 @@ public enum PanelSettingsPresentation {
     public static func missingOverrides(_ present: [PanelInfo], scope: Scope, settings: PanelSettingsValues) -> [MissingOverride] {
         let names = settings.ownPanels(in: scope).subtracting(present.map(\.name))
         return names.sorted().compactMap { name in
-            let own = settings.own(name, in: scope)
+            let own = settings.at(scope.startLevel, name, in: scope)
             let props = (own.props ?? [:]).keys.filter(PanelProp.isValid(name:)).sorted()
             var summary: [String] = []
             var fields: [PanelSettingField] = []

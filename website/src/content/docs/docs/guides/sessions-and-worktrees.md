@@ -187,6 +187,8 @@ Drag a tab to move it between regions. Toggle the side region with Toggle Side R
 
 To give the regions the whole window, choose Hide Sidebar in the View menu (`⌃⌘S`). Drag the sidebar's edge to resize it, and double-click the edge to go back to the standard width.
 
+A [panel](/percolator/docs/guides/panels/)'s tab menu also has Refresh and Settings…, which edits the panel's props and how often it refreshes.
+
 To close a tab, point at it and click the close button at its left edge, or middle-click the tab. The tabs keep their width until you move the pointer off the tab bar, so you can close several in a row by clicking in the same place. `⌘W` closes the tab you are in, and `⇧⌘W` closes the window. Closing an agent's tab closes the agent. If it is still working, or has background tasks running, Percolator asks first and then stops that work. Its conversation is kept. On iPhone and iPad, choose Close Agent or Close Tab in the title menu.
 
 Reopen Closed Tab (`⇧⌘T`) brings back the last tab you closed in this window's session, in the same place. A browser tab comes back on its last page. A terminal comes back as a new shell, or a new run of its preset, because closing it ended its process. An agent comes back with its conversation, and messages still in its queue wait until you resume it. The list of closed tabs is forgotten when you quit.

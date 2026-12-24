@@ -109,6 +109,7 @@ import PercolatorProtocol
         #expect(try !parse("callback", ["id": .string("x")]).isChainable)
         #expect(try !parse("refresh").isChainable)
         #expect(try parse("copy", ["text": .string("x")]).isChainable)
+        #expect(try parse("settings.open") == .settingsOpen && parse("settings.open").isChainable)
         #expect(try parse("session.open", ["branch": .string("b")]).isChainable)
     }
 

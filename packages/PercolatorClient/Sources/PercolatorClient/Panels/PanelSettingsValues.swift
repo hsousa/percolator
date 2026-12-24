@@ -20,13 +20,27 @@ public struct PanelSettingsValues: Equatable, Sendable {
         PanelSettings(refresh: host?.panelRefresh?[panel], every: host?.panelEvery?[panel], props: host?.panelProps?[panel])
     }
 
-    /// The layer the page of `scope` writes: the host's, or the person's file in a project.
-    func own(_ panel: String, in scope: PanelSettingsPresentation.Scope) -> PanelSettings {
-        guard let project = scope.project else { return ofHost(panel) }
-        return layers(panel, in: project).user ?? PanelSettings()
+    /// What `level` sets for `panel`, approved or not.
+    func at(_ level: PanelSettingsPresentation.Level, _ panel: String, in scope: PanelSettingsPresentation.Scope) -> PanelSettings {
+        let layers = scope.project.map { layers(panel, in: $0) }
+        return switch level {
+        case .user: layers?.user ?? PanelSettings()
+        case .shared: layers?.shared ?? PanelSettings()
+        case .host: ofHost(panel)
+        }
     }
 
-    /// The panels `own` may set something for.
+    /// Whether the props `level` sets for `panel` are used: a project file's need the person's approval (ADR 0058).
+    func applies(_ level: PanelSettingsPresentation.Level, _ panel: String, in scope: PanelSettingsPresentation.Scope) -> Bool {
+        let layers = scope.project.map { layers(panel, in: $0) }
+        return switch level {
+        case .user: layers?.userApplied ?? true
+        case .shared: layers?.sharedApplied ?? true
+        case .host: true
+        }
+    }
+
+    /// The panels the first level of `scope`'s page may set something for.
     func ownPanels(in scope: PanelSettingsPresentation.Scope) -> Set<String> {
         if let project = scope.project { return Set((projects[project] ?? [:]).filter { $0.value.user?.isEmpty == false }.keys) }
         return Set((host?.panelRefresh ?? [:]).keys).union((host?.panelEvery ?? [:]).keys).union((host?.panelProps ?? [:]).keys)
@@ -34,10 +48,13 @@ public struct PanelSettingsValues: Equatable, Sendable {
 }
 
 extension DaemonStore {
-    /// Whether `scope`'s page can write: a daemon before 228 takes no project values from this app (#1565).
-    public func canSetPanelSettings(in scope: PanelSettingsPresentation.Scope) -> Bool {
-        scope.project == nil || supports(method: "project.setPanelSetting")
+    /// Whether `level` can be written: a daemon before 228 takes no project values from this app (#1565).
+    public func canSetPanelSettings(at level: PanelSettingsPresentation.Level) -> Bool {
+        level == .host || supports(method: "project.setPanelSetting")
     }
+
+    /// Whether a panel tab offers its settings (#1568): `panel.list` tells an older daemon's client nothing of the refresh.
+    public var offersPanelSettings: Bool { (peerProtocol ?? ProtocolVersion.current) >= ProtocolVersion.panelSettingsSheet }
 
     /// The panels' saved settings as `scope`'s page reads them: a write's new value shows when its event or answer arrives.
     public func panelSettings(for scope: PanelSettingsPresentation.Scope) -> PanelSettingsValues {

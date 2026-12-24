@@ -1248,8 +1248,8 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     /// Changes one setting of `panel` in the project's User file (`project.setPanelSetting`, ADR 0058); `.unset` removes it
     /// there. The answer is upserted.
     @discardableResult
-    public func setPanelSetting(_ id: ProjectID, panel: String, field: PanelSettingField, user: HostSettingValue) async throws -> Project {
-        let params = SetPanelSettingParams(projectID: id, panel: panel, field: field, user: user)
+    public func setPanelSetting(_ id: ProjectID, panel: String, field: PanelSettingField, user: HostSettingValue? = nil, shared: HostSettingValue? = nil) async throws -> Project {
+        let params = SetPanelSettingParams(projectID: id, panel: panel, field: field, user: user, shared: shared)
         guard case .project(let project) = try await send(.projectSetPanelSetting(params)) else { throw ClientError.unexpectedResponse }
         if projects.contains(where: { $0.id == project.id }) { upsert(project) }
         return project

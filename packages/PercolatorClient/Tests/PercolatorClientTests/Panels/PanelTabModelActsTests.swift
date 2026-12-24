@@ -13,6 +13,8 @@ import PercolatorProtocol
         var copied: [String] = []
         var shown: [SessionID] = []
         var inserted: [(PanelComposerInsert, SessionID)] = []
+        var configured: [PanelTabKey] = []
+        func showSettings(of tab: PanelTabKey) { configured.append(tab) }
         func copy(_ text: String) { copied.append(text) }
         func show(session: SessionID) { shown.append(session) }
         func insert(_ insert: PanelComposerInsert, in session: SessionID) { inserted.append((insert, session)) }
@@ -54,6 +56,19 @@ import PercolatorProtocol
         model.run(action, id: "panel-action-b-0", rows: nil)
         await waitUntil { effects.shown == [other] }
         #expect(model.projectPick == nil && model.actionError == nil)
+        await model.stop()
+    }
+
+    /// #1568: the Configure button opens the sheet of this panel's tab, in the window that was clicked.
+    @Test func aConfigureClickShowsTheTabsSettings() async throws {
+        let source = FakeSource()
+        source.answer = .success(PanelTabModelTests.view(try PanelTabModelTests.listTree()))
+        let effects = Effects()
+        let model = await started(source, effects: effects)
+        source.actResult = .success(PanelActed(effect: .settings))
+        model.run(try #require(model.row("b")?.actions?.first), id: "panel-action-b-0", rows: nil)
+        await waitUntil { effects.configured == [PanelTabModelTests.key] }
+        #expect(model.actionError == nil)
         await model.stop()
     }
 

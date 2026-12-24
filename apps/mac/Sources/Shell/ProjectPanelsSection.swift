@@ -63,7 +63,7 @@ private struct ProjectPanelsPage: View {
         .task(id: shown) { await model.load() }
     }
 
-    private func run(_ work: @escaping @MainActor () async throws -> Void) {
+    private func run(_: String, _ work: @escaping @MainActor () async throws -> Void) {
         perform(scene, work)
     }
 }

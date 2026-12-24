@@ -1,0 +1,3 @@
+NEW mac,ios: Change a panel's settings from its tab: Settings… in the tab's menu (⋯ on iPhone and iPad) edits its inputs and how it refreshes, for you, for everyone in the project or for the whole Mac. Each setting says where its value comes from. (#1568)
+NEW: Panels can offer a button that opens their settings, with the settings.open verb. (#1568)
+INTERNAL: protocol 233: PanelClientEffect.settings, and panel.list tells each panel's refresh. (#1568)

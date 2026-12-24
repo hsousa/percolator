@@ -34,7 +34,7 @@ import PercolatorProtocol
         var refuses = false
         let refusal = ProtocolError(code: .fileExists, message: "there")
         let model = PanelSettingsModel(
-            scope: .host, catalog: { reads += 1; return [] }, approve: { _, _ in }, setSetting: { _, _, _ in },
+            scope: .host, catalog: { reads += 1; return [] }, approve: { _, _ in }, setSetting: { _, _, _, _ in },
             customize: { _ in if refuses { throw refusal }; return self.info(.customized) }, reset: { _ in if refuses { throw refusal } })
         try await model.customize("prs")
         try await model.resetToBundled("prs")

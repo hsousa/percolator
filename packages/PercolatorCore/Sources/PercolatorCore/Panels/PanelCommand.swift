@@ -22,6 +22,8 @@ enum PanelCommand: Equatable, Sendable {
     case agentPrompt(String)
     /// Text, or a session file as an attachment, into the main agent's composer draft on the clicking device; never sent.
     case composerInsert(PanelComposerContent)
+    /// The panel's own settings sheet on the clicking device (#1568); writes nothing.
+    case settingsOpen
 
     /// THE verb names this daemon runs (`PanelSchema` lists them for authors).
     enum Verb: String, CaseIterable, Sendable {
@@ -36,6 +38,7 @@ enum PanelCommand: Equatable, Sendable {
         case terminalRun = "terminal.run"
         case agentPrompt = "agent.prompt"
         case composerInsert = "composer.insert"
+        case settingsOpen = "settings.open"
 
         /// Whether a callback run may print it as its `then`: no second callback, no refresh (the run just redrew).
         var isChainable: Bool { self != .callback && self != .refresh }
@@ -45,7 +48,7 @@ enum PanelCommand: Equatable, Sendable {
         var needsCapability: Bool {
             switch self {
             case .sessionCreate, .sessionOpen, .openURL, .terminalRun, .agentPrompt, .composerInsert: true
-            case .openFile, .panelOpen, .copy, .refresh, .callback: false
+            case .openFile, .panelOpen, .copy, .refresh, .callback, .settingsOpen: false
             }
         }
     }
@@ -135,6 +138,8 @@ enum PanelCommand: Equatable, Sendable {
             if let path { return .composerInsert(.path(path)) }
             guard let text = text?.stringValue, !text.isEmpty else { throw fields.bad("text", "isn't a non-empty string") }
             return .composerInsert(.text(text))
+        case .settingsOpen:
+            return .settingsOpen
         }
     }
 

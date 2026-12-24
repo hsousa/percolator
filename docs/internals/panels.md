@@ -151,7 +151,17 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   project's files or approvals runs through `SessionManager.inFileOrder`.
 - Writes: the host's by `host.setSetting` (`panels.refresh|every.<name>`, `panels.props.<name>.<prop>` as wire keys only), a
   project's by `project.setPanelSetting {panel, field, user?, shared?}` (person only, serialized per project). Clients read
-  `Project.settings.panels` (`PanelSettingLayers`) and, for now, write the User side only.
+  `Project.settings.panels` (`PanelSettingLayers`) and write one side per change (`PanelSettingsPresentation.Level`).
+- Form (#1568) = ONE `PanelSettingsForm` for the Settings pages and the tab's sheet. "Save changes to" offers
+  `PanelSettingsPresentation.levels` (User; Shared only with project files; This Mac only for host and bundled panels; the
+  host's own page: This Mac alone) and starts at User. A row shows the value from the chosen level down (`setting(…)`, THE
+  resolution): its source, Reset when that level sets it, the nearest unapproved value as waiting, and the nearer level or
+  the tab's own prop that is used instead. A draft left in a field on a level switch goes to the level it was typed at.
+- Sheet (#1568, protocol 233) = `PanelSettingsSheetModel`, from the tab's menu or `settings.open`; held by the window, not the
+  shared `PanelTabModel`, so only the clicked window shows it. It reads the panel from the session's `panel.list` (a panel only
+  in a worktree isn't in `panel.catalog`), whose `refresh` is filled from 233: older daemons get no menu item. Done sends typed
+  text and stays open when it wasn't saved (`PanelSettingsDrafts`; a second Done closes); refusals are kept per setting
+  (`PanelSettingsFailures`).
 - `PanelService` follows `project.upserted` and the host's settings; only tabs whose values in force changed re-plan or rerun.
 - A project's page lists its own catalog, then the host's (a second `panel.catalog`) in scope `hostPanel(in:)`: no last run or
   folder (the host's). A host panel its own one replaces is a dimmed row.
@@ -197,8 +207,9 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   active live session, else a new worktree on it, made when missing), `open.url` (http(s) only; a browser tab under the
   agent gate: the program chose the URL), `open.file` (`path`, `line`, `column` 1-based, column needs line;
   a preview tab with that selection), `panel.open` (`panel`, `props` <= 16 KiB, `region`), `copy` (`text`), `refresh`,
-  `callback` (`id` plus any arguments), `terminal.run`, `agent.prompt`, `composer.insert` (below). The daemon runs all
-  but `copy`; `PanelActed.effect` asks the clicking client for `copy`, `show` (a session the click created or opened),
+  `settings.open` (no fields; answers `settings`, writes nothing), `callback` (`id` plus any arguments), `terminal.run`, `agent.prompt`, `composer.insert` (below). The daemon runs all
+  but `copy` and `settings.open`; `PanelActed.effect` asks the clicking client for `copy`, `settings` (this tab's sheet),
+  `show` (a session the click created or opened),
   `pickProject` and `insert`, carried out by the window that was active when the click was sent (`PanelHostActions`).
 - `terminal.run` (#1425): `command` (<= 8 KiB, run by the login shell `-c` like a preset's), `terminal` (name <= 64,
   default: the command), `cwd` (workspace-relative or absolute, not confined: the command can `cd` anyway; must exist,

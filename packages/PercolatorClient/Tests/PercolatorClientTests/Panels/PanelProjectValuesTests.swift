@@ -63,14 +63,14 @@ import PercolatorProtocol
         #expect(rows.map(\.value) == [.number(7), .number(1), .number(6), .number(10), .number(2)])
         #expect(rows.map(\.isSet) == [false, true, false, false, false])
         #expect(rows.map(\.inherited) == [.number(7), .number(3), .number(6), .number(10), .number(2)])
-        #expect(rows.map(\.inheritedName) == ["This Mac's", "Shared", "This Mac's", "This Mac's", "Shared"])
+        #expect(rows.map(\.source) == [.host, .user, .host, nil, .shared])
         #expect(rows.allSatisfy { $0.waiting == nil })
         #expect(P.unusedPropValues(panel, scope: here, settings: all).map(\.value) == ["x"], "the shared file's isn't the person's to remove here")
         // The host's own page resets to the manifest's, and a project's own panel never reads the host's.
         #expect(P.propRows(panel, scope: .host, settings: all).map(\.inherited) == Array(repeating: .number(10), count: 5))
         let own = P.propRows(panel, scope: .project(project), settings: all)
         #expect(own.map(\.value) == [.number(10), .number(1), .number(10), .number(10), .number(2)])
-        #expect(own.map(\.inheritedName) == ["Default", "Shared", "Default", "Default", "Shared"])
+        #expect(own.map(\.source) == [nil, .user, nil, nil, .shared])
     }
 
     @Test func aValueWaitingForTrustIsShownApartFromTheOneInForce() {
@@ -82,10 +82,10 @@ import PercolatorProtocol
         let rows = P.propRows(panel, scope: here, settings: one)
         #expect(rows.map(\.value) == [.number(1), .number(6)])
         #expect(rows.map(\.waiting) == [nil, .number(3)], "nothing to tell where the person's own value is in force")
-        #expect(rows.map(\.inheritedName) == ["This Mac's", "This Mac's"])
+        #expect(rows.map(\.source) == [.user, .host])
         #expect(P.waits("prs", scope: here, settings: one) && P.caption(panel, scope: here, settings: one) == "Props need trust · 2 props, refresh set here")
         // The refresh mode needs no trust.
-        #expect(P.defaultModeTitle(panel, scope: here, settings: one) == "Shared (pause while hidden)")
+        #expect(P.refreshMode(panel, scope: here, settings: one) == P.Setting(value: .paused, source: .shared, isSet: false, inherited: .paused))
         // Both files wait: the nearest one is told, and the person's can still be reset.
         let both = P.propRows(panel, scope: here, settings: settings(user: mine, shared: shared, userApplied: false, sharedApplied: false))
         #expect(both.map(\.value) == [.number(10), .number(10)] && both.map(\.waiting) == [.number(1), .number(3)] && both.map(\.isSet) == [true, false])
@@ -96,18 +96,16 @@ import PercolatorProtocol
     @Test func refreshFollowsTheNextLayerEachOnItsOwn() {
         let panel = info("prs", .host)
         let all = settings(host: PanelSettings(refresh: .always, every: 300), user: ["prs": PanelSettings(refresh: .paused)])
-        #expect(P.overrides("prs", in: here, settings: all) == (.paused, nil))
+        #expect(P.refreshMode(panel, scope: here, settings: all) == P.Setting(value: .paused, source: .user, isSet: true, inherited: .always))
+        #expect(P.refreshInterval(panel, scope: here, settings: all) == P.Setting(value: 300, source: .host, isSet: false, inherited: 300))
         #expect(P.refreshSummary(panel, scope: here, settings: all) == "Every 5 min while shown")
-        #expect(P.defaultModeTitle(panel, scope: here, settings: all) == "This Mac's (keep refreshing while hidden)")
-        #expect(P.defaultIntervalTitle(panel, scope: here, settings: all) == "This Mac's (every 5 min)")
-        #expect(P.defaultIntervalTitle(info("x", .host, every: nil), scope: here, settings: all) == "This Mac's (none)")
-        #expect(P.defaultIntervalTitle(panel, scope: .host, settings: all) == "Default (every 1 min)")
+        #expect(P.refreshInterval(info("x", .host, every: nil), scope: here, settings: all) == P.Setting(isSet: false))
+        #expect(P.refreshInterval(panel, scope: .host, settings: all) == P.Setting(value: 300, source: .host, isSet: true, inherited: 60))
         let shared = settings(host: PanelSettings(refresh: .always, every: 300), shared: ["prs": PanelSettings(every: 30)])
-        #expect(P.overrides("prs", in: here, settings: shared) == (nil, nil))
         #expect(P.refreshSummary(panel, scope: here, settings: shared) == "Every 30 s")
-        #expect(P.defaultIntervalTitle(panel, scope: here, settings: shared) == "Shared (every 30 s)")
-        #expect(P.defaultModeTitle(panel, scope: here, settings: shared) == "This Mac's (keep refreshing while hidden)")
-        #expect(P.defaultModeTitle(panel, scope: .project(project), settings: shared) == "Default (slow down while hidden)")
+        #expect(P.refreshInterval(panel, scope: here, settings: shared) == P.Setting(value: 30, source: .shared, isSet: false, inherited: 30))
+        #expect(P.refreshMode(panel, scope: here, settings: shared).source == .host)
+        #expect(P.refreshMode(panel, scope: .project(project), settings: shared) == P.Setting(value: .backoff, isSet: false, inherited: .backoff))
     }
 
     @Test func aMissingPanelListsOnlyThePersonsValues() {
@@ -130,7 +128,7 @@ import PercolatorProtocol
                 guard let host = answers.host else { throw ProtocolError(code: .invalidRequest, message: "down") }
                 return host
             },
-            approve: { _, _ in }, setSetting: { _, _, _ in })
+            approve: { _, _ in }, setSetting: { _, _, _, _ in })
         await model.load()
         #expect(model.panels?.map(\.name) == ["first"] && model.failure == nil)
         #expect(model.hostPanels == nil && model.hostFailure != nil)
@@ -171,8 +169,8 @@ import PercolatorProtocol
         let store = DaemonStore(connector: connector, sleep: SleepGate().sleeper, joinsTopics: true)
         store.start()
         await waitUntil { store.connection == .connected(daemonVersion: "test") }
-        #expect(store.canSetPanelSettings(in: .project(project)) == takes && store.canSetPanelSettings(in: here) == takes)
-        #expect(store.canSetPanelSettings(in: .host))
+        #expect(store.canSetPanelSettings(at: .user) == takes && store.canSetPanelSettings(at: .shared) == takes)
+        #expect(store.canSetPanelSettings(at: .host))
         await store.stop()
     }
 

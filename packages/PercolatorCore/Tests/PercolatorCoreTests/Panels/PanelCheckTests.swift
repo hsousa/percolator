@@ -190,6 +190,29 @@ import PercolatorProtocol
         #expect(broken.propValues == nil && prs.propValues == nil)
     }
 
+    /// #1568: the settings sheet reads the session's own list, so it has each manifest's refresh, a worktree-only panel's too.
+    @Test func theListCarriesEachPanelsRefreshAlsoOfOneOnlyInTheWorktree() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        try PanelFake.install(at: rig.hostFolder, manifest: #"{"panelAPI":1,"capabilities":[],"title":"P","run":"./run","refresh":{"every":120,"hidden":"always"}}"#)
+        try PanelFake.install(
+            at: rig.f.paths.panels.appending(path: "still", directoryHint: .isDirectory), manifest: #"{"panelAPI":1,"capabilities":[],"title":"S","run":"./run"}"#)
+        let worktree = try await rig.f.manager.createSession(SessionCreateParams(
+            projectID: rig.session.projectID, name: "wt", workspace: .newWorktree(branch: "wt", baseRef: nil))).session
+        #expect(await waitFor { await rig.f.store.session(worktree.id)?.status != .creating })
+        let project = try #require(await rig.f.store.project(rig.session.projectID))
+        let live = try #require(await rig.f.store.session(worktree.id))
+        let own = PanelCatalog.projectPanels(in: live.workspace(in: project)).appending(path: "own", directoryHint: .isDirectory)
+        try PanelFake.install(at: own, manifest: #"{"panelAPI":1,"capabilities":[],"title":"O","run":"./run","refresh":60}"#)
+        guard case .panels(let panels) = await rig.handler.handle(.panelList(PanelListParams(sessionID: worktree.id))) else {
+            Issue.record("expected panels")
+            return
+        }
+        #expect(panels.map(\.name) == ["own", "prs", "still"])
+        #expect(panels.map(\.refresh) == [PanelRefreshInfo(every: 60, hidden: .backoff), PanelRefreshInfo(every: 120, hidden: .always), PanelRefreshInfo(every: nil, hidden: .backoff)])
+        #expect(try await !list(rig).map(\.name).contains("own"))
+    }
+
     @Test func theListCarriesEachManifestsDeclaredPropsAndNoneForAnEmptyObject() async throws {
         let rig = try await Rig.make()
         defer { rig.f.temp.remove() }

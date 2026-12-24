@@ -72,13 +72,16 @@ import Testing
     @Test func copyAndShowReachTheWindowsActions() async throws {
         var copied: [String] = []
         var shown: [SessionID] = []
-        let actions = PanelHostActions(pasteboard: MessagePasteboard { copied.append($0) }, show: { shown.append($0) })
+        var configured: [PanelTabKey] = []
+        let actions = PanelHostActions(pasteboard: MessagePasteboard { copied.append($0) }, show: { shown.append($0) }, configure: { configured.append($0) })
         let model = await model(acts: [:])
         let runner = PanelActionRunner(model: model)
         runner.claim(actions)
         model.effects?.copy("main")
         model.effects?.show(session: Self.session)
         #expect(copied == ["main"] && shown == [Self.session])
+        model.effects?.showSettings(of: model.key)
+        #expect(configured == [model.key])
         // A window without actions drops them.
         runner.claim(nil)
         #expect(model.effects == nil)

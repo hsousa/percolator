@@ -41,7 +41,14 @@ struct PanelTabSurface: View {
                 guard let scene, let session = store.session(id) else { return }
                 scene.surfaceState(for: insert.agentID).insert(insert)
                 scene.select(.agent(insert.agentID), in: session)
-            })
+            },
+            configure: configure)
+    }
+
+    /// Shows a tab's settings sheet (#1568) in this window; nil from a daemon too old for it.
+    private var configure: (@MainActor @Sendable (PanelTabKey) -> Void)? {
+        guard host.store.offersPanelSettings else { return nil }
+        return { [weak scene, store = host.store] tab in scene?.panelSettings = PanelSettingsSheetModel(store: store, key: tab) }
     }
 
     private func acquire() {
@@ -56,17 +63,19 @@ struct PanelTabSurface: View {
     }
 }
 
-/// The panel menu of a panel tab's context menu (#1419): Refresh, Reveal Source for This Mac's panels, and Customize,
-/// Compare and Reset to Bundled (#1430), known once the tab has shown.
+/// The panel menu of a panel tab's context menu (#1419): Refresh, Settings… (#1568), Reveal Source for This Mac's panels, and
+/// Customize, Compare and Reset to Bundled (#1430), known once the tab has shown.
 @MainActor
 struct PanelTabMenu {
     /// Nil from a daemon that doesn't know `panel.refresh` (older, inside the protocol window).
     let refresh: (() -> Void)?
+    /// The tab's settings sheet (#1568); nil from a daemon too old for it.
+    let settings: (() -> Void)?
     let revealSource: (() -> Void)?
     let bundledActions: [PanelSettingsPresentation.BundledAction]
     let performBundled: (PanelSettingsPresentation.BundledAction) -> Void
 
-    var isEmpty: Bool { refresh == nil && revealSource == nil && bundledActions.isEmpty }
+    var isEmpty: Bool { refresh == nil && settings == nil && revealSource == nil && bundledActions.isEmpty }
 
     static func title(_ action: PanelSettingsPresentation.BundledAction) -> LocalizedStringKey {
         switch action {
@@ -106,6 +115,9 @@ struct PanelTabMenu {
             Task {
                 do { try await host.panelRefresher.refresh(PanelTabKey(session: sessionID, tab: tabID)) } catch { scene.errorMessage = ErrorMessage.text(for: error) }
             }
+        } : nil
+        settings = store.offersPanelSettings ? {
+            scene.panelSettings = PanelSettingsSheetModel(store: store, key: PanelTabKey(session: sessionID, tab: tabID))
         } : nil
         revealSource = host.ref == .local ? {
             Task {

@@ -39,6 +39,7 @@ import Testing
             (.show(Self.session), #"{"kind":"show","sessionID":"h:s"}"#),
             (.pickProject(token: "t", remote: "https://x/r.git", projects: [Self.project]),
              #"{"kind":"pickProject","projects":["h:p"],"remote":"https://x/r.git","token":"t"}"#),
+            (.settings, #"{"kind":"settings"}"#),
         ]
         for (effect, pinned) in effects {
             #expect(try json(effect) == pinned)

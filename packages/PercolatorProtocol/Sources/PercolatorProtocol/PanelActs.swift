@@ -62,6 +62,8 @@ public enum PanelClientEffect: Hashable, Sendable {
     case pickProject(token: String, remote: String, projects: [ProjectID])
     /// `composer.insert` (208, #1425): put this into the agent's composer draft on the clicking device, never sent.
     case insert(PanelComposerInsert)
+    /// `settings.open` (233, #1568): show the clicked tab's panel settings sheet. Nothing is written.
+    case settings
 }
 
 /// What `composer.insert` puts into an agent's composer draft: `text`, or one stored `attachment` (a session file the
@@ -121,6 +123,7 @@ extension PanelClientEffect: Codable {
                 token: try container.decode(String.self, forKey: .token), remote: try container.decode(String.self, forKey: .remote),
                 projects: container.decodeLossyList(ProjectID.self, forKey: .projects) ?? [])
         case "insert": self = .insert(try container.decode(PanelComposerInsert.self, forKey: .insert))
+        case "settings": self = .settings
         default:
             throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "Unknown panel effect \(kind)")
         }
@@ -143,6 +146,8 @@ extension PanelClientEffect: Codable {
         case .insert(let insert):
             try container.encode("insert", forKey: .kind)
             try container.encode(insert, forKey: .insert)
+        case .settings:
+            try container.encode("settings", forKey: .kind)
         }
     }
 }

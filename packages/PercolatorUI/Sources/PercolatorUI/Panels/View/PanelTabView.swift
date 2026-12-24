@@ -51,7 +51,7 @@ public struct PanelTabView: View {
             .modifier(PanelWindowActivation(runner: runner))
             // In a background: the search coming or going (a new tree, a size class) never rebuilds the content.
             .background { Color.clear.modifier(PanelNavigationSearch(search: compactSearch, model: model)) }
-            .modifier(PanelPaneBarChrome(enabled: chrome == .navigationBar, tree: shownTree, compact: isCompact, runner: runner))
+            .modifier(PanelPaneBarChrome(enabled: chrome == .navigationBar, tree: shownTree, compact: isCompact, runner: runner, configure: hostActions?.configure))
             .modifier(PanelFormSheet(runner: runner))
             // A new tree without a multi-selection list leaves edit mode.
             .onChange(of: PanelPaneBarChrome.isMulti(shownTree)) { _, multi in

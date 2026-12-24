@@ -19,16 +19,18 @@ private struct PanelPaneBarKey: Equatable {
     var multi: Bool
     var selecting: Bool
     var canRefresh: Bool
+    var canConfigure: Bool
 }
 
 /// Publishes a panel tab's navigation-bar controls on iOS (#1422, spec "Toolbar" iPhone): the compact toolbar's primary
-/// button, then ⋯ with its other controls, Select/Done for a multi-selection list, and Refresh. Ids as the in-panel
+/// button, then ⋯ with its other controls, Select/Done for a multi-selection list, Refresh and Settings (#1568). Ids as the in-panel
 /// bar's (`panel-toolbar-…`), ⋯ `panel-more`; items inside the system menu have none (tests by title).
 struct PanelPaneBarChrome: ViewModifier {
     let enabled: Bool
     let tree: PanelTree?
     let compact: Bool
     let runner: PanelActionRunner
+    let configure: (@MainActor @Sendable (PanelTabKey) -> Void)?
 
     private var model: PanelTabModel { runner.model }
 
@@ -47,9 +49,9 @@ struct PanelPaneBarChrome: ViewModifier {
                     let id = PanelIDs.toolbarItem(action, at: index)
                     return model.isBusy(id) ? id : nil
                 },
-                selected: model.selection.count, multi: multi, selecting: runner.selecting, canRefresh: model.canRefresh)
+                selected: model.selection.count, multi: multi, selecting: runner.selecting, canRefresh: model.canRefresh, canConfigure: configure != nil)
             content.paneBar(id: ObjectIdentifier(model), key: key) {
-                PanelPaneBar(items: items, layout: layout, multi: multi, runner: runner)
+                PanelPaneBar(items: items, layout: layout, multi: multi, runner: runner, configure: configure)
             }
         } else {
             content
@@ -75,6 +77,7 @@ private struct PanelPaneBar: View {
     let layout: PanelCompactToolbar?
     let multi: Bool
     let runner: PanelActionRunner
+    let configure: (@MainActor @Sendable (PanelTabKey) -> Void)?
 
     private var model: PanelTabModel { runner.model }
     private var selectedRows: [String]? { multi ? model.selection.sorted() : nil }
@@ -113,6 +116,9 @@ private struct PanelPaneBar: View {
                             }
                             if model.canRefresh {
                                 Button(String(localized: "Refresh", bundle: #bundle), systemImage: "arrow.clockwise") { model.refresh() }
+                            }
+                            if let configure {
+                                Button(String(localized: "Settings", bundle: #bundle), systemImage: "gearshape") { configure(model.key) }
                             }
                         }
                     }

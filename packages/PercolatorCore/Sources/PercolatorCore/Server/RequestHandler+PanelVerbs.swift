@@ -9,6 +9,8 @@ extension RequestHandler {
         switch command {
         case .copy(let text):
             return .done(.copy(text))
+        case .settingsOpen:
+            return .done(.settings)
         case .refresh:
             await panels?.rerun(target, trigger: .reload)
             return .done(nil)

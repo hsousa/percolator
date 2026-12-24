@@ -159,6 +159,49 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(spoken.contains("All labels"), "the picker lost its value: \(spoken)")
     }
 
+    /// #1568: Configure on an empty panel opens its settings; the level picks the file, Reset removes the key, and ⋯ > Settings
+    /// opens the same sheet.
+    func testConfigureOpensTheSettingsAndEachLevelWritesItsFile() async throws {
+        let tree = #"{"panelAPI":1,"badge":{"text":"3"},"body":{"kind":"empty","title":"Not set up","action":{"title":"Configure","action":{"verb":"settings.open"}}}}"#
+        let (app, fixture) = try await openPanel(tree: tree, firstRow: "panel-action-empty-0")
+        func waitForFile(_ path: String, holds: Bool) async throws {
+            for _ in 0 ..< 40 {
+                let text = (try? await harness.readFile(fixture, project: "demo", path: path)) ?? ""
+                if text.contains("paused") == holds { return }
+                try await Task.sleep(for: .milliseconds(250))
+            }
+            XCTFail("\(path) \(holds ? "lacks" : "still has") the refresh mode")
+        }
+        element(app, "panel-action-empty-0").tap()
+        let done = element(app, "panel-settings-sheet-done")
+        XCTAssertTrue(done.waitForExistence(timeout: 10), "Configure didn't open the settings: \(app.debugDescription)")
+        let level = element(app, "panel-settings-level")
+        XCTAssertTrue(level.waitForExistence(timeout: 10), app.debugDescription)
+        level.buttons["Shared"].tap()
+        element(app, "panel-settings-refresh").tap()
+        let pause = app.buttons["Pause while hidden"].firstMatch
+        XCTAssertTrue(pause.waitForExistence(timeout: 5), app.debugDescription)
+        pause.tap()
+        try await waitForFile(".percolator.json", holds: true)
+        try await waitForFile(".percolator.local.json", holds: false)
+        let reset = element(app, "panel-settings-refresh-reset")
+        XCTAssertTrue(reset.waitForExistence(timeout: 10), "no Reset for a value set here")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        reset.tap()
+        try await waitForFile(".percolator.json", holds: false)
+        XCTAssertTrue(reset.waitForNonExistence(timeout: 10), "the Reset stayed")
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5), "Done didn't close the settings")
+
+        element(app, "panel-more").tap()
+        let settings = app.collectionViews.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5), "⋯ has no Settings: \(app.debugDescription)")
+        settings.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 10), "⋯ > Settings didn't open the settings")
+    }
+
     private static let slowTree = #"""
         {"panelAPI":1,"badge":{"text":"3"},"toolbar":[{"kind":"toggle","id":"slow","title":"Slow"}],
          "body":{"kind":"list","sections":[{"id":"s","rows":[{"id":"r1","title":"First"}]}]}}

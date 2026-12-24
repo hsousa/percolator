@@ -2,8 +2,9 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// Runs one Settings > Panels write (an override, an approval); the app shows a refusal its own way.
-public typealias PanelSettingsRun = @MainActor (_ work: @escaping @MainActor () async throws -> Void) -> Void
+/// Runs one Settings > Panels write (an override, an approval); the app shows a refusal its own way. `setting` names what it
+/// changes ("" = the panel itself): a later write of the same one replaces its refusal.
+public typealias PanelSettingsRun = @MainActor (_ setting: String, _ work: @escaping @MainActor () async throws -> Void) -> Void
 
 /// Settings > Panels' list (#1429), Mac and iOS: the scope's groups of one-line rows (`panel-settings-row-<name>`), the
 /// overrides kept for panels that aren't there anymore (`panel-settings-remove-<name>`), or why there is nothing. The app
@@ -66,7 +67,7 @@ public struct PanelSettingsSections<Link: View>: View {
                                 Text(verbatim: item.summary).font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Button(loc("Remove")) { run { [model] in try await model.remove(item) } }
+                            Button(loc("Remove")) { run("") { [model] in try await model.remove(item) } }
                                 .disabled(!editable)
                                 .accessibilityIdentifier("panel-settings-remove-\(item.id)")
                         }
@@ -129,9 +130,9 @@ public struct PanelSettingsRowLabel: View {
 }
 
 /// One panel's Settings page (#1429, `panel-settings-detail`): the approval it waits for (project panels), what it is and
-/// where it lives, on the host's page with Customize, Compare and Reset to Bundled (#1430), its props (`PanelPropsSections`),
-/// the refresh while hidden and interval overrides (Default removes them), and its last run with Show Output.
-/// A host panel in a project (#1516) shows its source, props and refresh only: the rest is the host's. Reads its own catalog
+/// where it lives, on the host's page with Customize, Compare and Reset to Bundled (#1430), its settings (`PanelSettingsForm`),
+/// and its last run with Show Output.
+/// A host panel in a project (#1516) shows its source and settings only: the rest is the host's. Reads its own catalog
 /// on appear.
 public struct PanelSettingsDetail: View {
     let name: String
@@ -182,7 +183,7 @@ public struct PanelSettingsDetail: View {
                 Text(verbatim: approval.changed
                     ? loc("This panel changed since you approved it. It runs a program from the project: review it, then approve it again.")
                     : loc("This panel runs a program from the project. Review its folder, then approve it to let it run."))
-                Button(loc("Approve")) { run { [model] in try await model.approve(info) } }
+                Button(loc("Approve")) { run("") { [model] in try await model.approve(info) } }
                     .disabled(!editable)
                     .accessibilityIdentifier("panel-settings-approve")
             }
@@ -197,8 +198,7 @@ public struct PanelSettingsDetail: View {
                 Text(verbatim: PanelCapabilityText.title)
             }
         }
-        PanelPropsSections(info: info, model: model, settings: settings, editable: canSet, run: run)
-        if info.error == nil { refresh(info) }
+        PanelSettingsForm(info: info, model: model, store: store, editable: editable, run: run)
         if !inProject { lastRun(info) }
     }
 
@@ -257,7 +257,7 @@ public struct PanelSettingsDetail: View {
     /// Customize, or Compare and Reset to Bundled (#1430).
     @ViewBuilder private func bundledButtons(_ info: PanelInfo, _ actions: [PanelSettingsPresentation.BundledAction]) -> some View {
         if actions.contains(.customize) {
-            Button(loc("Customize")) { run { [model] in try await model.customize(info.name) } }
+            Button(loc("Customize")) { run("") { [model] in try await model.customize(info.name) } }
                 .accessibilityIdentifier("panel-settings-customize")
         }
         if actions.contains(.compare) {
@@ -271,7 +271,7 @@ public struct PanelSettingsDetail: View {
                     Text(verbatim: PanelSettingsPresentation.resetTitle(PanelSettingsPresentation.title(of: info))),
                     isPresented: $confirmsReset, titleVisibility: .visible
                 ) {
-                    Button(loc("Reset to Bundled"), role: .destructive) { run { [model] in try await model.resetToBundled(info.name) } }
+                    Button(loc("Reset to Bundled"), role: .destructive) { run("") { [model] in try await model.resetToBundled(info.name) } }
                         .accessibilityIdentifier("panel-reset-confirm")
                     Button(loc("Cancel"), role: .cancel) {}
                 } message: {
@@ -280,46 +280,10 @@ public struct PanelSettingsDetail: View {
         }
     }
 
-    private var settings: PanelSettingsValues { store.panelSettings(for: model.scope) }
-    private var canSet: Bool { editable && store.canSetPanelSettings(in: model.scope) }
-
     /// A host or bundled panel's page in a project's settings.
     private var inProject: Bool {
         if case .hostPanel = model.scope { return true }
         return false
-    }
-
-    private func refresh(_ info: PanelInfo) -> some View {
-        // Read live: a write's new value arrives by the store's event or answer (a refusal leaves the old one shown).
-        let set = PanelSettingsPresentation.overrides(info.name, in: model.scope, settings: settings)
-        return Section {
-            Picker(loc("While hidden"), selection: Binding<PanelRefreshMode?>(
-                get: { set.refresh },
-                set: { mode in run { [model] in try await model.setRefresh(info.name, mode) } }
-            )) {
-                Text(verbatim: PanelSettingsPresentation.defaultModeTitle(info, scope: model.scope, settings: settings)).tag(PanelRefreshMode?.none)
-                ForEach(PanelRefreshMode.allCases, id: \.self) { mode in
-                    Text(verbatim: PanelSettingsPresentation.modeTitle(mode)).tag(PanelRefreshMode?.some(mode))
-                }
-            }
-            .disabled(!canSet)
-            .accessibilityIdentifier("panel-settings-refresh")
-            Picker(loc("Refresh every"), selection: Binding<Int?>(
-                get: { set.every },
-                set: { seconds in run { [model] in try await model.setInterval(info.name, seconds) } }
-            )) {
-                Text(verbatim: PanelSettingsPresentation.defaultIntervalTitle(info, scope: model.scope, settings: settings)).tag(Int?.none)
-                ForEach(PanelSettingsPresentation.intervalChoices(current: set.every), id: \.self) { seconds in
-                    Text(verbatim: PanelSettingsPresentation.interval(seconds)).tag(Int?.some(seconds))
-                }
-            }
-            .disabled(!canSet)
-            .accessibilityIdentifier("panel-settings-interval")
-        } header: {
-            Text(loc("Background refresh"))
-        } footer: {
-            Text(verbatim: PanelSettingsText.refreshFooter(model.scope, hasProjectFiles: settings.hasProjectFiles))
-        }
     }
 
     private func lastRun(_ info: PanelInfo) -> some View {

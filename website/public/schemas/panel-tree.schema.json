@@ -257,6 +257,9 @@
         },
         {
           "$ref" : "#/$defs/verb.composer.insert"
+        },
+        {
+          "$ref" : "#/$defs/verb.settings.open"
         }
       ]
     },
@@ -1165,6 +1168,9 @@
         },
         {
           "$ref" : "#/$defs/verb.composer.insert"
+        },
+        {
+          "$ref" : "#/$defs/verb.settings.open"
         }
       ]
     },
@@ -1451,6 +1457,19 @@
         },
         "verb" : {
           "const" : "session.open"
+        }
+      },
+      "required" : [
+        "verb"
+      ],
+      "type" : "object"
+    },
+    "verb.settings.open" : {
+      "additionalProperties" : false,
+      "description" : "Show this panel's settings (its props and refresh), as a Configure button does. It changes nothing by itself.",
+      "properties" : {
+        "verb" : {
+          "const" : "settings.open"
         }
       },
       "required" : [

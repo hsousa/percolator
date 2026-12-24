@@ -55,6 +55,8 @@ struct RootView: View {
                 SaveCopySheet(model: request.model, saved: { path in savedCopy(path, of: request) }, cancel: { scene.saveCopy = nil })
             case .panelCompare(let model):
                 PanelCompareSheet(model: model) { _ in if scene.panelCompare === model { scene.panelCompare = nil } }
+            case .panelSettings(let model):
+                PanelSettingsSheet(model: model) { if scene.panelSettings === model { scene.panelSettings = nil } }
             case .personApproval(let model):
                 PersonApprovalSheet(model: model)
             }
@@ -253,6 +255,7 @@ struct RootView: View {
                 case .diskReclaim: return scene.diskReclaim.map(WindowSheetItem.diskReclaim)
                 case .saveCopy: return scene.saveCopy.map(WindowSheetItem.saveCopy)
                 case .panelCompare: return scene.panelCompare.map(WindowSheetItem.panelCompare)
+                case .panelSettings: return scene.panelSettings.map(WindowSheetItem.panelSettings)
                 case .addHost: return .addHost
                 // Last: never over another sheet (they wait behind them, kept by `SceneSideEffects`).
                 case nil: return personApprovalItem
@@ -265,6 +268,7 @@ struct RootView: View {
                 case .diskReclaim: scene.diskReclaim = nil
                 case .saveCopy: scene.saveCopy = nil
                 case .panelCompare: scene.panelCompare = nil
+                case .panelSettings: scene.panelSettings = nil
                 case .addHost: scene.showsAddHost = false
                 case .pairing, nil: break
                 }
@@ -706,6 +710,7 @@ private enum WindowSheetItem: Identifiable {
     case diskReclaim(DiskReclaimModel)
     case saveCopy(SceneModel.SaveCopyRequest)
     case panelCompare(PanelCompareModel)
+    case panelSettings(PanelSettingsSheetModel)
     case personApproval(PersonApprovalSheetModel)
 
     var id: String {
@@ -716,6 +721,7 @@ private enum WindowSheetItem: Identifiable {
         case .diskReclaim(let model): "disk-reclaim-\(model.id)"
         case .saveCopy(let request): "save-copy-\(request.id)"
         case .panelCompare(let model): "panel-compare-\(ObjectIdentifier(model))"
+        case .panelSettings(let model): "panel-settings-\(ObjectIdentifier(model))"
         case .personApproval(let model): "person-approval-\(model.request.id)"
         }
     }

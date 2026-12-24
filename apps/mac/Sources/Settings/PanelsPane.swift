@@ -44,7 +44,7 @@ struct PanelsPane: View {
         .task(id: history.pages.isEmpty) { if history.pages.isEmpty { await model.load() } }
     }
 
-    private func run(_ work: @escaping @MainActor () async throws -> Void) {
+    private func run(_: String, _ work: @escaping @MainActor () async throws -> Void) {
         Self.run(work, editor: editor, readOnly: readOnly)
     }
 
@@ -73,7 +73,7 @@ private struct HostPanelPage: View {
         HostSettingsPaneShell(paneID: "panel-settings-detail", loadingID: "panel-settings-loading", isLoading: false, editor: editor) {
             PanelSettingsDetail(
                 store: host.store, scope: .host, name: name, editable: !readOnly,
-                run: { PanelsPane.run($0, editor: editor, readOnly: readOnly) },
+                run: { PanelsPane.run($1, editor: editor, readOnly: readOnly) },
                 reveal: host.ref == .local ? { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: $0)]) } : nil)
         }
         .navigationBarBackButtonHidden() // the window toolbar has Back and Forward (`SettingsView`)

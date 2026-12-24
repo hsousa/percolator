@@ -410,6 +410,8 @@ enum PanelSchema {
             description = "Put text, or a file of the session as an attachment, in the agent's composer; never sent."
             fields = ["text": string(), "path": string(example: "README.md")]
             extra["oneOf"] = [["required": ["text"]], ["required": ["path"]]]
+        case .settingsOpen:
+            description = "Show this panel's settings (its props and refresh), as a Configure button does. It changes nothing by itself."
         }
         fields["verb"] = ["const": Node(string: verb.rawValue)]
         var schema = object(description, fields, required: ["verb"] + required)

@@ -29,6 +29,8 @@ struct ShellView: View {
     /// The pairing sheet while it is up, presented by its own `sheet(item:)` (one model per presentation: a new pairing
     /// starts fresh; SwiftUI keeps the dismissed one for the animation).
     @State private var pairing: PairingSheetModel?
+    /// The shown session's panel settings (#1568); cleared when another session is shown.
+    @State private var panelSettings: PanelSettingsSheetModel?
     /// Regular width shows the list beside the detail unless the person hid it; compact ignores it. Kept per scene and
     /// written only by the person at regular width while active: a background snapshot or a compact pass (a foldable)
     /// never collapses it.
@@ -67,7 +69,7 @@ struct ShellView: View {
 
     /// No Settings, pairing, palette or alert up: an approval sheet may present.
     private var nothingElseUp: Bool {
-        sheet == nil && pairing == nil && palette == nil && actionError == nil && !prompts.isPresenting
+        sheet == nil && panelSettings == nil && pairing == nil && palette == nil && actionError == nil && !prompts.isPresenting
     }
 
     /// Stands in only while notifications are unavailable (then nothing reads it but this scene).
@@ -84,7 +86,8 @@ struct ShellView: View {
             sidebar
                 .toolbar { toolbar }
         } detail: {
-            detail
+            // Here, not on the workspace: it goes away with its session.
+            detail.onChange(of: scene.selectedSession) { panelSettings = nil }
         }
         .sheet(item: $sheet, onDismiss: openPaletteAfterSheet) { sheet in
             switch sheet {
@@ -128,7 +131,7 @@ struct ShellView: View {
             Text(actionError ?? "")
         }
         .sessionControlDialogs(
-            prompts, eligible: sheet == nil && pairing == nil && palette == nil && actionError == nil
+            prompts, eligible: sheet == nil && panelSettings == nil && pairing == nil && palette == nil && actionError == nil
         ) { IOSPaletteActions(shell: paletteShell) }
         // The shown host's person approvals (#1141), while nothing else is up.
         .personApprovals(
@@ -399,13 +402,22 @@ struct ShellView: View {
                         insert: { [memory, store = host.store] insert, id in
                             memory.surfaces.state(for: insert.agentID).insert(insert)
                             if let session = store.session(id) { scene.select(.agent(insert.agentID), in: session) }
-                        }))
+                        },
+                        // The panel's settings (#1568): its Configure button and its menu.
+                        configure: configurePanel(on: host.store)))
+                    .sheet(item: $panelSettings) { model in PanelSettingsSheet(model: model) { panelSettings = nil } }
             }
         } else {
             ContentUnavailableView(
                 "No session selected", systemImage: "sidebar.left", description: Text("Choose a session in the list."))
                 .emptyStateFill()
         }
+    }
+
+    /// Shows a panel tab's settings sheet (#1568); nil from a daemon too old for it.
+    private func configurePanel(on store: DaemonStore) -> (@MainActor @Sendable (PanelTabKey) -> Void)? {
+        guard store.offersPanelSettings else { return nil }
+        return { tab in panelSettings = PanelSettingsSheetModel(store: store, key: tab) }
     }
 
     /// The shown host's live session ids while it is connected; nil otherwise (a reconnect never drops the selection).
@@ -481,6 +493,7 @@ struct ShellView: View {
     private func showPairing() {
         if presentAfterPalette(showPairing) { return }
         sheet = nil
+        panelSettings = nil
         if pairing == nil { pairing = app.makePairing(hosts: hosts, flavor: flavor) }
     }
 

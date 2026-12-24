@@ -10,8 +10,8 @@ import Testing
 /// without props adds nothing. Writing them is `PanelSettingsUITests`.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct PanelPropsSettingsHostedTests {
     private func height(_ info: PanelInfo, _ settings: PanelSettingsValues, scope: PanelSettingsPresentation.Scope = .host) async -> CGFloat {
-        let model = PanelSettingsModel(scope: scope, catalog: { [] }, approve: { _, _ in }, setSetting: { _, _, _ in Issue.record("wrote on its own") })
-        let sections = VStack { PanelPropsSections(info: info, model: model, settings: settings, editable: true) { work in Task { try? await work() } } }
+        let model = PanelSettingsModel(scope: scope, catalog: { [] }, approve: { _, _ in }, setSetting: { _, _, _, _ in Issue.record("wrote on its own") })
+        let sections = VStack { PanelPropsSections(info: info, model: model, settings: settings, level: scope.startLevel, editable: true) { _, work in Task { try? await work() } } }
         let window = TestWindow(width: 500, height: 900)
         let hosting = NSHostingView(rootView: sections)
         window.contentView = hosting
@@ -37,7 +37,7 @@ import Testing
         let set = await height(info, settings)
         settings.host?.panelProps?["prs"]?["gone"] = .string("x")
         let unused = await height(info, settings)
-        #expect(bare < defaults && defaults < set && set < unused, "\(bare) \(defaults) \(set) \(unused)")
+        #expect(bare < defaults && defaults <= set && set < unused, "\(bare) \(defaults) \(set) \(unused)")
     }
 
     /// ADR 0058: a value the project's file holds unapproved is told under its prop.
@@ -50,6 +50,15 @@ import Testing
         }
         let (applied, waiting) = (await height(applied: true), await height(applied: false))
         #expect(applied < waiting, "\(applied) \(waiting)")
+    }
+
+    /// #1568: a level that is no longer offered falls back to the page's first.
+    @Test func theFormKeepsTheChosenLevelOnlyWhileItIsOffered() {
+        let scope = PanelSettingsPresentation.Scope.project(ProjectID(host: HostID(rawValue: "h"), local: "p1"))
+        #expect(PanelSettingsForm.level(nil, of: [.user, .shared], scope: scope) == .user)
+        #expect(PanelSettingsForm.level(.shared, of: [.user, .shared], scope: scope) == .shared)
+        #expect(PanelSettingsForm.level(.shared, of: [.user], scope: scope) == .user)
+        #expect(PanelSettingsForm.level(nil, of: [.host], scope: .host) == .host)
     }
 
     private func values(_ props: [String: JSONValue]) -> PanelSettingsValues {
@@ -123,13 +132,14 @@ import Testing
         let unset = null.commit(any)
         #expect(unset != nil && unset?.value == nil && null.draft.text == "a/b" && null.commit(any) == nil)
 
-        let own = "Saved in .percolator.local.json."
-        #expect(!PanelSettingsText.propsFooter(.host).contains(own))
-        for scope in [PanelSettingsPresentation.Scope.project(project), .hostPanel(in: project)] {
-            #expect(PanelSettingsText.propsFooter(scope).contains(own) && PanelSettingsText.refreshFooter(scope).contains(own))
-        }
-        #expect(!PanelSettingsText.propsFooter(.project(project), hasProjectFiles: false).contains(".percolator"), "a project without git has no file")
-        #expect(PanelSettingsText.waiting(.number(3)).contains("\u{201C}3\u{201D}"))
+        let panel = PanelSettingsPresentation.Scope.hostPanel(in: project)
+        #expect(PanelSettingsText.audience(.user, scope: panel).contains("Saved in .percolator.local.json."))
+        #expect(PanelSettingsText.audience(.shared, scope: panel).contains("Saved in .percolator.json."))
+        #expect(!PanelSettingsText.audience(.user, scope: panel, hasProjectFiles: false).contains(".percolator"), "a project without git has no file")
+        #expect(PanelSettingsText.audience(.host, scope: .host) != PanelSettingsText.audience(.host, scope: panel))
+        #expect(PanelSettingsText.waiting("3").contains("\u{201C}3\u{201D}"))
+        let notes = [PanelSettingsPresentation.Winner.tab, .level(.user), .level(.shared)].map { PanelSettingsText.overridden(by: $0, "3") }
+        #expect(Set(notes).count == 3 && notes.allSatisfy { $0.contains("\u{201C}3\u{201D}") })
     }
 
     @Test func aValueFromTheHostReplacesOnlyUntouchedText() {

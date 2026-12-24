@@ -362,13 +362,17 @@ public enum ProtocolVersion {
     ///      project entries and groups, `SidebarOp` `createSpace|editSpace|moveSpace|deleteSpace` and `space` on
     ///      `moveProject|moveGroup|createGroup`, `ProjectAddParams.space` (all optional)
     /// 232: FileContent kind `media` (type, size, version; no bytes); files.readRange reads audio and video of any size (#1572)
-    public static let current = 232
+    /// 233: a panel's settings where it is used (#1568): `PanelClientEffect.settings` (the panel verb `settings.open`), and
+    ///      `panel.list` fills `PanelInfo.refresh`
+    public static let current = 233
     /// The first version whose sidebar layout has spaces (#1579, ADR 0060).
     public static let spaces = 231
     /// The first version whose Mac app draws `panel.render` (#1427, ADR 0052).
     public static let panelRender = 211
     /// The first version whose daemon keeps a project's panel settings in the project's config files (#1565, ADR 0058).
     public static let projectPanelSettings = 228
+    /// The first version whose `panel.list` carries what a panel's settings sheet shows (#1568).
+    public static let panelSettingsSheet = 233
     /// The first version whose agents carry their own account, unread mark and outcome (#1454): before it they are the session's.
     public static let agentOwnState = 225
     /// The first version whose clients get a VT snapshot on attach and leave every terminal query to the daemon (#1386).

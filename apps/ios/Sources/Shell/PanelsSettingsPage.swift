@@ -53,28 +53,6 @@ struct PanelSettingsPage: View {
     }
 }
 
-/// The newest write's refusal (an older one finishing late never shows or hides one).
-@MainActor @Observable
-final class PanelSettingsFailures {
-    private(set) var message: String?
-    @ObservationIgnored private var writes = 0
-
-    func run(_ work: @escaping @MainActor () async throws -> Void) {
-        writes += 1
-        let mine = writes
-        Task {
-            let refusal: String?
-            do {
-                try await work()
-                refusal = nil
-            } catch {
-                refusal = ErrorMessage.text(for: error)
-            }
-            if mine == writes { message = refusal }
-        }
-    }
-}
-
 private struct PanelsSettingsError: View {
     let message: String?
 

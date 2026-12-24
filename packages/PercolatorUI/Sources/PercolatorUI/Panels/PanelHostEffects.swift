@@ -12,12 +12,16 @@ public struct PanelHostActions: Sendable {
     public var addProject: (@MainActor @Sendable () -> Void)?
     /// `composer.insert`: the window puts it into the agent's draft (`AgentSurfaceState.insert(_:)`) and shows the agent.
     public var insert: (@MainActor @Sendable (PanelComposerInsert, SessionID) -> Void)?
+    /// Shows the tab's `PanelSettingsSheet` (#1568): `settings.open`, and iOS's ⋯ > Settings. Nil from a daemon too old for it.
+    public var configure: (@MainActor @Sendable (PanelTabKey) -> Void)?
 
     public init(
         pasteboard: MessagePasteboard = .system, show: @escaping @MainActor @Sendable (SessionID) -> Void,
         addProject: (@MainActor @Sendable () -> Void)? = nil,
-        insert: (@MainActor @Sendable (PanelComposerInsert, SessionID) -> Void)? = nil
+        insert: (@MainActor @Sendable (PanelComposerInsert, SessionID) -> Void)? = nil,
+        configure: (@MainActor @Sendable (PanelTabKey) -> Void)? = nil
     ) {
+        self.configure = configure
         self.pasteboard = pasteboard
         self.show = show
         self.addProject = addProject
@@ -39,6 +43,7 @@ final class PanelHostEffects: PanelEffects {
     func copy(_ text: String) { actions.pasteboard.setString(text) }
     func show(session: SessionID) { actions.show(session) }
     func insert(_ insert: PanelComposerInsert, in session: SessionID) { actions.insert?(insert, session) }
+    func showSettings(of tab: PanelTabKey) { actions.configure?(tab) }
 }
 
 /// The project pick's words (#1424): which remote, and what to do when none of the host's projects holds it.

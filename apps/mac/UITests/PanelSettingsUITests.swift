@@ -45,8 +45,8 @@ final class PanelSettingsUITests: PercolatorUITestCase {
         _ = try await daemon.poll("panels.refresh.prs paused", timeout: .seconds(10)) {
             try await self.hostSettings()?.panelRefresh?["prs"] == .paused ? true : nil
         }
-        refresh.click()
-        app.menuItems.matching(NSPredicate(format: "title BEGINSWITH 'Default'")).firstMatch.click()
+        XCTAssertFalse(element("panel-settings-level").exists, "the host's page has one file to write")
+        element("panel-settings-refresh-reset").click()
         _ = try await daemon.poll("panels.refresh.prs removed", timeout: .seconds(10)) {
             try await self.hostSettings()?.panelRefresh == nil ? true : nil
         }
@@ -91,7 +91,9 @@ final class PanelSettingsUITests: PercolatorUITestCase {
 
         for name in ["limit", "drafts", "prompt"] {
             let reset = element("panel-settings-prop-\(name)-reset")
-            XCTAssertTrue(reset.waitForExistence(timeout: 10), "no Reset to Default for \(name)")
+            XCTAssertTrue(reset.waitForExistence(timeout: 10), "no Reset for \(name)")
+            // The last row ends at the window's edge, where a click resizes the window.
+            if name == "prompt" { reset.scroll(byDeltaX: 0, deltaY: -200) }
             reset.click()
             XCTAssertTrue(waitGone(reset), "\(name) wasn't reset")
         }

@@ -84,13 +84,20 @@ actor FixtureDaemon {
     static func writeFiles(into home: URL, hostID: String, simulatorBin: URL) throws {
         let stub = home.appending(path: "claude-stub")
         try executable(#"#!/bin/sh\#n[ "$1" = auth ] && echo '{"loggedIn":true,"email":"ui@example.com"}'\#nexit 0\#n"#, at: stub)
-        try executable("#!/bin/zsh -f\nstty -echo\nprint -r -- READY\nexec cat\n", at: home.appending(path: "fake-shell"))
+        try executable(shellScript(program: nil), at: home.appending(path: "fake-shell"))
         try Data(configJSON(claude: stub.path).utf8).write(to: home.appending(path: "config.json"))
         try Data(#"{"id":"\#(hostID)"}"#.utf8).write(to: home.appending(path: "host.json"))
         // Readable = Full Disk Access granted, so the Mac's real TCC state never reaches a test.
         try Data().write(to: home.appending(path: "fda-probe"))
         _ = try FixtureSimulator.link(into: home, shared: FixtureSimulator.writeShared(into: simulatorBin))
         FileManager.default.createFile(atPath: home.appending(path: "daemon.log").path, contents: nil)
+    }
+
+    /// The terminals' shell: says READY, then echoes its input. As `program` (#1394, a `FixtureSpec.nameProblem`-checked
+    /// name): `cat` under that name takes the script's place, and prints READY itself (output makes the daemon look).
+    static func shellScript(program: String?) -> String {
+        let run = program.map { "exec -a \($0) cat <(print -r -- READY) -" } ?? "print -r -- READY\nexec cat"
+        return "#!/bin/zsh -f\nstty -echo\n\(run)\n"
     }
 
     private static func executable(_ script: String, at url: URL) throws {
@@ -227,6 +234,10 @@ actor FixtureDaemon {
         if spec.fakeClaudeTurn != nil {
             let claude = spec.fakeClaudeTurn != nil ? Self.fakeClaude.path : home.appending(path: "claude-stub").path
             try Self.fixtureConfig(claude: claude, spawnsChild: spec.child != nil).write(to: home.appending(path: "config.json"))
+        }
+        // Run by the daemon at each terminal's start.
+        if let program = spec.terminalProgram {
+            try Self.executable(Self.shellScript(program: program), at: home.appending(path: "fake-shell"))
         }
         var groupRepos: [URL] = []
         for name in spec.group?.projects ?? [] { groupRepos.append(try await makeRepo(name)) }

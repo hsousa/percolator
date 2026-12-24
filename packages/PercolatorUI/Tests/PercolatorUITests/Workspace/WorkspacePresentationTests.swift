@@ -577,6 +577,59 @@ import Testing
         #expect(p.row(for: .diff) == nil)
     }
 
+    // MARK: Programs (#1394)
+
+    private static func running(
+        _ program: [String]?, state: TerminalState = .running, focus: Surface, unseen: Set<Surface> = [],
+        split: SessionSplit? = nil, width: WorkspaceWidth = narrow
+    ) -> WorkspacePresentation {
+        var session = session(layout: full)
+        session.terminals[0].program = program
+        session.terminals[0].state = state
+        return WorkspacePresentation(
+            session: session, selection: SurfaceSelection(), focus: focus, lastSecondary: nil, unseen: unseen, split: split,
+            width: width)
+    }
+
+    @Test func aTerminalsTitleShowsItsProgramAndNamesItToVoiceOver() throws {
+        let p = Self.running(["nvim"], focus: .terminal(Self.zsh))
+        let row = try #require(p.titleRow(for: nil))
+        #expect(row.programIcon != nil && row.programIcon == ProgramIcon.resolve(["nvim"]))
+        #expect(row.title == "zsh")
+        #expect(p.titleAccessibilityLabel(for: nil) == "Tabs, zsh, running nvim")
+        // On screen: the menu row keeps its checkmark, and still names the program.
+        #expect(row.menuProgramIcon == nil && row.menuSymbol == "checkmark")
+        #expect(row.menuAccessibilityLabel == "zsh, running nvim")
+    }
+
+    @Test func aTerminalInASplitsRightHalfNamesItsProgram() {
+        let split = SessionSplit(isShown: true, left: .agent(Self.core), right: .terminal(Self.zsh))
+        let p = Self.running(["nvim"], focus: .agent(Self.core), split: split, width: Self.wide)
+        #expect(p.titleAccessibilityLabel(for: .right) == "Right Tabs, zsh, running nvim")
+    }
+
+    @Test func aMenuRowShowsItsTerminalsProgramAndSaysItsDetail() throws {
+        let zsh = Surface.terminal(Self.zsh)
+        let row = try #require(Self.running(["nvim"], focus: .files, unseen: [zsh]).row(for: zsh))
+        #expect(row.menuProgramIcon != nil && row.menuProgramIcon == ProgramIcon.resolve(["nvim"]))
+        #expect(row.menuAccessibilityLabel == "zsh, running nvim, New")
+        #expect(row.detail == "New", "the program is no visible text")
+    }
+
+    /// A program without an icon keeps the terminal glyph and is still named; a prompt, an exited shell and any other tab
+    /// have neither.
+    @Test func withoutAKnownProgramARowKeepsItsSymbol() throws {
+        let zsh = Surface.terminal(Self.zsh)
+        let unknown = try #require(Self.running(["my-tool"], focus: .files).row(for: zsh))
+        #expect(unknown.menuProgramIcon == nil && unknown.menuSymbol == "apple.terminal")
+        #expect(unknown.menuAccessibilityLabel == "zsh, running my-tool")
+        for p in [Self.running(nil, focus: .files), Self.running(["nvim"], state: .exited, focus: .files)] {
+            let row = try #require(p.row(for: zsh))
+            #expect(row.programIcon == nil && row.menuAccessibilityLabel == nil)
+        }
+        #expect(Self.running(["nvim"], focus: .files).row(for: .files)?.menuAccessibilityLabel == nil)
+    }
+
     /// Only the agents on screen are read: the one pane's, or both halves' of a split.
     @Test func onlyTheAgentsOnScreenAreShown() {
         let both = [Self.core, Self.second].map { Agent(id: $0, conversationID: nil, previousConversationIDs: []) }

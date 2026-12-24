@@ -51,6 +51,8 @@ struct FixtureSpec: Encodable {
 
     /// #1541: the project's committed `.percolator.json`: what it asks to run waits for approval.
     var committedConfig: String?
+    /// #1394: every terminal's shell runs as this program, still saying `READY` and echoing.
+    var terminalProgram: String?
 
     enum FakeTurn: String, Encodable {
         /// "Say hello to the phone" -> "Hello from Claude."

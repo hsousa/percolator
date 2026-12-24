@@ -36,7 +36,17 @@ struct TabsMenu: View {
             Section {
                 ForEach(presentation.rows) { row in
                     Button { actions.show(row.surface, in: pane) } label: {
-                        Label(row.title, systemImage: row.menuSymbol)
+                        Label {
+                            // On the text: a system menu drops a label set on the button.
+                            Text(verbatim: row.title)
+                                .accessibilityLabel(Text(verbatim: row.menuAccessibilityLabel ?? row.title))
+                        } icon: {
+                            if let icon = row.menuProgramIcon {
+                                ProgramIconImage(icon: icon, size: 22)
+                            } else {
+                                Image(systemName: row.menuSymbol)
+                            }
+                        }
                         if let detail = row.detail { Text(verbatim: detail) }
                     }
                 }
@@ -138,10 +148,13 @@ private struct TitleLabel: View {
             .onGeometryChange(for: Double.self) { $0.frame(in: .global).midX } action: { midX = $0 }
     }
 
-    /// An agent's state, else its provider's mark (#1454), as its tab shows on the Mac; any other tab its symbol.
+    /// An agent's state, else its provider's mark (#1454), as its tab shows on the Mac; a terminal's program
+    /// (#1394), any other tab its symbol.
     @ViewBuilder private func icon(of row: WorkspacePresentation.Row) -> some View {
         if let state = row.state {
             StatusGlyph(state)
+        } else if let icon = row.programIcon {
+            ProgramIconView(icon: icon, size: 16)
         } else if let icon = row.providerIcon {
             ProviderMark(icon: icon, tinted: true)
         } else {

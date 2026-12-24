@@ -210,6 +210,31 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
         }
     }
 
+    /// #1394: the pane's title and the menu's row name the program a terminal runs.
+    func testATerminalsTitleAndMenuRowNameItsProgram() async throws {
+        let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main"], fakeClaudeTurn: .text, terminalProgram: "nvim"))
+        let app = launchApp(pairedWith: fixture)
+        let session = element(app, "session-row-demo")
+        XCTAssertTrue(session.waitForExistence(timeout: 30), app.debugDescription)
+        session.tap()
+        openTabsMenu(app)
+        openNewTab(app, "Terminal")
+        let title = element(app, "workspace.tabs")
+        XCTAssertTrue(waitForLabel(title, containing: ", running nvim"), title.label)
+
+        // Off screen, its row draws the icon in place of the checkmark: kept in the result for a look.
+        openTabsMenu(app)
+        tabsMenuItem(app, "Claude").tap()
+        XCTAssertTrue(element(app, "agent-surface").waitForExistence(timeout: 10))
+        openTabsMenu(app)
+        let row = app.collectionViews.buttons.matching(NSPredicate(format: "label CONTAINS ', running nvim'")).firstMatch
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "program-menu-row"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssertTrue(row.exists, app.debugDescription)
+    }
+
     private func waitForValue(_ element: XCUIElement, containing text: String) -> Bool {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", text), object: element)
         return XCTWaiter.wait(for: [expectation], timeout: 10) == .completed

@@ -235,6 +235,15 @@ private struct Boom: Error, CustomStringConvertible {
         #expect(await fixtures.started == [FixtureSpec(committedConfig: #"{"terminals":[]}"#)])
     }
 
+    /// #1394: the program every terminal runs as.
+    @Test func aTerminalProgramIsDecoded() async {
+        let fixtures = FakeFixtures()
+        let body = Data(#"{"terminalProgram":"nvim"}"#.utf8)
+        let response = await HarnessRouter(fixtures: fixtures).handle(HarnessRequest(method: "POST", path: "/daemons", body: body))
+        #expect(response.status == 200)
+        #expect(await fixtures.started == [FixtureSpec(terminalProgram: "nvim")])
+    }
+
     @Test func emptyBodyAndMissingKeysTakeTheDefaults() async {
         let fixtures = FakeFixtures()
         let router = HarnessRouter(fixtures: fixtures)
@@ -278,6 +287,8 @@ private struct Boom: Error, CustomStringConvertible {
         #"{"panel":{"name":"prs","title":"T"}}"#,
         // #1541: a committed config is a JSON object.
         #"{"committedConfig":"[]"}"#, #"{"committedConfig":"nope"}"#,
+        // #1394: a terminal's program is a plain name, never shell syntax.
+        #"{"terminalProgram":""}"#, #"{"terminalProgram":"a;b"}"#, #"{"terminalProgram":"-c"}"#,
     ])
     func badSpecsAreRefusedWithoutStarting(body: String) async {
         let fixtures = FakeFixtures()

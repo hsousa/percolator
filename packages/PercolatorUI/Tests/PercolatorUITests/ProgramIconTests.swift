@@ -139,7 +139,28 @@ import AppKit
 
     /// `icon` drawn 64 points square, read as sRGB components with alpha (`colorAt` answers in another colour space).
     @MainActor private func pixels(of icon: ProgramIcon) throws -> (Int, Int) -> [Double] {
-        let image = try #require(ImageRenderer(content: ProgramIconView(icon: icon, size: 64)).cgImage)
+        try pixels(of: #require(ImageRenderer(content: ProgramIconView(icon: icon, size: 64)).cgImage))
+    }
+
+    /// The menu's image (#1394): at the screen's scale, and a mark without a colour of its own drawn for the appearance.
+    @MainActor @Test func theMenuImageFollowsTheScaleAndTheAppearance() throws {
+        let codex = try #require(ProgramIcon.resolve(["codex"]))
+        for (scheme, expected) in [(ColorScheme.light, 0.0), (.dark, 1.0)] {
+            let pixel = try pixels(of: #require(ProgramIconImage.render(codex, size: 32, colorScheme: scheme, scale: 2)))
+            let opaque = (0..<64).flatMap { x in (0..<64).map { pixel(x, $0) } }.filter { $0[3] > 0.8 }
+            #expect(!opaque.isEmpty)
+            #expect(opaque.allSatisfy { abs($0[0] / $0[3] - expected) < 0.2 }, "\(scheme)")
+        }
+        let nvim = try #require(ProgramIcon.resolve(["nvim"]))
+        let tile = try pixels(of: #require(ProgramIconImage.render(nvim, size: 32, colorScheme: .dark, scale: 2)))(4, 32)
+        #expect(tile[1] > tile[0] && tile[1] > tile[2] && tile[3] > 0.95, "nvim keeps its green: \(tile)")
+        // The view a menu row takes draws that image, at the size asked for.
+        let row = try #require(ImageRenderer(content: ProgramIconImage(icon: nvim, size: 64).environment(\.displayScale, 1)).cgImage)
+        let drawn = try pixels(of: row)(4, 32)
+        #expect(drawn[1] > drawn[0] && drawn[1] > drawn[2] && drawn[3] > 0.95, "\(drawn)")
+    }
+
+    @MainActor private func pixels(of image: CGImage) throws -> (Int, Int) -> [Double] {
         #expect(image.width == 64 && image.height == 64)
         var bytes = [UInt8](repeating: 0, count: 64 * 64 * 4)
         let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))

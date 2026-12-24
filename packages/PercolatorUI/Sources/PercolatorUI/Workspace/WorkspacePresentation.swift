@@ -31,6 +31,9 @@ public struct WorkspacePresentation: Equatable, Sendable {
         public let providerIcon: ProviderIcon?
         /// `state` in words; nil at rest.
         public let stateText: String?
+        /// A running terminal's program (#1394): its icon in place of `symbol`, and the title naming it for VoiceOver.
+        public let programIcon: ProgramIcon?
+        public let programTitle: String?
 
         public var id: String { surface.id }
 
@@ -46,6 +49,14 @@ public struct WorkspacePresentation: Equatable, Sendable {
 
         /// A menu row can't draw a trailing checkmark: a shown tab is checked in place of its symbol.
         public var menuSymbol: String { isShown ? "checkmark" : symbol }
+
+        /// The menu row's program icon; nil: `menuSymbol` (a shown tab keeps its checkmark).
+        public var menuProgramIcon: ProgramIcon? { isShown ? nil : programIcon }
+
+        /// What VoiceOver says for a row whose terminal runs a program (`detail` included); nil: the row's own texts.
+        public var menuAccessibilityLabel: String? {
+            programTitle.map { [$0, detail].compactMap(\.self).joined(separator: ", ") }
+        }
     }
 
     /// The title menu's order.
@@ -125,7 +136,8 @@ public struct WorkspacePresentation: Equatable, Sendable {
                     isShown: shown.contains(surface), isUnseen: pruned.contains(surface),
                     subtitle: Self.subtitle(of: surface, in: session),
                     badge: tab.badge.map(PanelTabBadge.text),
-                    state: tab.state, providerIcon: tab.providerIcon, stateText: tab.stateText
+                    state: tab.state, providerIcon: tab.providerIcon, stateText: tab.stateText,
+                    programIcon: tab.programIcon, programTitle: tab.programTitle
                 )
             }
         }
@@ -161,7 +173,7 @@ public struct WorkspacePresentation: Equatable, Sendable {
     /// A pane's title menu (#1262): the tab it shows.
     public func titleRow(for pane: SplitSide?) -> Row? { surface(in: pane).flatMap(row(for:)) }
 
-    /// A pane's title menu label: what it is, the tab it shows, and a reveal waiting (the chevron's dot, drawn on the
+    /// A pane's title menu label: what it is, the tab it shows (a terminal's with its program), and a reveal waiting (the chevron's dot, drawn on the
     /// one pane's or the left half's menu).
     public func titleAccessibilityLabel(for pane: SplitSide?) -> String {
         let name = switch pane {
@@ -169,8 +181,9 @@ public struct WorkspacePresentation: Equatable, Sendable {
         case .left?: String(localized: "Left Tabs", bundle: #bundle)
         case .right?: String(localized: "Right Tabs", bundle: #bundle)
         }
+        let row = titleRow(for: pane)
         let parts = [
-            name, titleRow(for: pane)?.title, titleRow(for: pane)?.stateText,
+            name, row?.programTitle ?? row?.title, row?.stateText,
             hasUnseen && pane != .right ? String(localized: "new tab revealed", bundle: #bundle) : nil,
         ]
         return parts.compactMap(\.self).joined(separator: ", ")

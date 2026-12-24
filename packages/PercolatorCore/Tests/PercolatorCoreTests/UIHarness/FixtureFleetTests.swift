@@ -405,6 +405,25 @@ import PercolatorMCPKit
         #expect(await fleet.stop(info.id))
     }
 
+    /// `terminalProgram` (#1394): a terminal reports it as the program in its foreground.
+    @Test func aTerminalRunsAsTheSpecsProgram() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app", terminalProgram: "nvim"))
+        let daemon = try #require(await fleet.daemon(info.id))
+        let (client, _) = try await DaemonClient.connect(socketPath: await daemon.socket, clientKind: .test)
+        let session = try #require(SessionID(string: info.sessions[0].id))
+        let terminal = try await client.openTerminal(session: session, cols: 80, rows: 24)
+        #expect(try await waitFor(every: .milliseconds(200)) {
+            let (other, welcome) = try await DaemonClient.connect(socketPath: await daemon.socket, clientKind: .test)
+            await other.close()
+            return welcome.snapshot.sessions.flatMap(\.terminals).first { $0.id == terminal.id }?.program?.first == "nvim"
+        })
+        await client.close()
+        #expect(await fleet.stop(info.id))
+    }
+
     /// `turnInEverySession` (#796): every live session's agent has run the turn, not only the root's (a session switch
     /// between two transcripts), its prompt naming the session (which transcript shows tells them apart); without it the
     /// later sessions start empty.

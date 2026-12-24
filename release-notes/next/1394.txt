@@ -1,0 +1,2 @@
+NEW ios: A terminal's title and its row in the title menu show the icon of the program running in it. (#1394)
+INTERNAL mac: UI-test fixtures can run their terminals under a given program name. (#1394)

@@ -43,6 +43,35 @@ public struct ProgramIconView: View {
     }
 }
 
+/// The icon as one image (#1394), for a system menu's row: iOS menus draw an `Image` only, and tint it unless it keeps its
+/// own colours. A view of its own, so it renders again only for another icon, appearance or scale.
+public struct ProgramIconImage: View {
+    private let icon: ProgramIcon
+    private let size: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
+
+    public init(icon: ProgramIcon, size: CGFloat) {
+        self.icon = icon
+        self.size = size
+    }
+
+    public var body: some View {
+        if let image = Self.render(icon, size: size, colorScheme: colorScheme, scale: displayScale) {
+            Image(decorative: image, scale: displayScale).renderingMode(.original)
+        } else {
+            Image(systemName: "apple.terminal")
+        }
+    }
+
+    static func render(_ icon: ProgramIcon, size: CGFloat, colorScheme: ColorScheme, scale: CGFloat) -> CGImage? {
+        let renderer = ImageRenderer(
+            content: ProgramIconView(icon: icon, size: size).foregroundStyle(.primary).environment(\.colorScheme, colorScheme))
+        renderer.scale = scale
+        return renderer.cgImage
+    }
+}
+
 /// A program tile's look, pure.
 enum ProgramTile {
     static let cornerFraction: CGFloat = 0.225

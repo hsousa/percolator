@@ -152,6 +152,8 @@ final class SidebarApprovalUITests: PercolatorUITestCase {
         allow.click()
         assertAnswered(row)
         XCTAssertTrue(element("approval-card").waitForNonExistence(timeout: 15), "the card stayed after the answer")
+        // The answered turn ended: its calls are folded (#1508).
+        openTurnFolds(in: element("agent-surface"))
         let marked = element("agent-surface").descendants(matching: .any).matching(
             // A Bash call's row is titled by its command.
             NSPredicate(format: "label CONTAINS 'made-by-bash' AND label CONTAINS 'Allowed'")).firstMatch

@@ -1,0 +1,2 @@
+FIXED mac: Question cards highlight the option under the pointer beside a preview. (#1570)
+INTERNAL ios: Question card hover rules take one row at a time, shared with the Mac. (#1570)

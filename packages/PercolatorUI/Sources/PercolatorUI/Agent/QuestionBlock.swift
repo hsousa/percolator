@@ -25,10 +25,8 @@ struct QuestionBlock: View {
     @Binding private var draft: QuestionDraft
     /// The option whose preview the pane shows and the row under the pointer (its keycap shows): `QuestionHover`.
     @State private var hover = QuestionHover()
-    /// Set by the Mac transcript (#770): the pointer comes from its table, not `onHover`; rows report their frames.
+    /// Set by the Mac transcript (#770): the pointer comes from its table, not `onHover`; each row matches it (`PointerProbe`).
     @Environment(\.questionPointer) private var questionPointer
-    @State private var rowFrames: [Int: CGRect] = [:]
-    @State private var cardFrame = CGRect.zero
     @State private var width = 0.0
     @State private var gate = QuestionKeyGate()
     /// Text was typed in the focused field since it took the keyboard: its ↩ is never withheld.
@@ -72,8 +70,7 @@ struct QuestionBlock: View {
             footer
         }
         .onHover { inside in if !inside, questionPointer == nil { hover.leftCard() } }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(QuestionPointer.space)) } action: { cardFrame = $0; followPointer() }
-        .onChange(of: questionPointer?.location) { followPointer() }
+        .background { PointerProbe { hover.pointCard(at: $0, frame: $1) } }
         #if os(macOS)
         .background {
             QuestionKeyMonitor(gate: gate, isActive: bindsShortcuts && !isResponding, cardFieldFocused: focus != nil)
@@ -162,7 +159,7 @@ struct QuestionBlock: View {
         .buttonStyle(.plain)
         .focusable(!cardKeys, interactions: .activate)
         .onHover { inside in hovered(inside, row: optionIndex, of: count) }
-        .modifier(RowFrame(row: optionIndex, frames: $rowFrames, changed: followPointer))
+        .background { PointerProbe { hover.point(at: $0, row: optionIndex, frame: $1, optionCount: count) } }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("question-option-\(question)-\(optionIndex)")
     }
@@ -207,7 +204,7 @@ struct QuestionBlock: View {
             .buttonStyle(.plain)
             .focusable(!cardKeys, interactions: .activate)
             .onHover { inside in hovered(inside, row: row, of: row) }
-            .modifier(RowFrame(row: row, frames: $rowFrames, changed: followPointer))
+            .background { PointerProbe { hover.point(at: $0, row: row, frame: $1, optionCount: row) } }
             .accessibilityIdentifier("question-other-row-\(index)")
         }
     }
@@ -318,7 +315,6 @@ struct QuestionBlock: View {
     private func page(_ move: (inout QuestionDraft) -> Void) {
         move(&draft)
         hover = QuestionHover()
-        rowFrames = [:]
         focus = nil
     }
 
@@ -326,13 +322,6 @@ struct QuestionBlock: View {
     private func hovered(_ inside: Bool, row: Int, of count: Int) {
         guard questionPointer == nil else { return }
         if inside { hover.entered(row: row, optionCount: count) } else { hover.exited(row: row) }
-    }
-
-    /// The Mac transcript's pointer over the rows as laid out now (asked again when a row or the card moves under it).
-    private func followPointer() {
-        guard let questionPointer, draft.questions.indices.contains(draft.page) else { return }
-        hover.point(at: questionPointer.location, rows: rowFrames, card: cardFrame,
-                    optionCount: draft.questions[draft.page].options.count)
     }
 
     private func withToggle(_ change: () -> Void) {
@@ -353,18 +342,26 @@ struct QuestionBlock: View {
     }
 }
 
-/// A question row's frame in `QuestionPointer.space` (#770): what the Mac transcript's pointer is matched against.
-/// Another question's rows replace them all (`page`).
-private struct RowFrame: ViewModifier {
-    let row: Int
-    @Binding var frames: [Int: CGRect]
-    let changed: () -> Void
+/// Matches the Mac transcript's pointer (#770) against the frame this view has now, on every move and every change of
+/// that frame. Never against frames kept in state: one left by a layout no longer shown (the options above the preview,
+/// before they moved beside it) highlighted the row below the pointer.
+private struct PointerProbe: View {
+    private struct Sample: Equatable {
+        let location: CGPoint?
+        let frame: CGRect
+    }
 
-    func body(content: Content) -> some View {
-        content
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(QuestionPointer.space)) } action: {
-                frames[row] = $0
-                changed()
+    let changed: (CGPoint?, CGRect) -> Void
+    @Environment(\.questionPointer) private var pointer
+
+    var body: some View {
+        if let pointer {
+            GeometryReader { proxy in
+                Color.clear.onChange(of: Sample(location: pointer.location, frame: proxy.frame(in: .named(QuestionPointer.space))),
+                                     initial: true) { _, sample in changed(sample.location, sample.frame) }
             }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
     }
 }

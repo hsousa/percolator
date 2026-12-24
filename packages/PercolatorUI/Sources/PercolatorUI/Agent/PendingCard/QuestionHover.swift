@@ -28,16 +28,21 @@ struct QuestionHover: Equatable {
         pointer = nil
     }
 
-    /// The pointer at `location` (nil = off the transcript), the rows' and the card's frames in the same space: the
-    /// Mac transcript's hover, from its table's tracking area (`QuestionPointer`). As with `onHover`, an option becomes
-    /// the hovered one on entering it: after a pick the chosen option's preview shows until the pointer enters a row.
-    mutating func point(at location: CGPoint?, rows: [Int: CGRect], card: CGRect, optionCount: Int) {
-        guard let location, card.contains(location) else { return leftCard() }
-        let row = rows.filter { $0.value.contains(location) }.keys.min()
-        if row != pointer {
-            if let pointer { exited(row: pointer) }
-            if let row { entered(row: row, optionCount: optionCount) }
+    /// The pointer at `location` (nil = off the transcript) against row `row`'s own frame, in the same space: the Mac
+    /// transcript's hover, from its table's tracking area (`QuestionPointer`). Each row asks for itself, in any order. As
+    /// with `onHover`, an option becomes the hovered one on entering it: after a pick the chosen option's preview shows
+    /// until the pointer enters a row.
+    mutating func point(at location: CGPoint?, row: Int, frame: CGRect, optionCount: Int) {
+        if let location, frame.contains(location) {
+            if pointer != row { entered(row: row, optionCount: optionCount) }
+        } else {
+            exited(row: row)
         }
+    }
+
+    /// The pointer at `location` against the card's own frame: outside it, nothing is hovered.
+    mutating func pointCard(at location: CGPoint?, frame: CGRect) {
+        if location.map(frame.contains) != true, self != QuestionHover() { leftCard() }
     }
 }
 

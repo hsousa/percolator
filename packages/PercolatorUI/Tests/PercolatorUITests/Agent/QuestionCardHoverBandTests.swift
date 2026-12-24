@@ -91,5 +91,38 @@ import Testing
         #expect(try await bands(cell, "safe area").count == 4)
         window.close()
     }
+
+    enum Path: String, CaseIterable { case detached, widened, resized, paged, pagedAnimated, pagedBack }
+
+    /// The options move from above the preview to beside it (narrower, so taller): the rows are matched as they lie now.
+    @Test(arguments: Path.allCases) func theHighlightIsUnderThePointerWithThePreviewBeside(_ path: Path) async throws {
+        let questions = [Self.question("One", previews: path != .paged && path != .pagedAnimated), Self.question("Two", previews: path != .pagedBack)]
+        let (cell, session, request) = card(questions)
+        let draft = session.questionDraftBinding(for: request)
+        switch path {
+        case .detached:
+            cell.removeFromSuperview()
+            place(cell, width: 760)
+            await settle(cell)
+            window.contentView?.addSubview(cell)
+        case .widened:
+            place(cell, width: 500)
+            await settle(cell)
+            place(cell, width: 760)
+        case .resized:
+            place(cell, width: 880)
+            await settle(cell)
+            place(cell, width: 640)
+        case .paged, .pagedAnimated, .pagedBack:
+            place(cell, width: 760)
+            await settle(cell)
+            if path == .pagedAnimated { withAnimation { draft.wrappedValue.show(page: 1) } } else { draft.wrappedValue.show(page: 1) }
+            await settle(cell)
+            if path == .pagedBack { draft.wrappedValue.show(page: 0) }
+        }
+        await settle(cell)
+        #expect(try await bands(cell, path.rawValue).count == 4)
+        window.close()
+    }
 }
 #endif

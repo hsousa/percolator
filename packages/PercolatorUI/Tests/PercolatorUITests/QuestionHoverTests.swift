@@ -17,7 +17,9 @@ import Testing
     static let pane = CGPoint(x: 300, y: 100)
 
     private func pointed(_ hover: inout QuestionHover, at location: CGPoint?, rows: [Int: CGRect] = Self.rows) {
-        hover.point(at: location, rows: rows, card: Self.card, optionCount: 2)
+        // Each row asks for itself, in any order.
+        for (row, frame) in rows { hover.point(at: location, row: row, frame: frame, optionCount: 2) }
+        hover.pointCard(at: location, frame: Self.card)
     }
 
     @Test func anOptionUnderThePointerIsHoveredAndShowsItsPreview() {
@@ -69,11 +71,20 @@ import Testing
         #expect(hover == QuestionHover())
     }
 
-    /// A shared edge belongs to one row (the first), never flickers between two.
-    @Test func aSharedEdgeIsTheFirstRows() {
+    /// Rows that touch share no point: the edge is the lower one's.
+    @Test func aSharedEdgeIsOneRows() {
         var hover = QuestionHover()
-        pointed(&hover, at: CGPoint(x: 10, y: 90), rows: [0: CGRect(x: 0, y: 50, width: 200, height: 41), 1: Self.rows[1]!])
-        #expect(hover.pointer == 0)
+        pointed(&hover, at: CGPoint(x: 10, y: 90))
+        #expect(hover.pointer == 1)
+    }
+
+    /// A row of a layout no longer shown said the pointer was on it: the next move over the shown row corrects it.
+    @Test func aStaleRowIsCorrectedByTheNextMove() {
+        var hover = QuestionHover()
+        hover.point(at: CGPoint(x: 10, y: 85), row: 1, frame: CGRect(x: 0, y: 80, width: 400, height: 30), optionCount: 2)
+        #expect(hover.pointer == 1)
+        pointed(&hover, at: CGPoint(x: 10, y: 86))
+        #expect(hover == QuestionHover(hovered: 0, pointer: 0))
     }
 
     /// SwiftUI's `onHover` path (iOS, hosts without a `QuestionPointer`): the same rules.

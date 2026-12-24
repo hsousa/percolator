@@ -1,0 +1,1 @@
+INTERNAL: Each agent of a session has its own account, unread mark, report and notifications. (#1454)

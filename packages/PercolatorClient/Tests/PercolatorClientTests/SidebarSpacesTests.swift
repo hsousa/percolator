@@ -81,6 +81,29 @@ import Testing
         #expect(state.canGoBack)
     }
 
+    /// Compact width: a selection would cover the list with its detail.
+    @Test func showingASpaceWithoutRestoringSelectsNothingAndStillRemembers() {
+        var state = Self.window(.session(Self.sb.id), .session(Self.sa.id))
+        state.showSpace(Self.work, in: Self.layout, restoring: false, project: Self.project) { _ in true }
+        #expect(state.selection == nil)
+        #expect(state.shownSpace(in: Self.layout) == Self.work)
+        Self.show(Self.home, in: &state)
+        #expect(state.selection == .session(Self.sa.id))
+        Self.show(Self.work, in: &state)
+        #expect(state.selection == .session(Self.sb.id), "a wider window still brings it back")
+        state.showSpace(Self.work, in: Self.layout, restoring: false, project: Self.project) { _ in true }
+        #expect(state.selection == .session(Self.sb.id), "one already in it stays")
+    }
+
+    @Test func aNewProjectGoesToItsGroupsSpaceElseTheShownOne() {
+        var state = ClientSceneState()
+        Self.show(Self.play, in: &state)
+        #expect(state.spaceForNewProject(in: nil, layout: Self.layout) == Self.play)
+        #expect(state.spaceForNewProject(in: Self.group, layout: Self.layout) == Self.work)
+        #expect(state.spaceForNewProject(in: GroupID(host: Fixtures.host, local: "gone"), layout: Self.layout) == Self.play)
+        #expect(state.spaceForNewProject(in: nil, layout: .empty) == nil)
+    }
+
     @Test func showingTheShownSpaceKeepsTheSelection() {
         var state = Self.window(.session(Self.sb.id))
         state.selection = .project(Self.b.id)

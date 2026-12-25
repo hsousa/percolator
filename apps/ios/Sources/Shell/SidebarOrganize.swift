@@ -43,14 +43,17 @@ struct GroupNameSheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let request: GroupNameRequest
     let store: DaemonStore
+    /// Where an empty new group goes (#1582): the shown space.
+    let space: SpaceID?
     @State private var name: String
     @State private var edited = false
     @State private var isSaving = false
     @State private var errorMessage: String?
     @FocusState private var nameFocused: Bool
 
-    init(request: GroupNameRequest, store: DaemonStore) {
+    init(request: GroupNameRequest, store: DaemonStore, space: SpaceID?) {
         self.request = request
+        self.space = space
         self.store = store
         if case .rename(_, let current) = request.mode {
             _name = State(initialValue: current)
@@ -126,12 +129,12 @@ struct GroupNameSheet: View {
 
     private func save() {
         guard problem == nil, !isSaving else { return }
-        let store = store, request = request, name = name
+        let store = store, request = request, name = name, space = space
         isSaving = true
         Task {
             defer { isSaving = false }
             do {
-                try await GroupNameRules.save(request, name: name, store: store)
+                try await GroupNameRules.save(request, name: name, space: space, store: store)
                 dismiss()
             } catch {
                 errorMessage = ErrorMessage.text(for: error)
@@ -152,6 +155,7 @@ struct SidebarOrganizeActions {
 /// Group (no confirmation: the projects stay, ungrouped, where the group was).
 struct GroupMenuItems: View {
     let header: SidebarModel.GroupHeader
+    let layout: SidebarLayout
     let actions: SidebarOrganizeActions
 
     var body: some View {
@@ -159,6 +163,7 @@ struct GroupMenuItems: View {
             .accessibilityIdentifier("group-menu-add-project")
         Button("New Group…", systemImage: "folder.badge.plus") { actions.nameGroup(GroupNameRequest(mode: .create(project: nil))) }
             .accessibilityIdentifier("group-menu-new-group")
+        MoveToSpaceItems(row: .group(header.id), layout: layout, actions: actions)
         Divider()
         Button("Rename Group…", systemImage: "pencil") {
             actions.nameGroup(GroupNameRequest(mode: .rename(header.id, current: header.name)))
@@ -195,6 +200,29 @@ struct MoveToGroupItems: View {
             Label("Move to Group", systemImage: "folder")
         }
         .accessibilityIdentifier("project-menu-move-to-group")
+    }
+}
+
+/// A project's or group's Move to Space ▸ (#1582, the Mac's): every space, its own checked; nothing with one space.
+struct MoveToSpaceItems: View {
+    let row: SidebarRowID
+    let layout: SidebarLayout
+    let actions: SidebarOrganizeActions
+
+    var body: some View {
+        let menu = MoveToSpaceMenu(moving: row, in: layout)
+        if !menu.items.isEmpty {
+            Menu {
+                ForEach(menu.items) { item in
+                    Toggle(item.name, isOn: Binding(get: { item.isCurrent }, set: { _ in
+                        actions.apply(MoveToSpaceMenu.ops(moving: row, to: item.id, in: layout))
+                    }))
+                }
+            } label: {
+                Label("Move to Space", systemImage: "square.stack")
+            }
+            .accessibilityIdentifier("sidebar-menu-move-to-space")
+        }
     }
 }
 

@@ -64,6 +64,10 @@ public struct SymbolGrid: View {
     private let current: String?
     private let onPick: (String) -> Void
     @State private var query = ""
+    #if os(iOS)
+    /// A finger-sized cell that grows with the text size.
+    @ScaledMetric(relativeTo: .body) private var cell: CGFloat = 44
+    #endif
 
     public init(current: String?, onPick: @escaping (String) -> Void) {
         self.current = current
@@ -75,23 +79,41 @@ public struct SymbolGrid: View {
         VStack(spacing: Spacing.m) {
             TextField("Search or type a symbol name", text: $query)
                 .textFieldStyle(.roundedBorder)
+                // Symbol names are lowercase, and no words.
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
                 .accessibilityIdentifier("icon-picker-search")
+            #if os(iOS)
+            // No scroll view of its own: the form around it scrolls.
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: cell), spacing: Spacing.xs)], spacing: Spacing.xs) {
+                symbols(shown, size: cell)
+            }
+            #else
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(32), spacing: Spacing.s), count: 6), spacing: Spacing.s) {
-                    ForEach(shown, id: \.self) { name in
-                        Button { onPick(name) } label: {
-                            Image(systemName: name)
-                                .frame(width: 30, height: 30)
-                                .background(name == current ? AnyShapeStyle(.tint.opacity(0.25)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6))
-                        }
-                        .buttonStyle(.plain)
-                        .help(name)
-                        .accessibilityLabel(Text(verbatim: name))
-                        .accessibilityIdentifier("icon-picker-symbol-\(name)")
-                    }
+                    symbols(shown, size: 30)
                 }
             }
             .frame(height: 170)
+            #endif
+        }
+    }
+
+    private func symbols(_ names: [String], size: CGFloat) -> some View {
+        ForEach(names, id: \.self) { name in
+            Button { onPick(name) } label: {
+                Image(systemName: name)
+                    .frame(width: size, height: size)
+                    .background(name == current ? AnyShapeStyle(.tint.opacity(0.25)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(name)
+            .accessibilityLabel(Text(verbatim: name))
+            .accessibilityAddTraits(name == current ? .isSelected : [])
+            .accessibilityIdentifier("icon-picker-symbol-\(name)")
         }
     }
 }

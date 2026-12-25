@@ -24,7 +24,13 @@ struct SessionsList: View {
     let menu: SessionRowMenu
     /// A group header's Add Project… (#509): the palette's Add Project page, joining that group.
     let addProject: (GroupID) -> Void
+    /// The scene's space sheets (#1582, presented by the shell).
+    let spaces: SpacePrompts
+    /// What couldn't be removed without a question: the shell's alert.
+    let showError: @MainActor (String) -> Void
 
+    /// The spaces' lists on their track: a swipe moves it.
+    @State private var pager = SpacePagerModel()
     @State private var query = ""
     /// A detach awaiting the person's answer (#704), from a child row's long-press menu.
     @State private var detaching: DetachConfirmation?
@@ -50,17 +56,72 @@ struct SessionsList: View {
         }
         .navigationTitle(header.name)
         .navigationSubtitle(header.status)
+        // A large title is drawn inside one of the Lists: it would slide away with it.
+        .navigationBarTitleDisplayMode(hasSpaces && !showsState ? .inline : .automatic)
     }
+
+    /// More than one: chips, a List each, swipes between them (#1582).
+    private var hasSpaces: Bool { host.store.supportsSpaces && host.store.sidebar.spaces.count > 1 }
 
     /// `state`: a duplicate host id is a notice above the sessions (they stay: the host is connected).
     private func list(state: HostStateModel) -> some View {
         let store = host.store
+        let layout = store.sidebar
+        // #1582: one space at a time, search included (the palette searches every space).
+        let space = scene.shownSpace(in: layout)
+        let order = layout.spaces.map(\.id)
+        // #1515: the host couldn't load its projects.
+        let problem = store.databaseProblem.map { DatabaseProblemPresentation($0, hostName: host.name) }
+        // Spawn plans take the empty list's place: then it is a notice above them.
+        let placement = problem?.placement(hasProjects: !store.projects.isEmpty, hasGroups: !layout.entries.isEmpty || !store.pendingSpawnPlans.isEmpty)
+        let pages = SpacePager(model: pager, space: space, order: order, landing: { spaces.landing }, page: { page in
+            self.page(page, isShown: page == space, store: store, problem: placement == .emptyState ? problem : nil)
+        })
+        .gesture(SpacePan(isEnabled: hasSpaces) { pan in
+            pager.pan(
+                pan, in: order, reduceMotion: reduceMotion, chose: { spaces.willLand(on: $0) },
+                landed: { spaces.land(in: store, scene: &scene, restoring: besideDetail) })
+        })
+        .onChange(of: space) { spaces.shows(space) }
+        return organizing(pages, store: store, space: space)
+        // In place with spaces, as the title: it would come and go with the List's own scrolling.
+        .searchable(
+            text: $query, placement: hasSpaces ? .navigationBarDrawer(displayMode: .always) : .automatic, prompt: Text("Search"))
+        // The sidebar's, not one space's: a switch leaves them in place.
+        // A bar: the rows fade under it as under the navigation bar.
+        .safeAreaBar(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                chips(store: store, layout: layout, shown: space)
+                NoticeStack(notices(state: state, problem: placement == .notice ? problem : nil), insets: Self.noticeInsets)
+            }
+            .noticeSpace()
+        }
+        .confirmationDialog(
+            detaching?.title ?? "", isPresented: Binding(get: { detaching != nil }, set: { if !$0 { detaching = nil } }),
+            titleVisibility: .visible, presenting: detaching
+        ) { confirmation in
+            Button("Detach", role: .destructive) { detach(confirmation, store: store) }
+                .accessibilityIdentifier("detach-confirm")
+            Button("Cancel", role: .cancel) { detaching = nil }
+        } message: { confirmation in
+            Text(confirmation.message)
+        }
+        .alert("Couldn't Detach", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(errorText ?? "")
+        }
+    }
+
+    /// One space's list. What outlives a switch is on the pager (`list`). `problem` replaces an empty one.
+    private func page(_ space: SpaceID?, isShown: Bool, store: DaemonStore, problem: DatabaseProblemPresentation?) -> some View {
         let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let layout = store.sidebar
         let model = SidebarModel(
-            projects: store.projects, sessions: store.sidebarSessions, layout: store.sidebar,
+            projects: store.projects, sessions: store.sidebarSessions, layout: layout,
             collapsedGroups: searching ? [] : scene.collapsedGroupIDs,
             collapsedProjects: searching ? [] : scene.collapsedProjectIDs,
-            collapsedParents: searching ? [] : scene.collapsedParentIDs, landingApprovals: store.landingApprovals
+            collapsedParents: searching ? [] : scene.collapsedParentIDs, landingApprovals: store.landingApprovals, space: space
         )
         let items = model.items(matching: query) { row in
             row.git?.branch ?? store.session(row.id).flatMap(SidebarRowInputs.fallbackBranch(of:))
@@ -72,12 +133,8 @@ struct SessionsList: View {
         let sections = Dictionary(
             items.compactMap { item in if case .project(let section) = item { (section.id, section) } else { nil } },
             uniquingKeysWith: { first, _ in first })
-        let layout = store.sidebar
-        // #1515: the host couldn't load its projects.
-        let problem = store.databaseProblem.map { DatabaseProblemPresentation($0, hostName: host.name) }
-        let placement = problem?.placement(hasProjects: !store.projects.isEmpty, hasGroups: !layout.entries.isEmpty)
         let drag = SidebarRowDrag(layout: layout, rows: rows.map(\.slot), enabled: !searching, organize: organize(store))
-        let list = List(selection: $scene.selection) {
+        return List(selection: $scene.selection) {
             // Agents' plans to start child sessions (#1069): the person answers here, oldest first (the Mac shows the card
             // in the asking session's surface).
             if !store.pendingSpawnPlans.isEmpty {
@@ -96,46 +153,44 @@ struct SessionsList: View {
             .onMove { from, to in move(from, to: to, rows: rows, layout: layout, store: store) }
         }
         .listStyle(.plain)
-        return organizing(list, store: store)
+        .background { BarScrollView(isShown: isShown && hasSpaces) }
         // The tree's rows set their own height (`SidebarGeometry`): the List's floor would pad them apart.
         .environment(\.defaultMinListRowHeight, geometry.sessionMinHeight)
         .environment(\.sidebarGeometry, geometry)
-        .searchable(text: $query, prompt: Text("Search"))
         .overlay {
-            if items.isEmpty {
+            // Never over the host's spawn plans: they show in every space, an empty one too.
+            if items.isEmpty, store.pendingSpawnPlans.isEmpty {
                 if searching {
                     ContentUnavailableView.search(text: query)
                         .emptyStateFill()
-                } else if let problem, placement == .emptyState {
+                } else if let problem {
                     DatabaseProblemEmptyState(problem)
                 } else {
+                    // With several spaces only this one is known to be empty.
+                    let name = layout.spaces.count > 1 ? layout.spaces.first { $0.id == space }?.name : nil
                     ContentUnavailableView(
-                        "No Projects", systemImage: "folder", description: Text("Projects added on \(host.name) show up here.")
+                        name.map { "No Projects in “\($0)”" } ?? "No Projects", systemImage: "folder", description: name == nil
+                            ? Text("Projects added on \(host.name) show up here.") : Text("Projects you add or move here show up here.")
                     )
                     .emptyStateFill()
                 }
             }
         }
         .accessibilityIdentifier("sessions.list")
-        // Outside the list's id: an id on the container replaces the cards' own.
-        .safeAreaInset(edge: .top, spacing: 0) {
-            NoticeStack(notices(state: state, problem: placement == .notice ? problem : nil), insets: Self.noticeInsets)
-                .noticeSpace()
-        }
-        .confirmationDialog(
-            detaching?.title ?? "", isPresented: Binding(get: { detaching != nil }, set: { if !$0 { detaching = nil } }),
-            titleVisibility: .visible, presenting: detaching
-        ) { confirmation in
-            Button("Detach", role: .destructive) { detach(confirmation, store: store) }
-                .accessibilityIdentifier("detach-confirm")
-            Button("Cancel", role: .cancel) { detaching = nil }
-        } message: { confirmation in
-            Text(confirmation.message)
-        }
-        .alert("Couldn't Detach", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(errorText ?? "")
+    }
+
+    /// The host's spaces (#1582); nothing with one, or from an older daemon.
+    @ViewBuilder
+    private func chips(store: DaemonStore, layout: SidebarLayout, shown: SpaceID?) -> some View {
+        if hasSpaces {
+            SpaceChips(
+                host: host, shown: shown, layout: layout, spaces: spaces,
+                // On its own the list stays up: a selection would cover it with its detail.
+                show: { spaces.show($0, in: store, scene: &scene, restoring: besideDetail) },
+                create: { spaces.sheet = .form(SpaceFormRequest(mode: .create)) },
+                edit: { spaces.sheet = .form(SpaceFormRequest(mode: .edit($0))) },
+                remove: { spaces.requestRemove($0, in: store, showError: showError) },
+                apply: organize(store).apply)
         }
     }
 
@@ -180,7 +235,7 @@ struct SessionsList: View {
     }
 
     /// The list's organizing layer (#509): the sort menu, the group sheet and its alert.
-    private func organizing(_ list: some View, store: DaemonStore) -> some View {
+    private func organizing(_ list: some View, store: DaemonStore, space: SpaceID?) -> some View {
         list
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -188,7 +243,7 @@ struct SessionsList: View {
             }
         }
         .sheet(item: $groupName) { request in
-            GroupNameSheet(request: request, store: store)
+            GroupNameSheet(request: request, store: store, space: space)
         }
         // A group (rename) or project (create) gone here or elsewhere closes the sheet naming it.
         .onChange(of: SidebarPresenceKey(store: store)) { _, key in
@@ -231,7 +286,7 @@ struct SessionsList: View {
             GroupHeaderButton(header: group) { toggle(group) }
                 .disabled(searching)
                 .contextMenu {
-                    GroupMenuItems(header: group, actions: drag.organize)
+                    GroupMenuItems(header: group, layout: drag.layout, actions: drag.organize)
                     DragDisabledNote(kind: .group, layout: drag.layout)
                 }
                 .modifier(SidebarRowMoving(id: row.id, drag: drag))
@@ -344,6 +399,7 @@ private struct ProjectHeaderItem: View {
                 Button("New Session", systemImage: "square.and.pencil") { actions.newSession(section.id) }
                     .accessibilityIdentifier("project-menu-new-session")
                 MoveToGroupItems(project: section.id, layout: drag.layout, actions: drag.organize)
+                MoveToSpaceItems(row: .project(section.id), layout: drag.layout, actions: drag.organize)
                 DragDisabledNote(kind: .project, layout: drag.layout)
                 Button("Project Settings…", systemImage: "gearshape") { actions.menu.projectSettings(section.id) }
                     .accessibilityIdentifier("project-menu-settings")

@@ -42,10 +42,12 @@ public enum SidebarMove {
         }
     }
 
+    /// Among the entries of its own space (#1582): the layout lists every space's, and the others aren't shown.
     private static func topLevelNeighbour(of entry: SidebarEntry, in layout: SidebarLayout, _ direction: Direction) -> SidebarEntry?? {
-        let keys = layout.entries.map(key)
-        guard let found = neighbour(of: key(entry), in: keys, direction) else { return nil }
-        return .some(found.flatMap { key in layout.entries.first { self.key($0) == key } })
+        guard let own = layout.entries.first(where: { key($0) == key(entry) }) else { return nil }
+        let entries = layout.entries.filter { layout.space(of: $0) == layout.space(of: own) }
+        guard let found = neighbour(of: key(own), in: entries.map(key), direction) else { return nil }
+        return .some(found.flatMap { key in entries.first { self.key($0) == key } })
     }
 
     /// A top-level entry's identity (a group's members may differ between copies).

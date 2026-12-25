@@ -94,6 +94,14 @@ struct DebugNotificationList: View {
                             .font(.footnote)
                             .accessibilityIdentifier("debug.notification")
                         HStack {
+                            // A tap on the notification itself.
+                            Button("open") {
+                                guard let response = NotificationAction(
+                                    userInfo: entry.userInfo, actionIdentifier: UNNotificationDefaultActionIdentifier) else { return }
+                                Task { await respond(response) }
+                            }
+                            .font(.caption)
+                            .accessibilityIdentifier("debug.notification.open")
                             ForEach(Self.actions(entry.category), id: \.self) { action in
                                 Button(action) {
                                     let text = action == NotificationAction.replyIdentifier ? Self.replyText : nil

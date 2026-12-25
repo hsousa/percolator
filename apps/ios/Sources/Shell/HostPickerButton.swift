@@ -4,10 +4,12 @@ import PercolatorUI
 import SwiftUI
 
 /// The toolbar's host button (#434): an icon with the system badge (the other hosts' waiting and unread sessions) that
-/// opens the host list: a row per host, then Pair a Host… and Manage Hosts…. Same model as the Mac footer's button.
+/// opens the host list: a row per host, then New Space… (#1582), Pair a Host… and Manage Hosts…. Same model as the Mac footer's button.
 struct HostPickerButton: View {
     let model: HostButtonModel
     let select: (HostRef) -> Void
+    /// Nil: the shown host can't take a space now (not connected, an older daemon).
+    let newSpace: (() -> Void)?
     let pair: () -> Void
     let manage: () -> Void
 
@@ -47,6 +49,10 @@ struct HostPickerButton: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("host-row-\(row.name)")
                 .accessibilityValue(row.isSelected ? "selected" : "")
+                Divider()
+            }
+            if let newSpace {
+                action("New Space…", systemImage: "square.stack", id: "host-new-space") { newSpace() }
                 Divider()
             }
             action("Pair a Host…", systemImage: "qrcode.viewfinder", id: "host-add") { pair() }

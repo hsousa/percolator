@@ -22,6 +22,13 @@ extension ClientSceneState {
         return order[from + step]
     }
 
+    /// Where a project added to `group` (nil: to none) goes: its group's space, so that it never lands in another first,
+    /// else the shown one. Nil: a daemon without spaces.
+    public func spaceForNewProject(in group: GroupID?, layout: SidebarLayout) -> SpaceID? {
+        let entry = layout.entries.first { if case .group(let entry) = $0 { entry.id == group } else { false } }
+        return entry.flatMap(layout.space(of:)) ?? shownSpace(in: layout)
+    }
+
     /// Shows the selected session's or project's space and remembers it as that space's last selection: after every change
     /// of selection, however it came about, and when the selected session first appears in the mirror. Without a selection,
     /// or for one the layout doesn't have yet, nothing changes.
@@ -33,8 +40,10 @@ extension ClientSceneState {
 
     /// Shows space `id` (the person picked it) with what was last selected in it; nothing is selected when that is gone, is
     /// in another space now, or there was none. A selection already in it stays; an unknown space is ignored.
+    /// `restoring: false` (a compact width, where a selection covers the list) selects nothing and keeps what it remembers.
     public mutating func showSpace(
-        _ id: SpaceID, in layout: SidebarLayout, project: (SessionID) -> ProjectID?, isLive: (SceneSelection) -> Bool
+        _ id: SpaceID, in layout: SidebarLayout, restoring: Bool = true, project: (SessionID) -> ProjectID?,
+        isLive: (SceneSelection) -> Bool
     ) {
         guard layout.spaces.contains(where: { $0.id == id }) else { return }
         let wasShown = shownSpace(in: layout) == id
@@ -43,6 +52,7 @@ extension ClientSceneState {
             spaceSelections[spaceKey(id)] = selection
             return
         }
+        guard restoring else { return selection = nil }
         guard !wasShown else { return }
         selection = spaceSelections[spaceKey(id)].flatMap { last in
             isLive(last) && Self.space(of: last, in: layout, project: project) == id ? last : nil

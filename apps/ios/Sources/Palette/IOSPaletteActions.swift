@@ -12,6 +12,8 @@ import UIKit
     let scope: @MainActor (HostRef) -> HostScope?
     @Binding var scene: ClientSceneState
     let memory: SceneViewMemory
+    /// Shows a space of the shown host's store, as its chip does (#1582).
+    let showSpace: @MainActor (SpaceID, DaemonStore) -> Void
     /// Read when an action runs: the palette stays up across a size-class switch.
     let width: SceneWidth
     /// Opens the Settings sheet on a section (`IOSSettingsSection` id; nil = the top).
@@ -141,18 +143,27 @@ import UIKit
 @MainActor final class IOSPaletteSource: PaletteSource {
     private let hosts: HostsStore
     private let scope: @MainActor (HostRef) -> HostScope?
+    /// The space the scene shows on a host; nil for a host it doesn't show.
+    private let shownSpace: @MainActor (HostRef, SidebarLayout) -> SpaceID?
 
-    init(hosts: HostsStore, scope: @escaping @MainActor (HostRef) -> HostScope?) {
+    init(
+        hosts: HostsStore, scope: @escaping @MainActor (HostRef) -> HostScope?,
+        shownSpace: @escaping @MainActor (HostRef, SidebarLayout) -> SpaceID?
+    ) {
         self.hosts = hosts
         self.scope = scope
+        self.shownSpace = shownSpace
     }
 
     private func store(_ host: HostRef) -> DaemonStore? { hosts.hosts.first { $0.ref == host }?.store }
 
     func sessions(on host: HostRef) -> [Session] { store(host)?.sidebarSessions ?? [] }
     func projects(on host: HostRef) -> [Project] { store(host)?.projects ?? [] }
-    /// The sessions list doesn't show spaces yet (#1582): no rows, no names.
-    func spaces(on host: HostRef) -> PaletteSpaces? { nil }
+
+    func spaces(on host: HostRef) -> PaletteSpaces? {
+        guard let store = store(host), store.supportsSpaces else { return nil }
+        return PaletteSpaces(layout: store.sidebar, shown: shownSpace(host, store.sidebar))
+    }
 
     /// The live commands are a warm conversation's (one the scene showed).
     func agent(_ agent: AgentID, in session: Session, on host: HostRef) -> PaletteAgent? {
@@ -315,7 +326,10 @@ import UIKit
         let draft = AddProjectDraft(
             hostName: connection.name, isLocal: false,
             browse: { path in try await store.browseHost(path: path) },
-            add: { path in try await store.addProject(path: path) },
+            // The group's space, else the one the scene shows (#1582).
+            add: { path in
+                try await store.addProject(path: path, space: shell.scene.spaceForNewProject(in: group, layout: store.sidebar))
+            },
             existing: { id in store.projects.first { $0.id == id } })
         draft.onAdded = { project in
             if shell.shownHost?.ref == host { shell.scene.selectedProject = project.id }
@@ -331,9 +345,21 @@ import UIKit
         return AddProjectPage.make(draft)
     }
 
-    // Never offered: `IOSPaletteSource.spaces` is nil (#1582).
-    func showSpace(_ space: SpaceID, on host: HostRef) {}
-    func moveProject(_ project: ProjectID, to space: SpaceID, on host: HostRef) {}
+    func showSpace(_ space: SpaceID, on host: HostRef) {
+        guard let store = shell.connection(host)?.store else { return }
+        shell.showHost(host)
+        shell.showSpace(space, store)
+    }
+
+    /// Worked out from the layout as it is now; the scene keeps its host.
+    func moveProject(_ project: ProjectID, to space: SpaceID, on host: HostRef) {
+        guard let store = shell.connection(host)?.store else { return }
+        let ops = MoveToSpaceMenu.ops(moving: .project(project), to: space, in: store.sidebar)
+        guard !ops.isEmpty else { return }
+        Task { [shell] in
+            do { _ = try await store.applySidebar(ops) } catch { shell.showError(ErrorMessage.text(for: error)) }
+        }
+    }
 
     /// The project's settings page (#1099), on its host's page in Settings.
     func openProjectSettings(of project: ProjectID, on host: HostRef) {
@@ -574,12 +600,15 @@ enum NewSceneRequest {
 
     /// All of the Mac's built-in plugins, Files included (#1082).
     private static func plugins(shell: PaletteShell, target: IOSCommandTarget) -> [any PalettePlugin] {
-        let source = IOSPaletteSource(hosts: shell.hosts, scope: shell.scope)
+        let source = IOSPaletteSource(hosts: shell.hosts, scope: shell.scope) { host, layout in
+            shell.shownHost?.ref == host ? shell.scene.shownSpace(in: layout) : nil
+        }
         let actions = IOSPaletteActions(shell: shell)
         return [
             CurrentSessionPalettePlugin(source: source, actions: actions),
             SessionsPalettePlugin(source: source, actions: actions),
             CommandsPalettePlugin(registry: .builtIn, context: target.context, target: target),
+            SpacesPalettePlugin(source: source, actions: actions),
             ProjectsPalettePlugin(source: source, actions: actions),
             SettingsPalettePlugin(panes: IOSSettingsSection.allCases.map(\.pane), source: source, actions: actions),
             HostsPalettePlugin(actions: actions),

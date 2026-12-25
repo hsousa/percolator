@@ -1,0 +1,2 @@
+NEW ios: Switch between spaces with the chips above the sessions list, by swiping the list sideways or from the command palette, and create, edit, reorder and remove them. (#1582)
+INTERNAL mac: Shared code only: the space pager and the rule for where a new project goes moved out of the Mac app; nothing changes on the Mac. (#1582)

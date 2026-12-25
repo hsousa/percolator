@@ -15,9 +15,7 @@ extension SceneModel {
     /// else the shown one. Nil: a daemon without spaces.
     func spaceForNewProject(in group: GroupID?, store: DaemonStore) -> SpaceID? {
         guard store.supportsSpaces else { return nil }
-        let layout = store.sidebar
-        let entry = layout.entries.first { if case .group(let entry) = $0 { entry.id == group } else { false } }
-        return entry.flatMap(layout.space(of:)) ?? shownSpace(in: layout)
+        return unobservedState.spaceForNewProject(in: group, layout: store.sidebar)
     }
 
     /// The person picked `id`: its last session or project comes back. One the mirror doesn't have yet (just created: the

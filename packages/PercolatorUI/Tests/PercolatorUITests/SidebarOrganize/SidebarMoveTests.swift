@@ -69,6 +69,23 @@ import Testing
         #expect(move(.group(Self.play), .down) == [.moveGroup(Self.play, index: 3)])
     }
 
+    /// #1582: the layout is one list of every space's entries; a step passes the hidden ones over.
+    @Test func aTopLevelStepPassesOverTheEntriesOfOtherSpaces() {
+        let home = SpaceID(host: Self.host, local: "home"), side = SpaceID(host: Self.host, local: "side")
+        var layout = Self.layout
+        layout.spaces = [SidebarSpace(id: home, name: "Home"), SidebarSpace(id: side, name: "Side")]
+        layout.projectSpaces = [Self.d: home, Self.e: home]
+        layout.entries = [
+            .project(Self.d), .group(SidebarGroup(id: Self.work, name: "Work", projectIDs: [Self.p, Self.s], space: side)),
+            .group(SidebarGroup(id: Self.play, name: "Play", space: side)), .project(Self.e),
+        ]
+        #expect(move(.project(Self.e), .up, layout: layout) == [.moveProject(Self.e, group: nil, index: 0)])
+        #expect(move(.project(Self.d), .down, layout: layout) == [.moveProject(Self.d, group: nil, index: 3)])
+        #expect(move(.group(Self.play), .up, layout: layout) == [.moveGroup(Self.play, index: 1)])
+        #expect(move(.group(Self.work), .up, layout: layout) == [], "first in its space")
+        #expect(move(.group(Self.play), .down, layout: layout) == [], "last in its space")
+    }
+
     @Test func aSessionStepsOverItsTopLevelSiblingWithItsChildrenSkipped() {
         // s2 up: before s1 (s1's children follow s1 in the tree whatever the flat order).
         #expect(move(.session(Self.s2), .up) == [.moveSession(Self.s, Self.s2, index: 0)])

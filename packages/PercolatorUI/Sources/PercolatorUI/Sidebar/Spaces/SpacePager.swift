@@ -1,22 +1,34 @@
 import PercolatorProtocol
-import PercolatorUI
 import SwiftUI
 
-/// The sidebar's lists, one per space, on a sideways track (#1581, `SpacePages`): a swipe moves it with the fingers, any
+/// The sidebar's (iOS: sessions) lists, one per space, on a sideways track (#1581, `SpacePages`): a swipe moves it with the fingers, any
 /// other switch slides it. At rest the near ones are built too, parked outside the window: building a List takes long
 /// enough to hold a swipe's first frame. With Reduce Motion they fade instead of moving.
-struct SpacePager<Page: View>: View {
-    let model: SpacePagerModel
-    let space: SpaceID?
-    let order: [SpaceID]
-    /// The space a swipe is landing on (`SceneModel.landingSpace`): the track goes there before it is `space`.
-    var landing: () -> SpaceID? = { nil }
-    /// Whether a space's list has made its rows: only then is it parked.
-    var isBuilt: (SpaceID?) -> Bool = { _ in true }
-    @ViewBuilder let page: (SpaceID?) -> Page
+public struct SpacePager<Page: View>: View {
+    private let model: SpacePagerModel
+    private let space: SpaceID?
+    private let order: [SpaceID]
+    private let landing: () -> SpaceID?
+    private let isBuilt: (SpaceID?) -> Bool
+    private let page: (SpaceID?) -> Page
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    var body: some View {
+    /// `landing`: the space a swipe is landing on (the scene's); the track goes there before it is `space`.
+    /// `isBuilt`: whether a space's list has made its rows: only then is it parked.
+    public init(
+        model: SpacePagerModel, space: SpaceID?, order: [SpaceID], landing: @escaping () -> SpaceID? = { nil },
+        isBuilt: @escaping (SpaceID?) -> Bool = { _ in true },
+        @ViewBuilder page: @escaping (SpaceID?) -> Page
+    ) {
+        self.model = model
+        self.space = space
+        self.order = order
+        self.landing = landing
+        self.isBuilt = isBuilt
+        self.page = page
+    }
+
+    public var body: some View {
         // Unobserved: asked between two pauses, never while drawing.
         // swiftlint:disable:next redundant_discardable_let
         let _ = model.isBuilt = isBuilt
@@ -62,37 +74,37 @@ private struct SpaceTrackTarget: View {
 }
 
 /// The pager's state: `SpacePages`, handed out so that a moving track re-runs its offset alone, never a List.
-@MainActor @Observable final class SpacePagerModel {
+@MainActor @Observable public final class SpacePagerModel {
     /// Where the track goes; animated.
     private(set) var position: CGFloat = 0
-    fileprivate(set) var width: CGFloat = 0
+    public internal(set) var width: CGFloat = 0
     private var pages: [SpacePages.Page] = []
     /// The list just built: in place, unseen, until its table has made its rows (none outside the window).
     private var fresh: SpacePages.Page?
     /// How many slides have arrived.
-    private(set) var landings = 0
+    public private(set) var landings = 0
     @ObservationIgnored private var state = SpacePages()
     /// Where the track is on screen, mid-slide too.
-    @ObservationIgnored fileprivate(set) var onScreen: CGFloat = 0
+    @ObservationIgnored var onScreen: CGFloat = 0
     /// The latest slide: an older one's end changes nothing.
     @ObservationIgnored private var latestSlide = 0
     @ObservationIgnored private var preparing: Task<Void, Never>?
     @ObservationIgnored private let clock: any Clock<Duration>
-    @ObservationIgnored var isBuilt: (SpaceID?) -> Bool = { _ in true }
+    @ObservationIgnored public var isBuilt: (SpaceID?) -> Bool = { _ in true }
     /// At rest this long before each list is built.
-    static let pause: Duration = .milliseconds(100)
+    public static let pause: Duration = .milliseconds(100)
     /// How many more pauses a list gets to make its rows (a window that isn't drawn makes none).
-    static let maxWaits = 20
+    public static let maxWaits = 20
 
-    init(clock: any Clock<Duration> = ContinuousClock()) { self.clock = clock }
+    public init(clock: any Clock<Duration> = ContinuousClock()) { self.clock = clock }
 
-    func drawn(_ space: SpaceID?, in order: [SpaceID]) -> [SpacePages.Page] {
+    public func drawn(_ space: SpaceID?, in order: [SpaceID]) -> [SpacePages.Page] {
         // Observed: which ones there are, not where they are.
         _ = pages
         return state.drawn(space, in: order)
     }
 
-    func show(_ space: SpaceID?, in order: [SpaceID], reduceMotion: Bool) {
+    public func show(_ space: SpaceID?, in order: [SpaceID], reduceMotion: Bool) {
         if state.show(space, in: order) {
             slide(Motion.toggle(reduceMotion: reduceMotion) ?? .easeInOut(duration: 0.15))
         } else {
@@ -106,10 +118,10 @@ private struct SpaceTrackTarget: View {
         }
     }
 
-    /// The fingers moved or lifted. `chose` gets the space they let go for, before the slide: dragged the whole way it is
-    /// over at once. `landed` runs when the track is there: showing the space (its workspace too) takes several frames,
+    /// The fingers moved or lifted. `chose` gets the space they let go for once the slide is on its way: told before,
+    /// a host that redraws first (iOS) loses the slide. Dragged the whole way it is over at once: then before. `landed` runs when the track is there: showing the space (its workspace too) takes several frames,
     /// which would hold the slide as the fingers lift.
-    func pan(
+    public func pan(
         _ pan: SpaceSwipe.Pan, in order: [SpaceID], reduceMotion: Bool, chose: (SpaceID) -> Void = { _ in },
         landed: @escaping () -> Void = {}
     ) {
@@ -123,9 +135,11 @@ private struct SpaceTrackTarget: View {
             state.pan(by: dx, width: width, start: nil, in: order)
             follow()
         case .end(let dx, let velocity):
-            if let target = state.endPan(by: dx, velocity: velocity, width: width, in: order) { chose(target) }
+            let target = state.endPan(by: dx, velocity: velocity, width: width, in: order)
             let left = state.position - onScreen
+            if left == 0, let target { chose(target) }
             slide(Motion.settle(velocity: left == 0 || width == 0 ? 0 : -velocity / width / left, reduceMotion: reduceMotion), landed)
+            if left != 0, let target { chose(target) }
         case .cancel:
             state.cancelPan()
             slide(Motion.settle(velocity: 0, reduceMotion: reduceMotion), landed)
@@ -215,7 +229,7 @@ private struct SpaceTrack: ViewModifier, Animatable {
 }
 
 /// A page on its slot of the track.
-struct SpacePagePlace: ViewModifier {
+public struct SpacePagePlace: ViewModifier {
     let model: SpacePagerModel
     let id: SpaceID?
     /// Nil: parked.
@@ -224,9 +238,9 @@ struct SpacePagePlace: ViewModifier {
     @Environment(\.spaceTrackPosition) private var position
 
     /// Outside any window: beside the sidebar a parked List would lie over the workspace and take its drops.
-    static let parked: CGFloat = -100_000
+    public static let parked: CGFloat = -100_000
 
-    func body(content: Content) -> some View {
+    public func body(content: Content) -> some View {
         content
             .offset(x: x)
             .opacity(opacity)
@@ -245,6 +259,6 @@ struct SpacePagePlace: ViewModifier {
 
 extension EnvironmentValues {
     /// The space whose list a sidebar row is in: during a swipe two lists are there.
-    @Entry var sidebarPage: SpaceID?
+    @Entry public var sidebarPage: SpaceID?
     @Entry fileprivate var spaceTrackPosition: CGFloat = 0
 }

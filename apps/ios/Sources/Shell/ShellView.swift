@@ -58,6 +58,8 @@ struct ShellView: View {
     @State private var shownAgents: ShownAgentTabs?
     /// Archive and Remove Project questions (#439).
     @State private var prompts = SessionControlPrompts()
+    /// New / Edit Space and Remove Space (#1582).
+    @State private var spaces = SpacePrompts()
 
     enum Sheet: Identifiable, Hashable {
         /// On a section (a palette Settings row), else the top; with a page pushed (#1099), if any.
@@ -71,7 +73,11 @@ struct ShellView: View {
 
     /// No Settings, pairing, palette or alert up: an approval sheet may present.
     private var nothingElseUp: Bool {
-        sheet == nil && panelSettings == nil && pairing == nil && palette == nil && actionError == nil && !prompts.isPresenting
+        nothingButPromptsUp && !prompts.isPresenting
+    }
+
+    private var nothingButPromptsUp: Bool {
+        sheet == nil && spaces.sheet == nil && panelSettings == nil && pairing == nil && palette == nil && actionError == nil
     }
 
     /// Stands in only while notifications are unavailable (then nothing reads it but this scene).
@@ -112,6 +118,8 @@ struct ShellView: View {
                 }
             }
         }
+        .sheet(item: $spaces.sheet, onDismiss: openPaletteAfterSheet) { spaceSheet($0) }
+        .background { SpaceFollower(host: shown, scene: $scene, spaces: spaces, restoring: restoresSpaces) }
         // The first host paired is the moment to ask for notifications (#1128), never the first launch.
         // The demo host (#485) neither asks for notifications nor counts as paired: a real host connecting ends it.
         .onChange(of: hosts.remotes.contains { !$0.isDemo && { if case .connected = $0.store.connection { true } else { false } }($0) }) { _, connected in
@@ -145,7 +153,7 @@ struct ShellView: View {
             Text(actionError ?? "")
         }
         .sessionControlDialogs(
-            prompts, eligible: sheet == nil && panelSettings == nil && pairing == nil && palette == nil && actionError == nil
+            prompts, eligible: nothingButPromptsUp
         ) { IOSPaletteActions(shell: paletteShell) }
         // The shown host's person approvals (#1141), while nothing else is up.
         .personApprovals(
@@ -181,7 +189,10 @@ struct ShellView: View {
             showNewWindowTarget()
         }
         .onChange(of: liveSessionIDs, initial: true) { reconcileLive() }
-        .onChange(of: shown?.ref, initial: true) { _, ref in memory.show(host: ref) }
+        .onChange(of: shown?.ref, initial: true) { _, ref in
+            memory.show(host: ref)
+            spaces.clear()
+        }
         .onChange(of: liveSessions, initial: true) { _, live in
             guard let live else { return }
             memory.retain(sessions: live.sessions)
@@ -351,7 +362,8 @@ struct ShellView: View {
                 newSession: { openNewSession(in: $0) }, menu: sessionMenu(on: host.ref),
                 addProject: { group in
                     if let page = IOSPaletteActions(shell: paletteShell).addProject(on: host.ref, group: group) { openPalette(on: page) }
-                }
+                },
+                spaces: spaces, showError: { actionError = $0 }
             )
                 // A host switch starts a fresh list (no search carried over).
                 .id(host.ref)
@@ -364,6 +376,29 @@ struct ShellView: View {
             PairHostEmptyState(pair: showPairing, demo: { AppModel.startDemo(on: hosts) })
                 .navigationTitle("Sessions")
         }
+    }
+
+    /// Beside its detail a space brings back what was open in it; alone, the list stays up (#1582).
+    private var restoresSpaces: Bool { sizeClass != .compact }
+
+    /// The shown host's space sheets (#1582); a host switch closes them.
+    @ViewBuilder private func spaceSheet(_ sheet: SpacePrompts.Sheet) -> some View {
+        if let store = shown?.store {
+            switch sheet {
+            case .form(let request):
+                SpaceFormSheet(request: request, store: store) { created in
+                    spaces.saved(request, created: created, in: store, scene: &pickingScene.wrappedValue, restoring: restoresSpaces)
+                }
+            case .remove(let space):
+                RemoveSpaceSheet(space: space, store: store, prompts: spaces) { actionError = $0 }
+            }
+        }
+    }
+
+    /// Nil while the shown host can't take a space: not connected, or an older daemon.
+    private var newSpace: (() -> Void)? {
+        guard let host = shown, !shownReplacesContent, host.store.supportsSpaces else { return nil }
+        return { spaces.sheet = .form(SpaceFormRequest(mode: .create)) }
     }
 
     @ViewBuilder private var detail: some View {
@@ -516,6 +551,7 @@ struct ShellView: View {
     private func showPairing() {
         if presentAfterPalette(showPairing) { return }
         sheet = nil
+        spaces.clear()
         panelSettings = nil
         if pairing == nil { pairing = app.makePairing(hosts: hosts, flavor: flavor) }
     }
@@ -543,7 +579,7 @@ struct ShellView: View {
         if let model = HostButtonModel(hosts: hosts, selected: scene.selectedHost ?? .local) {
             ToolbarItem(placement: .topBarTrailing) {
                 HostPickerButton(
-                    model: model, select: { scene.selectHost($0) }, pair: showPairing, manage: { sheet = .settings(nil) }
+                    model: model, select: { scene.selectHost($0) }, newSpace: newSpace, pair: showPairing, manage: { sheet = .settings(nil) }
                 )
             }
         }
@@ -632,7 +668,8 @@ struct ShellView: View {
     /// What the palette's rows and commands act on in this scene.
     private var paletteShell: PaletteShell {
         PaletteShell(
-            hosts: hosts, scope: { [scopes = app.scopes] ref in scopes?.scope(for: ref) }, scene: $scene, memory: memory, width: width,
+            hosts: hosts, scope: { [scopes = app.scopes] ref in scopes?.scope(for: ref) }, scene: $scene, memory: memory,
+            showSpace: { space, store in spaces.show(space, in: store, scene: &pickingScene.wrappedValue, restoring: restoresSpaces) }, width: width,
             openSettings: { section in showSettings(.settings(section.flatMap(IOSSettingsSection.init(rawValue:)))) },
             openSettingsPage: { route in showSettings(.settings(nil, route)) },
             pair: showPairing, openPalette: openPalette(on:), closePalette: { palette?.model.close() },
@@ -670,6 +707,7 @@ struct ShellView: View {
         guard pairing == nil else { return }
         palette?.model.close()
         sheet = nil
+        spaces.clear()
         let host = shown
         let ref = host?.ref ?? .local
         let model = PaletteModel(
@@ -695,9 +733,10 @@ struct ShellView: View {
             return
         }
         // Over Settings: that sheet goes first (two can't show at once).
-        if sheet != nil {
+        if sheet != nil || spaces.sheet != nil {
             paletteAfterSheet = { openNewSession(in: project) }
             sheet = nil
+            spaces.clear()
             return
         }
         let model = PaletteModel(
@@ -729,7 +768,7 @@ struct ShellView: View {
             model.query = ":"
             return
         }
-        guard !hosts.hosts.isEmpty, pairing == nil, sheet == nil else { return }
+        guard !hosts.hosts.isEmpty, pairing == nil, sheet == nil, spaces.sheet == nil else { return }
         let model = PaletteLauncher.model(shell: paletteShell, target: commandTarget)
         model.query = ":"
         present(model)
@@ -737,7 +776,7 @@ struct ShellView: View {
 
     /// New Tab (#1428): a palette in the Open… scope (one up closes first).
     private func openTabPalette() {
-        guard !hosts.hosts.isEmpty, pairing == nil, sheet == nil else { return }
+        guard !hosts.hosts.isEmpty, pairing == nil, sheet == nil, spaces.sheet == nil else { return }
         palette?.model.close()
         present(PaletteLauncher.model(shell: paletteShell, target: commandTarget, scope: OpenPalettePlugin.scope.id))
     }
@@ -750,9 +789,10 @@ struct ShellView: View {
         }
         // Pairing is under way: it keeps the screen. Over Settings: that sheet goes first (two can't show at once).
         guard !hosts.hosts.isEmpty, pairing == nil else { return }
-        if sheet != nil {
+        if sheet != nil || spaces.sheet != nil {
             paletteAfterSheet = { togglePalette() }
             sheet = nil
+            spaces.clear()
             return
         }
         present(PaletteLauncher.model(shell: paletteShell, target: commandTarget))

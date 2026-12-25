@@ -81,6 +81,17 @@ import Testing
         #expect(MoveToSpaceMenu.ops(moving: .session(F.session), to: F.work, in: F.layout).isEmpty)
     }
 
+    // MARK: Order
+
+    @Test func aSpaceStepsOnePlaceAndStopsAtTheEnds() {
+        #expect(SpaceOrder.ops(moving: F.work, .left, in: F.layout) == [.moveSpace(F.work, index: 0)])
+        #expect(SpaceOrder.ops(moving: F.home, .right, in: F.layout) == [.moveSpace(F.home, index: 1)])
+        #expect(SpaceOrder.ops(moving: F.work, .right, in: F.layout) == [.moveSpace(F.work, index: 2)])
+        #expect(SpaceOrder.ops(moving: F.home, .left, in: F.layout).isEmpty)
+        #expect(SpaceOrder.ops(moving: F.play, .right, in: F.layout).isEmpty)
+        #expect(SpaceOrder.ops(moving: SpaceID(host: F.host, local: "gone"), .left, in: F.layout).isEmpty)
+    }
+
     // MARK: Drops
 
     /// Three icons 32 wide, 4 apart.

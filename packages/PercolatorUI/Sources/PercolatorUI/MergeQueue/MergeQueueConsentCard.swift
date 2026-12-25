@@ -3,22 +3,20 @@ import PercolatorProtocol
 import SwiftUI
 
 /// The question a project's first submission asks (#1592), as a request card: the target with its URL, the command (a field,
-/// or as the project's settings have it), then Not Now | Land Without Checks, Allow. Text never truncates. Shown in the
+/// or as the project's settings have it), then Not Now | Land Without Checks, Allow. Text never truncates or scrolls inside the card. Shown in the
 /// transcript of the session that submitted, and on the project page when that session has no agent left to show it.
 /// Ids: `merge-queue-consent`, `merge-queue-consent-allow|without-checks|not-now|command|target|scope`.
 public struct MergeQueueConsentCard: View {
     @Bindable var model: MergeQueueConsentModel
     /// ⌘↩ / ⌘⌫ answer (the card is the surface's current request).
     var bindsShortcuts: Bool
-    var bodyMaxHeight: Double?
     /// ⌘⌫ deletes to the line's start while the command is typed.
     @FocusState private var editing: Bool
     @Environment(\.transcriptStyle) private var style
 
-    public init(model: MergeQueueConsentModel, bindsShortcuts: Bool = false, bodyMaxHeight: Double? = nil) {
+    public init(model: MergeQueueConsentModel, bindsShortcuts: Bool = false) {
         self.model = model
         self.bindsShortcuts = bindsShortcuts
-        self.bodyMaxHeight = bodyMaxHeight
     }
 
     private var padding: CGFloat { style.requestCard.card.padding }
@@ -27,9 +25,8 @@ public struct MergeQueueConsentCard: View {
         PendingCard {
             PendingCardHeader(eyebrow: model.eyebrow, text: model.title, textID: "merge-queue-consent-question", needsYou: true)
             PendingCardHairline()
-            CappedScroll(maxHeight: PendingRequestLayout.approvalMaxHeight(bodyMaxHeight: bodyMaxHeight)) {
-                details.padding(padding).frame(maxWidth: .infinity, alignment: .leading)
-            }
+            // Never in a scroll of its own: what is approved would hide below its fold, with the buttons in reach.
+            details.padding(padding).frame(maxWidth: .infinity, alignment: .leading)
             if let notice = model.notice {
                 Text(verbatim: notice).font(.callout).foregroundStyle(.statusError)
                     .padding(.horizontal, padding).padding(.bottom, Spacing.m)
@@ -78,6 +75,11 @@ public struct MergeQueueConsentCard: View {
             .font(.callout.monospaced())
             .textFieldStyle(.roundedBorder)
             .autocorrectionDisabled()
+            #if os(iOS)
+            .textInputAutocapitalization(.never)
+            // The plain keyboard: the usual one turns `--` into a dash and curls quotes.
+            .keyboardType(.asciiCapable)
+            #endif
             .focused($editing)
             .accessibilityIdentifier("merge-queue-consent-command")
         } else {

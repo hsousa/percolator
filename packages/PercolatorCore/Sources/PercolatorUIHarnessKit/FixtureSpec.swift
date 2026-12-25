@@ -54,6 +54,13 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
     /// #1394: every terminal's shell runs as this program (`TerminalInfo.program`), still saying `READY` and echoing.
     public var terminalProgram: String?
 
+    /// #1593: this later session's work, one commit on its branch, submitted to the project's merge queue by its agent (so
+    /// it needs `fakeClaudeTurn`, which that session runs too) and waiting for the first approval. The project's `origin` is
+    /// a bare folder in the fixture's home; the proposed command waits until `POST /daemons/<id>/merge-queue` finishes it.
+    public var queuedSession: String?
+    /// #1593: the daemon also seeds its sample sidebar (`DemoSidebarSeed`, DEBUG daemons only), merge queues included.
+    public var demoSidebar: Bool
+
     public struct Panel: Codable, Equatable, Sendable {
         public static let maxTreeBytes = 64 * 1024
 
@@ -169,8 +176,10 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         project: String = "demo", sessions: [String] = ["main"], group: Group? = nil, archived: [String] = [],
         fakeClaudeTurn: FakeTurn? = nil, turnInEverySession: Bool = false, folders: [String] = [], slotJob: SlotJob? = nil,
         changedFiles: [String] = [], child: Child? = nil, panel: Panel? = nil,
-        committedConfig: String? = nil, terminalProgram: String? = nil
+        committedConfig: String? = nil, terminalProgram: String? = nil, queuedSession: String? = nil, demoSidebar: Bool = false
     ) {
+        self.queuedSession = queuedSession
+        self.demoSidebar = demoSidebar
         self.terminalProgram = terminalProgram
         self.committedConfig = committedConfig
         self.panel = panel
@@ -201,6 +210,8 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         panel = try container.decodeIfPresent(Panel.self, forKey: .panel)
         committedConfig = try container.decodeIfPresent(String.self, forKey: .committedConfig)
         terminalProgram = try container.decodeIfPresent(String.self, forKey: .terminalProgram)
+        queuedSession = try container.decodeIfPresent(String.self, forKey: .queuedSession)
+        demoSidebar = try container.decodeIfPresent(Bool.self, forKey: .demoSidebar) ?? false
     }
 
     /// The prompt the fixture sends `session`'s agent (nil without a turn). #796: with `turnInEverySession` it names the
@@ -216,7 +227,8 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
     /// `slotJob` label of 1-64 characters, at most `SlotJob.maxLines` lines; a `child` only with `fakeClaudeTurn`, named
     /// as no session or project is, its changed files as `changedFiles`; a `panel` named by the same rules, titled 1-64
     /// characters, its tree a JSON object of at most `Panel.maxTreeBytes`; a `committedConfig` that is a JSON object; a
-    /// `terminalProgram` named by the same rules (it lands in the shell's script).
+    /// `terminalProgram` named by the same rules (it lands in the shell's script); a `queuedSession` that is a later, live
+    /// session, only with `fakeClaudeTurn`.
     public var problem: String? {
         if let reason = Self.nameProblem(project) { return "project: \(reason)" }
         guard (1...Self.maxSessions).contains(sessions.count) else { return "sessions: 1...\(Self.maxSessions) names" }
@@ -233,7 +245,14 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
             guard slotJob.lines.count <= SlotJob.maxLines else { return "slotJob lines: at most \(SlotJob.maxLines)" }
         }
         return foldersProblem ?? Self.changedFilesProblem(changedFiles) ?? childProblem ?? panelProblem ?? committedConfigProblem
-            ?? terminalProgram.flatMap(Self.nameProblem).map { "terminalProgram: \($0)" }
+            ?? terminalProgram.flatMap(Self.nameProblem).map { "terminalProgram: \($0)" } ?? queuedSessionProblem
+    }
+
+    private var queuedSessionProblem: String? {
+        guard let queuedSession else { return nil }
+        guard fakeClaudeTurn != nil else { return "queuedSession: needs fakeClaudeTurn (its agent submits)" }
+        guard terminalProgram == nil else { return "queuedSession: no terminalProgram (the queue's commands need a real shell)" }
+        return sessions.dropFirst().contains(queuedSession) && !archived.contains(queuedSession) ? nil : "queuedSession: a later live session's name"
     }
 
     private var committedConfigProblem: String? {

@@ -470,7 +470,8 @@ private struct SessionRow: View {
         let session = store.session(row.id)
         let leading = geometry.projectLeading
         let content = SidebarRowInputs.content(
-            for: row, session: session, account: session.flatMap { rowAccount($0, store: store) }
+            for: row, session: session, account: session.flatMap { rowAccount($0, store: store) },
+            landing: store.queuedLanding(of: row.id)
         )
         let badge = rowProviderBadge(session, store: store)
         SidebarSessionRowView(

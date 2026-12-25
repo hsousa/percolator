@@ -309,10 +309,7 @@ struct WorkspaceActions {
 
     /// Takes one landing out of the queue; one that left meanwhile is no error.
     func removeFromMergeQueue(_ landing: SessionLanding) {
-        mergeQueue { store in
-            guard let entry = store.mergeQueue(of: landing.projectID)?.entries.first(where: { $0.id == landing.id }) else { return }
-            do { try await store.removeFromMergeQueue(entry) } catch let error as ProtocolError where error.code == .notFound {}
-        }
+        mergeQueue { try await $0.removeFromMergeQueue(landing) }
     }
 
     /// Removes the project (after `scene.confirmingRemoveProject` asked), forcing only the work the dialog named. Work

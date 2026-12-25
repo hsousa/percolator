@@ -47,6 +47,11 @@ actor FixtureDaemon {
     /// #1213: the demo's daemon runs the catalog probes (`PERCOLATOR_CATALOG_PROBE` unset), so its providers' catalogs,
     /// plans and usage arrive the way real ones do. Every other fixture keeps them off.
     var catalogProbes = false
+    /// `FixtureSpec.demoSidebar`, set before `start`.
+    var demoSidebar = false
+    func seedDemoSidebar() { demoSidebar = true }
+    /// `FixtureSpec.queuedSession` once submitted.
+    var queuedSession: SessionID?
     /// The demo scene's running parts (`DemoScene`), stopped with the daemon.
     var demo: DemoRuntime?
 
@@ -100,7 +105,7 @@ actor FixtureDaemon {
         return "#!/bin/zsh -f\nstty -echo\n\(run)\n"
     }
 
-    private static func executable(_ script: String, at url: URL) throws {
+    static func executable(_ script: String, at url: URL) throws {
         try Data(script.utf8).write(to: url)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
     }
@@ -163,6 +168,7 @@ actor FixtureDaemon {
         // A restart comes back on the port it bound before (`pinRemotePort`), never another one.
         if try pinRemotePort() { environment["PERCOLATOR_REMOTE_ANY_PORT"] = nil }
         if personGate { environment["PERCOLATOR_PERSON_GATE"] = "1" }
+        if demoSidebar { environment["PERCOLATOR_DEMO_SIDEBAR"] = "1" }
         if catalogProbes { environment["PERCOLATOR_CATALOG_PROBE"] = nil }
         process.environment = environment
         // Its cwd is under the home root, so `reap-test-root.sh` also kills a daemon the harness couldn't stop.
@@ -244,6 +250,7 @@ actor FixtureDaemon {
         var files = spec.fakeClaudeTurn == .fileLinks ? FixtureSpec.FakeTurn.fileLinksFiles : [:]
         if let config = spec.committedConfig { files[".percolator.json"] = Data(config.utf8) }
         let repo = try await makeRepo(spec.project, files: files)
+        if spec.queuedSession != nil { try await addRemote(to: repo) }
         try Self.leaveChanged(spec.changedFiles, in: repo)
         for name in spec.folders { _ = try await makeRepo(name) }
         if let panel = spec.panel { try Self.writePanel(panel, home: home) }
@@ -343,6 +350,10 @@ actor FixtureDaemon {
                 }
             } else if spec.turnInEverySession, let turn = spec.fakeClaudeTurn {
                 try await runTurn(turn, prompt: spec.prompt(inSession: name), client, in: created.session)
+            }
+            if spec.queuedSession == name {
+                if !spec.turnInEverySession, let turn = spec.fakeClaudeTurn { try await runTurn(turn, prompt: nil, client, in: created.session) }
+                try await commitAndSubmit(created.session)
             }
         }
         if let child = spec.child {

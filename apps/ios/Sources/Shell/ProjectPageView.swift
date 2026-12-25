@@ -9,6 +9,7 @@ struct ProjectPageView: View {
     let project: Project
     let host: HostConnection
     @Binding var scene: ClientSceneState
+    let mergeQueue: MergeQueueScene
     /// Opens the project's settings page (#1099) in the Settings sheet.
     let openSettings: () -> Void
 
@@ -40,6 +41,7 @@ struct ProjectPageView: View {
                 }
                 LabeledContent("Defaults") { Text(verbatim: model.defaults).accessibilityIdentifier("project-defaults") }
             }
+            MergeQueueProjectSections(project: project, host: host, scene: mergeQueue) { scene.selectedSession = $0 }
             Section {
                 if model.history.isEmpty {
                     ContentUnavailableView(

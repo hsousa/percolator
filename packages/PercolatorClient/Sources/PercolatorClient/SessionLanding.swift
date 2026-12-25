@@ -140,6 +140,12 @@ extension DaemonStore {
         }
     }
 
+    /// Takes what a row or line shows out of the queue; one that left meanwhile is no error.
+    public func removeFromMergeQueue(_ landing: SessionLanding) async throws {
+        guard let entry = mergeQueue(of: landing.projectID)?.entries.first(where: { $0.id == landing.id }) else { return }
+        do { try await removeFromMergeQueue(entry) } catch let error as ProtocolError where error.code == .notFound {}
+    }
+
     /// Brings the per-session cells in line with `mergeQueues` and the projects' names.
     func refreshLandings() {
         var landings: [SessionID: SessionLanding] = [:]

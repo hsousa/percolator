@@ -48,6 +48,8 @@ public struct HarnessResponse: Equatable, Sendable {
 ///   (#1263: the iOS split leaves it untouched); 400 bad body; 404 unknown id; 500 failed
 /// - `POST /daemons/<id>/restart-when-idle` → 204 once the fixture's daemon drains holding new prompts (#1248: what a
 ///   paired device sees while its host waits to restart); 404 unknown id; 500 failed
+/// - `POST /daemons/<id>/merge-queue` (`FixtureQueueStep` JSON, empty body = only read) → 200 `FixtureQueueState` after the
+///   step (#1593: `FixtureSpec.queuedSession`'s work); 400 bad body; 404 unknown id; 500 failed
 /// - `POST /simulators/<udid>/look` (`SimulatorLook` JSON) → 204 once the simulator shows 9:41 and that appearance
 ///   (#1185, iOS captures; any canonical udid: the token holder names its own simulator); 400 bad udid or body;
 ///   500 simctl failed
@@ -90,7 +92,9 @@ public struct HarnessRouter: Sendable {
             return await layout(String(parts[1]), request.body)
         case ("POST", 3, "daemons") where parts[2] == "restart-when-idle":
             return await restartWhenIdle(String(parts[1]))
-        case (_, 3, "daemons") where ["prompt", "person-gate", "person-ask", "file", "preview-open", "layout", "restart-when-idle"].contains(parts[2]):
+        case ("POST", 3, "daemons") where parts[2] == "merge-queue":
+            return await mergeQueue(String(parts[1]), request.body)
+        case (_, 3, "daemons") where ["merge-queue", "prompt", "person-gate", "person-ask", "file", "preview-open", "layout", "restart-when-idle"].contains(parts[2]):
             return .error(405, "\(request.method) \(path)")
         case ("POST", 3, "simulators") where parts[2] == "look":
             return await look(String(parts[1]), request.body)
@@ -178,6 +182,21 @@ public struct HarnessRouter: Sendable {
     private func restartWhenIdle(_ id: String) async -> HarnessResponse {
         do {
             return try await fixtures.restartWhenIdle(id) ? HarnessResponse(status: 204) : .error(404, "no fixture \(id)")
+        } catch {
+            return .error(500, String(describing: error))
+        }
+    }
+
+    private func mergeQueue(_ id: String, _ body: Data) async -> HarnessResponse {
+        let step: FixtureQueueStep
+        do {
+            step = body.isEmpty ? FixtureQueueStep() : try JSONDecoder().decode(FixtureQueueStep.self, from: body)
+        } catch {
+            return .error(400, "invalid merge-queue JSON: \(error)")
+        }
+        do {
+            guard let state = try await fixtures.mergeQueue(id, step) else { return .error(404, "no fixture \(id)") }
+            return HarnessResponse(status: 200, body: try JSONEncoder().encode(state))
         } catch {
             return .error(500, String(describing: error))
         }

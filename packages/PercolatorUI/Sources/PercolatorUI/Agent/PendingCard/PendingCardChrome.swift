@@ -154,12 +154,13 @@ struct PendingCardButtonLabel: View {
     var keys: [String] = []
     var onAccent = false
     @Environment(\.pendingCardHidesKeys) private var hidesKeys
+    @Environment(\.pendingCardWrapsTitles) private var wrapsTitles
 
     var body: some View {
         ZStack {
             HStack(spacing: Spacing.s) {
                 // Never broken mid-word: a narrow footer drops the keys instead.
-                title.lineLimit(1).fixedSize()
+                title.lineLimit(wrapsTitles ? nil : 1).fixedSize(horizontal: !wrapsTitles, vertical: true)
                 #if os(macOS)
                 if !keys.isEmpty && !hidesKeys {
                     HStack(spacing: 2) { ForEach(keys, id: \.self) { Keycap(key: $0, onAccent: onAccent) } }
@@ -177,10 +178,13 @@ struct PendingCardButtonLabel: View {
 extension EnvironmentValues {
     /// Set by a footer too narrow for its buttons with their keys.
     @Entry var pendingCardHidesKeys = false
+    /// Set by a footer too narrow for a button's title on one line (a phone at the largest text sizes).
+    @Entry var pendingCardWrapsTitles = false
 }
 
 /// The footer: a leading slot (a link, a destructive button), then the secondary and primary buttons trailing.
-/// Too narrow for that: the buttons lose their key hints (the shortcuts still work).
+/// Too narrow for that: the buttons lose their key hints (the shortcuts still work), then the leading slot goes below the
+/// others, then each button on a line of its own.
 struct PendingCardFooter<Leading: View, Trailing: View>: View {
     @ViewBuilder let leading: Leading
     @ViewBuilder let trailing: Trailing
@@ -192,7 +196,19 @@ struct PendingCardFooter<Leading: View, Trailing: View>: View {
             ViewThatFits(in: .horizontal) {
                 row
                 row.environment(\.pendingCardHidesKeys, true)
+                VStack(alignment: .trailing, spacing: Spacing.m) {
+                    HStack(spacing: 10) { trailing }
+                    leading
+                }
+                .environment(\.pendingCardHidesKeys, true)
+                VStack(alignment: .trailing, spacing: Spacing.m) {
+                    trailing
+                    leading
+                }
+                .environment(\.pendingCardHidesKeys, true)
+                .environment(\.pendingCardWrapsTitles, true)
             }
+            .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(style.requestCard.card.padding)
         }
     }

@@ -64,6 +64,8 @@ struct ShellView: View {
         case settings(IOSSettingsSection?, IOSSettingsRoute? = nil)
         /// The host's build queue (#708).
         case buildQueue(HostRef)
+        /// A landing's output (#1593).
+        case mergeQueueLog(HostRef, MergeQueueLogRequest)
         var id: Self { self }
     }
 
@@ -96,6 +98,13 @@ struct ShellView: View {
                     hosts: hosts, flavor: flavor, push: app.push, section: section, route: route, pair: showPairing,
                     isUITesting: app.isUITesting)
             case .buildQueue(let ref): buildQueue(on: ref)
+            case .mergeQueueLog(let ref, let request):
+                if let store = hosts.connection(for: ref)?.store {
+                    // A host's new store (another route, a new invitation) needs a new model.
+                    MergeQueueLogSheet(request: request, store: store).id(ObjectIdentifier(store))
+                } else {
+                    hostUnavailable
+                }
             }
         }
         // The first host paired is the moment to ask for notifications (#1128), never the first launch.
@@ -360,7 +369,7 @@ struct ShellView: View {
                     .emptyStateFill()
                     .accessibilityIdentifier("session.unavailable")
             } else {
-                ProjectPageView(project: project, host: host, scene: $scene) { sheet = .settings(nil, .project(host.ref, project.id)) }
+                ProjectPageView(project: project, host: host, scene: $scene, mergeQueue: mergeQueueScene(on: host.ref)) { sheet = .settings(nil, .project(host.ref, project.id)) }
                     .id(project.id)
             }
         } else if let host = shown, let id = scene.selectedSession, let session = host.store.session(id) {
@@ -386,6 +395,8 @@ struct ShellView: View {
                         rename: { [ref = host.ref] agent in
                             if let page = IOSPaletteActions(shell: paletteShell).renameAgent(agent, in: id, on: ref) { openPalette(on: page) }
                         }))
+                    // The merge queue's line above the composer (#1593).
+                    .environment(\.mergeQueueScene, mergeQueueScene(on: host.ref))
                     // The editor's Go to Line button (#1173): the palette on `:`.
                     .environment(\.editorGoToLine, { openGoToLine() })
                     // New Tab (#1428): the palette in its Open… scope.
@@ -412,6 +423,11 @@ struct ShellView: View {
                 "No session selected", systemImage: "sidebar.left", description: Text("Choose a session in the list."))
                 .emptyStateFill()
         }
+    }
+
+    /// Where the merge queue's line and page show logs and refusals.
+    private func mergeQueueScene(on ref: HostRef) -> MergeQueueScene {
+        MergeQueueScene(showLog: { sheet = .mergeQueueLog(ref, $0) }, showError: { actionError = $0 })
     }
 
     /// Shows a panel tab's settings sheet (#1568); nil from a daemon too old for it.
@@ -486,6 +502,8 @@ struct ShellView: View {
         }
         if let groups = liveGroupIDs { scene = scene.reconciled(withGroups: groups) }
         if let store = shown?.store, case .connected = store.connection { scene = scene.reconciled(withProjects: store.projects) }
+        // The log goes with its project, as its text does on the host.
+        if case .mergeQueueLog(let ref, let request) = sheet, ref == shown?.ref, liveProjectIDs?.contains(request.project) == false { sheet = nil }
         prompts.reconcile(shown: shown?.ref, sessions: liveSessionIDs, projects: liveProjectIDs)
     }
 
@@ -566,10 +584,14 @@ struct ShellView: View {
             }
             .presentationDetents([.medium, .large])
         } else {
-            ContentUnavailableView("Host Unavailable", systemImage: "network.slash", description: Text(SlotJobWindowModel.hostMissingMessage))
-                .emptyStateFill()
-                .accessibilityIdentifier("slot-job-host-missing")
+            hostUnavailable
         }
+    }
+
+    private var hostUnavailable: some View {
+        ContentUnavailableView("Host Unavailable", systemImage: "network.slash", description: Text(SlotJobWindowModel.hostMissingMessage))
+            .emptyStateFill()
+            .accessibilityIdentifier("slot-job-host-missing")
     }
 
     private var settingsButton: some View {

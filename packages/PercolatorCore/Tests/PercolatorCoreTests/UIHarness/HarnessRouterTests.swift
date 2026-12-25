@@ -85,6 +85,14 @@ private actor FakeFixtures: FixtureProvider {
 
     var restartsWhenIdle: [String] = []
 
+    var queueSteps: [FixtureQueueStep] = []
+
+    func mergeQueue(_ id: String, _ step: FixtureQueueStep) async throws -> FixtureQueueState? {
+        queueSteps.append(step)
+        if let failure { throw failure }
+        return known.contains(id) ? FixtureQueueState(queued: "verifying", archivesSession: false, isOnRemote: false) : nil
+    }
+
     func restartWhenIdle(_ id: String) async throws -> Bool {
         restartsWhenIdle.append(id)
         if let failure { throw failure }
@@ -436,7 +444,21 @@ private struct Boom: Error, CustomStringConvertible {
         #expect(await router.handle(HarnessRequest(method: "GET", path: "/daemons/f1/restart-when-idle")).status == 405)
     }
 
-    @Test(arguments: ["person-gate", "person-ask", "restart-when-idle"])
+    /// #1593: a step is decoded and passed on, an empty body only reads, and the state comes back.
+    @Test func mergeQueueStepsReachTheFixture() async throws {
+        let fixtures = FakeFixtures()
+        let router = HarnessRouter(fixtures: fixtures)
+        let path = "/daemons/f1/merge-queue"
+        let answer = await router.handle(HarnessRequest(method: "POST", path: path, body: Data(#"{"propose":"make fast"}"#.utf8)))
+        #expect(answer.status == 200)
+        #expect(try JSONDecoder().decode(FixtureQueueState.self, from: answer.body).queued == "verifying")
+        #expect(await router.handle(HarnessRequest(method: "POST", path: path)).status == 200)
+        #expect(await fixtures.queueSteps == [FixtureQueueStep(propose: "make fast"), FixtureQueueStep()])
+        #expect(await router.handle(HarnessRequest(method: "POST", path: path, body: Data("[".utf8))).status == 400)
+        #expect(await router.handle(HarnessRequest(method: "GET", path: path)).status == 405)
+    }
+
+    @Test(arguments: ["merge-queue", "person-gate", "person-ask", "restart-when-idle"])
     func personRoutesOnAnUnknownFixtureAre404AndAFailureIs500(route: String) async {
         let fixtures = FakeFixtures()
         let router = HarnessRouter(fixtures: fixtures)

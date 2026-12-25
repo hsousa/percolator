@@ -18,6 +18,9 @@ import Testing
     static func asking() -> SessionControlPrompts {
         let prompts = SessionControlPrompts()
         let child = ArchiveChild(sessionID: SessionID(host: host, local: "c"), name: "helper", losses: [.uncommitted])
+        prompts.queued = .init(session: session, host: studio, refusal: nil, queuedPrompt: QueuedArchivePrompt(sessionName: "s"))
+        prompts.queuedChildren = .init(
+            session: session, host: studio, refusal: nil, queuedPrompt: QueuedArchivePrompt(sessionName: "s", children: [child]))
         prompts.children = .init(session: session, host: studio, refusal: nil,
                                  childPrompt: ChildArchivePrompt(.unfinishedChildren, parentName: "s", children: [child]))
         prompts.childLosses = .init(session: session, host: studio, refusal: nil,
@@ -31,6 +34,10 @@ import Testing
 
     @Test func theyWaitToShowOneAtATimeInOrder() {
         let prompts = Self.asking()
+        #expect(prompts.pending == .queued)
+        prompts.queued = nil
+        #expect(prompts.pending == .queuedChildren)
+        prompts.queuedChildren = nil
         #expect(prompts.pending == .children)
         prompts.children = nil
         #expect(prompts.pending == .childLosses)
@@ -50,7 +57,7 @@ import Testing
     @Test func whileTheHostIsLiveAndHasThemTheyStay() {
         let prompts = Self.asking()
         prompts.reconcile(shown: Self.studio, sessions: [Self.session.id], projects: [Self.project.id])
-        #expect(prompts.pending == .children)
+        #expect(prompts.pending == .queued && prompts.queuedChildren != nil && prompts.children != nil)
         #expect(prompts.childLosses != nil && prompts.runningWork != nil)
         #expect(prompts.uncommitted != nil && prompts.removeProject != nil && prompts.kept != nil)
     }
@@ -59,13 +66,13 @@ import Testing
         let prompts = Self.asking()
         prompts.reconcile(shown: Self.studio, sessions: nil, projects: nil)
         #expect(prompts.runningWork != nil && prompts.uncommitted != nil && prompts.removeProject != nil)
-        #expect(prompts.children != nil && prompts.childLosses != nil)
+        #expect(prompts.children != nil && prompts.childLosses != nil && prompts.queued != nil && prompts.queuedChildren != nil)
     }
 
     @Test func aGoneSessionOrProjectDropsItsQuestion() {
         let prompts = Self.asking()
         prompts.reconcile(shown: Self.studio, sessions: [], projects: [Self.project.id])
-        #expect(prompts.runningWork == nil && prompts.uncommitted == nil)
+        #expect(prompts.runningWork == nil && prompts.uncommitted == nil && prompts.queued == nil && prompts.queuedChildren == nil)
         #expect(prompts.children == nil && prompts.childLosses == nil)
         #expect(prompts.removeProject != nil)
         prompts.reconcile(shown: Self.studio, sessions: [], projects: [])
@@ -77,6 +84,7 @@ import Testing
         let prompts = Self.asking()
         prompts.reconcile(shown: .remote("other"), sessions: [Self.session.id], projects: [Self.project.id])
         #expect(prompts.runningWork == nil && prompts.uncommitted == nil && prompts.removeProject == nil)
+        #expect(prompts.queued == nil && prompts.queuedChildren == nil)
         #expect(prompts.children == nil && prompts.childLosses == nil)
         #expect(prompts.kept != nil)
     }
@@ -111,11 +119,13 @@ import Testing
     /// #1270: while a question about a session is up, a fresh Archive of it sends nothing (it would replace the question
     /// and the answers its request carries); another session's question doesn't count.
     @Test func aQuestionUpAboutASessionHoldsItsFreshArchive() {
-        for kind in [SessionControlPrompts.Kind.children, .childLosses, .runningWork, .uncommitted] {
+        for kind in [SessionControlPrompts.Kind.queued, .queuedChildren, .children, .childLosses, .runningWork, .uncommitted] {
             let prompts = SessionControlPrompts()
             #expect(!prompts.asks(about: Self.session.id))
             let archive = SessionControlPrompts.Archive(session: Self.session, host: Self.studio, refusal: nil)
             switch kind {
+            case .queued: prompts.queued = archive
+            case .queuedChildren: prompts.queuedChildren = archive
             case .children: prompts.children = archive
             case .childLosses: prompts.childLosses = archive
             case .runningWork: prompts.runningWork = archive
@@ -124,6 +134,24 @@ import Testing
             #expect(prompts.asks(about: Self.session.id))
             #expect(!prompts.asks(about: SessionID(host: Self.host, local: "other")))
         }
+    }
+
+    /// #1593: a queued session's refusal asks about its own work or its children's, each its own alert, with the Mac's ids.
+    @Test func aQueuedSessionsRefusalAsksAboutItsOwnWorkOrItsChildrens() throws {
+        let flow = ArchiveFlow(sessionID: Self.session.id)
+        let child = ArchiveChild(sessionID: SessionID(host: Self.host, local: "c"), name: "helper")
+        for children in [nil, [child]] {
+            let error = ProtocolError(code: .sessionQueued, message: "", children: children)
+            let prompt = try #require(flow.queuedPrompt(for: error, sessionName: "s", landing: nil))
+            let prompts = SessionControlPrompts()
+            prompts.ask(prompt, about: Self.session, on: Self.studio, flow: flow)
+            #expect(prompts.pending == (children == nil ? .queued : .queuedChildren))
+            let asked = try #require(prompts.queued ?? prompts.queuedChildren)
+            #expect(asked.queuedPrompt == prompt && asked.flow == flow && asked.host == Self.studio)
+        }
+        #expect(QueuedArchivePrompt(sessionName: "s").buttons.map(SessionControlPrompts.queuedButtonID) == [
+            "archive-queued-when-landed", "archive-queued-remove", "archive-queued-cancel",
+        ])
     }
 
     /// #1270: an answer adds to the request it carries; the earlier answers stay.

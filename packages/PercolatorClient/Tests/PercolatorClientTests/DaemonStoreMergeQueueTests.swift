@@ -50,6 +50,17 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    /// What both apps hide the queue by on a host that predates it (#1593).
+    @Test func aHostFromBeforeTheQueueHasNone() async {
+        var welcome = Self.welcome([])
+        welcome.protocolVersion = 234
+        let store = await connected(ScriptedLink(welcome: welcome))
+        #expect(!store.supportsMergeQueue)
+        #expect(store.mergeQueues.isEmpty && store.mergeQueueConsentRequests.isEmpty)
+        #expect(store.queuedLanding(of: Self.session) == nil)
+        await store.stop()
+    }
+
     @Test func aSessionsLandingIsTheOneInTheQueueElseItsNewest() async {
         let session = Fixtures.session("x", in: Self.project)
         let link = ScriptedLink(welcome: Self.welcome([
@@ -139,6 +150,23 @@ import PercolatorProtocol
         await #expect(throws: ClientError.self) { _ = try await second.mergeQueueLog(Self.project.id) }
         await #expect(throws: ClientError.self) { try await second.removeFromMergeQueue(Self.landing("a")) }
         await second.stop()
+    }
+
+    /// #1593: what a row shows may have left the queue meanwhile: no error then, any other refusal is one.
+    @Test func removingWhatALineShowsForgivesOnlyWorkThatLeft() async throws {
+        for code in [ProtocolError.Code.notFound, .sessionBusy] {
+            let queue = ProjectMergeQueue(projectID: Self.project.id, entries: [Self.landing("a")])
+            let link = ScriptedLink(welcome: Self.welcome([queue]), responder: { _ in .failure(ProtocolError(code: code, message: "no")) })
+            let store = await connected(link)
+            let shown = try #require(store.queuedLanding(of: Self.session))
+            if code == .notFound {
+                try await store.removeFromMergeQueue(shown)
+            } else {
+                await #expect(throws: ProtocolError.self) { try await store.removeFromMergeQueue(shown) }
+            }
+            #expect(link.intents.contains(.mergeQueueRemove(MergeQueueRemoveParams(sessionID: Self.session, entryID: "a"))))
+            await store.stop()
+        }
     }
 
     /// #534: a remote host's strings are cleaned as they reach the store; a command keeps its lines and its length.

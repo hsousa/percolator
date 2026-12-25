@@ -79,6 +79,8 @@ public struct NoticeStack: View {
         VStack(spacing: 0) {
             if !drawn.isEmpty {
                 NoticeWidthFloor { card(drawn, moreCount: arrangement.moreCount) }
+                    // A line above a composer at the largest sizes would fill a phone's screen.
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .padding(insets)
                     .transition(surface == .region ? .opacity : .move(edge: .top).combined(with: .opacity))
             }

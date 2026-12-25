@@ -68,30 +68,16 @@ public struct MergeQueueSections: View {
 
     private func banner(_ pause: MergeQueueSectionModel.Pause) -> some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
-            HStack(spacing: Spacing.m) {
-                Image(systemName: pause.isProblem ? "exclamationmark.triangle.fill" : "pause.circle.fill")
-                    .foregroundStyle(pause.isProblem ? AnyShapeStyle(.statusWaiting) : AnyShapeStyle(.secondary))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: Spacing.xs) {
-                    Text(verbatim: pause.title).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                        .accessibilityIdentifier("merge-queue-paused")
-                        .id(pause.title)
-                    if let waiting = pause.waiting {
-                        Text(verbatim: waiting).font(.callout).foregroundStyle(.secondary).id(waiting)
-                    }
+            // The buttons go below the words where they don't fit beside them.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Spacing.m) {
+                    words(pause).frame(idealWidth: Self.minWordsWidth, maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: Spacing.m) { pauseButtons(pause) }.fixedSize()
                 }
-                Spacer(minLength: Spacing.m)
-                if let log = pause.log {
-                    Button { actions.log(log) } label: { Text("Log", bundle: .module) }
-                        .accessibilityIdentifier("merge-queue-paused-log")
-                } else if pause.output != nil {
-                    Button { withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { showsOutput.toggle() } } label: {
-                        showsOutput ? Text("Hide Details", bundle: .module) : Text("Details", bundle: .module)
-                    }
-                    .accessibilityIdentifier("merge-queue-paused-details")
+                VStack(alignment: .leading, spacing: Spacing.m) {
+                    words(pause)
+                    PanelWrap(spacing: Spacing.m) { pauseButtons(pause) }
                 }
-                Button { actions.resume() } label: { Text("Resume", bundle: .module) }
-                    .accessibilityIdentifier("merge-queue-resume")
             }
             if showsOutput, pause.log == nil, let output = pause.output {
                 CappedScroll(maxHeight: NoticeMetrics.disclosureMaxHeight) {
@@ -102,18 +88,65 @@ public struct MergeQueueSections: View {
         }
     }
 
+    /// The Mac wraps the words beside the buttons; on iOS the buttons go below words that need more than a line.
+    private static var minWordsWidth: CGFloat? {
+        #if os(iOS)
+        nil
+        #else
+        NoticeMetrics.minTextWidth
+        #endif
+    }
+
+    private func words(_ pause: MergeQueueSectionModel.Pause) -> some View {
+        HStack(spacing: Spacing.m) {
+            Image(systemName: pause.isProblem ? "exclamationmark.triangle.fill" : "pause.circle.fill")
+                .foregroundStyle(pause.isProblem ? AnyShapeStyle(.statusWaiting) : AnyShapeStyle(.secondary))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                Text(verbatim: pause.title).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    .accessibilityIdentifier("merge-queue-paused")
+                    .id(pause.title)
+                if let waiting = pause.waiting {
+                    Text(verbatim: waiting).font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .id(waiting)
+                }
+            }
+        }
+    }
+
+    private func pauseButtons(_ pause: MergeQueueSectionModel.Pause) -> some View {
+        Group {
+            if let log = pause.log {
+                Button { actions.log(log) } label: { Text("Log", bundle: .module) }
+                    .accessibilityIdentifier("merge-queue-paused-log")
+            } else if pause.output != nil {
+                Button { withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { showsOutput.toggle() } } label: {
+                    showsOutput ? Text("Hide Details", bundle: .module) : Text("Details", bundle: .module)
+                }
+                .accessibilityIdentifier("merge-queue-paused-details")
+            }
+            Button { actions.resume() } label: { Text("Resume", bundle: .module) }
+                .accessibilityIdentifier("merge-queue-resume")
+        }
+        #if os(iOS)
+        // A style of its own: a list row runs every plain button in it at any tap.
+        .buttonStyle(.bordered)
+        #endif
+    }
+
     private func row(_ entry: MergeQueueSectionModel.Entry) -> some View {
         let landing = entry.landing
         return HStack(spacing: Spacing.m) {
             StatusGlyph(landing.glyph)
-            Text(verbatim: entry.name).lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: Spacing.m)
-            TimelineView(LimitSchedule(isLimited: landing.isRunning)) { context in
-                let text = MergeQueueWords.entry(landing, now: context.date)
-                Text(verbatim: text).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
-                    // A grouped Form's accessibility copy keeps the first value of an unkeyed text.
-                    .id(text)
-                    .accessibilityIdentifier("merge-queue-entry-\(entry.name)")
+            NameAndFacts(name: entry.name) {
+                TimelineView(LimitSchedule(isLimited: landing.isRunning)) { context in
+                    let text = MergeQueueWords.entry(landing, now: context.date)
+                    Text(verbatim: text).foregroundStyle(.secondary).monospacedDigit()
+                        // A grouped Form's accessibility copy keeps the first value of an unkeyed text.
+                        .id(text)
+                        .accessibilityIdentifier("merge-queue-entry-\(entry.name)")
+                }
             }
             menu(entry)
         }
@@ -133,7 +166,7 @@ public struct MergeQueueSections: View {
                 Button(role: .destructive) { actions.remove(entry.landing) } label: { Text("Remove from Queue", bundle: .module) }
             }
         } label: {
-            Image(systemName: "ellipsis").font(BarSymbol.font).contentShape(.rect)
+            RowMenuLabel()
         }
         .rowMenu(for: entry.name, id: "merge-queue-entry-menu-\(entry.name)")
     }
@@ -142,16 +175,16 @@ public struct MergeQueueSections: View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             HStack(spacing: Spacing.m) {
                 StatusGlyph(.done)
-                Text(verbatim: landed.name).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: Spacing.m)
-                Text(verbatim: landed.commit).font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
-                    .accessibilityIdentifier("merge-queue-landed-\(landed.commit)")
-                Text(landed.at, format: .relative(presentation: .named)).foregroundStyle(.secondary)
+                NameAndFacts(name: landed.name) {
+                    Text(verbatim: landed.commit).font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                        .accessibilityIdentifier("merge-queue-landed-\(landed.commit)")
+                    Text(landed.at, format: .relative(presentation: .named)).foregroundStyle(.secondary)
+                }
                 if let log = landed.log {
                     Menu {
                         Button { actions.log(log) } label: { Text("Show Log", bundle: .module) }
                     } label: {
-                        Image(systemName: "ellipsis").font(BarSymbol.font).contentShape(.rect)
+                        RowMenuLabel()
                     }
                     .rowMenu(for: landed.name, id: "merge-queue-landed-menu-\(landed.commit)")
                 }
@@ -162,6 +195,48 @@ public struct MergeQueueSections: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+}
+
+/// A row's session name with its facts trailing, or below it where they don't fit beside (a phone, large text).
+private struct NameAndFacts<Facts: View>: View {
+    let name: String
+    @ViewBuilder let facts: Facts
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Spacing.m) {
+                title.frame(idealWidth: Self.minNameWidth, maxWidth: .infinity, alignment: .leading)
+                facts
+            }
+            .lineLimit(1)
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                title.lineLimit(2)
+                HStack(spacing: Spacing.m) { facts }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// The Mac shortens a long name first; on a phone the facts go below it.
+    private static var minNameWidth: CGFloat? {
+        #if os(iOS)
+        nil
+        #else
+        140
+        #endif
+    }
+
+    private var title: some View { Text(verbatim: name).truncationMode(.middle) }
+}
+
+private struct RowMenuLabel: View {
+    var body: some View {
+        Image(systemName: "ellipsis").font(BarSymbol.font)
+            #if os(iOS)
+            .frame(minWidth: DiffSurfaceLayout.touchTarget, minHeight: DiffSurfaceLayout.touchTarget)
+            #endif
+            .contentShape(.rect)
     }
 }
 

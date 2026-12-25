@@ -1,0 +1,104 @@
+import PercolatorClient
+import PercolatorProtocol
+import PercolatorUI
+import SwiftUI
+
+/// What the merge queue's line and page need from the shell (#1593): its log sheet and its alert.
+struct MergeQueueScene: Sendable {
+    let showLog: @MainActor @Sendable (MergeQueueLogRequest) -> Void
+    let showError: @MainActor @Sendable (String) -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var mergeQueueScene: MergeQueueScene?
+}
+
+/// The merge queue's requests from one scene, the Mac's `WorkspaceActions.mergeQueue`: a refusal shows in the shell's
+/// alert. Views and words: PercolatorUI `MergeQueue/`.
+@MainActor struct MergeQueueSceneActions {
+    let store: DaemonStore
+    let scene: MergeQueueScene
+
+    /// What `session`'s agents show; empty on a host without merge queues.
+    func surface(of session: SessionID) -> AgentMergeQueue {
+        guard store.supportsMergeQueue else { return AgentMergeQueue() }
+        return AgentMergeQueue(
+            landing: store.queuedLanding(of: session), consent: store.mergeConsent(for: session),
+            onAnswer: { [weak store] pending, answer in try await store?.answerMergeConsent(pending, answer) },
+            drafts: store.mergeConsentDrafts,
+            onLog: { [weak store, scene] landing in
+                scene.showLog(MergeQueueLogRequest(project: landing.projectID, entry: landing.id, title: store?.session(session)?.name ?? ""))
+            },
+            onRemove: remove,
+            onKeepSession: { landing in send { try await $0.setArchiveWhenLanded(landing.sessionID, false) } }
+        )
+    }
+
+    /// What `project`'s page does.
+    func page(of project: ProjectID, open: @escaping @MainActor (SessionID) -> Void) -> MergeQueueActions {
+        MergeQueueActions(
+            open: open, log: scene.showLog, remove: remove,
+            pause: { send { try await $0.pauseMergeQueue(project) } },
+            resume: { send { try await $0.resumeMergeQueue(project) } })
+    }
+
+    private func remove(_ landing: SessionLanding) { send { try await $0.removeFromMergeQueue(landing) } }
+
+    private func send(_ request: @escaping @MainActor (DaemonStore) async throws -> Void) {
+        Task { [store, scene] in
+            do { try await request(store) } catch { scene.showError(ErrorMessage.text(for: error)) }
+        }
+    }
+}
+
+/// The project's merge queue on its page, hidden until first used. A view of its own: a queue's change re-runs only it.
+struct MergeQueueProjectSections: View {
+    let project: Project
+    let host: HostConnection
+    let scene: MergeQueueScene
+    let open: @MainActor (SessionID) -> Void
+
+    var body: some View {
+        let store = host.store
+        let queue = store.supportsMergeQueue ? store.mergeQueue(of: project.id) : nil
+        if MergeQueueSectionModel.shows(queue), let model = MergeQueueSectionModel(queue: queue, sessionName: { store.session($0)?.name }) {
+            if let pending = store.mergeConsent(in: project.id), store.session(pending.request.sessionID)?.agents.isEmpty != false {
+                // Nothing else can ask: the session that submitted has no agent whose transcript shows the card.
+                Section {
+                    MergeQueueConsentPanel(pending: pending, hostName: host.name, drafts: store.mergeConsentDrafts) { [weak store] in
+                        try await store?.answerMergeConsent($0, $1)
+                    }
+                    .id(pending.id)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                }
+            }
+            MergeQueueSections(model: model, actions: MergeQueueSceneActions(store: store, scene: scene).page(of: project.id, open: open))
+        }
+    }
+}
+
+/// A landing's output as a sheet, read-only. Id `merge-queue-log-done`; the rest `MergeQueueLogView`'s.
+struct MergeQueueLogSheet: View {
+    @State private var model: MergeQueueLogModel
+    @Environment(\.dismiss) private var dismiss
+
+    init(request: MergeQueueLogRequest, store: DaemonStore) {
+        _model = State(initialValue: MergeQueueLogModel(request: request, store: store))
+    }
+
+    var body: some View {
+        NavigationStack {
+            MergeQueueLogView(model: model)
+                .padding(.horizontal, Spacing.xl)
+                .navigationTitle("Merge Queue Log")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }.accessibilityIdentifier("merge-queue-log-done")
+                    }
+                }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}

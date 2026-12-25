@@ -23,6 +23,8 @@ public protocol FixtureProvider: Sendable {
     /// Asks the fixture's daemon to restart once idle, holding new prompts (#1248); false when no running fixture has
     /// that id.
     func restartWhenIdle(_ id: String) async throws -> Bool
+    /// Moves a `FixtureSpec.queuedSession` on and reads its queue (#1593); nil when no running fixture has that id.
+    func mergeQueue(_ id: String, _ step: FixtureQueueStep) async throws -> FixtureQueueState?
     /// Sets a simulator's status bar (9:41) and appearance (#1185, iOS captures); throws when `simctl` fails.
     func look(udid: String, _ look: SimulatorLook) async throws
     /// Posts a notification to an app on a simulator (#1214, iOS captures); throws when `simctl` fails.
@@ -51,6 +53,7 @@ public actor FixtureFleet: FixtureProvider {
 
     public func start(_ spec: FixtureSpec) async throws -> FixtureInfo {
         let daemon = try FixtureDaemon(binary: binary, homeRoot: homeRoot)
+        if spec.demoSidebar { await daemon.seedDemoSidebar() }
         do {
             let port = try await daemon.start(timeout: startupTimeout)
             let info = try await daemon.seed(spec, remotePort: port)
@@ -135,6 +138,11 @@ public actor FixtureFleet: FixtureProvider {
         guard let daemon = daemons[id] else { return false }
         try await daemon.restartWhenIdle()
         return true
+    }
+
+    public func mergeQueue(_ id: String, _ step: FixtureQueueStep) async throws -> FixtureQueueState? {
+        guard let daemon = daemons[id] else { return nil }
+        return try await daemon.mergeQueue(step)
     }
 
     public func personAsk(_ id: String) async throws -> FixturePersonOutcome? {

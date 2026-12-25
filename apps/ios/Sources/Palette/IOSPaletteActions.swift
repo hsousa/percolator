@@ -346,17 +346,37 @@ import UIKit
     func archive(_ session: Session, flow: ArchiveFlow, on host: HostRef) {
         guard let store = shell.connection(host)?.store, shell.prompts.archiving.insert(session.id).inserted else { return }
         let shell = shell
+        let queuedChildren = store.queuedChildren(of: session.id)
         Task {
             do {
-                _ = try await store.archiveSession(flow.params)
+                _ = try await store.archiveSession(flow.request(queuedChildren: queuedChildren))
                 shell.prompts.archiving.remove(session.id)
             } catch {
                 shell.prompts.archiving.remove(session.id)
-                if let question = ArchiveFlow.question(for: error, sessionName: session.name) {
+                if let prompt = flow.queuedPrompt(
+                    for: error, sessionName: session.name, landing: store.queuedLanding(of: session.id), queuedChildren: queuedChildren) {
+                    shell.presentPrompt { shell.prompts.ask(prompt, about: session, on: host, flow: flow) }
+                } else if let question = ArchiveFlow.question(for: error, sessionName: session.name) {
                     shell.presentPrompt { shell.prompts.ask(question, about: session, on: host, flow: flow, error: error) }
                 } else {
                     shell.showError(ErrorMessage.text(for: error))
                 }
+            }
+        }
+    }
+
+    /// The person's answer about archiving a session with work in the merge queue (#1593).
+    func answer(_ choice: QueuedArchivePrompt.Choice, _ request: SessionControlPrompts.Archive) {
+        switch choice {
+        case .cancel: return
+        case .removeAndArchive:
+            let children = request.queuedPrompt?.children.map(\.sessionID) ?? []
+            archive(request.session, flow: request.answered(.removeFromQueue(children: children)), on: request.host)
+        case .whenLanded:
+            guard let store = shell.connection(request.host)?.store else { return }
+            let shell = shell
+            Task {
+                do { try await store.setArchiveWhenLanded(request.session.id, true) } catch { shell.showError(ErrorMessage.text(for: error)) }
             }
         }
     }
@@ -374,7 +394,8 @@ import UIKit
     func removeProject(_ project: ProjectID, on host: HostRef) {
         guard let store = shell.connection(host)?.store, let target = store.projects.first(where: { $0.id == project }) else { return }
         let request = SessionControlPrompts.RemoveProject(
-            confirmation: RemoveProjectConfirmation(project: target, sessions: store.sessions), host: host)
+            confirmation: RemoveProjectConfirmation(
+                project: target, sessions: store.sessions, queue: store.mergeQueue(of: target.id)), host: host)
         let prompts = shell.prompts
         shell.presentPrompt { prompts.removeProject = request }
     }

@@ -39,6 +39,7 @@ struct AgentTab: View {
     @State private var pickErrors: [AgentID: String] = [:]
     @Environment(\.openURL) private var openURL
     @Environment(\.forkFromHere) private var forkFromHere
+    @Environment(\.mergeQueueScene) private var mergeQueueScene
 
     var body: some View {
         let agentSession = lease.session(for: agentID, from: scope.agentSessions)
@@ -125,6 +126,8 @@ struct AgentTab: View {
             onAnswerSpawn: { [weak store] pending, answer in try await store?.answerSpawnPlan(pending, answer) },
             heldMessages: store.heldMessages.filter { $0.from == sessionID },
             onAnswerHeld: { [weak store] id, release in try await store?.answerHeldMessage(id, release: release) },
+            // The session's work in the merge queue (#1593): its line, and the first approval as a card.
+            mergeQueue: mergeQueueScene.map { MergeQueueSceneActions(store: store, scene: $0).surface(of: sessionID) } ?? AgentMergeQueue(),
             hostName: hostName,
             onFixModel: { action in
                 guard let current = store.session(sessionID), let agent = current.agents.first(where: { $0.id == agentID }),

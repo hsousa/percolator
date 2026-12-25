@@ -54,6 +54,12 @@ struct FixtureSpec: Encodable {
     /// #1394: every terminal's shell runs as this program, still saying `READY` and echoing.
     var terminalProgram: String?
 
+    /// #1593: this later session's agent submitted its commit to the project's merge queue (`origin` = a bare folder in the
+    /// fixture's home); it waits for the first approval. Needs `fakeClaudeTurn`.
+    var queuedSession: String?
+    /// #1593: the daemon's sample sidebar too (`DemoSidebarSeed`), merge queues included.
+    var demoSidebar = false
+
     enum FakeTurn: String, Encodable {
         /// "Say hello to the phone" -> "Hello from Claude."
         case text
@@ -104,6 +110,17 @@ struct Fixture: Decodable {
     var remotePort: UInt16
     /// The spec's queued job (`<pool>:<seq>`: `slots-row-<id>`), nil without one.
     var slotJobID: String?
+}
+
+/// `queuedSession`'s queue on the Mac now (`FixtureQueueState`, #1593).
+struct QueueState: Decodable {
+    var queued: String?
+    var finished: String?
+    var pause: String?
+    var asked: String?
+    var approved: String?
+    var archivesSession: Bool
+    var isOnRemote: Bool
 }
 
 /// How a person-only request ended (`FixturePersonOutcome`, #1141).
@@ -204,6 +221,21 @@ struct HarnessClient {
         request.timeoutInterval = 30
         let data = try await send(request, expecting: 200)
         return try JSONDecoder().decode(Content.self, from: data).text
+    }
+
+    /// `queuedSession`'s work (#1593): submitted again proposing `propose`, its seeded check let through (`finish`), or only
+    /// read; the queue after that.
+    @discardableResult
+    func mergeQueue(_ fixture: Fixture, propose: String? = nil, finish: Bool = false) async throws -> QueueState {
+        struct Step: Encodable {
+            var propose: String?
+            var finish: Bool
+        }
+        var request = URLRequest(url: base.appending(path: "daemons/\(fixture.id)/merge-queue"))
+        request.httpMethod = "POST"
+        request.httpBody = try JSONEncoder().encode(Step(propose: propose, finish: finish))
+        request.timeoutInterval = 60
+        return try JSONDecoder().decode(QueueState.self, from: try await send(request, expecting: 200))
     }
 
     /// Asks the fixture's daemon to restart once idle, holding new prompts (#1248); returns once it answered.

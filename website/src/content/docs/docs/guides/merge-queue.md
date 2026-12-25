@@ -9,6 +9,7 @@ covers:
   - packages/PercolatorUI/Sources/PercolatorUI/MergeQueue/*
   - apps/mac/Sources/Shell/MergeQueueSettingsSection.swift
   - apps/mac/Sources/Shell/MergeQueuePresentations.swift
+  - apps/ios/Sources/Shell/MergeQueueScreens.swift
 ---
 
 When several sessions finish at once, each has to rebase, run the checks and push before the others move the branch again. The merge queue does this for them. An agent submits its finished branch, and Percolator lands the submissions one at a time.
@@ -45,17 +46,19 @@ Choose one:
 
 Percolator asks again when an agent proposes another command, or when the remote or its default branch changes. If the project's settings name the command, the card shows it and you can't change it there.
 
-To withdraw the approval, open the project's settings and choose **Turn Off** under **Merge Queue**. Nothing lands until you allow it again.
+You can answer on the Mac, or on an iPhone or iPad paired with it.
+
+To withdraw the approval, open the project's settings on the Mac and choose **Turn Off** under **Merge Queue**. Nothing lands until you allow it again.
 
 ## Follow the queue
 
-A session in the queue shows a merge symbol in the sidebar. It is gray while the session waits and green while its work is being landed. Point at the row to see its place or how long it has been running. If the session needs you or its agent is working, that shows instead.
+A session in the queue shows a merge symbol in the sidebar. It is gray while the session waits and green while its work is being landed. On the Mac, point at the row to see its place or how long it has been running. If the session needs you or its agent is working, that shows instead.
 
-If you turn on **Differentiate without color** in the Mac's accessibility settings, the green symbol also has a ring around it.
+If you turn on **Differentiate without color** in the device's accessibility settings, the green symbol also has a ring around it.
 
 Above the message box, one line shows the same with the target branch. **Log** opens the output. The menu beside it removes the work from the queue, or takes back Archive When Landed.
 
-Select the project in the sidebar to see its whole queue under **Merge Queue**, with the submissions that landed recently.
+Select the project in the sidebar, or tap it on iPhone and iPad, to see its whole queue under **Merge Queue**, with the submissions that landed recently.
 
 - **Pause** stops the current check and starts nothing new. A push that has started finishes.
 - **Resume** carries on.
@@ -101,7 +104,7 @@ fi
 
 ## Set it for the project
 
-Set the commands in the project's settings under **Merge Queue**, or in `.percolator.json`:
+Set the commands in the project's settings on the Mac under **Merge Queue**, or in `.percolator.json`:
 
 ```json
 {

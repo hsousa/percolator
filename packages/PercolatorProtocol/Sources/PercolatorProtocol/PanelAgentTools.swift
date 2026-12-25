@@ -222,10 +222,13 @@ public struct PanelCheckResult: Codable, Hashable, Sendable {
     /// What the author should fix that doesn't stop the panel: a click in the tree (or its `then`) whose verb the manifest's
     /// `capabilities` doesn't declare, a name there this Percolator doesn't know; nil when none. Added in 215 (#1478).
     public var warnings: [String]?
+    /// The choices a check with a `choices` event printed, instead of a tree. Added in 238 (#1569).
+    public var options: [PanelOption]?
 
     public init(
         tree: PanelTree? = nil, error: PanelRunError? = nil, stderr: String? = nil, milliseconds: Int? = nil, approval: PanelApproval? = nil,
-        problem: PanelProblem? = nil, picture: Data? = nil, pictureProblem: String? = nil, warnings: [String]? = nil
+        problem: PanelProblem? = nil, picture: Data? = nil, pictureProblem: String? = nil, warnings: [String]? = nil,
+        options: [PanelOption]? = nil
     ) {
         self.tree = tree
         self.error = error
@@ -236,9 +239,10 @@ public struct PanelCheckResult: Codable, Hashable, Sendable {
         self.picture = picture
         self.pictureProblem = pictureProblem
         self.warnings = warnings
+        self.options = options
     }
 
-    private enum CodingKeys: String, CodingKey { case tree, error, stderr, milliseconds, approval, problem, picture, pictureProblem, warnings }
+    private enum CodingKeys: String, CodingKey { case tree, error, stderr, milliseconds, approval, problem, picture, pictureProblem, warnings, options }
 
     /// Tolerant: each field that doesn't decode reads nil.
     public init(from decoder: any Decoder) throws {
@@ -252,5 +256,6 @@ public struct PanelCheckResult: Codable, Hashable, Sendable {
         picture = container.lossy(forKey: .picture)
         pictureProblem = container.lossy(forKey: .pictureProblem)
         warnings = container.lossy(forKey: .warnings)
+        options = container.decodeLossyList(PanelOption.self, forKey: .options)
     }
 }

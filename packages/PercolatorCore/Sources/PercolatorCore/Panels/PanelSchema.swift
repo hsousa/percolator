@@ -117,8 +117,17 @@ enum PanelSchema {
                     "label": string("Shown instead of the name.", maxLength: 200, example: "State"),
                     "help": string("A footnote under the field.", maxLength: 500),
                     "options": list(ref("option"), "A picker's choices.", minItems: 1, maxItems: PanelPropsSpec.maxOptions),
+                    "choices": [
+                        "description": "A text prop whose choices the program lists: its settings run it with a choices event. Any text can still be typed.",
+                        "oneOf": [boolean("true: they depend on no other prop."), ref("choices")],
+                    ],
                 ],
                 required: ["default"]),
+            "choices": object(
+                "What a prop's choices depend on.",
+                ["dependsOn": list(
+                    string("Another prop's name.", example: "project"), "The props whose change loads the choices again.",
+                    maxItems: PanelPropsSpec.maxDependsOn)]),
             "option": option]
         return root.value
     }

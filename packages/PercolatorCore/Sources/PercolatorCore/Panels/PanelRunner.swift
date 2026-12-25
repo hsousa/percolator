@@ -1,13 +1,14 @@
 import Foundation
 import PercolatorProtocol
 
-/// Where a panel runs: the session and checkout its tab is in. Goes to the program as `context` on stdin and as
+/// Where a panel runs: the session and checkout its tab is in. A `choices` run (#1569) from a project's Settings page has no
+/// session, one from the host's page no project either (its working directory is then `checkout`, told to nobody). Goes to the program as `context` on stdin and as
 /// `PERCOLATOR_*` environment variables. `sessions` and `tabs` (#1479) are on stdin only, and only when the manifest's
 /// `context` declares them.
 struct PanelContext: Sendable, Equatable {
     var host: HostID
-    var project: Project
-    var session: Session
+    var project: Project?
+    var session: Session?
     var checkout: URL
     var branch: String?
     /// The project's sessions (`PanelContextField.sessions`); nil when not declared.
@@ -17,25 +18,25 @@ struct PanelContext: Sendable, Equatable {
 
     /// The project's `origin` remote, else its first.
     var repo: String? {
-        let remotes = project.remotes ?? []
+        let remotes = project?.remotes ?? []
         return (remotes.first { $0.name == "origin" } ?? remotes.first)?.url
     }
 
     var json: JSONValue {
-        var object: [String: JSONValue] = [
-            "host": .string(host.rawValue),
-            "project": .object(["id": .string(project.id.description), "name": .string(project.name), "path": .string(project.path)]),
-            "session": .object(["id": .string(session.id.description), "name": .string(session.name)]),
-            "path": .string(checkout.path),
-        ]
+        var object: [String: JSONValue] = ["host": .string(host.rawValue)]
+        if let project {
+            object["project"] = .object(["id": .string(project.id.description), "name": .string(project.name), "path": .string(project.path)])
+            object["path"] = .string(checkout.path)
+        }
+        if let session { object["session"] = .object(["id": .string(session.id.description), "name": .string(session.name)]) }
         if let repo { object["repo"] = .string(repo) }
         if let branch { object["branch"] = .string(branch) }
-        if let sessions {
-            let listed = PanelContextState.sessions(sessions, current: session.id, in: project)
+        if let sessions, let project {
+            let listed = PanelContextState.sessions(sessions, current: session?.id, in: project)
             object["sessions"] = .array(listed.entries)
             if listed.truncated { object["sessionsTruncated"] = .bool(true) }
         }
-        if tabs {
+        if tabs, let session {
             let listed = PanelContextState.tabs(of: session)
             object["tabs"] = .array(listed.entries)
             if listed.truncated { object["tabsTruncated"] = .bool(true) }
@@ -46,14 +47,16 @@ struct PanelContext: Sendable, Equatable {
     func environment(panel: PanelDefinition) -> [String: String] {
         var environment = [
             "PERCOLATOR_HOST": host.rawValue,
-            "PERCOLATOR_PROJECT_ID": project.id.description,
-            "PERCOLATOR_PROJECT": project.name,
-            "PERCOLATOR_PROJECT_PATH": project.path,
-            "PERCOLATOR_SESSION_ID": session.id.description,
-            "PERCOLATOR_PATH": checkout.path,
             "PERCOLATOR_PANEL": panel.name,
             "PERCOLATOR_PANEL_DIR": panel.folder.path,
         ]
+        if let project {
+            environment["PERCOLATOR_PROJECT_ID"] = project.id.description
+            environment["PERCOLATOR_PROJECT"] = project.name
+            environment["PERCOLATOR_PROJECT_PATH"] = project.path
+            environment["PERCOLATOR_PATH"] = checkout.path
+        }
+        if let session { environment["PERCOLATOR_SESSION_ID"] = session.id.description }
         if let repo { environment["PERCOLATOR_REPO"] = repo }
         if let branch { environment["PERCOLATOR_BRANCH"] = branch }
         return environment
@@ -63,6 +66,12 @@ struct PanelContext: Sendable, Equatable {
 /// What a good run printed: its validated tree and the tail of its standard error.
 struct PanelRunOutput: Sendable, Equatable {
     var tree: PanelTree
+    var stderr: String?
+}
+
+/// What a good `choices` run printed (#1569), and the tail of its standard error.
+struct PanelChoicesOutput: Sendable, Equatable {
+    var options: [PanelOption]
     var stderr: String?
 }
 
@@ -81,6 +90,8 @@ struct PanelRunner: Sendable {
     static let outputLimit = 1024 * 1024
     /// How much of standard error a failure keeps (its tail).
     static let stderrTail = 4 * 1024
+    /// The most choices a `choices` run may list (#1569).
+    static let maxChoices = 500
 
     let processes: ProcessRunner
     /// The daemon's environment for the program (`PATH` included).
@@ -106,9 +117,9 @@ struct PanelRunner: Sendable {
     }
 
     /// `<cacheRoot>/host/<name>` for host and bundled panels, `<cacheRoot>/project-<project>/<name>` for a project's.
-    func cache(for panel: PanelDefinition, project: Project) -> URL? {
+    func cache(for panel: PanelDefinition, project: Project?) -> URL? {
         guard let cacheRoot else { return nil }
-        let scope = panel.source == .project ? "project-\(project.id.local)" : "host"
+        let scope = if panel.source == .project, let project { "project-\(project.id.local)" } else { "host" }
         return cacheRoot.appending(path: scope, directoryHint: .isDirectory).appending(path: panel.name, directoryHint: .isDirectory)
     }
 
@@ -116,9 +127,25 @@ struct PanelRunner: Sendable {
         _ panel: PanelDefinition, manifest: PanelManifest, event: JSONValue, state: [String: JSONValue]?, saved: [[String: JSONValue]] = [],
         props: [String: JSONValue]?, context: PanelContext
     ) async throws -> PanelRunOutput {
+        let printed = try await output(of: panel, manifest: manifest, event: event, state: state, props: manifest.props(saved: saved, own: props), context: context)
+        return PanelRunOutput(tree: try Self.tree(from: printed.stdout, manifest: manifest, stderr: printed.stderr), stderr: printed.stderr)
+    }
+
+    /// The choices of a prop (#1569): the same run with a `choices` event, whose program prints options instead of a tree.
+    func choices(
+        _ panel: PanelDefinition, manifest: PanelManifest, event: JSONValue, state: [String: JSONValue]? = nil, props: [String: JSONValue], context: PanelContext
+    ) async throws -> PanelChoicesOutput {
+        let printed = try await output(of: panel, manifest: manifest, event: event, state: state, props: props, context: context)
+        return PanelChoicesOutput(options: try Self.options(from: printed.stdout, manifest: manifest, stderr: printed.stderr), stderr: printed.stderr)
+    }
+
+    /// One run of the program: its standard output, whole, and the tail of its standard error.
+    private func output(
+        of panel: PanelDefinition, manifest: PanelManifest, event: JSONValue, state: [String: JSONValue]?, props: [String: JSONValue], context: PanelContext
+    ) async throws -> (stdout: Data, stderr: String?) {
         var input: [String: JSONValue] = ["event": event, "context": context.json]
         input["state"] = .object(state ?? [:])
-        input["props"] = .object(manifest.props(saved: saved, own: props))
+        input["props"] = .object(props)
         let stdin = try JSONEncoder().encode(JSONValue.object(input))
         let runner = if let scriptRunner, manifest.run.first == Self.scriptRunnerName { await BlockingIO.runToCompletion(scriptRunner) } else { URL?.none }
         let (executable, arguments) = try Self.command(manifest.run, folder: panel.folder, scriptRunner: runner)
@@ -146,7 +173,7 @@ struct PanelRunner: Sendable {
         guard !captured.stdoutTruncated else {
             throw PanelRunFailure(message: "The panel printed more than \(Self.outputLimit / 1024) KB", stderr: stderr)
         }
-        return PanelRunOutput(tree: try Self.tree(from: captured.stdout, manifest: manifest, stderr: stderr), stderr: stderr)
+        return (captured.stdout, stderr)
     }
 
     /// The printed tree, validated: valid JSON, a known shape, the manifest's `panelAPI`, and no node, toolbar item,
@@ -174,6 +201,39 @@ struct PanelRunner: Sendable {
                 message: "The view tree has two cards with id \"\(repeated)\", and one has a detail", stderr: stderr, exitCode: 0)
         }
         return tree
+    }
+
+    /// The printed choices, validated: `{panelAPI, options: [{value, title, symbol}]}` with the manifest's `panelAPI`, at most
+    /// `maxChoices`, each with a value of its own and a one-line title.
+    static func options(from output: Data, manifest: PanelManifest, stderr: String?) throws(PanelRunFailure) -> [PanelOption] {
+        func failure(_ message: String) -> PanelRunFailure { PanelRunFailure(message: message, stderr: stderr, exitCode: 0) }
+        guard !output.isEmpty else { throw failure("The panel printed nothing") }
+        guard let printed = try? JSONDecoder().decode(JSONValue.self, from: output), let items = printed["options"]?.arrayValue else {
+            throw failure("The panel didn't print an object with options, a list of {value, title}")
+        }
+        guard printed["panelAPI"] == .number(Double(manifest.panelAPI)) else {
+            throw failure("The panel's choices need panelAPI \(manifest.panelAPI), as panel.json declares")
+        }
+        guard items.count <= maxChoices else { throw failure("The panel printed \(items.count) options; at most \(maxChoices) are shown") }
+        var options: [PanelOption] = []
+        var values: Set<String> = []
+        for (index, item) in items.enumerated() {
+            guard let value = item["value"]?.stringValue, let title = item["title"]?.stringValue.flatMap(choiceTitle) else {
+                throw failure("options[\(index)] isn't a {value, title} of text, with a title of one line and at most 200 characters")
+            }
+            guard values.insert(value).inserted else { throw failure("The panel printed two options with value \"\(value)\"") }
+            options.append(PanelOption(value: value, title: title, symbol: item["symbol"]?.stringValue.flatMap { PanelManifest.clean($0, limit: 100) }))
+        }
+        return options
+    }
+
+    /// One line of at most 200 characters. Joined emoji and direction marks stay: titles are names from elsewhere.
+    private static func choiceTitle(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let refused: Set<Unicode.GeneralCategory> = [.control, .lineSeparator, .paragraphSeparator]
+        guard !trimmed.isEmpty, trimmed.count <= 200, !trimmed.unicodeScalars.contains(where: { refused.contains($0.properties.generalCategory) })
+        else { return nil }
+        return trimmed
     }
 
     /// `run[0]`: `percolator-panels` is the bundled script runner; another bare name goes through `/usr/bin/env` (its

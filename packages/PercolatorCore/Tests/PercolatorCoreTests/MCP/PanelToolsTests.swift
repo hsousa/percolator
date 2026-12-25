@@ -83,6 +83,18 @@ import PercolatorProtocol
         #expect(text.contains(#"    prop "unread" (text) = 3"#), "\(text)")
     }
 
+    /// #1569: the choices a program listed are untrusted text, and a prop that has them says how to try them.
+    @Test func aChecksChoicesAreListedQuotedAndCapped() {
+        let few = PanelTools.describe(PanelCheckResult(milliseconds: 5, options: [PanelOption(value: "v\n1", title: "Backlog")]), name: "prs")
+        #expect(few == "\"prs\" ran in 5 ms and listed 1 choice.\n\(PanelTools.untrusted)\n  \"v 1\" titled \"Backlog\"", "\(few)")
+        let many = (0..<(PanelTools.maxListedChoices + 3)).map { PanelOption(value: "\($0)", title: "T") }
+        #expect(PanelTools.describe(PanelCheckResult(options: many), name: "prs").hasSuffix("  ... 3 more"))
+        #expect(PanelTools.describe(PanelCheckResult(options: []), name: "prs").contains("listed 0 choices"))
+        var info = PanelInfo(name: "prs", source: .host, folder: "/h/prs")
+        info.propFields = [PanelProp(name: "view", defaultValue: .string(""), choices: PanelPropChoices())]
+        #expect(PanelTools.describe([info]).contains("its program lists choices (panel_check with a choices event)"))
+    }
+
     @Test func anUnavailableContextFailsEveryToolNamingTheVariable() async {
         let harness = MCPHarness(registry: .panel(), context: MCPLaunch.context(environment: [:]))
         for (id, name) in Self.panelToolNames.enumerated() {

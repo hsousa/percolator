@@ -3,7 +3,7 @@ import PercolatorProtocol
 import XCTest
 
 /// Settings > Panels (#1429): the host's pane lists its panels, a panel's page writes and removes its refresh override,
-/// overrides of a panel that is gone are listed and removed; its silent props are set and reset (#1486); a project's page lists its own panels and approves one.
+/// overrides of a panel that is gone are listed and removed; its silent props are set and reset (#1486), or picked from its program's choices (#1569); a project's page lists its own panels and approves one.
 final class PanelSettingsUITests: PercolatorUITestCase {
     private func installPanel(_ name: String, in root: URL, capabilities: String = "[]", props: String = "{}") throws {
         let folder = root.appending(path: name, directoryHint: .isDirectory)
@@ -99,6 +99,84 @@ final class PanelSettingsUITests: PercolatorUITestCase {
         }
         try await waitForProps(nil)
         XCTAssertEqual(limit.value as? String, "10", "the default isn't shown again")
+    }
+
+    /// #1569: a prop's choices come from the panel's program, reload when the prop they depend on changes, take a typed value,
+    /// and a failed load leaves a field and Retry.
+    func testAPropsChoicesComeFromThePanelsProgram() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let folder = daemon.home.appending(path: "panels/board", directoryHint: .isDirectory)
+        let broken = folder.appending(path: "broken")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try #"""
+        input=$(cat)
+        case "$input" in *'"kind":"choices"'*) ;; *) echo '{}'; exit 0 ;; esac
+        if [ -f "$PERCOLATOR_PANEL_DIR/broken" ]; then echo "no network" >&2; exit 1; fi
+        case "$input" in
+          *'"prop":"project"'*) echo '{"panelAPI":1,"options":[{"value":"a","title":"Alpha"},{"value":"b","title":"Beta"}]}' ;;
+          *'"project":"b"'*) echo '{"panelAPI":1,"options":[{"value":"b1","title":"Beta roadmap"}]}' ;;
+          *) echo '{"panelAPI":1,"options":[{"value":"a1","title":"Alpha roadmap"}]}' ;;
+        esac
+        """#.write(to: folder.appending(path: "board.sh"), atomically: true, encoding: .utf8)
+        try #"""
+        {"panelAPI":1,"capabilities":[],"title":"Board","run":["/bin/sh","-c","exec /bin/sh \"$PERCOLATOR_PANEL_DIR/board.sh\""],
+         "props":{"project":{"default":"a","label":"Project","choices":true},"view":{"default":"a1","label":"View","choices":{"dependsOn":["project"]}}}}
+        """#.write(to: folder.appending(path: "panel.json"), atomically: true, encoding: .utf8)
+        func waitForBoard(_ props: [String: JSONValue]) async throws {
+            _ = try await daemon.poll("panels.props.board = \(props)", timeout: .seconds(10)) {
+                try await self.hostSettings()?.panelProps?["board"] == props ? true : nil
+            }
+        }
+        launchApp()
+        openSettings(tab: "Panels", pane: "panels-pane")
+        let row = element("panel-settings-row-board")
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "the panel isn't listed")
+        row.click()
+
+        let project = app.popUpButtons["panel-settings-prop-project"].firstMatch
+        let view = app.popUpButtons["panel-settings-prop-view"].firstMatch
+        XCTAssertTrue(waitForText("Alpha", in: project), "the project's title isn't shown: \(text(of: project))")
+        XCTAssertTrue(waitForText("Alpha roadmap", in: view), "the view's title isn't shown: \(text(of: view))")
+        attach("choices")
+        project.click()
+        app.menuItems["Beta"].click()
+        try await waitForBoard(["project": .string("b")])
+        // The saved view isn't among the new project's: it stays, as it is.
+        XCTAssertTrue(waitForText("a1", in: view), "the unlisted value isn't shown as it is: \(text(of: view))")
+        view.click()
+        app.menuItems["Beta roadmap"].click()
+        try await waitForBoard(["project": .string("b"), "view": .string("b1")])
+
+        view.click()
+        app.menuItems["Other…"].click()
+        let field = app.textFields["panel-settings-prop-view"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "Other… shows no field")
+        field.click()
+        field.typeKey("a", modifierFlags: .command)
+        field.typeText("typed\r")
+        try await waitForBoard(["project": .string("b"), "view": .string("typed")])
+        element("panel-settings-prop-view-choices-show").click()
+        XCTAssertTrue(waitForText("typed", in: view), "the typed value isn't in the menu: \(text(of: view))")
+
+        try Data().write(to: broken)
+        project.click()
+        app.menuItems["Alpha"].click()
+        let problem = element("panel-settings-prop-view-choices-problem")
+        XCTAssertTrue(problem.waitForExistence(timeout: 10), "the failed load isn't shown")
+        XCTAssertTrue(text(of: problem).contains("no network"), "the reason isn't shown: \(text(of: problem))")
+        XCTAssertTrue(field.exists, "a failed load leaves no field")
+        attach("choices failed")
+        try FileManager.default.removeItem(at: broken)
+        element("panel-settings-prop-view-choices-retry").click()
+        XCTAssertTrue(view.waitForExistence(timeout: 10), "Retry didn't bring the choices back")
+        XCTAssertTrue(waitGone(problem), "the failure stayed")
+    }
+
+    private func waitForText(_ text: String, in element: XCUIElement, timeout: TimeInterval = 10) -> Bool {
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate { [weak self] _, _ in
+            MainActor.assumeIsolated { element.exists && self?.text(of: element) == text }
+        }, object: nil)
+        return XCTWaiter().wait(for: [shown], timeout: timeout) == .completed
     }
 
     private func waitForProps(_ props: [String: JSONValue]?) async throws {

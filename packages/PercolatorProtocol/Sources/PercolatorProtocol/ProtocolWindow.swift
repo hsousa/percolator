@@ -91,6 +91,7 @@ public struct ProtocolFeature: Hashable, Sendable {
         ProtocolFeature(method: "mergeQueue.forgetConsent", since: 235),
         ProtocolFeature(method: "mergeQueue.setArchiveWhenLanded", since: 235),
         ProtocolFeature(method: "mergeQueue.updateFolder", since: 237),
+        ProtocolFeature(method: "panel.choices", since: 238),
     ]
 
     /// Whether a peer speaking `peerVersion` knows `method`: true for any method without an entry in `table`.

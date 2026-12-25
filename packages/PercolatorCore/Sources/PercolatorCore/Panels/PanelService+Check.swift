@@ -41,47 +41,22 @@ extension PanelService {
             throw ProtocolError(code: .invalidRequest, message: "A panel event is an object with a string kind")
         }
         let (session, project, checkout) = try await place(params.sessionID)
-        let catalog = catalog
-        let name = params.panel
-        let lookup = await BlockingIO.runToCompletion { () -> (PanelDefinition?, String?) in
-            guard let definition = catalog.definition(named: name, checkout: checkout) else { return (nil, nil) }
-            guard definition.source == .project else { return (definition, nil) }
-            return (definition, try? PanelFolderHash.hash(of: definition.folder))
-        }
-        guard let definition = lookup.0 else { throw Self.notFound(name) }
-        let manifest: PanelManifest
-        switch definition.manifest {
-        case .success(let parsed):
-            manifest = parsed
-        case .failure(let error):
-            return PanelCheckResult(error: PanelRunError(message: error.message, at: now()), problem: error.isNewerAPI ? .needsNewer : nil)
-        }
-        if definition.source == .project {
-            guard let hash = lookup.1 else {
-                return PanelCheckResult(error: PanelRunError(message: "Couldn't read the panel's folder", at: now()))
-            }
-            let approved = project.trustedPanels?[definition.name]
-            guard approved == hash else {
-                return PanelCheckResult(
-                    approval: PanelApproval(
-                        panel: definition.name, path: definition.folder.path, hash: hash, changed: approved != nil, capabilities: manifest.capabilities))
-            }
+        let (definition, manifest): (PanelDefinition, PanelManifest)
+        switch try await ready(params.panel, project: project, checkout: checkout) {
+        case .run(let found, let parsed): (definition, manifest) = (found, parsed)
+        case .refused(let refusal): return PanelCheckResult(error: refusal.error, approval: refusal.approval, problem: refusal.problem)
         }
         let context = await context(manifest: manifest, session: session, project: project, checkout: checkout)
+        if fields["kind"] == .string(Self.choicesEvent) {
+            return try await checkChoices(params, event: event, definition: definition, manifest: manifest, project: project, context: context)
+        }
         let runner = runner
-        // Checked after the awaits above: `stop()` may have run during them, and it waits only for the checks it holds.
-        guard !stopped else { throw ProtocolError(code: .unsupported, message: "Percolator is stopping") }
         let started = Self.instant(clock)
-        let id = UUID()
         let scope = PanelScope(definition, in: project.id)
         let saved = savedProps(for: definition.name, in: scope, of: project)
-        let run = Task { [state = params.state, props = params.props] in
+        let result = try await outsideTabs { [state = params.state, props = params.props] in
             try await runner.run(definition, manifest: manifest, event: event, state: state, saved: saved, props: props, context: context)
         }
-        checks[id] = run
-        let result = await withTaskCancellationHandler { await run.result } onCancel: { run.cancel() }
-        checks[id] = nil
-        if case .failure(let error) = result, error is CancellationError { throw CancellationError() }
         let milliseconds = Self.milliseconds(since: started, on: clock)
         // A check is the panel's newest run too (#1429).
         switch result {
@@ -106,6 +81,26 @@ extension PanelService {
             let failed = PanelRunError(message: error.localizedDescription, at: now())
             recordRun(definition.name, scope: scope, PanelLastRun(at: failed.at, milliseconds: milliseconds, error: failed))
             return PanelCheckResult(error: failed, milliseconds: milliseconds)
+        }
+    }
+
+    /// A check's `choices` event (#1569): the prop's choices as `panel.choices` gets them, over the values in force.
+    private func checkChoices(
+        _ params: PanelCheckParams, event: JSONValue, definition: PanelDefinition, manifest: PanelManifest, project: Project, context: PanelContext
+    ) async throws -> PanelCheckResult {
+        try Self.requireChoices(event["prop"]?.stringValue ?? "", in: manifest, of: definition.name)
+        let props = manifest.props(saved: savedProps(for: definition.name, in: PanelScope(definition, in: project.id), of: project), own: params.props)
+        let runner = runner
+        let started = Self.instant(clock)
+        let result = try await outsideTabs { [state = params.state] in
+            try await runner.choices(definition, manifest: manifest, event: event, state: state, props: props, context: context)
+        }
+        let milliseconds = Self.milliseconds(since: started, on: clock)
+        switch result {
+        case .success(let output): return PanelCheckResult(stderr: output.stderr, milliseconds: milliseconds, options: output.options)
+        case .failure(let failure):
+            let error = runError(of: failure)
+            return PanelCheckResult(error: error, stderr: error.stderr, milliseconds: milliseconds)
         }
     }
 

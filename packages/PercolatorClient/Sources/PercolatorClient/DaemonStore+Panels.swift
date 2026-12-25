@@ -73,6 +73,20 @@ extension DaemonStore {
         }
     }
 
+    /// `panel.choices` (#1569): the choices `panel`'s program lists for `prop`, given the settings form's `values`: in `session`, else in
+    /// `project`'s root checkout, else on the host. The program runs once; no tab changes. `unsupported` before 238.
+    public func panelChoices(
+        session: SessionID? = nil, project: ProjectID? = nil, panel: String, prop: String, values: [String: JSONValue], ask: PanelChoicesAsk
+    ) async throws -> PanelChoices {
+        let request = Request.panelChoices(PanelChoicesParams(sessionID: session, projectID: project, panel: panel, prop: prop, values: values, ask: ask))
+        let response = if let session { try await send(request, holdingTopicOf: session) } else { try await send(request) }
+        switch response {
+        case .panelChoices(let choices): return choices
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
     /// `panel.trust` from Settings (#1429): approves `project`'s own panel `panel` at the `hash` its catalog row showed.
     /// `panelUntrusted`: it changed since, list again. Only ever from the person's own click or tap.
     public func trustPanel(project: ProjectID, panel: String, hash: String) async throws {

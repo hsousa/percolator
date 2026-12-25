@@ -107,7 +107,7 @@ actor PanelService {
     /// Set by `stop()`: nothing runs or is watched after it.
     private(set) var stopped = false
     /// Each `panel.check` program in flight, for `stop()` to end (#1426).
-    var checks: [UUID: Task<PanelRunOutput, any Error>] = [:]
+    var checks: [UUID: OutsideRun] = [:]
     /// The Mac apps that draw `panel.check` pictures (#1427, ADR 0052); `DaemonServer` adds and removes them.
     nonisolated let renderers: PanelRenderers
     private let log = Logger(subsystem: "dev.percolator.daemon", category: "panels")
@@ -304,7 +304,7 @@ actor PanelService {
         watches.removeAll()
         for task in tasks { await task.value }
         for work in callbacks { _ = await work.value }
-        for check in checking { _ = await check.result }
+        for check in checking { await check.ended() }
     }
 
     // MARK: - Runs
@@ -820,11 +820,11 @@ actor PanelService {
 
     /// A run's `context`: where it runs, plus the state its manifest's `context` declares (#1479).
     /// `session` may have been read a while ago: its tabs are read again here.
-    func context(manifest: PanelManifest, session: Session, project: Project, checkout: URL) async -> PanelContext {
-        var context = PanelContext(host: hostID, project: project, session: session, checkout: checkout, branch: Self.branch(of: session))
+    func context(manifest: PanelManifest, session: Session?, project: Project?, checkout: URL) async -> PanelContext {
+        var context = PanelContext(host: hostID, project: project, session: session, checkout: checkout, branch: session.flatMap(Self.branch(of:)))
         let fields = manifest.contextFields
-        if fields.contains(.sessions) { context.sessions = await store.sessions(in: project.id) }
-        if fields.contains(.tabs) {
+        if fields.contains(.sessions), let project { context.sessions = await store.sessions(in: project.id) }
+        if fields.contains(.tabs), let session {
             context.tabs = true
             context.session = await store.session(session.id) ?? session
         }

@@ -248,6 +248,8 @@ public enum Request: Sendable, Equatable {
     case panelResetToBundled(PanelBundledParams)
     /// `panel.check` (209, #1426): one run of a panel without a tab; never a verb. Result: .panelChecked.
     case panelCheck(PanelCheckParams)
+    /// `panel.choices` (238, #1569): one run that prints a prop's choices for the settings form. Person only. Result: .panelChoices.
+    case panelChoices(PanelChoicesParams)
     /// `panel.render.answer` (211, #1427, ADR 0052): a Mac app's picture for the `panel.render` it was sent. Person only.
     /// Result: .accepted.
     case panelRenderAnswer(PanelRenderAnswerParams)
@@ -545,6 +547,7 @@ public enum Request: Sendable, Equatable {
         case .panelCatalog: "panel.catalog"
         case .panelCustomize: "panel.customize"
         case .panelCompare: "panel.compare"
+        case .panelChoices: "panel.choices"
         case .panelKeepCustomized: "panel.keepCustomized"
         case .panelResetToBundled: "panel.resetToBundled"
         case .panelCheck: "panel.check"
@@ -773,6 +776,7 @@ public enum Request: Sendable, Equatable {
         case .panelCatalog(let params): try container.encode(params, forKey: key)
         case .panelCustomize(let params): try container.encode(params, forKey: key)
         case .panelCompare(let params): try container.encode(params, forKey: key)
+        case .panelChoices(let params): try container.encode(params, forKey: key)
         case .panelKeepCustomized(let params): try container.encode(params, forKey: key)
         case .panelResetToBundled(let params): try container.encode(params, forKey: key)
         case .panelCheck(let params): try container.encode(params, forKey: key)
@@ -982,6 +986,7 @@ public enum Request: Sendable, Equatable {
         case "panel.catalog": .panelCatalog(try container.decode(PanelCatalogParams.self, forKey: key))
         case "panel.customize": .panelCustomize(try container.decode(PanelBundledParams.self, forKey: key))
         case "panel.compare": .panelCompare(try container.decode(PanelBundledParams.self, forKey: key))
+        case "panel.choices": .panelChoices(try container.decode(PanelChoicesParams.self, forKey: key))
         case "panel.keepCustomized": .panelKeepCustomized(try container.decode(PanelKeepCustomizedParams.self, forKey: key))
         case "panel.resetToBundled": .panelResetToBundled(try container.decode(PanelBundledParams.self, forKey: key))
         case "panel.check": .panelCheck(try container.decode(PanelCheckParams.self, forKey: key))
@@ -1210,6 +1215,8 @@ public enum Response: Sendable, Equatable {
     case panelChecked(PanelCheckResult)
     /// Added in 224 (#1430): `panel.compare`.
     case panelComparison(PanelComparison)
+    /// `panel.choices`' answer. Added in 238 (#1569).
+    case panelChoices(PanelChoices)
     /// Added in 235 (#1591).
     case mergeQueueTicket(MergeQueueTicket)
     case mergeQueueLog(MergeQueueLog)
@@ -1323,6 +1330,7 @@ public enum Response: Sendable, Equatable {
         case .panels(let value): try put("panels", value)
         case .panelChecked(let value): try put("panelChecked", value)
         case .panelComparison(let value): try put("panelComparison", value)
+        case .panelChoices(let value): try put("panelChoices", value)
         case .mergeQueueTicket(let value): try put("mergeQueueTicket", value)
         case .mergeQueueLog(let value): try put("mergeQueueLog", value)
         case .accounts(let value): try put("accounts", value)
@@ -1421,6 +1429,7 @@ public enum Response: Sendable, Equatable {
         case "panels": .panels(try container.decode([PanelInfo].self, forKey: key))
         case "panelChecked": .panelChecked(try container.decode(PanelCheckResult.self, forKey: key))
         case "panelComparison": .panelComparison(try container.decode(PanelComparison.self, forKey: key))
+        case "panelChoices": .panelChoices(try container.decode(PanelChoices.self, forKey: key))
         case "mergeQueueTicket": .mergeQueueTicket(try container.decode(MergeQueueTicket.self, forKey: key))
         case "mergeQueueLog": .mergeQueueLog(try container.decode(MergeQueueLog.self, forKey: key))
         case "accounts": .accounts(try container.decode([Account].self, forKey: key))

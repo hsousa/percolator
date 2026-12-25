@@ -26,7 +26,7 @@ enum PanelContextState {
     static let maxTabs = 100
 
     /// The non-archived `sessions`, most recently active first (ties by id), at most `maxSessions`.
-    static func sessions(_ sessions: [Session], current: SessionID, in project: Project) -> (entries: [JSONValue], truncated: Bool) {
+    static func sessions(_ sessions: [Session], current: SessionID?, in project: Project) -> (entries: [JSONValue], truncated: Bool) {
         let live = sessions.filter { $0.status != .archived }.sorted {
             $0.lastActivityAt == $1.lastActivityAt ? $0.id.description < $1.id.description : $0.lastActivityAt > $1.lastActivityAt
         }

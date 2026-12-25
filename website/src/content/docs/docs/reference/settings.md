@@ -278,6 +278,9 @@ often, and shows its last run with its output and any warnings. A bundled panel'
 **Customize**, and your copy's page **Compare** and **Reset to Bundled**; see
 [Customize a bundled panel](/percolator/docs/guides/panels/#customize-a-bundled-panel).
 
+Some props offer a menu of choices that the panel's own program lists when the page opens. **Other…** takes a value that isn't
+listed, and if the list can't load the page says why, with **Retry**, and shows a text field.
+
 A panel's tab opens the same settings: **Settings…** in its menu, or a button the panel offers. In a project, **Save changes
 to** picks the file: **Only Me** writes `.percolator.local.json`, **Shared** writes `.percolator.json` and **This Mac** writes
 the global file. Each row says where its value comes from, and **Reset** removes the key from the file you are changing.

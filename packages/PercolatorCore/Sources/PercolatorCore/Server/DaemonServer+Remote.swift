@@ -435,6 +435,7 @@ extension Request {
         case .panelRefresh(let target): target.sessionID
         case .panelList(let params): params.sessionID
         case .panelCheck(let params): params.sessionID
+        case .panelChoices(let params): params.sessionID
         default: nil
         }
     }

@@ -95,25 +95,53 @@ struct PanelPropsSections: View {
     var tab: [String: JSONValue]?
     let editable: Bool
     let run: PanelSettingsRun
+    @State private var choices: PanelPropChoicesModel
+
+    init(
+        info: PanelInfo, model: PanelSettingsModel, settings: PanelSettingsValues, level: PanelSettingsPresentation.Level,
+        tab: [String: JSONValue]? = nil, editable: Bool, run: @escaping PanelSettingsRun
+    ) {
+        self.info = info
+        self.model = model
+        self.settings = settings
+        self.level = level
+        self.tab = tab
+        self.editable = editable
+        self.run = run
+        _choices = State(initialValue: PanelPropChoicesModel(model: model))
+    }
+
+    /// What a row with choices asks its panel for them with.
+    private struct Asked: Equatable {
+        var info: PanelInfo
+        var rows: [PanelSettingsPresentation.PropRow]
+    }
 
     var body: some View {
         let rows = PanelSettingsPresentation.propRows(info, scope: model.scope, level: level, settings: settings, tab: tab)
         if !rows.isEmpty {
             Section {
                 ForEach(rows) { row in
-                    PanelPropEditor(row: row, editable: editable) { [level] value, refused in
-                        run("props.\(row.id)") { [model] in
-                            do {
-                                try await model.setProp(info.name, row.id, value, at: level)
-                            } catch {
-                                refused()
-                                throw error
+                    PanelPropEditor(
+                        row: row, editable: editable, choices: choices.states[row.id], retry: { choices.retry(row.id) },
+                        write: { [level] value, refused in
+                            run("props.\(row.id)") { [model] in
+                                do {
+                                    try await model.setProp(info.name, row.id, value, at: level)
+                                } catch {
+                                    refused()
+                                    throw error
+                                }
                             }
-                        }
-                    }
+                        })
                     // A panel changed to another kind of prop starts a new editor, as does another level: text left in a field
                     // goes to the level it was typed at.
                     .id("\(level.rawValue) \(row.id) \(row.prop.kind.rawValue)")
+                    // From the row, so nothing runs before a form shows it; the model asks once for the same values.
+                    .onChange(of: row.prop.choices == nil ? nil : Asked(info: info, rows: rows), initial: true) { old, asked in
+                        // Also when the prop stops listing them: its old menu goes.
+                        if old != nil || asked != nil { choices.update(info, rows: rows) }
+                    }
                 }
             } header: {
                 Text(loc("Props"))
@@ -146,24 +174,31 @@ struct PanelPropsSections: View {
 }
 
 /// One prop edited as its kind, with where its value comes from and Reset while the edited level sets one. A picker or toggle
-/// writes at once; a text on Return, leaving the field or the page; a textarea on leaving. Text that can't be the prop's value
-/// stays, unsent, with why.
+/// writes at once, as does a pick from the choices the panel's program lists (#1569); a text on Return, leaving the field or the
+/// page; a textarea on leaving. Text that can't be the prop's value stays, unsent, with why.
 struct PanelPropEditor: View {
     let row: PanelSettingsPresentation.PropRow
     let editable: Bool
+    /// The choices the panel's program lists; nil: a plain field.
+    let choices: PanelPropChoicesModel.State?
+    let retry: @MainActor () -> Void
     /// Writes a value (nil = the default again); `refused` runs when the daemon refuses it.
     let write: @MainActor (_ value: JSONValue?, _ refused: @escaping @MainActor () -> Void) -> Void
     @State private var draft: PanelPropDraft
     @State private var id = UUID()
+    /// Other… was chosen: any text can be typed.
+    @State private var isTyping = false
     @FocusState private var focused: Bool
     @Environment(\.panelSettingsDrafts) private var drafts
 
     init(
-        row: PanelSettingsPresentation.PropRow, editable: Bool,
+        row: PanelSettingsPresentation.PropRow, editable: Bool, choices: PanelPropChoicesModel.State? = nil, retry: @escaping @MainActor () -> Void = {},
         write: @escaping @MainActor (_ value: JSONValue?, _ refused: @escaping @MainActor () -> Void) -> Void
     ) {
         self.row = row
         self.editable = editable
+        self.choices = choices
+        self.retry = retry
         self.write = write
         _draft = State(initialValue: PanelPropDraft(row))
     }
@@ -173,6 +208,7 @@ struct PanelPropEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             control.disabled(!editable)
+            choicesNote
             if let problem = draft.problem {
                 Text(verbatim: problem).font(.caption).foregroundStyle(.statusError).accessibilityIdentifier("\(identifier)-problem")
             }
@@ -180,8 +216,8 @@ struct PanelPropEditor: View {
                 Text(verbatim: help).font(.caption).foregroundStyle(.secondary)
             }
             PanelSettingSource(
-                identifier: identifier, source: row.source, waiting: row.waiting.map(PanelProp.text(of:)),
-                overridden: row.override.map { ($0.by, PanelProp.text(of: $0.value)) }, isSet: row.isSet, editable: editable, reset: reset)
+                identifier: identifier, source: row.source, waiting: row.waiting.map(shown),
+                overridden: row.override.map { ($0.by, shown($0.value)) }, isSet: row.isSet, editable: editable, reset: reset)
         }
         .onChange(of: row.value) { _, value in draft.follow(value, isEditing: focused) }
         // The sheet's Done sends what is typed before it closes.
@@ -193,12 +229,7 @@ struct PanelPropEditor: View {
     @ViewBuilder private var control: some View {
         switch row.prop.kind {
         case .text:
-            #if os(iOS)
-            // iOS draws a field's title only while it is empty.
-            LabeledContent { field.multilineTextAlignment(.trailing) } label: { Text(verbatim: row.prop.title) }
-            #else
-            field
-            #endif
+            if let options = listed, !isTyping { choicesPicker(options) } else { textField }
         case .textarea:
             Text(verbatim: row.prop.title)
             TextEditor(text: $draft.draft.text)
@@ -217,6 +248,81 @@ struct PanelPropEditor: View {
             Toggle(row.prop.title, isOn: Binding(get: { row.value.boolValue ?? false }, set: { write(.bool($0)) {} }))
                 .accessibilityIdentifier(identifier)
         }
+    }
+
+    /// The options to pick from: none yet while they load, nil where only the field helps.
+    private var listed: [PanelOption]? {
+        switch choices {
+        case .loading: []
+        case .loaded(let options): options
+        case .failed, nil: nil
+        }
+    }
+
+    private func shown(_ value: JSONValue) -> String { PanelPropChoicesText.title(of: PanelProp.text(of: value), in: listed ?? []) }
+
+    private func choicesPicker(_ options: [PanelOption]) -> some View {
+        let current = PanelProp.text(of: row.value)
+        let selection = Binding(get: { PanelPropPick.value(current) }, set: { (pick: PanelPropPick) in
+            switch pick {
+            case .value(let value): if value != current { write(.string(value)) {} }
+            case .other:
+                isTyping = true
+                focused = true
+            }
+        })
+        return Picker(row.prop.title, selection: selection) {
+            ForEach(PanelPropChoicesText.items(options, current: current), id: \.value) { option in
+                Group {
+                    if let symbol = option.symbol { Label(option.title, systemImage: symbol) } else { Text(verbatim: option.title) }
+                }
+                .tag(PanelPropPick.value(option.value))
+            }
+            Divider()
+            Text(loc("Other…")).tag(PanelPropPick.other)
+        }
+        .accessibilityIdentifier(identifier)
+    }
+
+    /// Under the control: that the choices load, why they didn't (Retry), or the way back to them from typing.
+    @ViewBuilder private var choicesNote: some View {
+        switch choices {
+        case .loading:
+            HStack(spacing: Spacing.xs) {
+                ProgressView().controlSize(.mini)
+                Text(loc("Loading choices…"))
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("\(identifier)-choices-loading")
+        case .failed(let failure):
+            HStack(alignment: .firstTextBaseline) {
+                Text(verbatim: PanelPropChoicesText.problem(failure)).foregroundStyle(.statusError).lineLimit(5).textSelection(.enabled)
+                    .accessibilityIdentifier("\(identifier)-choices-problem")
+                Spacer()
+                Button(loc("Retry"), action: retry).buttonStyle(.borderless).accessibilityIdentifier("\(identifier)-choices-retry")
+            }
+            .font(.caption)
+        case .loaded(let options):
+            if isTyping {
+                Button(loc("Show Choices")) { isTyping = false }
+                    .buttonStyle(.borderless).font(.caption).accessibilityIdentifier("\(identifier)-choices-show")
+            } else if options.isEmpty {
+                Text(loc("The panel has no choices to offer.")).font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("\(identifier)-choices-none")
+            }
+        case nil: EmptyView()
+        }
+    }
+
+    @ViewBuilder private var textField: some View {
+        #if os(iOS)
+        // iOS draws a field's title only while it is empty.
+        LabeledContent { field.multilineTextAlignment(.trailing) } label: { Text(verbatim: row.prop.title) }
+        #else
+        field
+        #endif
     }
 
     private var field: some View {
@@ -242,6 +348,35 @@ struct PanelPropEditor: View {
     private func reset() {
         let sent = draft.reset(row)
         write(sent.value) { draft.refused(sent) }
+    }
+}
+
+/// What the menu of a prop with choices picks: a value, or typing one.
+private enum PanelPropPick: Hashable {
+    case value(String)
+    case other
+}
+
+/// The words and entries of a prop whose choices the panel's program lists (#1569).
+enum PanelPropChoicesText {
+    /// The menu's entries: a value in force that isn't listed comes first, as it is.
+    static func items(_ options: [PanelOption], current: String) -> [PanelOption] {
+        if options.contains(where: { $0.value == current }) { return options }
+        return [PanelOption(value: current, title: title(of: current, in: []))] + options
+    }
+
+    static func title(of value: String, in options: [PanelOption]) -> String {
+        options.first { $0.value == value }?.title ?? (value.isEmpty ? loc("Not set") : value)
+    }
+
+    static func problem(_ failure: PanelPropChoicesModel.Failure) -> String {
+        switch failure {
+        case .needsApproval: return loc("This panel changed. Approve it in its tab, then try again.")
+        case .request(let error): return loc("Couldn't load the choices. \(ErrorMessage.text(for: error))")
+        case .run(let error):
+            let stderr = error.stderr?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return stderr.isEmpty ? loc("Couldn't load the choices. \(error.message)") : loc("Couldn't load the choices. \(error.message): \(stderr)")
+        }
     }
 }
 

@@ -157,6 +157,7 @@ import Testing
         case .panelCatalog: "panel.catalog"
         case .panelCustomize: "panel.customize"
         case .panelCompare: "panel.compare"
+        case .panelChoices: "panel.choices"
         case .panelKeepCustomized: "panel.keepCustomized"
         case .panelResetToBundled: "panel.resetToBundled"
         case .panelCheck: "panel.check"
@@ -325,6 +326,7 @@ import Testing
         case .panels: "panels"
         case .panelChecked: "panelChecked"
         case .panelComparison: "panelComparison"
+        case .panelChoices: "panelChoices"
         case .mergeQueueTicket: "mergeQueueTicket"
         case .mergeQueueLog: "mergeQueueLog"
         case .accounts: "accounts"
@@ -686,6 +688,7 @@ import Testing
         235: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         236: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         237: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        238: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -832,6 +835,7 @@ import Testing
             .panelCatalog(PanelCatalogParams(projectID: ProjectID(host: session.id.host, local: "p"))),
             .panelCustomize(PanelBundledParams(panel: "p")),
             .panelCompare(PanelBundledParams(panel: "p")),
+            .panelChoices(PanelChoicesParams(panel: "p", prop: "x")),
             .panelKeepCustomized(PanelKeepCustomizedParams(panel: "p", version: "v")),
             .panelResetToBundled(PanelBundledParams(panel: "p")),
             .panelCheck(PanelCheckParams(sessionID: session.id, panel: "p")),
@@ -1006,6 +1010,7 @@ import Testing
             .panels([PanelInfo(name: "p", source: .host, folder: "/p")]),
             .panelChecked(PanelCheckResult()),
             .panelComparison(PanelComparison(panel: "p", version: "v", files: [])),
+            .panelChoices(PanelChoices(options: [])),
             .mergeQueueTicket(MergeQueueWireTests.ticket), .mergeQueueLog(MergeQueueWireTests.log),
             .accounts([]),
             .account(Account(id: "default", label: "Default", createdAt: Date(timeIntervalSince1970: 0))),
@@ -1345,6 +1350,7 @@ import Testing
         235: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         236: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         237: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        238: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1608,6 +1614,7 @@ extension WireSurfaceTests {
         235: [64, 96, 96],
         236: [64, 96, 96],
         237: [64, 96, 96],
+        238: [64, 96, 96],
     ]
 }
 

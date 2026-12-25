@@ -6,6 +6,24 @@ public enum PanelPropKind: String, Codable, Hashable, Sendable, CaseIterable {
     case text, textarea, picker, toggle
 }
 
+/// A prop whose choices the panel's program lists (`panel.json` `props.<name>.choices`, #1569): the settings form asks for them
+/// (`panel.choices`) when it shows, and again when one of `dependsOn` changes. Any text stays a value it takes. Added in 238.
+public struct PanelPropChoices: Codable, Hashable, Sendable {
+    /// The props whose values decide the choices.
+    public var dependsOn: [String]
+
+    public init(dependsOn: [String] = []) {
+        self.dependsOn = dependsOn
+    }
+
+    private enum CodingKeys: String, CodingKey { case dependsOn }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        dependsOn = container.decodeLossyList(String.self, forKey: .dependsOn) ?? []
+    }
+}
+
 /// One prop a panel's `panel.json` declares, for the form Open… shows and for Settings > Panels (ADR 0055). The value a run
 /// gets is the default, then the one set in Settings, then the tab's own. Added in 218 (#1486).
 public struct PanelProp: Codable, Hashable, Sendable, Identifiable {
@@ -24,11 +42,13 @@ public struct PanelProp: Codable, Hashable, Sendable, Identifiable {
     public var help: String?
     /// A picker's choices.
     public var options: [PanelOption]?
+    /// A text prop whose choices the program lists. Added in 238 (#1569).
+    public var choices: PanelPropChoices?
     public var id: String { name }
 
     public init(
         name: String, defaultValue: JSONValue, kind: PanelPropKind = .text, ask: Bool = false, label: String? = nil, help: String? = nil,
-        options: [PanelOption]? = nil
+        options: [PanelOption]? = nil, choices: PanelPropChoices? = nil
     ) {
         self.name = name
         self.defaultValue = defaultValue
@@ -37,9 +57,10 @@ public struct PanelProp: Codable, Hashable, Sendable, Identifiable {
         self.label = label
         self.help = help
         self.options = options
+        self.choices = choices
     }
 
-    private enum CodingKeys: String, CodingKey { case name, defaultValue = "default", kind, ask, label, help, options }
+    private enum CodingKeys: String, CodingKey { case name, defaultValue = "default", kind, ask, label, help, options, choices }
 
     /// Tolerant: an unknown kind reads `text`, a missing default null, a malformed optional field nil.
     public init(from decoder: any Decoder) throws {
@@ -51,6 +72,7 @@ public struct PanelProp: Codable, Hashable, Sendable, Identifiable {
         label = container.lossy(forKey: .label)
         help = container.lossy(forKey: .help)
         options = container.decodeLossyList(PanelOption.self, forKey: .options)
+        choices = container.lossy(forKey: .choices)
     }
 
     /// The label, else the name.
@@ -104,5 +126,70 @@ public struct PanelProp: Codable, Hashable, Sendable, Identifiable {
             if accepts(parsed) || (parsed == .null && defaultValue == .null) { return parsed }
         }
         return defaultValue == .null && kind == .text ? .string(text) : nil
+    }
+}
+
+/// `panel.choices`: runs `panel` once with `{"kind": "choices", "prop": prop}` and answers the choices it lists (#1569). The panel
+/// is the one in force in the session, else in the project's root checkout, else on the host (neither id: the program gets no
+/// project or session). At most one id. Draws nothing and runs no verb; a project panel the person hasn't approved doesn't run.
+/// Person only: never from a tool connection. Answered `.panelChoices`; an unknown panel fails `panelNotFound`, a prop without
+/// `choices` `invalidRequest`. Added in 238.
+public struct PanelChoicesParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID?
+    public var projectID: ProjectID?
+    public var panel: String
+    public var prop: String
+    /// The form's current values by prop; one that is missing or doesn't fit is the default.
+    public var values: [String: JSONValue]?
+    /// Which question of which form this is: it ends that form's older run for the prop. Nil ends none.
+    public var ask: PanelChoicesAsk?
+
+    public init(
+        sessionID: SessionID? = nil, projectID: ProjectID? = nil, panel: String, prop: String, values: [String: JSONValue]? = nil,
+        ask: PanelChoicesAsk? = nil
+    ) {
+        self.sessionID = sessionID
+        self.projectID = projectID
+        self.panel = panel
+        self.prop = prop
+        self.values = values
+        self.ask = ask
+    }
+}
+
+/// One question of a shown settings form. Added in 238 (#1569).
+public struct PanelChoicesAsk: Codable, Hashable, Sendable {
+    /// The form's own id, made by the client.
+    public var form: String
+    /// Grows with each question of the form.
+    public var number: Int
+
+    public init(form: String, number: Int) {
+        self.form = form
+        self.number = number
+    }
+}
+
+/// What a `panel.choices` run came to: exactly one is set. Added in 238 (#1569).
+public struct PanelChoices: Codable, Hashable, Sendable {
+    /// The choices, maybe none.
+    public var options: [PanelOption]?
+    public var error: PanelRunError?
+    /// A project panel waiting for the person's approval: nothing ran.
+    public var approval: PanelApproval?
+
+    public init(options: [PanelOption]? = nil, error: PanelRunError? = nil, approval: PanelApproval? = nil) {
+        self.options = options
+        self.error = error
+        self.approval = approval
+    }
+
+    private enum CodingKeys: String, CodingKey { case options, error, approval }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        options = container.decodeLossyList(PanelOption.self, forKey: .options)
+        error = container.lossy(forKey: .error)
+        approval = container.lossy(forKey: .approval)
     }
 }

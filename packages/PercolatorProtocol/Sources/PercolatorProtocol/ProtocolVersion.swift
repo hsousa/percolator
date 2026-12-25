@@ -376,7 +376,10 @@ public enum ProtocolVersion {
     /// 237: the project folder after a landing (#1605, ADR 0063): `mergeQueue.updateFolder` (person only),
     ///      `ProjectMergeQueue.folder` (`ProjectFolderStatus`, optional, lossy), `MergeQueueCommands.updatesProjectFolder`
     ///      (optional); `ProjectSettingKey.mergeQueueUpdatesFolder` (`.bool`)
-    public static let current = 237
+    /// 238: prop choices a panel's program supplies (#1569): `PanelProp.choices` (`PanelPropChoices`, optional, lossy);
+    ///      `panel.choices` (`PanelChoicesParams`, person only) -> `panelChoices` (`PanelChoices`); `PanelCheckResult.options`
+    ///      (optional, lossy) for a check with a `choices` event
+    public static let current = 238
     /// The first version whose daemon has a merge queue (#1591).
     public static let mergeQueue = 235
     /// The first version whose sidebar layout has spaces (#1579, ADR 0060).

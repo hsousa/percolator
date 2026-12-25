@@ -320,7 +320,7 @@ public struct RequestHandler: RequestHandling {
                 guard let files else { return .failure(ProtocolError(code: .invalidRequest, message: "File previews aren't available")) }
                 let path = try await files.previewPath(params.sessionID, path: params.path, touchedByCaller: (tool != nil))
                 return .previewTab(try await manager.openPreviewTab(path: path, region: params.region, in: params.sessionID))
-            case .panelOpen, .panelSetState, .panelView, .panelAct, .panelTrust, .panelRefresh, .panelList, .panelCheck, .panelRenderAnswer, .panelCatalog,
+            case .panelOpen, .panelSetState, .panelView, .panelAct, .panelTrust, .panelRefresh, .panelList, .panelCheck, .panelChoices, .panelRenderAnswer, .panelCatalog,
                  .panelCustomize, .panelCompare, .panelKeepCustomized, .panelResetToBundled:
                 return try await handlePanel(request, connection: connection)
             case .terminalOpen(let params): return .terminal(try await manager.openTerminal(params))

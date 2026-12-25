@@ -3,13 +3,13 @@ import PercolatorProtocol
 
 extension RequestHandler {
     static let readOnlyAgentCallback =
-        "This agent's permission mode only reads, so it can't run a panel's callback code: check open or state events, or ask the person"
+        "This agent's permission mode only reads, so it can't run a panel's callback code: check open, state or choices events, or ask the person"
 
     /// Why a tool's `panel.check` is refused, judged after `allows`; nil for any other request. A callback event runs the
-    /// program's own write code (a button's), so an agent whose mode only reads may check `open` and `state` events only.
+    /// program's own write code (a button's), so an agent whose mode only reads may check `open`, `state` and `choices` events only.
     func toolPanelCheckRefusal(_ request: Request, scope: ToolScope) async -> ProtocolError? {
         guard case .panelCheck(let params) = request, let kind = params.event?["kind"]?.stringValue,
-              kind != "open", kind != "state", await agentOnlyReads(scope) else { return nil }
+              kind != "open", kind != "state", kind != PanelService.choicesEvent, await agentOnlyReads(scope) else { return nil }
         return ProtocolError(code: .permissionDenied, message: Self.readOnlyAgentCallback)
     }
 
@@ -70,6 +70,9 @@ extension RequestHandler {
         case .panelCheck(let params):
             guard let panels else { return .failure(ProtocolError(code: .unsupported, message: "This host's Percolator can't run panels")) }
             return .panelChecked(try await panels.check(params))
+        case .panelChoices(let params):
+            guard let panels else { return .failure(ProtocolError(code: .unsupported, message: "This host's Percolator can't run panels")) }
+            return .panelChoices(try await panels.choices(params))
         case .panelRenderAnswer(let params):
             guard let panels else { return .failure(ProtocolError(code: .unsupported, message: "This host's Percolator can't run panels")) }
             guard let connection else { return .failure(ProtocolError(code: .invalidRequest, message: "No picture was asked of this caller")) }

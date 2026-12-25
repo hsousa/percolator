@@ -13,6 +13,8 @@ public final class PanelSettingsModel {
     public typealias Approve = @MainActor (_ panel: String, _ hash: String) async throws -> Void
     public typealias Customize = @MainActor (_ panel: String) async throws -> PanelInfo
     public typealias Reset = @MainActor (_ panel: String) async throws -> Void
+    /// Asks the panel's program for a prop's choices, given the form's values (#1569).
+    public typealias Choices = PanelPropChoicesModel.Ask
     public typealias Level = PanelSettingsPresentation.Level
     /// Writes one value to `level`'s file alone.
     public typealias SetSetting = @MainActor (_ panel: String, _ field: PanelSettingField, _ value: HostSettingValue, _ level: Level) async throws -> Void
@@ -34,11 +36,13 @@ public final class PanelSettingsModel {
     @ObservationIgnored private let setSetting: SetSetting
     @ObservationIgnored private let sendCustomize: Customize
     @ObservationIgnored private let sendReset: Reset
+    @ObservationIgnored private let sendChoices: Choices
 
     public init(
         scope: PanelSettingsPresentation.Scope, catalog: @escaping Catalog, hostCatalog: @escaping HostCatalog = { nil },
         approve: @escaping Approve, setSetting: @escaping SetSetting,
-        customize: @escaping Customize = { _ in throw ClientError.unexpectedResponse }, reset: @escaping Reset = { _ in throw ClientError.unexpectedResponse }
+        customize: @escaping Customize = { _ in throw ClientError.unexpectedResponse }, reset: @escaping Reset = { _ in throw ClientError.unexpectedResponse },
+        choices: @escaping Choices = { _, _, _, _ in throw ClientError.unexpectedResponse }
     ) {
         self.scope = scope
         self.catalog = catalog
@@ -47,10 +51,12 @@ public final class PanelSettingsModel {
         self.setSetting = setSetting
         sendCustomize = customize
         sendReset = reset
+        sendChoices = choices
     }
 
-    /// `listsHostPanels`: whether a project's page also lists the host's (the list does, one panel's page doesn't).
-    public convenience init(store: DaemonStore, scope: PanelSettingsPresentation.Scope, listsHostPanels: Bool = true) {
+    /// `listsHostPanels`: whether a project's page also lists the host's (the list does, one panel's page doesn't). `session`: the
+    /// one whose tab the settings were opened from; its panel lists the props' choices there.
+    public convenience init(store: DaemonStore, scope: PanelSettingsPresentation.Scope, listsHostPanels: Bool = true, session: SessionID? = nil) {
         let project: ProjectID? = if case .project(let id) = scope { id } else { nil }
         self.init(
             scope: scope,
@@ -72,7 +78,10 @@ public final class PanelSettingsModel {
                     try await store.setPanelSetting(id, panel: panel, field: field, shared: value)
                 }
             },
-            customize: { try await store.customizePanel($0) }, reset: { try await store.resetPanelToBundled($0) })
+            customize: { try await store.customizePanel($0) }, reset: { try await store.resetPanelToBundled($0) },
+            choices: { panel, prop, values, ask in
+                try await store.panelChoices(session: session, project: session == nil ? scope.project : nil, panel: panel, prop: prop, values: values, ask: ask)
+            })
     }
 
     /// The panel `name` of the last answer.
@@ -114,6 +123,14 @@ public final class PanelSettingsModel {
             throw error
         }
         await load()
+    }
+
+    /// The choices the panel's program lists for `prop` (#1569). A panel that changed since it was listed answers that it waits for
+    /// approval: a page then lists again and shows the approval (a tab's sheet lists nothing here, its tab shows it).
+    func askChoices(_ panel: String, _ prop: String, _ values: [String: JSONValue], _ ask: PanelChoicesAsk) async throws -> PanelChoices {
+        let answer = try await sendChoices(panel, prop, values, ask)
+        if answer.approval != nil, panels != nil { await load() }
+        return answer
     }
 
     /// Copies the bundled `panel` to the host (#1430), then lists again: its page is the copy's.

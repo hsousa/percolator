@@ -131,6 +131,18 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   follows when that run is over. A project panel waiting for approval, a missing panel or a bad manifest has no timer
   or path watch. Closing the tab, archiving or removing its session, and daemon stop end its timer and path watch.
 
+- Choices (#1569, protocol 238): `choices: true | {dependsOn: [prop]}` on a `text` prop with a string default (<= 32 names, each
+  another declared prop); `kind` stays `text`, so older apps show a field. `panel.choices {sessionID | projectID | neither,
+  panel, prop, values, ask: {form, number}}` (person only; the scope decides checkout and context: session's checkout, project's root, or the home
+  folder with only `host`) runs `PanelService.choices`: event `{kind: choices, prop}`, the form's `values` as the only
+  layer over the defaults, output `{panelAPI, options}` (<= 500, unique values) read by `PanelRunner.options`. No view, entry,
+  verb or last run. A program's failure is `error` in the answer, a missing approval `approval`; a prop without
+  choices is `invalidRequest`. A form's newer question (`ask.number`) ends its older run for that prop (`outsideTabs`).
+- Client: `PanelPropChoicesModel` (one per shown form) asks when a row appears and again when the panel, or a value it
+  depends on, changes (another folder under the name, or its values); one generation per prop, so an older answer never shows. An
+  `approval` answer makes a Settings page list again, which shows Approve. A daemon before 238 = plain field. The
+  palette's Open… form never asks.
+
 ## Settings (#1429)
 
 - `panel.catalog {projectID?}` lists one scope without running anything: no project = bundled + host panels (the
@@ -263,7 +275,8 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
 - `panel.check` (`PanelService.check`): one run outside any tab: same lookup, trust gate, context and runner as a tab's
   run; no entry, view, watch, refresh plan or `acts`. `event` (default `{kind: open}`) must be an object with a string
   `kind`; anything the program does for a callback event is its own code, like a shell run, so an agent whose
-  permission mode only reads (`agentOnlyReads`) may check `open` and `state` events only. `stop()` cancels and awaits
+  permission mode only reads (`agentOnlyReads`) may check `open`, `state` and `choices` events only. A `choices` event
+  answers `options` instead of a tree and isn't the panel's last run. `stop()` cancels and awaits
   checks in flight (`checks`). A printed `then` comes back
   in the tree, never run. An unapproved project panel answers `approval` without running; a bad manifest answers
   `error` (+ `problem: needsNewer`) without running. Timed on the service's clock; stderr tail on success too

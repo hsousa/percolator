@@ -1,5 +1,24 @@
 {
   "$defs" : {
+    "choices" : {
+      "additionalProperties" : false,
+      "description" : "What a prop's choices depend on.",
+      "properties" : {
+        "dependsOn" : {
+          "description" : "The props whose change loads the choices again.",
+          "items" : {
+            "description" : "Another prop's name.",
+            "examples" : [
+              "project"
+            ],
+            "type" : "string"
+          },
+          "maxItems" : 32,
+          "type" : "array"
+        }
+      },
+      "type" : "object"
+    },
     "option" : {
       "additionalProperties" : false,
       "description" : "One choice of a segmented control or picker.",
@@ -27,6 +46,18 @@
         "ask" : {
           "description" : "Ask for it when a person opens the panel; otherwise it is applied silently.",
           "type" : "boolean"
+        },
+        "choices" : {
+          "description" : "A text prop whose choices the program lists: its settings run it with a choices event. Any text can still be typed.",
+          "oneOf" : [
+            {
+              "description" : "true: they depend on no other prop.",
+              "type" : "boolean"
+            },
+            {
+              "$ref" : "#/$defs/choices"
+            }
+          ]
         },
         "default" : {
           "description" : "Its value until one is set in Settings; an object default goes here too.",

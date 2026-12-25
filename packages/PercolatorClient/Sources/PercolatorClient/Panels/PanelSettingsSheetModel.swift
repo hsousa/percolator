@@ -43,7 +43,7 @@ public final class PanelSettingsSheetModel: Identifiable {
                 return
             }
             let scope: PanelSettingsPresentation.Scope = info.source == .project ? .project(project) : .hostPanel(in: project)
-            phase = .loaded(info, PanelSettingsModel(store: store, scope: scope, listsHostPanels: false))
+            phase = .loaded(info, PanelSettingsModel(store: store, scope: scope, listsHostPanels: false, session: key.session))
         } catch {
             phase = .failed(error)
         }

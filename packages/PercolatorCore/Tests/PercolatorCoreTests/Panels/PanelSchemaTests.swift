@@ -221,7 +221,7 @@ import PercolatorProtocol
     /// #1486: each field of a prop's descriptor is one the parser reads, and a mistake fails both.
     @Test func thePropObjectHasExactlyTheFieldsTheParserReads() throws {
         let prop = try #require(Self.manifest.root["$defs"]?["prop"])
-        #expect(Set((prop["properties"]?.objectValue ?? [:]).keys) == ["default", "ask", "kind", "label", "help", "options"])
+        #expect(Set((prop["properties"]?.objectValue ?? [:]).keys) == ["default", "ask", "kind", "label", "help", "options", "choices"])
         func manifest(_ prop: JSONValue) -> JSONValue {
             .object([
                 "panelAPI": .number(1), "title": .string("T"), "run": .string("./p"), "capabilities": .array([]),
@@ -233,11 +233,12 @@ import PercolatorProtocol
             "default": .string("open"), "ask": .bool(true), "kind": .string("picker"), "label": .string("State"), "help": .string("Which"),
             "options": options,
         ])
-        for good in [picker, .string("open"), .number(3), .bool(true), .array([]), .null, .object(["default": .object([:])])] {
+        for good in [picker, .object(["default": .string(""), "choices": .bool(true)]), .object(["default": .string(""), "choices": .object(["dependsOn": .array([])])]),
+            .string("open"), .number(3), .bool(true), .array([]), .null, .object(["default": .object([:])])] {
             #expect(Self.manifest.errors(manifest(good)).isEmpty, "\(good): \(Self.manifest.errors(manifest(good)))")
             _ = try PanelManifest.parse(Self.data(manifest(good)))
         }
-        for bad in [JSONValue.object([:]), picker.removing("default"), picker.adding("kind", .string("slider")), picker.adding("ask", .string("yes")), picker.adding("options", .array([]))] {
+        for bad in [JSONValue.object([:]), picker.removing("default"), picker.adding("kind", .string("slider")), picker.adding("ask", .string("yes")), picker.adding("options", .array([])), .object(["default": .string(""), "choices": .string("a")]), .object(["default": .string(""), "choices": .object(["dependsOn": .string("a")])])] {
             #expect(!Self.manifest.errors(manifest(bad)).isEmpty, "\(bad)")
             #expect(throws: PanelManifestError.self) { try PanelManifest.parse(Self.data(manifest(bad))) }
         }

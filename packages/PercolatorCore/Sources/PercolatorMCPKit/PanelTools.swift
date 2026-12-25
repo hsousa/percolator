@@ -11,6 +11,8 @@ public enum PanelTools {
     static let guideURL = "https://butitworks.com/percolator/docs/guides/panels/"
     /// Longest panel name taken (a folder name).
     static let maxName = 255
+    /// How many of a check's choices are written out.
+    static let maxListedChoices = 100
 
     static let nameProperty: JSONValue = .object([
         "type": .string("string"), "description": .string("The panel's name (its folder's), as panel_list shows it."),
@@ -68,7 +70,8 @@ public enum PanelTools {
             Run a panel's program once, as a tab would but without one, and report: the view tree as an outline (or why \
             it didn't validate), the program's stderr, how long it took, and any `then` verb it printed (never run). Use \
             it while writing a panel. event defaults to {"kind": "open"}; pass {"kind": "callback", "id": ..., ...} or \
-            {"kind": "state"} to try those paths, with state as the toolbar's values. A callback event runs the \
+            {"kind": "state"} to try those paths, with state as the toolbar's values, or {"kind": "choices", "prop": ...} \
+            for the choices the program lists for a prop. A callback event runs the \
             program's own callback code, as running it in a shell would (refused while your permission mode only reads): \
             no Percolator action runs. A project panel the person hasn't approved doesn't run. screenshot: true also \
             returns a picture of the tree as a tab shows it, drawn by a Mac app connected to this host (width and height \
@@ -200,6 +203,7 @@ public enum PanelTools {
         var line = "    prop \(PanelOutline.quoted(prop.name)) (\(prop.kind.rawValue)\(prop.ask ? ", asked when a person opens it" : ""))"
         line += " = \(PanelOutline.json(value ?? prop.defaultValue))"
         if let options = prop.options { line += ", one of \(options.prefix(20).map { PanelOutline.quoted($0.value) }.joined(separator: ", "))" }
+        if prop.choices != nil { line += ", any text; its program lists choices (panel_check with a choices event)" }
         if let help = prop.help { line += ": \(PanelOutline.quoted(help))" }
         return line
     }
@@ -224,6 +228,11 @@ public enum PanelTools {
             if let then = tree.then { lines.append("then (returned, not run): \(PanelOutline.verb(then))") }
             lines.append("tree:")
             lines += PanelOutline.lines(tree).map { "  " + $0 }
+        } else if let options = result.options {
+            lines.append("\(panel) ran\(timing) and listed \(options.count) \(options.count == 1 ? "choice" : "choices").")
+            lines.append(untrusted)
+            lines += options.prefix(maxListedChoices).map { "  \(PanelOutline.quoted($0.value)) titled \(PanelOutline.quoted($0.title))" }
+            if options.count > maxListedChoices { lines.append("  ... \(options.count - maxListedChoices) more") }
         } else {
             lines.append("\(panel) printed nothing to show.")
         }

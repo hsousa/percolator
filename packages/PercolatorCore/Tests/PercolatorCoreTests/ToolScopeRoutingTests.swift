@@ -501,6 +501,9 @@ import PercolatorProtocol
             // #1430: copying, keeping and removing the person's panels is theirs.
             .panelCustomize(PanelBundledParams(panel: "prs")),
             .panelCompare(PanelBundledParams(panel: "prs")),
+            // #1569: the settings form's own question; an agent tries a prop's choices with `panel.check`.
+            .panelChoices(PanelChoicesParams(sessionID: rig.mine.id, panel: "prs", prop: "view")),
+            .panelChoices(PanelChoicesParams(panel: "prs", prop: "view")),
             .panelKeepCustomized(PanelKeepCustomizedParams(panel: "prs", version: "v")),
             .panelResetToBundled(PanelBundledParams(panel: "prs")),
             .panelTrust(PanelTrustParams(projectID: project, panel: "prs", hash: "h")),
@@ -609,7 +612,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 223
+    static let kindCount = 224
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -873,6 +876,7 @@ import PercolatorProtocol
         case .mergeQueueForgetConsent: 220
         case .mergeQueueSetArchiveWhenLanded: 221
         case .mergeQueueUpdateFolder: 222
+        case .panelChoices: 223
         }
     }
 }

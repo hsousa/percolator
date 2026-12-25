@@ -5,6 +5,7 @@ sidebar:
   order: 9
 covers:
   - packages/PercolatorCore/Sources/PercolatorCore/Panels/PanelManifest.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Panels/PanelPropsSpec.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Panels/PanelRefreshSpec.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Panels/PanelRefreshScheduler.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Panels/PanelRunner.swift
@@ -173,6 +174,7 @@ says how to edit it:
 | `label` | Shown instead of the key. |
 | `help` | A footnote under the field. |
 | `options` | A picker's choices, up to 100: `value` (text) and `title`. |
+| `choices` | `true`: your program lists the choices of a `text` prop. See [Choices from your program](#choices-from-your-program). |
 
 A mistake here, or a prop name with a dot, shows as the panel's error.
 
@@ -203,6 +205,43 @@ they reach the panel's program. Until then the page shows them as waiting and th
 
 Values are saved as plain text and agents can read them, so don't use props for passwords or tokens.
 
+### Choices from your program
+
+When only your program knows the choices (your projects, a project's views), give a text prop `choices` instead of
+`options`:
+
+```json
+{
+  "panelAPI": 1,
+  "title": "Board",
+  "run": "./board.py",
+  "capabilities": [],
+  "props": {
+    "project": { "default": "", "label": "Project", "choices": true },
+    "view": { "default": "", "label": "View", "choices": { "dependsOn": ["project"] } }
+  }
+}
+```
+
+When the panel's settings open, Percolator runs the program once for each such prop with
+`"event": { "kind": "choices", "prop": "view" }` and the form's current values in `props`. It runs again when a prop named
+in `dependsOn` changes. Print the choices instead of a view:
+
+```json
+{ "panelAPI": 1, "options": [ { "value": "v1", "title": "Roadmap", "symbol": "map" }, { "value": "v2", "title": "Bugs" } ] }
+```
+
+- Up to 500 choices, each with its own `value`. `symbol` is optional. An empty list is fine.
+- The settings show a menu of the titles. **Other…** lets you type a value that isn't listed, and a saved value that isn't
+  listed stays and shows as it is.
+- If the program fails, the settings say why, with **Retry**, and the prop is a plain text field meanwhile.
+- `context` has what the settings are for: the session when you open them from a tab, only the project on a project's page
+  (no `session`), and only `host` on the Mac's own page, where the program runs in your home folder. Handle a missing
+  `project` and `session`.
+- The run has the same time limit and approval as any other. A project's panel you haven't approved lists nothing.
+- `kind` must be `text` (or left out) and `default` a text. The form that asks for `ask` props when you open the panel shows
+  a plain text field.
+
 ## What the program reads
 
 Standard input is one JSON object:
@@ -224,8 +263,9 @@ Standard input is one JSON object:
 ```
 
 - `event.kind` says why it runs: `open` (the tab opened or needs its first view), `state` (a toolbar control changed),
-  `reload` (a file in the panel's folder changed, or you approved it), `refresh` (its own [refresh](#refresh)), and
-  for clicks `callback` or `detail` (see [Callbacks](#callbacks)).
+  `reload` (a file in the panel's folder changed, or you approved it), `refresh` (its own [refresh](#refresh)),
+  `choices` (its settings need a prop's [choices](#choices-from-your-program)), and for clicks `callback` or `detail` (see
+  [Callbacks](#callbacks)).
 - `state` holds the values of the toolbar's controls by id. It is stored with the tab, so it survives a restart and is
   the same on every device.
 - `props` are the manifest's defaults, then the values set in Settings, then the tab's own; see [Props](#props).
@@ -602,7 +642,7 @@ print(json.dumps(tree))
 
 Agents in Percolator have panel tools: `panel_list` lists the panels a session can open and any problem with them,
 `panel_check` runs one once and returns its tree as an outline, its errors and its error output (and, with a Mac app
-connected, a picture of it), `panel_open` opens it as a tab and `panel_read` reads an open tab. So you can ask an agent
+connected, a picture of it) or, for a `choices` event, the choices it lists, `panel_open` opens it as a tab and `panel_read` reads an open tab. So you can ask an agent
 to "make a panel of my review requests": it writes the folder, checks it until it runs clean, and opens it for you.
 
 An agent never clicks a panel's buttons, and a project panel an agent writes still waits for your approval before it

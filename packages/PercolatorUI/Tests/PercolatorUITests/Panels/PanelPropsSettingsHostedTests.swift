@@ -40,6 +40,64 @@ import Testing
         #expect(bare < defaults && defaults <= set && set < unused, "\(bare) \(defaults) \(set) \(unused)")
     }
 
+    // MARK: choices (#1569)
+
+    /// The form over a panel whose program answers `answer`: how many questions it asked, and its height.
+    private func choicesForm(needsApproval: Bool = false, _ answer: @escaping @MainActor () throws -> PanelChoices) async -> (asked: Int, height: CGFloat) {
+        let info = PanelInfo(name: "prs", source: .host, folder: "/p/prs", needsApproval: needsApproval, propFields: [
+            PanelProp(name: "project", defaultValue: .string("")),
+            PanelProp(name: "view", defaultValue: .string(""), choices: PanelPropChoices(dependsOn: ["project"])),
+        ])
+        var asked = 0
+        let model = PanelSettingsModel(
+            scope: .host, catalog: { [] }, approve: { _, _ in }, setSetting: { _, _, _, _ in Issue.record("wrote on its own") },
+            choices: { panel, prop, values, _ in
+                #expect(panel == "prs" && prop == "view" && values == ["project": .string("P"), "view": .string("kept")])
+                asked += 1
+                return try answer()
+            })
+        let settings = values(["project": .string("P"), "view": .string("kept")])
+        let window = TestWindow(width: 500, height: 900)
+        let hosting = NSHostingView(rootView: VStack {
+            PanelPropsSections(info: info, model: model, settings: settings, level: .host, editable: true) { _, _ in }
+        })
+        window.contentView = hosting
+        window.show()
+        await runMainLoop(for: 0.2)
+        let height = hosting.fittingSize.height
+        window.close()
+        await runMainLoop(for: 0.05)
+        return (asked, height)
+    }
+
+    @Test func aShownFormAsksForTheChoicesOnceAndAFailureAddsWhy() async {
+        let listed = await choicesForm { PanelChoices(options: [PanelOption(value: "v", title: "View", symbol: "tray")]) }
+        let failed = await choicesForm {
+            PanelChoices(error: PanelRunError(message: "The panel exited with status 4", stderr: "a\nb", exitCode: 4, at: Date(timeIntervalSince1970: 0)))
+        }
+        #expect(listed.asked == 1 && failed.asked == 1)
+        #expect(listed.height < failed.height, "\(listed.height) \(failed.height)")
+        #expect(await choicesForm { PanelChoices(options: []) }.height > listed.height, "nothing says that there are no choices")
+        #expect(await choicesForm(needsApproval: true) { PanelChoices(options: []) }.asked == 0)
+    }
+
+    @Test func aValueThatIsntListedStaysInTheMenuAsItIs() {
+        let options = [PanelOption(value: "v1", title: "Backlog"), PanelOption(value: "v2", title: "Done")]
+        #expect(PanelPropChoicesText.items(options, current: "v2") == options)
+        #expect(PanelPropChoicesText.items(options, current: "gone") == [PanelOption(value: "gone", title: "gone")] + options)
+        #expect(PanelPropChoicesText.items(options, current: "").first == PanelOption(value: "", title: "Not set"))
+        #expect(PanelPropChoicesText.items(options + [PanelOption(value: "", title: "None")], current: "").count == 3)
+        #expect(PanelPropChoicesText.title(of: "v1", in: options) == "Backlog" && PanelPropChoicesText.title(of: "x", in: options) == "x")
+    }
+
+    @Test func aFailureSaysWhatTheProgramSaid() {
+        let at = Date(timeIntervalSince1970: 0)
+        #expect(PanelPropChoicesText.problem(.run(PanelRunError(message: "It failed", stderr: "sign in\n", at: at))) == "Couldn't load the choices. It failed: sign in")
+        #expect(PanelPropChoicesText.problem(.run(PanelRunError(message: "It failed", at: at))) == "Couldn't load the choices. It failed")
+        #expect(PanelPropChoicesText.problem(.needsApproval).contains("Approve"))
+        #expect(PanelPropChoicesText.problem(.request(ProtocolError(code: .internalError, message: "x"))).hasPrefix("Couldn't load the choices. "))
+    }
+
     /// ADR 0058: a value the project's file holds unapproved is told under its prop.
     @Test func aValueWaitingForTrustAddsItsLine() async {
         let project = ProjectID(host: HostID(rawValue: "h"), local: "p1")

@@ -165,6 +165,13 @@ echo e > "$repo/scripts/a.sh"
 (cd "$repo" && "$script" --range "$base..$mid") > "$work/out" 2>&1
 [[ $? -eq 0 && "$(tr '\n' ' ' < "$work/out")" == "PercolatorCore $g --mac " ]]; check "--range: that range only, no working tree" $?
 
+# --everything (queue-verify.sh checking main alone): every lane with a command of its own, every script test.
+(cd "$repo" && "$script" --everything) > "$work/out" 2>&1
+[[ $? -eq 0 && "$(tr '\n' ' ' < "$work/out")" == "PercolatorProtocol PercolatorSlots PercolatorCore PercolatorClient PercolatorUI ProjectFormatCheck --host --mac --ios --website "*"scripts/tests/test-a.sh scripts/tests/test-b.sh scripts/tests/test-c.sh"* ]]
+check "--everything prints every lane and script test" $?
+[[ "$("$script" --packages | tr '\n' ' ')" == "$(head -6 "$work/out" | tr '\n' ' ')" ]]
+check "--packages prints the package lanes" $?
+
 # --rebase A..B (#838): after /ptr:done's rebase, only what main's new commits (A..B) and the branch (merge-base with
 # origin/main..working tree) both reach. Each case: a fresh repo, main's paths committed and made origin/main, the branch's
 # committed on top (the rebased state).
@@ -242,8 +249,8 @@ for suite in AgentsDocSizeGuardTests LayeringGuardTests SuiteTimeLimitGuardTests
   [[ "|$filter|" == *"|$suite|"* ]]; check "guards filter runs $suite" $?
 done
 # The skills run the lane via test.sh --guards (which reads --guards-filter), never a copied filter.
-grep -qF -- "scripts/test.sh --guards" "$here/../../.claude/commands/ptr/done.md"
-check "done.md runs the guards lane via test.sh --guards" $?
+grep -qF -- "scripts/test.sh --guards" "$here/../../.claude/commands/ptr/issue.md"
+check "issue.md runs the guards lane via test.sh --guards" $?
 for command in issue done; do
   ! grep -qF -- "AgentsDocSizeGuardTests|" "$here/../../.claude/commands/ptr/$command.md"
   check "$command.md holds no copy of the guards filter" $?

@@ -162,10 +162,12 @@ run_browser_host() {
 }
 # --guards: the verify scope's `guards` lane (affected-packages.sh), Protocol filtered to the repo-wide guard suites.
 if [[ $# -gt 0 && "$1" == "--guards" ]]; then
-  [[ $# -eq 1 ]] || { echo "test.sh: --guards takes no arguments (got: ${*:2})" >&2; exit 2; }
+  shift
+  [[ $# -eq 0 || ( $# -eq 2 && "$1" == --event-stream-output-path ) ]] \
+    || { echo "test.sh: --guards takes no arguments but --event-stream-output-path <file> (got: $*)" >&2; exit 2; }
   # Every guard is CPU work: more at once only stretches each one's clock on a loaded Mac (#1554).
   export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-8}
-  set -- PercolatorProtocol --filter "$("$root/scripts/affected-packages.sh" --guards-filter)"
+  set -- PercolatorProtocol --filter "$("$root/scripts/affected-packages.sh" --guards-filter)" "$@"
 fi
 if [[ $# -gt 0 && ( "$1" == "BrowserHost" || "$1" == "--host" ) ]]; then
   shift

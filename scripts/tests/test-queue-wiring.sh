@@ -87,7 +87,9 @@ check "--build builds with tests" $(has "swift build --package-path $root/packag
 run "$test_sh" --guards
 check "--guards runs Protocol filtered to the guard suites" $([[ $status -eq 0 ]] && has "swift test --package-path $root/packages/PercolatorProtocol --filter AgentsDocSizeGuardTests|" && lacks "xcodebuild" && lacks "browser-host-test" && echo 0 || echo 1)
 run "$test_sh" --guards --filter X
-check "--guards takes no arguments" $([[ $status -eq 2 ]] && lacks "swift test" && echo 0 || echo 1)
+check "--guards takes no filter of its own" $([[ $status -eq 2 ]] && lacks "swift test" && echo 0 || echo 1)
+run "$test_sh" --guards --event-stream-output-path "$work/events"
+check "--guards passes an event stream path on" $([[ $status -eq 0 ]] && has "--event-stream-output-path $work/events" && lacks "xcodebuild" && echo 0 || echo 1)
 run "$test_sh" --website
 check "--website is refused, naming its script" $([[ $status -eq 2 ]] && lacks "swift test" && lacks "browser-host-test" && grep -qF "scripts/website.sh build" "$work/out" && echo 0 || echo 1)
 run "$test_sh" ProjectFormatCheck

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The working tree /ptr:issue verified green, so /ptr:done (any session) skips re-verifying it (#604).
+# The working tree /ptr:issue verified green, so queue-verify.sh in a session (/ptr:done) skips re-verifying it (#604).
 #
 # Usage:
 #   scripts/verified-tree.sh record   store this worktree's tree (tracked + untracked, not ignored) and its merge-base

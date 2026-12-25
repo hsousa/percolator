@@ -53,7 +53,7 @@ scripts/release.sh mac|ios|all [--version <v>] [--dry-run]   # docs/releasing.md
 - Tab placement: `SessionLayout.openingRegion` is THE rule everywhere (open tab stays; else named region; else beside browser/simulator/preview siblings; else `Surface.defaultRegion`). Agent tools: `region(forAgentOpening:)`. Popups: after opener.
 - Remote session streams need `sub session:<id>`: client models hold it via `SessionTopic`, never `sub` by hand.
 - User docs (`website/src/content/docs/docs/`): a user-visible change updates the page whose `covers:` names its code (`scripts/docs/check.sh`).
-- Commits: `type: description (#issue)` (feat, fix, chore, refactor, test, docs, build). Push to `main` as work lands.
+- Commits: `type: description (#issue)` (feat, fix, chore, refactor, test, docs, build). Land only by `/ptr:done`.
 - Issues: `hsousa/percolator`, create with `/ptr:create-issue`. Type (Feature/Bug/Task), Priority field and status, not labels; a parent is a Feature with sub-issues. Ids, cancelling by hand: `docs/internals/github.md`.
 
 ## Context hygiene

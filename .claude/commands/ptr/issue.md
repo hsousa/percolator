@@ -53,11 +53,12 @@ Mixed → strictest (bug > new-flow > new-logic > polish). Scope `small` ≤3 fi
 ## 5. Verify
 
 - Iterating: `scripts/test.sh <Package> --filter <X> 2>&1 | xcsift -f toon -E`.
-- Once at the end: each lane `scripts/affected-packages.sh` prints, one plain call each, printed order, ≤2 in flight per worktree. Commands as `/ptr:done` step 3, except:
+- Once at the end: each lane `scripts/affected-packages.sh` prints, one plain call each, printed order, ≤2 in flight per worktree. Lane → command:
+  - `<Package>`, `all`: the next two lines; `build:<Package>` → `scripts/test.sh <Package> --build`; `guards` → `scripts/test.sh --guards`; `--host`/`--ios` → `scripts/test.sh <lane>`; `--mac` → `scripts/test.sh --mac 2>&1 | xcsift -f toon -E` (zero warnings); `build:--mac` → `scripts/build.sh 2>&1 | xcsift -f toon -E` (zero warnings); `build:--ios` → `scripts/build.sh --ios`; `--website` → `scripts/website.sh build`; `scripts/tests/<t>.sh` → run it.
   - `<Package>` → `scripts/diff-coverage.sh <Package>` (IS the package's one full run + coverage; exit 2 = tests failed, read the log it names; 1 = uncovered lines → Review). Never also a plain `test.sh <Package>`.
   - `all` → `diff-coverage.sh` per package (`affected-packages.sh` header lists them), then `scripts/test.sh --host`.
   - UI-flow changes: `scripts/test.sh --ui -only-testing:PercolatorMacUITests/<Suite>` per `apps/mac/UITests/AGENTS.md`.
-- All green → `scripts/verified-tree.sh record` (`/ptr:done` skips verify while the tree matches; any edit invalidates).
+- All green → `scripts/verified-tree.sh record` (`scripts/queue-verify.sh` in `/ptr:done` passes at once while the tree matches; any edit invalidates).
 - No "passing" claim without a run after the last edit. A failure that reproduces before your change → bisect, own issue, no retry loop.
 - Green → `session_compact(focus: "the issue, files changed, verify results, the coverage output", min_tokens: 250000)`, end the turn.
 

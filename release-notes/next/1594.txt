@@ -1,0 +1,1 @@
+INTERNAL: Percolator lands its own work through the merge queue: /ptr:done submits instead of holding a lock, scripts/queue-verify.sh checks and scripts/queue-landed.sh closes issues. (#1594)

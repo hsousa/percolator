@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # Verify lanes for a set of changed paths (#604): a package's own changes plus its dependents per the layering, the app
 # and browser host lanes, the script tests, and the repo-wide guard suites for every change they read. Used by /ptr:issue
-# and /ptr:done to scope verification.
+# and queue-verify.sh to scope verification.
 #
 # Usage:
 #   scripts/affected-packages.sh                     branch since its merge-base with origin/main + uncommitted + untracked
 #   scripts/affected-packages.sh --base <ref>        since <ref> instead (+ uncommitted + untracked)
 #   scripts/affected-packages.sh --range <a>..<b>    committed changes between two refs only
 #   scripts/affected-packages.sh -- <path>...        exactly these paths (e.g. a rebase's conflicted files)
-#   scripts/affected-packages.sh --rebase <a>..<b>   after /ptr:done's rebase (#838): what main's new commits <a>..<b> and
+#   scripts/affected-packages.sh --rebase <a>..<b>   after a rebase (#838, queue-verify.sh): what main's new commits <a>..<b> and
 #                                                    the branch (default mode) can have broken together, see below
 #   scripts/affected-packages.sh --guards-filter     the guards lane's `swift test --filter` regex
+#   scripts/affected-packages.sh --packages          every package lane
+#   scripts/affected-packages.sh --everything        every lane but `all`, `guards` and `build:*`, which these contain
+#                                                    (queue-verify.sh checking main alone)
 #
 # Output, one lane per line, in this order (nothing when nothing changed):
 #   all                  scripts/test.sh (every package + browser host; guards included). Replaces the next five kinds.
@@ -44,6 +47,8 @@ set -euo pipefail
 # A test that reads a file outside its own package adds that path's row below (or its suite here, when in Protocol).
 guards_filter='AgentsDocSizeGuardTests|LayeringGuardTests|SuiteTimeLimitGuardTests|CancellableWaitGuardTests|WallClockWaitGuardTests|IndexAfterExpectGuardTests|SpawnInheritanceGuardTests|BlockingIOGuardTests|TestWindowReleaseGuardTests|TestWindowGuardTests|ManualClockSyncTests|BrowserRemoteInputTests|LoopbackSourceTests|PackageResolvedGuardTests|EmptyStateFillGuardTests|PaletteCheckmarkGuardTests|SafeAreaBarScrollGuardTests|StringCatalogGuardTests|TranscriptStyleLiteralGuardTests'
 mode=default base="" range=""
+# Packages in layering order.
+packages=(PercolatorProtocol PercolatorSlots PercolatorCore PercolatorClient PercolatorUI ProjectFormatCheck)
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --base) base="$2"; shift 2 ;;
@@ -51,12 +56,20 @@ while [[ $# -gt 0 ]]; do
     --rebase) range="$2"; mode=rebase; shift 2 ;;
     --) mode=paths; shift; break ;;
     --guards-filter) echo "$guards_filter"; exit 0 ;;
-    -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
+    --packages) printf '%s\n' "${packages[@]}"; exit 0 ;;
+    --everything) mode=everything; shift ;;
+    -h|--help) sed -n '2,43p' "$0"; exit 0 ;;
     *) echo "affected-packages: unknown argument $1" >&2; exit 2 ;;
   esac
 done
-[[ $mode == default || $mode == paths || "$range" == *..* ]] || { echo "affected-packages: --$mode takes <a>..<b>" >&2; exit 2; }
+[[ $mode == default || $mode == paths || $mode == everything || "$range" == *..* ]] || { echo "affected-packages: --$mode takes <a>..<b>" >&2; exit 2; }
 root=$(git rev-parse --show-toplevel)
+
+if [[ $mode == everything ]]; then
+  printf '%s\n' "${packages[@]}" --host --mac --ios --website
+  for test in "$root"/scripts/tests/test-*.sh; do [[ ! -f "$test" ]] || echo "${test#"$root"/}"; done
+  exit 0
+fi
 
 branch_paths() { # the branch since its merge-base (or --base) + uncommitted + untracked
   [[ -n "$base" ]] || base=$(git -C "$root" merge-base HEAD origin/main) || return
@@ -64,9 +77,6 @@ branch_paths() { # the branch since its merge-base (or --base) + uncommitted + u
   git -C "$root" ls-files --others --exclude-standard || return
 }
 range_paths() { git -C "$root" diff --name-only --no-renames "$range"; }
-
-# Packages in layering order.
-packages=(PercolatorProtocol PercolatorSlots PercolatorCore PercolatorClient PercolatorUI ProjectFormatCheck)
 
 # lanes <paths, one per line>: the lanes for these paths, one per line (the output described above, minus --rebase).
 lanes() {

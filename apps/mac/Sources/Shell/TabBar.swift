@@ -264,12 +264,12 @@ enum TabWidth {
 struct TabItem: View {
     /// The capsule's insets in the tab: neighbours' capsules are twice the horizontal one apart.
     private static let capsuleInset = CGSize(width: 2, height: 4)
-    private static let closeSide: CGFloat = 18
+    private nonisolated static let closeSide: CGFloat = 18
     /// Centres the close button on the icon of a tab whose title fills it.
-    private static let closeInset: CGFloat = 9
+    private nonisolated static let closeInset: CGFloat = 9
     /// A terminal's program icon (#1393), about as tall as the terminal glyph it covers.
     private static let programIconSide: CGFloat = 16
-    private static let space = "tab"
+    private nonisolated static let space = "tab"
     @State private var isHovered = false
     @State private var isOverClose = false
     /// The icon is where the close button shows.

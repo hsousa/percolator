@@ -23,8 +23,12 @@ import Testing
         try await GitFixture.git(["commit", "-m", "repo config"], in: repo)
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         try paths.createDirectories()
-        let (config, issues) = ConfigLoader(paths: paths).load(repositoryRoot: repo, localLayer: .person(approvedHash: nil))
-        return (repo, config.disposable, issues)
+        // Trusted, as on the person's Mac: the file holds the merge queue's commands (#1594).
+        let loader = ConfigLoader(paths: paths)
+        let local = ConfigLoader.LocalLayer.person(approvedHash: nil)
+        let hash = loader.loadWithTrust(repositoryRoot: repo, localLayer: local, approvedHash: nil).trust.hash
+        let loaded = loader.loadWithTrust(repositoryRoot: repo, localLayer: local, approvedHash: hash)
+        return (repo, loaded.config.disposable, loaded.issues)
     }
 
     @Test func theRepoRulesLoadWithoutIssues() async throws {

@@ -118,7 +118,9 @@ import PercolatorProtocol
         let pending = try #require(behind)
         try await store.answerMergeConsent(pending, .allow(verify: "make"))
         try await store.answerMergeConsent(pending, .decline)
-        #expect(link.requests.suffix(2) == [
+        // The store's own requests after connecting (`deviceList`) may come in between.
+        let answers = link.requests.filter { if case .mergeQueueAnswerConsent = $0 { true } else { false } }
+        #expect(answers == [
             .mergeQueueAnswerConsent(MergeQueueConsentAnswerParams(projectID: Self.project.id, requestID: "r1", allow: true, verify: "make")),
             .mergeQueueAnswerConsent(MergeQueueConsentAnswerParams(projectID: Self.project.id, requestID: "r1", allow: false)),
         ])

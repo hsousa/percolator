@@ -36,7 +36,7 @@ import Testing
     @Test func prioritizeWorktreeNeedsALockPool() throws {
         #expect(try run(["run", "--prioritize-worktree", "--pool", "integrate", "--", "x"]).lendsPriority)
         #expect(try !run(["run", "--pool", "integrate", "--", "x"]).lendsPriority)
-        #expect(CLIParse.usage.contains("--prioritize-worktree"), "scripts/integrate-lock.sh looks for it")
+        #expect(CLIParse.usage.contains("--prioritize-worktree"), "lock scripts look for it before using it")
     }
 
     @Test(arguments: ["xcode", "vm", "tests", "screen"]) func builtInPoolsNeverLendPriority(pool: String) {

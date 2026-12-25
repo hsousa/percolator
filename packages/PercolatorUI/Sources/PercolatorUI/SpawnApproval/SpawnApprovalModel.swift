@@ -58,9 +58,9 @@ public final class SpawnApprovalModel {
     /// "Start 4 sessions?" / "Start a session?"; "Add 2 agents?" / "Add an agent?" to the asking session (#1454).
     public var title: String {
         switch pending.plan.contents {
-        case .sessions: count == 1 ? String(localized: "Start a session?", bundle: #bundle) : String(localized: "Start \(count) sessions?", bundle: #bundle)
-        case .agents: count == 1 ? String(localized: "Add an agent?", bundle: #bundle) : String(localized: "Add \(count) agents?", bundle: #bundle)
-        case .mixed: String(localized: "Start \(count) sessions and agents?", bundle: #bundle)
+        case .sessions: return count == 1 ? String(localized: "Start a session?", bundle: #bundle) : String(localized: "Start \(count) sessions?", bundle: #bundle)
+        case .agents: return count == 1 ? String(localized: "Add an agent?", bundle: #bundle) : String(localized: "Add \(count) agents?", bundle: #bundle)
+        case .mixed: return String(localized: "Start \(count) sessions and agents?", bundle: #bundle)
         }
     }
 
@@ -68,15 +68,15 @@ public final class SpawnApprovalModel {
     public var footnote: String {
         switch pending.plan.contents {
         case .sessions:
-            count == 1
+            return count == 1
                 ? String(localized: "Allow starts this session only; anything else the agent wants asks you again.", bundle: #bundle)
                 : String(localized: "Allow covers exactly these \(count) sessions; anything else the agent wants asks you again.", bundle: #bundle)
         case .agents:
-            count == 1
+            return count == 1
                 ? String(localized: "It works in this session's checkout. Allow adds this agent only; anything else the agent wants asks you again.", bundle: #bundle)
                 : String(localized: "They work in this session's checkout. Allow covers exactly these \(count) agents; anything else the agent wants asks you again.", bundle: #bundle)
         case .mixed:
-            String(localized: "Agents work in this session's checkout. Allow covers exactly these \(count); anything else the agent wants asks you again.", bundle: #bundle)
+            return String(localized: "Agents work in this session's checkout. Allow covers exactly these \(count); anything else the agent wants asks you again.", bundle: #bundle)
         }
     }
 

@@ -17,7 +17,10 @@ struct TestSplitCommand {
         guard let plan = TestSplit.plan(command, environment: environment) else { return nil }
         let directory = Paths.currentDirectory
         let root = WorkspaceIdentity.detect(from: directory).worktree
+        // Its failed suites once more, when asked to (#1602).
+        let rerun = TestRerunCommand(environment: environment, dispositions: dispositions)
         if plan == .testsPool {
+            if let status = rerun.execute(command, pool: PoolConfig.testsPool, weight: "1", label: TestRerunCommand.label(command)) { return status }
             var options = CLIParse.shimRunOptions(command: command, environment: environment, directory: directory.path, root: root)
             options.pool = PoolConfig.testsPool
             options.autoWeight = false
@@ -40,7 +43,8 @@ struct TestSplitCommand {
         // The test step's inner run sees an `id=`: the clones of what the split resolved are watched here (#1361).
         let watch = SimIsolation.cloneWatch(rewrite.clones, environment: environment)
         watch?.start()
-        let status = run(test, pool: PoolConfig.testsPool, weight: "1")
+        let status = rerun.execute(test, pool: PoolConfig.testsPool, weight: "1", label: TestRerunCommand.label(test))
+            ?? run(test, pool: PoolConfig.testsPool, weight: "1")
         watch?.stop()
         // A failed run, not a signal (128+n), may mean a reused simulator lost its runtime (#1030).
         if status > 0, status < 128 { SimIsolation.checkAfterFailure(rewrite.unchecked, environment: environment) }

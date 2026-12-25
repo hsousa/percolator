@@ -18,6 +18,7 @@
 
 ## queue-verify.sh, queue-landed.sh (#1594, ADR 0061)
 The merge queue's two commands (`.percolator.json` `mergeQueue`), also what `/ptr:done` runs in the session and by hand. Rules: the scripts' headers.
+- `queue-verify.sh` keeps its own evidence checks and rerun although the shims have them (#1602): the shims are the installed Percolator's, maybe older than the branch. Dropping them: #1606.
 - The queue reads the config from the target branch and runs the scripts from the rebased one: a change to a script counts for the submission that brings it, a change to the config only once it landed and the person approved the new text. Keep the commands' names and change the scripts.
 - Lane results: `<common git dir>/ptr-verify/<tree>-<toolchain>/<lane>`, shared by all worktrees: a session's pass on the same tree counts in the queue and the other way round. Not in the queue's worktree: it is reset per entry and may be replaced. `flakes.log` beside them lists flaky suites.
 - Evidence, measured with Xcode 27.3 / Swift 6.4: `swift test --filter <no match>` and `xcodebuild -only-testing:<no match>` exit 0. `--event-stream-output-path` appends one runStarted…runEnded per test target, a crashed target has no runEnded, and issues outside any test have no `testID`. A result bundle marks every test that was running at a crash as failed with "Crash: …". `swift test` failing hides nothing of the iOS build after it, but the lane's exit code does: the rerun ends with `test.sh <pkg> --build`.

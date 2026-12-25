@@ -23,6 +23,8 @@ struct RunCommand {
         // XCSLOT_BUILD_DIR names this ticket's build folder only (#751): read (`cold`), then gone for every child, exec'd
         // ones included, so a nested ticket detects from its own command.
         unsetenv(BuildState.folderVariable)
+        // Ours only (#1602): a nested run's report would replace this one's.
+        unsetenv(RunReport.variable)
         if environment["XCSLOT_DISABLE"] == "1" { return ChildProcess.exec(options.command, mask: dispositions.inheritedMask) }
         let nesting = Nesting.decide(pool: options.pool, environment: environment)
         if case .refuse(let message) = nesting, unqueuedOnRefusal == nil {
@@ -180,6 +182,7 @@ struct RunCommand {
         timeline?.follow(files: output.files)
         let watchdog = RunWatchdog(settings: settings, held: held, output: output, timeline: timeline)
         let meter = RunMeter(interval: WatchdogEnvironment.meterInterval(environment), timeline: timeline)
+        let spawned = Date()
         let pid: pid_t
         do {
             pid = try relay.start { () throws(ChildProcess.SpawnError) -> pid_t in
@@ -208,10 +211,21 @@ struct RunCommand {
         lease?.release()
         output.finish()
         var exit = watchdog?.verdict == nil ? outcome.status : ExitCode.hung
-        // A test run that exited 0 without finishing (#1011): only judged when all its output was captured (the summary
-        // may be on either fd).
-        let unfinished = exit == 0 && output.capturesAll
-            ? output.summary().flatMap { TestExitGuard.failure(command: options.command, environment: environment, facts: $0.testFacts) }
+        // A test run that exited 0 without finishing (#1011) or without a match for its filter (#1602): only judged when all
+        // its output was captured (the summary may be on either fd).
+        let facts = output.capturesAll ? output.summary()?.testFacts : nil
+        let bundle = { searching in
+            TestBundle.locate(
+                command: options.command, environment: environment, printed: facts?.resultBundle, start: spawned, searching: searching
+            )
+        }
+        let unfinished = exit == 0
+            ? facts.flatMap { facts in
+                TestExitGuard.failure(command: options.command, environment: environment, facts: facts) {
+                    relay.uninstall()  // signals work while `xcresulttool` reads the bundle
+                    return bundle(true)?.summary()?.totalTestCount
+                }
+            }
             : nil
         if unfinished != nil { exit = 1 }
         let ran = max(0, Date().timeIntervalSince(ticket.admittedAt ?? Date()))
@@ -221,7 +235,8 @@ struct RunCommand {
         let cost = RunCost(
             budget: budget, used: held.usedAtAdmission, jobs: jobs, qos: qos.qos, meter: meter, failed: failed, folderWait: folderWait
         )
-        record(ticket: ticket, startedAt: startedAt, cost: cost, exit: exit, store: store)
+        let record = record(ticket: ticket, startedAt: startedAt, cost: cost, exit: exit)
+        if !report(record, facts: facts, bundle: { bundle(false) }) { try? store.history.append(record) }
         if let verdict = watchdog?.verdict {
             BoundedStderr(wall: 3).write(verdict.message)
             checkSimulators(after: exit, relay: relay)
@@ -244,16 +259,23 @@ struct RunCommand {
         SimIsolation.checkAfterBoot(slimmed, environment: environment)
     }
 
-    /// Appends the run's `RunHistory` record (after the release: never holds the slot). Failures are silent: history
-    /// never changes a run's outcome.
-    private func record(ticket: Ticket, startedAt: Date, cost: RunCost, exit: Int32, store: SlotStore) {
-        let record = RunRecord(
+    /// The run's `RunHistory` record, appended after the release (never holds the slot). Failures are silent: history never
+    /// changes a run's outcome.
+    private func record(ticket: Ticket, startedAt: Date, cost: RunCost, exit: Int32) -> RunRecord {
+        RunRecord(
             ticket: ticket, startedAt: startedAt, budget: cost.budget, usedAtAdmission: cost.used, jobs: cost.jobs,
             cores: ProcessInfo.processInfo.activeProcessorCount, endedAt: Date(), exit: exit, cpuSeconds: cost.meter.cpuSeconds,
             peakMemoryBytes: cost.meter.peakBytes, qos: cost.qos.rawValue, failed: cost.failed,
             folderWait: cost.folderWait ? true : nil
         )
-        try? store.history.append(record)
+    }
+
+    /// Writes the `RunReport` the shim asked for; it appends the record then. false = not asked, or not written.
+    private func report(_ record: RunRecord, facts: TestOutputFacts?, bundle: () -> TestBundle?) -> Bool {
+        guard let path = environment[RunReport.variable], !path.isEmpty else { return false }
+        let report = RunReport(record: record, failedTargets: facts?.failedTargets, restarted: facts?.restarted ?? false, resultBundle: bundle()?.path)
+        guard let data = try? JSONEncoder().encode(report) else { return false }
+        return (try? data.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
     }
 
     /// What a run's history record needs besides its ticket.
@@ -322,6 +344,7 @@ struct RunCommand {
         if lease == nil, unchecked.isEmpty, slimmed.isEmpty, clones.isEmpty { return ChildProcess.exec(unqueuedCommand, mask: dispositions.inheritedMask) }
         var child = environment
         child[BuildState.folderVariable] = nil
+        child[RunReport.variable] = nil
         if let lease {
             child["XCSLOT_DEVICES"] = DevicePlan.environmentValue(inherited: environment["XCSLOT_DEVICES"], adding: lease.udids)
         }
@@ -442,6 +465,7 @@ struct RunCommand {
     private func childEnvironment(ticket: Ticket, jobs: Int, lease: DeviceLease?, timeline: TimelineRecorder?) -> [String: String] {
         var child = environment
         child[BuildState.folderVariable] = nil
+        child[RunReport.variable] = nil
         // Without a timeline of our own, a nested run's parent is our ticket, never an outer run's timeline.
         child[Timeline.idVariable] = timeline?.id
         if let lease {

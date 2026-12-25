@@ -41,6 +41,9 @@ struct ShimCommand {
             if let status = await TestSplitCommand(command: command, environment: environment, dispositions: dispositions).execute() {
                 return status
             }
+            if let status = TestRerunCommand(environment: environment, dispositions: dispositions).execute(
+                command, pool: PoolConfig.xcodePool, weight: "auto:1", label: TestRerunCommand.label(command)
+            ) { return status }
             let directory = Paths.currentDirectory
             let options = CLIParse.shimRunOptions(
                 command: command, environment: environment, directory: directory.path,

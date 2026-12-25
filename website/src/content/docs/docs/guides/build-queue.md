@@ -7,6 +7,8 @@ covers:
   - packages/PercolatorSlots/Sources/xcslot/RunCommand.swift
   - packages/PercolatorSlots/Sources/xcslot/ShimCommand.swift
   - packages/PercolatorSlots/Sources/xcslot/StatusCommand.swift
+  - packages/PercolatorSlots/Sources/xcslot/TestRerunCommand.swift
+  - packages/PercolatorSlots/Sources/Slots/TestExitGuard.swift
   - packages/PercolatorSlots/Sources/xcslot/Watchdog.swift
   - apps/mac/Sources/Shell/FooterBuildQueue.swift
   - apps/mac/Sources/Settings/BuildQueuePane.swift
@@ -92,6 +94,28 @@ In Settings > Build queue:
 
 You can skip the queue for one command by setting `XCSLOT_DISABLE=1` in its environment.
 
+## Test runs that prove nothing
+
+`swift test --filter` and `xcodebuild -only-testing` succeed when nothing matches the name you gave, so a renamed suite passes without running. The queue makes such a run fail with exit code `1` and says which name matched nothing.
+
+Only runs that name tests are checked. A run without a filter still passes when a test target is empty, and so does `-only-testing` with just a target's name. Nothing changes when the output goes to a terminal.
+
+If no match is fine, for example in a script that uses one filter for several packages, set `XCSLOT_ALLOW_NO_TESTS=1` for that command.
+
+## Run failed tests again
+
+Set `XCSLOT_RERUN_FAILED=1` to give failed test suites a second run:
+
+```sh
+XCSLOT_RERUN_FAILED=1 swift test
+```
+
+If every failed test passes the second time, the command succeeds and prints the flaky tests. `xcslot history` lists them under the run, for every project on your Mac.
+
+The second run happens only when the first one can be trusted. The failure stands after a crash, a build error or a hang, when more than 10 suites failed, or when the second run doesn't show each failed test passing. The queue prints the reason.
+
+It covers Swift Testing with `swift test`, and Swift Testing and XCTest with `xcodebuild`. It does not cover XCTest with `swift test`, UI tests in virtual machines, or runs with code coverage from `swift test`, with several destinations, or with Xcode's own test repetition. With `xcodebuild -quiet`, also pass `-resultBundlePath`. `swift test` needs its output captured, as agents and scripts do. It needs Xcode 27 or later.
+
 ## Simulator isolation
 
 When a test run names an iOS simulator, Percolator gives each checkout its own private copy. Sessions never boot, install on or erase each other's simulators.
@@ -125,7 +149,7 @@ These live in your global `~/.percolator/config.json` and apply to the whole Mac
 
 ## Exit codes you may see
 
-A queued command exits with its own status. Two codes come from the queue itself:
+A queued command exits with its own status. A test run can also end with `1` when [no test matched the name you gave](#test-runs-that-prove-nothing). Two codes come from the queue itself:
 
 - `75`: the command gave up waiting for a place in line. Check `xcslot status` to see what is holding the line, then run the command again.
 - `124`: the command hung and the queue stopped it. By default a run is stopped after 60 minutes in total or after 10 minutes with no output and no CPU use. Before it kills the run, the queue writes a hang report and prints its path, with the tests that had started and not finished. Read the report to find the stuck test.

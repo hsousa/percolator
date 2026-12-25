@@ -19,6 +19,7 @@ cat > "$work/bin/swift" << 'STUB'
 for arg; do [[ "$arg" == --show-bin-path ]] && { echo "$STUB_HBIN"; exit 0; }; done
 echo "swift $*" >> "$STUB_LOG"
 [[ -d "${PERCOLATOR_TEST_ROOT:-/nonexistent}" ]] && echo "swift-root yes" >> "$STUB_LOG"
+echo "swift-allow ${XCSLOT_ALLOW_NO_TESTS-unset}" >> "$STUB_LOG"
 echo "swift-width ${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH-unset}" >> "$STUB_LOG"
 [[ -n "${STUB_FAIL_PKG:-}" && " $* " == *"/$STUB_FAIL_PKG "* ]] && exit 1
 exit "${STUB_SWIFT_RC:-0}"
@@ -78,6 +79,9 @@ check "the iOS build is plain xcodebuild in the lane's scratch" $(has "-destinat
 run "$test_sh" PercolatorCore --filter Config
 check "PercolatorCore's lane gets width 16 (#1331)" $(has "swift-width 16" && echo 0 || echo 1)
 check "a scoped run skips the iOS build" $([[ $status -eq 0 ]] && has "swift test --package-path $root/packages/PercolatorCore --filter Config" && lacks "xcodebuild" && echo 0 || echo 1)
+check "one package's filter must match" $(has "swift-allow unset" && lacks "swift-allow 1" && echo 0 || echo 1)
+run "$test_sh" --filter Config
+check "a filter over every package may match nothing in some" $([[ $status -eq 0 ]] && has "swift-allow 1" && lacks "swift-allow unset" && echo 0 || echo 1)
 run "$test_sh" PercolatorUI --filter Transcript
 check "PercolatorUI's lane gets width 8 (#1543)" $(has "swift-width 8" && echo 0 || echo 1)
 run "$test_sh" --guards

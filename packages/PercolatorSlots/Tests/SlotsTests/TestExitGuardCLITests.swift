@@ -72,6 +72,19 @@ enum FakeSwift {
         #expect(result.job.stderr.contains("error: xcslot: the test host crashed and was relaunched"), "\(result.job.stderr)")
     }
 
+    /// Parallel XCTest runs print a line per test and no summary (#1602).
+    @Test func aParallelXCTestRunKeepsItsZero() async throws {
+        let box = try CLISandbox()
+        let result = try await box.run(
+            ["run", "--", FakeSwift.path, "test", "--parallel", "--filter", "A"], env: ["FAKE_SWIFT_OUTPUT": "[1/2] Testing T.A/a\\n[2/2] Testing T.A/b\\n"]
+        )
+        #expect(result.status == 0, "\(result.job.stderr)")
+        let cut = try await box.run(
+            ["run", "--", FakeSwift.path, "test", "--parallel", "--filter", "A"], env: ["FAKE_SWIFT_OUTPUT": "[1/2] Testing T.A/a\\n"]
+        )
+        #expect(cut.status == 1, "\(cut.job.stderr)")
+    }
+
     /// On a terminal nothing is captured: the 0 stands.
     @Test func uncapturedOutputIsNotJudged() async throws {
         let box = try CLISandbox()

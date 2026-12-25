@@ -49,6 +49,10 @@ public struct RunRecord: Codable, Sendable, Equatable {
     /// Some admission attempt found the build folder held (`AdmissionResult.waitingForFolder`); nil = never or an older
     /// writer.
     public var folderWait: Bool?
+    /// The tests that failed in the run before and passed in this one, their suites' second run (`TestRerun`, #1602; first
+    /// `FailedTests.maxNames`), and how many in all; nil = none or an older writer.
+    public var flakyTests: [String]?
+    public var flakyTestCount: Int?
 
     public init(
         formatVersion: Int = RunRecord.currentFormatVersion, pool: String, seq: UInt64, pid: Int32, label: String, command: String,
@@ -111,7 +115,7 @@ public struct RunRecord: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey {
         case formatVersion, pool, seq, pid, label, command, project, worktree, weight, budget, usedAtAdmission, jobs, cores
         case startedAt, enqueuedAt, admittedAt, endedAt, exit, cpuSeconds, peakMemoryBytes, qos, cold
-        case failedTests, failedTestCount, buildFolder, folderWait
+        case failedTests, failedTestCount, buildFolder, folderWait, flakyTests, flakyTestCount
     }
 
     public init(from decoder: any Decoder) throws {
@@ -143,6 +147,8 @@ public struct RunRecord: Codable, Sendable, Equatable {
         failedTestCount = optional(.failedTestCount)
         buildFolder = optional(.buildFolder)
         folderWait = optional(.folderWait)
+        flakyTests = optional(.flakyTests)
+        flakyTestCount = optional(.flakyTestCount)
     }
 }
 
@@ -278,18 +284,27 @@ public struct RunHistory: Sendable {
                 column == row.count - 1 ? text : text + String(repeating: " ", count: widths[column] - text.count)
             }.joined(separator: "  ")
         }
-        // A row with failed tests gets them on the next line (#759), one that waited for its build folder that (#815).
+        // A row with failed tests gets them on the next line (#759), one that waited for its build folder that (#815), a second run its flaky tests (#1602).
         return ([lines[0]] + zip(records, lines.dropFirst()).flatMap { record, line in
-            [line] + [failedLine(record), folderLine(record)].compactMap(\.self)
+            [line] + [failedLine(record), flakyLine(record), folderLine(record)].compactMap(\.self)
         }).joined(separator: "\n")
     }
 
     /// `  failed 5: a(), b(), +3 more`; nil when none failed or unknown.
     static func failedLine(_ record: RunRecord) -> String? {
-        guard let names = record.failedTests, !names.isEmpty else { return nil }
-        let count = max(record.failedTestCount ?? names.count, names.count)
+        testsLine("failed", names: record.failedTests, count: record.failedTestCount)
+    }
+
+    /// `  flaky 1: a()`; nil when none was (#1602).
+    static func flakyLine(_ record: RunRecord) -> String? {
+        testsLine("flaky", names: record.flakyTests, count: record.flakyTestCount)
+    }
+
+    private static func testsLine(_ word: String, names: [String]?, count: Int?) -> String? {
+        guard let names, !names.isEmpty else { return nil }
+        let count = max(count ?? names.count, names.count)
         let more = count > names.count ? ", +\(count - names.count) more" : ""
-        return "  failed \(count): " + names.joined(separator: ", ") + more
+        return "  \(word) \(count): " + names.joined(separator: ", ") + more
     }
 
     /// `  waited for build folder <folder>`; nil when it never waited for it (#815).

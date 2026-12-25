@@ -114,6 +114,15 @@ struct VMTestCommand {
 
     /// Runs `command` to its end as our one child: signals relayed to it, the terminal handed over.
     static func foreground(_ command: [String], environment: [String: String], dispositions: SignalDispositions) -> Int32 {
+        let outcome = supervised(command, environment: environment, dispositions: dispositions)
+        if let sig = outcome.cooperativeSignal { ChildProcess.propagateTerminalSignal(sig) }
+        return outcome.status
+    }
+
+    /// `foreground` whose caller propagates the terminal signal itself, after its cleanup.
+    static func supervised(
+        _ command: [String], environment: [String: String], dispositions: SignalDispositions
+    ) -> ChildProcess.Outcome {
         let terminal = Terminal.open()
         let suspended = isatty(0) == 1 && terminal?.isForeground == true
         let relay = SignalRelay(waiting: nil, signals: dispositions.active)
@@ -128,12 +137,11 @@ struct VMTestCommand {
         } catch {
             relay.uninstall()
             Console.error(error.message)
-            return error.exitCode
+            return ChildProcess.Outcome(status: error.exitCode)
         }
         let outcome = ChildProcess.supervise(pid, terminal: terminal, suspended: suspended) { relay.finish() }
         relay.uninstall()
-        if let sig = outcome.cooperativeSignal { ChildProcess.propagateTerminalSignal(sig) }
-        return outcome.status
+        return outcome
     }
 
     static func files(in folder: String) -> [(name: String, modified: Date)] {

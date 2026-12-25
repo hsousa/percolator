@@ -21,6 +21,7 @@
 # Flakes: failed suites run once more. That counts only when the first run finished (a crash or a build error hides tests
 # that never ran), every failure belongs to a test, at most 10 suites failed, and each failed test then ran and passed.
 # A package's build, iOS included, is proven again too (`test.sh <pkg> --build`: the failed run may hide its failure).
+# The shims can do this too (XCSLOT_RERUN_FAILED, #1602), but the installed ones may be older than this branch: #1606.
 # Script tests and --host run once more as a whole. A hung run (124) never does. Flakes go to `flakes.log`.
 #
 # Results: `$(git rev-parse --git-common-dir)/ptr-verify/<tree>-<toolchain>/<lane>`, shared by every worktree, so a rerun
@@ -41,7 +42,7 @@ verified=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --verified-base) [[ -n "${2:-}" ]] || die "--verified-base takes a commit"; verified=$2; shift 2 ;;
-    -h|--help) sed -n '2,39p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
     *) die "unknown argument $1" ;;
   esac
 done

@@ -219,6 +219,8 @@ scoped=0
 for argument in "$@"; do
   case "$argument" in --filter|--filter=*|--skip|--skip=*) scoped=1 ;; esac
 done
+# One filter over several packages: most have no match, which xcslot otherwise fails (#1602).
+[[ $scoped -eq 1 && ${#packages[@]} -gt 1 ]] && export XCSLOT_ALLOW_NO_TESTS="${XCSLOT_ALLOW_NO_TESTS:-1}"
 # 124 (a lane hung and was killed) wins over 1 (failures) in the final status.
 status=0
 for package in "${packages[@]}"; do

@@ -58,7 +58,8 @@ public enum TranscriptGallerySamples {
                 use("m1", bash("a", "rg -l PanelV1", "Search the sources")), result("a", "Sources/Panel.swift"),
                 say("m2", "One file still uses it. Shall I move it to the new API?"),
                 .turnCompleted(TurnResult(isError: false, subtype: "success", text: nil, durationMs: 95_000, costUSD: nil)),
-                say("m3", "The background build finished cleanly; still waiting on your answer."),
+                use("m3", bash("b", "tail -5 build.log", "Read the build's result")), result("b", "Build complete!"),
+                say("m4", "The background build finished cleanly; still waiting on your answer."),
                 .turnCompleted(TurnResult(isError: false, subtype: "success", text: nil, durationMs: 4_000, costUSD: nil)),
             ]),
             Sample(name: "live: compacting", status: .running, events: [

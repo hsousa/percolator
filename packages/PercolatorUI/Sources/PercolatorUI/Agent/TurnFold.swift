@@ -5,7 +5,7 @@ import PercolatorProtocol
 /// failures nothing recovered from; a running turn's reads "Working". Opened, the turn's rows show in order under it.
 /// Its id is its expansion key (`TranscriptRowState`): a running turn's has its own (`liveSuffix`), so a fold opened
 /// while the turn ran closes when it ends. A turn the agent started on its own after the prompt's turn ended (a
-/// background task's notification woke it, #484) folds on its own line, "Followed up for 4s", so its reply never hides
+/// background task's notification woke it, #484) folds its work on its own line, "Followed up for 4s", so its reply never hides
 /// the prompt's answer and neither turn's time or steps mix into the other's.
 public struct TurnFold: Equatable, Identifiable, Sendable {
     static let idPrefix = "turn-fold-"
@@ -61,7 +61,7 @@ enum TurnFoldText {
     /// The line's mark: a woken turn's bell (a notification woke it), else a clock.
     static func symbol(_ fold: TurnFold) -> String { fold.isWoken ? "bell" : "clock" }
 
-    /// "12 steps"; nil for none (a woken turn that only replied).
+    /// "12 steps"; nil for none (a turn that only thought).
     static func steps(_ fold: TurnFold) -> String? {
         switch fold.steps {
         case 0: nil
@@ -95,7 +95,7 @@ enum TurnFolding {
     /// exit, the task card, a pending question: never folded). Closed, a turn shows its prompt, the fold and the rows it
     /// keeps (`keeps`); open, every row in order. Images the turn generated show under its answer either way
     /// (`TurnGallery`, #1522). Its footer merges into the fold, but for one that reports something (an error, a limit).
-    /// Turns the agent started on its own before the next prompt each fold on their own line under it (`parts`).
+    /// Turns the agent started on its own before the next prompt each fold their work on their own line (`parts`).
     /// A turn hiding nothing has no fold (and no quiet footer). The last turn is live while one runs.
     static func rows(_ rows: [TranscriptRow], isExpanded: (String) -> Bool, isTurnActive: Bool) -> [TranscriptRow] {
         let tailStart = Self.tailStart(rows)
@@ -178,8 +178,8 @@ enum TurnFolding {
     }
 
     /// One turn's rows: its fold and what it keeps. `isLive`: the last turn while one runs; never one that already ended
-    /// (its footer came: the next prompt is still on its way). The prompt's own turn hiding nothing has no fold; a woken
-    /// turn always has one, its marker. Its fold reads its first footer (a later one, with nothing between, adds no turn).
+    /// (its footer came: the next prompt is still on its way). A turn hiding no work has no fold, a woken one too: its
+    /// reply reads on under the answer. A fold reads its first footer (a later one, with nothing between, adds no turn).
     /// `gallery`: the prompt's images and the row they go under (the prompt's own turn only).
     static func part(_ body: ArraySlice<TranscriptRow>, prompt: UserMessage, anchorID: String, isWoken: Bool, startedAt: Date?,
                      isLive: Bool, gallery images: (row: TranscriptRow?, after: Int?),
@@ -212,7 +212,7 @@ enum TurnFolding {
             if galleryAfter != nil, case .tool(let tool) = row, ToolLayout.makesPicture(tool) { row = .tool(tool.inGallery()) }
             return [row] + (index == galleryAfter ? gallery.map { [$0] } ?? [] : [])
         }
-        guard hides || isWoken else { return hidden.isEmpty ? shown : open }
+        guard hides else { return hidden.isEmpty ? shown : open }
         let calls = body.flatMap { calls(in: $0) }
         let counts = calls.compactMap { ToolSummary($0).changes }
         let key = TurnFold.key(anchorID: anchorID, isLive: isLive)

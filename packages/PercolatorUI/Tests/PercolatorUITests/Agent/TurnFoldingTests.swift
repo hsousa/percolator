@@ -207,16 +207,26 @@ import Testing
     /// its own line, anchored on the footer before it.
     @Test func aWokenTurnNeverHidesThePromptsAnswer() throws {
         let rows = [Self.prompt("u"), Self.tool("a"), Self.tool("b"), Self.reply("plan"), Self.footer("t1"),
-                    Self.reply("still waiting"), Self.footer("t2", Self.woke)]
+                    Self.tool("c"), Self.reply("still waiting"), Self.footer("t2", Self.woke)]
         let out = Self.fold(rows)
         #expect(out.map(\.id) == ["u", "turn-fold-u", "plan", "turn-fold-t1", "still waiting"])
         let folds = Self.folds(out)
         let own = try #require(folds.first), woken = try #require(folds.last)
         #expect(!own.isWoken && own.steps == 2 && own.result == Self.ok && own.anchorID == "u")
-        #expect(woken.isWoken && woken.steps == 0 && woken.result == Self.woke && woken.promptID == "u" && woken.startedAt == nil)
+        #expect(woken.isWoken && woken.steps == 1 && woken.result == Self.woke && woken.promptID == "u" && woken.startedAt == nil)
         #expect(TurnFoldText.title(woken) == "Followed up for 4s")
-        #expect(TurnFoldText.steps(woken) == nil)
         #expect(TurnFoldText.symbol(woken) == "bell" && TurnFoldText.symbol(own) == "clock")
+    }
+
+    /// Woken turns that only replied (an agent reporting a long job's progress) hide nothing: no line that would open
+    /// on nothing, every reply shown, a failed one's footer too; the prompt's fold is its own turn's alone.
+    @Test func aWokenTurnThatOnlyRepliedHasNoFold() throws {
+        let rows = [Self.prompt("u"), Self.tool("a"), Self.reply("r1"), Self.footer("t1"),
+                    Self.reply("r2"), Self.footer("t2", Self.woke), Self.reply("r3"), Self.footer("t3", Self.failed)]
+        let out = Self.fold(rows)
+        #expect(out.map(\.id) == ["u", "turn-fold-u", "r1", "r2", "r3", "t3"])
+        #expect(try #require(Self.folds(out).first).result == Self.ok)
+        #expect(Self.fold(Array(rows.prefix(5)), active: true).map(\.id) == ["u", "turn-fold-u", "r1", "r2"])
     }
 
     /// A woken turn's work folds under its own line and opens on its own; a prompt turn hiding nothing still has none.
@@ -268,7 +278,7 @@ import Testing
         let image = TranscriptRow.tool(ToolRow(id: "img", name: "imageGeneration", input: .object([:]), result: nil, children: []))
         let rows = [Self.prompt("u"), image, Self.reply("r1"), Self.footer("t1"), Self.reply("r2"), Self.footer("t2", Self.woke)]
         let out = Self.fold(rows).map(\.id)
-        #expect(out == ["u", "turn-fold-u", "r1", "turn-gallery-u", "turn-fold-t1", "r2"])
+        #expect(out == ["u", "turn-fold-u", "r1", "turn-gallery-u", "r2"])
     }
 }
 

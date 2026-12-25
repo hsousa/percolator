@@ -47,11 +47,11 @@ extension SessionManager {
         await trash
     }
 
-    /// Percolator's worktree folders, where a gone checkout's DerivedData is Percolator's: its worktrees root and trash, each
+    /// Percolator's worktree folders, where a gone checkout's DerivedData is Percolator's: its worktrees root, trash and merge queue folder, each
     /// git project's configured worktree folder, and the folder holding every worktree a session owns (archived ones too:
     /// an earlier `worktrees.directory`). Never a project folder itself: a live checkout owns what's in it.
     func ownerlessRoots() async -> [String] {
-        var roots = [paths.worktreesRoot.path, paths.worktreeTrashRoot.path]
+        var roots = [paths.worktreesRoot.path, paths.worktreeTrashRoot.path, paths.mergeQueueRoot.path]
         let projects = await store.projects
         for project in projects where project.isGitRepository {
             // A refused `worktrees.directory` never held a worktree: nothing of the project's lives there.

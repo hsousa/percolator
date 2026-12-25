@@ -74,6 +74,8 @@ extension SessionManager {
             await agents.forget(agentIDs + (session.closedAgents ?? []).map(\.id))
             await namer?.cancel(session: session.id)
         }
+        // Its queue stops landing before anything of the project goes; a push already started is waited for (#1590).
+        _ = await mergeQueue?.remove(id, .withProject)
         let kept = removeWorktrees ? await removeOwnedWorktrees(of: sessions, in: project) : []
         // Free pool slots (#748) hold no one's work: they go with the project whatever `removeWorktrees` says.
         // No refusal: it never throws.
@@ -97,8 +99,10 @@ extension SessionManager {
             try await store.removeProject(id)
         } catch {
             await rememberedProjects.forget(path: current.path, caseInsensitive: caseInsensitive)
+            await mergeQueue?.projectRemoval(id, false)
             throw ProtocolError(code: .internalError, message: "Couldn't remove \(project.name): \(error.localizedDescription)")
         }
+        await mergeQueue?.projectRemoval(id, true)
         // Children started in other projects (#1132) outlive their parent: detached like an archived parent's.
         for session in sessions { await detachChildren(of: session.id) }
         worktreePools[id] = nil

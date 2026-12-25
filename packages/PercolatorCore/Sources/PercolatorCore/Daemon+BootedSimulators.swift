@@ -56,11 +56,12 @@ extension Daemon {
             shutdown: OwnedSimulatorShutdown(service: service, registry: parts.registry, uses: uses), registry: parts.registry,
             boot: { [weak service] udid in try await service?.boot(udid: udid) })
         let entitlements = SimulatorEntitlements()
+        let mergeQueues = loader.paths.mergeQueueRoot
         let services = SimulatorServicesSync(
             registry: parts.registry, reboots: reboots, clock: parts.clock, entitlements: entitlements,
             checkouts: {
                 var all: Set<String> = []
-                for project in await store.snapshot.projects { all.formUnion(await checkouts(of: project.id, store: store)) }
+                for project in await store.snapshot.projects { all.formUnion(await checkouts(of: project.id, store: store, mergeQueues: mergeQueues)) }
                 // A folder that is gone (moved, unmounted) isn't open: xcslot drops its list, so it is sent again once back.
                 let open = all.sorted()
                 return await BlockingIO.runToCompletion { open.filter(isFolder) }
@@ -75,7 +76,7 @@ extension Daemon {
         }
         // A project's config files changed: its checkouts' simulators follow (#1322).
         await parts.manager.setSimulatorServicesChanged { id in
-            for worktree in await checkouts(of: id, store: store) { await services.sync(worktree: worktree) }
+            for worktree in await checkouts(of: id, store: store, mergeQueues: mergeQueues) { await services.sync(worktree: worktree) }
         }
         let booted = BootedSimulators(
             simctl: parts.simctl, registry: parts.registry,
@@ -117,12 +118,13 @@ extension Daemon {
     }
 
     /// A checkout's `simulators.services` (#1322) over its entitlements (#1517): read from its own files when it is a git
-    /// project's root or one of its unarchived sessions' checkouts; the global config alone for a non-git project's; nil
+    /// project's root, its merge queue's worktree or one of its unarchived sessions' checkouts; the global config alone for a non-git project's; nil
     /// (left alone) otherwise, and while its folder is gone.
     static func serviceSettings(
         store: StateStore, loader: ConfigLoader, entitlements: SimulatorEntitlements
     ) -> @Sendable (String, SimulatorEntitlements.Look) async -> SimulatorServiceSettings? {
-        { worktree, look in
+        let mergeQueues = loader.paths.mergeQueueRoot
+        return { worktree, look in
             let snapshot = await store.snapshot
             let projects = Dictionary(snapshot.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             // Off the cooperative pool: canonical paths and file reads.
@@ -133,6 +135,7 @@ extension Daemon {
                               CheckoutEnvironment.checkout(session: session, project: project).worktree == worktree else { return nil }
                         return project
                     }.first
+                    ?? snapshot.projects.first { $0.isGitRepository && MergeQueue.checkouts(in: mergeQueues, of: $0.id).contains(worktree) }
                 guard let owner, isFolder(worktree) else { return nil }
                 let checkout = URL(fileURLWithPath: worktree, isDirectory: true)
                 return SimulatorServiceSettings(

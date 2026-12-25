@@ -225,13 +225,15 @@ actor TerminalSupervisor: TerminalAttaching {
         String(String.UnicodeScalarView(text.unicodeScalars.map { $0.properties.generalCategory == .control ? "\u{FFFD}" : $0 }))
     }
 
-    /// What a hidden command (worktree teardown) in `session`'s workspace runs: the login shell (`-l -c`) with a terminal's
-    /// environment and `extraEnvironment` on top.
+    /// What a hidden command (worktree teardown, the merge queue's) in `session`'s workspace runs: the login shell (`-l -c`)
+    /// with a terminal's environment and `extraEnvironment` on top. `launch` `.agent`: nobody watches, so Mac UI tests
+    /// don't take the screen unless the project says so.
     func hiddenLaunch(
-        command: String, extraEnvironment: [String: String], session: Session, project: Project
+        command: String, extraEnvironment: [String: String], session: Session, project: Project,
+        launch: CheckoutEnvironment.Launch = .terminal
     ) async -> (executable: URL, arguments: [String], environment: [String: String], directory: URL) {
         let config = await configs.config(for: project)
-        var environment = await launchEnvironment(await environment(), session: session, project: project, config: config)
+        var environment = await launchEnvironment(await environment(), session: session, project: project, config: config, launch: launch)
         environment.merge(extraEnvironment) { _, new in new }
         return (shell, ["-l", "-c", command], environment, session.workspace(in: project))
     }
@@ -253,12 +255,12 @@ actor TerminalSupervisor: TerminalAttaching {
     /// A shell's environment in `session`: `base` with its checkout and chosen Xcode (#1066), then the config's `env` (an
     /// explicit `DEVELOPER_DIR` there wins).
     private func launchEnvironment(
-        _ base: [String: String], session: Session, project: Project, config: ResolvedConfig
+        _ base: [String: String], session: Session, project: Project, config: ResolvedConfig, launch: CheckoutEnvironment.Launch = .terminal
     ) async -> [String: String] {
-        var launch = CheckoutEnvironment.addingUIScreen(
-            to: CheckoutEnvironment.adding(to: base, session: session, project: project, config: config), project: project, launch: .terminal)
-        if let xcodeChoices { launch = await xcodeChoices.adding(to: launch, session: session, project: project, notify: nil) }
-        return TerminalLaunch.environment(base: launch, config: config)
+        var environment = CheckoutEnvironment.addingUIScreen(
+            to: CheckoutEnvironment.adding(to: base, session: session, project: project, config: config), project: project, launch: launch)
+        if let xcodeChoices { environment = await xcodeChoices.adding(to: environment, session: session, project: project, notify: nil) }
+        return TerminalLaunch.environment(base: environment, config: config)
     }
 
     /// Persists and starts a terminal in `session`'s workspace.

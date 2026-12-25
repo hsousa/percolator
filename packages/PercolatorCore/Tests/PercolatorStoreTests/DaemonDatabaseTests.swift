@@ -46,6 +46,25 @@ import Testing
         #expect(try database.pool.read { try $0.tableExists("device") })
     }
 
+    /// #1590: an older database gains the merge queue's tables and keeps its rows.
+    @Test func openingAnOlderDatabaseAddsTheMergeQueue() throws {
+        let dir = try StoreTempDir()
+        defer { dir.remove() }
+        let url = dir.url.appending(path: "d.sqlite")
+        let old = try DatabaseQueue(path: url.path)
+        try Schema.migrator.migrate(old, upTo: "7-agent-notes")
+        #expect(try old.read { try $0.tableExists("mergeQueue") } == false)
+        try old.write { try $0.execute(sql: "INSERT INTO project (id, json) VALUES ('h:p', '{}')") }
+        try old.close()
+
+        let database = try DaemonDatabase.open(at: url)
+        try database.write { try $0.upsertMergeQueueEntry(id: "e", projectID: "h:p", json: Data("{}".utf8)) }
+        try database.read { (tx: DaemonTransaction) throws in
+            #expect(try tx.projects().map(\.id) == ["h:p"])
+            #expect(try tx.mergeQueueEntries(projectID: "h:p").map(\.id) == ["e"])
+        }
+    }
+
     @Test func publicOpenUsesTheSchemaMigrator() throws {
         let dir = try StoreTempDir()
         defer { dir.remove() }

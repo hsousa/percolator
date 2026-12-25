@@ -13,6 +13,7 @@ enum Schema {
         migrator.registerMigration("5-drop-browser-grants", migrate: dropBrowserGrants)
         migrator.registerMigration(compactConversationsID, migrate: compactConversations)
         migrator.registerMigration("7-agent-notes", migrate: agentNotes)
+        migrator.registerMigration("8-merge-queue", migrate: mergeQueue)
         return migrator
     }
 
@@ -136,6 +137,23 @@ enum Schema {
                 json BLOB NOT NULL
             );
             CREATE INDEX agentNote_session ON agentNote(sessionID);
+            """)
+    }
+
+    /// The merge queue (#1590, ADR 0061): one JSON payload per project's queue and one per entry. Both go with their
+    /// project; an entry outlives its session (the history of what landed).
+    private static func mergeQueue(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE mergeQueue (
+                projectID TEXT PRIMARY KEY NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+                json BLOB NOT NULL
+            );
+            CREATE TABLE mergeQueueEntry (
+                id TEXT PRIMARY KEY NOT NULL,
+                projectID TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+                json BLOB NOT NULL
+            );
+            CREATE INDEX mergeQueueEntry_project ON mergeQueueEntry(projectID);
             """)
     }
 

@@ -73,7 +73,7 @@ extension DaemonDatabase {
 
     /// Deletes every paired device and the trust remembered for removed projects
     /// (an unreadable entry goes whole); queued prompts lose
-    /// `resume`. A backup from before those tables has none.
+    /// `resume`; the merge queue goes whole. A backup from before those tables has none.
     private static func forgetRevocableRows(in url: URL) throws {
         let queue = try DatabaseQueue(path: url.path, configuration: waiting)
         defer { try? queue.close() }
@@ -102,6 +102,10 @@ extension DaemonDatabase {
                     UPDATE promptQueue SET json = CAST(json_remove(CAST(json AS TEXT), '$.resume') AS BLOB)
                     WHERE json_valid(CAST(json AS TEXT))
                     """)
+            }
+            // The merge queue (#1590) goes whole: an old copy would push commits removed or landed since.
+            for table in ["mergeQueue", "mergeQueueEntry"] where try db.tableExists(table) {
+                try db.execute(sql: "DELETE FROM \(table)")
             }
         }
         try queue.close()

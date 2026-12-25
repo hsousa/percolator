@@ -126,6 +126,13 @@ extension SessionManager {
             case let .swept(bytes, removedAny): return done(bytes, removedAny: removedAny, otherwise: "Nothing to delete, or a build is using it")
             }
         case .freeSlot:
+            if let path = item.path, let queue = await mergeQueue?.checkout(project.id), queue.path == path {
+                let own = await cleaner?.artifacts(of: [path])[path] ?? CheckoutArtifacts()
+                let bytes = await BlockingIO.runToCompletion { Self.size(of: path, own) }
+                try ensureNotRemoving(project.id)
+                guard await mergeQueue?.remove(project.id, .ifIdle) == true else { return skipped("The merge queue is working in it") }
+                return DiskReclaimEntry(item: item, bytes: bytes, outcome: .removed)
+            }
             guard let path = item.path, let slot = poolSlot(at: path, in: project.id) else { return skipped("Not a slot of this project") }
             guard let checkout = await diskCheckouts(project).first(where: { $0.path == slot.path }), checkout.slot == .free else {
                 return skipped("The slot is in use")

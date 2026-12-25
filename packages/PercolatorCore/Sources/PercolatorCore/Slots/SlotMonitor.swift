@@ -488,6 +488,28 @@ actor SlotMonitor: SlotSubscribing {
             kind: SlotsPrioritized.kind, as: SlotsPrioritized.self, failure: "Couldn't write the slot priority")
     }
 
+    /// Puts `checkout`'s builds first (the merge queue's worktree, #1590, which maps to no session), unless another checkout
+    /// has an unexpired priority: the person's choice stands. Best effort.
+    func prioritize(checkout: String, minutes: Int) async {
+        let pools = await queueStatus()?.pools ?? []
+        guard !pools.contains(where: { ($0.priority?.worktree).map { $0 != checkout } ?? false }) else { return }
+        try? await act(
+            .prioritize(worktree: checkout, minutes: minutes, exclude: []), kind: SlotsPrioritized.kind, as: SlotsPrioritized.self,
+            failure: "Couldn't write the slot priority")
+    }
+
+    /// Whether a build of `checkout` (canonical) is queued or running now; false when the queue can't be read.
+    func hasBuild(in checkout: String) async -> Bool {
+        let tickets = await ticketWorktrees() ?? []
+        guard !tickets.isEmpty else { return false }
+        return (try? await onIO {
+            let ignoresCase = URL(fileURLWithPath: checkout, isDirectory: true).isOnCaseInsensitiveVolume
+            return tickets.contains {
+                Confinement.isInside(URL(fileURLWithPath: $0.worktree, isDirectory: true).canonicalized.path, checkout, caseInsensitive: ignoresCase)
+            }
+        }) ?? false
+    }
+
     /// `pool`'s machine-wide budget (`xcslot budget`); xcslot's watch prints it (root vnode).
     func setBudget(pool: String, budget: Int) async throws {
         try await act(

@@ -51,7 +51,7 @@ extension SessionManager {
     }
 
     /// `worktrees.setup`'s `copy` and `link`; what the Setup terminal has to say about them and about a withheld command.
-    private func copyAndLink(_ setup: ResolvedWorktreeSetup, session: Session, project: Project) async -> [String] {
+    func copyAndLink(_ setup: ResolvedWorktreeSetup, session: Session, project: Project) async -> [String] {
         let root = URL(fileURLWithPath: project.path, isDirectory: true)
         let worktree = session.workspace(in: project)
         var notices: [String] = []

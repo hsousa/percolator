@@ -108,6 +108,10 @@ public actor SessionManager {
     private var createWaiters: [ProjectID: [CheckedContinuation<Void, Never>]] = [:]
     /// Test seam: runs in `forkSession` after the transcript is written, right before the source is re-checked and the fork inserted.
     var beforeForkInsert: (@Sendable () async -> Void)?
+    /// The merge queue's worktrees, for disk usage, reclaim and project removal (#1590); nil while no queue runs.
+    var mergeQueue: MergeQueueCheckouts?
+
+    func setMergeQueue(_ checkouts: MergeQueueCheckouts?) { mergeQueue = checkouts }
     /// Runs `worktrees.teardown.command` (#1374); tests inject a fake.
     var teardownRunner: any CommandRunning = ProcessRunner()
     /// How long a teardown command may run before it is killed (ADR 0047).
@@ -579,6 +583,21 @@ public actor SessionManager {
             await withCheckedContinuation { operationWaiters[id, default: []].append($0) }
         }
         busySessions.insert(id)
+    }
+
+    /// As `waitForOperation`, but false (nothing claimed) once `project` is being removed: the removal holds the guards of all
+    /// its sessions while it waits for the merge queue, which must not wait for one in turn.
+    func waitForOperation(on id: SessionID, unlessRemoving project: ProjectID) async -> Bool {
+        while !removingProjects.contains(project) {
+            guard busySessions.contains(id) || openingTerminals[id] != nil else {
+                busySessions.insert(id)
+                return true
+            }
+            await withCheckedContinuation { operationWaiters[id, default: []].append($0) }
+        }
+        // What woke this waiter may have woken only it.
+        wakeWaiters(on: id)
+        return false
     }
 
     /// Wakes everything waiting for the session once it is free; each waiter checks again and claims it or waits on.

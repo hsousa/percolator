@@ -3,7 +3,7 @@ import os
 import PercolatorProtocol
 
 /// Keeps the Mac awake while an agent works (#714): holds one `PowerAssertion` while `host.keepAwake` is on (default)
-/// and any session `isWorking`, across every session. Event-driven: subscribes to the hub, then seeds from the sessions
+/// and any session `isWorking` or a merge queue lands, across every session. Event-driven: subscribes to the hub, then seeds from the sessions
 /// and host settings (hub events at or below the seed's seq are dropped), like `HostNotifier`. Once nothing works it
 /// keeps holding for `releaseGrace` (queued turns, child sessions), then while xcslot still holds a job, re-checked
 /// every `slotRecheck`; turning the setting off releases at once, and so does `stop`.
@@ -27,6 +27,8 @@ actor KeepAwake {
 
     /// The working sessions and their projects (a removed project drops its own).
     private var working: [SessionID: ProjectID] = [:]
+    /// Projects whose merge queue is working (#1590).
+    private var landing: Set<ProjectID> = []
     private var enabled = ResolvedConfig.defaultKeepAwake
     /// Whether the assertion is held now.
     private(set) var isHolding = false
@@ -66,10 +68,18 @@ actor KeepAwake {
         task = Task { await self.follow(events) }
     }
 
+    /// The project's merge queue started or stopped working (#1590): counts like a working agent.
+    func setLanding(_ project: ProjectID, _ isLanding: Bool) {
+        guard task != nil else { return }
+        if isLanding { landing.insert(project) } else { landing.remove(project) }
+        reconcile()
+    }
+
     /// Stops following and lets go of the assertion.
     func stop() {
         task?.cancel()
         task = nil
+        landing = []
         releasing?.cancel()
         releasing = nil
         retrying?.cancel()
@@ -128,7 +138,7 @@ actor KeepAwake {
     /// the grace (`releaseAfterGrace`). A refused assertion is retried on the next change or every `holdRetry` while
     /// still wanted, and warned of once.
     private func reconcile() {
-        if enabled && !working.isEmpty {
+        if enabled && !(working.isEmpty && landing.isEmpty) {
             releasing?.cancel()
             releasing = nil
             guard !isHolding else { return }

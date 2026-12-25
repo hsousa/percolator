@@ -137,6 +137,29 @@ import Testing
         }
     }
 
+    /// #1590: an old queue would push commits removed or landed since.
+    @Test func aRestoredBackupHasNoMergeQueue() throws {
+        let dir = try StoreTempDir()
+        defer { dir.remove() }
+        let url = dir.url.appending(path: "d.sqlite")
+        let backups = dir.url.appending(path: "backups")
+        let database = try Self.makeDatabase(dir.url.appending(path: "old.sqlite"), marker: "kept")
+        try database.write { tx in
+            try tx.upsertProject(StoredProject(id: "h:p", json: Data("{}".utf8)))
+            try tx.upsertMergeQueue(projectID: "h:p", json: Data("{}".utf8))
+            try tx.upsertMergeQueueEntry(id: "e", projectID: "h:p", json: Data("{}".utf8))
+        }
+        try BackupRotation.backUp(database, into: backups, now: Self.now.addingTimeInterval(-Self.day))
+        try Data("not sqlite".utf8).write(to: url)
+
+        let (restored, _) = try DaemonDatabase.openRecovering(at: url, backups: backups, now: Self.now)
+        try restored.read { (tx: DaemonTransaction) throws in
+            #expect(try tx.projects().map(\.id) == ["h:p"])
+            #expect(try tx.mergeQueue(projectID: "h:p") == nil)
+            #expect(try tx.mergeQueueEntries(projectID: "h:p").isEmpty)
+        }
+    }
+
     @Test func aCorruptFileWithoutBackupsStartsEmpty() throws {
         let dir = try StoreTempDir()
         defer { dir.remove() }

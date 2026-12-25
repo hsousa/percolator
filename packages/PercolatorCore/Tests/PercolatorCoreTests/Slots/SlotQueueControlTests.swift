@@ -97,6 +97,50 @@ final class FakeSlotQueueControl: SlotQueueControl {
         #expect(control.actions.count == 1)
     }
 
+    /// #1590: the merge queue's worktree goes first, but never over a priority another checkout has.
+    @Test func aCheckoutsPriorityLeavesAnotherOneAlone() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        func status(_ worktree: String) -> String {
+            #"{"api":1,"kind":"status","pools":[{"name":"xcode","budget":1,"running":[],"waiting":[],"priority":{"worktree":"\#(worktree)","until":"2099-01-01T00:00:00Z"}}]}"#
+        }
+        let control = FakeSlotQueueControl(["status": status("/other")])
+        let monitor = monitor(rig, control)
+        await monitor.prioritize(checkout: "/queue", minutes: 5)
+        #expect(control.actions.isEmpty)
+        control.answer("status", with: status("/queue"))
+        await monitor.prioritize(checkout: "/queue", minutes: 5)
+        control.answer("status", with: nil)
+        await monitor.prioritize(checkout: "/queue", minutes: 5)
+        #expect(control.actions == Array(repeating: .prioritize(worktree: "/queue", minutes: 5, exclude: []), count: 2))
+    }
+
+    /// The merge queue's hooks into the daemon's services (#1590): a build of its worktree, priority and the assertion.
+    @Test func theMergeQueuesHostReachesXcslotAndTheAssertion() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let control = FakeSlotQueueControl(["status": Self.status([(rig.projectPath + "/App", running: false)])])
+        let monitor = monitor(rig, control)
+        let power = await KeepAwakeTests.Rig()
+        var host = MergeQueueHost(approval: { _ in nil })
+        host.connect(slots: monitor, keepAwake: power.keepAwake)
+        #expect(await host.isBuilding(rig.projectPath))
+        #expect(await !host.isBuilding(rig.worktreePath))
+        await host.prioritize(rig.worktreePath, 5)
+        #expect(control.actions == [.prioritize(worktree: rig.worktreePath, minutes: 5, exclude: [])])
+        await host.working(rig.project.id, true)
+        #expect(power.assertion.held)
+        control.answer("status", with: nil)
+        #expect(await !host.isBuilding(rig.projectPath))
+        // Nobody listens yet (#1591): a return is kept, the rest is dropped.
+        let entry = MergeQueueEntry(
+            id: "e", projectID: rig.project.id, sessionID: rig.home.id, commit: "c", verified: false, position: 0, state: .returned, submittedAt: Date())
+        #expect(await !host.returned(entry))
+        await host.landed(entry)
+        await host.paused(rig.project.id, MergeQueuePause(reason: .person, message: "", at: Date()))
+        await power.keepAwake.stop()
+    }
+
     @Test func prioritizeRefusalsNeverReachXcslot() async throws {
         let rig = try await SlotRig.make()
         defer { rig.temp.remove() }

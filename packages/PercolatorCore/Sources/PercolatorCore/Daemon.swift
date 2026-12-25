@@ -1198,14 +1198,14 @@ public final class Daemon: Sendable {
         simulatorServicesMonitor.withLock { $0?.cancel(); $0 = look }
     }
 
-    /// The checkouts of `project`: its root and its unarchived sessions' (canonical).
-    static func checkouts(of id: ProjectID, store: StateStore) async -> [String] {
+    /// The checkouts of `project`: its root, its unarchived sessions' and its merge queue's (canonical).
+    static func checkouts(of id: ProjectID, store: StateStore, mergeQueues: URL) async -> [String] {
         guard let project = await store.project(id) else { return [] }
         let sessions = await store.sessions(in: id).filter { $0.status != .archived }
         return await BlockingIO.runToCompletion {
             let root = URL(fileURLWithPath: project.path, isDirectory: true).canonicalized.path
             let own = sessions.map { CheckoutEnvironment.checkout(session: $0, project: project).worktree }
-            return Array(Set([root] + own)).sorted()
+            return Array(Set([root] + own + MergeQueue.checkouts(in: mergeQueues, of: id))).sorted()
         }
     }
 

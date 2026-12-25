@@ -338,10 +338,11 @@ extension SessionManager {
         await pruneSlots(of: project)
     }
 
-    /// Idle pruning for every git project (startup and daily), then an ownerless sweep.
+    /// Idle pruning for every git project (startup and daily), its merge queue's worktree included, then an ownerless sweep.
     public func pruneWorktreePools() async {
         for project in await store.projects where project.isGitRepository && !removingProjects.contains(project.id) {
             await pruneSlots(of: project)
+            _ = await mergeQueue?.remove(project.id, .ifUnused)
         }
         // Once per pass, not per project: the ownerless sweep is daemon-wide (#802).
         scheduleOwnerlessSweep()

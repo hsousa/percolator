@@ -144,6 +144,22 @@ final class FakePowerAssertion: PowerAssertion {
         await rig.keepAwake.stop()
     }
 
+    /// #1590: a merge queue at work counts like a working agent, and obeys the same setting.
+    @Test func aWorkingMergeQueueHoldsUntilItStops() async {
+        let rig = await Rig([Self.session("a")])
+        await rig.keepAwake.setLanding(Self.project, true)
+        #expect(rig.assertion.held)
+        await rig.keepAwake.setLanding(Self.project, false)
+        await rig.passGrace()
+        #expect(await waitFor { !rig.assertion.held })
+        await rig.keepAwake.stop()
+
+        let off = await Rig(keepAwake: false)
+        await off.keepAwake.setLanding(Self.project, true)
+        #expect(!off.assertion.held)
+        await off.keepAwake.stop()
+    }
+
     @Test func manySessionsShareOneHeldUntilTheLastStops() async {
         let rig = await Rig([Self.running("a"), Self.running("b")])
         #expect(rig.assertion.holds == 1)

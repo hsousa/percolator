@@ -53,7 +53,7 @@ extension SessionManager {
     }
 
     /// What applying `rules` to the project needs, read now from one snapshot: the checkouts they apply to (root + every
-    /// live, non-creating session's workspace; canonical, existing, deduped) minus any an xcslot ticket's worktree lies in
+    /// live, non-creating session's workspace + the merge queue's worktree; canonical, existing, deduped) minus any an xcslot ticket's worktree lies in
     /// (a build queued or running there may be writing what a rule matches), every checkout path a match must never hold
     /// (canonical) and the tickets' worktrees (canonical). Nil when one of them can't be known (`git worktree list`
     /// failed, the xcslot store is unreadable): nothing may be deleted then.
@@ -65,8 +65,10 @@ extension SessionManager {
         for session in live {
             if let owner = snapshot.projects.first(where: { $0.id == session.projectID }) { protected.append(session.workspace(in: owner)) }
         }
+        let queue = await mergeQueue?.checkout(project.id).map { [URL(fileURLWithPath: $0.path, isDirectory: true)] } ?? []
         let checkouts = [URL(fileURLWithPath: project.path, isDirectory: true)]
             + Self.workingSessions(of: project.id, in: snapshot.sessions).map { $0.workspace(in: project) }
+            + queue
         // Unknown registered worktrees would leave someone's checkout unprotected: no list, no sweep (as an unreadable store).
         guard let registered = try? await worktrees.list(repository: URL(fileURLWithPath: project.path, isDirectory: true)) else {
             Self.logger.error("Skipped disposable paths of \(project.name, privacy: .public): git worktree list failed")

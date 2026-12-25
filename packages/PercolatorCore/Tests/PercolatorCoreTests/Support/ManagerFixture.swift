@@ -53,7 +53,9 @@ struct ManagerFixture {
         worktreeReuse: Bool = false,
         messageClock: ManualClock? = nil,
         /// A conversation log on `paths`' database (#868), as the daemon wires it; off by default.
-        recordConversations: Bool = false
+        recordConversations: Bool = false,
+        /// The terminals' login shell; nil: the scripted `FakeShell`, which runs no command.
+        loginShell: URL? = nil
     ) async throws -> ManagerFixture {
         let temp = try TempDir()
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
@@ -107,7 +109,7 @@ struct ManagerFixture {
             store: store,
             configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
             environment: { CoverageEnvironment.adding(to: ["PATH": "/usr/bin:/bin", "HOME": home]) },
-            shell: shell.executable, registry: registry, paths: paths, flushInterval: flushInterval, flushMaxStaleness: flushMaxStaleness, flushClock: flushClock, subscriberPendingLimit: subscriberPendingLimit,
+            shell: loginShell ?? shell.executable, registry: registry, paths: paths, flushInterval: flushInterval, flushMaxStaleness: flushMaxStaleness, flushClock: flushClock, subscriberPendingLimit: subscriberPendingLimit,
             now: { now }
         )
         var messageElapsed: (@Sendable () -> Duration)?

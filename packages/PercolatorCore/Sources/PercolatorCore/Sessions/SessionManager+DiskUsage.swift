@@ -121,11 +121,13 @@ extension SessionManager {
         }
     }
 
-    /// The project's checkouts: its root (first, when it exists), then every pool slot and every working session's
-    /// workspace by path (canonical, existing, deduped). A slot is held while the pool says so or a session works in it.
+    /// The project's checkouts: its root (first, when it exists), then every pool slot, every working session's
+    /// workspace and the merge queue's worktree by path (canonical, existing, deduped). A slot is held while the pool says so or a session works in it.
     func diskCheckouts(_ project: Project) async -> [DiskCheckout] {
         let sessions = Self.workingSessions(of: project.id, in: await store.snapshot.sessions)
         let slots = poolSlots(project.id)
+        // Not a pool slot, shown as one: free (reclaimable) between entries, held and busy while the queue works in it.
+        let queue = await mergeQueue?.checkout(project.id)
         let rootPath = project.path
         let workspaces = sessions.map { (id: $0.id, busy: Self.isBusy($0), workspace: $0.workspace(in: project)) }
         return await BlockingIO.runToCompletion {
@@ -148,6 +150,14 @@ extension SessionManager {
             let rootKey = order.first
             for slot in slots { add(URL(fileURLWithPath: slot.path, isDirectory: true), session: nil, slot: slot) }
             for entry in workspaces { add(entry.workspace, session: (entry.id, entry.busy), slot: nil) }
+            if let queue {
+                let folder = URL(fileURLWithPath: queue.path, isDirectory: true)
+                add(folder, session: nil, slot: nil)
+                if let key = Self.existingFolder(folder)?.key {
+                    byKey[key]?.slot = queue.isWorking ? .held : .free
+                    byKey[key]?.busy = queue.isWorking
+                }
+            }
             let root = rootKey.flatMap { byKey[$0] }
             let rest = order.filter { $0 != rootKey }.compactMap { byKey[$0] }.map { checkout -> DiskCheckout in
                 var checkout = checkout

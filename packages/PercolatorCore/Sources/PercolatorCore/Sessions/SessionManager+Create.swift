@@ -249,6 +249,10 @@ extension SessionManager {
             guard let match else {
                 throw ProtocolError(code: .notFound, message: "No worktree of \(project.name) at \(path)")
             }
+            // Reset and cleaned for every landing: work there would be lost.
+            guard !Confinement.isInside(target, paths.mergeQueueRoot.canonicalized.path, caseInsensitive: projectURL.isOnCaseInsensitiveVolume) else {
+                throw ProtocolError(code: .invalidRequest, message: "\(path) belongs to the merge queue")
+            }
             return .existingWorktree(path: target, branch: match.branch)
         }
     }

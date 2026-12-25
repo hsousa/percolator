@@ -1,0 +1,18 @@
+# Merge queue (daemon): lands sessions' branches one at a time (ADR 0061, #1590)
+
+Read `docs/internals/merge-queue.md` before changing the order of a run's steps, what pauses or returns, push settling, recovery, places in the queue or the worktree. Nothing in `Daemon` constructs `MergeQueue` yet (#1591).
+
+This code pushes to people's main branches:
+- Never a force, `+` refspec or second ref: `WorktreeService.pushArguments` is the ONE push. Never move or check out the main checkout; submissions from a checkout on the target branch are refused.
+- Nothing is pushed without `MergeQueueHost.approval` (remote + its ONE push URL + branch + command), read again right before the push. Between that last look and the stored intent (`update` to `.pushing`) only the remote's URL is read, and `update` throws once the run was cancelled. Keep it so: a removal, pause or resubmission that answered "done" must never be followed by a push.
+- Intent before effect: `.pushing`, `attempted` and `base` are on disk before git starts; git starts suspended and runs only once its process id is stored. A push counts as landed only when a commit in `attempted` is on the fetched target, never by its exit code.
+- The push is NOT in the `ProcessGroupRegistry` (shutdown and the ledger would kill it), writes to a file, never a pipe. Setup and verify commands ARE registered.
+- Every entry change goes through `change`/`update` (disk first, then memory). Whoever takes a running entry back changes its state and cancels its run in the same actor turn.
+- `resetDetached` discards everything: only after `isLinkedWorktree` with no session or project working there, and only in the project's folder under `mergeQueueRoot` (the stored path is not trusted). A removed worktree's path is not reused this run (`retiredCheckouts`).
+- `moveToLanded` moves a session only from exactly the submitted commit, clean, by compare-and-swap; an ignored file in the way keeps it where it is (git would overwrite it).
+- A failure that may be the target's own (`mayBeTarget`) of two different sessions in a row checks the target alone before the second is told; `BASE == HEAD` means that run.
+- `MergeQueueStore`: rows are untrusted (ids name files and refs, commits go to git): `isUsable`. An unreadable record keeps that queue off (it may hold a pause). New fields optional; a new state makes older daemons skip the entry.
+- The queue never waits for a session's operation guard while its project is being removed (`waitForOperation(on:unlessRemoving:)`): the removal holds them all and waits for the queue.
+- Time on the injected `clock`; default `SuspendingClock` (sleep never counts as a stall). `now` only for stored dates and the idle week.
+- `SessionManager` keeps the queue weakly through `MergeQueueCheckouts`: the owner must hold it.
+- Tests: `Tests/PercolatorCoreTests/MergeQueue/` with `MergeQueueRig` (real git, a local bare remote, `ManualClock`), never a real remote. `waitUntilIdle` can't be cancelled: open every `hold` gate first.

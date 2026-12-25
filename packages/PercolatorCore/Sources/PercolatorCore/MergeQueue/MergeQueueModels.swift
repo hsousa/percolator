@@ -1,0 +1,146 @@
+import Foundation
+import PercolatorProtocol
+
+/// Where a project's queue lands (ADR 0061): the remote's default branch. `url` (the push URL) is part of what the person
+/// approved: a repository whose remote was pointed elsewhere no longer matches.
+struct MergeQueueTarget: Codable, Sendable, Equatable {
+    var remote: String
+    var url: String
+    /// Short name (`main`).
+    var branch: String
+
+    var trackingRef: String { "refs/remotes/\(remote)/\(branch)" }
+}
+
+/// What the person approved for the project: the target and the command that must pass (nil: land without checks).
+struct MergeQueueApproval: Codable, Sendable, Equatable {
+    var target: MergeQueueTarget
+    var verify: String?
+}
+
+/// The outcome the submitter wants once its work landed: `done`, or `handoff` with its step.
+struct MergeQueueOutcome: Codable, Sendable, Equatable {
+    var state: SessionOutcomeState
+    var summary: String
+}
+
+struct MergeQueueSubmission: Sendable, Equatable {
+    var sessionID: SessionID
+    var agentID: AgentID?
+    /// The submitter says it ran the checks on exactly the commit it submits.
+    var verified = false
+    var outcome: MergeQueueOutcome?
+}
+
+enum MergeQueueState: String, Codable, Sendable {
+    /// `waiting` .. `pushing` are in the queue; the rest left it.
+    case waiting, rebasing, verifying, pushing
+    case landed, returned, removed
+
+    var isLive: Bool { self == .waiting || isRunning }
+    var isRunning: Bool { self == .rebasing || self == .verifying || self == .pushing }
+}
+
+/// Why an entry went back to its session.
+struct MergeQueueFailure: Codable, Sendable, Equatable {
+    enum Kind: String, Codable, Sendable {
+        case conflict, setup, verify, stalled
+        /// The project's `pre-push` hook or the remote refused the push.
+        case rejected
+    }
+
+    var kind: Kind
+    var message: String
+    /// The end of the command's output, as it printed it.
+    var output: String?
+
+    /// Whether the target branch itself may be what is broken (two sessions in a row: it is checked alone).
+    var mayBeTarget: Bool { kind == .setup || kind == .verify || kind == .stalled }
+}
+
+struct MergeQueuePause: Codable, Sendable, Equatable {
+    enum Reason: String, Codable, Sendable {
+        case person
+        /// The approval is gone, or no longer matches the repository or what was being landed.
+        case settings
+        /// The target branch fails its own checks.
+        case target
+        /// Login, network, or a push that ended without an answer.
+        case remote
+        /// The branch moved during every allowed push.
+        case moved
+        /// The command kept answering 75.
+        case couldNotRun
+        /// The queue's worktree, git or the database failed.
+        case internalFailure
+    }
+
+    var reason: Reason
+    var message: String
+    var output: String?
+    var at: Date
+}
+
+/// A started `git push`, so the next daemon can tell it from a process that reused its id.
+struct MergeQueuePushProcess: Codable, Sendable, Equatable {
+    var pid: Int32
+    var startSec: Int
+    var startUsec: Int
+    var bootTime: Int
+}
+
+/// One submission. Every field added later must be optional (rows are never rewritten).
+struct MergeQueueEntry: Codable, Sendable, Equatable, Identifiable {
+    var id: String
+    var projectID: ProjectID
+    var sessionID: SessionID
+    var agentID: AgentID?
+    /// The submitted `HEAD` (full sha), kept from git's pruning by `MergeQueueEntry.ref(id)` until the entry leaves.
+    var commit: String
+    /// The submitter verified exactly `commit`.
+    var verified: Bool
+    /// The target commit this work was last verified on: the submitter's merge base, then the queue's own passes.
+    var verifiedBase: String?
+    var outcome: MergeQueueOutcome?
+    /// Place among the waiting entries, lowest first.
+    var position: Int
+    var state: MergeQueueState
+    var submittedAt: Date
+    var startedAt: Date?
+    var finishedAt: Date?
+    /// Times in a row this session's returned work went next.
+    var returns: Int = 0
+    /// Pushes tried since the entry was submitted or the queue last resumed.
+    var pushes: Int = 0
+    /// The target commit and the rebased commit of the current try; with `pushing`, the stored intent.
+    var base: String?
+    var head: String?
+    /// Every commit a push was started for: any of them on the target means the work landed.
+    var attempted: [String] = []
+    var push: MergeQueuePushProcess?
+    var failure: MergeQueueFailure?
+    /// A returned entry its session was not told about yet.
+    var undelivered: Bool = false
+    /// A landed entry whose session was not moved or told yet.
+    var unsettled: Bool = false
+    /// Whether the session's checkout was moved to the landed commit.
+    var movedCheckout: Bool?
+    var verifySeconds: Double?
+    var pushSeconds: Double?
+
+    var waitSeconds: Double? { startedAt.map { $0.timeIntervalSince(submittedAt) } }
+
+    static func ref(_ id: String) -> String { "refs/percolator/merge-queue/\(id)" }
+}
+
+/// A project's queue beside its entries.
+struct MergeQueueRecord: Codable, Sendable, Equatable {
+    var pause: MergeQueuePause?
+    /// The session whose entry failed last; another session failing next has the target checked alone.
+    var failedSession: SessionID?
+    /// That check is due (set with the second failure, so a restart still runs it).
+    var checksTarget: Bool = false
+    /// The queue's worktree (canonical path), and when an entry last used it.
+    var checkout: String?
+    var checkoutUsedAt: Date?
+}

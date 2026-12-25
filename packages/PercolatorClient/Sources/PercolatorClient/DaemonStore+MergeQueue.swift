@@ -50,11 +50,12 @@ extension DaemonStore {
     }
 
     /// Allows exactly what `request` shows, with `verify` as the person left it (nil or blank: land without checks). A
-    /// configured command (`isConfigured`) goes back as it is. `notFound`: the request changed since; show the new one.
+    /// configured command (`isConfigured`) and the one after landing go back as they are. `notFound`: the request
+    /// changed since; show the new one.
     public func allowMergeQueue(_ project: ProjectID, request: MergeQueueConsentRequest, verify: String?) async throws {
         let command = request.isConfigured ? request.verify : verify.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
         try await sendToQueue(.mergeQueueAnswerConsent(
-            MergeQueueConsentAnswerParams(projectID: project, requestID: request.id, allow: true, verify: command)))
+            MergeQueueConsentAnswerParams(projectID: project, requestID: request.id, allow: true, verify: command, landed: request.landed)))
     }
 
     /// The submissions that wait for the answer go back to their sessions.

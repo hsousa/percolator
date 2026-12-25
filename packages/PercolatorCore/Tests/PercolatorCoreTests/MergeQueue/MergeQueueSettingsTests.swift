@@ -16,16 +16,16 @@ import Testing
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await repoProject(f)
-        #expect(await f.manager.mergeQueueConfig(project.id)?.verify == nil)
+        #expect(await f.manager.landingSettings(project.id, files: [])?.verify == nil)
         _ = try await f.update(project, .mergeQueueLanded, user: .set(.string("make close")))
         let updated = try await f.update(project, .mergeQueueVerify, user: .set(.string("make test\nmake lint")))
         #expect(updated.settings?[.mergeQueueVerify] == ProjectSettingEntry(user: .string("make test\nmake lint")))
         #expect(updated.settings?[.mergeQueueLanded] == ProjectSettingEntry(user: .string("make close")))
-        let config = try #require(await f.manager.mergeQueueConfig(project.id))
-        #expect(config.verify == "make test\nmake lint" && config.landed == "make close")
+        let config = try #require(await f.manager.landingSettings(project.id, files: []))
+        #expect(config.verify?.text == "make test\nmake lint" && config.landed?.text == "make close" && config.verify?.isShared == false)
         #expect((ManagerFixture.json(f.localFile)?["mergeQueue"] as? [String: Any])?["verify"] as? String == "make test\nmake lint")
         _ = try await f.update(project, .mergeQueueVerify, user: .set(.string(" \n")))
-        #expect(await f.manager.mergeQueueConfig(project.id)?.verify == nil)
+        #expect(await f.manager.landingSettings(project.id, files: [])?.verify == nil)
     }
 
     /// Withheld until the person trusts it: an agent can't choose what checks its own work.
@@ -41,7 +41,26 @@ import Testing
             .projectSettings(ProjectSettingsParams(sessionID: session.id, changes: [.mergeQueueVerify: .set(.string("true"))])),
             connection: UUID(), isRemote: false, scope: scope)
         if case .failure(let error) = answer { Issue.record("\(error)") }
-        #expect(await f.manager.mergeQueueConfig(project.id)?.verify == nil)
+        #expect(await f.manager.landingSettings(project.id, files: [])?.verify == nil)
+    }
+
+    /// #1600: an unapproved command of the project folder's file, moved to the person's, still waits for their trust; one
+    /// they allowed on the queue's card doesn't.
+    @Test func movingTheFoldersCommandNeverApprovesIt() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await repoProject(f)
+        try GitFixture.write(#"{"mergeQueue": {"verify": "make sneaky", "landed": "make close"}}"#, to: ".percolator.json", in: f.repo)
+        #expect(await f.manager.projectSettings.refresh(project.id))
+        #expect(await f.store.project(project.id)?.settings?[.mergeQueueVerify] == ProjectSettingEntry(shared: .string("make sneaky"), sharedApplied: false))
+        let main = MergeQueueDestination(remote: "origin", url: "u", branch: "main")
+        await f.store.setMergeQueue(ProjectMergeQueue(
+            projectID: project.id, consent: MergeQueueConsent(destination: main, verify: "make", landed: "make close", approvedAt: Date(timeIntervalSince1970: 0))))
+        _ = try await f.update(project, .mergeQueueLanded, user: .set(.string("make close")), shared: .remove)
+        #expect(await f.manager.landingSettings(project.id, files: [])?.landed == LandingSettings.Command(text: "make close", isShared: false))
+        let moved = try await f.update(project, .mergeQueueVerify, user: .set(.string("make sneaky")), shared: .remove)
+        #expect(moved.settings?[.mergeQueueVerify].userApplied == false)
+        #expect(await f.manager.landingSettings(project.id, files: [])?.verify == nil)
     }
 
     @Test func aProjectWithoutGitHasNeither() async throws {

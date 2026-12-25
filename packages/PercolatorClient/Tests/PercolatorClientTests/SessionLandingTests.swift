@@ -222,8 +222,59 @@ import PercolatorProtocol
         #expect(mine.commandWrite("make", baseline: "old", key: .mergeQueueVerify) == nil)
     }
 
-    @Test func aSharedCommandShowsWithheldUntilTrusted() {
+    /// #1600: only the branch's Shared command is used; the row says when the folder's is another one.
+    @Test func aSharedCommandTheBranchDoesntHaveIsTold() {
+        func difference(
+            _ entry: ProjectSettingEntry?, branch: MergeQueueCommands?, consented: Bool = true, key: ProjectSettingKey = .mergeQueueVerify
+        ) -> MergeQueueSettings.BranchDifference? {
+            var project = Fixtures.project("p")
+            var settings = ProjectSettings()
+            settings.entries[key] = entry
+            project.settings = settings
+            let main = MergeQueueDestination(remote: "origin", url: "u", branch: "main")
+            let consent = MergeQueueConsent(destination: main, verify: nil, approvedAt: Date(timeIntervalSince1970: 0))
+            let queue = ProjectMergeQueue(projectID: project.id, consent: consented ? consent : nil, shared: branch)
+            return MergeQueueSettings(project: project, queue: queue).branchDifference(key)
+        }
+        let new = ProjectSettingEntry(shared: .string("new\n"))
+        #expect(difference(new, branch: MergeQueueCommands(verify: "old")) == .init(branch: "main", command: "old", isPending: true))
+        #expect(difference(new, branch: MergeQueueCommands(landed: "old")) == .init(branch: "main", command: nil, isPending: true))
+        #expect(difference(nil, branch: MergeQueueCommands(landed: "old"), key: .mergeQueueLanded) == .init(branch: "main", command: "old", isPending: false))
+        #expect(difference(new, branch: MergeQueueCommands(verify: "new")) == nil && difference(nil, branch: MergeQueueCommands()) == nil)
+        // Not known: an older daemon, nothing approved. The person's own goes before both, once it applies.
+        #expect(difference(new, branch: nil) == nil && difference(new, branch: MergeQueueCommands(), consented: false) == nil)
+        var mine = new
+        mine.user = .string("mine")
+        #expect(difference(mine, branch: MergeQueueCommands()) == nil)
+        mine.userApplied = false
+        #expect(difference(mine, branch: MergeQueueCommands()) != nil)
+        #expect(difference(mine, branch: MergeQueueCommands())?.isPending == true)
+    }
+
+    /// Only the person's own file waits for the trust sheet.
+    @Test func onlyThePersonsCommandShowsWithheld() {
+        let mine = ProjectSettingEntry(user: .string("mine"), userApplied: false, shared: .string("make check"), sharedApplied: false)
+        #expect(Self.settings(mine).isWithheld(.mergeQueueVerify))
         let shared = Self.settings(ProjectSettingEntry(shared: .string("make check"), sharedApplied: false))
-        #expect(shared.verify == "make check" && shared.isWithheld(.mergeQueueVerify))
+        #expect(shared.verify == "make check" && !shared.isWithheld(.mergeQueueVerify))
+        #expect(!Self.settings(nil).isWithheld(.mergeQueueVerify))
+        var project = Fixtures.project("p")
+        project.settings = ProjectSettings(entries: [.mergeQueueVerify: mine], localFileTracked: true)
+        let main = MergeQueueDestination(remote: "origin", url: "u", branch: "main")
+        let queue = ProjectMergeQueue(
+            projectID: project.id, consent: MergeQueueConsent(destination: main, verify: nil, approvedAt: Date(timeIntervalSince1970: 0)),
+            shared: MergeQueueCommands(verify: "make check"))
+        let tracked = MergeQueueSettings(project: project, queue: queue)
+        #expect(!tracked.isWithheld(.mergeQueueVerify), "a tracked local file is the repository's")
+        #expect(tracked.branchDifference(.mergeQueueVerify) == .init(branch: "main", command: "make check", isPending: true))
+    }
+
+    /// The folder's Shared command isn't what runs: typing the same text still makes it the person's.
+    @Test func theFoldersCommandCanBeMadeThePersons() {
+        let entry = ProjectSettingEntry(user: .string("mine"), shared: .string("make full"), sharedApplied: false)
+        #expect(Self.settings(entry).commandWrite("make full", baseline: "mine", key: .mergeQueueVerify)
+            == SettingWrite(key: .mergeQueueVerify, user: .set(.string("make full"))))
+        let scope = SettingScope(settings: ProjectSettings(entries: [.mergeQueueVerify: entry], sharedAvailable: true), key: .mergeQueueVerify)
+        #expect(!scope.sharedNeedsTrust && scope.kind == .override)
     }
 }

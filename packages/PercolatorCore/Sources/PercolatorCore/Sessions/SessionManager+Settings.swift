@@ -54,7 +54,8 @@ extension SessionManager {
         if shared != nil { gatedFiles.insert(ConfigLoader.repositoryFileName) }
         if user != nil, before.isGitRepository, snapshot.localTracked { gatedFiles.insert(ConfigLoader.localFileName) }
         // A value some layer holds unapproved (a scope move of a withheld command) is never approved by writing it again.
-        let copiesWithheld = Self.copiesWithheld(user: user, shared: shared, entry: before.settings?[params.key])
+        let copiesWithheld = Self.copiesWithheld(
+            user: user, shared: shared, entry: before.settings?[params.key], approved: await approvedQueueCommand(params.key, in: params.projectID))
         if approvesTrust, params.key.isTrustGated, !copiesWithheld, !gatedFiles.isEmpty, snapshot.trust.shared.honoured {
             let after = await configs.layers(for: before).trust.shared
             if Self.repinAllowed(before: snapshot.trust.shared.items, after: after.items, writtenFiles: gatedFiles, key: params.key) {
@@ -144,6 +145,8 @@ extension SessionManager {
         _ key: ProjectSettingKey, _ change: SettingChange, shared: Bool, project: Project, snapshot: ProjectConfigs.Read
     ) -> String? {
         guard key.isTrustGated, case .set(let value) = change else { return nil }
+        // In the repository's files the queue's commands are in no gate (ADR 0063): the person approves them once landed.
+        if key.isMergeQueueKey, shared || snapshot.localTracked { return nil }
         let file = shared ? ConfigLoader.repositoryFileName : ConfigLoader.localFileName
         let gate = shared || snapshot.localTracked ? snapshot.trust.shared : snapshot.trust.local
         let written = gate.items.first { $0.file == file && $0.key == key.rawValue }
@@ -379,12 +382,19 @@ extension SessionManager {
 
     /// Whether a write sets a trust-gated value that a layer of `entry` holds unapproved (#1375): moving a withheld command
     /// between scopes. Such a write never re-pins: the person approves it in the trust sheet like any other.
-    static func copiesWithheld(user: SettingChange?, shared: SettingChange?, entry: ProjectSettingEntry?) -> Bool {
+    /// `approved`: the text the person allowed on the merge queue's card, which is no longer withheld from anywhere.
+    static func copiesWithheld(user: SettingChange?, shared: SettingChange?, entry: ProjectSettingEntry?, approved: String? = nil) -> Bool {
         guard let entry else { return false }
         let withheld = [entry.userApplied ? nil : entry.user, entry.sharedApplied ? nil : entry.shared].compactMap(\.self)
+            .filter { approved == nil || $0.stringValue.flatMap(MergeQueueText.asShown) != approved }
         return [user, shared].contains { change in
             if case .set(let value)? = change { withheld.contains(value) } else { false }
         }
+    }
+
+    private func approvedQueueCommand(_ key: ProjectSettingKey, in id: ProjectID) async -> String? {
+        guard key.isMergeQueueKey, let consent = await store.mergeQueues[id]?.consent else { return nil }
+        return key == .mergeQueueLanded ? consent.landed : consent.verify
     }
 
     /// Whether an untracked local file's pin may move to `after` (its gated items once the daemon wrote each `written`

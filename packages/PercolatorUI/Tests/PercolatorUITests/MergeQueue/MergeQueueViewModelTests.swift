@@ -36,9 +36,10 @@ enum MergeQueueFixtures {
         return SessionLanding(entry, in: queue([entry], pause: paused ? MergeQueuePauseInfo(reason: .person, message: "", at: at) : nil))!
     }
 
-    static func consent(verify: String? = "make", isConfigured: Bool = false, replaces: MergeQueueConsent? = nil) -> PendingMergeConsent {
+    static func consent(verify: String? = "make", isConfigured: Bool = false, landed: String? = nil, replaces: MergeQueueConsent? = nil) -> PendingMergeConsent {
         PendingMergeConsent(projectID: project, projectName: "app", request: MergeQueueConsentRequest(
-            id: "r", destination: main, verify: verify, isConfigured: isConfigured, replaces: replaces, sessionID: session("a"), requestedAt: at))
+            id: "r", destination: main, verify: verify, isConfigured: isConfigured, landed: landed, replaces: replaces, sessionID: session("a"),
+            requestedAt: at))
     }
 }
 
@@ -54,6 +55,25 @@ private typealias F = MergeQueueFixtures
         #expect(MergeQueueWords.row(F.landing(.verifying), now: Self.later) == "Verifying for main, 6m")
         #expect(MergeQueueWords.row(F.landing(.verifying), now: F.at.addingTimeInterval(59)) == "Verifying for main")
         #expect(MergeQueueWords.row(F.landing(held: true), now: Self.later) == "Needs your approval to land on main")
+    }
+
+    @Test func theSettingsSayWhatIsUsed() {
+        #expect(MergeQueueWords.commands(MergeQueueConsent(destination: F.main, verify: nil, approvedAt: F.at)) == "Lands without checks")
+        #expect(MergeQueueWords.commands(MergeQueueConsent(destination: F.main, verify: "make", landed: "deploy", approvedAt: F.at))
+            == "Checked with make. After landing: deploy")
+        func words(folder: String?, branch: String?) -> String? {
+            var project = Project(id: F.project, name: "app", path: "/app", isGitRepository: true)
+            var settings = ProjectSettings()
+            settings.entries[.mergeQueueVerify] = folder.map { ProjectSettingEntry(shared: .string($0)) }
+            project.settings = settings
+            var queue = F.queue([])
+            queue.shared = MergeQueueCommands(verify: branch)
+            return MergeQueueSettings(project: project, queue: queue).branchDifference(.mergeQueueVerify).map(MergeQueueWords.difference)
+        }
+        #expect(words(folder: "new", branch: "old") == "The shared command applies once it’s on main, which now has: old")
+        #expect(words(folder: "new", branch: nil) == "The shared command applies once it’s on main.")
+        #expect(words(folder: nil, branch: "old") == "main still shares: old")
+        #expect(words(folder: "same", branch: "same") == nil)
     }
 
     @Test func theLineAddsPauseAndArchive() {
@@ -233,6 +253,15 @@ private typealias F = MergeQueueFixtures
         sent.failure = nil
         await lost.answer(.allow)
         #expect(!lost.answerFailed && lost.notice == nil)
+    }
+
+    /// #1600: the branch's command after landing is part of what is approved.
+    @Test func itShowsWhatRunsAfterLanding() {
+        #expect(model(F.consent(), Sent()).landed == nil)
+        let old = MergeQueueConsent(destination: F.main, verify: nil, landed: "old", approvedAt: F.at)
+        let shown = model(F.consent(landed: "deploy", replaces: old), Sent())
+        #expect(shown.landed == "deploy" && shown.landedNote.hasPrefix("From main's shared settings."))
+        #expect(shown.current?.hasSuffix("without checks. After landing: old") == true)
     }
 
     @Test func itSaysWhereAndWhatItReplaces() {

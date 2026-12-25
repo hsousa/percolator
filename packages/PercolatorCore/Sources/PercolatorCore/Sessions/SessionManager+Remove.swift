@@ -222,7 +222,10 @@ extension SessionManager {
             _ = try? await store.updateProject(project.id) { if $0.defaultAccountID == id { $0.defaultAccountID = nil } }
         }
         await rememberedProjects.forget(path: root.path, caseInsensitive: caseInsensitive)
-        if let restored = await store.project(project.id) { await carryOverClaudeTrust(restored) }
+        if let restored = await store.project(project.id) {
+            await carryOverClaudeTrust(restored)
+            await carryOverLandingTrust(restored)
+        }
     }
 
     /// `LiveWork`'s definition (running terminals, agents with a turn, background tasks, in sessions not archived) plus

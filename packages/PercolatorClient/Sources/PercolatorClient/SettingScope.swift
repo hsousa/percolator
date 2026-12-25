@@ -23,7 +23,8 @@ public struct SettingScope: Equatable, Sendable {
     public let kind: Kind
     /// Shared's value; set for `.override` (the line "Overrides Shared"), also for `.shared`.
     public let sharedValue: ProjectSettingValue?
-    /// Shared holds a gated value the daemon didn't apply: the repo isn't trusted.
+    /// Shared holds a gated value the daemon didn't apply: the repo isn't trusted. Never the merge queue's, which waits for
+    /// its branch (`MergeQueueSettings.branchDifference`).
     public let sharedNeedsTrust: Bool
     /// A User value exists but isn't applied (a git-tracked `.percolator.local.json` while untrusted): never shown as
     /// the scope, but still something a Reset to Default clears.
@@ -44,7 +45,7 @@ public struct SettingScope: Equatable, Sendable {
         self.user = user
         inherited = entry.inherited
         sharedValue = entry.shared
-        sharedNeedsTrust = entry.shared != nil && !entry.sharedApplied
+        sharedNeedsTrust = entry.shared != nil && !entry.sharedApplied && !key.isMergeQueueKey
         userNotApplied = entry.user != nil && !entry.userApplied
         hasAnythingSet = entry.user != nil || entry.shared != nil
         switch (user, entry.shared) {

@@ -1,0 +1,1 @@
+INTERNAL: Merge queue: its settings come from the branch work lands on, approved on its card. (#1600)

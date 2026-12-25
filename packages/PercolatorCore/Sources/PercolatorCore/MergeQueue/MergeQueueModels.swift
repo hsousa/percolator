@@ -3,7 +3,7 @@ import PercolatorProtocol
 
 /// Where a project's queue lands (ADR 0061): the remote's default branch. `url` (the push URL) is part of what the person
 /// approved: a repository whose remote was pointed elsewhere no longer matches.
-struct MergeQueueTarget: Codable, Sendable, Equatable {
+struct MergeQueueTarget: Codable, Sendable, Hashable {
     var remote: String
     var url: String
     /// Short name (`main`).
@@ -25,26 +25,39 @@ struct MergeQueueStoredConsent: Codable, Sendable, Equatable {
     var target: MergeQueueTarget
     /// As the person answered; nil: land without checks.
     var verify: String?
-    /// The trusted `mergeQueue.verify` last seen, which goes before `verify`. Once set and gone from the config the approval no
+    /// The `mergeQueue.verify` last applied, which goes before `verify`. Once set and gone from the config the approval no
     /// longer holds: whatever took the check out, the person is asked again.
     var configured: String?
+    /// The target branch's own commands as the person approved them, by exact text (ADR 0063).
+    var sharedVerify: String?
+    var sharedLanded: String?
     /// Commands agents proposed that the person answered (with `verify`, maybe another one): these don't ask again.
     var answered: [String]
     var at: Date
 
-    /// Whether the entry may land as things stand. `configured`: the trusted `mergeQueue.verify` now.
-    func covers(_ entry: MergeQueueEntry, configured now: String?) -> Bool {
-        guard entry.target == nil || entry.target == target else { return false }
-        if now != nil { return true }
-        guard configured == nil else { return false }
+    func allows(verify command: LandingSettings.Command) -> Bool {
+        !command.isShared || command.text == sharedVerify || command.text == configured
+    }
+
+    func allows(landed command: LandingSettings.Command) -> Bool { !command.isShared || command.text == sharedLanded }
+
+    /// Whether the entry may land as things stand. `settings`: the target's now; nil (unreadable): no.
+    func covers(_ entry: MergeQueueEntry, _ settings: LandingSettings?) -> Bool {
+        guard entry.target == nil || entry.target == target, approval(settings) != nil else { return false }
+        if settings?.verify != nil { return true }
         guard let proposed = entry.proposed else { return true }
         return proposed == verify || answered.contains(proposed)
     }
 
-    func approval(configured now: String?) -> MergeQueueApproval? {
-        if let now { return MergeQueueApproval(target: target, verify: now) }
+    /// What applies with `settings`; nil: something in them, or their loss, waits for the person.
+    func approval(_ settings: LandingSettings?) -> MergeQueueApproval? {
+        guard let settings, settings.landed.map(allows(landed:)) ?? true else { return nil }
+        if let now = settings.verify { return allows(verify: now) ? MergeQueueApproval(target: target, verify: now.text) : nil }
         return configured == nil ? MergeQueueApproval(target: target, verify: verify) : nil
     }
+
+    /// What applied when the settings were last looked at.
+    var lastApproval: MergeQueueApproval { MergeQueueApproval(target: target, verify: configured ?? verify) }
 }
 
 /// How handing a returned entry to its session ended.
@@ -185,6 +198,8 @@ struct MergeQueueEntry: Codable, Sendable, Equatable, Identifiable {
     /// Landed: the outcome was set and the parent told; `mergeQueue.landed` ran to its end. So a restart repeats neither.
     var reported: Bool?
     var ranLanded: Bool?
+    /// This landing changed `mergeQueue.landed`, so it didn't run (ADR 0063): said, but no failure.
+    var skippedLanded: Bool?
     /// What went wrong after it landed, one line.
     var notice: String?
     var verifySeconds: Double?

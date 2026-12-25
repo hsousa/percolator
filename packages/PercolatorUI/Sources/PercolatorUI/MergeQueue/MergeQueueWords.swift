@@ -98,6 +98,22 @@ public enum MergeQueueWords {
         String(localized: "\(destination.branch) on \(destination.remote)", bundle: #bundle)
     }
 
+    /// The approved commands, under the target: "Checked with make. After landing: deploy".
+    public static func commands(_ consent: MergeQueueConsent) -> String {
+        let checks = consent.verify.map { String(localized: "Checked with \($0)", bundle: #bundle) } ?? String(localized: "Lands without checks", bundle: #bundle)
+        return consent.landed.map { String(localized: "\(checks). After landing: \($0)", bundle: #bundle) } ?? checks
+    }
+
+    /// Why a settings row's Shared command isn't the one used.
+    public static func difference(_ difference: MergeQueueSettings.BranchDifference) -> String {
+        let branch = difference.branch
+        return switch (difference.isPending, difference.command) {
+        case (true, let command?): String(localized: "The shared command applies once it’s on \(branch), which now has: \(command)", bundle: #bundle)
+        case (true, nil): String(localized: "The shared command applies once it’s on \(branch).", bundle: #bundle)
+        case (false, let command): String(localized: "\(branch) still shares: \(command ?? "")", bundle: #bundle)
+        }
+    }
+
     /// A log's part as its heading.
     static func logPart(_ name: String) -> String {
         switch name {

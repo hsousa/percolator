@@ -37,6 +37,7 @@ Nothing runs until you allow it. The first time a session submits work in a proj
 
 - The remote, its address and the branch.
 - The verify command the agent proposes. You can change it. It runs outside the agent's sandbox, so read it.
+- The command that runs after each landing, if the branch has one in its `.percolator.json`.
 
 Choose one:
 
@@ -44,7 +45,7 @@ Choose one:
 - **Land Without Checks** pushes without running anything.
 - **Not Now** sends the work back to its session.
 
-Percolator asks again when an agent proposes another command, or when the remote or its default branch changes. If the project's settings name the command, the card shows it and you can't change it there.
+Percolator asks again when an agent proposes another command, or when the remote or its default branch changes. It also asks when the commands in the branch's `.percolator.json` are new or changed, and submissions wait until you answer. If the project's settings name the verify command, the card shows it and you can't change it there.
 
 You can answer on the Mac, or on an iPhone or iPad paired with it.
 
@@ -118,4 +119,6 @@ Set the commands in the project's settings on the Mac under **Merge Queue**, or 
 - `verify` replaces the command you approved.
 - `landed` runs after each landing, at the landed commit. It can run twice for one landing, for example when Percolator restarts, so make that safe. If it fails, the work stays landed, and the project page and the session's transcript say so.
 
-A project file's commands need your trust, and Percolator reads them from the project folder, not from the submitted branch. See [Settings](/percolator/docs/reference/settings/#merge-queue).
+Percolator reads `.percolator.json` from the branch work lands on, as it is on the remote. It never reads these commands from the submitted branch or your project folder. A command you change there applies once the change has landed and you have allowed it. Until then, the project's settings say so. If a landing itself changes `landed`, neither command runs after that landing, and the project page says so.
+
+A command in your own `.percolator.local.json` replaces the shared one. See [Settings](/percolator/docs/reference/settings/#merge-queue).

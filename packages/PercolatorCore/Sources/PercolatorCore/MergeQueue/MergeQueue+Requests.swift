@@ -22,21 +22,22 @@ extension MergeQueue {
     func publishNow(_ id: ProjectID) async {
         repeat {
             republish.remove(id)
-            let configured = await host.configured(id)
+            let settings = await settings(id)
             let isShown = await manager.store.hasMergeQueue(id)
             // One paused and resumed before any use is shown once more, or it stays paused on every client.
             guard let queue = queues[id], queue.isUsed || isShown, !isClosed else { break }
-            await manager.store.setMergeQueue(view(queue, of: id, configured: configured))
+            await manager.store.setMergeQueue(view(queue, of: id, settings))
         } while republish.contains(id)
         publishing.remove(id)
     }
 
-    private func view(_ queue: ProjectQueue, of id: ProjectID, configured: String?) -> ProjectMergeQueue {
+    private func view(_ queue: ProjectQueue, of id: ProjectID, _ settings: SettingsByTarget) -> ProjectMergeQueue {
         let (live, past) = Self.ordered(queue.entries)
         return ProjectMergeQueue(
-            projectID: id, pause: queue.record.pause.map(Self.shown), consent: queue.record.consent?.shown(configured: configured),
-            request: consentRequest(queue, configured: configured), entries: live.map(\.shown),
-            recent: past.prefix(ProjectMergeQueue.maxRecent).map(\.shown))
+            projectID: id, pause: queue.record.pause.map(Self.shown), consent: queue.record.consent.map { $0.shown(settings[$0.target]) },
+            request: consentRequest(queue, settings), entries: live.map(\.shown),
+            recent: past.prefix(ProjectMergeQueue.maxRecent).map(\.shown),
+            shared: queue.record.consent.flatMap { settings[$0.target]?.shared })
     }
 
     /// Entries in the queue in landing order, the running one first, and those that left it, newest first.
@@ -56,7 +57,7 @@ extension MergeQueue {
     /// What `session`'s agent sees of its own work.
     func ticket(_ session: SessionID) async throws -> MergeQueueTicket {
         let id = try await project(of: session)
-        let approval = await approval(id)
+        let approval = (try? await approval(id)) ?? nil
         let queue = try loaded(id)
         let (live, past) = Self.ordered(queue.entries)
         // The newest submission: behind one being pushed, the one waiting.

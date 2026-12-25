@@ -30,6 +30,8 @@ struct MergeQueueLink: Sendable {
     var count: @Sendable (ProjectID) async -> Int
     /// The project's config may say something else now.
     var configChanged: @Sendable (ProjectID) async -> Void
+    /// The person trusted these commands before they were the target branch's to say (ADR 0063).
+    var carryOver: @Sendable (ProjectID, MergeQueueCommands) async -> Void
     /// Sessions of the project (nil: any) may take a turn now: returned work is offered again.
     var deliver: @Sendable (ProjectID?) async -> Void
     /// The person had the agent do something since it submitted.

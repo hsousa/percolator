@@ -17,12 +17,14 @@ public struct ProjectMergeQueue: Codable, Hashable, Sendable, Identifiable {
     public var entries: [QueuedLanding]
     /// What left it (landed, returned, removed), newest first, at most `maxRecent`.
     public var recent: [QueuedLanding]
+    /// What the target branch's own `.percolator.json` says, approved or not (236, ADR 0063); nil: not read yet, or an older daemon.
+    public var shared: MergeQueueCommands?
 
     public var id: ProjectID { projectID }
 
     public init(
         projectID: ProjectID, pause: MergeQueuePauseInfo? = nil, consent: MergeQueueConsent? = nil, request: MergeQueueConsentRequest? = nil,
-        entries: [QueuedLanding] = [], recent: [QueuedLanding] = []
+        entries: [QueuedLanding] = [], recent: [QueuedLanding] = [], shared: MergeQueueCommands? = nil
     ) {
         self.projectID = projectID
         self.pause = pause
@@ -30,6 +32,7 @@ public struct ProjectMergeQueue: Codable, Hashable, Sendable, Identifiable {
         self.request = request
         self.entries = entries
         self.recent = recent
+        self.shared = shared
     }
 
     /// What of `session` is in the queue: at most one being pushed and one behind it. The first is the one to show.
@@ -40,7 +43,7 @@ public struct ProjectMergeQueue: Codable, Hashable, Sendable, Identifiable {
         entries(of: session).first ?? recent.first { $0.sessionID == session }
     }
 
-    private enum CodingKeys: String, CodingKey { case projectID, pause, consent, request, entries, recent }
+    private enum CodingKeys: String, CodingKey { case projectID, pause, consent, request, entries, recent, shared }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -50,6 +53,18 @@ public struct ProjectMergeQueue: Codable, Hashable, Sendable, Identifiable {
         request = (try? container.decodeIfPresent(MergeQueueConsentRequest.self, forKey: .request)) ?? nil
         entries = container.decodeLossyList(QueuedLanding.self, forKey: .entries) ?? []
         recent = container.decodeLossyList(QueuedLanding.self, forKey: .recent) ?? []
+        shared = (try? container.decodeIfPresent(MergeQueueCommands.self, forKey: .shared)) ?? nil
+    }
+}
+
+/// The `mergeQueue` commands of one config file, as they would run. Untrusted text.
+public struct MergeQueueCommands: Codable, Hashable, Sendable {
+    public var verify: String?
+    public var landed: String?
+
+    public init(verify: String? = nil, landed: String? = nil) {
+        self.verify = verify
+        self.landed = landed
     }
 }
 
@@ -76,12 +91,15 @@ public struct MergeQueueConsent: Codable, Hashable, Sendable {
     public var verify: String?
     /// `verify` comes from `mergeQueue.verify` in the project's settings, which goes before the approved command.
     public var isConfigured: Bool
+    /// What runs after each landing (236); nil: nothing.
+    public var landed: String?
     public var approvedAt: Date
 
-    public init(destination: MergeQueueDestination, verify: String?, isConfigured: Bool = false, approvedAt: Date) {
+    public init(destination: MergeQueueDestination, verify: String?, isConfigured: Bool = false, landed: String? = nil, approvedAt: Date) {
         self.destination = destination
         self.verify = verify
         self.isConfigured = isConfigured
+        self.landed = landed
         self.approvedAt = approvedAt
     }
 }
@@ -95,6 +113,9 @@ public struct MergeQueueConsentRequest: Codable, Hashable, Sendable, Identifiabl
     public var verify: String?
     /// The command is `mergeQueue.verify` of the project's settings: the answer can't change it.
     public var isConfigured: Bool
+    /// What the target branch's `.percolator.json` runs after each landing: allowing approves it too, so show it whole and
+    /// send it back in the answer (236, ADR 0063). Untrusted text; nil: nothing to approve.
+    public var landed: String?
     /// The approval in force, when this asks for another command or target.
     public var replaces: MergeQueueConsent?
     /// The session whose submission raised it.
@@ -102,13 +123,14 @@ public struct MergeQueueConsentRequest: Codable, Hashable, Sendable, Identifiabl
     public var requestedAt: Date
 
     public init(
-        id: String, destination: MergeQueueDestination, verify: String?, isConfigured: Bool = false, replaces: MergeQueueConsent? = nil,
-        sessionID: SessionID, requestedAt: Date
+        id: String, destination: MergeQueueDestination, verify: String?, isConfigured: Bool = false, landed: String? = nil,
+        replaces: MergeQueueConsent? = nil, sessionID: SessionID, requestedAt: Date
     ) {
         self.id = id
         self.destination = destination
         self.verify = verify
         self.isConfigured = isConfigured
+        self.landed = landed
         self.replaces = replaces
         self.sessionID = sessionID
         self.requestedAt = requestedAt
@@ -344,12 +366,16 @@ public struct MergeQueueConsentAnswerParams: Codable, Hashable, Sendable {
     public var allow: Bool
     /// With `allow`: the command as the person left it, never defaulted from the request.
     public var verify: String?
+    /// With `allow`: the request's `landed` as it was shown (236). Missing where the request has one, the answer is refused
+    /// `invalidRequest`: its app never showed it.
+    public var landed: String?
 
-    public init(projectID: ProjectID, requestID: String, allow: Bool, verify: String? = nil) {
+    public init(projectID: ProjectID, requestID: String, allow: Bool, verify: String? = nil, landed: String? = nil) {
         self.projectID = projectID
         self.requestID = requestID
         self.allow = allow
         self.verify = verify
+        self.landed = landed
     }
 }
 

@@ -3,9 +3,9 @@ import PercolatorProtocol
 import SwiftUI
 
 /// The question a project's first submission asks (#1592), as a request card: the target with its URL, the command (a field,
-/// or as the project's settings have it), then Not Now | Land Without Checks, Allow. Text never truncates or scrolls inside the card. Shown in the
-/// transcript of the session that submitted, and on the project page when that session has no agent left to show it.
-/// Ids: `merge-queue-consent`, `merge-queue-consent-allow|without-checks|not-now|command|target|scope`.
+/// or as the project's settings have it), what the branch runs after landing, then Not Now | Land Without Checks, Allow. Text
+/// never truncates or scrolls inside the card. Shown in the transcript of the session that submitted, and on the project page when that session has no agent left to show it.
+/// Ids: `merge-queue-consent`, `merge-queue-consent-allow|without-checks|not-now|command|landed|target|scope`.
 public struct MergeQueueConsentCard: View {
     @Bindable var model: MergeQueueConsentModel
     /// ⌘↩ / ⌘⌫ answer (the card is the surface's current request).
@@ -61,6 +61,14 @@ public struct MergeQueueConsentCard: View {
                 Text("Check each one with", bundle: .module).font(.callout).foregroundStyle(.secondary)
                 command
                 Text(verbatim: model.commandNote).font(.callout).foregroundStyle(.secondary)
+            }
+            if let landed = model.landed {
+                VStack(alignment: .leading, spacing: Spacing.s) {
+                    Text("Run after each landing", bundle: .module).font(.callout).foregroundStyle(.secondary)
+                    Text(verbatim: landed).font(.callout.monospaced()).textSelection(.enabled)
+                        .accessibilityIdentifier("merge-queue-consent-landed")
+                    Text(verbatim: model.landedNote).font(.callout).foregroundStyle(.secondary)
+                }
             }
         }
         .fixedSize(horizontal: false, vertical: true)

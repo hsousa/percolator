@@ -5,8 +5,8 @@
   // xcslot's shims (#1011): with no VM image, Mac UI tests never take this screen unless the run says XCSLOT_UI_SCREEN=1
   // (the person's choice; apps/mac/UITests/AGENTS.md).
   "uiTests": {"screen": false},
-  // The merge queue (ADR 0061). Read from the main checkout, never from a submitted branch; the scripts themselves run from the
-  // submitted branch, so change those and keep these names.
+  // The merge queue (ADR 0061, 0063). Read from main on the remote, never from a submitted branch, and a changed command waits
+  // for the person's approval; the scripts themselves run from the submitted branch, so change those and keep these names.
   "mergeQueue": {"verify": "scripts/queue-verify.sh", "landed": "scripts/queue-landed.sh"},
   // What the daemon prunes in every checkout (#807, ADR 0017). Run output mirrors scripts/retention.sh (same stamp, same
   // keep counts: its defaults); a builder's own scratch lives while its `.running` pid does. Stale coverage builds

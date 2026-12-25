@@ -50,7 +50,7 @@ extension MergeQueueRig {
     /// Answers what is asked now as the person: `verify` as they left it.
     func answer(_ queue: MergeQueue, allow: Bool = true, verify: String?) async throws {
         let request = try #require(await request(queue))
-        try await queue.answerConsent(MergeQueueConsentAnswerParams(projectID: project.id, requestID: request.id, allow: allow, verify: verify))
+        try await queue.answerConsent(MergeQueueConsentAnswerParams(projectID: project.id, requestID: request.id, allow: allow, verify: verify, landed: allow ? request.landed : nil))
         await queue.waitUntilIdle(project.id)
     }
 
@@ -80,8 +80,8 @@ extension MergeQueueRig {
 
 extension MergeQueue {
     func request(of id: ProjectID) async -> MergeQueueConsentRequest? {
-        let configured = await host.configured(id)
-        return queues[id].flatMap { consentRequest($0, configured: configured) }
+        let settings = await settings(id)
+        return queues[id].flatMap { consentRequest($0, settings) }
     }
 
     func approveForTesting(_ id: ProjectID, target: MergeQueueTarget, verify: String?) throws {

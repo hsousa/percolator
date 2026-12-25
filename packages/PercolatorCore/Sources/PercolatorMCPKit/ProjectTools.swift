@@ -22,7 +22,8 @@ public enum ProjectTools {
             (its main checkout), which may not be the checkout you work in. All changes are checked \
             before any is written. A command you write never runs until the person trusts it in the trust sheet; the \
             answer says so. mergeQueue.verify and mergeQueue.landed are the merge queue's check and after-landing commands: the \
-            person confirms every change to them. agent.permissionMode is the person's: ask them to change it in Settings.
+            person confirms every change to them, and a shared one applies only once it is on the branch work lands on (commit it \
+            and land it), where the person approves it with the next submission. agent.permissionMode is the person's: ask them to change it in Settings.
             """,
         inputSchema: SimulatorTools.schema([
             "set": .object([
@@ -116,6 +117,7 @@ public enum ProjectTools {
         let settings = project.settings ?? ProjectSettings()
         let withheld = ProjectSettingKey.allCases.filter { key in
             let entry = settings[key]
+            if key.isMergeQueueKey { return entry.user != nil && !entry.userApplied && !settings.localFileTracked }
             return (entry.user != nil && !entry.userApplied) || (entry.shared != nil && !entry.sharedApplied)
         }
         if !withheld.isEmpty {
@@ -129,12 +131,13 @@ public enum ProjectTools {
             : "not a git repository: user = this Mac's record, global = this Mac's config"
         lines.append("Settings of \(SimulatorFormat.sanitized(project.name, max: 200)) (\(folder); \(scopes)):")
         for key in ProjectSettingKey.allCases where project.isGitRepository || !key.isGitOnly {
-            lines.append(line(key, settings[key]))
+            lines.append(line(key, settings[key], localTracked: settings.localFileTracked))
         }
         return lines.joined(separator: "\n")
     }
 
-    static func line(_ key: ProjectSettingKey, _ entry: ProjectSettingEntry) -> String {
+    static func line(_ key: ProjectSettingKey, _ entry: ProjectSettingEntry, localTracked: Bool = false) -> String {
+        if key.isMergeQueueKey { return queueLine(key, entry, localTracked: localTracked) }
         var line = "- \(key.rawValue): "
         if let user = entry.user, entry.userApplied {
             line += "\(text(user)) (user)"
@@ -148,6 +151,18 @@ public enum ProjectTools {
         if let user = entry.user, !entry.userApplied { line += "; user \(text(user)) withheld" }
         if let shared = entry.shared, !entry.sharedApplied { line += "; shared \(text(shared)) withheld" }
         if let shared = entry.shared, entry.sharedApplied, entry.user != nil, entry.userApplied { line += "; shared \(text(shared)) overridden" }
+        return line
+    }
+
+    /// The merge queue's: a repository file counts as the branch work lands on has it, never as the project folder does.
+    private static func queueLine(_ key: ProjectSettingKey, _ entry: ProjectSettingEntry, localTracked: Bool) -> String {
+        var line = "- \(key.rawValue): "
+        if let user = entry.user, entry.userApplied { return line + "\(text(user)) (user)" }
+        line += "what the branch work lands on has in \(ConfigLoaderNames.shared)"
+        if let inherited = entry.inherited { line += ", else \(text(inherited)) (global)" }
+        let ownFolder = localTracked ? entry.user ?? entry.shared : entry.shared
+        if let ownFolder { line += "; the project folder's copy says \(text(ownFolder)), which may differ" }
+        if let user = entry.user, !localTracked { line += "; user \(text(user)) withheld" }
         return line
     }
 

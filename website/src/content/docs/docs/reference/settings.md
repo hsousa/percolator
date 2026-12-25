@@ -48,12 +48,14 @@ These apply only in `~/.percolator/config.json`. In a project file they are igno
 
 A project file can carry commands. If you clone a repo you do not know, those commands must not run on their own. Percolator holds back these keys from a project's files until you approve them:
 
-- Commands: `terminals[].command`, `worktrees.setup.command`, `worktrees.teardown.command`, `mergeQueue.verify`, `mergeQueue.landed` and the `resolve` command of a `sessions.autoName.references` entry.
+- Commands: `terminals[].command`, `worktrees.setup.command`, `worktrees.teardown.command` and the `resolve` command of a `sessions.autoName.references` entry.
 - `agent.permissionMode`
 - `agent.env` and `env`
 - `agent.appendSystemPrompt`
 - `worktrees.directory`
 - `panels.<panel name>.props`
+
+`mergeQueue.verify` and `mergeQueue.landed` are approved on their own. The ones in the shared file are approved on the [merge queue's card](/percolator/docs/guides/merge-queue/#approve-it-first). The ones in your personal file are approved with that file.
 
 Until you approve, everything else in the file still applies. Approve a project from its review prompt, which lists exactly what you are trusting. If the file changes later, Percolator asks again. A personal file that git does not track is judged separately from the shared file, because an agent could write to it. Settings in your global file are always trusted.
 
@@ -98,7 +100,7 @@ A project's `.claude/settings.json` and `.mcp.json` are approved on their own. P
 
 ## Merge queue
 
-`mergeQueue`: how the project's [merge queue](/percolator/docs/guides/merge-queue/) checks work. Both keys are commands, so a project file's need your trust. Percolator reads them from the project folder, never from a session's branch. In the app they are in the project's settings, under **Merge Queue**.
+`mergeQueue`: how the project's [merge queue](/percolator/docs/guides/merge-queue/) checks work. Both keys are commands and need your approval. The shared file's are read from the branch work lands on, as it is on the remote, never from your project folder or a session's branch. In the app they are in the project's settings, under **Merge Queue**.
 
 | Key | Type | Meaning |
 | --- | --- | --- |

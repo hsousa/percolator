@@ -26,13 +26,14 @@ import Testing
     }
 
     private static func check(_ info: FixtureInfo, in fleet: FixtureFleet) async throws {
-        let first = try #require(await fleet.mergeQueue(info.id, FixtureQueueStep()))
+        let first = try await state(info, in: fleet) { $0.asked != nil }
         #expect(first.queued == "waiting" && first.approved == nil && !first.isOnRemote)
         #expect(first.asked?.contains("merge-queue-go") == true)
         let command = try #require(first.asked)
-        let changed = try #require(await fleet.mergeQueue(info.id, FixtureQueueStep(propose: "true")))
-        #expect(changed.asked == "true" && changed.approved == nil)
+        _ = try await fleet.mergeQueue(info.id, FixtureQueueStep(propose: "true"))
+        #expect(try await state(info, in: fleet) { $0.asked == "true" }.approved == nil)
         _ = try await fleet.mergeQueue(info.id, FixtureQueueStep(propose: command))
+        _ = try await state(info, in: fleet) { $0.asked == command }
 
         let daemon = try #require(await fleet.daemon(info.id))
         let (client, welcome) = try await DaemonClient.connect(socketPath: await daemon.socket, clientKind: .test)
@@ -46,15 +47,21 @@ import Testing
             Issue.record("the approval was refused: \(answer)")
             return
         }
-        #expect(try await fleet.mergeQueue(info.id, FixtureQueueStep(finish: true))?.approved == command)
-        var landed: FixtureQueueState?
-        // The suite's limit ends a wait for a landing that never comes.
-        while landed?.finished == nil {
-            try await Task.sleep(for: .milliseconds(100))
-            landed = try await fleet.mergeQueue(info.id, FixtureQueueStep())
-        }
-        #expect(landed?.finished == "landed" && landed?.isOnRemote == true && landed?.pause == nil)
+        _ = try await fleet.mergeQueue(info.id, FixtureQueueStep(finish: true))
+        _ = try await state(info, in: fleet) { $0.approved == command }
+        let landed = try await state(info, in: fleet) { $0.finished != nil }
+        #expect(landed.finished == "landed" && landed.isOnRemote && landed.pause == nil)
         #expect(try await fleet.mergeQueue("nope", FixtureQueueStep()) == nil)
+    }
+
+    /// The queue is published a moment after it changed. The suite's limit ends a wait for what never comes.
+    private static func state(
+        _ info: FixtureInfo, in fleet: FixtureFleet, _ isReached: (FixtureQueueState) -> Bool
+    ) async throws -> FixtureQueueState {
+        while true {
+            if let state = try await fleet.mergeQueue(info.id, FixtureQueueStep()), isReached(state) { return state }
+            try await Task.sleep(for: .milliseconds(100))
+        }
     }
 }
 

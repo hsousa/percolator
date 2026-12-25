@@ -137,9 +137,11 @@ enum RemoteNames {
         if var request = queue.request {
             request.destination = clean(request.destination)
             request.verify = request.verify.map(plain)
+            request.landed = request.landed.map(plain)
             request.replaces = request.replaces.map(clean)
             queue.request = request
         }
+        queue.shared = queue.shared.map { MergeQueueCommands(verify: $0.verify.map(plain), landed: $0.landed.map(plain)) }
         queue.entries = queue.entries.map(clean)
         queue.recent = queue.recent.map(clean)
         return queue
@@ -149,6 +151,7 @@ enum RemoteNames {
         var consent = consent
         consent.destination = clean(consent.destination)
         consent.verify = consent.verify.map(plain)
+        consent.landed = consent.landed.map(plain)
         return consent
     }
 

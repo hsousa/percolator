@@ -13,10 +13,12 @@ import PercolatorProtocol
         QueuedLanding(id: id, sessionID: session, commit: "c", state: state, submittedAt: at)
     }
 
-    private static func request(_ id: String = "r", configured: Bool = false, at date: Date = at) -> MergeQueueConsentRequest {
+    private static func request(
+        _ id: String = "r", configured: Bool = false, landed: String? = nil, at date: Date = at
+    ) -> MergeQueueConsentRequest {
         MergeQueueConsentRequest(
             id: id, destination: MergeQueueDestination(remote: "origin", url: "u", branch: "main"), verify: "make", isConfigured: configured,
-            sessionID: session, requestedAt: date)
+            landed: landed, sessionID: session, requestedAt: date)
     }
 
     private static func welcome(_ queues: [ProjectMergeQueue], projects: [Project] = [project, other]) -> Welcome {
@@ -122,17 +124,20 @@ import PercolatorProtocol
         // Emptied by the person: without checks. The configured command isn't theirs to change here.
         try await store.allowMergeQueue(id, request: Self.request(), verify: " \n")
         try await store.allowMergeQueue(id, request: Self.request(configured: true), verify: nil)
+        // What the branch runs after landing goes back as it was shown (#1600).
+        try await store.allowMergeQueue(id, request: Self.request(landed: "deploy"), verify: "make")
         try await store.declineMergeQueue(id, request: Self.request())
         try await store.forgetMergeQueueConsent(id)
         try await store.setArchiveWhenLanded(Self.session, true)
         let target = ProjectTarget(projectID: id)
-        func answer(_ allow: Bool, _ verify: String?) -> Request {
-            .mergeQueueAnswerConsent(MergeQueueConsentAnswerParams(projectID: id, requestID: "r", allow: allow, verify: verify))
+        func answer(_ allow: Bool, _ verify: String?, landed: String? = nil) -> Request {
+            .mergeQueueAnswerConsent(MergeQueueConsentAnswerParams(projectID: id, requestID: "r", allow: allow, verify: verify, landed: landed))
         }
         #expect(link.intents.filter { $0.method.hasPrefix("mergeQueue.") } == [
             .mergeQueuePause(target), .mergeQueueResume(target), .mergeQueueRemove(MergeQueueRemoveParams(sessionID: Self.session, entryID: "a")),
             .mergeQueueLog(MergeQueueLogParams(projectID: id, entryID: "a")), .mergeQueueLog(MergeQueueLogParams(projectID: id)),
-            answer(true, "make fast"), answer(true, nil), answer(true, "make"), answer(false, nil), .mergeQueueForgetConsent(target),
+            answer(true, "make fast"), answer(true, nil), answer(true, "make"),
+            answer(true, "make", landed: "deploy"), answer(false, nil), .mergeQueueForgetConsent(target),
             .mergeQueueSetArchiveWhenLanded(MergeQueueArchiveParams(sessionID: Self.session, archives: true)),
         ])
         #expect(store.mergeQueues.isEmpty)
@@ -173,15 +178,16 @@ import PercolatorProtocol
     @Test func aRemoteHostsStringsAreCleaned() {
         func queue(_ bad: String, _ long: String) -> ProjectMergeQueue {
             let destination = MergeQueueDestination(remote: "o\(bad)", url: "u\(bad)", branch: "m\(bad)")
-            let consent = MergeQueueConsent(destination: destination, verify: "v\(bad)", approvedAt: Self.at)
+            let consent = MergeQueueConsent(destination: destination, verify: "v\(bad)", landed: "l\(bad)", approvedAt: Self.at)
             let landing = QueuedLanding(
                 id: "a", sessionID: Self.session, commit: "c\(bad)", landedCommit: "d\(bad)", state: .returned, summary: "s\(bad)", submittedAt: Self.at,
                 failure: .init(kind: .verify, message: "f\(bad)"), notice: "n\(bad)")
             return ProjectMergeQueue(
                 projectID: Self.project.id, pause: MergeQueuePauseInfo(reason: .remote, message: "p\(bad)", output: "x\n\(bad)y", at: Self.at), consent: consent,
                 request: MergeQueueConsentRequest(
-                    id: "r", destination: destination, verify: long + bad + "\n\tend", replaces: consent, sessionID: Self.session, requestedAt: Self.at),
-                entries: [landing], recent: [landing])
+                    id: "r", destination: destination, verify: long + bad + "\n\tend", landed: long + bad, replaces: consent, sessionID: Self.session,
+                    requestedAt: Self.at),
+                entries: [landing], recent: [landing], shared: MergeQueueCommands(verify: "a\(bad)", landed: "b\(bad)"))
         }
         let long = String(repeating: "a", count: 1900)
         let dirty = queue("\u{202E}\u{1B}", long), clean = queue("", long)

@@ -61,13 +61,22 @@ extension MergeQueue {
 
     private func attempt(_ entry: MergeQueueEntry) async throws -> Attempt {
         let id = entry.projectID
-        let run = try await approvedRun(id)
+        var run = try await approvedRun(id)
         try update(entry.id, in: id) { [now = now()] _, entry in
             entry.state = .rebasing
             entry.startedAt = entry.startedAt ?? now
             entry.runStartedAt = now
         }
         let base = try await readTarget(run)
+        // What the branch says now decides, not what it said when this was picked.
+        guard let approval = try await approval(id, at: base) else {
+            try update(entry.id, in: id) { _, entry in
+                entry.state = .waiting
+                entry.awaitsConsent = true
+            }
+            return .done
+        }
+        run.approval = approval
         if let landed = try await landedCommit(entry, tip: base, repository: run.repository) {
             try finish(entry, landed: landed)
             return .done
@@ -159,8 +168,11 @@ extension MergeQueue {
     func checkTarget(of id: ProjectID) async throws {
         var misses = 0
         while true {
-            let run = try await approvedRun(id)
+            var run = try await approvedRun(id)
             let tip = try await readTarget(run)
+            // `refreshConsent` then drops the check: nothing is checked without an approval.
+            guard let approval = try await approval(id, at: tip) else { throw CancellationError() }
+            run.approval = approval
             let checkout = try await prepareCheckout(run.project, at: tip)
             let check = try await check(
                 run, checkout: checkout, base: tip, head: tip, verifiedBase: nil, isVerified: false, logs: logs(Self.targetLogs, in: id))
@@ -184,7 +196,7 @@ extension MergeQueue {
 
     private func approvedRun(_ id: ProjectID) async throws -> Run {
         guard let project = await manager.store.project(id) else { throw CancellationError() }
-        guard let approval = await approval(id) else {
+        guard let approval = try await approval(id) else {
             throw Halt(reason: .settings, message: "Landing through the merge queue is no longer approved")
         }
         let run = Run(project: project, approval: approval)
@@ -359,7 +371,7 @@ extension MergeQueue {
             executable: worktrees.git.executable, arguments: WorktreeService.pushArguments(head, to: run.target),
             environment: launch.environment, directory: checkout, log: logs.appending(path: "push.log"))
         // The last look at what the person decided. From `update` on, nothing takes the push back.
-        guard let approval = await approval(id), approval == run.approval else {
+        guard let approval = try await approval(id, at: base), approval == run.approval else {
             throw Halt(reason: .settings, message: "The merge queue's settings changed while this was verified")
         }
         try await requireApprovedRemote(run)
@@ -429,7 +441,7 @@ extension MergeQueue {
         }
         guard let project = await manager.store.project(id) else { throw CancellationError() }
         // Reading only, so also where it was pushed to while the approval has gone since.
-        let approval = await approval(id)
+        let approval = (try? await approval(id)) ?? nil
         guard let target = host.approvalOverride == nil ? entry.target ?? approval?.target : approval?.target else {
             throw Halt(reason: .settings, message: "Landing through the merge queue is no longer approved; a push may have landed")
         }

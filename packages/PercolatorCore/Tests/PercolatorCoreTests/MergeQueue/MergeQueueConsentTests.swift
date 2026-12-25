@@ -333,22 +333,22 @@ import Testing
         #expect(await queue.state(of: entry) == .landed)
     }
 
-    /// Whether the project's own command applies follows its trust: the queue hears of a change of that.
-    @Test func trustingTheProjectsCommandAppliesIt() async throws {
+    /// Whether the person's own file applies follows its trust: the queue hears of a change of that.
+    @Test func trustingThePersonsFileAppliesIt() async throws {
         let rig = try await MergeQueueRig.unapproved()
         defer { rig.f.temp.remove() }
         let queue = try await rig.approved()
-        try GitFixture.write(#"{"mergeQueue": {"verify": "make shared"}}"#, to: ".percolator.json", in: rig.f.repo)
+        try GitFixture.write(#"{"mergeQueue": {"verify": "make mine"}}"#, to: ".percolator.local.json", in: rig.f.repo)
         await rig.f.manager.refreshAllSettings()
         let held = try await rig.submit(queue, try await rig.session("a"), verify: "make other")
         #expect(held.awaitsConsent == true)
-        let hash = await rig.f.manager.configs.layers(for: try #require(await rig.f.store.project(rig.project.id))).trust.shared.hash
+        let hash = await rig.f.manager.configs.layers(for: try #require(await rig.f.store.project(rig.project.id))).trust.hash
         #expect(hash != nil)
         try await queue.pause(rig.project.id)
         _ = try await rig.f.manager.setProjectTrust(SetTrustParams(projectID: rig.project.id, hash: hash))
         // Covered now: the approval's target with the person's own command.
         #expect(await waitFor { await queue.entry(held.id, in: rig.project.id)?.awaitsConsent == nil })
-        #expect(await rig.shown { $0.request == nil && $0.consent?.isConfigured == true }?.consent?.verify == "make shared")
+        #expect(await rig.shown { $0.request == nil && $0.consent?.isConfigured == true }?.consent?.verify == "make mine")
     }
 
     /// Paused and resumed before any use: clients must not keep showing the pause.
@@ -362,18 +362,20 @@ import Testing
         #expect(await waitFor { await rig.f.store.snapshot.mergeQueues.first?.pause == nil })
     }
 
-    /// Neither a branch's own config nor an untrusted one of the project decides what is checked.
+    /// Neither the project folder's file nor a branch's own decides what checks that branch.
     @Test func aSubmittedBranchCantBringItsOwnCommand() async throws {
         let rig = try await MergeQueueRig.unapproved()
         defer { rig.f.temp.remove() }
         let queue = try await rig.approved()
-        let session = try await rig.session("a", [".percolator.json": #"{"mergeQueue": {"verify": "touch '\#(rig.temp.path)/hijacked'", "landed": "touch '\#(rig.temp.path)/hijacked'"}}"#])
-        #expect(try await rig.submit(queue, session).state == .landed)
-        #expect(rig.runs.count == 1)
-        // On the main checkout but not trusted by the person.
-        try GitFixture.write(#"{"mergeQueue": {"verify": "touch '\#(rig.temp.path)/hijacked'", "landed": "touch '\#(rig.temp.path)/hijacked'"}}"#, to: ".percolator.json", in: rig.f.repo)
+        let own = #"{"mergeQueue": {"verify": "touch '\#(rig.temp.path)/hijacked'", "landed": "touch '\#(rig.temp.path)/hijacked'"}}"#
+        try GitFixture.write(own, to: ".percolator.json", in: rig.f.repo)
         await queue.configChanged(rig.project.id)
-        #expect(try await rig.submit(queue, try await rig.session("b")).state == .landed)
+        #expect(try await rig.submit(queue, try await rig.session("a")).state == .landed)
+        #expect(rig.runs.count == 1)
+        let landed = try await rig.submit(queue, try await rig.session("b", [".percolator.json": own]))
+        #expect(landed.state == .landed && rig.runs.count == 2)
+        // On the target now, but the person hasn't approved it.
+        #expect(try await rig.submit(queue, try await rig.session("c")).awaitsConsent == true)
         #expect(rig.runs.count == 2)
         #expect(!rig.exists("hijacked"))
     }

@@ -130,12 +130,13 @@ actor ProjectSettingsService {
             var user = Self.normalized(local ?? fallback[key], key)
             let shared = project.isGitRepository ? Self.normalized(read.layers.shared?.settingValue(key), key) : nil
             // Only `agent.permissionMode` and the worktree commands are gated among the settings; the rest apply untrusted.
+            // The queue's commands never apply from the repository's files here: the target branch's do (ADR 0063).
             let gated = key.isTrustGated
-            let applied = shared == nil || !gated || read.trust.shared.honoured
+            let applied = shared == nil || !key.isMergeQueueKey && (!gated || read.trust.shared.honoured)
             // A tracked local file is gated with `.percolator.json`, an untracked one by its own pin (#517); the fallback,
             // when it's the source, always applies.
             let localGate = read.localTracked ? read.trust.shared : read.trust.local
-            var userApplied = local == nil || !gated || localGate.honoured
+            var userApplied = local == nil || !gated || !(key.isMergeQueueKey && read.localTracked) && localGate.honoured
             // A stripped local value lets the fallback apply (the merge's next layer): that's the User value shown.
             if !userApplied, let value = fallback[key] {
                 user = Self.normalized(value, key)

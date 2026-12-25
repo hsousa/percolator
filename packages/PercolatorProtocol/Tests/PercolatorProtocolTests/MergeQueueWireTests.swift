@@ -9,7 +9,7 @@ struct MergeQueueWireTests {
     static let session = SessionID(host: HostID(rawValue: "h"), local: "s")
     static let date = Date(timeIntervalSince1970: 0)
     static let destination = MergeQueueDestination(remote: "origin", url: "https://x/y.git", branch: "main")
-    static let consent = MergeQueueConsent(destination: destination, verify: "make test", isConfigured: true, approvedAt: date)
+    static let consent = MergeQueueConsent(destination: destination, verify: "make test", isConfigured: true, landed: "deploy", approvedAt: date)
     static let landing = QueuedLanding(
         id: "e", sessionID: session, commit: "c1", landedCommit: "c2", state: .returned, awaitsConsent: true, outcome: .handoff, summary: "Try it",
         archivesSession: true, submittedAt: date, startedAt: date, finishedAt: date,
@@ -18,8 +18,10 @@ struct MergeQueueWireTests {
     static let queue = ProjectMergeQueue(
         projectID: project, pause: pause, consent: consent,
         request: MergeQueueConsentRequest(
-            id: "r", destination: destination, verify: "make", isConfigured: false, replaces: consent, sessionID: session, requestedAt: date),
-        entries: [QueuedLanding(id: "w", sessionID: session, commit: "c3", state: .waiting, submittedAt: date)], recent: [landing])
+            id: "r", destination: destination, verify: "make", isConfigured: false, landed: "deploy", replaces: consent, sessionID: session,
+            requestedAt: date),
+        entries: [QueuedLanding(id: "w", sessionID: session, commit: "c3", state: .waiting, submittedAt: date)], recent: [landing],
+        shared: MergeQueueCommands(verify: "make", landed: "deploy"))
     static let ticket = MergeQueueTicket(landing: landing, ahead: 2, pause: pause, destination: destination, verify: "make", output: "o")
     static let log = MergeQueueLog(parts: [.init(name: "verify", text: "t", isCut: true)])
     static let requests: [Request] = [
@@ -29,7 +31,7 @@ struct MergeQueueWireTests {
         .mergeQueuePause(ProjectTarget(projectID: project)),
         .mergeQueueResume(ProjectTarget(projectID: project)),
         .mergeQueueLog(MergeQueueLogParams(projectID: project, entryID: "e")),
-        .mergeQueueAnswerConsent(MergeQueueConsentAnswerParams(projectID: project, requestID: "r", allow: true, verify: "make")),
+        .mergeQueueAnswerConsent(MergeQueueConsentAnswerParams(projectID: project, requestID: "r", allow: true, verify: "make", landed: "deploy")),
         .mergeQueueForgetConsent(ProjectTarget(projectID: project)),
         .mergeQueueSetArchiveWhenLanded(MergeQueueArchiveParams(sessionID: session, archives: true)),
     ]
@@ -70,6 +72,21 @@ struct MergeQueueWireTests {
         #expect(queue.entries == [Self.landing] && queue.recent.isEmpty && queue.consent == nil)
         #expect(queue.pause?.reason == .unknown)
         #expect(try decode(QueuedLanding.Failure.self, #"{"kind":"moon","message":"m"}"#).kind == .unknown)
+    }
+
+    /// 236 (#1600): what the target branch shares is optional both ways, and malformed costs only itself.
+    @Test func theBranchsCommandsAreOptional() throws {
+        #expect(try json(MergeQueueCommands(landed: "deploy")) == #"{"landed":"deploy"}"#)
+        #expect(try json(MergeQueueConsentAnswerParams(projectID: Self.project, requestID: "r", allow: true, landed: "deploy"))
+            == #"{"allow":true,"landed":"deploy","projectID":"h:p","requestID":"r"}"#)
+        let old = try decode(ProjectMergeQueue.self, #"{"projectID":"h:p","entries":[],"recent":[]}"#)
+        #expect(old.shared == nil)
+        let bad = try json(Self.queue).replacingOccurrences(of: #""shared":{"landed":"deploy","verify":"make"}"#, with: #""shared":{"verify":4}"#)
+        let queue = try decode(ProjectMergeQueue.self, bad)
+        #expect(queue.shared == nil && queue.request == Self.queue.request && queue.consent == Self.consent)
+        #expect(throws: (any Error).self) {
+            try decode(MergeQueueConsentAnswerParams.self, #"{"projectID":"h:p","requestID":"r","allow":true,"landed":4}"#)
+        }
     }
 
     @Test func aWelcomeWithoutQueuesReadsNoneAndSendsNone() throws {

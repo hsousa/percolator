@@ -76,8 +76,16 @@ public final class MergeQueueConsentModel {
     public var current: String? {
         guard let consent = request.replaces else { return nil }
         let target = MergeQueueWords.target(consent.destination) + " (\(consent.destination.url))"
-        return consent.verify.map { String(localized: "Approved now: \(target), checked with \($0)", bundle: #bundle) }
+        let checked = consent.verify.map { String(localized: "Approved now: \(target), checked with \($0)", bundle: #bundle) }
             ?? String(localized: "Approved now: \(target), without checks", bundle: #bundle)
+        return consent.landed.map { String(localized: "\(checked). After landing: \($0)", bundle: #bundle) } ?? checked
+    }
+
+    /// What the branch runs after each landing: approved with the rest, never edited here.
+    public var landed: String? { request.landed }
+
+    public var landedNote: String {
+        String(localized: "From \(request.destination.branch)'s shared settings. Runs outside the agent's sandbox.", bundle: #bundle)
     }
 
     public var commandNote: String {

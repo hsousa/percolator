@@ -146,6 +146,28 @@ import PercolatorProtocol
         #expect(text.contains("\n- worktrees.teardown.command: unset; shared \"make clean\" withheld"), "\(text)")
     }
 
+    /// #1600: the project folder's copy of a queue command is never passed off as the one that runs.
+    @Test func theMergeQueuesCommandsAreTheBranchs() async {
+        let context = FakeToolContext()
+        var project = Self.project([
+            .mergeQueueVerify: ProjectSettingEntry(shared: .string("old.sh"), sharedApplied: false, inherited: .string("make")),
+            .mergeQueueLanded: ProjectSettingEntry(user: .string("mine"), userApplied: false),
+        ])
+        await context.setProject(project)
+        let text = await Self.call(context, "{}").text ?? ""
+        #expect(text.contains(
+            "\n- mergeQueue.verify: what the branch work lands on has in .percolator.json, else \"make\" (global); the project folder's copy says \"old.sh\", which may differ"),
+            "\(text)")
+        #expect(text.contains("(they don't run or apply yet): mergeQueue.landed. Tell the person."), "\(text)")
+        #expect(text.contains("has in .percolator.json; user \"mine\" withheld"), "\(text)")
+        project.settings?.localFileTracked = true
+        project.settings?.entries[.mergeQueueVerify] = ProjectSettingEntry(user: .string("make"))
+        await context.setProject(project)
+        let tracked = await Self.call(context, "{}").text ?? ""
+        #expect(tracked.contains("the project folder's copy says \"mine\", which may differ") && !tracked.contains("Withheld"), "\(tracked)")
+        #expect(tracked.contains("\n- mergeQueue.verify: \"make\" (user)"), "\(tracked)")
+    }
+
     // MARK: Refusals (nothing sent)
 
     @Test(arguments: [

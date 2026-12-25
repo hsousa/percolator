@@ -32,6 +32,7 @@ extension WireSurfaceTests {
         typealias Sample = MergeQueueWireTests
         var fields: [String: [String]] = try [
             "ProjectMergeQueue": keys(Sample.queue), "MergeQueueDestination": keys(Sample.destination), "MergeQueueConsent": keys(Sample.consent),
+            "MergeQueueCommands": keys(Sample.queue.shared),
             "MergeQueueConsentRequest": keys(Sample.queue.request), "MergeQueuePauseInfo": keys(Sample.pause),
             "QueuedLanding": keys(Sample.landing), "QueuedLanding.Failure": keys(Sample.landing.failure), "MergeQueueTicket": keys(Sample.ticket),
             "MergeQueueLog.Part": keys(Sample.log.parts[0]),

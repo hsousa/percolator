@@ -4,6 +4,7 @@ import Foundation
 /// The merge queue's git (ADR 0061). Nothing here can force a push or move the main checkout.
 extension WorktreeService {
     static let queueNetworkTimeout: Duration = .seconds(300)
+    private static let maxLandingFileBytes = 1024 * 1024
     private static let queueCheckoutTimeout: Duration = .seconds(600)
 
     enum RebaseResult: Sendable, Equatable {
@@ -63,6 +64,35 @@ extension WorktreeService {
             ["ls-remote", "--heads", "--end-of-options", target.remote, "refs/heads/\(target.branch)"], in: repository,
             timeout: Self.queueNetworkTimeout, environment: Git.unattended)
         return heads?.isEmpty == true
+    }
+
+    /// The commit a target was last fetched at; nil before the first fetch.
+    func fetchedCommit(_ target: MergeQueueTarget, repository: URL) async throws -> String? {
+        let output = try await read(["for-each-ref", "--format=%(refname) %(objectname)", target.trackingRef], in: repository)
+        return output.split(separator: "\n").compactMap { line in
+            let parts = line.split(separator: " ")
+            return parts.count == 2 && parts[0] == target.trackingRef ? String(parts[1]) : nil
+        }.first
+    }
+
+    /// The `mergeQueue` tables of the config files in `commit`, lowest first (ADR 0063). Only regular files under their exact
+    /// names, as git has them; one that can't be read says nothing, so a check it set is missed and asked about.
+    func landingFiles(at commit: String, repository: URL) async throws -> [MergeQueueConfig] {
+        var tables: [MergeQueueConfig] = []
+        for name in [ConfigLoader.repositoryFileName, ConfigLoader.localFileName] {
+            // `<mode> blob <id> <size>\t<name>`
+            let entry = try await read(["ls-tree", "-z", "-l", "--full-tree", commit, "--", name], in: repository)
+            let fields = entry.prefix { $0 != "\t" }.split(separator: " ")
+            guard fields.count == 4, fields[0].hasPrefix("100"), fields[1] == "blob" else { continue }
+            // `BAD`: git knows the file but doesn't have it. Never read as "says nothing".
+            guard let size = Int(fields[3]) else {
+                throw MergeQueue.Halt(reason: .internalFailure, message: "git doesn't have \(name) of \(commit)")
+            }
+            guard size <= Self.maxLandingFileBytes else { continue }
+            let text = try await read(["cat-file", "blob", String(fields[2])], in: repository)
+            if let table = LandingSettings.table(of: Data(text.utf8)) { tables.append(table) }
+        }
+        return tables
     }
 
     func mergeBase(_ first: String, _ second: String, repository: URL) async throws -> String {

@@ -1,4 +1,4 @@
-# Merge queue (daemon): lands sessions' branches one at a time (ADR 0061, #1590, #1591)
+# Merge queue (daemon): lands sessions' branches one at a time (ADR 0061, 0063, #1590, #1591)
 
 Read `docs/internals/merge-queue.md` before changing the order of a run's steps, what pauses or returns, push settling, recovery, places in the queue, the worktree, consent, or what a return or a landing does to a session.
 
@@ -15,7 +15,7 @@ This code pushes to people's main branches:
 - The queue never waits for a session's operation guard while its project is being removed (`waitForOperation(on:unlessRemoving:)`): the removal holds them all and waits for the queue.
 - Time on the injected `clock`; default `SuspendingClock` (sleep never counts as a stall). `now` only for stored dates and the idle week.
 - `SessionManager` keeps the queue weakly through `MergeQueueLink`: `Daemon` holds it. `MergeQueueHost.approvalOverride` is for engine tests only, never set by the daemon.
-- Consent (`+Consent`): stored in the queue's record (gone with the project and on a restore). An uncovered submission is a waiting entry with `awaitsConsent`, never picked. The request's id is a hash of exactly what is shown; an answer to another id is `notFound`. Trusted `mergeQueue.verify` goes before the approved command; both config keys are read from the main checkout only. Answer, withdraw, resume and Archive When Landed are `PersonOnly` `.answer` and denied to tools: no new route may reach them.
+- Consent (`+Consent`): stored in the queue's record (gone with the project and on a restore). An uncovered submission is a waiting entry with `awaitsConsent`, never picked. The request's id is a hash of exactly what is shown; an answer to another id is `notFound`. `mergeQueue.verify` goes before the approved command. Shared commands come from the target branch's commit (the one rebased onto; `landed`: the landed one), never from the main checkout or a submitted branch, and run only when the consent covers that very text (`MergeQueueStoredConsent.allows`); unreadable or gone = held, never "no checks". Answer, withdraw, resume and Archive When Landed are `PersonOnly` `.answer` and denied to tools: no new route may reach them.
 - Command and git output is untrusted: out only through `MergeQueueText` (`plain`, `line`, `end`), into a prompt only fenced (`returnedBody`). Linear time: output lines can be huge.
 - What follows a landing is stored step by step (`reported`, `ranLanded`, `unsettled`); a new step needs its own mark so a restart repeats nothing.
 - Tests: `Tests/PercolatorCoreTests/MergeQueue/` with `MergeQueueRig` (`unapproved()` + `connected()` = the daemon's own host; real git, a local bare remote, `ManualClock`), never a real remote. `waitUntilIdle` can't be cancelled: open every `hold` gate first.

@@ -183,7 +183,7 @@ enum TranscriptGallery {
             // The project's settings name the command: shown, not edited; and the approval it replaces.
             Entry(name: "waiting: merge queue, configured", rows: [.pendingQuestion(PendingQuestion(merge: mergeConsent(
                 id: "configured", verify: "scripts/verify.sh --all", isConfigured: true,
-                replaces: MergeQueueConsent(destination: mergeDestination, verify: "make test", approvedAt: now)
+                landed: "scripts/deploy.sh --all", replaces: MergeQueueConsent(destination: mergeDestination, verify: "make test", approvedAt: now)
             )))]),
         ]
         return entries
@@ -192,11 +192,11 @@ enum TranscriptGallery {
     private static let mergeDestination = MergeQueueDestination(remote: "origin", url: "git@github.com:acme/app.git", branch: "main")
 
     private static func mergeConsent(
-        id: String, verify: String?, isConfigured: Bool = false, replaces: MergeQueueConsent? = nil
+        id: String, verify: String?, isConfigured: Bool = false, landed: String? = nil, replaces: MergeQueueConsent? = nil
     ) -> PendingMergeConsent {
         let host = HostID(rawValue: "gallery")
         return PendingMergeConsent(projectID: ProjectID(host: host, local: "p"), projectName: "app", request: MergeQueueConsentRequest(
-            id: id, destination: mergeDestination, verify: verify, isConfigured: isConfigured, replaces: replaces,
+            id: id, destination: mergeDestination, verify: verify, isConfigured: isConfigured, landed: landed, replaces: replaces,
             sessionID: SessionID(host: host, local: "s"), requestedAt: Date(timeIntervalSince1970: 0)))
     }
 

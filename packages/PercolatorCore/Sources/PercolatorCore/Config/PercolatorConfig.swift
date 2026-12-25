@@ -186,8 +186,8 @@ public struct WorktreeTeardownConfig: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey, CaseIterable { case command }
 }
 
-/// `mergeQueue` (ADR 0061, #1591), both trusted-only and read from the main checkout: the command that must pass before a
-/// push, in place of the one the person approved, and the one that runs after a landing.
+/// `mergeQueue` (ADR 0061, 0063), both trusted-only: the command that must pass before a push, in place of the one the person
+/// approved, and the one that runs after a landing. Read only through `LandingSettings`: the shared value is the target branch's.
 public struct MergeQueueConfig: Codable, Sendable, Equatable {
     public var verify: String?
     public var landed: String?

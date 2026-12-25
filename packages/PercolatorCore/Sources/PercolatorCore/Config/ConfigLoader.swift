@@ -121,6 +121,13 @@ public struct ConfigLoader: Sendable {
             ))
         }
         issues += fileIssues + userIssues
+        // `raw` keeps the files as they are; what the project folder's shared files say about landing neither applies nor is
+        // approved here (ADR 0063, `LandingSettings`).
+        let raw = ConfigLayers(
+            global: layers[0].config, shared: repositoryRoot == nil ? nil : layers[1].config, local: repositoryRoot == nil ? nil : layers[layers.count - 1].config,
+            issues: fileIssues, globalIssues: []
+        )
+        for index in layers.indices where layers[index].gate == .shared { layers[index].config?.mergeQueue = nil }
         func items(_ gate: LayerGate) -> [TrustItem] {
             layers.filter { $0.gate == gate }.flatMap { $0.config?.trustGatedItems(file: $0.name) ?? [] }
         }
@@ -181,16 +188,14 @@ public struct ConfigLoader: Sendable {
             issues.append(issue)
             globalIssues.append(issue)
         }
-        let raw = ConfigLayers(
-            global: layers[0].config, shared: repositoryRoot == nil ? nil : layers[1].config, local: repositoryRoot == nil ? nil : layers[layers.count - 1].config,
-            issues: fileIssues, globalIssues: globalIssues
-        )
+        var files = raw
+        files.globalIssues = globalIssues
         var resolved = ResolvedConfig(merged)
         // Noted only when no honoured layer supplies a setup command (a withheld teardown is silent: nothing to show it in).
         resolved.worktreeSetup.withheldCommand = withheldWorktreeCommand && resolved.worktreeSetup.command == nil
         // A launch judges its own workspace against these (the Claude provider's launch).
         resolved.approvedClaudeProjectFiles = approvedClaudeFiles ?? []
-        return (resolved, issues, trust, raw)
+        return (resolved, issues, trust, files)
     }
 
     /// Raw, per-file layers for the settings view: not merged, trust-gated keys kept, global-only keys dropped from the

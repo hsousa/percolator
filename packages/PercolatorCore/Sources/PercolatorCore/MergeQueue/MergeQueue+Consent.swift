@@ -11,11 +11,63 @@ extension MergeQueue {
     /// How long a submission may wait for the remote to name its default branch.
     static let submitTimeout: Duration = .seconds(30)
 
-    /// What applies now; nil: nothing may run.
-    func approval(_ id: ProjectID) async -> MergeQueueApproval? {
+    /// The landing settings (ADR 0063) of each target the queue has to do with. None for one that couldn't be read: nothing
+    /// is covered then.
+    typealias SettingsByTarget = [MergeQueueTarget: LandingSettings]
+
+    /// What applies now; nil: nothing may run. `commit`: the target's, else the one last fetched. Throws `Halt` when the
+    /// settings can't be read: that is no missing approval.
+    func approval(_ id: ProjectID, at commit: String? = nil) async throws -> MergeQueueApproval? {
         if let override = host.approvalOverride { return await override(id) }
-        let configured = await host.configured(id)
-        return queues[id]?.record.consent?.approval(configured: configured)
+        guard let target = queues[id]?.record.consent?.target else { return nil }
+        let settings: LandingSettings?
+        do {
+            settings = try await self.settings(id, target, at: commit)
+        } catch {
+            throw Self.unreadable(target, error)
+        }
+        return queues[id]?.record.consent.flatMap { $0.target == target ? $0.approval(settings) : nil }
+    }
+
+    private static func unreadable(_ target: MergeQueueTarget, _ error: any Error) -> any Error {
+        if error is CancellationError || error is Halt { return error }
+        let output = (error as? GitError).map { $0.stdout + $0.stderr } ?? String(describing: error)
+        return Halt(reason: .internalFailure, message: "Couldn't read the merge queue's settings on \(target.branch)", output: output)
+    }
+
+    func settings(_ id: ProjectID, including target: MergeQueueTarget? = nil) async -> SettingsByTarget {
+        var settings: SettingsByTarget = [:]
+        for target in targets(id).union([target].compactMap(\.self)) {
+            do {
+                settings[target] = try await self.settings(id, target)
+            } catch {
+                Self.logger.error("Couldn't read how \(id, privacy: .public) lands: \(String(describing: error), privacy: .public)")
+            }
+        }
+        return settings
+    }
+
+    private func targets(_ id: ProjectID) -> Set<MergeQueueTarget> {
+        guard host.approvalOverride == nil, let queue = queues[id] else { return [] }
+        return Set([queue.record.consent?.target].compactMap(\.self) + queue.entries.filter(\.state.isLive).compactMap(\.target))
+    }
+
+    /// With the files of `commit`, else of the target as last fetched (never fetched: without; a run reads it before anything).
+    func settings(_ id: ProjectID, _ target: MergeQueueTarget, at commit: String? = nil) async throws -> LandingSettings? {
+        guard let project = await manager.store.project(id) else { return nil }
+        let repository = URL(fileURLWithPath: project.path, isDirectory: true)
+        var tip = commit
+        if tip == nil { tip = try await worktrees.fetchedCommit(target, repository: repository) }
+        var files: [MergeQueueConfig] = []
+        if let tip {
+            if let known = landingFiles[id], known.commit == tip {
+                files = known.files
+            } else {
+                files = try await worktrees.landingFiles(at: tip, repository: repository)
+                landingFiles[id] = (tip, files)
+            }
+        }
+        return await host.settings(id, files)
     }
 
     // MARK: Target
@@ -82,36 +134,51 @@ extension MergeQueue {
     /// picked to run.
     func refreshConsent(_ id: ProjectID) async {
         guard host.approvalOverride == nil else { return }
-        let configured = await host.configured(id)
-        guard queues[id]?.isRemoving == false else { return }
+        var settings: SettingsByTarget = [:]
+        for target in targets(id) {
+            do {
+                settings[target] = try await self.settings(id, target)
+            } catch {
+                // Nobody can be asked, nothing can run: said with a pause, or work would wait for nothing. A run under way
+                // comes across it itself.
+                guard !isStopping, let queue = queues[id], !queue.isRemoving, queue.record.pause == nil, queue.current == nil,
+                      queue.entries.contains(where: \.state.isLive), let halt = Self.unreadable(target, error) as? Halt else { return }
+                await pause(id, for: halt)
+                return
+            }
+        }
+        guard let queue = queues[id], !queue.isRemoving else { return }
+        // The project is gone, or approved meanwhile.
+        if let target = queue.record.consent?.target, settings[target] == nil { return }
         do {
             var restarts = false
             try change(id) { record, entries in
                 // The run under way was started for what applied until now.
-                if let consent = record.consent, consent.approval(configured: consent.configured) != consent.approval(configured: configured) {
+                let approval = record.consent.flatMap { $0.approval(settings[$0.target]) }
+                if let consent = record.consent, consent.lastApproval != approval {
                     restarts = true
                     Self.takeBack(&entries)
-                    if consent.approval(configured: configured) == nil {
+                    if approval == nil {
                         // Nothing is checked without an approval, the target neither.
                         record.checksTarget = false
                         record.failedSession = nil
                     }
                 }
-                if let configured { record.consent?.configured = configured }
+                if let approval, let verify = settings[approval.target]?.verify { record.consent?.configured = verify.text }
                 for index in entries.indices where entries[index].state == .waiting {
-                    entries[index].hold(record.consent, configured: configured)
+                    entries[index].hold(record.consent, settings)
                 }
             }
             if restarts { cancelCurrentRun(id) }
         } catch {
             Self.logger.error("Couldn't check the approval of \(id, privacy: .public): \(String(describing: error), privacy: .public)")
         }
-        await notifyRequest(id, configured: configured)
+        await notifyRequest(id, settings)
     }
 
     /// Tells the person of a request once, also over restarts.
-    private func notifyRequest(_ id: ProjectID, configured: String?) async {
-        guard let queue = queues[id], let request = consentRequest(queue, configured: configured), queue.record.notifiedRequest != request.id else { return }
+    private func notifyRequest(_ id: ProjectID, _ settings: SettingsByTarget) async {
+        guard let queue = queues[id], let request = consentRequest(queue, settings), queue.record.notifiedRequest != request.id else { return }
         do {
             try change(id) { record, _ in record.notifiedRequest = request.id }
         } catch {
@@ -123,25 +190,41 @@ extension MergeQueue {
     // MARK: The request
 
     /// What the person is asked now: about the oldest entry held back.
-    func consentRequest(_ queue: ProjectQueue, configured: String?) -> MergeQueueConsentRequest? {
+    func consentRequest(_ queue: ProjectQueue, _ settings: SettingsByTarget) -> MergeQueueConsentRequest? {
         let held = queue.entries.filter { $0.state == .waiting && $0.awaitsConsent == true }
-        guard let entry = held.min(by: { $0.submittedAt < $1.submittedAt }), let target = entry.target else { return nil }
-        let consent = queue.record.consent
-        let verify = Self.shownCommand(entry, consent, configured: configured)
+        guard let entry = held.min(by: { $0.submittedAt < $1.submittedAt }), let asked = Self.asked(entry, queue.record.consent, settings)
+        else { return nil }
         return MergeQueueConsentRequest(
-            id: Self.requestID(target, verify: verify, isConfigured: configured != nil), destination: target.shown, verify: verify,
-            isConfigured: configured != nil, replaces: consent?.shown(configured: configured), sessionID: entry.sessionID,
-            requestedAt: entry.submittedAt)
+            id: asked.id, destination: asked.target.shown, verify: asked.verify, isConfigured: asked.isConfigured, landed: asked.landed,
+            replaces: queue.record.consent.map { $0.shown(settings[$0.target]) }, sessionID: entry.sessionID, requestedAt: entry.submittedAt)
     }
 
-    /// The trusted config's, the proposed one, else what applied until now.
-    private static func shownCommand(_ entry: MergeQueueEntry, _ consent: MergeQueueStoredConsent?, configured: String?) -> String? {
-        configured ?? entry.proposed ?? consent?.configured ?? consent?.verify
+    /// What a held entry asks the person to approve; `id` is made of exactly these values.
+    private struct Asked: Equatable {
+        var target: MergeQueueTarget
+        /// The config's, the proposed one, else what applied until now.
+        var verify: String?
+        var isConfigured: Bool
+        /// The target branch's own only: the person's needs no approval.
+        var landed: String?
+
+        var id: String { MergeQueue.requestID(self) }
     }
 
-    private static func requestID(_ target: MergeQueueTarget, verify: String?, isConfigured: Bool) -> String {
+    private static func asked(_ entry: MergeQueueEntry, _ consent: MergeQueueStoredConsent?, _ settings: SettingsByTarget) -> Asked? {
+        guard let target = entry.target, let settings = settings[target] else { return nil }
+        return Asked(
+            target: target, verify: settings.verify?.text ?? entry.proposed ?? consent?.configured ?? consent?.verify,
+            isConfigured: settings.verify != nil, landed: settings.landed.flatMap { $0.isShared ? $0.text : nil })
+    }
+
+    private static func requestID(_ asked: Asked) -> String {
         // Lengths before the parts: no two requests run together into the same text.
-        let parts = [target.remote, target.url, target.branch, verify == nil ? "none" : "some", verify ?? "", isConfigured ? "config" : "asked"]
+        let target = asked.target
+        var parts = [
+            target.remote, target.url, target.branch, asked.verify == nil ? "none" : "some", asked.verify ?? "", asked.isConfigured ? "config" : "asked",
+        ]
+        if let landed = asked.landed { parts.append(landed) }
         let text = parts.map { "\($0.utf8.count):\($0)" }.joined()
         return SHA256.hash(data: Data(text.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
@@ -150,19 +233,21 @@ extension MergeQueue {
     /// a run under another approval starts over. Denied: the entries it held back return to their sessions.
     func answerConsent(_ params: MergeQueueConsentAnswerParams) async throws {
         let id = params.projectID
-        let configured = await host.configured(id)
+        let settings = await settings(id)
+        let isConfigured = queues[id].flatMap { consentRequest($0, settings) }?.isConfigured == true
         // A configured command is the person's already: whatever its length, it only has to come back as it was shown.
-        let command = configured == nil ? try Self.command(params.verify) : params.verify
+        let command = isConfigured ? params.verify : try Self.command(params.verify)
         // From here to the stored answer nothing suspends: what is answered is what is asked.
         let queue = try loaded(id)
-        guard !queue.isRemoving, let request = consentRequest(queue, configured: configured), request.id == params.requestID else {
+        guard !queue.isRemoving, let request = consentRequest(queue, settings), request.id == params.requestID else {
+            // A fetch may have brought another command: whoever answered sees what is asked now.
+            await refreshConsent(id)
+            publish(id)
             throw ProtocolError(code: .notFound, message: "The merge queue's request changed or was answered already")
         }
         let consent = queue.record.consent
         let isMine = { (entry: MergeQueueEntry) -> Bool in
-            guard entry.state == .waiting, entry.awaitsConsent == true, let target = entry.target else { return false }
-            return request.id == Self.requestID(
-                target, verify: Self.shownCommand(entry, consent, configured: configured), isConfigured: configured != nil)
+            entry.state == .waiting && entry.awaitsConsent == true && Self.asked(entry, consent, settings)?.id == request.id
         }
         let mine = queue.entries.filter(isMine)
         guard params.allow else {
@@ -180,16 +265,25 @@ extension MergeQueue {
             kick(id)
             return
         }
-        guard let target = mine.first?.target else { throw ProtocolError(code: .notFound, message: "Nothing waits for this answer any more") }
-        if let configured, command.flatMap(MergeQueueText.asShown) != configured {
+        guard let target = mine.first?.target, let current = settings[target] else { throw ProtocolError(code: .notFound, message: "Nothing waits for this answer any more") }
+        if request.isConfigured, command.flatMap(MergeQueueText.asShown) != request.verify {
             throw ProtocolError(code: .invalidRequest, message: "The command is set by mergeQueue.verify in the project's settings: change it there")
+        }
+        // An app that doesn't know the field approved something it never showed.
+        guard params.landed.flatMap(MergeQueueText.asShown) == request.landed else {
+            throw ProtocolError(
+                code: .invalidRequest,
+                message: "\(target.branch) also runs a command after each landing, which this app didn't show: update Percolator on this device, or answer on another")
         }
         let old = consent.flatMap { $0.target == target ? $0 : nil }
         var answered = old?.answered ?? []
         for proposed in mine.compactMap(\.proposed) where !answered.contains(proposed) { answered.append(proposed) }
+        let configured = current.verify?.text
         let new = MergeQueueStoredConsent(
-            target: target, verify: configured ?? command, configured: configured, answered: answered.suffix(MergeQueueStoredConsent.maxAnswered), at: now())
-        let restarts = consent?.approval(configured: configured) != new.approval(configured: configured)
+            target: target, verify: configured ?? command, configured: configured,
+            sharedVerify: current.verify?.isShared == true ? configured : old?.sharedVerify, sharedLanded: request.landed ?? old?.sharedLanded,
+            answered: answered.suffix(MergeQueueStoredConsent.maxAnswered), at: now())
+        let restarts = consent?.lastApproval != new.lastApproval
         try change(id) { record, entries in
             record.consent = new
             record.notifiedRequest = nil
@@ -198,7 +292,7 @@ extension MergeQueue {
             for index in entries.indices where entries[index].state == .waiting {
                 // One target per project: what was submitted for an older one goes where the person says now.
                 entries[index].target = target
-                entries[index].hold(new, configured: configured)
+                entries[index].hold(new, settings)
             }
         }
         if restarts { cancelCurrentRun(id) }
@@ -215,10 +309,23 @@ extension MergeQueue {
             record.checksTarget = false
             record.failedSession = nil
             Self.takeBack(&entries)
-            for index in entries.indices where entries[index].state == .waiting { entries[index].hold(nil, configured: nil) }
+            for index in entries.indices where entries[index].state == .waiting { entries[index].hold(nil, [:]) }
         }
         cancelCurrentRun(id)
         kick(id)
+    }
+
+    /// Fills in what a consent from before ADR 0063 doesn't hold.
+    func carryOver(_ id: ProjectID, _ trusted: MergeQueueCommands) {
+        guard let consent = try? loaded(id).record.consent, consent.sharedVerify == nil, consent.sharedLanded == nil else { return }
+        do {
+            try change(id) { record, _ in
+                record.consent?.sharedVerify = trusted.verify
+                record.consent?.sharedLanded = trusted.landed
+            }
+        } catch {
+            Self.logger.error("Couldn't carry over the approval of \(id, privacy: .public): \(String(describing: error), privacy: .public)")
+        }
     }
 
     /// `mergeQueue.verify` may have changed.
@@ -231,8 +338,8 @@ extension MergeQueue {
 }
 
 extension MergeQueueEntry {
-    mutating func hold(_ consent: MergeQueueStoredConsent?, configured: String?) {
-        awaitsConsent = consent?.covers(self, configured: configured) == true ? nil : true
+    mutating func hold(_ consent: MergeQueueStoredConsent?, _ settings: MergeQueue.SettingsByTarget) {
+        awaitsConsent = consent.map { $0.covers(self, settings[$0.target]) } == true ? nil : true
     }
 }
 
@@ -241,7 +348,12 @@ extension MergeQueueTarget {
 }
 
 extension MergeQueueStoredConsent {
-    func shown(configured now: String?) -> MergeQueueConsent {
-        MergeQueueConsent(destination: target.shown, verify: now ?? configured ?? verify, isConfigured: now != nil, approvedAt: at)
+    /// What is approved, also while `settings` ask for something else.
+    func shown(_ settings: LandingSettings?) -> MergeQueueConsent {
+        let verify = settings?.verify.flatMap { allows(verify: $0) ? $0.text : nil }
+        let landed = settings?.landed.flatMap { allows(landed: $0) ? $0.text : nil }
+        return MergeQueueConsent(
+            destination: target.shown, verify: verify ?? lastApproval.verify, isConfigured: verify != nil,
+            landed: landed ?? (settings?.landed == nil ? nil : sharedLanded), approvedAt: at)
     }
 }

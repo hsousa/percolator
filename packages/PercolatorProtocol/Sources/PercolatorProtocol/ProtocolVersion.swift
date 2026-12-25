@@ -370,7 +370,10 @@ public enum ProtocolVersion {
     ///      answerConsent|forgetConsent|setArchiveWhenLanded`; result kinds `mergeQueueTicket`, `mergeQueueLog`; the event
     ///      `mergeQueue.updated` and `Snapshot.mergeQueues` (`ProjectMergeQueue`); `SessionArchiveParams.removeFromQueue`, error
     ///      `sessionQueued`; `ProjectSettingKey.mergeQueueVerify|mergeQueueLanded`; `NotificationKind.mergeQueue*`
-    public static let current = 235
+    /// 236: the merge queue's commands from the target branch (#1600, ADR 0063): `ProjectMergeQueue.shared` (`MergeQueueCommands`,
+    ///      optional, lossy), `landed` on `MergeQueueConsent`, `MergeQueueConsentRequest` and `MergeQueueConsentAnswerParams`
+    ///      (optional; an answer without the request's is refused)
+    public static let current = 236
     /// The first version whose daemon has a merge queue (#1591).
     public static let mergeQueue = 235
     /// The first version whose sidebar layout has spaces (#1579, ADR 0060).

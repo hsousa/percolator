@@ -7,9 +7,8 @@ internal import PercolatorStore
 struct MergeQueueHost: Sendable {
     /// Tests of the engine alone: the approval, whatever is stored. Never set by the daemon (`DaemonMergeQueueTests`).
     var approvalOverride: (@Sendable (ProjectID) async -> MergeQueueApproval?)?
-    /// The trusted `mergeQueue.verify` and `mergeQueue.landed` as the project's main checkout has them now.
-    var configured: @Sendable (ProjectID) async -> String? = { _ in nil }
-    var landedCommand: @Sendable (ProjectID) async -> String? = { _ in nil }
+    /// The project's landing settings with the target branch's files; nil: the project is gone.
+    var settings: @Sendable (ProjectID, [MergeQueueConfig]) async -> LandingSettings? = { _, _ in nil }
     /// Hands a returned entry to its session.
     var returned: @Sendable (MergeQueueEntry) async -> MergeQueueDelivery = { _ in .later }
     /// After a landing, the session's checkout already moved: its outcome, its parent. Repeats only when a crash cut it short.
@@ -42,8 +41,7 @@ extension MergeQueueHost {
 
     /// The session side (`SessionManager+MergeQueueEvents`) and the person's notifications.
     mutating func connect(manager: SessionManager, notifier: HostNotifier) {
-        configured = { [weak manager] in await manager?.mergeQueueConfig($0)?.verify }
-        landedCommand = { [weak manager] in await manager?.mergeQueueConfig($0)?.landed }
+        settings = { [weak manager] in await manager?.landingSettings($0, files: $1) }
         returned = { [weak manager] in await manager?.takeReturned($0) ?? .later }
         landed = { [weak manager] in await manager?.noteLanded($0) }
         archive = { [weak manager] in await manager?.archiveLanded($0) }
@@ -139,6 +137,8 @@ actor MergeQueue {
     private var redeliver: Set<ProjectID> = []
     /// Worktree paths removed this run: their cleanup deletes build leftovers by path, so none is used again.
     var retiredCheckouts: Set<String> = []
+    /// The config files of the target commit read last: a commit's never change.
+    var landingFiles: [ProjectID: (commit: String, files: [MergeQueueConfig])] = [:]
     /// Test seam: runs at named points of a run.
     var hook: (@Sendable (HookPoint, MergeQueueEntry) async -> Void)?
 
@@ -166,7 +166,8 @@ actor MergeQueue {
     func restore() async {
         for project in await manager.store.projects where project.isGitRepository {
             guard let queue = try? loaded(project.id), queue.isUsed else { continue }
-            guard publishing.insert(project.id).inserted else { continue }
+            // Also with a publish on its way: the first Welcome has it.
+            publishing.insert(project.id)
             await publishNow(project.id)
         }
     }
@@ -213,6 +214,7 @@ actor MergeQueue {
             withdraw: { [weak self] in await self?.withdraw($0, in: $1) ?? true },
             count: { [weak self] in await self?.count($0) ?? 0 },
             configChanged: { [weak self] in await self?.configChanged($0) },
+            carryOver: { [weak self] in await self?.carryOver($0, $1) },
             deliver: { [weak self] in await self?.deliver($0) },
             movedOn: { [weak self] in await self?.noteMovedOn($1, agent: $2, in: $0) },
             notTaken: { [weak self] in await self?.notTaken($1, in: $0) })
@@ -273,9 +275,10 @@ actor MergeQueue {
             id: UUID().uuidString.lowercased(), projectID: project.id, sessionID: submission.sessionID, agentID: submission.agentID,
             commit: commit, verified: submission.verified, verifiedBase: verifiedBase, outcome: submission.outcome, position: 0,
             state: .waiting, submittedAt: now(), target: target, proposed: proposed)
-        let approval = await approval(project.id)
+        // Unreadable: known to be verified with nothing.
+        let approval = (try? await approval(project.id)) ?? nil
         if submission.verified { entry.verifiedCommand = proposed ?? approval?.verify }
-        let configured = await host.configured(project.id)
+        let settings = await settings(project.id, including: target)
         admitting.insert(entry.id)
         defer {
             admitting.remove(entry.id)
@@ -288,7 +291,7 @@ actor MergeQueue {
         }
         let replaced: MergeQueueEntry?
         do {
-            (entry, replaced) = try insert(entry, configured: configured)
+            (entry, replaced) = try insert(entry, settings)
         } catch {
             await release(entry, repository: repository)
             throw error
@@ -446,7 +449,7 @@ actor MergeQueue {
     }
 
     /// Places `new` (see `submit`) and takes out the session's entry it replaces.
-    private func insert(_ new: MergeQueueEntry, configured: String?) throws -> (MergeQueueEntry, replaced: MergeQueueEntry?) {
+    private func insert(_ new: MergeQueueEntry, _ settings: SettingsByTarget) throws -> (MergeQueueEntry, replaced: MergeQueueEntry?) {
         let id = new.projectID
         let queue = try loaded(id)
         guard !isStopping else { throw ProtocolError(code: .invalidRequest, message: "Percolator is stopping: submit again once it is back") }
@@ -471,7 +474,7 @@ actor MergeQueue {
                 }
             }
         }
-        if host.approvalOverride == nil { entry.hold(queue.record.consent, configured: configured) }
+        if host.approvalOverride == nil { entry.hold(queue.record.consent, settings) }
         try change(id) { [entry] _, entries in
             entries.removeAll { $0.id == replaced?.id }
             // The session moved on: what it was not told yet no longer matters.
@@ -513,7 +516,7 @@ actor MergeQueue {
     }
 
     /// Pauses for `halt`; a pause that can't be stored still holds until the daemon ends.
-    private func pause(_ id: ProjectID, for halt: Halt) async {
+    func pause(_ id: ProjectID, for halt: Halt) async {
         let pause = MergeQueuePause(reason: halt.reason, message: halt.message, output: halt.output, at: now())
         Self.logger.notice("Merge queue of \(id, privacy: .public) paused: \(halt.message, privacy: .public)")
         do {
@@ -607,16 +610,17 @@ actor MergeQueue {
                 }
             }
             if entry.ranLanded != true {
-                guard case .ended(let problem) = await runLanded(entry, in: id) else { return }
+                guard case .ended(let problem, let isSkipped) = await runLanded(entry, in: id) else { return }
                 settle(entry.id, in: id) {
                     $0.ranLanded = true
+                    $0.skippedLanded = isSkipped ? true : nil
                     $0.notice = problem
                 }
             }
             guard let landed = self.entry(entry.id, in: id), !isStopping, !isRemoving(id) else { return }
             var problems = [landed.notice].compactMap(\.self)
             if landed.archives == true {
-                let skipped = landed.notice == nil ? await host.archive(landed) : "`mergeQueue.landed` failed"
+                let skipped = landed.notice == nil || landed.skippedLanded == true ? await host.archive(landed) : "`mergeQueue.landed` failed"
                 if let skipped { problems.append("Not archived: \(skipped)") }
             }
             let notice = problems.isEmpty ? nil : MergeQueueText.line(problems.joined(separator: ". "))
@@ -642,11 +646,23 @@ actor MergeQueue {
     private enum LandedEnd: Sendable {
         /// The daemon stops or the project goes: run again at the next start.
         case interrupted
-        case ended(problem: String?)
+        case ended(problem: String?, isSkipped: Bool = false)
     }
 
     private func runLanded(_ entry: MergeQueueEntry, in id: ProjectID) async -> LandedEnd {
-        guard let command = await host.landedCommand(id) else { return .ended(problem: nil) }
+        // The landed commit's: one it took out has no script to run any more, one it changed nobody approved yet.
+        let command: String
+        do {
+            guard let target = entry.target, let landed = try await settings(id, target, at: entry.head ?? entry.commit)?.landed else {
+                return .ended(problem: nil)
+            }
+            guard !landed.isShared || queues[id]?.record.consent?.allows(landed: landed) == true else {
+                return .ended(problem: "`mergeQueue.landed` is new or changed, so it didn't run: it needs your approval first", isSkipped: true)
+            }
+            command = landed.text
+        } catch {
+            return isStopping ? .interrupted : .ended(problem: "`mergeQueue.landed` couldn't be read: \(MergeQueueText.line(String(describing: error)))")
+        }
         guard let project = await manager.store.project(id), !isStopping, !isRemoving(id) else { return .interrupted }
         let run = Task { try await self.runLanded(command, entry, project) }
         queues[id]?.current = (.landed(entry.id), Task {
@@ -765,6 +781,7 @@ actor MergeQueue {
             return
         }
         let queue = queues.removeValue(forKey: id)
+        landingFiles[id] = nil
         if let repository = queue?.repository {
             for entry in queue?.entries ?? [] where entry.state.isLive || entry.unsettled { await release(entry, repository: repository) }
         }

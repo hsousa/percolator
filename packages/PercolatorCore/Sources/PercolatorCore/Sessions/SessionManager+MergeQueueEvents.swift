@@ -8,12 +8,10 @@ private let mergeQueueLogger = Logger(subsystem: "dev.percolator.daemon", catego
 /// given at submission, tells a parent and may archive the session. Read `docs/internals/merge-queue.md` (Sessions) first.
 /// None of it waits for the guard of a session whose project is being removed: the removal waits for the queue.
 extension SessionManager {
-    /// The project's trusted `mergeQueue` commands, read from its main checkout, never from a submitted branch.
-    func mergeQueueConfig(_ id: ProjectID) async -> (verify: String?, landed: String?)? {
+    /// The project's landing settings with the target branch's `files` (ADR 0063).
+    func landingSettings(_ id: ProjectID, files: [MergeQueueConfig]) async -> LandingSettings? {
         guard let project = await store.project(id) else { return nil }
-        let config = await configs.config(for: project)
-        // What runs is exactly what the person is shown: a file may hold characters no client can show.
-        return (config.mergeQueueVerify.flatMap(MergeQueueText.asShown), config.mergeQueueLanded.flatMap(MergeQueueText.asShown))
+        return await configs.landing(for: project, files: files)
     }
 
     // MARK: Archive

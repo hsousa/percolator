@@ -34,7 +34,7 @@ struct MergeQueueSettingsSection: View {
                     }
                 }
                 .settingDetail {
-                    Text(verbatim: consent.verify.map { String(localized: "Checked with \($0)") } ?? String(localized: "Lands without checks"))
+                    Text(verbatim: MergeQueueWords.commands(consent))
                         .accessibilityIdentifier("settings-merge-queue-approved")
                 }
                 .transition(.opacity)
@@ -43,8 +43,8 @@ struct MergeQueueSettingsSection: View {
             Text("Merge Queue")
         } footer: {
             Text(settings.consent == nil
-                ? "Off until you allow the first session that asks to land its work. The verify command must pass before anything is pushed."
-                : "The verify command must pass before anything is pushed. Turning the queue off lands nothing until you allow it again.")
+                ? "Off until you allow the first session that asks to land its work. The verify command must pass before anything is pushed. Shared commands are read from the branch work lands on."
+                : "The verify command must pass before anything is pushed. Shared commands are read from the branch work lands on. Turning the queue off lands nothing until you allow it again.")
         }
     }
 
@@ -56,7 +56,13 @@ struct MergeQueueSettingsSection: View {
                 settings.commandWrite($0, baseline: $1, key: key)
             }
         }
-        .settingDetail { if settings.isWithheld(key) { WithheldNote(id: "\(id)-withheld") } }
+        .settingDetail {
+            if settings.isWithheld(key) {
+                WithheldNote(id: "\(id)-withheld")
+            } else if let difference = settings.branchDifference(key) {
+                Text(verbatim: MergeQueueWords.difference(difference)).accessibilityIdentifier("\(id)-branch")
+            }
+        }
     }
 
     /// A field's edit: false when refused (shown in the window's alert).

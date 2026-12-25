@@ -330,11 +330,11 @@ extension MergeQueue {
     private func watch(_ checkout: URL) -> StallWatch {
         StallWatch(clock: clock, isBuilding: { [host] in
             await host.prioritize(checkout.path, Self.priorityMinutes)
-            return await host.isBuilding(checkout.path)
+            return await host.isBuilding(checkout.path, [])
         })
     }
 
-    private func start(_ command: QueueCommand, registry: ProcessGroupRegistry?, suspended: Bool = false) async throws -> QueueProcess {
+    func start(_ command: QueueCommand, registry: ProcessGroupRegistry?, suspended: Bool = false) async throws -> QueueProcess {
         let result = await BlockingIO.runToCompletion { Result { try QueueProcess.launch(command, registry: registry, suspended: suspended) } }
         do {
             return try result.get()
@@ -385,7 +385,7 @@ extension MergeQueue {
         }
         let elapsed = clock.stopwatch()
         let process = try await startPush(command, entry, trace: trace)
-        let end = await StallWatch(clock: clock, isBuilding: { [host] in await host.isBuilding(checkout.path) }).wait(for: process)
+        let end = await StallWatch(clock: clock, isBuilding: { [host] in await host.isBuilding(checkout.path, []) }).wait(for: process)
         // The daemon stops: the push goes on, the next start waits for it.
         if end == .cancelled { throw CancellationError() }
         await process.group.terminate(grace: .seconds(3))
@@ -422,7 +422,7 @@ extension MergeQueue {
 
     /// Like `Git`'s, as the person: hooks run in the launch environment. English in UTF-8, since `PushReport` reads git's words
     /// and hooks may need UTF-8.
-    private static func gitEnvironment(trace: URL? = nil) -> [String: String] {
+    static func gitEnvironment(trace: URL? = nil) -> [String: String] {
         var environment = Git.unattended
         environment["GIT_TERMINAL_PROMPT"] = "0"
         environment["LC_ALL"] = "en_US.UTF-8"

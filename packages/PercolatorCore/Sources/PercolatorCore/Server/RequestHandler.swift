@@ -213,7 +213,7 @@ public struct RequestHandler: RequestHandling {
             case .projectImportIcon(let params): return .projectIconImported(try await importIcon(params))
             case .projectIconCandidates(let params): return .projectIconCandidates(try await iconCandidates(params))
             case .mergeQueueSubmit, .mergeQueueStatus, .mergeQueueRemove, .mergeQueuePause, .mergeQueueResume, .mergeQueueLog,
-                .mergeQueueAnswerConsent, .mergeQueueForgetConsent, .mergeQueueSetArchiveWhenLanded:
+                .mergeQueueAnswerConsent, .mergeQueueForgetConsent, .mergeQueueSetArchiveWhenLanded, .mergeQueueUpdateFolder:
                 return try await handleMergeQueue(request, tool: tool)
             case .projectEmptyWorktreePool(let params):
                 return .worktreePool(try await manager.emptyWorktreePool(params.projectID))

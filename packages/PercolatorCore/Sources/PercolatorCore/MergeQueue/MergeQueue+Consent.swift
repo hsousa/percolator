@@ -297,6 +297,7 @@ extension MergeQueue {
         }
         if restarts { cancelCurrentRun(id) }
         kick(id)
+        checkFolder(id)
     }
 
     /// Takes the approval back: a run stops (a started push doesn't), everything waiting is held for a new answer.
@@ -313,6 +314,7 @@ extension MergeQueue {
         }
         cancelCurrentRun(id)
         kick(id)
+        checkFolder(id)
     }
 
     /// Fills in what a consent from before ADR 0063 doesn't hold.
@@ -328,12 +330,13 @@ extension MergeQueue {
         }
     }
 
-    /// `mergeQueue.verify` may have changed.
+    /// The project's settings or trust may have changed.
     func configChanged(_ id: ProjectID) async {
         guard let queue = try? loaded(id), queue.isUsed else { return }
         await refreshConsent(id)
         publish(id)
         kick(id)
+        checkFolder(id)
     }
 }
 

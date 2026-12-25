@@ -84,6 +84,9 @@ import PercolatorProtocol
                 continue
             }
         }
+        // #1605: it runs nothing, so it is an ordinary setting.
+        let folder = UpdateProjectSettingParams(projectID: Self.project, key: .mergeQueueUpdatesFolder, user: .set(.bool(false)))
+        #expect(PersonOnly.candidate(.projectUpdateSetting(folder)) == nil)
         // #1240: a 26.1 client's retired setting changes nothing, so nobody is asked.
         #expect(PersonOnly.candidate(.hostSetSetting(HostSettingParams(key: HostSettingKey.browserPublicSites, value: .string("ask")))) == nil)
     }

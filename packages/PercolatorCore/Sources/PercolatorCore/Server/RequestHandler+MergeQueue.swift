@@ -2,7 +2,7 @@ import Foundation
 import PercolatorProtocol
 
 /// `mergeQueue.*` (#1591, ADR 0061). Agents submit, look at and remove their own session's work; answering for the project,
-/// resuming and Archive When Landed are the person's alone (`PersonOnly.candidate`, and `allows` denies every tool).
+/// resuming, updating the project folder and Archive When Landed are the person's alone (`PersonOnly.candidate`, and `allows` denies every tool).
 extension RequestHandler {
     static let readOnlyAgentSubmit =
         "This agent's permission mode only reads, so it can't land work: ask the person, or switch modes first"
@@ -42,6 +42,8 @@ extension RequestHandler {
             try await mergeQueue.forgetConsent(try await gitProject(target.projectID))
         case .mergeQueueSetArchiveWhenLanded(let params):
             try await mergeQueue.setArchiveWhenLanded(params)
+        case .mergeQueueUpdateFolder(let params):
+            try await mergeQueue.updateFolder(try await gitProject(params.projectID), force: params.force == true)
         default:
             return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is not a merge queue request"))
         }

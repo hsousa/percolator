@@ -383,6 +383,7 @@ import PercolatorProtocol
             .mergeQueueAnswerConsent(MergeQueueConsentAnswerParams(projectID: project, requestID: "r", allow: true)),
             .mergeQueueForgetConsent(ProjectTarget(projectID: project)),
             .mergeQueueSetArchiveWhenLanded(MergeQueueArchiveParams(sessionID: session, archives: true)),
+            .mergeQueueUpdateFolder(MergeQueueUpdateFolderParams(projectID: project)),
             .diskUsage(DiskUsageParams(projectID: project)),
             .diskReclaim(DiskReclaimParams(projectID: project, dryRun: true)),
             .linkPreview(LinkPreviewParams(url: "https://example.com")),
@@ -608,7 +609,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 222
+    static let kindCount = 223
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -871,6 +872,7 @@ import PercolatorProtocol
         case .mergeQueueAnswerConsent: 219
         case .mergeQueueForgetConsent: 220
         case .mergeQueueSetArchiveWhenLanded: 221
+        case .mergeQueueUpdateFolder: 222
         }
     }
 }

@@ -34,6 +34,22 @@ import Testing
         #expect(LandingSettings(global: nil, files: [MergeQueueConfig(verify: "ma\u{200B}ke \n")], local: nil).verify?.text == "make")
     }
 
+    /// #1605: on unless a file says otherwise, and no trust gate withholds it.
+    @Test func theProjectFolderFollowsUnlessAFileSaysNot() {
+        func follows(_ global: Bool?, _ files: [Bool?], _ local: Bool?) -> Bool {
+            func config(_ value: Bool?) -> MergeQueueConfig { MergeQueueConfig(verify: "x", updateProjectFolder: value) }
+            let settings = LandingSettings(global: config(global), files: files.map(config), local: config(local), trustsLocal: false)
+            #expect(settings.shared.updatesProjectFolder == files.compactMap(\.self).last && settings.verify?.isShared == !files.isEmpty)
+            return settings.updatesProjectFolder
+        }
+        #expect(follows(nil, [], nil) && !follows(false, [], nil))
+        #expect(!follows(true, [false], nil) && follows(false, [false, true], nil))
+        #expect(follows(false, [false], true) && !follows(true, [true], false))
+        #expect(LandingSettings.table(of: Data("{mergeQueue: {updateProjectFolder: false}}".utf8)) == MergeQueueConfig(updateProjectFolder: false))
+        // Mistyped it costs only itself; a mistyped command still makes the table unreadable.
+        #expect(LandingSettings.table(of: Data(#"{mergeQueue: {verify: "make", updateProjectFolder: "false"}}"#.utf8)) == MergeQueueConfig(verify: "make"))
+    }
+
     @Test func aFilesTableIsReadWithoutItsOtherKeys() {
         func table(_ text: String) -> MergeQueueConfig? { LandingSettings.table(of: Data(text.utf8)) }
         #expect(table("{// why\n mergeQueue: {verify: 'make'}, env: 7}") == MergeQueueConfig(verify: "make"))

@@ -136,6 +136,7 @@ struct SettingScopeTests {
             .setupCopy: "settings-scope-worktrees-setup-copy", .setupLink: "settings-scope-worktrees-setup-link",
             .teardownCommand: "settings-scope-worktrees-teardown-command",
             .mergeQueueVerify: "settings-scope-mergeQueue-verify", .mergeQueueLanded: "settings-scope-mergeQueue-landed",
+            .mergeQueueUpdatesFolder: "settings-scope-mergeQueue-updateProjectFolder",
         ]
         #expect(expected.count == ProjectSettingKey.allCases.count)
         for key in ProjectSettingKey.allCases {

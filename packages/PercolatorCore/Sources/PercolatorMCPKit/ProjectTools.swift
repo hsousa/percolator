@@ -23,7 +23,8 @@ public enum ProjectTools {
             before any is written. A command you write never runs until the person trusts it in the trust sheet; the \
             answer says so. mergeQueue.verify and mergeQueue.landed are the merge queue's check and after-landing commands: the \
             person confirms every change to them, and a shared one applies only once it is on the branch work lands on (commit it \
-            and land it), where the person approves it with the next submission. agent.permissionMode is the person's: ask them to change it in Settings.
+            and land it), where the person approves it with the next submission. mergeQueue.updateProjectFolder (true/false) says whether the project folder \
+            is brought up to that branch after a landing; it needs no approval. agent.permissionMode is the person's: ask them to change it in Settings.
             """,
         inputSchema: SimulatorTools.schema([
             "set": .object([
@@ -159,7 +160,7 @@ public enum ProjectTools {
         var line = "- \(key.rawValue): "
         if let user = entry.user, entry.userApplied { return line + "\(text(user)) (user)" }
         line += "what the branch work lands on has in \(ConfigLoaderNames.shared)"
-        if let inherited = entry.inherited { line += ", else \(text(inherited)) (global)" }
+        if let inherited = entry.inherited { line += ", else \(text(inherited)) (\(key.isMergeQueueCommand ? "global" : "global or built in"))" }
         let ownFolder = localTracked ? entry.user ?? entry.shared : entry.shared
         if let ownFolder { line += "; the project folder's copy says \(text(ownFolder)), which may differ" }
         if let user = entry.user, !localTracked { line += "; user \(text(user)) withheld" }

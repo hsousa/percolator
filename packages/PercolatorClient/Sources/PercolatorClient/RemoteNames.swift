@@ -141,7 +141,16 @@ enum RemoteNames {
             request.replaces = request.replaces.map(clean)
             queue.request = request
         }
-        queue.shared = queue.shared.map { MergeQueueCommands(verify: $0.verify.map(plain), landed: $0.landed.map(plain)) }
+        if var shared = queue.shared {
+            shared.verify = shared.verify.map(plain)
+            shared.landed = shared.landed.map(plain)
+            queue.shared = shared
+        }
+        if var folder = queue.folder {
+            folder.detail = folder.detail.map(plain)
+            folder.hookFailure = folder.hookFailure.map(plain)
+            queue.folder = folder
+        }
         queue.entries = queue.entries.map(clean)
         queue.recent = queue.recent.map(clean)
         return queue

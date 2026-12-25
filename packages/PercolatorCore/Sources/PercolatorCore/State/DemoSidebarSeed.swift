@@ -158,11 +158,12 @@ enum DemoSidebarSeed {
         return [
             ProjectMergeQueue(
                 projectID: ProjectID(host: host, local: "demo-queue"), consent: consent,
-                entries: [entry("queue", 0, .verifying), entry("queue", 1), entry("queue", 2, archives: true), entry("queue", 3)], recent: [landed]),
+                entries: [entry("queue", 0, .verifying), entry("queue", 1), entry("queue", 2, archives: true), entry("queue", 3)], recent: [landed],
+                folder: ProjectFolderStatus(behind: 12, reason: .uncommitted)),
             ProjectMergeQueue(
                 projectID: ProjectID(host: host, local: "demo-queue-paused"),
                 pause: MergeQueuePauseInfo(reason: .target, message: "main fails its own checks", at: now), consent: consent,
-                entries: [entry("queue-paused", 0)]),
+                entries: [entry("queue-paused", 0)], folder: ProjectFolderStatus(behind: 1, reason: .inUse, detail: "A build")),
             ProjectMergeQueue(
                 projectID: ProjectID(host: host, local: "demo-queue-first"),
                 request: MergeQueueConsentRequest(

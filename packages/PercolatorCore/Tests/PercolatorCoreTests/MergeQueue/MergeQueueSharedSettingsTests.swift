@@ -39,7 +39,6 @@ import Testing
         #expect(rig.lines("shared").count == 2 && rig.lines("landed").count == 2 && rig.runs.isEmpty)
         #expect(await rig.shown { $0.request == nil }?.consent?.landed == request.landed)
         #expect(notifications.value.count == 1)
-        #expect(try await rig.isMainUntouched(), "no pull in the project folder")
     }
 
     /// Approved is the text, not the file: another change of it asks nothing.

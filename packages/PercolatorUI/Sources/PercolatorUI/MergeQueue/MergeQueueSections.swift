@@ -9,22 +9,26 @@ public struct MergeQueueActions {
     public var remove: @MainActor (SessionLanding) -> Void
     public var pause: @MainActor () -> Void
     public var resume: @MainActor () -> Void
+    /// Brings the project folder up to date; true: also while something runs there. Returns once it is done or refused.
+    public var updateFolder: @MainActor (Bool) async -> Void
 
     public init(
         open: @escaping @MainActor (SessionID) -> Void, log: @escaping @MainActor (MergeQueueLogRequest) -> Void,
         remove: @escaping @MainActor (SessionLanding) -> Void, pause: @escaping @MainActor () -> Void,
-        resume: @escaping @MainActor () -> Void
+        resume: @escaping @MainActor () -> Void, updateFolder: @escaping @MainActor (Bool) async -> Void
     ) {
         self.open = open
         self.log = log
         self.remove = remove
         self.pause = pause
         self.resume = resume
+        self.updateFolder = updateFolder
     }
 }
 
 /// The merge queue as sections of a project's `Form` (#1592): why it stands still with Log and Resume, the entry being landed
-/// and the waiting ones, then what landed lately. Ids: `merge-queue-pause|resume|paused|paused-log|empty`,
+/// and the waiting ones, the project folder while it is behind, then what landed lately. Ids:
+/// `merge-queue-pause|resume|paused|paused-log|empty`, `merge-queue-folder`, `merge-queue-folder-update`,
 /// `merge-queue-entry-<session>`, `merge-queue-entry-menu-<session>`, `merge-queue-landed-<commit>`, `merge-queue-landed-menu-<commit>`.
 public struct MergeQueueSections: View {
     let model: MergeQueueSectionModel
@@ -45,6 +49,7 @@ public struct MergeQueueSections: View {
                     .accessibilityIdentifier("merge-queue-empty")
             }
             ForEach(model.entries) { entry in row(entry).transition(.opacity) }
+            if let folder = model.folder { MergeQueueFolderRow(folder: folder, update: actions.updateFolder).transition(.opacity) }
         } header: {
             HStack {
                 Text("Merge Queue", bundle: .module)
@@ -89,7 +94,7 @@ public struct MergeQueueSections: View {
     }
 
     /// The Mac wraps the words beside the buttons; on iOS the buttons go below words that need more than a line.
-    private static var minWordsWidth: CGFloat? {
+    fileprivate static var minWordsWidth: CGFloat? {
         #if os(iOS)
         nil
         #else
@@ -194,6 +199,74 @@ public struct MergeQueueSections: View {
                     .font(.callout).foregroundStyle(.statusWaiting)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+}
+
+/// The project folder behind its branch (#1605): how far, why, and Update, which asks first while something runs there.
+private struct MergeQueueFolderRow: View {
+    let folder: MergeQueueSectionModel.Folder
+    let update: @MainActor (Bool) async -> Void
+    @State private var isUpdating = false
+    @State private var isConfirming = false
+
+    var body: some View {
+        // The button goes below the words where it doesn't fit beside them.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Spacing.m) {
+                words.frame(idealWidth: MergeQueueSections.minWordsWidth, maxWidth: .infinity, alignment: .leading)
+                button.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                words
+                button
+            }
+        }
+        .confirmationDialog(Text("Update the project folder now?", bundle: .module), isPresented: $isConfirming, titleVisibility: .visible) {
+            Button { run(force: true) } label: { Text("Update Anyway", bundle: .module) }
+            Button(role: .cancel) {} label: { Text("Cancel", bundle: .module) }
+        } message: {
+            Text("Something is still running there. Files it’s using may change.", bundle: .module)
+        }
+    }
+
+    private var words: some View {
+        HStack(spacing: Spacing.m) {
+            Image(systemName: folder.isProblem ? "exclamationmark.triangle.fill" : "folder")
+                .foregroundStyle(folder.isProblem ? AnyShapeStyle(.statusWaiting) : AnyShapeStyle(.secondary))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                Text(verbatim: folder.title).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("merge-queue-folder")
+                    .id(folder.title)
+                ForEach(folder.details, id: \.self) { detail in
+                    Text(verbatim: detail).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var button: some View {
+        if folder.isBehind {
+            Button { folder.isInUse ? isConfirming = true : run(force: false) } label: {
+                isUpdating ? Text("Updating…", bundle: .module) : Text("Update", bundle: .module)
+            }
+            .disabled(isUpdating)
+            .accessibilityIdentifier("merge-queue-folder-update")
+            #if os(iOS)
+            // A style of its own: a list row runs every plain button in it at any tap.
+            .buttonStyle(.bordered)
+            #endif
+        }
+    }
+
+    private func run(force: Bool) {
+        guard !isUpdating else { return }
+        isUpdating = true
+        Task {
+            await update(force)
+            isUpdating = false
         }
     }
 }

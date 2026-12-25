@@ -23,8 +23,10 @@ public enum PersonOnly: Hashable, Sendable {
         case .panelCustomize, .panelKeepCustomized, .panelResetToBundled: .answer
         // ADR 0061 (#1591): what may be pushed, and archiving unasked. Removing and pausing only hold back.
         case .mergeQueueAnswerConsent, .mergeQueueForgetConsent, .mergeQueueResume, .mergeQueueSetArchiveWhenLanded: .answer
+        // ADR 0063 (#1605): it changes files in the project folder, maybe while something works there.
+        case .mergeQueueUpdateFolder: .answer
         // Its commands decide what is checked before a push and run after one.
-        case .projectUpdateSetting(let params) where params.key.isMergeQueueKey:
+        case .projectUpdateSetting(let params) where params.key.isMergeQueueCommand:
             .approvable(summary: "Change a project's merge queue commands")
         case .pairingApprove: .approvable(summary: "Pair a new device with this Mac")
         case .invitationCreate: .approvable(summary: "Create an invitation to pair a device")

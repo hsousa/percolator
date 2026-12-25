@@ -152,9 +152,11 @@ import PercolatorProtocol
         var project = Self.project([
             .mergeQueueVerify: ProjectSettingEntry(shared: .string("old.sh"), sharedApplied: false, inherited: .string("make")),
             .mergeQueueLanded: ProjectSettingEntry(user: .string("mine"), userApplied: false),
+            .mergeQueueUpdatesFolder: ProjectSettingEntry(inherited: .bool(true)),
         ])
         await context.setProject(project)
         let text = await Self.call(context, "{}").text ?? ""
+        #expect(text.contains("\n- mergeQueue.updateProjectFolder: what the branch work lands on has in .percolator.json, else true (global or built in)"), "\(text)")
         #expect(text.contains(
             "\n- mergeQueue.verify: what the branch work lands on has in .percolator.json, else \"make\" (global); the project folder's copy says \"old.sh\", which may differ"),
             "\(text)")

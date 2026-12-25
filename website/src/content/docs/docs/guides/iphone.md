@@ -51,7 +51,7 @@ Everything runs on the Mac. The phone is a thin client for it.
 - **Answer the agent.** Approval requests and questions appear in the transcript. You can answer them there or from a notification.
 - **Look at the work.** Open the diff, a browser tab or a simulator tab of the session. The browser and the simulator stream from the Mac, and the video stops shortly after you leave the app.
 - **Use the command palette.** Open it from the bottom bar to change an agent's model, effort and mode or run other actions.
-- **Follow the merge queue.** Allow a project's first landing, see where a session's work is, read the log, and pause, resume or remove work on the project's page. See [Merge queue](/percolator/docs/guides/merge-queue/).
+- **Follow the merge queue.** Allow a project's first landing, see where a session's work is, read the log, and pause, resume or remove work on the project's page. When the project folder is behind, the page says why and can update it. See [Merge queue](/percolator/docs/guides/merge-queue/).
 - **Watch the build queue.** The bottom bar opens the queue of builds and simulators on the host.
 - **Change settings.** A host's page and each project's page hold the settings the Mac exposes for them.
 

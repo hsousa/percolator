@@ -64,7 +64,7 @@ public enum Request: Sendable, Equatable {
     case heldMessageAnswer(HeldMessageAnswerParams)
     /// The merge queue (235, #1591, ADR 0061). `submit` and `status` are tool only -> `.mergeQueueTicket`; `remove` too, also
     /// the person's. `pause`, `resume`, `answerConsent`, `forgetConsent` and `setArchiveWhenLanded` -> `.accepted`; all but
-    /// `pause` person only.
+    /// `pause` person only. `updateFolder` (237, #1605), person only: `.accepted` once the project folder is up to date.
     case mergeQueueSubmit(MergeQueueSubmitParams)
     case mergeQueueStatus(SessionTarget)
     case mergeQueueRemove(MergeQueueRemoveParams)
@@ -75,6 +75,7 @@ public enum Request: Sendable, Equatable {
     /// Takes the approval back: what waits is held for a new answer.
     case mergeQueueForgetConsent(ProjectTarget)
     case mergeQueueSetArchiveWhenLanded(MergeQueueArchiveParams)
+    case mergeQueueUpdateFolder(MergeQueueUpdateFolderParams)
     /// `project.branches`: the project's local branches; answered with `.branches`. Added in 37.
     case projectBranches(ProjectBranchesParams)
     /// `link.preview`: resolve a URL to a preview card; answered with `.linkPreview`. Added in 43 (#228).
@@ -441,6 +442,7 @@ public enum Request: Sendable, Equatable {
         case .mergeQueueAnswerConsent: "mergeQueue.answerConsent"
         case .mergeQueueForgetConsent: "mergeQueue.forgetConsent"
         case .mergeQueueSetArchiveWhenLanded: "mergeQueue.setArchiveWhenLanded"
+        case .mergeQueueUpdateFolder: "mergeQueue.updateFolder"
         case .sessionRevokePlan: "session.revokePlan"
         case .sessionDetach: "session.detach"
         case .sessionStop: "session.stop"
@@ -673,6 +675,7 @@ public enum Request: Sendable, Equatable {
         case .mergeQueueAnswerConsent(let params): try container.encode(params, forKey: key)
         case .mergeQueueForgetConsent(let params): try container.encode(params, forKey: key)
         case .mergeQueueSetArchiveWhenLanded(let params): try container.encode(params, forKey: key)
+        case .mergeQueueUpdateFolder(let params): try container.encode(params, forKey: key)
         case .sessionRevokePlan(let target): try container.encode(target, forKey: key)
         case .sessionDetach(let target): try container.encode(target, forKey: key)
         case .sessionStop(let target): try container.encode(target, forKey: key)
@@ -876,6 +879,7 @@ public enum Request: Sendable, Equatable {
         case "mergeQueue.answerConsent": .mergeQueueAnswerConsent(try container.decode(MergeQueueConsentAnswerParams.self, forKey: key))
         case "mergeQueue.forgetConsent": .mergeQueueForgetConsent(try container.decode(ProjectTarget.self, forKey: key))
         case "mergeQueue.setArchiveWhenLanded": .mergeQueueSetArchiveWhenLanded(try container.decode(MergeQueueArchiveParams.self, forKey: key))
+        case "mergeQueue.updateFolder": .mergeQueueUpdateFolder(try container.decode(MergeQueueUpdateFolderParams.self, forKey: key))
         case "session.revokePlan": .sessionRevokePlan(try container.decode(SessionTarget.self, forKey: key))
         case "session.detach": .sessionDetach(try container.decode(SessionTarget.self, forKey: key))
         case "session.stop": .sessionStop(try container.decode(SessionTarget.self, forKey: key))

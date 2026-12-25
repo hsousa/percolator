@@ -70,8 +70,8 @@ private typealias F = MergeQueueFixtures
             queue.shared = MergeQueueCommands(verify: branch)
             return MergeQueueSettings(project: project, queue: queue).branchDifference(.mergeQueueVerify).map(MergeQueueWords.difference)
         }
-        #expect(words(folder: "new", branch: "old") == "The shared command applies once it’s on main, which now has: old")
-        #expect(words(folder: "new", branch: nil) == "The shared command applies once it’s on main.")
+        #expect(words(folder: "new", branch: "old") == "The shared value applies once it’s on main, which now has: old")
+        #expect(words(folder: "new", branch: nil) == "The shared value applies once it’s on main.")
         #expect(words(folder: nil, branch: "old") == "main still shares: old")
         #expect(words(folder: "same", branch: "same") == nil)
     }
@@ -143,6 +143,43 @@ private typealias F = MergeQueueFixtures
         #expect(queued.shape == .symbol(LandingGlyph.symbol) && queued.tone == .gray)
         #expect(LandingGlyph.isRinged(differentiateWithoutColor: true))
         #expect(LandingGlyph.isRinged(differentiateWithoutColor: false) == LandingGlyph.alwaysRinged)
+    }
+}
+
+/// #1605: the project page says how far behind the folder is and why.
+@Suite(.timeLimit(.minutes(1))) struct MergeQueueFolderRowTests {
+    private func row(_ status: ProjectFolderStatus?, consented: Bool = true) -> MergeQueueSectionModel.Folder? {
+        var queue = F.queue([], consented: consented)
+        queue.folder = status
+        return MergeQueueSectionModel(queue: queue, sessionName: { _ in nil })?.folder
+    }
+
+    @Test func itShowsOnlyWhatNeedsSaying() throws {
+        #expect(row(nil) == nil && row(ProjectFolderStatus(behind: 0)) == nil && row(ProjectFolderStatus(behind: 1), consented: false) == nil)
+        let behind = try #require(row(ProjectFolderStatus(behind: 252, reason: .uncommitted)))
+        #expect(behind.title == "The project folder is 252 commits behind main." && behind.details == ["It has uncommitted changes."])
+        #expect(behind.isBehind && !behind.isInUse && !behind.isProblem)
+        #expect(row(ProjectFolderStatus(behind: 1, reason: .inUse, detail: "A build"))?.isInUse == true)
+        let hook = try #require(row(ProjectFolderStatus(behind: 0, hookFailure: "The post-merge hook failed")))
+        #expect(!hook.isBehind && hook.isProblem && hook.details == ["The post-merge hook failed"])
+    }
+
+    @Test func eachReasonHasItsWords() {
+        func words(_ reason: ProjectFolderStatus.Reason?, _ detail: String? = nil) -> String? {
+            MergeQueueWords.folderReason(ProjectFolderStatus(behind: 1, reason: reason, detail: detail), branch: "main")
+        }
+        #expect(words(.off) == "Updating it after a landing is turned off.")
+        #expect(words(.inUse, "A build") == "A build is still running. The folder updates after that.")
+        #expect(words(.inUse) == "Something is still running there. The folder updates after that.")
+        #expect(words(.otherBranch, "mine") == "It’s on mine." && words(.otherBranch) == "It isn’t on a branch.")
+        #expect(words(.ownCommits) == "It has commits that aren’t on main.")
+        #expect(words(.operation, "merge") == "A merge is under way there." && words(.operation) == "Another git command is running there.")
+        #expect(words(.fileInTheWay, "a.txt") == "a.txt isn’t tracked, and main has a file there.")
+        #expect(words(.fileInTheWay) == "A file there isn’t tracked, and main has one of its own.")
+        #expect(words(.failed, "no") == "no" && words(.failed) == "The update failed.")
+        #expect(words(.unknown) == nil && words(nil) == nil)
+        #expect(MergeQueueWords.folder(behind: 1, branch: "main") == "The project folder is 1 commit behind main.")
+        #expect(MergeQueueWords.folder(behind: 0, branch: "main") == "The project folder is up to date.")
     }
 }
 

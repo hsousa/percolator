@@ -43,7 +43,7 @@ final class FakeMergeQueueHost: Sendable {
             paused: { _, pause, _ in self.state.withLock { $0.paused.append(pause) } },
             working: { _, working in self.state.withLock { $0.working.append(working) } },
             prioritize: { checkout, _ in self.state.withLock { $0.prioritized.append(checkout) } },
-            isBuilding: { _ in
+            isBuilding: { _, _ in
                 self.state.withLock {
                     $0.buildChecks += 1
                     return $0.isBuilding
@@ -162,11 +162,11 @@ struct MergeQueueRig {
         try text.replacingCharacters(in: start.lowerBound ..< end.lowerBound, with: table).write(to: f.paths.configFile, atomically: true, encoding: .utf8)
     }
 
-    /// The project's `pre-push` hook.
-    func hook(_ script: String) throws {
+    /// A hook of the project.
+    func hook(_ script: String, named name: String = "pre-push") throws {
         let hooks = f.repo.appending(path: ".git/hooks", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: hooks, withIntermediateDirectories: true)
-        try FakeExecutable.install("#!/bin/sh\n\(script)\n", at: hooks.appending(path: "pre-push"))
+        try FakeExecutable.install("#!/bin/sh\n\(script)\n", at: hooks.appending(path: name))
     }
 
     /// Branch, commit and status of the main checkout: nothing the queue does may change them.

@@ -21,7 +21,8 @@ struct MergeQueueWireTests {
             id: "r", destination: destination, verify: "make", isConfigured: false, landed: "deploy", replaces: consent, sessionID: session,
             requestedAt: date),
         entries: [QueuedLanding(id: "w", sessionID: session, commit: "c3", state: .waiting, submittedAt: date)], recent: [landing],
-        shared: MergeQueueCommands(verify: "make", landed: "deploy"))
+        shared: MergeQueueCommands(verify: "make", landed: "deploy", updatesProjectFolder: false),
+        folder: ProjectFolderStatus(behind: 3, reason: .inUse, detail: "A build", hookFailure: "h"))
     static let ticket = MergeQueueTicket(landing: landing, ahead: 2, pause: pause, destination: destination, verify: "make", output: "o")
     static let log = MergeQueueLog(parts: [.init(name: "verify", text: "t", isCut: true)])
     static let requests: [Request] = [
@@ -34,6 +35,7 @@ struct MergeQueueWireTests {
         .mergeQueueAnswerConsent(MergeQueueConsentAnswerParams(projectID: project, requestID: "r", allow: true, verify: "make", landed: "deploy")),
         .mergeQueueForgetConsent(ProjectTarget(projectID: project)),
         .mergeQueueSetArchiveWhenLanded(MergeQueueArchiveParams(sessionID: session, archives: true)),
+        .mergeQueueUpdateFolder(MergeQueueUpdateFolderParams(projectID: project, force: true)),
     ]
 
     private func json(_ value: some Encodable) throws -> String { String(decoding: try PercolatorJSON.encoder().encode(value), as: UTF8.self) }
@@ -81,12 +83,24 @@ struct MergeQueueWireTests {
             == #"{"allow":true,"landed":"deploy","projectID":"h:p","requestID":"r"}"#)
         let old = try decode(ProjectMergeQueue.self, #"{"projectID":"h:p","entries":[],"recent":[]}"#)
         #expect(old.shared == nil)
-        let bad = try json(Self.queue).replacingOccurrences(of: #""shared":{"landed":"deploy","verify":"make"}"#, with: #""shared":{"verify":4}"#)
+        let bad = try json(Self.queue).replacingOccurrences(of: #""shared":{"landed":"deploy","updatesProjectFolder":false,"verify":"make"}"#, with: #""shared":{"verify":4}"#)
         let queue = try decode(ProjectMergeQueue.self, bad)
         #expect(queue.shared == nil && queue.request == Self.queue.request && queue.consent == Self.consent)
         #expect(throws: (any Error).self) {
             try decode(MergeQueueConsentAnswerParams.self, #"{"projectID":"h:p","requestID":"r","allow":true,"landed":4}"#)
         }
+    }
+
+    /// 237 (#1605): a newer daemon's reason still shows how far behind the folder is; a malformed folder costs only itself.
+    @Test func theProjectFolderIsOptional() throws {
+        #expect(try json(ProjectFolderStatus(behind: 0)) == #"{"behind":0}"#)
+        #expect(try json(MergeQueueUpdateFolderParams(projectID: Self.project)) == #"{"projectID":"h:p"}"#)
+        #expect(try decode(ProjectMergeQueue.self, #"{"projectID":"h:p"}"#).folder == nil)
+        let newer = try decode(ProjectMergeQueue.self, #"{"projectID":"h:p","folder":{"behind":2,"reason":"tide","detail":"d"}}"#)
+        #expect(newer.folder == ProjectFolderStatus(behind: 2, reason: .unknown, detail: "d"))
+        #expect(try decode(ProjectMergeQueue.self, #"{"projectID":"h:p","folder":{"behind":"x"},"shared":{"verify":"v"}}"#)
+            == ProjectMergeQueue(projectID: Self.project, shared: MergeQueueCommands(verify: "v")))
+        #expect(throws: (any Error).self) { try decode(MergeQueueUpdateFolderParams.self, #"{"projectID":"h:p","force":"yes"}"#) }
     }
 
     @Test func aWelcomeWithoutQueuesReadsNoneAndSendsNone() throws {
@@ -121,6 +135,9 @@ struct MergeQueueWireTests {
             user[key] = .string("x")
             #expect(user.isEmpty && user[key] == nil)
         }
+        let folder = ProjectSettingKey.mergeQueueUpdatesFolder
+        #expect(folder.rawValue == "mergeQueue.updateProjectFolder")
+        #expect(folder.isGitOnly && folder.isMergeQueueKey && !folder.isMergeQueueCommand && !folder.isCommand)
     }
 
     @Test func notificationsSayWhatTheQueueNeeds() {

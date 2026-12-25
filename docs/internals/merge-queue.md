@@ -1,6 +1,6 @@
 # Merge queue (daemon)
 
-Decisions: ADR 0061, 0063. Code: `Sources/PercolatorCore/MergeQueue/`, `Sessions/SessionManager+MergeQueue.swift` (worktree setup, trash, moving landed sessions), `+MergeQueueEvents` (returns, landings, archive), `Server/RequestHandler+MergeQueue.swift`, `PercolatorStore/MergeQueueTables.swift`; tools `PercolatorMCPKit/MergeQueueTools.swift`, wire `PercolatorProtocol/MergeQueue.swift`, client `DaemonStore+MergeQueue.swift`. The invariants are in the area's `AGENTS.md`.
+Decisions: ADR 0061, 0063. Code: `Sources/PercolatorCore/MergeQueue/`, `Sessions/SessionManager+MergeQueue.swift` (worktree setup, trash, moving landed sessions, what runs in the project folder), `+MergeQueueEvents` (returns, landings, archive), `Server/RequestHandler+MergeQueue.swift`, `PercolatorStore/MergeQueueTables.swift`; tools `PercolatorMCPKit/MergeQueueTools.swift`, wire `PercolatorProtocol/MergeQueue.swift`, client `DaemonStore+MergeQueue.swift`. The invariants are in the area's `AGENTS.md`.
 
 ## Pieces
 
@@ -22,8 +22,8 @@ Decisions: ADR 0061, 0063. Code: `Sources/PercolatorCore/MergeQueue/`, `Sessions
 5. Rebase onto the target: commits as submitted, merges kept, `rerere` off, in a terminal's environment (signing). A conflict returns the entry (`conflict`); git stopping for another reason pauses `internalFailure`. Nothing left: landed.
 6. `worktrees.setup` (copy, link, command) for every entry, earlier copies deleted first so the project's current files are used: its dependencies may have changed and hooks may need them. Failure returns (`setup`).
 7. The approved command, in the login shell with `PERCOLATOR_QUEUE_BASE`, `_HEAD` and `_VERIFIED_BASE` (empty: none known). Skipped when the submitter verified exactly this commit with exactly this command and the rebase changed nothing; `_VERIFIED_BASE` counts for that command only too. `BASE == HEAD`: the target alone, so the command must run everything (said in the submit tool). 0 passes; 75 is tried again after 1, 5 and 15 min, then pause `couldNotRun`; 30 min with no output and no xcslot job of the worktree ends it (`stalled`); anything else returns (`verify`). What it left running is ended.
-8. Push (below). The commits in the queue's worktree never touch the main checkout or a session's branch.
-9. Landed: the session's worktree moves to the landed commit if it is still at the submitted one, clean, and no ignored file is in the way, so its branch counts as merged. A project-folder session is never moved. Then what follows a landing (Sessions below).
+8. Push (below). It touches neither the main checkout nor a session's branch.
+9. Landed: the session's worktree moves to the landed commit if it is still at the submitted one, clean, and no ignored file is in the way, so its branch counts as merged. A project-folder session is never moved by it. Then what follows a landing (Sessions below), and the project folder is looked at (Project folder below).
 
 ## Push and settling
 
@@ -78,9 +78,20 @@ Two different sessions whose failures may be the target's (`setup`, `verify`, `s
 - Archive: `sessionQueued` while an entry is live, checked before every other refusal, children included; `removeFromQueue` takes it out once nothing else refuses, never a started push. An archive marks its session before it asks, a submission asks after it is stored, so one of the two sees the other.
 - Archive When Landed (the person's, kept with the entry and its resubmission) archives as without `force` and skips on a hand-off, new work, anything running, a failed `landed`.
 
-## Wire (235, 236)
+## Project folder (#1605)
 
-`Snapshot.mergeQueues` and `mergeQueue.updated` (whole project queue, coalesced, no output but a pause's); logs only by `mergeQueue.log` (last 256 KB each). Tools: `submit`, `status`, `remove` for their own session, answered with a `MergeQueueTicket`; the rest is denied to them. `answerConsent`, `forgetConsent`, `resume`, `setArchiveWhenLanded` and changing `mergeQueue.*` in the person's file are the person's (in a repository file it only counts once on the target and approved there); pausing and removing only hold back and are open to every client. A project removal without `force` is `sessionBusy` while entries are in the queue; clients warn from `entries`.
+`MergeQueue+Folder` keeps the main checkout at the target branch while the queue is approved and `mergeQueue.updateProjectFolder` (default on; read like the other landing settings, but no trust gate and no approval) isn't off. One `Folder` per project in memory, nothing stored: the state of the checkout is the state, so a restart or an interrupted update only means another look.
+
+- Looked at (`checkFolder`) after a landing, at start, after a settings change or an answer, after its hook, every 15 min, and every 30 s while something runs there (git isn't started until that ended). Against the commit last fetched; only Update (`updateFolder`) fetches. Checks and updates run one after the other (`Folder.work`), beside the queue's runner: a landing never waits for them.
+- Nothing is shown when the remote no longer is the approved one or was never fetched.
+- Reasons, first match: `off`, `operation` (merge, rebase, cherry-pick, revert, bisect, `index.lock`; one older than 15 min is a crash's: `failed`, saying which file to delete), `otherBranch` (or none), `ownCommits`, `uncommitted` (tracked files; an untracked one may stay, submodules are neither looked at nor updated), `fileInTheWay` (untracked or ignored where the target adds one, a file for a folder too), `inUse`. `inUse` comes last so it is the only one left when the person overrides it: a turn, background task or terminal job of a session whose folder is the main checkout (not a linked worktree inside it), an xcslot build there (same), the running `post-merge` hook. Builds and editors Percolator didn't start aren't seen.
+- Move: `git merge --ff-only` with the merge options that could change it turned off, hooks off, `--no-overwrite-ignore`: git checks the files again itself, so what changed since the look makes it refuse (`failed`). The environment is prepared before the look, since git moves whatever branch is checked out. At most 10 min. A daemon killed meanwhile leaves what a killed `git pull` does; the reason then says so. Before it, `Session.startHead` of the sessions there that started at the old commit moves along (`moveStarts`), else their Diff tab shows others' landings.
+- `post-merge` runs after it on its own (`git hook run`, environment of a terminal, log `logs/folder/post-merge.log`, 10 min, ended at shutdown). Its failure is `hookFailure`, shown until the next move.
+- Update skips `off`, and with `force` `inUse`; anything else is `invalidRequest` with the reason, `inUse` without `force` is `workRunning`.
+
+## Wire (235-237)
+
+`Snapshot.mergeQueues` and `mergeQueue.updated` (whole project queue, coalesced, no output but a pause's); logs only by `mergeQueue.log` (last 256 KB each). Tools: `submit`, `status`, `remove` for their own session, answered with a `MergeQueueTicket`; the rest is denied to them. `answerConsent`, `forgetConsent`, `resume`, `setArchiveWhenLanded`, `updateFolder` and changing the two commands in the person's file are the person's (in a repository file it only counts once on the target and approved there); pausing and removing only hold back and are open to every client. A project removal without `force` is `sessionBusy` while entries are in the queue; clients warn from `entries`.
 
 `startedAt` on the wire is the current run's start (`runStartedAt`); the entry's own `startedAt` stays the first one.
 

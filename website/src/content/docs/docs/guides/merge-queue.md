@@ -22,7 +22,7 @@ An agent submits its work with a [Percolator tool](/percolator/docs/reference/ag
 
 For each submission, Percolator:
 
-1. Fetches the target branch and rebases the work onto it, in a worktree of its own. Your project folder and the session's folder aren't used.
+1. Fetches the target branch and rebases the work onto it, in a worktree of its own.
 2. Prepares that worktree with the project's worktree setup.
 3. Runs the verify command.
 4. Pushes to the target branch. It never force-pushes.
@@ -66,6 +66,23 @@ Select the project in the sidebar, or tap it on iPhone and iPad, to see its whol
 - A row's menu opens the session, shows its log or removes it from the queue. Landed work keeps its log too, with the output of the command that runs after landing. Work can't be removed once its push has started.
 
 Percolator pauses the queue itself when it can't go on, for example when the remote can't be reached or the target branch fails its own checks. The page says why. Fix it, then choose **Resume**.
+
+## Keep the project folder up to date
+
+After a landing, Percolator also brings your project folder up to date with the target branch. It only moves the folder forward, and only when nothing there can get lost or disturbed. It leaves the folder exactly as it is when:
+
+- It's on another branch, or has commits of its own.
+- It has uncommitted changes, or a merge, rebase or other git operation is under way.
+- A file git doesn't track is where the update would put one.
+- An agent, a background task, a terminal command or a queued build is running there.
+
+The project's page then says how many commits the folder is behind, and why. Percolator looks again regularly and updates the folder once nothing is in the way. Percolator doesn't notice builds and editors you started outside it.
+
+**Update** on the project's page fetches the branch and updates the folder now. If something is running there, it asks first. It never overrides the other reasons.
+
+The repository's `post-merge` hook runs after an update, as it does after `git pull`. If it fails, the page says so.
+
+To turn this off, open the project's settings on the Mac and turn off **Update Project Folder** under **Merge Queue**. The page still says how far behind the folder is, and **Update** still works.
 
 ## Archive a queued session
 
@@ -121,4 +138,6 @@ Set the commands in the project's settings on the Mac under **Merge Queue**, or 
 
 Percolator reads `.percolator.json` from the branch work lands on, as it is on the remote. It never reads these commands from the submitted branch or your project folder. A command you change there applies once the change has landed and you have allowed it. Until then, the project's settings say so. If a landing itself changes `landed`, neither command runs after that landing, and the project page says so.
 
-A command in your own `.percolator.local.json` replaces the shared one. See [Settings](/percolator/docs/reference/settings/#merge-queue).
+`updateProjectFolder` set to `false` stops Percolator from [updating the project folder](#keep-the-project-folder-up-to-date). It needs no approval.
+
+A value in your own `.percolator.local.json` replaces the shared one. See [Settings](/percolator/docs/reference/settings/#merge-queue).

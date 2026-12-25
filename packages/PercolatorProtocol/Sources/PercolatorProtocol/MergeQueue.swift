@@ -19,12 +19,14 @@ public struct ProjectMergeQueue: Codable, Hashable, Sendable, Identifiable {
     public var recent: [QueuedLanding]
     /// What the target branch's own `.percolator.json` says, approved or not (236, ADR 0063); nil: not read yet, or an older daemon.
     public var shared: MergeQueueCommands?
+    /// The project folder beside that branch (237, #1605); nil without an approval, not looked at yet, or an older daemon.
+    public var folder: ProjectFolderStatus?
 
     public var id: ProjectID { projectID }
 
     public init(
         projectID: ProjectID, pause: MergeQueuePauseInfo? = nil, consent: MergeQueueConsent? = nil, request: MergeQueueConsentRequest? = nil,
-        entries: [QueuedLanding] = [], recent: [QueuedLanding] = [], shared: MergeQueueCommands? = nil
+        entries: [QueuedLanding] = [], recent: [QueuedLanding] = [], shared: MergeQueueCommands? = nil, folder: ProjectFolderStatus? = nil
     ) {
         self.projectID = projectID
         self.pause = pause
@@ -33,6 +35,7 @@ public struct ProjectMergeQueue: Codable, Hashable, Sendable, Identifiable {
         self.entries = entries
         self.recent = recent
         self.shared = shared
+        self.folder = folder
     }
 
     /// What of `session` is in the queue: at most one being pushed and one behind it. The first is the one to show.
@@ -43,7 +46,7 @@ public struct ProjectMergeQueue: Codable, Hashable, Sendable, Identifiable {
         entries(of: session).first ?? recent.first { $0.sessionID == session }
     }
 
-    private enum CodingKeys: String, CodingKey { case projectID, pause, consent, request, entries, recent, shared }
+    private enum CodingKeys: String, CodingKey { case projectID, pause, consent, request, entries, recent, shared, folder }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -54,17 +57,79 @@ public struct ProjectMergeQueue: Codable, Hashable, Sendable, Identifiable {
         entries = container.decodeLossyList(QueuedLanding.self, forKey: .entries) ?? []
         recent = container.decodeLossyList(QueuedLanding.self, forKey: .recent) ?? []
         shared = (try? container.decodeIfPresent(MergeQueueCommands.self, forKey: .shared)) ?? nil
+        folder = (try? container.decodeIfPresent(ProjectFolderStatus.self, forKey: .folder)) ?? nil
     }
 }
 
-/// The `mergeQueue` commands of one config file, as they would run. Untrusted text.
+/// How far the project folder is behind the branch work lands on, as last fetched, and what keeps Percolator from bringing
+/// it up to date (237, #1605, ADR 0063). Fast-forward only: the folder is never merged, rebased or switched.
+public struct ProjectFolderStatus: Codable, Hashable, Sendable {
+    public enum Reason: String, Codable, Hashable, Sendable, CaseIterable {
+        /// `mergeQueue.updateProjectFolder` is false.
+        case off
+        /// Something Percolator knows of runs there (`detail`): the one reason `MergeQueueUpdateFolderParams.force` overrides.
+        case inUse
+        /// Not on the target branch: `detail` is its own, nil when on none.
+        case otherBranch
+        /// It holds commits the target branch doesn't.
+        case ownCommits
+        case uncommitted
+        /// A merge, rebase or the like is under way (`detail`).
+        case operation
+        /// An untracked or ignored file (`detail`) is where the update brings one.
+        case fileInTheWay
+        /// git refused, or something couldn't be read (`detail`).
+        case failed
+        /// A reason of a newer daemon.
+        case unknown
+
+        public init(from decoder: any Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+        }
+    }
+
+    /// Commits of the target branch the folder doesn't have; 0: up to date.
+    public var behind: Int
+    /// Why it stays behind; nil when it doesn't.
+    public var reason: Reason?
+    /// One line of names from the repository or of what runs. Untrusted text.
+    public var detail: String?
+    /// The last update worked, its `post-merge` hook didn't: one line. Untrusted text.
+    public var hookFailure: String?
+
+    public init(behind: Int, reason: Reason? = nil, detail: String? = nil, hookFailure: String? = nil) {
+        self.behind = behind
+        self.reason = reason
+        self.detail = detail
+        self.hookFailure = hookFailure
+    }
+}
+
+/// `mergeQueue.updateFolder` (237, person only): fetches the target branch, then brings the project folder up to it. Refused
+/// `workRunning` while something runs there, unless `force`; `invalidRequest` for any other reason, whatever `force` says.
+/// Answered `.accepted`.
+public struct MergeQueueUpdateFolderParams: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    /// The person confirmed updating it although something runs there. Omitted when false.
+    public var force: Bool?
+
+    public init(projectID: ProjectID, force: Bool = false) {
+        self.projectID = projectID
+        self.force = force ? true : nil
+    }
+}
+
+/// The `mergeQueue` settings of one config file, the commands as they would run. Untrusted text.
 public struct MergeQueueCommands: Codable, Hashable, Sendable {
     public var verify: String?
     public var landed: String?
+    /// `mergeQueue.updateProjectFolder` (237).
+    public var updatesProjectFolder: Bool?
 
-    public init(verify: String? = nil, landed: String? = nil) {
+    public init(verify: String? = nil, landed: String? = nil, updatesProjectFolder: Bool? = nil) {
         self.verify = verify
         self.landed = landed
+        self.updatesProjectFolder = updatesProjectFolder
     }
 }
 

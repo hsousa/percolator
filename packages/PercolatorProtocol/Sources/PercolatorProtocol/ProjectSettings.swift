@@ -37,6 +37,9 @@ public enum ProjectSettingKey: String, Codable, Sendable, CaseIterable, Hashable
     /// landing. `.string`, trusted-only. Added in 235.
     case mergeQueueVerify = "mergeQueue.verify"
     case mergeQueueLanded = "mergeQueue.landed"
+    /// `.bool`: after a landing Percolator brings the project folder up to the target branch when that is safe (ADR 0063). Not
+    /// trusted-only. Added in 237 (#1605).
+    case mergeQueueUpdatesFolder = "mergeQueue.updateProjectFolder"
 
     /// The worktree pool's keys (#750).
     public var isWorktreePoolKey: Bool {
@@ -55,10 +58,13 @@ public enum ProjectSettingKey: String, Codable, Sendable, CaseIterable, Hashable
     }
 
     /// The keys whose values run as shell commands: trust-gated in the repo layers (#1375).
-    public var isCommand: Bool { self == .setupCommand || self == .teardownCommand || isMergeQueueKey }
+    public var isCommand: Bool { self == .setupCommand || self == .teardownCommand || isMergeQueueCommand }
 
     /// The merge queue's commands (#1591).
-    public var isMergeQueueKey: Bool { self == .mergeQueueVerify || self == .mergeQueueLanded }
+    public var isMergeQueueCommand: Bool { self == .mergeQueueVerify || self == .mergeQueueLanded }
+
+    /// The merge queue's keys: a repository file's value counts as the target branch has it, not as the folder does (ADR 0063).
+    public var isMergeQueueKey: Bool { isMergeQueueCommand || self == .mergeQueueUpdatesFolder }
 
     /// Keys that exist only in git projects: the pool's, the setup's, the merge queue's, `defaultWorkspace`, the compaction pair and
     /// `autoResumeOnLimit`. Never in `ProjectUserSettings`.
@@ -514,7 +520,7 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
             case .imageSize: imageSize.map { .string($0) }
             case .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace, .autoCompactAfter, .idleCompaction, .autoResumeOnLimit,
                  .setupCommand, .setupWait, .setupCopy, .setupLink, .teardownCommand,
-                 .mergeQueueVerify, .mergeQueueLanded: nil
+                 .mergeQueueVerify, .mergeQueueLanded, .mergeQueueUpdatesFolder: nil
             }
         }
         set {
@@ -533,7 +539,7 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
             case .imageSize: imageSize = string
             case .icon, .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace, .autoCompactAfter, .idleCompaction, .autoResumeOnLimit,
                  .setupCommand, .setupWait, .setupCopy, .setupLink, .teardownCommand,
-                 .mergeQueueVerify, .mergeQueueLanded: break
+                 .mergeQueueVerify, .mergeQueueLanded, .mergeQueueUpdatesFolder: break
             }
         }
     }

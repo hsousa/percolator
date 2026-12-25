@@ -152,7 +152,6 @@ import Testing
         let checkout = try #require(try await queue.snapshot(rig.project.id).record.checkout)
         #expect(rig.lines("landed") == ["\(base) \(tip) \(tip) \(checkout)"])
         #expect(entry.notice == nil && entry.ranLanded == true)
-        #expect(try await rig.isMainUntouched())
         // Another daemon finds nothing left to do.
         await queue.stop()
         let second = try await rig.connected()

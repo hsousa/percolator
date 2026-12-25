@@ -28,7 +28,7 @@ A session is one place where an agent works, with its own transcript, terminals 
 
 A session uses one of two workspaces.
 
-- **Project folder.** The agent works directly in your project. Use this for quick questions or when you want to watch changes land in your own checkout. Projects that are not git repositories always use this.
+- **Project folder.** The agent works directly in your project. Use this for quick questions or when you want to watch changes land in your own checkout. Projects that are not git repositories always use this. If the project uses the [merge queue](/percolator/docs/guides/merge-queue/#keep-the-project-folder-up-to-date), Percolator brings this folder up to date after a landing, once nothing is running in it.
 - **Worktree.** The agent works in its own git worktree on its own branch. Several agents can edit the same project without touching each other's files or yours.
 
 Choose the workspace in the New Session sheet. The default is a new worktree for git projects. Change it per project in Project Settings… under New Sessions › Workspace. You can also start a session on an existing branch that is not checked out anywhere else.

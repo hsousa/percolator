@@ -104,13 +104,42 @@ public enum MergeQueueWords {
         return consent.landed.map { String(localized: "\(checks). After landing: \($0)", bundle: #bundle) } ?? checks
     }
 
-    /// Why a settings row's Shared command isn't the one used.
+    /// "The project folder is 3 commits behind main."
+    static func folder(behind: Int, branch: String) -> String {
+        switch behind {
+        case 0: String(localized: "The project folder is up to date.", bundle: #bundle)
+        case 1: String(localized: "The project folder is 1 commit behind \(branch).", bundle: #bundle)
+        default: String(localized: "The project folder is \(behind) commits behind \(branch).", bundle: #bundle)
+        }
+    }
+
+    /// Why it stays where it is; nil when the daemon gives no reason this app knows.
+    static func folderReason(_ status: ProjectFolderStatus, branch: String) -> String? {
+        let detail = status.detail.flatMap { $0.isEmpty ? nil : $0 }
+        return switch (status.reason, detail) {
+        case (.off, _): String(localized: "Updating it after a landing is turned off.", bundle: #bundle)
+        case (.inUse, let work?): String(localized: "\(work) is still running. The folder updates after that.", bundle: #bundle)
+        case (.inUse, nil): String(localized: "Something is still running there. The folder updates after that.", bundle: #bundle)
+        case (.otherBranch, let other?): String(localized: "It’s on \(other).", bundle: #bundle)
+        case (.otherBranch, nil): String(localized: "It isn’t on a branch.", bundle: #bundle)
+        case (.ownCommits, _): String(localized: "It has commits that aren’t on \(branch).", bundle: #bundle)
+        case (.uncommitted, _): String(localized: "It has uncommitted changes.", bundle: #bundle)
+        case (.operation, let operation?): String(localized: "A \(operation) is under way there.", bundle: #bundle)
+        case (.operation, nil): String(localized: "Another git command is running there.", bundle: #bundle)
+        case (.fileInTheWay, let path?): String(localized: "\(path) isn’t tracked, and \(branch) has a file there.", bundle: #bundle)
+        case (.fileInTheWay, nil): String(localized: "A file there isn’t tracked, and \(branch) has one of its own.", bundle: #bundle)
+        case (.failed, let message): message ?? String(localized: "The update failed.", bundle: #bundle)
+        case (.unknown, _), (nil, _): nil
+        }
+    }
+
+    /// Why a settings row's Shared value isn't the one used.
     public static func difference(_ difference: MergeQueueSettings.BranchDifference) -> String {
         let branch = difference.branch
-        return switch (difference.isPending, difference.command) {
-        case (true, let command?): String(localized: "The shared command applies once it’s on \(branch), which now has: \(command)", bundle: #bundle)
-        case (true, nil): String(localized: "The shared command applies once it’s on \(branch).", bundle: #bundle)
-        case (false, let command): String(localized: "\(branch) still shares: \(command ?? "")", bundle: #bundle)
+        return switch (difference.isPending, difference.value) {
+        case (true, let value?): String(localized: "The shared value applies once it’s on \(branch), which now has: \(value)", bundle: #bundle)
+        case (true, nil): String(localized: "The shared value applies once it’s on \(branch).", bundle: #bundle)
+        case (false, let value): String(localized: "\(branch) still shares: \(value ?? "")", bundle: #bundle)
         }
     }
 

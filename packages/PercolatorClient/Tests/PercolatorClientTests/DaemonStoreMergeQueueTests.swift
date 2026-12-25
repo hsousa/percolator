@@ -40,7 +40,7 @@ import PercolatorProtocol
     @Test func theWelcomeSeedsThemAndEventsReplaceThem() async {
         let link = ScriptedLink(welcome: Self.welcome([ProjectMergeQueue(projectID: Self.project.id, entries: [Self.landing("a")])]))
         let store = await connected(link)
-        #expect(store.supportsMergeQueue)
+        #expect(store.supportsMergeQueue && store.supportsProjectFolderUpdate)
         #expect(store.mergeQueue(of: Self.project.id)?.entries.map(\.id) == ["a"] && store.mergeQueue(of: Self.other.id) == nil)
         let late = Self.request("late", at: Self.at.addingTimeInterval(5))
         link.emit(1, .mergeQueueUpdated(ProjectMergeQueue(projectID: Self.project.id, request: late, recent: [Self.landing("a", .landed)])))
@@ -57,7 +57,7 @@ import PercolatorProtocol
         var welcome = Self.welcome([])
         welcome.protocolVersion = 234
         let store = await connected(ScriptedLink(welcome: welcome))
-        #expect(!store.supportsMergeQueue)
+        #expect(!store.supportsMergeQueue && !store.supportsProjectFolderUpdate)
         #expect(store.mergeQueues.isEmpty && store.mergeQueueConsentRequests.isEmpty)
         #expect(store.queuedLanding(of: Self.session) == nil)
         await store.stop()
@@ -129,6 +129,8 @@ import PercolatorProtocol
         try await store.declineMergeQueue(id, request: Self.request())
         try await store.forgetMergeQueueConsent(id)
         try await store.setArchiveWhenLanded(Self.session, true)
+        try await store.updateProjectFolder(id)
+        try await store.updateProjectFolder(id, force: true)
         let target = ProjectTarget(projectID: id)
         func answer(_ allow: Bool, _ verify: String?, landed: String? = nil) -> Request {
             .mergeQueueAnswerConsent(MergeQueueConsentAnswerParams(projectID: id, requestID: "r", allow: allow, verify: verify, landed: landed))
@@ -139,6 +141,7 @@ import PercolatorProtocol
             answer(true, "make fast"), answer(true, nil), answer(true, "make"),
             answer(true, "make", landed: "deploy"), answer(false, nil), .mergeQueueForgetConsent(target),
             .mergeQueueSetArchiveWhenLanded(MergeQueueArchiveParams(sessionID: Self.session, archives: true)),
+            .mergeQueueUpdateFolder(MergeQueueUpdateFolderParams(projectID: id)), .mergeQueueUpdateFolder(MergeQueueUpdateFolderParams(projectID: id, force: true)),
         ])
         #expect(store.mergeQueues.isEmpty)
         await store.stop()
@@ -182,12 +185,15 @@ import PercolatorProtocol
             let landing = QueuedLanding(
                 id: "a", sessionID: Self.session, commit: "c\(bad)", landedCommit: "d\(bad)", state: .returned, summary: "s\(bad)", submittedAt: Self.at,
                 failure: .init(kind: .verify, message: "f\(bad)"), notice: "n\(bad)")
+            var shared = MergeQueueCommands(verify: "a\(bad)", landed: "b\(bad)")
+            shared.updatesProjectFolder = false
             return ProjectMergeQueue(
                 projectID: Self.project.id, pause: MergeQueuePauseInfo(reason: .remote, message: "p\(bad)", output: "x\n\(bad)y", at: Self.at), consent: consent,
                 request: MergeQueueConsentRequest(
                     id: "r", destination: destination, verify: long + bad + "\n\tend", landed: long + bad, replaces: consent, sessionID: Self.session,
                     requestedAt: Self.at),
-                entries: [landing], recent: [landing], shared: MergeQueueCommands(verify: "a\(bad)", landed: "b\(bad)"))
+                entries: [landing], recent: [landing], shared: shared,
+                folder: ProjectFolderStatus(behind: 2, reason: .otherBranch, detail: "d\(bad)", hookFailure: "h\(bad)"))
         }
         let long = String(repeating: "a", count: 1900)
         let dirty = queue("\u{202E}\u{1B}", long), clean = queue("", long)

@@ -373,7 +373,10 @@ public enum ProtocolVersion {
     /// 236: the merge queue's commands from the target branch (#1600, ADR 0063): `ProjectMergeQueue.shared` (`MergeQueueCommands`,
     ///      optional, lossy), `landed` on `MergeQueueConsent`, `MergeQueueConsentRequest` and `MergeQueueConsentAnswerParams`
     ///      (optional; an answer without the request's is refused)
-    public static let current = 236
+    /// 237: the project folder after a landing (#1605, ADR 0063): `mergeQueue.updateFolder` (person only),
+    ///      `ProjectMergeQueue.folder` (`ProjectFolderStatus`, optional, lossy), `MergeQueueCommands.updatesProjectFolder`
+    ///      (optional); `ProjectSettingKey.mergeQueueUpdatesFolder` (`.bool`)
+    public static let current = 237
     /// The first version whose daemon has a merge queue (#1591).
     public static let mergeQueue = 235
     /// The first version whose sidebar layout has spaces (#1579, ADR 0060).

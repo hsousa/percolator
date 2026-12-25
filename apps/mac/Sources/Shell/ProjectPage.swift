@@ -141,7 +141,8 @@ private struct MergeQueueOverview: View {
             log: { scene.mergeQueueLog = $0 },
             remove: { actions.removeFromMergeQueue($0) },
             pause: { actions.mergeQueue { try await $0.pauseMergeQueue(id) } },
-            resume: { actions.mergeQueue { try await $0.resumeMergeQueue(id) } }
+            resume: { actions.mergeQueue { try await $0.resumeMergeQueue(id) } },
+            updateFolder: { force in await actions.mergeQueue { try await $0.updateProjectFolder(id, force: force) }.value }
         )
     }
 }

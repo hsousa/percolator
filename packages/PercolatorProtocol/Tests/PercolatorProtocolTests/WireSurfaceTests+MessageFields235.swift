@@ -32,7 +32,7 @@ extension WireSurfaceTests {
         typealias Sample = MergeQueueWireTests
         var fields: [String: [String]] = try [
             "ProjectMergeQueue": keys(Sample.queue), "MergeQueueDestination": keys(Sample.destination), "MergeQueueConsent": keys(Sample.consent),
-            "MergeQueueCommands": keys(Sample.queue.shared),
+            "MergeQueueCommands": keys(Sample.queue.shared), "ProjectFolderStatus": keys(Sample.queue.folder),
             "MergeQueueConsentRequest": keys(Sample.queue.request), "MergeQueuePauseInfo": keys(Sample.pause),
             "QueuedLanding": keys(Sample.landing), "QueuedLanding.Failure": keys(Sample.landing.failure), "MergeQueueTicket": keys(Sample.ticket),
             "MergeQueueLog.Part": keys(Sample.log.parts[0]),
@@ -47,6 +47,7 @@ extension WireSurfaceTests {
             case .mergeQueueLog(let params): fields["MergeQueueLogParams"] = try keys(params)
             case .mergeQueueAnswerConsent(let params): fields["MergeQueueConsentAnswerParams"] = try keys(params)
             case .mergeQueueSetArchiveWhenLanded(let params): fields["MergeQueueArchiveParams"] = try keys(params)
+            case .mergeQueueUpdateFolder(let params): fields["MergeQueueUpdateFolderParams"] = try keys(params)
             default: break
             }
         }

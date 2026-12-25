@@ -141,9 +141,52 @@ extension SessionManager {
         return true
     }
 
+    /// `project`'s other checkouts (canonical), also those inside its folder. Unreadable: none, so work in one counts as the
+    /// folder's.
+    func otherCheckouts(of project: Project) async -> [String] {
+        let folder = URL(fileURLWithPath: project.path, isDirectory: true)
+        let linked = ((try? await worktrees.list(repository: folder)) ?? []).map(\.path)
+        return await BlockingIO.runToCompletion {
+            let root = folder.canonicalized.path
+            return linked.map { URL(fileURLWithPath: $0, isDirectory: true).canonicalized.path }.filter { $0 != root }
+        }
+    }
+
+    /// Before the folder moves from `old` to `new` (#1605): a session there that started at `old` starts at `new`, so what
+    /// others landed isn't shown as its changes. One with commits since keeps its start. Until the folder has moved its base
+    /// is still `old`, their merge base.
+    func moveStarts(inFolderOf project: ProjectID, from old: String, to new: String) async {
+        for session in await store.snapshot.sessions where session.projectID == project && session.workspace == .root && session.startHead == old {
+            _ = try? await store.updateSession(session.id) { if $0.startHead == old { $0.startHead = new } }
+        }
+    }
+
+    /// What a session of any project runs in `project`'s folder, not in one of `others` (`otherCheckouts`): "A background task
+    /// in Fix login".
+    func work(inFolderOf project: Project, others: [String]) async -> String? {
+        let snapshot = await store.snapshot
+        let projects = Dictionary(snapshot.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let places = snapshot.sessions.filter { $0.status != .archived }.compactMap { session in
+            projects[session.projectID].map { (session: session, folder: session.workspace(in: $0)) }
+        }
+        let folder = URL(fileURLWithPath: project.path, isDirectory: true)
+        let there = await BlockingIO.runToCompletion {
+            let ignoresCase = folder.isOnCaseInsensitiveVolume, root = folder.canonicalized.path
+            return places.filter { place in
+                let path = place.folder.canonicalized.path
+                return Confinement.isInside(path, root, caseInsensitive: ignoresCase)
+                    && !others.contains { Confinement.isInside(path, $0, caseInsensitive: ignoresCase) }
+            }.map(\.session)
+        }
+        for session in there {
+            if let running = await runningWork(in: session) { return "\(running) in \(session.name)" }
+        }
+        return nil
+    }
+
     /// After a landing: the session's worktree, still at the submitted commit and clean, goes to the landed one, so its
-    /// branch counts as merged. Under the session's operation guard. Never a project root (ADR 0061: the main checkout is
-    /// never moved), nor an archived session's.
+    /// branch counts as merged. Under the session's operation guard. Never a project root (ADR 0063: only
+    /// `MergeQueue+Folder` moves the main checkout), nor an archived session's.
     func moveSessionToLanded(_ id: SessionID, submitted: String, landed: String) async -> WorktreeService.LandedMove {
         guard let owner = await store.session(id)?.projectID, await waitForOperation(on: id, unlessRemoving: owner) else {
             return .kept("the session or its project is gone")

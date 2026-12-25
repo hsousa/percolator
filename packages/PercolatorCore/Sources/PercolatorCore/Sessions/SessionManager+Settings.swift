@@ -272,7 +272,7 @@ extension SessionManager {
             "\(name) isn't a git repository, so it has no project config to hold its resume setting"
         case .setupCommand, .setupWait, .setupCopy, .setupLink, .teardownCommand:
             "\(name) isn't a git repository, so it has no worktrees to set up"
-        case .mergeQueueVerify, .mergeQueueLanded:
+        case .mergeQueueVerify, .mergeQueueLanded, .mergeQueueUpdatesFolder:
             "\(name) isn't a git repository, so it has no merge queue"
         case .tint, .icon, .model, .effort, .permissionMode, .imageSize:
             nil
@@ -323,7 +323,7 @@ extension SessionManager {
                     message: "\(key.rawValue) is 0 (off) or \(AutoCompactRules.range.lowerBound)...\(AutoCompactRules.range.upperBound), not \(tokens)")
             }
             return change
-        case .idleCompaction, .autoResumeOnLimit:
+        case .idleCompaction, .autoResumeOnLimit, .mergeQueueUpdatesFolder:
             guard value.boolValue != nil else { throw wrongKind() }
             return change
         case .setupCommand, .teardownCommand, .mergeQueueVerify, .mergeQueueLanded:
@@ -393,7 +393,7 @@ extension SessionManager {
     }
 
     private func approvedQueueCommand(_ key: ProjectSettingKey, in id: ProjectID) async -> String? {
-        guard key.isMergeQueueKey, let consent = await store.mergeQueues[id]?.consent else { return nil }
+        guard key.isMergeQueueCommand, let consent = await store.mergeQueues[id]?.consent else { return nil }
         return key == .mergeQueueLanded ? consent.landed : consent.verify
     }
 

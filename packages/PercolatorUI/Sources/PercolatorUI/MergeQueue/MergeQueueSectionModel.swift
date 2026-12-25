@@ -37,10 +37,23 @@ public struct MergeQueueSectionModel: Equatable, Sendable {
         public let output: String?
     }
 
+    /// The project folder, when it isn't simply up to date (#1605).
+    public struct Folder: Equatable, Sendable {
+        public let title: String
+        /// Why it stays behind, or what its hook said.
+        public let details: [String]
+        public let isProblem: Bool
+        /// Update is offered.
+        public let isBehind: Bool
+        /// Updating asks first: something runs there.
+        public let isInUse: Bool
+    }
+
     public let projectID: ProjectID
     public let entries: [Entry]
     public let landed: [Landed]
     public let pause: Pause?
+    public let folder: Folder?
 
     public init?(queue: ProjectMergeQueue?, sessionName: (SessionID) -> String?) {
         guard let queue else { return nil }
@@ -56,6 +69,7 @@ public struct MergeQueueSectionModel: Equatable, Sendable {
                     MergeQueueLogRequest(project: queue.projectID, entry: entry.id, title: sessionName(entry.sessionID) ?? "")
                 })
         }
+        folder = Self.folder(queue)
         pause = queue.pause.map { pause in
             let tried = queue.entries.first { $0.startedAt != nil }
             let log: MergeQueueLogRequest? = switch pause.reason {
@@ -73,6 +87,14 @@ public struct MergeQueueSectionModel: Equatable, Sendable {
                 waiting: MergeQueueWords.waiting(queue.entries.count { $0.awaitsConsent != true }),
                 isProblem: pause.reason != .person, log: log, output: pause.output)
         }
+    }
+
+    private static func folder(_ queue: ProjectMergeQueue) -> Folder? {
+        guard let status = queue.folder, let branch = queue.consent?.destination.branch, status.behind > 0 || status.hookFailure != nil else { return nil }
+        return Folder(
+            title: MergeQueueWords.folder(behind: status.behind, branch: branch),
+            details: [status.behind > 0 ? MergeQueueWords.folderReason(status, branch: branch) : nil, status.hookFailure].compactMap(\.self),
+            isProblem: status.hookFailure != nil || status.reason == .failed, isBehind: status.behind > 0, isInUse: status.reason == .inUse)
     }
 
     /// Its section shows once something was queued, landed, asked for or paused.

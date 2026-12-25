@@ -28,7 +28,8 @@ struct MergeQueueHost: Sendable {
     /// Puts the builds of a checkout first for some minutes.
     var prioritize: @Sendable (_ checkout: String, _ minutes: Int) async -> Void = { _, _ in }
     /// Whether a build of the checkout is queued or running.
-    var isBuilding: @Sendable (_ checkout: String) async -> Bool = { _ in false }
+    /// A build in `checkout`, but not in one of `others` inside it.
+    var isBuilding: @Sendable (_ checkout: String, _ others: [String]) async -> Bool = { _, _ in false }
 }
 
 extension MergeQueueHost {
@@ -36,7 +37,7 @@ extension MergeQueueHost {
     mutating func connect(slots: SlotMonitor, keepAwake: KeepAwake?) {
         working = { [weak keepAwake] in await keepAwake?.setLanding($0, $1) }
         prioritize = { [weak slots] in await slots?.prioritize(checkout: $0, minutes: $1) }
-        isBuilding = { [weak slots] in await slots?.hasBuild(in: $0) ?? false }
+        isBuilding = { [weak slots] in await slots?.hasBuild(in: $0, except: $1) ?? false }
     }
 
     /// The session side (`SessionManager+MergeQueueEvents`) and the person's notifications.
@@ -123,7 +124,9 @@ actor MergeQueue {
     let now: @Sendable () -> Date
     private let store: MergeQueueStore
     var queues: [ProjectID: ProjectQueue] = [:]
-    private var isStarted = false
+    /// The project folders beside their target branches (`+Folder`).
+    var folders: [ProjectID: Folder] = [:]
+    private(set) var isStarted = false
     private(set) var isStopping = false
     /// Everything ended: the store belongs to the next daemon.
     private(set) var isClosed = false
@@ -188,6 +191,7 @@ actor MergeQueue {
             }
             await refreshConsent(project.id)
             kick(project.id)
+            checkFolder(project.id)
         }
     }
 
@@ -195,7 +199,9 @@ actor MergeQueue {
     func stop() async {
         isStopping = true
         for queue in queues.values { queue.current?.task.cancel() }
+        for id in folders.keys { cancelFolder(id) }
         for queue in queues.values { await queue.runner?.value }
+        for id in Array(folders.keys) { await waitForFolder(id) }
         isClosed = true
     }
 
@@ -595,6 +601,8 @@ actor MergeQueue {
         for entry in queues[id]?.entries ?? [] where entry.unsettled {
             await hook?(.beforeSettle, entry)
             guard !isStopping else { return }
+            // On its own: neither what follows nor the next landing waits for it. A restart looks at every folder anyway.
+            checkFolder(id)
             if entry.reported != true {
                 var settled = entry
                 let move = await manager.moveSessionToLanded(entry.sessionID, submitted: entry.commit, landed: entry.head ?? entry.commit)
@@ -750,7 +758,9 @@ actor MergeQueue {
             if let current = queue.current {
                 if case .entry(let entryID) = current.job, entry(entryID, in: id)?.state == .pushing {} else { current.task.cancel() }
             }
+            cancelFolder(id)
             await waitUntilIdle(id)
+            await waitForFolder(id)
             while let maintenance = queues[id]?.maintenance { _ = await maintenance.value }
         }
         guard let project = await manager.store.project(id) else { return false }
@@ -778,10 +788,12 @@ actor MergeQueue {
         guard committed else {
             queues[id]?.isRemoving = false
             kick(id)
+            checkFolder(id)
             return
         }
         let queue = queues.removeValue(forKey: id)
         landingFiles[id] = nil
+        folders[id] = nil
         if let repository = queue?.repository {
             for entry in queue?.entries ?? [] where entry.state.isLive || entry.unsettled { await release(entry, repository: repository) }
         }

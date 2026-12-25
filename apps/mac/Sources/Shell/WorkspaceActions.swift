@@ -301,7 +301,8 @@ struct WorkspaceActions {
     }
 
     /// The merge queue's own requests (its line, the project page): a refusal shows in the window's alert.
-    func mergeQueue(_ request: @escaping @MainActor (DaemonStore) async throws -> Void) {
+    @discardableResult
+    func mergeQueue(_ request: @escaping @MainActor (DaemonStore) async throws -> Void) -> Task<Void, Never> {
         Task { [store, scene] in
             do { try await request(store) } catch { scene.errorMessage = ErrorMessage.text(for: error) }
         }

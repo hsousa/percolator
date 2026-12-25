@@ -38,7 +38,8 @@ actor DiffService: DiffSubscribing {
         let workspace: URL
         let isWorktree: Bool
         let baseRef: String
-        let startHead: String?
+        /// Follows the session's: the merge queue moves it with the project folder (#1605).
+        var startHead: String?
         /// Drops batches that only touch ignored paths (build output, #645).
         let filter: IgnoreFilter
         var latest: DiffSummary
@@ -270,6 +271,7 @@ actor DiffService: DiffSubscribing {
                 end(key.session)
                 return
             }
+            if !watch.isWorktree { watch.startHead = current?.startHead }
             do {
                 let (base, files, truncated, commits) = try await compute(watch.context, scope: key.scope)
                 guard watches[key] === watch else { return }

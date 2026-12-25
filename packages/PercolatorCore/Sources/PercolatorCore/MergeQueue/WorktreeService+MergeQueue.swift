@@ -1,11 +1,12 @@
 import Darwin
 import Foundation
 
-/// The merge queue's git (ADR 0061). Nothing here can force a push or move the main checkout.
+/// The merge queue's git (ADR 0061). Nothing here can force a push or move the main checkout
+/// (`+ProjectFolder` does, forward only).
 extension WorktreeService {
     static let queueNetworkTimeout: Duration = .seconds(300)
     private static let maxLandingFileBytes = 1024 * 1024
-    private static let queueCheckoutTimeout: Duration = .seconds(600)
+    static let queueCheckoutTimeout: Duration = .seconds(600)
 
     enum RebaseResult: Sendable, Equatable {
         /// The rebased tip; the submitted commit itself when it already sits on the base.
@@ -46,8 +47,20 @@ extension WorktreeService {
         return nil
     }
 
-    /// Reads the target branch into its remote-tracking ref; its commit.
+    /// Reads the target branch into its remote-tracking ref; its commit. Another fetch of it at the same moment (the person's,
+    /// Update beside a landing) makes git fail on the ref, not on the remote: tried again.
     func fetchTarget(_ target: MergeQueueTarget, repository: URL) async throws -> String {
+        for _ in 0..<2 {
+            do {
+                return try await fetchTargetOnce(target, repository: repository)
+            } catch let error as GitError where Self.lostTheRef(error.stderr) { continue }
+        }
+        return try await fetchTargetOnce(target, repository: repository)
+    }
+
+    static func lostTheRef(_ stderr: String) -> Bool { stderr.contains("cannot lock ref") || stderr.contains("unable to update local ref") }
+
+    private func fetchTargetOnce(_ target: MergeQueueTarget, repository: URL) async throws -> String {
         try await git.run(
             [
                 "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-gc",
@@ -189,7 +202,7 @@ extension WorktreeService {
         } else {
             guard head == submitted else { return .kept("the checkout has other commits") }
             guard try await !hasUncommittedChanges(worktree) else { return .kept("the checkout has uncommitted changes") }
-            if let file = try await ignoredFile(inTheWayOf: landed, from: submitted, in: worktree) { return .kept("\(file) is in the way") }
+            if let file = try await fileInTheWay(of: landed, from: submitted, in: worktree) { return .kept("\(file) is in the way") }
             try await git.run(["update-ref", "-m", "merge queue: landed", "HEAD", landed, submitted], in: worktree)
         }
         // `read-tree` takes a stale stat (a file touched, not changed) for a change; fails when something did change.
@@ -203,9 +216,8 @@ extension WorktreeService {
         return .moved
     }
 
-    /// A file git ignores where `landed` brings one of its own: git would overwrite it (anything else untracked is an
-    /// uncommitted change already).
-    private func ignoredFile(inTheWayOf landed: String, from submitted: String, in worktree: URL) async throws -> String? {
+    /// An untracked file where `landed` brings one of its own. git overwrites it when it is ignored and refuses otherwise.
+    func fileInTheWay(of landed: String, from submitted: String, in worktree: URL) async throws -> String? {
         func paths(_ filter: String) async throws -> [String] {
             try await read(["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--diff-filter=\(filter)", submitted, landed], in: worktree)
                 .split(separator: "\0").map(String.init)

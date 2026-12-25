@@ -186,18 +186,21 @@ public struct WorktreeTeardownConfig: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey, CaseIterable { case command }
 }
 
-/// `mergeQueue` (ADR 0061, 0063), both trusted-only: the command that must pass before a push, in place of the one the person
-/// approved, and the one that runs after a landing. Read only through `LandingSettings`: the shared value is the target branch's.
+/// `mergeQueue` (ADR 0061, 0063). Two trusted-only commands: the one that must pass before a push, in place of the one the
+/// person approved, and the one that runs after a landing. And whether the project folder is brought up to date then (default
+/// on). Read only through `LandingSettings`: the shared value is the target branch's.
 public struct MergeQueueConfig: Codable, Sendable, Equatable {
     public var verify: String?
     public var landed: String?
+    public var updateProjectFolder: Bool?
 
-    public init(verify: String? = nil, landed: String? = nil) {
+    public init(verify: String? = nil, landed: String? = nil, updateProjectFolder: Bool? = nil) {
         self.verify = verify
         self.landed = landed
+        self.updateProjectFolder = updateProjectFolder
     }
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case verify, landed }
+    enum CodingKeys: String, CodingKey, CaseIterable { case verify, landed, updateProjectFolder }
 }
 
 /// `worktrees.reuse`: a bool (`enabled` only) or `{enabled, maxFree, idleDays, wipe}`. Always encoded as a table.
@@ -809,7 +812,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             panels: panels == nil && overlay.panels == nil ? nil : (panels ?? PanelsConfig([:])).merging(overlay.panels),
             mergeQueue: MergeQueueConfig(
                 verify: overlay.mergeQueue?.verify.flatMap(ResolvedWorktreeSetup.command) ?? mergeQueue?.verify,
-                landed: overlay.mergeQueue?.landed.flatMap(ResolvedWorktreeSetup.command) ?? mergeQueue?.landed)
+                landed: overlay.mergeQueue?.landed.flatMap(ResolvedWorktreeSetup.command) ?? mergeQueue?.landed,
+                updateProjectFolder: overlay.mergeQueue?.updateProjectFolder ?? mergeQueue?.updateProjectFolder)
         )
     }
 }

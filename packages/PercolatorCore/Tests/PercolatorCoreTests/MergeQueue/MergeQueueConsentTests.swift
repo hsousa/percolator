@@ -44,7 +44,8 @@ import Testing
         #expect(try await rig.submit(queue, try await rig.session("c"), verify: rig.verify()).state == .landed)
         #expect(rig.runs.count == 3)
         #expect(notifications.value.count == 1)
-        #expect(try await rig.isMainUntouched())
+        await queue.waitForFolder(rig.project.id)
+        #expect(try await rig.revision("main", in: rig.f.repo) == rig.tip())
     }
 
     @Test func aHeldSubmissionIsRemovedAndReplacedLikeAnyOther() async throws {

@@ -136,7 +136,7 @@ actor ProjectSettingsService {
             // A tracked local file is gated with `.percolator.json`, an untracked one by its own pin (#517); the fallback,
             // when it's the source, always applies.
             let localGate = read.localTracked ? read.trust.shared : read.trust.local
-            var userApplied = local == nil || !gated || !(key.isMergeQueueKey && read.localTracked) && localGate.honoured
+            var userApplied = local == nil || !(key.isMergeQueueKey && read.localTracked) && (!gated || localGate.honoured)
             // A stripped local value lets the fallback apply (the merge's next layer): that's the User value shown.
             if !userApplied, let value = fallback[key] {
                 user = Self.normalized(value, key)
@@ -229,6 +229,7 @@ actor ProjectSettingsService {
         case .idleCompaction: .bool(ResolvedConfig.defaultIdleCompaction)
         case .autoResumeOnLimit: .bool(ResolvedConfig.defaultAutoResumeOnLimit)
         case .setupWait: .bool(false)
+        case .mergeQueueUpdatesFolder: .bool(true)
         case .setupCopy, .setupLink: .strings([])
         default: nil
         }
@@ -278,6 +279,7 @@ extension PercolatorConfig {
         case .teardownCommand: worktrees?.teardown?.command.map { .string($0) }
         case .mergeQueueVerify: mergeQueue?.verify.map { .string($0) }
         case .mergeQueueLanded: mergeQueue?.landed.map { .string($0) }
+        case .mergeQueueUpdatesFolder: mergeQueue?.updateProjectFolder.map { .bool($0) }
         }
     }
 }

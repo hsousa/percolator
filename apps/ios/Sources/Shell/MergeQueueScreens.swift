@@ -39,12 +39,14 @@ extension EnvironmentValues {
         MergeQueueActions(
             open: open, log: scene.showLog, remove: remove,
             pause: { send { try await $0.pauseMergeQueue(project) } },
-            resume: { send { try await $0.resumeMergeQueue(project) } })
+            resume: { send { try await $0.resumeMergeQueue(project) } },
+            updateFolder: { force in await send { try await $0.updateProjectFolder(project, force: force) }.value })
     }
 
     private func remove(_ landing: SessionLanding) { send { try await $0.removeFromMergeQueue(landing) } }
 
-    private func send(_ request: @escaping @MainActor (DaemonStore) async throws -> Void) {
+    @discardableResult
+    private func send(_ request: @escaping @MainActor (DaemonStore) async throws -> Void) -> Task<Void, Never> {
         Task { [store, scene] in
             do { try await request(store) } catch { scene.showError(ErrorMessage.text(for: error)) }
         }

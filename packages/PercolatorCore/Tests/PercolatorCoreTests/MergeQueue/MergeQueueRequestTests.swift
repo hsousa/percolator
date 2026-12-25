@@ -99,6 +99,7 @@ import Testing
             .mergeQueueAnswerConsent(answer), .mergeQueueForgetConsent(ProjectTarget(projectID: rig.project)),
             .mergeQueueResume(ProjectTarget(projectID: rig.project)),
             .mergeQueueSetArchiveWhenLanded(MergeQueueArchiveParams(sessionID: rig.session.id, archives: true)),
+            .mergeQueueUpdateFolder(MergeQueueUpdateFolderParams(projectID: rig.project, force: true)),
         ]
         for request in person {
             #expect(PersonOnly.candidate(request) == .answer, "\(request.method)")
@@ -114,6 +115,17 @@ import Testing
         // Holding back is open to every client.
         #expect(PersonOnly.candidate(.mergeQueuePause(ProjectTarget(projectID: rig.project))) == nil)
         #expect(PersonOnly.candidate(.mergeQueueRemove(MergeQueueRemoveParams(sessionID: rig.session.id))) == nil)
+    }
+
+    @Test func thePersonUpdatesTheProjectFolderOnceItIsApproved() async throws {
+        let rig = try await Rig.make()
+        defer { Task { await rig.queue.stop() } }
+        let update = Request.mergeQueueUpdateFolder(MergeQueueUpdateFolderParams(projectID: rig.project))
+        #expect(code(await rig.person(update)) == .invalidRequest)
+        try await rig.merge.approveForTesting(rig.project, target: rig.queue.target, verify: nil)
+        try await rig.queue.moveMain(["x.txt": "x\n"])
+        #expect(await rig.person(update) == .accepted)
+        #expect(try await rig.queue.revision("HEAD", in: rig.queue.f.repo) == rig.queue.tip())
     }
 
     /// Its commands are what stands before a push: changing them is the person's, by whatever route.

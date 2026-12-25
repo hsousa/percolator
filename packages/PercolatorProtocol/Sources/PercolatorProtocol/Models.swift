@@ -560,7 +560,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
     /// A daemon-set grant: this session's plans are approved without asking (`PlanApproval.allow`, most specific layer).
     /// Set only by the daemon (a scheduled run, #383), never by a request. Added in 152 (#1069).
     public var spawnGrant: PlanApproval?
-    /// A root session's `HEAD` commit when it was created (#1154): its Diff tab's Session scope starts there. Nil for a
+    /// A root session's `HEAD` commit when it was created (#1154), moved along when the merge queue updates the folder (#1605): its Diff tab's Session scope starts there. Nil for a
     /// worktree session (its base ref's merge-base), a repository without commits, or a session made before 166. Set only
     /// by the daemon; anything but a full commit id (`DiffCommit.isValidSHA`) decodes nil. Added in 166.
     public var startHead: String?

@@ -9,6 +9,10 @@ public struct MergeQueueSettings: Equatable, Sendable {
     public let landed: String
     /// What the person approved; nil: nothing lands.
     public let consent: MergeQueueConsent?
+    /// Whether the project folder follows the branch (#1605): the person's own, else the branch's, else the global one, else on.
+    public let updatesProjectFolder: Bool
+    /// What applies without the person's own.
+    private let updatesWithoutUser: Bool
     let settings: ProjectSettings?
     /// What the branch work lands on shares; nil: not known.
     let onBranch: MergeQueueCommands?
@@ -20,6 +24,10 @@ public struct MergeQueueSettings: Equatable, Sendable {
         landed = WorktreeSetupSettings.written(.mergeQueueLanded, in: settings)
         consent = queue?.consent
         onBranch = queue?.shared
+        let folder = settings[.mergeQueueUpdatesFolder]
+        let shared = queue?.shared.map { $0.updatesProjectFolder } ?? folder.shared?.boolValue
+        updatesWithoutUser = shared ?? folder.inherited?.boolValue ?? true
+        updatesProjectFolder = (folder.userApplied ? folder.user?.boolValue : nil) ?? updatesWithoutUser
     }
 
     /// The person's own command waits for the project's commands to be trusted. One in a repository file never does: it
@@ -29,11 +37,11 @@ public struct MergeQueueSettings: Equatable, Sendable {
         return settings[key].user != nil && !settings[key].userApplied
     }
 
-    /// The branch whose Shared command isn't the project folder's (ADR 0063): only the branch's is used.
+    /// The branch whose Shared value isn't the project folder's (ADR 0063): only the branch's is used.
     public struct BranchDifference: Equatable, Sendable {
         public let branch: String
         /// The branch's; nil: it shares none. Untrusted text.
-        public let command: String?
+        public let value: String?
         /// The folder has one, waiting to get there.
         public let isPending: Bool
     }
@@ -44,10 +52,21 @@ public struct MergeQueueSettings: Equatable, Sendable {
         guard let consent, let onBranch, entry.user == nil || !entry.userApplied else { return nil }
         // A local file git tracks is the repository's too.
         let inFolder = settings?.localFileTracked == true ? entry.user ?? entry.shared : entry.shared
-        let folder = inFolder?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let branch = key == .mergeQueueLanded ? onBranch.landed : onBranch.verify
+        let folder = inFolder?.scopeDisplay.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let branch = switch key {
+        case .mergeQueueLanded: onBranch.landed
+        case .mergeQueueUpdatesFolder: onBranch.updatesProjectFolder.map { ProjectSettingValue.bool($0).scopeDisplay }
+        default: onBranch.verify
+        }
         guard folder != branch ?? "" else { return nil }
-        return BranchDifference(branch: consent.destination.branch, command: branch, isPending: !folder.isEmpty)
+        return BranchDifference(branch: consent.destination.branch, value: branch, isPending: !folder.isEmpty)
+    }
+
+    /// The toggle's edit. Nil when nothing would change. Not `SettingWrite.edit`: that compares with the project folder's
+    /// Shared value, which isn't the one that applies.
+    public func updatesFolderWrite(_ isOn: Bool) -> SettingWrite? {
+        guard isOn != updatesProjectFolder else { return nil }
+        return SettingWrite(key: .mergeQueueUpdatesFolder, user: isOn == updatesWithoutUser ? .remove : .set(.bool(isOn)))
     }
 
     /// A field's commit, as `WorktreeSetupSettings.commandWrite`.

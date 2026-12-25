@@ -237,9 +237,9 @@ import PercolatorProtocol
             return MergeQueueSettings(project: project, queue: queue).branchDifference(key)
         }
         let new = ProjectSettingEntry(shared: .string("new\n"))
-        #expect(difference(new, branch: MergeQueueCommands(verify: "old")) == .init(branch: "main", command: "old", isPending: true))
-        #expect(difference(new, branch: MergeQueueCommands(landed: "old")) == .init(branch: "main", command: nil, isPending: true))
-        #expect(difference(nil, branch: MergeQueueCommands(landed: "old"), key: .mergeQueueLanded) == .init(branch: "main", command: "old", isPending: false))
+        #expect(difference(new, branch: MergeQueueCommands(verify: "old")) == .init(branch: "main", value: "old", isPending: true))
+        #expect(difference(new, branch: MergeQueueCommands(landed: "old")) == .init(branch: "main", value: nil, isPending: true))
+        #expect(difference(nil, branch: MergeQueueCommands(landed: "old"), key: .mergeQueueLanded) == .init(branch: "main", value: "old", isPending: false))
         #expect(difference(new, branch: MergeQueueCommands(verify: "new")) == nil && difference(nil, branch: MergeQueueCommands()) == nil)
         // Not known: an older daemon, nothing approved. The person's own goes before both, once it applies.
         #expect(difference(new, branch: nil) == nil && difference(new, branch: MergeQueueCommands(), consented: false) == nil)
@@ -249,6 +249,33 @@ import PercolatorProtocol
         mine.userApplied = false
         #expect(difference(mine, branch: MergeQueueCommands()) != nil)
         #expect(difference(mine, branch: MergeQueueCommands())?.isPending == true)
+    }
+
+    /// #1605: the person's own, else the branch's, else on; the project folder's file only while the branch isn't known.
+    @Test func theFolderFollowsUnlessTurnedOff() {
+        func settings(_ entry: ProjectSettingEntry?, branch: MergeQueueCommands? = nil) -> MergeQueueSettings {
+            var project = Fixtures.project("p")
+            project.settings = ProjectSettings(entries: entry.map { [.mergeQueueUpdatesFolder: $0] } ?? [:])
+            let main = MergeQueueDestination(remote: "origin", url: "u", branch: "main")
+            let consent = MergeQueueConsent(destination: main, verify: nil, approvedAt: Date(timeIntervalSince1970: 0))
+            return MergeQueueSettings(project: project, queue: ProjectMergeQueue(projectID: project.id, consent: consent, shared: branch))
+        }
+        let sharedOff = ProjectSettingEntry(shared: .bool(false)), mineOff = ProjectSettingEntry(user: .bool(false), userApplied: true)
+        var onBranchOff = MergeQueueCommands()
+        onBranchOff.updatesProjectFolder = false
+        #expect(settings(nil).updatesProjectFolder && !settings(mineOff).updatesProjectFolder && !settings(sharedOff).updatesProjectFolder)
+        #expect(settings(sharedOff, branch: MergeQueueCommands()).updatesProjectFolder && !settings(nil, branch: onBranchOff).updatesProjectFolder)
+        #expect(!settings(mineOff, branch: MergeQueueCommands()).updatesProjectFolder)
+        #expect(settings(sharedOff, branch: MergeQueueCommands()).branchDifference(.mergeQueueUpdatesFolder)
+            == .init(branch: "main", value: nil, isPending: true))
+        #expect(settings(nil, branch: onBranchOff).branchDifference(.mergeQueueUpdatesFolder) == .init(branch: "main", value: "Off", isPending: false))
+        func write(_ change: SettingChange) -> SettingWrite { SettingWrite(key: .mergeQueueUpdatesFolder, user: change) }
+        #expect(settings(nil).updatesFolderWrite(false) == write(.set(.bool(false))) && settings(nil).updatesFolderWrite(true) == nil)
+        #expect(settings(mineOff).updatesFolderWrite(true) == write(.remove))
+        // Off on the branch, which the folder doesn't have yet: the folder's file isn't what is compared with.
+        #expect(settings(nil, branch: onBranchOff).updatesFolderWrite(true) == write(.set(.bool(true))))
+        let globalOff = settings(ProjectSettingEntry(inherited: .bool(false)), branch: MergeQueueCommands())
+        #expect(!globalOff.updatesProjectFolder && globalOff.updatesFolderWrite(true) == write(.set(.bool(true))))
     }
 
     /// Only the person's own file waits for the trust sheet.
@@ -266,7 +293,7 @@ import PercolatorProtocol
             shared: MergeQueueCommands(verify: "make check"))
         let tracked = MergeQueueSettings(project: project, queue: queue)
         #expect(!tracked.isWithheld(.mergeQueueVerify), "a tracked local file is the repository's")
-        #expect(tracked.branchDifference(.mergeQueueVerify) == .init(branch: "main", command: "make check", isPending: true))
+        #expect(tracked.branchDifference(.mergeQueueVerify) == .init(branch: "main", value: "make check", isPending: true))
     }
 
     /// The folder's Shared command isn't what runs: typing the same text still makes it the person's.

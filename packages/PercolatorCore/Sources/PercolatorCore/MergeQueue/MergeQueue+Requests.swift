@@ -37,7 +37,8 @@ extension MergeQueue {
             projectID: id, pause: queue.record.pause.map(Self.shown), consent: queue.record.consent.map { $0.shown(settings[$0.target]) },
             request: consentRequest(queue, settings), entries: live.map(\.shown),
             recent: past.prefix(ProjectMergeQueue.maxRecent).map(\.shown),
-            shared: queue.record.consent.flatMap { settings[$0.target]?.shared })
+            shared: queue.record.consent.flatMap { settings[$0.target]?.shared },
+            folder: queue.record.consent.flatMap { _ in folders[id]?.shown })
     }
 
     /// Entries in the queue in landing order, the running one first, and those that left it, newest first.

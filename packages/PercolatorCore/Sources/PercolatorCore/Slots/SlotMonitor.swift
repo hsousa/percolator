@@ -498,14 +498,17 @@ actor SlotMonitor: SlotSubscribing {
             failure: "Couldn't write the slot priority")
     }
 
-    /// Whether a build of `checkout` (canonical) is queued or running now; false when the queue can't be read.
-    func hasBuild(in checkout: String) async -> Bool {
+    /// Whether a build of `checkout` (canonical), and of none of `others` inside it, is queued or running now; false when the
+    /// queue can't be read.
+    func hasBuild(in checkout: String, except others: [String] = []) async -> Bool {
         let tickets = await ticketWorktrees() ?? []
         guard !tickets.isEmpty else { return false }
         return (try? await onIO {
             let ignoresCase = URL(fileURLWithPath: checkout, isDirectory: true).isOnCaseInsensitiveVolume
-            return tickets.contains {
-                Confinement.isInside(URL(fileURLWithPath: $0.worktree, isDirectory: true).canonicalized.path, checkout, caseInsensitive: ignoresCase)
+            return tickets.contains { ticket in
+                let path = URL(fileURLWithPath: ticket.worktree, isDirectory: true).canonicalized.path
+                return Confinement.isInside(path, checkout, caseInsensitive: ignoresCase)
+                    && !others.contains { Confinement.isInside(path, $0, caseInsensitive: ignoresCase) }
             }
         }) ?? false
     }

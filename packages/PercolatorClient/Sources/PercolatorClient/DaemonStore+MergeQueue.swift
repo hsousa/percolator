@@ -68,6 +68,15 @@ extension DaemonStore {
         try await sendToQueue(.mergeQueueForgetConsent(ProjectTarget(projectID: project)))
     }
 
+    /// Whether the connected daemon keeps the project folder up to date (#1605).
+    public var supportsProjectFolderUpdate: Bool { supports(method: "mergeQueue.updateFolder") }
+
+    /// Brings the project folder up to the target branch now. `workRunning`: something runs there; `force` goes ahead
+    /// anyway. Every other refusal (its message says why) stands whatever `force` says. Person-only.
+    public func updateProjectFolder(_ project: ProjectID, force: Bool = false) async throws {
+        try await sendToQueue(.mergeQueueUpdateFolder(MergeQueueUpdateFolderParams(projectID: project, force: force)))
+    }
+
     /// Archive When Landed for the session's work in the queue. Person-only.
     public func setArchiveWhenLanded(_ session: SessionID, _ archives: Bool) async throws {
         try await sendToQueue(.mergeQueueSetArchiveWhenLanded(MergeQueueArchiveParams(sessionID: session, archives: archives)))

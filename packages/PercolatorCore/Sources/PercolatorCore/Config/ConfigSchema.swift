@@ -88,7 +88,7 @@ extension PercolatorConfig: ConfigTable {
 extension MergeQueueConfig: ConfigTable {
     static func schema(of key: CodingKeys) -> ConfigSchema {
         switch key {
-        case .verify, .landed: .value
+        case .verify, .landed, .updateProjectFolder: .value
         }
     }
 }

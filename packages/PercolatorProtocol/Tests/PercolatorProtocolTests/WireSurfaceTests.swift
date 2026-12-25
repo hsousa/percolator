@@ -62,7 +62,7 @@ import Testing
         case .mergeQueueLog: "mergeQueue.log"
         case .mergeQueueAnswerConsent: "mergeQueue.answerConsent"
         case .mergeQueueForgetConsent: "mergeQueue.forgetConsent"
-        case .mergeQueueSetArchiveWhenLanded: "mergeQueue.setArchiveWhenLanded"
+        case .mergeQueueSetArchiveWhenLanded: "mergeQueue.setArchiveWhenLanded" case .mergeQueueUpdateFolder: "mergeQueue.updateFolder"
         case .sessionRevokePlan: "session.revokePlan"
         case .sessionDetach: "session.detach"
         case .sessionStop: "session.stop"
@@ -685,6 +685,7 @@ import Testing
         234: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         235: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         236: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        237: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -1343,6 +1344,7 @@ import Testing
         234: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         235: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         236: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        237: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1605,6 +1607,7 @@ extension WireSurfaceTests {
         234: [64, 96, 96],
         235: [64, 96, 96],
         236: [64, 96, 96],
+        237: [64, 96, 96],
     ]
 }
 

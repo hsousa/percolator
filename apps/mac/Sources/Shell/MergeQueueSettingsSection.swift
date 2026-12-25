@@ -19,6 +19,25 @@ struct MergeQueueSettingsSection: View {
             command(
                 settings, title: "After Landing", prompt: "scripts/deploy.sh", current: settings.landed, key: .mergeQueueLanded,
                 id: "settings-merge-queue-landed")
+            if host.store.supportsProjectFolderUpdate {
+                ScopedSettingRow(title: "Update Project Folder", key: .mergeQueueUpdatesFolder, project: project, scene: scene, host: host) {
+                    Toggle("Update Project Folder", isOn: Binding(
+                        get: { settings.updatesProjectFolder },
+                        set: { isOn in
+                            guard let write = settings.updatesFolderWrite(isOn) else { return }
+                            Task { await save(write) }
+                        }))
+                        .toggleStyle(.switch)
+                        .accessibilityIdentifier("settings-merge-queue-update-folder")
+                }
+                .settingDetail {
+                    if let difference = settings.branchDifference(.mergeQueueUpdatesFolder) {
+                        Text(verbatim: MergeQueueWords.difference(difference)).accessibilityIdentifier("settings-merge-queue-update-folder-branch")
+                    } else {
+                        Text("Brings the project folder up to date after a landing, when nothing runs there and it has no work of its own.")
+                    }
+                }
+            }
             if let consent = settings.consent {
                 LabeledContent("Lands On") {
                     HStack(spacing: Spacing.m) {
@@ -66,6 +85,7 @@ struct MergeQueueSettingsSection: View {
     }
 
     /// A field's edit: false when refused (shown in the window's alert).
+    @discardableResult
     private func save(_ write: SettingWrite) async -> Bool {
         do {
             _ = try await host.store.updateProjectSetting(project.id, write)

@@ -100,12 +100,13 @@ A project's `.claude/settings.json` and `.mcp.json` are approved on their own. P
 
 ## Merge queue
 
-`mergeQueue`: how the project's [merge queue](/percolator/docs/guides/merge-queue/) checks work. Both keys are commands and need your approval. The shared file's are read from the branch work lands on, as it is on the remote, never from your project folder or a session's branch. In the app they are in the project's settings, under **Merge Queue**.
+`mergeQueue`: how the project's [merge queue](/percolator/docs/guides/merge-queue/) checks work and what follows a landing. `verify` and `landed` are commands and need your approval. The shared file's values are read from the branch work lands on, as it is on the remote, never from your project folder or a session's branch. In the app they are in the project's settings, under **Merge Queue**.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `verify` | string | Must succeed before anything is pushed. It replaces the command you approved, and agents can't propose another. |
 | `landed` | string | Runs after each landing, at the landed commit. It can run twice for one landing, so make that safe. |
+| `updateProjectFolder` | boolean | Whether your project folder is [brought up to date](/percolator/docs/guides/merge-queue/#keep-the-project-folder-up-to-date) with the branch after a landing. On by default. |
 
 ## Agent
 

@@ -44,6 +44,23 @@ import Testing
         #expect(await f.manager.landingSettings(project.id, files: [])?.verify == nil)
     }
 
+    /// #1605: an ordinary setting, also for an agent; the folder's `.percolator.json` has no say until its branch has it.
+    @Test func followingTheBranchIsAnOrdinarySetting() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await repoProject(f)
+        let key = ProjectSettingKey.mergeQueueUpdatesFolder
+        #expect(await f.store.project(project.id)?.settings?[key] == ProjectSettingEntry(inherited: .bool(true)))
+        await #expect(throws: ProtocolError.self) { _ = try await f.update(project, key, user: .set(.string("no"))) }
+        let session = try await f.rootSession(in: project.id, named: "a")
+        _ = try await f.manager.agentProjectSettings(session: session.id, changes: [key: .set(.bool(false))], shared: false)
+        #expect(await f.store.project(project.id)?.settings?[key] == ProjectSettingEntry(user: .bool(false), inherited: .bool(true)))
+        #expect(await f.manager.landingSettings(project.id, files: [MergeQueueConfig(updateProjectFolder: true)])?.updatesProjectFolder == false)
+        let shared = try await f.update(project, key, user: .remove, shared: .set(.bool(false)))
+        #expect(shared.settings?[key] == ProjectSettingEntry(shared: .bool(false), sharedApplied: false, inherited: .bool(true)))
+        #expect(await f.manager.landingSettings(project.id, files: [])?.updatesProjectFolder == true)
+    }
+
     /// #1600: an unapproved command of the project folder's file, moved to the person's, still waits for their trust; one
     /// they allowed on the queue's card doesn't.
     @Test func movingTheFoldersCommandNeverApprovesIt() async throws {
@@ -69,8 +86,8 @@ import Testing
         let folder = f.temp.url.appending(path: "plain", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let project = try await f.manager.addProject(path: folder.path)
-        for key in [ProjectSettingKey.mergeQueueVerify, .mergeQueueLanded] {
-            await #expect(throws: ProtocolError.self) { _ = try await f.update(project, key, user: .set(.string("make"))) }
+        for (key, value) in [(ProjectSettingKey.mergeQueueVerify, .string("make")), (.mergeQueueLanded, .string("make")), (.mergeQueueUpdatesFolder, ProjectSettingValue.bool(false))] {
+            await #expect(throws: ProtocolError.self) { _ = try await f.update(project, key, user: .set(value)) }
         }
         let session = try await f.rootSession(in: project.id, named: "a")
         let queue = MergeQueue(

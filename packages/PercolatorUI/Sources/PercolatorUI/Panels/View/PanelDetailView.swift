@@ -5,19 +5,21 @@ import SwiftUI
 /// A row's detail or a body detail: one of detail, form, empty, loading or error (spec "Detail").
 struct PanelDetailNode: View {
     let node: PanelNode
+    /// The row or card whose detail this is; nil = the body.
+    var owner: String?
     let runner: PanelActionRunner
 
     var body: some View {
         switch node {
         case .detail(let detail):
             ScrollView {
-                PanelDetailContent(detail: detail, runner: runner, summary: false)
+                PanelDetailContent(detail: detail, owner: owner, runner: runner, summary: false)
                     .frame(maxWidth: ContentWidth.statePanel * 2, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .accessibilityIdentifier(PanelIDs.detail)
         case .form(let form): PanelFormView(form: form, runner: runner)
-        case .empty, .loading, .error: PanelStateView(node: node, runner: runner)
+        case .empty, .loading, .error: PanelStateView(node: node, owner: owner, runner: runner)
         case .list, .grid, .board, .unknown: PanelUnknownPlaceholder()
         }
     }
@@ -36,6 +38,7 @@ struct PanelLoadingContent: View {
 /// actions wrapping onto lines. `summary` (a list header): no paragraph.
 struct PanelDetailContent: View {
     let detail: PanelDetail
+    var owner: String?
     let runner: PanelActionRunner
     let summary: Bool
     @Environment(\.panelGeometry) private var geometry
@@ -52,7 +55,8 @@ struct PanelDetailContent: View {
             if let actions = detail.actions, !actions.isEmpty {
                 PanelWrap(spacing: Spacing.m) {
                     ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
-                        PanelActionButton(action: action, id: PanelIDs.detailAction(index, summary: summary),
+                        let id = PanelIDs.detailAction(index, summary: summary)
+                        PanelActionButton(action: action, id: id, key: PanelIDs.actKey(id, owner: owner),
                                           rows: PanelListRules.detailActionRows(selection: runner.model.selection, summary: summary),
                                           runner: runner)
                     }

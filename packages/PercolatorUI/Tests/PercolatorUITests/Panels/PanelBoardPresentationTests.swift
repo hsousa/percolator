@@ -118,12 +118,65 @@ import SwiftUI
         {"id":"t","title":"Fix","actions":[{"title":"Off","disabled":true,"action":{"verb":"copy","text":"x"}},
           {"title":"Open","action":{"verb":"open.url","url":"https://x"}}]}
         """#)
-        #expect(PanelBoardRules.tap(on: tile) == .run(index: 1))
+        #expect(PanelBoardRules.tap(on: tile, isCard: true) == .run(index: 1))
+        #expect(PanelBoardRules.tap(on: tile, isCard: false) == .run(index: 1))
         var disabled = tile
         disabled.disabled = true
-        #expect(PanelBoardRules.tap(on: disabled) == PanelRowTap.none)
+        #expect(PanelBoardRules.tap(on: disabled, isCard: true) == PanelRowTap.none)
         let plain = try PanelPresentationTests.decode(PanelTile.self, #"{"id":"p","title":"Plain"}"#)
-        #expect(PanelBoardRules.tap(on: plain) == .select, "nothing to run: a tap only selects")
+        #expect(PanelBoardRules.tap(on: plain, isCard: true) == .select, "nothing to run: a tap only selects")
+    }
+
+    /// #1566: a card with a detail shows it, as a row does; a grid tile has none.
+    @Test func aTapOnACardWithADetailShowsItInsteadOfRunningItsAction() throws {
+        for detail in [#""detail":{"kind":"loading"}"#, #""lazyDetail":true"#] {
+            let card = try PanelPresentationTests.decode(
+                PanelTile.self, #"{"id":"c","title":"C",\#(detail),"actions":[{"title":"Open","action":{"verb":"refresh"}}]}"#)
+            #expect(PanelBoardRules.hasDetail(card: card))
+            #expect(PanelBoardRules.tap(on: card, isCard: true) == .select)
+            #expect(PanelBoardRules.tap(on: card, isCard: false) == .run(index: 0))
+            var disabled = card
+            disabled.disabled = true
+            #expect(PanelBoardRules.tap(on: disabled, isCard: true) == PanelRowTap.none)
+        }
+        let plain = try PanelPresentationTests.decode(PanelTile.self, #"{"id":"p","title":"P","lazyDetail":false}"#)
+        #expect(!PanelBoardRules.hasDetail(card: plain))
+    }
+
+    /// #1566: Space closes one card's detail; a click on it or another selection opens it again.
+    @Test func aClosedDetailOpensOnAClickOrAnotherSelection() {
+        var closed = PanelClosedDetail()
+        #expect(!closed.hides("a"))
+        closed.toggle("a")
+        #expect(closed.hides("a") && !closed.hides("b"))
+        closed.toggle("a")
+        #expect(!closed.hides("a"))
+        closed.toggle("a")
+        closed.selectionChanged(to: ["a"])
+        #expect(closed.hides("a"), "a redraw that keeps the selection keeps it closed")
+        closed.clicked()
+        #expect(!closed.hides("a"))
+        closed.toggle("a")
+        closed.selectionChanged(to: ["b"])
+        #expect(!closed.hides("a"))
+    }
+
+    /// Where a detail takes the board's place an arrow only selects, so the next arrow still reaches the board.
+    @Test func anArrowOpensADetailOnlyWhereTheBoardStays() {
+        for (placement, hides) in [(PanelDetailPlacement.beside, false), (.below, false), (.pushed, true)] {
+            var closed = PanelClosedDetail()
+            closed.toggle("a")
+            closed.arrow(to: "b", placement: placement)
+            closed.selectionChanged(to: ["b"])
+            #expect(closed.hides("b") == hides)
+            #expect(!closed.hides("a"))
+        }
+    }
+
+    /// A board beside its card's detail still shows a whole column, at the narrowest split.
+    @Test(arguments: [PanelGeometry.mac, .touch]) func aSplitBoardKeepsAWholeColumn(geometry: PanelGeometry) {
+        #expect(PanelListRules.detailPlacement(width: geometry.detailSplitMinWidth, geometry: geometry) == .beside)
+        #expect(geometry.detailSplitMinWidth - geometry.boardDetailWidth >= geometry.boardColumnWidth + 2 * geometry.boardColumnSpacing)
     }
 
     @Test func aDropTakesOnlyThisTabsCards() {

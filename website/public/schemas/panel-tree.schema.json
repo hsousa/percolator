@@ -903,6 +903,10 @@
           },
           "type" : "array"
         },
+        "detail" : {
+          "$ref" : "#/$defs/rowDetail",
+          "description" : "Cards only. Shown when the card is selected."
+        },
         "disabled" : {
           "type" : "boolean"
         },
@@ -911,6 +915,10 @@
         },
         "id" : {
           "type" : "string"
+        },
+        "lazyDetail" : {
+          "description" : "Cards only. The program draws the detail when the card is selected (a detail event with its id as row).",
+          "type" : "boolean"
         },
         "subtitle" : {
           "type" : "string"

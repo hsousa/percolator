@@ -55,7 +55,7 @@ public struct PanelGeometry: Equatable, Sendable {
     public var searchMaxWidth: CGFloat
     public var toolbarPadding: CGFloat
     public var detailPadding: CGFloat
-    /// Width from which a list shows the selected row's detail beside it rather than pushed (touch) or below (Mac).
+    /// Width from which a list or board shows the selected detail beside it rather than pushed (touch) or below (Mac).
     public var detailSplitMinWidth: CGFloat
     public var gridTileMinWidth: CGFloat
     public var gridSpacing: CGFloat
@@ -63,6 +63,8 @@ public struct PanelGeometry: Equatable, Sendable {
     public var boardLayout: BoardLayout
     public var boardColumnWidth: CGFloat
     public var boardColumnSpacing: CGFloat
+    /// A selected card's detail beside its board (#1566); the board keeps the rest and scrolls sideways.
+    public var boardDetailWidth: CGFloat = 360
     public var cardSpacing: CGFloat
     public var cardPadding: CGFloat
     /// `BaseTokens.cardCornerRadius` on both, the transcript cards' radius.

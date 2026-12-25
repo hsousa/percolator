@@ -19,6 +19,8 @@ public protocol PanelTabSource: AnyObject {
     /// +1 per adopted link (observed: a new link asks for the view again).
     var linkGeneration: Int { get }
     func supports(method: String) -> Bool
+    /// The daemon loads a detail again without running the answer's `then` (`PanelUserInput.reloadDetail`).
+    var reloadsPanelDetails: Bool { get }
     func session(_ id: SessionID) -> Session?
     /// The host's projects (a project pick names them).
     var projects: [Project] { get }
@@ -30,7 +32,9 @@ public protocol PanelTabSource: AnyObject {
     func refreshPanel(session: SessionID, tab: PanelTabID) async throws
 }
 
-extension DaemonStore: PanelTabSource {}
+extension DaemonStore: PanelTabSource {
+    public var reloadsPanelDetails: Bool { (peerProtocol ?? 0) >= ProtocolVersion.panelDetailReload }
+}
 
 /// What only the clicking device does after a click (#1424): set by the view hosting the tab (PercolatorUI's default
 /// copies to the platform pasteboard and selects the session in its scene).
@@ -77,7 +81,8 @@ public struct PanelProjectPick: Identifiable, Equatable, Sendable {
 /// (asked once on selection, `failed` with Retry when the act fails or the next tree still lacks it), card moves (shown at
 /// once, snapped back when the run fails, `PanelTabModel+Board`) and toolbar edits
 /// (shown at once; search debounced by `searchDebounce`; sent as the tab's stored state with the edits on top).
-/// Every act here comes from the person's own click (ADR 0050): nothing in a tree calls these by itself.
+/// Every act here comes from the person's own click (ADR 0050): nothing in a tree calls these by itself. The one exception
+/// runs no verb: a detail the tree dropped is loaded again (`reloadDetail`).
 @MainActor @Observable
 public final class PanelTabModel {
     public enum Phase: Equatable, Sendable {
@@ -93,8 +98,15 @@ public final class PanelTabModel {
         case failed(String)
     }
 
+    /// A detail as drawn: the program's node, the reason a lazy one didn't load (with Retry), or a spinner.
+    public enum ShownDetail: Equatable, Sendable {
+        case node(PanelNode)
+        case failed(String)
+        case loading
+    }
+
     public static let searchDebounce: Duration = .milliseconds(300)
-    public static let missingDetailMessage = String(localized: "The panel didn't draw this row's detail.")
+    public static let missingDetailMessage = String(localized: "The panel didn't draw this detail.")
 
     public let key: PanelTabKey
     public private(set) var view: PanelView? { didSet { syncLoading() } }
@@ -122,14 +134,19 @@ public final class PanelTabModel {
     private var busy: Set<String> = []
     private var checks: [String: Bool] = [:]
     private var checksInFlight: Set<String> = []
-    private var details: [String: DetailLoad] = [:]
+    /// Lazy details being loaded or failed, by row or card id (`PanelTabModel+Details`).
+    var details: [String: DetailLoad] = [:]
+    /// The selected row's or card's loaded lazy detail, shown while the tree leaves it out.
+    var keptDetail: KeptDetail?
+    /// The lazy rows and cards whose detail the shown tree brought: missing in the tree before it.
+    @ObservationIgnored var detailsGained: Set<String> = []
     /// Card moves shown before the tree has them (`PanelTabModel+Board`), oldest first.
     var pendingMoves: [PendingMove] = []
     @ObservationIgnored var nextMoveID = 0
     /// +1 per new tree or run end `apply` settled on: a move answered after one already came settles at once.
     @ObservationIgnored var viewSettles = 0
-    /// Rows whose detail act answered: the next newer tree resolves them.
-    @ObservationIgnored private var detailsAnswered: [String: Date?] = [:]
+    /// Rows and cards whose detail act answered: the next newer tree resolves them.
+    @ObservationIgnored var detailsAnswered: [String: Date?] = [:]
     private var edits: [String: JSONValue] = [:]
     /// Form values typed here, by form then field id (`.null`: cleared), until a submit's answer or cancel.
     var formEdits: [PanelFormKey: [String: JSONValue]] = [:]
@@ -140,7 +157,7 @@ public final class PanelTabModel {
     /// The form whose field has keyboard focus (set by the view): list keys leave typing alone.
     @ObservationIgnored public var editingForm: PanelFormKey?
 
-    @ObservationIgnored private let source: any PanelTabSource
+    @ObservationIgnored let source: any PanelTabSource
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let hold: TopicHold
     @ObservationIgnored private let reportLoading: ((Bool) -> Void)?
@@ -338,6 +355,7 @@ public final class PanelTabModel {
 
     private func apply(_ view: PanelView) {
         let previous = self.view?.updatedAt
+        if view.updatedAt != previous { detailsGained = Self.detailsGained(by: view.tree, since: tree) }
         self.view = view
         if customization != view.customization { customization = view.customization }
         if unanswered { unanswered = false }
@@ -346,16 +364,11 @@ public final class PanelTabModel {
         runSeen = view.running
         followOwnRun(view)
         guard view.updatedAt != previous || runEnded else { return }
-        let rows = Set((sections ?? []).flatMap { $0.allRows.map(\.id) })
         viewSettles += 1
         selection = liftingHiddenSelection(selection.intersection(selectableIDs))
         for id in checks.keys where !checksInFlight.contains(id) { checks[id] = nil }
         settleMoves()
-        for (id, answeredAt) in detailsAnswered where !view.running && (runEnded || view.updatedAt != answeredAt) {
-            detailsAnswered[id] = nil
-            details[id] = row(id)?.detail == nil && rows.contains(id) ? .failed(Self.missingDetailMessage) : nil
-        }
-        for (id, load) in details where load == .loading && row(id)?.detail != nil { details[id] = nil }
+        settleDetails(runEnded: runEnded)
         settleForms(runEnded: runEnded)
     }
 
@@ -411,37 +424,14 @@ public final class PanelTabModel {
         return lifted.union(selection.subtracting(Set((sections ?? []).flatMap { $0.allRows.map(\.id) })))
     }
 
-    /// Selects `rows`; one lazy-detail row without its detail asks the program for it (once until Retry).
+    /// Selects `rows`; one lazy row or card without its detail asks the program for it (once until Retry).
     public func select(_ rows: Set<String>) {
         selection = rows
-        guard rows.count == 1, let id = rows.first, let row = row(id), row.lazyDetail == true, row.detail == nil,
-              details[id] == nil else { return }
-        askDetail(id)
-    }
-
-    public func retryDetail(row id: String) {
-        details[id] = nil
-        askDetail(id)
-    }
-
-    private func askDetail(_ id: String) {
-        details[id] = .loading
-        let sentAt = view?.updatedAt
-        send(.detail(row: id)) { [weak self] error in
-            guard let self, self.details[id] == .loading else { return }
-            if let error {
-                self.details[id] = .failed(Self.message(error))
-            } else if self.treeArrived(since: sentAt) {
-                // The daemon answers after the run: its tree is usually here already.
-                self.details[id] = self.row(id)?.detail == nil && self.row(id) != nil ? .failed(Self.missingDetailMessage) : nil
-            } else {
-                self.detailsAnswered[id] = sentAt
-            }
-        }
+        askForSelectedDetail()
     }
 
     /// A tree newer than the one shown at `sentAt` is here and no run is going.
-    private func treeArrived(since sentAt: Date?) -> Bool {
+    func treeArrived(since sentAt: Date?) -> Bool {
         guard let view, !view.running else { return false }
         return view.updatedAt != sentAt
     }
@@ -608,6 +598,8 @@ public final class PanelTabModel {
             self.actsInFlight -= 1
             if let effect = acted?.effect, !self.stopped { self.perform(effect, key: clickKey, effects: effects) }
             done(failure)
+            // A click in a kept detail the tree no longer carries: load it again, so the next one runs.
+            if (failure as? ProtocolError)?.code == .panelActionGone, !self.stopped { self.reloadSelectedDetail() }
         }
     }
 

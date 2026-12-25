@@ -232,29 +232,3 @@ struct PanelNavigationSearch: ViewModifier {
         #endif
     }
 }
-
-/// A row's detail in place of the list (#1422, `PanelDetailPlacement.pushed`): a back bar naming the row, then the
-/// detail. Back clears the selection.
-struct PanelPushedDetail<Detail: View>: View {
-    let row: PanelRow
-    let back: () -> Void
-    @ViewBuilder let detail: Detail
-    @Environment(\.panelGeometry) private var geometry
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: Spacing.s) {
-                Button(action: back) {
-                    Label(String(localized: "Back", bundle: #bundle), systemImage: "chevron.backward")
-                        .frame(minHeight: geometry.minHitTarget)
-                        .contentShape(.rect)
-                }
-                .accessibilityIdentifier("panel-detail-back")
-                Text(row.title).font(.headline).lineLimit(1).frame(maxWidth: .infinity, alignment: .trailing)
-            }
-            .padding(.horizontal, geometry.toolbarPadding)
-            Divider()
-            detail.frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-}

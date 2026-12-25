@@ -76,12 +76,38 @@ public enum PanelBoardRules {
 }
 
 extension PanelBoardRules {
-    /// A touch tap on a tile or card (spec "Click and tap"; neither has a detail): runs its first enabled action, else
-    /// selects it; a disabled one does nothing.
-    public static func tap(on tile: PanelTile) -> PanelRowTap {
+    /// A card shows a detail: its own, or one asked for on selection. A grid tile never does.
+    public static func hasDetail(card: PanelTile) -> Bool { card.detail != nil || card.lazyDetail == true }
+
+    /// A touch tap on a tile or card (spec "Click and tap"): a card with a detail shows it; else the first enabled
+    /// action runs, else it is selected; a disabled one does nothing.
+    public static func tap(on tile: PanelTile, isCard: Bool) -> PanelRowTap {
         guard tile.disabled != true else { return .none }
+        if isCard, hasDetail(card: tile) { return .select }
         if let (_, index) = primaryAction(of: tile) { return .run(index: index) }
         return .select
+    }
+}
+
+/// The selected card whose detail stays closed (client-only): Space closed it, or an arrow only selected it where a detail
+/// takes the board's place. Another selection, or a click on the card itself, opens the detail again.
+public struct PanelClosedDetail: Equatable, Sendable {
+    public private(set) var card: String?
+
+    public init() {}
+
+    public func hides(_ card: String) -> Bool { self.card == card }
+
+    /// Space on the selected card.
+    public mutating func toggle(_ card: String) { self.card = hides(card) ? nil : card }
+
+    /// An arrow is about to select `card`: pushed, its detail would take the board, and its keys, away.
+    public mutating func arrow(to card: String, placement: PanelDetailPlacement) { self.card = placement == .pushed ? card : nil }
+
+    public mutating func clicked() { card = nil }
+
+    public mutating func selectionChanged(to selection: Set<String>) {
+        if let card, selection != [card] { self.card = nil }
     }
 }
 

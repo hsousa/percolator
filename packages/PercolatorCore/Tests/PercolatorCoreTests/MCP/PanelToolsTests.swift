@@ -288,6 +288,14 @@ import PercolatorProtocol
         #expect(PanelOutline.lines(others) == [
             "panelAPI 1", "board (move callback \"mv\")", "  column \"c\" \"Todo\" (1 card)", "    card \"k\" \"K\"",
         ])
+        let details = try Self.tree(#"""
+            {"panelAPI":1,"body":{"kind":"board","columns":[{"id":"c","title":"Todo","cards":[
+              {"id":"k","title":"K","detail":{"kind":"detail","text":"body"}},{"id":"l","title":"L","lazyDetail":true}]}]}}
+            """#)
+        #expect(PanelOutline.lines(details) == [
+            "panelAPI 1", "board", "  column \"c\" \"Todo\" (2 cards)", "    card \"k\" \"K\"", "      detail:", "        detail",
+            "          text \"body\"", "    card \"l\" \"L\" (lazy detail)",
+        ])
         let form = try Self.tree(#"""
             {"panelAPI":1,"body":{"kind":"form","id":"f","fields":[{"kind":"text","id":"n","label":"Name","required":true,"value":"x"}],
              "submit":{"title":"Go","action":{"verb":"callback","id":"go"}}}}

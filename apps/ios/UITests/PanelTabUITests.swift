@@ -328,4 +328,27 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
         element(app, "panel-tile-t1").press(forDuration: 1.2)
         XCTAssertTrue(app.collectionViews.buttons["Archive"].waitForExistence(timeout: 5), "the long-press menu lacks the tile's action")
     }
+
+    /// #1566: a tap on a card with a detail pushes it instead of running its action; Back returns to the same column.
+    func testATapOnACardPushesItsDetailAndBackReturnsToItsColumn() async throws {
+        let tree = #"""
+            {"panelAPI":1,"badge":{"text":"3"},"body":{"kind":"board","columns":[
+              {"id":"todo","title":"To do","cards":[{"id":"c1","title":"Write the spec"}]},
+              {"id":"doing","title":"Doing","cards":[
+                {"id":"d1","title":"Ship it","actions":[{"title":"Archive","action":{"verb":"callback","id":"archive"}}],
+                 "detail":{"kind":"detail","fields":[{"label":"Author","value":"sam"}],"text":"Steps"}}]}]}}
+            """#
+        let (app, fixture) = try await openPanel(tree: tree, firstRow: "panel-card-c1")
+        element(app, "panel-board-picker").buttons["Doing"].tap()
+        let card = element(app, "panel-card-d1")
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        card.tap()
+        XCTAssertTrue(element(app, "panel-detail-back").waitForExistence(timeout: 10), "the detail didn't push: \(app.debugDescription)")
+        XCTAssertTrue(element(app, "panel-detail-field-0").exists, app.debugDescription)
+        element(app, "panel-detail-back").tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 10), "Back didn't return to the card's column")
+        XCTAssertFalse(element(app, "panel-card-c1").exists, "Back returned to the first column")
+        let events = await callbacks(fixture)
+        XCTAssertTrue(events.isEmpty, "the tap ran the card's action")
+    }
 }

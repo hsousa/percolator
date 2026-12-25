@@ -16,6 +16,7 @@ import Testing
         var linkGeneration: Int { 0 }
         var projects: [Project] { [] }
         func supports(method: String) -> Bool { true }
+        var reloadsPanelDetails: Bool { true }
         func session(_ id: SessionID) -> Session? { nil }
         func panelViews() -> AsyncStream<PanelView> { AsyncStream { _ in } }
         func panelView(session: SessionID, tab: PanelTabID) async throws -> PanelView { view }
@@ -34,6 +35,16 @@ import Testing
         model.start()
         _ = await waitUntil { model.view != nil }
         return model
+    }
+
+    /// #1566: a detail's buttons share their ids with every other item's, so their marks go by the item too.
+    @Test func aDetailButtonsMarkIsItsOwnItems() async {
+        let id = PanelIDs.detailAction(0)
+        #expect(PanelIDs.actKey(id, owner: nil) == id)
+        let model = await model(acts: [PanelIDs.actKey(id, owner: "a"): .running])
+        #expect(model.isBusy(PanelIDs.actKey(id, owner: "a")))
+        #expect(!model.isBusy(PanelIDs.actKey(id, owner: "b")) && !model.isBusy(id))
+        await model.stop()
     }
 
     @Test func aRowOrTileMarksItsCheckElseItsCardElseItsFirstFailedAction() async {

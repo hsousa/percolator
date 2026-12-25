@@ -419,6 +419,16 @@ import PercolatorProtocol
         #expect(try effect(await act(rig, tab, .move(move))) == .copy("moved"))
     }
 
+    /// #1566: a client reloading a detail by itself is no click: the program draws it, its `then` never runs (ADR 0050).
+    @Test func aReloadedDetailIsDrawnButRunsNoThen() async throws {
+        let (rig, tab) = try await Self.opened()
+        defer { rig.f.temp.remove() }
+        try rig.write(Self.tree(then: #"{"verb":"copy","text":"detail"}"#), "callback.json")
+        #expect(try effect(await act(rig, tab, .reloadDetail(row: "r2"), key: nil)) == nil)
+        #expect(PanelFake.events(in: rig.data).last == .object(["kind": .string("detail"), "row": .string("r2")]))
+        #expect(code(await act(rig, tab, .reloadDetail(row: "r1"), key: nil)) == .panelActionGone, "r1's detail is here already")
+    }
+
     @Test func aDisabledRowsLazyDetailStillLoads() async throws {
         let (rig, tab) = try await opened { _ in
             #"{"panelAPI":1,"body":{"kind":"list","sections":[{"id":"s","rows":[{"id":"r","title":"R","disabled":true,"lazyDetail":true}]}]}}"#
@@ -426,6 +436,32 @@ import PercolatorProtocol
         defer { rig.f.temp.remove() }
         #expect(try effect(await act(rig, tab, .detail(row: "r"))) == nil)
         #expect(PanelFake.events(in: rig.data).last == .object(["kind": .string("detail"), "row": .string("r")]))
+    }
+
+    /// #1566: a card's lazy detail loads by its id (a disabled card's too), and what its own detail offers can be clicked.
+    @Test func aCardsLazyDetailAndItsDetailsActionsAreCarried() async throws {
+        let (rig, tab) = try await Self.opened(#"""
+        {"panelAPI":1,"body":{"kind":"board","columns":[{"id":"todo","title":"To do","cards":[
+          {"id":"lazy","title":"Lazy","lazyDetail":true},{"id":"off","title":"Off","disabled":true,"lazyDetail":true},
+          {"id":"open","title":"Open","detail":{"kind":"detail","actions":[{"title":"Copy","action":{"verb":"copy","text":"card"}}]}},
+          {"id":"reply","title":"Reply","detail":{"kind":"form","id":"f","fields":[],
+            "submit":{"title":"Send","action":{"verb":"callback","id":"send"}}}}]}]}}
+        """#)
+        defer { rig.f.temp.remove() }
+        #expect(code(await act(rig, tab, .detail(row: "open"))) == .panelActionGone, "its detail is here already")
+        #expect(code(await act(rig, tab, .detail(row: "gone"))) == .panelActionGone)
+        #expect(try effect(await click(rig, tab, Self.verb("copy", ["text": .string("card")]), rows: ["open"])) == .copy("card"))
+        #expect(code(await act(rig, tab, .submit(form: "f", action: Self.send, values: [:]))) == nil)
+        #expect(code(await act(rig, tab, .detail(row: "off"))) == nil)
+        #expect(code(await act(rig, tab, .detail(row: "lazy"))) == nil)
+        #expect(PanelFake.events(in: rig.data).last == .object(["kind": .string("detail"), "row": .string("lazy")]))
+    }
+
+    /// #1566: only cards have details: a grid tile's is never asked for.
+    @Test func aGridTilesLazyDetailIsRefused() async throws {
+        let (rig, tab) = try await Self.opened(#"{"panelAPI":1,"body":{"kind":"grid","tiles":[{"id":"t","title":"T","lazyDetail":true}]}}"#)
+        defer { rig.f.temp.remove() }
+        #expect(code(await act(rig, tab, .detail(row: "t"))) == .panelActionGone)
     }
 
     @Test func aBranchsLiveSessionIsReusedAndSessionOpenMakesAMissingBranch() async throws {

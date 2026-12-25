@@ -84,6 +84,8 @@ import PercolatorProtocol
             try refreshResult.get()
         }
 
+        var reloadsPanelDetails = true
+
         func supports(method: String) -> Bool { !refusedMethods.contains(method) }
     }
 

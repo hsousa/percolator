@@ -5,7 +5,9 @@ import SwiftUI
 /// A panel board (spec "Board"): columns side by side, scrolling sideways, cards stacked in each. Dragging a card onto a
 /// column or between cards moves it (`PanelTabModel.moveCard`: at once, snapped back when the run fails); a locked column
 /// or a disabled card refuses. Arrows move the selection, ⌥⌘←/→ move the selected card, ↵ runs its first action; every
-/// card has "Move to…" in its menu.
+/// card has "Move to…" in its menu. The selected card's detail (#1566) shows as a row's: beside the board (its own width),
+/// below it on a narrow Mac, in its place on a narrow touch pane; Space hides and shows it (there arrows only select). The keys belong to the board,
+/// never to its detail's fields.
 ///
 /// Drag (Mac): one reorder container over every column (`reorderable(collectionID:)` per column), items keyed by
 /// `PanelCardDrag` (tab + card), so a card from another panel tab is ignored. Touch (#1423): a long-press lifts a card
@@ -27,9 +29,15 @@ struct PanelBoardView: View {
     /// The page picked last (pages layout) and where it was then: a column gone from a new tree shows its neighbour.
     @State private var page: String?
     @State private var pageIndex: Int?
+    @State private var width: CGFloat = 0
+    @State private var closed = PanelClosedDetail()
+    /// The card a pushed detail's Back returns to: the rebuilt board scrolls to it once.
+    @State private var returnTo: String?
 
     private var model: PanelTabModel { runner.model }
     private var tab: String { String(describing: model.key.tab) }
+
+    private var placement: PanelDetailPlacement { PanelListRules.detailPlacement(width: width, geometry: geometry) }
 
     private var layout: PanelGeometry.BoardLayout {
         #if os(iOS)
@@ -41,24 +49,61 @@ struct PanelBoardView: View {
 
     var body: some View {
         if let board = model.board {
-            Group {
-                switch layout {
-                case .columns: columns(board)
-                case .pages: pages(board)
+            let shown = selectedCard(in: board).flatMap { closed.hides($0.id) || model.shownDetail(of: $0.id) == nil ? nil : $0 }
+            PanelDetailSplit(
+                placement: placement, title: shown?.title,
+                detailWidth: geometry.boardDetailWidth, back: back) {
+                ScrollViewReader { proxy in
+                    boardBody(board)
+                        .onAppear {
+                            guard let id = returnTo else { return }
+                            returnTo = nil
+                            focused = true
+                            proxy.scrollTo(PanelCardDragID(tab: tab, card: id), anchor: .center)
+                        }
+                        // A detail opening takes room from the board: its card stays in sight.
+                        .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+                            if let shown { proxy.scrollTo(PanelCardDragID(tab: tab, card: shown.id)) }
+                        }
                 }
+            } detail: {
+                if let shown { PanelItemDetail(id: shown.id, runner: runner).id(shown.id) }
             }
-            // Both layouts: an iPad keyboard drives a paged board (Split View) as the Mac drives columns.
-            .focusable()
-            .focusEffectDisabled()
-            .focused($focused)
-            .simultaneousGesture(TapGesture().onEnded { focused = true })
-            .onChange(of: focusRequest) { focused = true }
-            .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow]) { press in keyPress(press, board: board) }
-            .onKeyPress(.return) {
-                guard let card = selectedCard(in: board), let (action, index) = PanelBoardRules.primaryAction(of: card) else { return .ignored }
-                runner.perform(action, id: PanelIDs.action(card.id, index), rows: [card.id])
-                return .handled
+            .animation(Motion.toggle(reduceMotion: reduceMotion), value: shown != nil)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .onChange(of: model.selection) { closed.selectionChanged(to: model.selection) }
+        }
+    }
+
+    /// A pushed detail's Back: the selection clears, the board shows its page, scrolled to that card.
+    private func back() {
+        returnTo = model.selection.first
+        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { model.select([]) }
+    }
+
+    private func boardBody(_ board: PanelBoard) -> some View {
+        Group {
+            switch layout {
+            case .columns: columns(board)
+            case .pages: pages(board)
             }
+        }
+        // Both layouts: an iPad keyboard drives a paged board (Split View) as the Mac drives columns.
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .simultaneousGesture(TapGesture().onEnded { focused = true })
+        .onChange(of: focusRequest) { focused = true }
+        .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow]) { press in keyPress(press, board: board) }
+        .onKeyPress(.return) {
+            guard let card = selectedCard(in: board), let (action, index) = PanelBoardRules.primaryAction(of: card) else { return .ignored }
+            runner.perform(action, id: PanelIDs.action(card.id, index), rows: [card.id])
+            return .handled
+        }
+        .onKeyPress(.space) {
+            guard let card = selectedCard(in: board), PanelBoardRules.hasDetail(card: card) else { return .ignored }
+            withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { closed.toggle(card.id) }
+            return .handled
         }
     }
 
@@ -188,7 +233,9 @@ struct PanelBoardView: View {
 
     @ViewBuilder private func cardView(_ card: PanelTile?) -> some View {
         if let card {
-            PanelTileView(tile: card, style: .card, selected: model.selection.contains(card.id), runner: runner)
+            PanelTileView(tile: card, style: .card, selected: model.selection.contains(card.id), runner: runner) {
+                withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { closed.clicked() }
+            }
         }
     }
 
@@ -217,6 +264,7 @@ struct PanelBoardView: View {
             return .handled
         }
         guard let next = PanelBoardRules.next(from: selectedCard(in: board)?.id, arrow, in: board) else { return .ignored }
+        closed.arrow(to: next, placement: placement)
         model.select([next])
         return .handled
     }

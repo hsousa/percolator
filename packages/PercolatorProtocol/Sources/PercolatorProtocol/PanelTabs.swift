@@ -106,8 +106,8 @@ public struct PanelActParams: Codable, Hashable, Sendable {
     public var tabID: PanelTabID
     public var input: PanelUserInput
     /// What the click's progress is shown on (`PanelView.acts`): the clicked control's accessibility id
-    /// (`panel-action-<owner>-<n>`, `panel-toolbar-<id>`, `panel-check-<row>`, `panel-card-<card>`, …); a pick sends its
-    /// click's. Nil: not shown. Added in 207 (#1424).
+    /// (`panel-action-<owner>-<n>`, `panel-toolbar-<id>`, `panel-check-<row>`, `panel-card-<card>`, …), in a row's or
+    /// card's detail followed by `@` and that row's or card's id; a pick sends its click's. Nil: not shown. Added in 207 (#1424).
     public var key: String?
 
     public init(sessionID: SessionID, tabID: PanelTabID, input: PanelUserInput, key: String? = nil) {
@@ -216,8 +216,11 @@ public enum PanelUserInput: Hashable, Sendable {
     /// A row's checkbox flipped to `value`.
     case check(row: String, value: Bool, action: PanelVerb)
     case move(PanelMove)
-    /// A `lazyDetail` row was selected.
+    /// A `lazyDetail` row (or card, 234: `row` is its id) was selected.
     case detail(row: String)
+    /// The client loads a lazy detail again by itself: a new tree left out the one it shows. Nobody clicked, so the
+    /// daemon runs no `then` of the answer (ADR 0050). Sent from `ProtocolVersion.panelDetailReload` on (#1566).
+    case reloadDetail(row: String)
     /// The person's project for a `session.create` the daemon answered `pickProject` (`token`). Added in 207 (#1424).
     case pick(token: String, project: ProjectID)
 }
@@ -244,6 +247,8 @@ extension PanelUserInput: Codable {
             self = .move(try container.decode(PanelMove.self, forKey: .move))
         case "detail":
             self = .detail(row: try container.decode(String.self, forKey: .row))
+        case "reloadDetail":
+            self = .reloadDetail(row: try container.decode(String.self, forKey: .row))
         case "pick":
             self = .pick(token: try container.decode(String.self, forKey: .token), project: try container.decode(ProjectID.self, forKey: .project))
         default:
@@ -273,6 +278,9 @@ extension PanelUserInput: Codable {
             try container.encode(move, forKey: .move)
         case .detail(let row):
             try container.encode("detail", forKey: .kind)
+            try container.encode(row, forKey: .row)
+        case .reloadDetail(let row):
+            try container.encode("reloadDetail", forKey: .kind)
             try container.encode(row, forKey: .row)
         case .pick(let token, let project):
             try container.encode("pick", forKey: .kind)

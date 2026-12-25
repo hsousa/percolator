@@ -23,35 +23,14 @@ struct PanelListView: View {
     var body: some View {
         let rows = PanelListRules.visibleRows(list.sections, isCollapsed: { model.isCollapsed($0) }, isRowCollapsed: { model.isCollapsed($0) })
         let detailRow = detailHidden ? nil : PanelListRules.detailRow(selection: model.selection, in: rows)
-        let showsDetail = detailRow.map { $0.detail != nil || model.detailLoad(row: $0.id) != nil || $0.lazyDetail == true } ?? false
         let placement = PanelListRules.detailPlacement(width: width, geometry: geometry)
-        Group {
-            if placement == .pushed {
-                // The detail in the list's place (a hidden iOS List keeps its cells in the accessibility tree); Back
-                // scrolls the list back to the row it came from.
-                if showsDetail, !runner.selecting, let detailRow {
-                    PanelPushedDetail(row: detailRow, back: back) { detail(for: detailRow) }
-                        .transition(.move(edge: .trailing))
-                } else {
-                    listBody(rows)
-                }
-            } else if showsDetail, let detailRow {
-                if placement == .beside {
-                    HStack(spacing: 0) {
-                        listBody(rows).frame(minWidth: geometry.inlineRowMinWidth)
-                        Divider()
-                        detail(for: detailRow).frame(maxWidth: .infinity)
-                    }
-                } else {
-                    VStack(spacing: 0) {
-                        listBody(rows)
-                        Divider()
-                        detail(for: detailRow).frame(maxHeight: .infinity)
-                    }
-                }
-            } else {
-                listBody(rows)
-            }
+        // Edit mode never pushes a detail over the rows being picked.
+        let shown = detailRow.flatMap { model.shownDetail(of: $0.id) == nil || (placement == .pushed && runner.selecting) ? nil : $0 }
+        let showsDetail = shown != nil
+        PanelDetailSplit(placement: placement, title: shown?.title, contentMinWidth: geometry.inlineRowMinWidth, back: back) {
+            listBody(rows)
+        } detail: {
+            if let shown { PanelItemDetail(id: shown.id, runner: runner).id(shown.id) }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsDetail)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -81,18 +60,6 @@ struct PanelListView: View {
             runner.perform(action, id: PanelIDs.action(row.id, index), rows: [row.id])
         case .none:
             break
-        }
-    }
-
-    @ViewBuilder private func detail(for row: PanelRow) -> some View {
-        if let node = row.detail {
-            PanelDetailNode(node: node, runner: runner)
-        } else if case .failed(let message)? = model.detailLoad(row: row.id) {
-            PanelErrorContent(title: String(localized: "Couldn't load the detail", bundle: #bundle), message: message) {
-                model.retryDetail(row: row.id)
-            }
-        } else {
-            PanelLoadingContent()
         }
     }
 

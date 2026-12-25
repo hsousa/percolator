@@ -49,6 +49,9 @@ public enum PanelIDs {
         summary ? "panel-header-field-\(index)" : "panel-detail-field-\(index)"
     }
     public static func detailAction(_ index: Int, summary: Bool = false) -> String { action(summary ? "header" : "detail", index) }
+    /// The act key of a button in `owner`'s detail (a row's or card's id): its accessibility id names only its place, which
+    /// the next item's button shares. nil = a body's or header's button, its id alone.
+    public static func actKey(_ id: String, owner: String?) -> String { owner.map { "\(id)@\($0)" } ?? id }
     public static let empty = "panel-empty"
     public static let loading = "panel-loading"
     public static let error = "panel-error"
@@ -252,13 +255,13 @@ public struct PanelCompactToolbar: Equatable, Sendable {
     }
 }
 
-/// Where a list shows the selected row's detail (spec "Detail").
+/// Where a list or board shows the selected row's or card's detail (spec "Detail").
 public enum PanelDetailPlacement: Equatable, Sendable {
-    /// Beside the list (a split).
+    /// Beside the content (a split).
     case beside
-    /// Below the list (a narrow Mac region).
+    /// Below the content (a narrow Mac region).
     case below
-    /// In place of the list, with a way back (iPhone, a narrow iPad pane).
+    /// In place of the content, with a way back (iPhone, a narrow iPad pane).
     case pushed
 }
 

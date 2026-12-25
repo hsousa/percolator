@@ -113,7 +113,7 @@ extension PanelTabModel {
             }
         }
         for (key, fields) in formEdits {
-            guard let form = forms[key] ?? (sheetKey == key ? sheet : nil) else {
+            guard let form = forms[key] ?? (sheetKey == key ? sheet : nil) ?? keptForm(key) else {
                 if !submitting.contains(key) { formEdits[key] = nil }
                 continue
             }
@@ -123,6 +123,12 @@ extension PanelTabModel {
     }
 
     // MARK: Helpers
+
+    /// The form of a kept lazy detail (`PanelTabModel+Details`): still on screen while the tree leaves it out.
+    private func keptForm(_ key: PanelFormKey) -> PanelForm? {
+        guard case .form(let form)? = keptDetail?.node, PanelFormKey(form) == key else { return nil }
+        return form
+    }
 
     /// The value a submit sends for a field: what it shows, a date only when it reads as one. nil = empty.
     private func submitted(_ input: PanelInput, in form: PanelForm) -> JSONValue? {
@@ -158,7 +164,10 @@ extension PanelTabModel {
                 }
             case .detail(let detail)?: visit(detail.actions)
             case .grid(let grid)?: for tile in grid.tiles { visit(tile.actions) }
-            case .board(let board)?: for card in board.columns.flatMap(\.cards) { visit(card.actions) }
+            case .board(let board)?: for card in board.columns.flatMap(\.cards) {
+                visit(card.actions)
+                visit(card.detail)
+            }
             case .empty(let empty)?: visit(empty.action.map { [$0] })
             default: break
             }

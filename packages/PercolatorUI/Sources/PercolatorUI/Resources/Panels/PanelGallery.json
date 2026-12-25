@@ -278,7 +278,7 @@
       "id": "board",
       "title": "Board",
       "covers": [ "board.column", "board.column.tinted", "board.column.empty", "board.column.limit", "board.column.locked",
-                  "board.card", "board.card.badges", "board.card.long", "board.move" ],
+                  "board.card", "board.card.badges", "board.card.long", "board.card.detail", "board.card.detail.lazy", "board.move" ],
       "tree": {
         "panelAPI": 1,
         "body": {
@@ -286,8 +286,10 @@
           "columns": [
             { "id": "todo", "title": "Todo", "tint": "#495057", "cards": [
               { "id": "c-1415", "title": "Panels: design system", "subtitle": "#1415", "icon": { "symbol": "circle" },
-                "badges": [ { "text": "P1", "tint": "#E8590C" }, { "text": "panels", "tint": "#7048E8" } ] },
-              { "id": "c-1416", "title": "A card whose title runs on for long enough to wrap onto three lines before it truncates with an ellipsis at the end", "subtitle": "#1416" }
+                "badges": [ { "text": "P1", "tint": "#E8590C" }, { "text": "panels", "tint": "#7048E8" } ],
+                "detail": { "kind": "detail", "title": "Panels: design system", "fields": [ { "label": "Author", "value": "sam" } ],
+                            "text": "Sizes, colours and states every panel component draws with." } },
+              { "id": "c-1416", "title": "A card whose title runs on for long enough to wrap onto three lines before it truncates with an ellipsis at the end", "subtitle": "#1416", "lazyDetail": true }
             ] },
             { "id": "doing", "title": "In progress", "tint": "#1C7ED6", "limit": 2, "cards": [
               { "id": "c-1", "title": "First" }, { "id": "c-2", "title": "Second" }, { "id": "c-3", "title": "Over the limit" }

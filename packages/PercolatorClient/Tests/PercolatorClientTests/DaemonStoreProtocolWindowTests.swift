@@ -45,6 +45,18 @@ import PercolatorProtocol
         #expect(store.peerProtocol == nil)
     }
 
+    /// #1566: only a daemon that runs no `then` for it is asked to load a detail again without a click.
+    @Test func aPanelsDetailIsReloadedFrom234On() async {
+        for (version, reloads) in [(ProtocolVersion.panelDetailReload - 1, false), (ProtocolVersion.current, true)] {
+            var welcome = Fixtures.welcome()
+            welcome.protocolVersion = version
+            let store = await connected(ScriptedLink(welcome: welcome), hook: false, newer: false)
+            #expect(store.reloadsPanelDetails == reloads)
+            await store.stop()
+            #expect(!store.reloadsPanelDetails, "not connected")
+        }
+    }
+
     @Test func anOlderLocalDaemonInTheWindowIsAskedOnceToRestartWhenIdle() async {
         let link = ScriptedLink(welcome: Fixtures.welcome(sessions: [Self.session(terminal: .exited)]))
         let store = await connected(link, hook: true, newer: true)

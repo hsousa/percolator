@@ -487,8 +487,14 @@ public struct PanelTile: Codable, Hashable, Sendable, Identifiable {
     public var accessories: [PanelAccessory]?
     public var actions: [PanelAction]?
     public var disabled: Bool?
+    /// Cards only (234, #1566), as a row's: one of detail, form, empty, loading or error.
+    public var detail: PanelNode?
+    /// Cards only (234, #1566): the program draws the detail when the card is selected (a `detail` input with its id).
+    public var lazyDetail: Bool?
 
-    private enum CodingKeys: String, CodingKey { case id, title, subtitle, icon, badges, accessories, actions, disabled }
+    private enum CodingKeys: String, CodingKey {
+        case id, title, subtitle, icon, badges, accessories, actions, disabled, detail, lazyDetail
+    }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -500,6 +506,8 @@ public struct PanelTile: Codable, Hashable, Sendable, Identifiable {
         accessories = container.decodeLossyList(PanelAccessory.self, forKey: .accessories)
         actions = container.decodeLossyList(PanelAction.self, forKey: .actions)
         disabled = container.lossy(forKey: .disabled)
+        detail = container.lossy(forKey: .detail)
+        lazyDetail = container.lossy(forKey: .lazyDetail)
     }
 }
 

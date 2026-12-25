@@ -84,9 +84,16 @@ enum PanelOutline {
     }
 
     private static func tile(_ tile: PanelTile, kind: String, depth: Int, into out: inout Builder) {
+        let isCard = kind == "card"
         out.add(depth, "\(kind) \(quoted(tile.id)) \(quoted(tile.title))" + (tile.subtitle.map { " - \(quoted($0))" } ?? "")
-            + (tile.disabled == true ? " disabled" : "") + decorations(tile.badges, tile.accessories))
+            + (tile.disabled == true ? " disabled" : "") + decorations(tile.badges, tile.accessories)
+            + (isCard && tile.lazyDetail == true ? " (lazy detail)" : ""))
         actions(tile.actions, depth: depth + 1, into: &out)
+        // Only cards have details: a grid tile's is never drawn.
+        if isCard, let detail = tile.detail {
+            out.add(depth + 1, "detail:")
+            node(detail, depth: depth + 2, into: &out)
+        }
     }
 
     private static func form(_ form: PanelForm, depth: Int, into out: inout Builder) {

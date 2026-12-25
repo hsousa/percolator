@@ -6,8 +6,8 @@ import XCTest
 /// a row action runs (#1424: `open.url` opens a browser tab; a verb the manifest doesn't declare is refused with a
 /// notice), a folder change redraws, a failed run keeps the tree under a banner, and a removed panel offers Remove.
 /// Grid and board (#1421): tiles select, a card dragged or moved by menu sends the move to the program, whose tree
-/// then decides where the card is. Nested rows (#1436): ←/→ collapse and expand. The settings sheet (#1568): each level
-/// writes its own file.
+/// then decides where the card is; a card's detail (#1566) shows on a click and stays through a move. Nested rows (#1436):
+/// ←/→ collapse and expand. The settings sheet (#1568): each level writes its own file.
 final class PanelTabUITests: PercolatorUITestCase {
     /// The fixture panel prints `tree.json` from its own folder: no executable of its own (a shell from the system).
     /// Each run first appends its stdin as one line to `events` in its cache (outside its folder: a write there reruns it).
@@ -509,5 +509,48 @@ final class PanelTabUITests: PercolatorUITestCase {
         XCTAssertEqual((moved["move"] as? [String: Any])?["to"] as? String, "later")
         XCTAssertTrue(todo.descendants(matching: .any).matching(identifier: "panel-card-c1").firstMatch.waitForExistence(timeout: 10),
                       "the program's tree didn't keep the card in To do")
+    }
+
+    /// #1566: a click on a card shows its detail, Space hides and shows it, and moving the card keeps both.
+    func testACardShowsItsDetailAndKeepsItThroughAMove() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        _ = try installPanel(tree: #"""
+            {"panelAPI":1,"body":{"kind":"board","move":"move","columns":[
+              {"id":"todo","title":"To do","cards":[
+                {"id":"c1","title":"Write the spec","detail":{"kind":"detail","fields":[{"label":"Author","value":"sam"}],"text":"Steps"}},
+                {"id":"c2","title":"Review"}]},
+              {"id":"doing","title":"Doing","cards":[]}]}}
+            """#)
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        let tab = try await openPanel(in: seed.root.id)
+        let tabElement = element("tab-\(Surface.panel(tab.id).id)")
+        XCTAssertTrue(tabElement.waitForExistence(timeout: 10), "the panel tab never showed")
+        tabElement.click()
+
+        let card = element("panel-card-c1")
+        XCTAssertTrue(card.waitForExistence(timeout: 15), "the board never drew")
+        card.click()
+        let field = element("panel-detail-field-0")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "a click didn't show the card's detail: \(app.debugDescription)")
+        XCTAssertTrue(card.isHittable, "the detail covers its card")
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(waitGone(field), "Space didn't hide the detail")
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "Space didn't show the detail again")
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(waitGone(field), "Space didn't hide the detail again")
+        card.click()
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "a click on the selected card didn't show its hidden detail")
+
+        app.typeKey(.rightArrow, modifierFlags: [.option, .command])
+        let moved = try await callback(1, "the move reached the program")
+        XCTAssertEqual((moved["move"] as? [String: Any])?["to"] as? String, "doing")
+        XCTAssertTrue(field.exists, "the move closed the detail")
+        XCTAssertEqual(element("panel-card-c1").value as? String, "Selected", "the move dropped the selection")
+
+        element("panel-card-c2").click()
+        XCTAssertTrue(waitGone(field), "a card without a detail kept the last one's")
     }
 }

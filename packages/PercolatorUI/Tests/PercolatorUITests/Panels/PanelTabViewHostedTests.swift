@@ -20,6 +20,7 @@ import Testing
         init(_ view: PanelView) { self.view = view }
         var linkGeneration: Int { 0 }
         func supports(method: String) -> Bool { true }
+        var reloadsPanelDetails: Bool { true }
         func session(_ id: SessionID) -> Session? { nil }
         var projects: [Project] { [] }
         func panelViews() -> AsyncStream<PanelView> { AsyncStream { _ in } }
@@ -32,14 +33,18 @@ import Testing
         func refreshPanel(session: SessionID, tab: PanelTabID) async throws {}
     }
 
-    private func host(_ view: PanelView, width: CGFloat, poke: (PanelTabModel) -> Void = { _ in }) async {
+    private func host(
+        _ view: PanelView, width: CGFloat, poke: (PanelTabModel) -> Void = { _ in }, until: @escaping @MainActor (PanelTabModel) -> Bool = { _ in true }
+    ) async {
         let model = PanelTabModel(key: PanelTabKey(session: Self.session, tab: Self.tab), source: Source(view))
         model.start()
         let window = TestWindow(width: width, height: 600)
         window.contentView = NSHostingView(rootView: PanelTabView(model: model, onRemove: {}).environment(\.panelGeometry, .mac))
         window.show()
+        #expect(await waitUntil { model.phase != .loading })
         await runMainLoop(for: 0.1)
         poke(model)
+        #expect(await waitUntil { until(model) })
         await runMainLoop(for: 0.1)
         #expect(window.contentView?.fittingSize != nil)
         window.close()
@@ -107,6 +112,7 @@ import Testing
                 if let card = model.board?.columns.flatMap(\.cards).first(where: { model.canMove(card: $0.id) }) {
                     model.select([card.id])
                     model.moveCard(card.id, .next)
+                    if let lazy = model.board?.columns.flatMap(\.cards).first(where: { $0.lazyDetail == true }) { model.select([lazy.id]) }
                 }
                 guard let sections = model.sections else { return }
                 if let row = sections.flatMap(\.rows).first(where: { $0.detail != nil || $0.lazyDetail == true }) {
@@ -119,6 +125,17 @@ import Testing
         }
     }
 
+    /// #1566: a card's detail that didn't load (Retry) and one that is an empty state with a button, beside and below.
+    @Test(arguments: [900.0, 360.0]) func aCardsFailedAndEmptyDetailsDraw(width: Double) async throws {
+        let tree = try PercolatorJSON.decoder().decode(PanelTree.self, from: Data(#"""
+        {"panelAPI":1,"body":{"kind":"board","columns":[{"id":"todo","title":"To do","cards":[
+          {"id":"lazy","title":"Lazy","lazyDetail":true},
+          {"id":"none","title":"None","detail":{"kind":"empty","title":"Nothing","action":{"title":"Clear","action":{"verb":"refresh"}}}}]}]}}
+        """#.utf8))
+        await host(view { $0.tree = tree }, width: width) { $0.select(["none"]) }
+        await host(view { $0.tree = tree }, width: width, poke: { $0.select(["lazy"]) }, until: { $0.shownDetail(of: "lazy") == .failed("Not yet") })
+    }
+
     /// Every control of every page marked failed (#1424): buttons, checks, tiles, cards and submits draw their mark.
     @Test func everyGalleryPageDrawsWithEveryClickFailed() async throws {
         for page in try PanelGallery.pages() {
@@ -126,8 +143,10 @@ import Testing
             let ids = Self.ids(in: try JSONSerialization.jsonObject(with: page.tree)) + ["empty", "detail", "header"]
             var acts: [String: PanelActState] = [:]
             for id in ids {
+                let owners = ["empty", "detail"].contains(id) ? ids : []
                 for key in [PanelIDs.check(id), PanelIDs.card(id), PanelIDs.form(id)] + (0..<6).map({ PanelIDs.action(id, $0) }) {
                     acts[key] = .failed("No network")
+                    for owner in owners { acts[PanelIDs.actKey(key, owner: owner)] = .failed("No network") }
                 }
             }
             for index in 0..<8 { acts[PanelIDs.toolbarButton(index)] = .failed("No network") }
@@ -272,6 +291,7 @@ import Testing
             window.show()
             await runMainLoop(for: 0.1)
             if let row = model.sections?.flatMap(\.rows).first(where: { PanelListRules.hasDetail($0) }) { model.select([row.id]) }
+            if let card = model.board?.columns.flatMap(\.cards).first(where: { PanelBoardRules.hasDetail(card: $0) }) { model.select([card.id]) }
             await runMainLoop(for: 0.1)
             #expect(bar != nil, "\(page.id): no pane bar published")
             if let bar {

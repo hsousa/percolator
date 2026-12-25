@@ -1,0 +1,1 @@
+INTERNAL: Panel board cards show details, as list rows do. (#1566)

@@ -332,7 +332,9 @@ Every component draws with the platform's own controls; a panel never sets fonts
   (picker and segmented), `required`, `disabled`, `help` and `error`. A date's value is `yyyy-MM-dd`, or a full ISO
   8601 date and time with `time: true`. To show a validation message, print the form again with `error` on the field.
 - **grid**: `tiles`, each with `id`, `title`, `subtitle`, `icon`, `badges`, `actions`, `disabled`.
-- **board**: `columns` of cards (tiles that may also have `accessories`). A column has `id`, `title`, `tint`, `limit`
+- **board**: `columns` of cards (tiles that may also have `accessories`, and `detail` or `lazyDetail` as a row does). A
+  selected card's detail shows beside the board, below it when the tab is narrow, or in its place on iPhone. A card with a detail
+  needs an `id` no other card has; a repeated one fails the run. A column has `id`, `title`, `tint`, `limit`
   (shown as count/limit, highlighted when over), `droppable` and `emptyText`. Set the board's `move` to a callback id and
   cards can be dragged between columns.
 - **empty**, **loading** and **error**: a full-tab state. Empty has `symbol`, `title`, `message` and an `action`;
@@ -421,7 +423,10 @@ click carried:
 - A form's submit: `form` (its id) and `values` (each field's value by id).
 - A row's checkbox: `row` and `value`.
 - A board move: `move`, with `card`, `from`, `to` and `index`.
-- A lazy detail: `event.kind` is `detail` with `row`.
+- A lazy detail: `event.kind` is `detail` with `row`, the id of the selected row or card. Print the whole tree again with
+  that `detail` in it. If a later tree leaves it out while it is selected, it stays on screen and your program is asked
+  for it again, so keep details you already loaded in your cache folder. A `then` in that
+  answer doesn't run: nobody clicked.
 
 The program does the work (closes the issue, merges the branch) and prints the next tree. That tree may carry a top-level
 `then`: one more verb run under the same click, such as `open.url` for the pull request it just made. `then` can't be

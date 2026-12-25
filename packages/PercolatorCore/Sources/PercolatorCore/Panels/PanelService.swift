@@ -581,12 +581,18 @@ actor PanelService {
             let tree = try await callback(.object(["kind": .string("callback"), "id": .string(move.callback), "move": moved]), on: target)
             return try await runThen(of: tree, on: target, perform: perform)
         case .detail(let row):
-            let tree = try await callback(.object(["kind": .string("detail"), "row": .string(row)]), on: target)
+            let tree = try await callback(Self.detailEvent(row), on: target)
             return try await runThen(of: tree, on: target, perform: perform)
+        case .reloadDetail(let row):
+            // The client asked by itself: no click, so no `then` (ADR 0050).
+            _ = try await callback(Self.detailEvent(row), on: target)
+            return nil
         case .pick:
             return nil
         }
     }
+
+    private static func detailEvent(_ row: String) -> JSONValue { .object(["kind": .string("detail"), "row": .string(row)]) }
 
     /// Runs the clicked verb: a callback with the click's fields (`extra`), then its `then`; any other verb as is.
     private func run(_ verb: PanelVerb, extra: [String: JSONValue], on target: PanelTabTarget, perform: Perform) async throws -> PanelClientEffect? {

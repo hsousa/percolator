@@ -27,6 +27,7 @@ final class PanelPictureSource: PanelTabSource {
 
     var linkGeneration: Int { 0 }
     func supports(method: String) -> Bool { false }
+    var reloadsPanelDetails: Bool { false }
     func session(_ id: SessionID) -> Session? { id == stand.id ? stand : nil }
     var projects: [Project] { [] }
     func panelViews() -> AsyncStream<PanelView> { AsyncStream { $0.finish() } }

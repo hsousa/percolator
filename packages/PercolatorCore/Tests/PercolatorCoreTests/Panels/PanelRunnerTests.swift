@@ -188,6 +188,30 @@ import Synchronization
         }
     }
 
+    /// #1566: a detail goes by its card's id, so a card with one can't share its id; without details repeats still draw.
+    @Test func aRepeatedCardIdIsNamedOnlyWhenOneOfThemHasADetail() throws {
+        let manifest = try PanelManifest.parse(Data(PanelFake.manifest.utf8))
+        let cases: [(String, String, String?)] = [
+            ("", "", nil), (#","lazyDetail":false"#, "", nil),
+            (#","lazyDetail":true"#, "", "c"), ("", #","detail":{"kind":"loading"}"#, "c"),
+        ]
+        for (first, second, repeated) in cases {
+            let output = Data(#"""
+            {"panelAPI":1,"body":{"kind":"board","columns":[
+              {"id":"x","title":"X","cards":[{"id":"c","title":"C"\#(first)},{"id":"other","title":"O","lazyDetail":true}]},
+              {"id":"y","title":"Y","cards":[{"id":"c","title":"C"\#(second)}]}]}}
+            """#.utf8)
+            if let repeated {
+                #expect(throws: PanelRunFailure(
+                    message: "The view tree has two cards with id \"\(repeated)\", and one has a detail", exitCode: 0)) {
+                    try PanelRunner.tree(from: output, manifest: manifest, stderr: nil)
+                }
+            } else {
+                _ = try PanelRunner.tree(from: output, manifest: manifest, stderr: nil)
+            }
+        }
+    }
+
     @Test func anUnknownKindAnywhereInTheTreeIsNamed() throws {
         let manifest = try PanelManifest.parse(Data(PanelFake.manifest.utf8))
         let cases: [(String, String?)] = [
@@ -207,6 +231,9 @@ import Synchronization
             (#"{"kind":"grid","tiles":[{"id":"t","title":"T","actions":[\#(Self.sheetButton)]}]}"#, #"form field "slider""#),
             (#"{"kind":"board","columns":[{"id":"c","title":"C","cards":[{"id":"k","title":"K","actions":[\#(Self.sheetButton)]}]}]}"#,
              #"form field "slider""#),
+            // A card's detail (234, #1566).
+            (#"{"kind":"board","columns":[{"id":"c","title":"C","cards":[{"id":"k","title":"K","detail":{"kind":"chart"}}]}]}"#, #"node "chart""#),
+            (#"{"kind":"board","columns":[{"id":"c","title":"C","cards":[{"id":"k","title":"K","detail":{"kind":"detail","text":"T"}}]}]}"#, nil),
             // A nested row (221, #1436) is checked like a top one.
             (#"{"kind":"list","sections":[{"id":"s","rows":[{"id":"r","title":"R","children":[{"id":"n","title":"N","accessories":[{"kind":"spark"}]}]}]}]}"#,
              #"accessory "spark""#),

@@ -364,9 +364,13 @@ public enum ProtocolVersion {
     /// 232: FileContent kind `media` (type, size, version; no bytes); files.readRange reads audio and video of any size (#1572)
     /// 233: a panel's settings where it is used (#1568): `PanelClientEffect.settings` (the panel verb `settings.open`), and
     ///      `panel.list` fills `PanelInfo.refresh`
-    public static let current = 233
+    /// 234: details on board cards (#1566): `PanelTile.detail` and `PanelTile.lazyDetail` (optional, lossy), as a row's; a lazy
+    ///      one asks with the same `panel.act` `detail`, its `row` the card's id; `PanelUserInput.reloadDetail`
+    public static let current = 234
     /// The first version whose sidebar layout has spaces (#1579, ADR 0060).
     public static let spaces = 231
+    /// The first version whose daemon takes `PanelUserInput.reloadDetail` (#1566).
+    public static let panelDetailReload = 234
     /// The first version whose Mac app draws `panel.render` (#1427, ADR 0052).
     public static let panelRender = 211
     /// The first version whose daemon keeps a project's panel settings in the project's config files (#1565, ADR 0058).

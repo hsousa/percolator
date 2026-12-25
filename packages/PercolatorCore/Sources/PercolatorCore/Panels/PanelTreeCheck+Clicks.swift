@@ -13,7 +13,7 @@ extension PanelTreeCheck {
         case .check(let row, _, let verb): return found.checks.contains(Clickable.Check(row: row, verb: verb))
         case .move(let move):
             return found.moves.contains(move.callback) && found.cards.contains(move.card) && found.dropTargets.contains(move.to)
-        case .detail(let row): return found.lazyRows.contains(row)
+        case .detail(let row), .reloadDetail(let row): return found.lazyRows.contains(row)
         case .pick: return false
         }
     }
@@ -44,6 +44,7 @@ private struct Clickable {
     var moves: Set<String> = []
     var cards: Set<String> = []
     var dropTargets: Set<String> = []
+    /// Rows and cards with a lazy detail.
     var lazyRows: Set<String> = []
 
     mutating func add(_ tree: PanelTree) {
@@ -69,7 +70,12 @@ private struct Clickable {
             for tile in grid.tiles where tile.disabled != true { add(tile.actions) }
         case .board(let board):
             for column in board.columns {
-                for card in column.cards where card.disabled != true { add(card.actions) }
+                // As rows: a disabled card's detail (inline or lazy) still shows.
+                for card in column.cards {
+                    if let detail = card.detail { add(detail) }
+                    if card.lazyDetail == true { lazyRows.insert(card.id) }
+                    if card.disabled != true { add(card.actions) }
+                }
             }
             if let move = board.move {
                 moves.insert(move)

@@ -263,17 +263,20 @@ struct PanelUnknownMark: View {
 struct PanelActionButton: View {
     let action: PanelAction
     let id: String
+    /// What its busy and failed marks go by, when `id` isn't enough (`PanelIDs.actKey`).
+    var key: String?
     let rows: [String]?
     var title: String?
     var iconOnly = false
     let runner: PanelActionRunner
 
     var body: some View {
-        let busy = runner.model.isBusy(id)
-        let failure = busy ? nil : runner.model.actFailure(id)
+        let key = key ?? id
+        let busy = runner.model.isBusy(key)
+        let failure = busy ? nil : runner.model.actFailure(key)
         let label = title ?? action.title
         let button = Button(role: action.style == .destructive ? .destructive : nil) {
-            runner.perform(action, id: id, rows: rows)
+            runner.perform(action, id: key, rows: rows)
         } label: {
             HStack(spacing: Spacing.xs) {
                 if busy {
@@ -303,6 +306,8 @@ struct PanelActionButton: View {
 /// The empty, loading and error nodes, as a body or a detail (spec "Empty, loading, error").
 struct PanelStateView: View {
     let node: PanelNode
+    /// The row or card whose detail this is; nil = the body.
+    var owner: String?
     let runner: PanelActionRunner
 
     var body: some View {
@@ -314,7 +319,8 @@ struct PanelStateView: View {
                 if let message = empty.message { Text(message) }
             } actions: {
                 if let action = empty.action {
-                    PanelActionButton(action: action, id: PanelIDs.action("empty", 0), rows: nil, runner: runner)
+                    let id = PanelIDs.action("empty", 0)
+                    PanelActionButton(action: action, id: id, key: PanelIDs.actKey(id, owner: owner), rows: nil, runner: runner)
                 }
             }
             .emptyStateFill()

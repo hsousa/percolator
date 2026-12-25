@@ -169,6 +169,10 @@ struct PanelRunner: Sendable {
         if let repeated = PanelTreeCheck.firstRepeatedRow(in: tree.body) {
             throw PanelRunFailure(message: "The view tree has two rows with id \"\(repeated)\"", stderr: stderr, exitCode: 0)
         }
+        if let repeated = PanelTreeCheck.firstRepeatedCard(in: tree.body) {
+            throw PanelRunFailure(
+                message: "The view tree has two cards with id \"\(repeated)\", and one has a detail", stderr: stderr, exitCode: 0)
+        }
         return tree
     }
 
@@ -232,6 +236,15 @@ enum PanelTreeCheck {
         return list.allRows.first { !seen.insert($0.id).inserted }?.id
     }
 
+    /// The first card id a board repeats where one of them has a detail (#1566): it goes by id. Without one a repeat draws.
+    static func firstRepeatedCard(in node: PanelNode) -> String? {
+        guard case .board(let board) = node else { return nil }
+        let cards = board.columns.flatMap(\.cards)
+        let detailed = Set(cards.filter { $0.detail != nil || $0.lazyDetail == true }.map(\.id))
+        var seen: Set<String> = []
+        return cards.first { !seen.insert($0.id).inserted && detailed.contains($0.id) }?.id
+    }
+
     static func firstUnknown(in node: PanelNode) -> String? {
         switch node {
         case .unknown(let kind, _):
@@ -250,6 +263,7 @@ enum PanelTreeCheck {
         case .board(let board):
             for card in board.columns.flatMap(\.cards) {
                 if let found = firstUnknown(in: card.accessories) ?? firstUnknown(in: card.actions) { return found }
+                if let detail = card.detail, let found = firstUnknown(in: detail) { return found }
             }
             return nil
         case .grid(let grid):

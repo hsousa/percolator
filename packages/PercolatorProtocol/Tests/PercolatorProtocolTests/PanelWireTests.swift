@@ -75,7 +75,8 @@ import Testing
             ] } },
             { "id": "r7", "title": "Board", "detail": { "kind": "board", "move": "move-card", "columns": [
               { "id": "todo", "title": "Todo", "tint": "#495057", "limit": 2, "droppable": false, "emptyText": "Nothing", "cards": [
-                { "id": "c1", "title": "Card", "subtitle": "#1", "accessories": [ { "kind": "text", "value": "a" } ] }
+                { "id": "c1", "title": "Card", "subtitle": "#1", "accessories": [ { "kind": "text", "value": "a" } ],
+                  "lazyDetail": false, "detail": { "kind": "detail", "text": "Body" } }
               ] }
             ] } }
           ] }
@@ -193,6 +194,14 @@ import Testing
         #expect(section.rows.map(\.id) == ["b"])
         let column = try decode(PanelColumn.self, ##"{"id":"c","title":"C","tint":"#FFF","limit":"two","cards":[{"id":"x","title":"X"},{"title":"no id"}]}"##)
         #expect(column.tint == nil && column.limit == nil && column.cards.map(\.id) == ["x"])
+    }
+
+    /// A card's detail (234, #1566) reads as a row's: an unknown kind or no node at all is a placeholder, a malformed flag nil.
+    @Test func aCardsDetailIsLossyAndAnUnknownKindIsAPlaceholder() throws {
+        let bad = try decode(PanelTile.self, #"{"id":"c","title":"C","detail":7,"lazyDetail":"yes"}"#)
+        #expect(bad.detail == .unknown(kind: "", raw: .number(7)) && bad.lazyDetail == nil)
+        let unknown = #"{"detail":{"kind":"timeline"},"id":"c","lazyDetail":true,"title":"C"}"#
+        #expect(try json(decode(PanelTile.self, unknown)) == unknown)
     }
 
     @Test func formValuesFollowTheirKind() throws {
@@ -331,6 +340,7 @@ import Testing
             (.move(PanelMove(callback: "move-card", card: "c", from: "todo", to: "done", index: 0)),
              #"{"kind":"move","move":{"callback":"move-card","card":"c","from":"todo","index":0,"to":"done"}}"#),
             (.detail(row: "r"), #"{"kind":"detail","row":"r"}"#),
+            (.reloadDetail(row: "r"), #"{"kind":"reloadDetail","row":"r"}"#),
         ]
         for (input, pinned) in inputs {
             #expect(try json(input) == pinned)

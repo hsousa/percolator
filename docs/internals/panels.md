@@ -468,7 +468,17 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
 - Detail: a row's `detail` is one of detail, form (a reply, an edit), empty, loading or error. It shows when the row is
   selected (Mac and iPad, `detailSplitMinWidth` and wider: beside the list as a split; narrower Mac: below the list;
   iPhone: pushed). `lazyDetail` asks the program on selection: a loading state until it answers, an error with Retry
-  if it fails.
+  if it fails. The same for a board's cards (#1566, see Board); one view places both (`PanelDetailSplit`), which keeps
+  the content's identity, and so its scrolling, as a detail comes and goes beside or below it.
+- A loaded detail stays shown (and its form's typed values stay) when a later tree leaves it out and says `lazyDetail`
+  (whether or not the tree that had it said so), while it is asked for again (`PanelTabModel+Details`, `keptDetail`, rows
+  and cards); a failed ask shows the error with Retry and asks no more. A tree that brought another item's detail, lazy
+  and missing in the tree before (`detailsGained`), never asks: it answers another client's selection, and two clients
+  would redraw the tab for each other forever. A click in a kept detail refused as gone loads it again.
+- Asking again is no click: it goes as `reloadDetail` (234), the same `detail` event for the program, and the daemon never
+  runs its `then` (ADR 0050). A daemon before 234 is never asked by itself: the kept detail stays, Retry (a click) loads.
+- A detail's buttons are keyed by their id and the item (`PanelIDs.actKey`, `panel-action-detail-0@<item>`), so a busy or
+  failed mark never shows on the next item's; the view's identity is the item too (scrolling, focus).
 - Click and tap (one rule): a click or tap selects the row (selection `none`: does nothing but show the detail, if
   any). Double-click or ↵ runs the row's first action. Touch: a tap on a row with a detail shows it (iPhone: pushed); on a row
   without one it runs the first action; long-press opens the context menu. A tile or card follows the same rule.
@@ -554,6 +564,13 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   cards stacked (`cardSpacing`). Empty column: `emptyText` in secondary in a dashed drop area.
 - Card: like a tile but full column width, `cardPadding`, `cardCornerRadius`: icon, title (three lines), subtitle,
   badges, accessories.
+- Detail (234, #1566): a card takes `detail`/`lazyDetail` as a row (the `detail` event's `row` is the card's id; a grid
+  tile's are ignored). Placed by `PanelListRules.detailPlacement` too: beside at `boardDetailWidth` (the board keeps the
+  rest, scrolls sideways and brings the card back in sight), below on a narrow Mac, pushed on a narrow touch pane (Back
+  returns to the same page and card). Space hides and shows it. Selection and detail survive a move (both go by card id).
+  The board's keys sit on the board alone, never on the detail beside it (its form types). `PanelClosedDetail`: a click
+  on the card or another selection opens a detail Space closed; where details push, arrows only select (Space or a tap
+  opens) and Back gives the board its keys again. A repeated card id fails the run when one of the cards has a detail.
 - Moving: drag a card onto a column (or between cards) sends the board's `move` callback with card, from, to and index;
   the card moves at once and snaps back if the run fails. `droppable: false` columns refuse drops (the card stays; a lock in the header).
   Keyboard: arrows between cards, ⌥⌘←/→ move to the next droppable column; every card has "Move to…" in its menu.
@@ -565,7 +582,8 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   in pages too (iPad keyboard); a drop on a card
   lands before it, on a column's tail or empty area at its end (`PanelBoardDrop`: another tab's cards ignored). The
   picker's segments take no drops (a native Picker can't): another column on iPhone is "Move to…", always there.
-  A tap on a tile or card runs its first action, else selects (`PanelBoardRules.tap`); no double-tap gesture.
+  A tap on a card with a detail shows it; else a tap on a tile or card runs its first action, else selects
+  (`PanelBoardRules.tap`); no double-tap gesture.
 - Ids `panel-column-<id>`, `panel-card-<id>`.
 
 ## Empty, loading, error

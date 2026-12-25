@@ -275,6 +275,8 @@ enum PanelSchema {
                     "id": string(), "title": string(), "subtitle": string(), "icon": ref("icon"),
                     "badges": list(ref("badge")), "accessories": list(ref("accessory"), "Cards only."),
                     "actions": list(ref("action")), "disabled": boolean(),
+                    "detail": ref("rowDetail", "Cards only. Shown when the card is selected."),
+                    "lazyDetail": boolean("Cards only. The program draws the detail when the card is selected (a detail event with its id as row)."),
                 ],
                 required: ["id", "title"]),
             "board": object(

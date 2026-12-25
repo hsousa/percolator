@@ -36,7 +36,7 @@ public enum PanelGallery {
         "form.disabled", "form.help", "form.submit", "form.cancel", "form.date", "form.date.time", "form.sheet",
         "grid.tile", "grid.tile.tinted", "grid.tile.badges", "grid.tile.long", "grid.tile.actions", "grid.tile.bare",
         "board.column", "board.column.tinted", "board.column.empty", "board.column.limit", "board.column.locked",
-        "board.card", "board.card.badges", "board.card.long", "board.move",
+        "board.card", "board.card.badges", "board.card.long", "board.card.detail", "board.card.detail.lazy", "board.move",
         "state.empty", "state.empty.action", "state.loading", "state.error", "state.error.retry",
         "unknown.node",
     ]

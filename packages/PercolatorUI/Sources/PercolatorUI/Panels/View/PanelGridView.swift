@@ -62,8 +62,8 @@ extension PanelArrow {
 }
 
 /// A grid tile or a board card (spec "Grid", "Board"): one accessibility element, click selects, double-click runs the
-/// first action (touch: a tap runs it, `PanelBoardRules.tap`), context menu holds every action (and a card's "Move
-/// to…").
+/// first action (touch: a tap runs it or shows a card's detail, `PanelBoardRules.tap`), context menu holds every action
+/// (and a card's "Move to…").
 struct PanelTileView: View {
     enum Style { case tile, card }
 
@@ -71,6 +71,8 @@ struct PanelTileView: View {
     let style: Style
     let selected: Bool
     let runner: PanelActionRunner
+    /// A click or tap selected it, also when it already was.
+    var onSelect: () -> Void = {}
     @Environment(\.panelGeometry) private var geometry
     @State private var hovering = false
 
@@ -94,7 +96,7 @@ struct PanelTileView: View {
             .opacity(disabled ? 0.5 : 1)
             .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .onHover { hovering = $0 }
-            // Touch has no double-click: a tap runs the first action (`PanelBoardRules.tap`); a double-tap gesture would
+            // Touch has no double-click: a tap acts at once (`PanelBoardRules.tap`); a double-tap gesture would
             // only delay it.
             .gesture(TapGesture(count: 2).onEnded { runPrimary() }, isEnabled: !touch)
             .onTapGesture { touch ? touchTap() : click() }
@@ -200,22 +202,27 @@ struct PanelTileView: View {
     }
 
     private func click() {
-        if !disabled { model.select([tile.id]) }
+        if !disabled { select() }
+    }
+
+    private func select() {
+        onSelect()
+        model.select([tile.id])
     }
 
     private func touchTap() {
-        switch PanelBoardRules.tap(on: tile) {
+        switch PanelBoardRules.tap(on: tile, isCard: style == .card) {
         case .run(let index):
             guard let action = tile.actions?[index] else { return }
             runner.perform(action, id: PanelIDs.action(tile.id, index), rows: [tile.id])
-        case .select: model.select([tile.id])
+        case .select: select()
         case .none: break
         }
     }
 
     private func runPrimary() {
         guard let (action, index) = PanelBoardRules.primaryAction(of: tile) else { return }
-        model.select([tile.id])
+        select()
         runner.perform(action, id: PanelIDs.action(tile.id, index), rows: [tile.id])
     }
 }

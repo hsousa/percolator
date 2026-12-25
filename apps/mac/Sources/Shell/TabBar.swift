@@ -196,7 +196,8 @@ struct TabBar: View {
         let surface = entry.surface
         return TabItem(
             surface: surface, presentation: entry.presentation,
-            width: width, isSelected: surface == selected, isRegionFocused: isRegionFocused, moveTargets: entry.moveTargets,
+            width: width, isSelected: surface == selected, isAlone: facts.tabs(in: region).count == 1,
+            isRegionFocused: isRegionFocused, moveTargets: entry.moveTargets,
             select: { if let session = current { scene.select(surface, in: session) } },
             close: { requestClose(surface) },
             clickClose: {
@@ -280,6 +281,8 @@ struct TabItem: View {
     let presentation: TabPresentation
     let width: CGFloat
     let isSelected: Bool
+    /// The only tab in its region: nothing to tell it from, so it draws no selection.
+    let isAlone: Bool
     /// Its region has keyboard focus (#1502).
     let isRegionFocused: Bool
     /// The regions the context menu offers (`TabMoveMenu.items`); empty: no Move items.
@@ -336,7 +339,7 @@ struct TabItem: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: presentation.programTitle ?? ""), isEnabled: presentation.programTitle != nil)
         .accessibilityIdentifier("tab-\(surface.id)")
-        // The tint's and the spinner's words: which region has keyboard focus is otherwise colour alone.
+        // The look's and the spinner's words: which region has keyboard focus is otherwise contrast alone.
         .accessibilityValue(Text(verbatim: TabLoadingText.spoken(
             isSelected && isRegionFocused ? String(localized: "Focused") : nil, presentation.stateText, isLoading: isLoading)))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
@@ -350,14 +353,12 @@ struct TabItem: View {
         return presentation.stateText.map { String(localized: "\(title): \($0)") } ?? title
     }
 
-    /// The region with keyboard focus, in the active window (#1502): elsewhere titles and the capsule are grey. Icons are
-    /// never greyed for it: colour of their own stays, only the accent follows focus.
+    /// The region with keyboard focus, in the active window (#1502): elsewhere titles are grey and the capsule fainter.
+    /// Icons never change with it.
     private var isLit: Bool { isRegionFocused && appearsActive }
 
-    /// The one tab in the window with the accent capsule.
-    private var isTinted: Bool { isSelected && isLit }
-
-    /// The selected tab's capsule: accent, grey in an unfocused region; fainter under the pointer.
+    /// The selected tab's capsule among several, never the accent: stronger in the focused region. A tab under the pointer
+    /// has the faint one, also when it is alone.
     private var look: some View {
         Capsule().fill(capsuleStyle)
             .padding(.horizontal, Self.capsuleInset.width)
@@ -365,8 +366,7 @@ struct TabItem: View {
     }
 
     private var capsuleStyle: AnyShapeStyle {
-        if isTinted { return AnyShapeStyle(.tint.opacity(0.22)) }
-        if isSelected { return AnyShapeStyle(.quaternary) }
+        if isSelected, !isAlone { return isLit ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.quinary) }
         return isHovered ? AnyShapeStyle(.quinary) : AnyShapeStyle(.clear)
     }
 
@@ -380,8 +380,7 @@ struct TabItem: View {
     }
 
     private var symbolColor: Color {
-        if presentation.isExited { return .secondary }
-        return isTinted ? .accentColor : .primary
+        presentation.isExited ? .secondary : .primary
     }
 
     private var content: some View {

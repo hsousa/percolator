@@ -25,7 +25,8 @@ import Testing
     private func width(of surface: Surface, in session: Session = Self.session) -> CGFloat {
         let item = TabItem(
             surface: surface, presentation: TabPresentation(surface: surface, session: session),
-            width: Self.width, isSelected: false, isRegionFocused: true, moveTargets: [], select: {}, close: {}, clickClose: {}, move: { _ in }
+            width: Self.width, isSelected: false, isAlone: false, isRegionFocused: true, moveTargets: [],
+            select: {}, close: {}, clickClose: {}, move: { _ in }
         )
         // Like the tab bar: a horizontal ScrollView proposes no width.
         let view = NSHostingView(rootView: item.fixedSize())

@@ -30,7 +30,7 @@ extension SceneModel {
         state.setFocus(surface, in: session)
     }
 
-    /// The region keyboard focus belongs to (#1502, `focusedSurface`): the tinted tab bar; main when nothing else has it.
+    /// The region keyboard focus belongs to (#1502, `focusedSurface`): the tab bar with full-contrast titles; main when nothing else has it.
     func focusedRegion(in session: SessionID, layout: SessionLayout) -> LayoutRegion {
         focusedSurface(in: session, layout: layout).flatMap(layout.region(of:)) ?? .main
     }

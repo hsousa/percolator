@@ -5,7 +5,7 @@ import PercolatorUI
 import Testing
 @testable import Percolator_Dev
 
-/// #1502: the focused region (the tinted tab bar) is where the keys go: a view taking first responder focuses its region,
+/// #1502: the focused region is where the keys go: a view taking first responder focuses its region,
 /// choosing a region moves first responder into it.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct RegionFocusTests {
     typealias F = HostScopeFixtures

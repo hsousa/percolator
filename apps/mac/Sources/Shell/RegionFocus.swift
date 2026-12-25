@@ -17,7 +17,7 @@ typealias WorkspaceRegion = LayoutRegion
     func followFocus()
 }
 
-/// Keeps the tinted region the one that takes the keys (#1502), whatever kind of tab it shows: a view taking first responder,
+/// Keeps the focused region the one that takes the keys (#1502), whatever kind of tab it shows: a view taking first responder,
 /// or a click in a region's body, focuses that region; the focused surface changing any other way (a tab chosen or opened,
 /// ⌃⌘ + arrow, its region hidden, another session) moves the keyboard to it. A leaf: it alone re-runs on a focus change.
 struct RegionFocusAnchor: View {

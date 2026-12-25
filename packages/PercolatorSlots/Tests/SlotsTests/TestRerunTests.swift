@@ -58,6 +58,28 @@ import Testing
         #expect(!evidence.proves(TestEvidence(failed: [id])))
     }
 
+    @Test func onlyTestsThatRanAreCounted() throws {
+        let ids = ["T.S/a()/t.swift:1:2", "T.S/b()/t.swift:2:2", "T.S/c()/t.swift:3:2"]
+        let evidence = try Self.evidence(ids.map { Self.test($0, "x()") } + [
+            Self.test("T.S", "S", kind: "suite"), Self.event("runStarted"), Self.event("testEnded", ids[0]), Self.event("testSkipped", ids[1]),
+            Self.event("testCancelled", ids[2]), Self.event("testEnded", ids[2]), Self.event("testEnded", "T.S"), Self.event("runEnded"),
+        ])
+        #expect(evidence.testCount == 1)
+    }
+
+    /// Only a target that started and never ended makes an exit 0 a failure; other missing evidence proves nothing.
+    @Test func onlyAStartedTargetCanBeUnfinished() {
+        func unfinished(_ lines: [String]) -> Bool? {
+            do { _ = try Self.evidence(lines) } catch { return (error as? TestEvidenceError)?.unfinished }
+            return nil
+        }
+        #expect(unfinished([Self.event("runStarted"), Self.event("runEnded"), Self.event("runStarted")]) == true)
+        #expect(unfinished([]) == false)
+        #expect(unfinished([Self.event("runStarted"), Self.event("runEnded"), #"{"kind":"#]) == false)
+        #expect(unfinished([Self.event("runStarted"), #"{"kind":"#]) == true, "a cut-off line doesn't hide it")
+        #expect(unfinished([Self.event("runStarted"), Self.event("issueRecorded", issue: Self.failure)]) == true)
+    }
+
     @Test func aListedTargetNeedsAFailedTestOfItsOwn() {
         let evidence = TestEvidence(failed: ["LibTests.A/a()/t.swift:1:1"])
         let testing = "LibTests (Swift Testing)"
@@ -133,7 +155,8 @@ import Testing
         for command in [["swift", "build"], ["swift", "test", "list"], ["xcodebuild", "build"], ["sh", "-c", "swift test"]] {
             #expect(TestRerun.decide(command: command, environment: on) == .no)
         }
-        for environment in [[:], [TestRerun.variable: "0"], on.merging(["XCSLOT_TICKET": "xcode:1"]) { $1 }, on.merging(["XCSLOT_HELD": "xcode"]) { $1 },
+        #expect(TestRerun.decide(command: ["swift", "test"], environment: [TestReport.variable: "/tmp/r"]) == .swift, "a report needs the same evidence")
+        for environment in [[:], [TestReport.variable: ""], [TestRerun.variable: "0"], on.merging(["XCSLOT_TICKET": "xcode:1"]) { $1 }, on.merging(["XCSLOT_HELD": "xcode"]) { $1 },
                             on.merging(["XCSLOT_DISABLE": "1"]) { $1 }] {
             #expect(TestRerun.decide(command: ["swift", "test"], environment: environment) == .no)
         }

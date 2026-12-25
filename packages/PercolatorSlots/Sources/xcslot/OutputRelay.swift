@@ -104,6 +104,34 @@ final class OutputMonitor: Sendable {
         return bytes
     }
 
+    /// Whether the regular files hold `marker` anywhere in what was written since `make`: `summary()` reads only their end.
+    /// nil = one can't be read.
+    func filesContain(_ marker: [UInt8]) -> Bool? {
+        for file in files {
+            var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            guard fcntl(file.fd, F_GETPATH, &path) == 0 else { return nil }
+            let reader = Darwin.open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+            guard reader >= 0 else { return nil }
+            defer { _ = Darwin.close(reader) }
+            var info = stat()
+            guard fstat(reader, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+            var offset = info.st_size < file.startSize ? 0 : file.startSize
+            var kept = Data()  // the end of the chunk before, for a marker across both
+            var buffer = [UInt8](repeating: 0, count: 1024 * 1024)
+            while true {
+                let count = buffer.withUnsafeMutableBytes { pread(reader, $0.baseAddress, $0.count, off_t(offset)) }
+                if count < 0, errno == EINTR { continue }
+                guard count >= 0 else { return nil }
+                if count == 0 { break }
+                offset += Int64(count)
+                kept.append(contentsOf: buffer.prefix(count))
+                if kept.range(of: Data(marker)) != nil { return true }
+                kept = Data(kept.suffix(marker.count - 1))
+            }
+        }
+        return false
+    }
+
     /// Whether a time-limit line was seen: the relays' count is cheap (read every tick); regular-file output is only seen
     /// in the tail `summary()` re-reads, so a marker followed by more than its 64 KiB within one tick is missed there.
     func sawTimeLimit() -> Bool {

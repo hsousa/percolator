@@ -9,7 +9,7 @@ public enum TestRerun {
     public static let maxSuites = 10
 
     public enum Decision: Equatable, Sendable {
-        /// Not a test run, or not asked for.
+        /// Not a test run, or neither a second run nor a report asked for.
         case no
         /// Asked for, but a second run would replace or confuse what this option writes or repeats.
         case unsupported(option: String)
@@ -22,9 +22,17 @@ public enum TestRerun {
     ]
     static let xcodebuildBlockers = ["-retry-tests-on-failure", "-run-tests-until-failure", "-test-iterations", "-resultStreamPath"]
 
+    /// Whether failed suites run again; else a run is only reported (`TestReport`).
+    public static func isOn(_ environment: [String: String]) -> Bool { environment[variable] == "1" }
+
+    /// The variables that ask for this, for notes.
+    public static func askedBy(_ environment: [String: String]) -> String {
+        [isOn(environment) ? variable : nil, TestReport.path(environment) == nil ? nil : TestReport.variable].compactMap(\.self).joined(separator: ", ")
+    }
+
     public static func decide(command: [String], environment: [String: String]) -> Decision {
         // Inside a slot the outer run decides (and a second ticket would nest).
-        guard environment[variable] == "1", environment["XCSLOT_DISABLE"] != "1", (environment["XCSLOT_TICKET"] ?? "").isEmpty,
+        guard isOn(environment) || TestReport.path(environment) != nil, environment["XCSLOT_DISABLE"] != "1", (environment["XCSLOT_TICKET"] ?? "").isEmpty,
               (environment["XCSLOT_HELD"] ?? "").isEmpty, let build = BuildCommand.parse(command) else { return .no }
         if TestRun.isSwiftTest(build) {
             let own = build.arguments.prefix { $0 != "--" }
@@ -75,12 +83,12 @@ public struct RunReport: Codable, Sendable {
     public var record: RunRecord
     /// `TestOutputFacts.failedTargets`; nil = the output wasn't captured.
     public var failedTargets: [String]?
-    /// `TestOutputFacts.restarted`.
-    public var restarted: Bool
+    /// `TestOutputFacts.restarted`, over all of the output, not only its kept end; nil = it wasn't all captured.
+    public var restarted: Bool?
     /// The `xcodebuild` run's result bundle, when it is surely this run's.
     public var resultBundle: String?
 
-    public init(record: RunRecord, failedTargets: [String]?, restarted: Bool, resultBundle: String?) {
+    public init(record: RunRecord, failedTargets: [String]?, restarted: Bool?, resultBundle: String?) {
         self.record = record
         self.failedTargets = failedTargets
         self.restarted = restarted

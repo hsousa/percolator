@@ -26,7 +26,7 @@ public struct TestOutputFacts: Equatable, Sendable {
 
     static let maxTargets = 200
 
-    private static let restartMarker = Array("Restarting after unexpected exit".utf8)
+    public static let restartMarker = Array("Restarting after unexpected exit".utf8)
     private static let summaryMarkers = ["Test run with ", "Executed ", "No matching test cases were run", "] Testing ", "Test run started."].map { Array($0.utf8) }
     private static let targetMarker = Array("  - ".utf8)
     private static let bundleMarker = Array(".xcresult".utf8)

@@ -8,7 +8,7 @@ import Testing
 /// `--event-stream-output-path` and `summary.<n>`/`tests.<n>` into its `-resultBundlePath`, and exits with `status.<n>` (0).
 enum FakeTests {
     static let directory: URL = {
-        let dir = FileManager.default.temporaryDirectory.appending(path: "xcslot-fake-tests-v3")
+        let dir = FileManager.default.temporaryDirectory.appending(path: "xcslot-fake-tests-v4")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         for (name, script) in [("swift", tool), ("xcodebuild", tool), ("fake-xcrun", xcrun)] {
             let path = dir.appending(path: name).path
@@ -29,6 +29,7 @@ enum FakeTests {
         echo "$n" > "$d/count"
         echo "$*" >> "$d/calls"
         [ -z "$XCSLOT_RUN_REPORT" ] || echo "leaked XCSLOT_RUN_REPORT" >> "$d/calls"
+        [ -z "$XCSLOT_TEST_REPORT" ] || echo "leaked XCSLOT_TEST_REPORT" >> "$d/calls"
         stream= bundle= previous=
         for word; do
           case "$previous" in --event-stream-output-path) stream=$word ;; -resultBundlePath) bundle=$word ;; esac

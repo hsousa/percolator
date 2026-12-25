@@ -3,8 +3,13 @@ import Foundation
 /// Why a failed test run can't be judged, for the note that it isn't run again.
 public struct TestEvidenceError: Error, Equatable, Sendable {
     public var reason: String
+    /// A test target started and never ended: with exit 0 a wrong pass, not only missing evidence.
+    public var unfinished: Bool
 
-    public init(reason: String) { self.reason = reason }
+    public init(reason: String, unfinished: Bool = false) {
+        self.reason = reason
+        self.unfinished = unfinished
+    }
 }
 
 /// What a run says about its tests, from the tool's own records, never from its exit code (#1602).
@@ -16,6 +21,8 @@ public struct TestEvidence: Equatable, Sendable {
     public var suites: [String] = []
     /// The tests that ran to their end (`swift test`) or passed (`xcodebuild`).
     var ran: Set<String> = []
+    /// How many tests (suites don't count) ran to their end.
+    public var testCount = 0
 
     /// Whether this second run shows every test in `first` failed passing.
     public func proves(_ first: TestEvidence) -> Bool { failed.isEmpty && !first.failed.isEmpty && ran.isSuperset(of: first.failed) }
@@ -54,8 +61,13 @@ extension TestEvidence {
         var stopped: Set<String> = []
         var evidence = TestEvidence()
         var started = 0, ended = 0
+        // The first one; thrown only once all targets are counted, since `unfinished` matters more.
+        var problem: String?
         for bytes in data.split(separator: 0x0A) {
-            guard let line = try? decoder.decode(Line.self, from: bytes) else { throw TestEvidenceError(reason: "its event stream is cut off") }
+            guard let line = try? decoder.decode(Line.self, from: bytes) else {
+                problem = problem ?? "its event stream is cut off"
+                continue
+            }
             let payload = line.payload
             if line.kind == "test", let id = payload.id { tests[id] = payload }
             guard line.kind == "event" else { continue }
@@ -66,15 +78,18 @@ extension TestEvidence {
             // Followed by `testEnded` all the same.
             case "testCancelled", "testCaseCancelled", "testSkipped": if let id = payload.testID { stopped.insert(id) }
             case "issueRecorded" where payload.issue.map({ $0.isFailure ?? !($0.isKnown ?? false) }) ?? true:
-                guard let id = payload.testID else { throw TestEvidenceError(reason: "an issue belongs to no test") }
-                failed.insert(id)
+                if let id = payload.testID { failed.insert(id) } else { problem = problem ?? "an issue belongs to no test" }
             default: break
             }
         }
         guard started > 0, started == ended else {
-            throw TestEvidenceError(reason: "a test target did not finish (a crash or a build error hides tests that never ran)")
+            throw TestEvidenceError(
+                reason: "a test target did not finish (a crash or a build error hides tests that never ran)", unfinished: started > ended
+            )
         }
+        if let problem { throw TestEvidenceError(reason: problem) }
         evidence.ran.subtract(stopped)
+        evidence.testCount = evidence.ran.count { tests[$0]?.kind == "function" }
         evidence.failed = failed.sorted()
         var suites: Set<String> = []
         for id in evidence.failed {
@@ -124,7 +139,13 @@ public struct TestBundleSummary: Decodable, Sendable {
     public var result: String
     public var totalTestCount: Int
     public var failedTests: Int
+    public var skippedTests: Int?
     public var testFailures: [Failure]?
+
+    /// Whether the whole run passed.
+    public var passed: Bool { result == "Passed" && failedTests == 0 }
+    /// How many tests ran: a skipped one didn't.
+    public var testCount: Int { max(0, totalTestCount - (skippedTests ?? 0)) }
 
     /// The failed run's evidence. Throws on a crash (every test running then counts as failed, later ones never ran) and
     /// when a failure isn't listed.
@@ -137,7 +158,9 @@ public struct TestBundleSummary: Decodable, Sendable {
             let parts = id.split(separator: "/")
             return parts.count > 2 ? parts.dropLast().joined(separator: "/") : id
         })
-        return TestEvidence(failed: failed.sorted(), suites: suites.sorted())
+        var evidence = TestEvidence(failed: failed.sorted(), suites: suites.sorted())
+        evidence.testCount = testCount
+        return evidence
     }
 }
 
@@ -155,7 +178,7 @@ public struct TestBundleTests: Decodable, Sendable {
 
     /// The second run's evidence: the tests that passed (or failed as expected) everywhere they ran; nil unless the run passed.
     public func evidence(_ summary: TestBundleSummary) -> TestEvidence? {
-        guard summary.result == "Passed", summary.totalTestCount > 0, summary.failedTests == 0 else { return nil }
+        guard summary.passed, summary.totalTestCount > 0 else { return nil }
         var passed: Set<String> = [], other: Set<String> = []
         func visit(_ node: Node, target: String) {
             let target = node.nodeType?.hasSuffix("test bundle") == true ? node.name ?? target : target

@@ -9,6 +9,7 @@ covers:
   - packages/PercolatorSlots/Sources/xcslot/StatusCommand.swift
   - packages/PercolatorSlots/Sources/xcslot/TestRerunCommand.swift
   - packages/PercolatorSlots/Sources/Slots/TestExitGuard.swift
+  - packages/PercolatorSlots/Sources/Slots/TestReport.swift
   - packages/PercolatorSlots/Sources/xcslot/Watchdog.swift
   - apps/mac/Sources/Shell/FooterBuildQueue.swift
   - apps/mac/Sources/Settings/BuildQueuePane.swift
@@ -115,6 +116,27 @@ If every failed test passes the second time, the command succeeds and prints the
 The second run happens only when the first one can be trusted. The failure stands after a crash, a build error or a hang, when more than 10 suites failed, or when the second run doesn't show each failed test passing. The queue prints the reason.
 
 It covers Swift Testing with `swift test`, and Swift Testing and XCTest with `xcodebuild`. It does not cover XCTest with `swift test`, UI tests in virtual machines, or runs with code coverage from `swift test`, with several destinations, or with Xcode's own test repetition. With `xcodebuild -quiet`, also pass `-resultBundlePath`. `swift test` needs its output captured, as agents and scripts do. It needs Xcode 27 or later.
+
+## Check that tests really ran
+
+A script that must not trust exit code `0` alone can ask for a report. Set `XCSLOT_TEST_REPORT` to a file:
+
+```sh
+XCSLOT_TEST_REPORT=/tmp/tests.jsonl swift test
+```
+
+Each test command adds one line of JSON to the file. Create a new file for each check, because lines are only added.
+
+| Key | Meaning |
+| --- | --- |
+| `proven` | `true` when the command succeeded, every test target that started also finished, and at least one test ran and passed. Tests that passed on a second run count. |
+| `reason` | Why `proven` is `false`. |
+| `exit` | The command's exit code. |
+| `testCount` | How many tests ran. |
+| `failedTests` | The tests that failed the first time. |
+| `flakyTests` | The tests that failed, then passed on a second run. |
+
+Treat a missing line as a failure: the queue was off, or the run can't be checked. The report works alone or with `XCSLOT_RERUN_FAILED=1`, and has the same limits. `swift test` leaves no record of a target that quits before its first test starts, so the report can't show it. With either one, `swift test` also fails when one of several test targets quits before its tests finish.
 
 ## Simulator isolation
 

@@ -25,6 +25,7 @@ struct RunCommand {
         unsetenv(BuildState.folderVariable)
         // Ours only (#1602): a nested run's report would replace this one's.
         unsetenv(RunReport.variable)
+        unsetenv(TestReport.variable)
         if environment["XCSLOT_DISABLE"] == "1" { return ChildProcess.exec(options.command, mask: dispositions.inheritedMask) }
         let nesting = Nesting.decide(pool: options.pool, environment: environment)
         if case .refuse(let message) = nesting, unqueuedOnRefusal == nil {
@@ -236,7 +237,7 @@ struct RunCommand {
             budget: budget, used: held.usedAtAdmission, jobs: jobs, qos: qos.qos, meter: meter, failed: failed, folderWait: folderWait
         )
         let record = record(ticket: ticket, startedAt: startedAt, cost: cost, exit: exit)
-        if !report(record, facts: facts, bundle: { bundle(false) }) { try? store.history.append(record) }
+        if !report(record, facts: facts, output: output, bundle: { bundle(false) }) { try? store.history.append(record) }
         if let verdict = watchdog?.verdict {
             BoundedStderr(wall: 3).write(verdict.message)
             checkSimulators(after: exit, relay: relay)
@@ -271,9 +272,10 @@ struct RunCommand {
     }
 
     /// Writes the `RunReport` the shim asked for; it appends the record then. false = not asked, or not written.
-    private func report(_ record: RunRecord, facts: TestOutputFacts?, bundle: () -> TestBundle?) -> Bool {
+    private func report(_ record: RunRecord, facts: TestOutputFacts?, output: OutputMonitor, bundle: () -> TestBundle?) -> Bool {
         guard let path = environment[RunReport.variable], !path.isEmpty else { return false }
-        let report = RunReport(record: record, failedTargets: facts?.failedTargets, restarted: facts?.restarted ?? false, resultBundle: bundle()?.path)
+        let restarted = facts.flatMap { $0.restarted ? true : output.filesContain(TestOutputFacts.restartMarker) }
+        let report = RunReport(record: record, failedTargets: facts?.failedTargets, restarted: restarted, resultBundle: bundle()?.path)
         guard let data = try? JSONEncoder().encode(report) else { return false }
         return (try? data.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
     }
@@ -345,6 +347,7 @@ struct RunCommand {
         var child = environment
         child[BuildState.folderVariable] = nil
         child[RunReport.variable] = nil
+        child[TestReport.variable] = nil
         if let lease {
             child["XCSLOT_DEVICES"] = DevicePlan.environmentValue(inherited: environment["XCSLOT_DEVICES"], adding: lease.udids)
         }
@@ -466,6 +469,7 @@ struct RunCommand {
         var child = environment
         child[BuildState.folderVariable] = nil
         child[RunReport.variable] = nil
+        child[TestReport.variable] = nil
         // Without a timeline of our own, a nested run's parent is our ticket, never an outer run's timeline.
         child[Timeline.idVariable] = timeline?.id
         if let lease {

@@ -78,6 +78,12 @@ import PercolatorProtocol
         #expect(PersonOnly.candidate(.invitationCancel(id: "i")) == nil)
         #expect(PersonOnly.candidate(.projectSetUITestsScreen(ProjectUITestsScreenParams(projectID: Self.project, allowed: false))) == nil)
         #expect(PersonOnly.candidate(.projectUpdateSetting(UpdateProjectSettingParams(projectID: Self.project, key: .model, user: .remove))) == nil)
+        for key in [ProjectSettingKey.mergeQueueVerify, .mergeQueueLanded] {  // #1591
+            guard case .approvable? = PersonOnly.candidate(.projectUpdateSetting(UpdateProjectSettingParams(projectID: Self.project, key: key, user: .remove))) else {
+                Issue.record("\(key.rawValue) is open")
+                continue
+            }
+        }
         // #1240: a 26.1 client's retired setting changes nothing, so nobody is asked.
         #expect(PersonOnly.candidate(.hostSetSetting(HostSettingParams(key: HostSettingKey.browserPublicSites, value: .string("ask")))) == nil)
     }

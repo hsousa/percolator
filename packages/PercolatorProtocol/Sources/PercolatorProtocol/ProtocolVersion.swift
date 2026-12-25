@@ -366,7 +366,13 @@ public enum ProtocolVersion {
     ///      `panel.list` fills `PanelInfo.refresh`
     /// 234: details on board cards (#1566): `PanelTile.detail` and `PanelTile.lazyDetail` (optional, lossy), as a row's; a lazy
     ///      one asks with the same `panel.act` `detail`, its `row` the card's id; `PanelUserInput.reloadDetail`
-    public static let current = 234
+    /// 235: the merge queue (#1591, ADR 0061): `mergeQueue.submit|status` (tool only), `mergeQueue.remove|pause|resume|log|
+    ///      answerConsent|forgetConsent|setArchiveWhenLanded`; result kinds `mergeQueueTicket`, `mergeQueueLog`; the event
+    ///      `mergeQueue.updated` and `Snapshot.mergeQueues` (`ProjectMergeQueue`); `SessionArchiveParams.removeFromQueue`, error
+    ///      `sessionQueued`; `ProjectSettingKey.mergeQueueVerify|mergeQueueLanded`; `NotificationKind.mergeQueue*`
+    public static let current = 235
+    /// The first version whose daemon has a merge queue (#1591).
+    public static let mergeQueue = 235
     /// The first version whose sidebar layout has spaces (#1579, ADR 0060).
     public static let spaces = 231
     /// The first version whose daemon takes `PanelUserInput.reloadDetail` (#1566).

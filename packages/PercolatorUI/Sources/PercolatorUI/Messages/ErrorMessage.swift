@@ -61,6 +61,7 @@ public enum ErrorMessage {
         case .workRunning: String(localized: "Work is still running in the session.", bundle: #bundle)
         case .hasChildren: String(localized: "The session has child sessions that haven't finished.", bundle: #bundle)
         case .childrenWouldLoseWork: String(localized: "Archiving the child sessions would lose their work.", bundle: #bundle)
+        case .sessionQueued: String(localized: "The session has work in the merge queue.", bundle: #bundle)
         case .panelNotFound: String(localized: "That panel isn't defined for this session any more.", bundle: #bundle)
         case .panelUntrusted: String(localized: "That panel needs your approval before it runs.", bundle: #bundle)
         case .panelActionGone: String(localized: "That panel action isn't there any more.", bundle: #bundle)

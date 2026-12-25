@@ -72,7 +72,7 @@ public struct NotificationText: Equatable, Sendable {
                 session.agents.lazy.filter { notification.agentID == nil || $0.id == notification.agentID }.compactMap { $0.lastExit?.message }.first
             case .waiting: pending?.detail ?? question?.detail
             case .finished, .limitReached, .limitReset, .terminal, .browserApproval, .reportedDone, .reportedBlocked, .reportedFailed,
-                .reportedHandoff, .test: nil
+                .reportedHandoff, .mergeQueueConsent, .mergeQueuePaused, .mergeQueueReturned, .test: nil
             }
             self.init(
                 kind: notification.kind, sessionName: session.name, projectName: projectName, hostName: hostName, detail: detail,
@@ -113,6 +113,9 @@ public struct NotificationText: Equatable, Sendable {
         case .reportedBlocked: reportBody(String(localized: "Blocked"), summary: facts.body)
         case .reportedFailed: reportBody(String(localized: "Failed"), summary: facts.body)
         case .reportedHandoff: reportBody(String(localized: "Your turn"), summary: facts.body)
+        case .mergeQueueConsent: queueBody(String(localized: "Merge queue needs your approval"), detail: facts.body)
+        case .mergeQueuePaused: queueBody(String(localized: "Merge queue paused"), detail: facts.body)
+        case .mergeQueueReturned: queueBody(String(localized: "Not landed"), detail: facts.body)
         case .terminal, .browserApproval, .test: ""
         }
         return NotificationText(title: title, body: body)
@@ -140,6 +143,9 @@ public struct NotificationText: Equatable, Sendable {
         guard let summary = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty else { return state + "." }
         return "\(state): \(summary)"
     }
+
+    /// "Merge queue paused: main fails its own checks", or the state alone.
+    static func queueBody(_ state: String, detail: String?) -> String { reportBody(state, summary: detail) }
 
     /// "Weekly limit reached. Resets at Wed 3:00 PM.": the reset time as the banner gives it (`resetTime`), two
     /// sentences localised separately.

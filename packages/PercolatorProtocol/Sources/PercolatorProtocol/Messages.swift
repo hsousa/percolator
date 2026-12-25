@@ -130,6 +130,9 @@ public struct Snapshot: Codable, Hashable, Sendable {
     /// Why the host's stored projects and sessions aren't in this snapshot; nil when they are, from a daemon that predates
     /// it, or when it doesn't decode. Fixed for a daemon's run, never persisted. Added in 216 (#1515).
     public var databaseProblem: DatabaseProblem?
+    /// The projects' merge queues (`mergeQueue.updated`); empty when none was used or from a daemon that predates it,
+    /// omitted when empty, a bad entry drops itself only. Added in 235 (#1591).
+    public var mergeQueues: [ProjectMergeQueue]
 
     public init(
         projects: [Project], sessions: [Session], accounts: [Account] = [], usage: [AccountID: AccountUsage] = [:],
@@ -138,7 +141,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         slashCommands: [ProviderID: [String]] = [:], fullDiskAccess: Bool? = nil,
         slashCommandDetails: [ProviderID: [SlashCommandDetail]] = [:], hostSettings: HostSettings? = nil, drain: DaemonDrain? = nil,
         slashCommandUsage: [ProviderID: [String: SlashCommandUse]] = [:], lowSpaceVolumes: [DiskLowVolume] = [],
-        vmImage: VMImageState? = nil, databaseProblem: DatabaseProblem? = nil
+        vmImage: VMImageState? = nil, databaseProblem: DatabaseProblem? = nil, mergeQueues: [ProjectMergeQueue] = []
     ) {
         self.projects = projects
         self.sessions = sessions
@@ -158,11 +161,12 @@ public struct Snapshot: Codable, Hashable, Sendable {
         self.drain = drain
         self.vmImage = vmImage
         self.databaseProblem = databaseProblem
+        self.mergeQueues = mergeQueues
     }
 
     private enum CodingKeys: String, CodingKey {
         case projects, sessions, accounts, usage, providers, modelCatalogs, sidebar, defaultAccountID, defaultAccountIDs, slashCommands, slashCommandDetails, fullDiskAccess,
-            hostSettings, drain, slashCommandUsage, lowSpaceVolumes, vmImage, databaseProblem
+            hostSettings, drain, slashCommandUsage, lowSpaceVolumes, vmImage, databaseProblem, mergeQueues
     }
 
     /// Tolerant: a daemon that predates accounts sends none.
@@ -186,6 +190,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         drain = (try? container.decodeIfPresent(DaemonDrain.self, forKey: .drain)) ?? nil
         vmImage = (try? container.decodeIfPresent(VMImageState.self, forKey: .vmImage)) ?? nil
         databaseProblem = (try? container.decodeIfPresent(DatabaseProblem.self, forKey: .databaseProblem)) ?? nil
+        mergeQueues = container.decodeLossyList(ProjectMergeQueue.self, forKey: .mergeQueues) ?? []
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -208,6 +213,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         try container.encodeIfPresent(drain, forKey: .drain)
         try container.encodeIfPresent(vmImage, forKey: .vmImage)
         try container.encodeIfPresent(databaseProblem, forKey: .databaseProblem)
+        if !mergeQueues.isEmpty { try container.encode(mergeQueues, forKey: .mergeQueues) }
     }
 }
 
@@ -586,6 +592,10 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         /// Added in 175 (#1268): `children: archive` where some child would lose work (an unmerged branch, uncommitted
         /// changes); `ProtocolError.children` lists them with their losses. `forceChildren` archives them anyway.
         case childrenWouldLoseWork
+        /// Added in 235 (#1591, ADR 0061): `session.archive` of a session with work in the merge queue; `force` doesn't
+        /// override it. `removeFromQueue` takes it out first, unless its push started. With `children: archive` and a
+        /// child's work queued, `ProtocolError.children` lists those.
+        case sessionQueued
         /// Added in 202 (#1416, ADR 0050): no panel of that name is defined in the session's scope (bundled, host or its
         /// project), or it was removed.
         case panelNotFound
@@ -606,7 +616,7 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
     public var message: String
     /// Added in 26; only with `code == .versionMismatch`.
     public var mismatch: VersionMismatch?
-    /// Added in 175 (#1268); only with `hasChildren` and `childrenWouldLoseWork`: the children the refusal is about.
+    /// Added in 175 (#1268); only with `hasChildren`, `childrenWouldLoseWork` and `sessionQueued`: the children the refusal is about.
     /// Malformed reads nil.
     public var children: [ArchiveChild]?
 

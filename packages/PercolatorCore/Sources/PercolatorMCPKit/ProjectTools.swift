@@ -21,7 +21,8 @@ public enum ProjectTools {
             "shared" (.percolator.json, meant to be committed so everyone gets them). Both files are in the project folder \
             (its main checkout), which may not be the checkout you work in. All changes are checked \
             before any is written. A command you write never runs until the person trusts it in the trust sheet; the \
-            answer says so. agent.permissionMode is the person's: ask them to change it in Settings.
+            answer says so. mergeQueue.verify and mergeQueue.landed are the merge queue's check and after-landing commands: the \
+            person confirms every change to them. agent.permissionMode is the person's: ask them to change it in Settings.
             """,
         inputSchema: SimulatorTools.schema([
             "set": .object([

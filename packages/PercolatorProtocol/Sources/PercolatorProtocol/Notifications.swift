@@ -11,6 +11,9 @@ public enum NotificationKind: String, Codable, CaseIterable, Sendable {
     case reportedDone, reportedBlocked, reportedFailed
     /// The session's agent handed the next step to the person (`SessionOutcomeState.handoff`). Added in 159 (#1120).
     case reportedHandoff
+    /// The merge queue (ADR 0061), its words in `body`: it waits for the person's approval, it stands still, or it gave work
+    /// back to a session that can't take it. Added in 235 (#1591).
+    case mergeQueueConsent, mergeQueuePaused, mergeQueueReturned
     /// A test push (`push.test`, 162, #1131): only phone pushes carry it, never a `notification` envelope or the policy.
     /// Phones never filter it by kind group (mute still applies).
     case test

@@ -204,7 +204,8 @@ struct PercolatorApproval {
         func number(_ key: String, _ label: String) -> Field { Field(key, label, .number) }
         return switch tool {
         case .browserOpen: [url, path, region, reveal]
-        case .browserList, .simulatorList, .workspaceLayout, .sessionList, .diskUsage, .editorSelection, .panelList: []
+        case .browserList, .simulatorList, .workspaceLayout, .sessionList, .diskUsage, .editorSelection, .panelList,
+             .mergeQueueStatus, .mergeQueueRemove: []
         case .browserSnapshot, .browserBack, .browserForward, .browserReload: [tab]
         case .browserScreenshot: [tab, Field("full_page", String(localized: "Whole page", bundle: #bundle), .bool)]
         case .browserClick: [tab, ref]
@@ -302,16 +303,27 @@ struct PercolatorApproval {
              Field("unset", String(localized: "Unset", bundle: #bundle), .strings),
              Field("scope", String(localized: "Scope", bundle: #bundle))]
         case .panelOpen: [Field("id", String(localized: "Panel", bundle: #bundle)), Field("props", String(localized: "Props", bundle: #bundle), .object), region]
-        case .panelCheck:
-            [Field("id", String(localized: "Panel", bundle: #bundle)), Field("event", String(localized: "Event", bundle: #bundle), .object),
-             Field("state", String(localized: "State", bundle: #bundle), .object), Field("props", String(localized: "Props", bundle: #bundle), .object),
-             Field("screenshot", String(localized: "Picture", bundle: #bundle), .bool), number("width", String(localized: "Width", bundle: #bundle)),
-             number("height", String(localized: "Height", bundle: #bundle)), Field("appearance", String(localized: "Appearance", bundle: #bundle))]
+        case .panelCheck: panelCheckFields
         case .panelRead: [tab]
+        case .mergeQueueSubmit: mergeQueueSubmitFields
         case .editorSelect:
             [path, number("line", String(localized: "Line", bundle: #bundle)), number("column", String(localized: "Column", bundle: #bundle)),
              number("end_line", String(localized: "End line", bundle: #bundle)), number("end_column", String(localized: "End column", bundle: #bundle))]
         }
+    }
+
+    private static var panelCheckFields: [Field] {
+        [Field("id", String(localized: "Panel", bundle: #bundle)), Field("event", String(localized: "Event", bundle: #bundle), .object),
+         Field("state", String(localized: "State", bundle: #bundle), .object), Field("props", String(localized: "Props", bundle: #bundle), .object),
+         Field("screenshot", String(localized: "Picture", bundle: #bundle), .bool), Field("width", String(localized: "Width", bundle: #bundle), .number),
+         Field("height", String(localized: "Height", bundle: #bundle), .number), Field("appearance", String(localized: "Appearance", bundle: #bundle))]
+    }
+
+    private static var mergeQueueSubmitFields: [Field] {
+        [Field("verify", String(localized: "Verify command", bundle: #bundle), .text),
+         Field("verified", String(localized: "Already verified", bundle: #bundle), .bool),
+         Field("outcome", String(localized: "Outcome once landed", bundle: #bundle)),
+         Field("summary", String(localized: "Summary", bundle: #bundle), .text)]
     }
 
     // MARK: Words
@@ -377,6 +389,9 @@ struct PercolatorApproval {
         case .panelList: (String(localized: "List panels", bundle: #bundle), String(localized: "Allow this session's panels to be listed?", bundle: #bundle))
         case .panelOpen: (String(localized: "Open a panel", bundle: #bundle), String(localized: "Allow this panel to be opened?", bundle: #bundle))
         case .panelCheck: (String(localized: "Check a panel", bundle: #bundle), String(localized: "Allow this panel's program to run once?", bundle: #bundle))
+        case .mergeQueueSubmit: (String(localized: "Submit to the merge queue", bundle: #bundle), String(localized: "Allow this session's work to be submitted for landing?", bundle: #bundle))
+        case .mergeQueueStatus: (String(localized: "Check the merge queue", bundle: #bundle), String(localized: "Allow this session's place in the merge queue to be read?", bundle: #bundle))
+        case .mergeQueueRemove: (String(localized: "Leave the merge queue", bundle: #bundle), String(localized: "Allow this session's work to be taken out of the merge queue?", bundle: #bundle))
         case .panelRead: (String(localized: "Read a panel", bundle: #bundle), String(localized: "Allow this panel tab to be read?", bundle: #bundle))
         }
     }

@@ -246,7 +246,7 @@ actor ProjectSettingsService {
         case .autoCompactAfter: value?.intValue.map { .int(ResolvedConfig.clampedAutoCompactAfter($0)) }
         case .poolWipe: value?.stringsValue.map { .strings($0.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) }
         case .setupCopy, .setupLink: value?.stringsValue.map { .strings(ResolvedWorktreeSetup.entries($0)) }
-        case .setupCommand, .teardownCommand: value?.stringValue.flatMap(ResolvedWorktreeSetup.command).map { .string($0) }
+        case .setupCommand, .teardownCommand, .mergeQueueVerify, .mergeQueueLanded: value?.stringValue.flatMap(ResolvedWorktreeSetup.command).map { .string($0) }
         default: value
         }
     }
@@ -275,6 +275,8 @@ extension PercolatorConfig {
         case .setupCopy: worktrees?.setup?.copy.map { .strings($0) }
         case .setupLink: worktrees?.setup?.link.map { .strings($0) }
         case .teardownCommand: worktrees?.teardown?.command.map { .string($0) }
+        case .mergeQueueVerify: mergeQueue?.verify.map { .string($0) }
+        case .mergeQueueLanded: mergeQueue?.landed.map { .string($0) }
         }
     }
 }

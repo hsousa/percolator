@@ -46,6 +46,9 @@ actor HostToolContext: ToolContext {
     func closeAgent(_ id: String, stopWork: Bool) async throws { throw Self.unused }
     func stopSession(_ id: String) async throws { throw Self.unused }
     func archiveSession(_ id: String) async throws -> ArchivedSession { throw Self.unused }
+    func submitToMergeQueue(verify: String?, verified: Bool, outcome: SessionOutcomeState, summary: String) async throws -> MergeQueueTicket { throw Self.unused }
+    func mergeQueueStatus() async throws -> MergeQueueTicket { throw Self.unused }
+    func removeFromMergeQueue() async throws -> MergeQueueTicket { throw Self.unused }
     func compactSession(focus: String?, minTokens: Int?, next: String?) async throws -> AgentCompactResult { throw Self.unused }
     func diskUsage() async throws -> DiskUsage { throw Self.unused }
     func panels() async throws -> [PanelInfo] { throw Self.unused }

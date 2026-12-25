@@ -186,6 +186,20 @@ public struct WorktreeTeardownConfig: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey, CaseIterable { case command }
 }
 
+/// `mergeQueue` (ADR 0061, #1591), both trusted-only and read from the main checkout: the command that must pass before a
+/// push, in place of the one the person approved, and the one that runs after a landing.
+public struct MergeQueueConfig: Codable, Sendable, Equatable {
+    public var verify: String?
+    public var landed: String?
+
+    public init(verify: String? = nil, landed: String? = nil) {
+        self.verify = verify
+        self.landed = landed
+    }
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case verify, landed }
+}
+
 /// `worktrees.reuse`: a bool (`enabled` only) or `{enabled, maxFree, idleDays, wipe}`. Always encoded as a table.
 public struct WorktreeReuseConfig: Codable, Sendable, Equatable {
     public var enabled: Bool?
@@ -590,15 +604,16 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
     public var uiTests: UITestsConfig?
     public var simulators: SimulatorsConfig?
     public var panels: PanelsConfig?
+    public var mergeQueue: MergeQueueConfig?
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case version, sessions, worktrees, agent, terminals, env, appearance, claude, codex, remote, linkPreviews, xcslot, attachments, disk, browser, host,
-            push, uiTests, simulators, panels
+            push, uiTests, simulators, panels, mergeQueue
     }
 
     /// Drops keys that only trusted layers may set. They let a cloned repo run code once an agent or
     /// terminal starts (#26, #40): terminal commands, `agent.permissionMode`, `agent.appendSystemPrompt`,
-    /// `agent.env`, `env`, and the worktree setup and teardown commands (ADR 0047). `worktrees.directory` too (#526):
+    /// `agent.env`, `env`, the worktree setup and teardown commands (ADR 0047) and the merge queue's (ADR 0061). `worktrees.directory` too (#526):
     /// checking a repo out into `~/.claude/skills` would make its files user-level skills in every project. A panel's `props`
     /// (ADR 0058): they are input to a program that may already be approved.
     func removingTrustedOnlyKeys(file: String, issues: inout [ConfigIssue]) -> PercolatorConfig {
@@ -620,6 +635,14 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
         if worktrees?.teardown?.command != nil {
             report("worktrees.teardown.command")
             copy.worktrees?.teardown?.command = nil
+        }
+        if mergeQueue?.verify != nil {
+            report("mergeQueue.verify")
+            copy.mergeQueue?.verify = nil
+        }
+        if mergeQueue?.landed != nil {
+            report("mergeQueue.landed")
+            copy.mergeQueue?.landed = nil
         }
         if env != nil {
             report("env")
@@ -685,6 +708,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
         if let directory = worktrees?.directory { add("worktrees.directory", directory) }
         if let command = worktrees?.setup?.command { add("worktrees.setup.command", command) }
         if let command = worktrees?.teardown?.command { add("worktrees.teardown.command", command) }
+        if let command = mergeQueue?.verify { add("mergeQueue.verify", command) }
+        if let command = mergeQueue?.landed { add("mergeQueue.landed", command) }
         for (index, reference) in (sessions?.autoName?.references ?? []).enumerated() {
             if let resolve = reference.resolve { add("sessions.autoName.references.\(index).resolve", Self.displayed(argv: resolve)) }
         }
@@ -781,7 +806,10 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             ),
             simulators: simulators == nil && overlay.simulators == nil ? nil : SimulatorsConfig(
                 services: (simulators?.services ?? [:]).merging(overlay.simulators?.services ?? [:]) { _, new in new }),
-            panels: panels == nil && overlay.panels == nil ? nil : (panels ?? PanelsConfig([:])).merging(overlay.panels)
+            panels: panels == nil && overlay.panels == nil ? nil : (panels ?? PanelsConfig([:])).merging(overlay.panels),
+            mergeQueue: MergeQueueConfig(
+                verify: overlay.mergeQueue?.verify.flatMap(ResolvedWorktreeSetup.command) ?? mergeQueue?.verify,
+                landed: overlay.mergeQueue?.landed.flatMap(ResolvedWorktreeSetup.command) ?? mergeQueue?.landed)
         )
     }
 }

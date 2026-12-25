@@ -73,6 +73,8 @@ public actor StateStore {
     public private(set) var providers: [ProviderInfo] = []
     /// Whether the daemon has Full Disk Access (`FullDiskAccessProbe`); nil when this daemon doesn't probe (tests).
     public private(set) var fullDiskAccess: Bool?
+    /// The merge queues ever used (`MergeQueue.publish`); the queue's own rows hold them.
+    private(set) var mergeQueues: [ProjectID: ProjectMergeQueue] = [:]
     /// The UI-test VM images (`VMImageSetup`); nil until it learns something. Never persisted.
     public private(set) var vmImage: VMImageState?
     /// The host's settings (`HostSettingsService`); nil when this daemon runs none (tests).
@@ -432,8 +434,17 @@ public actor StateStore {
             defaultAccountID: defaultAccountID, defaultAccountIDs: defaultAccountIDs, slashCommands: slashCommands,
             fullDiskAccess: fullDiskAccess, slashCommandDetails: slashCommandDetails, hostSettings: hostSettings, drain: drain,
             slashCommandUsage: slashCommandUsage, lowSpaceVolumes: lowSpaceVolumes, vmImage: vmImage,
-            databaseProblem: databaseProblem
+            databaseProblem: databaseProblem, mergeQueues: mergeQueues.values.sorted { $0.projectID.description < $1.projectID.description }
         )
+    }
+
+    func hasMergeQueue(_ id: ProjectID) -> Bool { mergeQueues[id] != nil }
+
+    /// Records a project's merge queue as clients see it and publishes it, only when it changed (#1591).
+    func setMergeQueue(_ queue: ProjectMergeQueue) {
+        guard projectsByID[queue.projectID] != nil, mergeQueues[queue.projectID] != queue else { return }
+        mergeQueues[queue.projectID] = queue
+        publish(.mergeQueueUpdated(queue))
     }
 
     /// Replaces the low-space list and publishes it (`disk.lowSpaceState`) when it changed; an unchanged list sends nothing.
@@ -705,6 +716,7 @@ public actor StateStore {
             }
         }
         projectsByID[id] = nil
+        mergeQueues[id] = nil
         let removed = Set(sessionsByID.values.filter { $0.projectID == id }.map(\.id))
         sessionsByID = sessionsByID.filter { $0.value.projectID != id }
         markClean(removed)

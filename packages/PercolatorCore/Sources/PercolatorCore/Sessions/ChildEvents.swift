@@ -12,6 +12,8 @@ struct ChildEvent: Equatable, Sendable {
         case detached
         /// The person archived it (#1268).
         case archived
+        /// Its work landed through the merge queue (#1591), said here only when that set no outcome (`reported` otherwise).
+        case landed(branch: String?)
         /// The person closed it: an agent another one added.
         case closed
         /// About the parent's own spawn plan (#1069, ADR 0032), not one child.
@@ -74,6 +76,7 @@ struct ChildEvent: Equatable, Sendable {
             return why.isEmpty ? "\(name) crashed" : "\(name) crashed: \(why)"
         case .detached: return "\(name) was detached by you"
         case .archived: return "\(name) was archived"
+        case let .landed(branch): return "\(name) landed its work\(branch.map { " on \(Self.quoted($0))" } ?? "")"
         case .closed: return "\(name) was closed by the person"
         case let .plan(kind): return Self.planLine(kind)
         }

@@ -67,6 +67,11 @@ extension SessionManager {
                 code: .sessionBusy, message: "\(project.name) has running terminals or working agents; stop them first or remove it anyway."
             )
         }
+        if !force, let queued = await mergeQueue?.count(id), queued > 0 {
+            throw ProtocolError(
+                code: .sessionBusy,
+                message: "\(project.name)'s merge queue still holds \(queued) landing\(queued == 1 ? "" : "s"); let it finish or remove the project anyway.")
+        }
         for session in sessions {
             let agentIDs = session.agents.map(\.id)
             await agents.stop(agentIDs)

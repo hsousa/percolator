@@ -81,6 +81,15 @@ public struct ProtocolFeature: Hashable, Sendable {
         ProtocolFeature(method: "agent.reopen", since: 225),
         ProtocolFeature(method: "agent.rename", since: 225),
         ProtocolFeature(method: "project.setPanelSetting", since: 228),
+        ProtocolFeature(method: "mergeQueue.submit", since: 235),
+        ProtocolFeature(method: "mergeQueue.status", since: 235),
+        ProtocolFeature(method: "mergeQueue.remove", since: 235),
+        ProtocolFeature(method: "mergeQueue.pause", since: 235),
+        ProtocolFeature(method: "mergeQueue.resume", since: 235),
+        ProtocolFeature(method: "mergeQueue.log", since: 235),
+        ProtocolFeature(method: "mergeQueue.answerConsent", since: 235),
+        ProtocolFeature(method: "mergeQueue.forgetConsent", since: 235),
+        ProtocolFeature(method: "mergeQueue.setArchiveWhenLanded", since: 235),
     ]
 
     /// Whether a peer speaking `peerVersion` knows `method`: true for any method without an entry in `table`.

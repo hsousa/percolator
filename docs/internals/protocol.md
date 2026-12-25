@@ -20,6 +20,10 @@
 - Terminal mirror memory (197, #1385, ADR 0049): `DiskCheckoutUsage.terminalMemoryBytes` = the resident bytes of the daemon's terminal mirrors for the checkout's sessions (omitted when none; malformed -> nil). `TerminalThemeWireTests`.
 - VM images (149, #1044): `DiskUsage.vmImages` (`DiskVMImage{build, name, sizeBytes, current?}`, lossy, non-list nil), reclaim kind `vmImage` + `DiskReclaimItem.build`, `DiskCheckoutUsage.vmResultsNotIgnored` (malformed nil). `DiskVMImageWireTests`.
 
+## Merge queue
+
+- Merge queue (235, #1591, ADR 0061, `MergeQueue.swift`): `Snapshot.mergeQueues` (lossy, omitted when empty) + event `mergeQueue.updated` (full replacement per project); a bad `pause`/`consent`/`request` reads nil, a bad entry drops itself, unknown pause and failure kinds -> `unknown`. `mergeQueue.answerConsent` names `requestID` and always carries the command itself, never defaulted. `session.archive.removeFromQueue`, error `sessionQueued` (with `children`), kinds `mergeQueueConsent|mergeQueuePaused|mergeQueueReturned`. Semantics: `merge-queue.md`. `MergeQueueWireTests`.
+
 ## Window (ADR 0036)
 
 - Peers connect when each `current` >= the other's `minimumPeer` (`ProtocolWindow`, THE rule: daemon `VersionGate`, `DaemonClient`, `RemoteConnector`). A peer that sends no floor (< 163) is exact match. `minimumPeer` frozen at 171 for the first public release (#1166): a literal, never `current` (the release script refuses that); raising it is deliberate (90-day rule, release script).

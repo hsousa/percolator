@@ -64,6 +64,7 @@ extension SessionManager {
         }
         await deliverAllChildEvents()
         await deliverAllSessionMessages()
+        await mergeQueue?.deliver(nil)
     }
 
     private func continueTurn(_ turn: InterruptedTurn) async {

@@ -2494,5 +2494,6 @@ extension WireSurfaceTests {
         232: promptFirstFields228,
         233: promptFirstFields228,
         234: promptFirstFields228,
+        235: promptFirstFields228,
     ]
 }

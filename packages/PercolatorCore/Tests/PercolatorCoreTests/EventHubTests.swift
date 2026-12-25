@@ -190,6 +190,9 @@ import PercolatorProtocol
         #expect(EventHub.coalescingKey(.browserTabState(BrowserTabState(sessionID: session, tab: tab))) == .browserTab(tabID))
         #expect(EventHub.coalescingBarrier(.sidebar(SidebarLayout())) == .all)
         #expect(EventHub.coalescingBarrier(.usageUpdated([:])) == HubBarrier.none)
+        // #1591: the project's whole queue each time.
+        let project = ProjectID(host: session.host, local: "p")
+        #expect(EventHub.coalescingKey(.mergeQueueUpdated(ProjectMergeQueue(projectID: project))) == .mergeQueue(project))
         #expect(EventHub.coalescingKey(.usageUpdated([:])) == nil)
     }
 

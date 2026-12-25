@@ -34,6 +34,8 @@ public final class EventHub: Sendable {
         case browserTab(BrowserTabID)
         /// `panel.view` carries the tab's whole view (#1416).
         case panelView(PanelTabID)
+        /// `mergeQueue.updated` carries the project's whole queue (#1591).
+        case mergeQueue(ProjectID)
     }
 
     static func coalescingKey(_ event: Event) -> CoalescingKey? {
@@ -42,6 +44,7 @@ public final class EventHub: Sendable {
         case let .agentContext(update): .agentContext(update.agentID)
         case let .browserTabState(state): .browserTab(state.tab.id)
         case let .panelView(view): .panelView(view.tabID)
+        case let .mergeQueueUpdated(queue): .mergeQueue(queue.projectID)
         default: nil
         }
     }
@@ -58,6 +61,7 @@ public final class EventHub: Sendable {
         case let .browserViewer(viewer): .keys([CoalescingKey.session(viewer.sessionID)])
         case let .browserApprovalRequested(request): .keys([CoalescingKey.session(request.sessionID)])
         case let .heldMessageHeld(held): .keys([CoalescingKey.session(held.from), CoalescingKey.session(held.to)])
+        case let .mergeQueueUpdated(queue): .keys((queue.entries + queue.recent).map { CoalescingKey.session($0.sessionID) })
         case .projectRemoved, .sidebar, .personApprovalRequested: .all
         case .sessionUpserted, .projectUpserted, .accountsDefault, .accountsUpdated, .usageUpdated, .modelCatalogUpdated,
              .slashCommandsUpdated, .slashCommandUsageUpdated, .providersUpdated, .accountLoginNeedsCode, .accountLoginResult, .pairingRequested,

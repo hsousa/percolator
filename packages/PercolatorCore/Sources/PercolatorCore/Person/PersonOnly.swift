@@ -21,6 +21,11 @@ public enum PersonOnly: Hashable, Sendable {
         case .projectSetPanelSetting: .answer
         // #1430: they put, keep or trash the person's own panel. `panel.compare` only reads.
         case .panelCustomize, .panelKeepCustomized, .panelResetToBundled: .answer
+        // ADR 0061 (#1591): what may be pushed, and archiving unasked. Removing and pausing only hold back.
+        case .mergeQueueAnswerConsent, .mergeQueueForgetConsent, .mergeQueueResume, .mergeQueueSetArchiveWhenLanded: .answer
+        // Its commands decide what is checked before a push and run after one.
+        case .projectUpdateSetting(let params) where params.key.isMergeQueueKey:
+            .approvable(summary: "Change a project's merge queue commands")
         case .pairingApprove: .approvable(summary: "Pair a new device with this Mac")
         case .invitationCreate: .approvable(summary: "Create an invitation to pair a device")
         case .remoteConfigure: .approvable(summary: "Change remote access")

@@ -17,7 +17,8 @@ import PercolatorProtocol
 
     @Test func theRegistryServesBothLastWithStrictSchemas() async throws {
         #expect(ToolRegistry.editor().tools.map(\.name) == Self.editorToolNames)
-        #expect(Array(MCPLaunch.registry.tools.map(\.name).dropLast(ProjectToolsTests.projectToolNames.count + PanelToolsTests.panelToolNames.count).suffix(2)) == Self.editorToolNames)
+        #expect(Array(MCPLaunch.registry.tools.map(\.name).dropLast(ProjectToolsTests.projectToolNames.count + PanelToolsTests.panelToolNames.count
+            + MergeQueueToolsTests.toolNames.count).suffix(2)) == Self.editorToolNames)
         let harness = MCPHarness(registry: .editor(), context: FakeToolContext())
         let tools = try #require(await harness.call(id: 1, method: "tools/list")?["result"]?["tools"]?.arrayValue)
         for tool in tools { #expect(tool["inputSchema"]?["additionalProperties"] == .bool(false)) }

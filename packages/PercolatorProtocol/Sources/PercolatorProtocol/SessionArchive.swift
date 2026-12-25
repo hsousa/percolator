@@ -17,10 +17,13 @@ public struct SessionArchiveParams: Codable, Hashable, Sendable {
     /// changes or deletes their unmerged branches (like `force`); without it such a child refuses `childrenWouldLoseWork`.
     /// Never implied by `force`. Omitted when false.
     public var forceChildren: Bool?
+    /// Added in 235 (#1591): take the session's work (and its archived children's) out of the merge queue instead of
+    /// refusing `sessionQueued`. Omitted when false.
+    public var removeFromQueue: Bool?
 
     public init(
         sessionID: SessionID, removeWorktree: Bool, force: Bool, ifIdle: Bool = false, stopWork: Bool = false,
-        children: SessionArchiveChildren? = nil, forceChildren: Bool = false
+        children: SessionArchiveChildren? = nil, forceChildren: Bool = false, removeFromQueue: Bool = false
     ) {
         self.sessionID = sessionID
         self.removeWorktree = removeWorktree
@@ -29,6 +32,7 @@ public struct SessionArchiveParams: Codable, Hashable, Sendable {
         self.stopWork = stopWork ? true : nil
         self.children = children
         self.forceChildren = forceChildren ? true : nil
+        self.removeFromQueue = removeFromQueue ? true : nil
     }
 }
 

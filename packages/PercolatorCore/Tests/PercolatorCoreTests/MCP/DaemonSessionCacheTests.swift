@@ -155,4 +155,25 @@ import PercolatorProtocol
         }
         #expect(counter.count == 2)
     }
+
+    /// #1591: whether a submission or a removal got through is unknown once its answer is lost, so neither is sent again.
+    @Test(arguments: [true, false]) func aLostMergeQueueChangeIsNeverSentAgain(_ submits: Bool) async throws {
+        let counter = Counter()
+        let session = Self.session { request, daemon in
+            switch request {
+            case .mergeQueueSubmit, .mergeQueueRemove:
+                _ = counter.next()
+                daemon.end.cancel()
+                return .accepted
+            case .mergeQueueStatus: return .mergeQueueTicket(MergeQueueTicket(landing: nil))
+            default: return Self.unexpected
+            }
+        }
+        await #expect {
+            _ = submits
+                ? try await session.submitToMergeQueue(verify: nil, verified: false, outcome: .done, summary: "s") : try await session.removeFromMergeQueue()
+        } throws: { ($0 as? ToolError)?.message.contains("merge_queue_status") == true }
+        #expect(counter.count == 1)
+        #expect(try await session.mergeQueueStatus().landing == nil)
+    }
 }

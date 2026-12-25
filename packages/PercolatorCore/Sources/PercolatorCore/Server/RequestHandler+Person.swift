@@ -13,6 +13,9 @@ extension RequestHandler {
         case .projectUpdateSetting(let params) where params.key == .permissionMode:
             let name = await store.project(params.projectID)?.name ?? ""
             return .approvable(summary: "Change the default permission mode of \(PersonOnly.quoted(name))")
+        case .projectUpdateSetting(let params) where params.key.isMergeQueueKey:
+            let name = await store.project(params.projectID)?.name ?? ""
+            return .approvable(summary: "Change the merge queue commands of \(PersonOnly.quoted(name))")
         case .pairingApprove(let id):
             return .approvable(summary: PersonOnly.pairingSummary(id: id, pending: await remote?.pairing.pending))
         case .agentSetSettings(let params):

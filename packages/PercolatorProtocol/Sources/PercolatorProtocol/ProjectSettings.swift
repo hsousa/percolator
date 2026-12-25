@@ -33,6 +33,10 @@ public enum ProjectSettingKey: String, Codable, Sendable, CaseIterable, Hashable
     case setupCopy = "worktrees.setup.copy"
     case setupLink = "worktrees.setup.link"
     case teardownCommand = "worktrees.teardown.command"
+    /// The merge queue's commands (ADR 0061, #1591), git projects only: what must pass before a push, and what runs after a
+    /// landing. `.string`, trusted-only. Added in 235.
+    case mergeQueueVerify = "mergeQueue.verify"
+    case mergeQueueLanded = "mergeQueue.landed"
 
     /// The worktree pool's keys (#750).
     public var isWorktreePoolKey: Bool {
@@ -51,12 +55,15 @@ public enum ProjectSettingKey: String, Codable, Sendable, CaseIterable, Hashable
     }
 
     /// The keys whose values run as shell commands: trust-gated in the repo layers (#1375).
-    public var isCommand: Bool { self == .setupCommand || self == .teardownCommand }
+    public var isCommand: Bool { self == .setupCommand || self == .teardownCommand || isMergeQueueKey }
 
-    /// Keys that exist only in git projects: the pool's, the setup's, `defaultWorkspace`, the compaction pair and
+    /// The merge queue's commands (#1591).
+    public var isMergeQueueKey: Bool { self == .mergeQueueVerify || self == .mergeQueueLanded }
+
+    /// Keys that exist only in git projects: the pool's, the setup's, the merge queue's, `defaultWorkspace`, the compaction pair and
     /// `autoResumeOnLimit`. Never in `ProjectUserSettings`.
     public var isGitOnly: Bool {
-        isWorktreePoolKey || isWorktreeSetupKey || self == .defaultWorkspace || self == .autoCompactAfter || self == .idleCompaction
+        isWorktreePoolKey || isWorktreeSetupKey || isMergeQueueKey || self == .defaultWorkspace || self == .autoCompactAfter || self == .idleCompaction
             || self == .autoResumeOnLimit
     }
 }
@@ -506,7 +513,8 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
             case .permissionMode: permissionMode.map { .string($0) }
             case .imageSize: imageSize.map { .string($0) }
             case .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace, .autoCompactAfter, .idleCompaction, .autoResumeOnLimit,
-                 .setupCommand, .setupWait, .setupCopy, .setupLink, .teardownCommand: nil
+                 .setupCommand, .setupWait, .setupCopy, .setupLink, .teardownCommand,
+                 .mergeQueueVerify, .mergeQueueLanded: nil
             }
         }
         set {
@@ -524,7 +532,8 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
             case .permissionMode: permissionMode = string
             case .imageSize: imageSize = string
             case .icon, .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace, .autoCompactAfter, .idleCompaction, .autoResumeOnLimit,
-                 .setupCommand, .setupWait, .setupCopy, .setupLink, .teardownCommand: break
+                 .setupCommand, .setupWait, .setupCopy, .setupLink, .teardownCommand,
+                 .mergeQueueVerify, .mergeQueueLanded: break
             }
         }
     }

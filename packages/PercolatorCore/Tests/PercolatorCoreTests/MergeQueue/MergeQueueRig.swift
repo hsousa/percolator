@@ -30,17 +30,17 @@ final class FakeMergeQueueHost: Sendable {
 
     var host: MergeQueueHost {
         MergeQueueHost(
-            approval: { _ in self.state.withLock(\.approval) },
+            approvalOverride: { _ in self.state.withLock(\.approval) },
             returned: { entry in
                 await self.whileReturning.value?()
                 return self.state.withLock {
-                    guard $0.takesReturns else { return false }
+                    guard $0.takesReturns else { return .later }
                     $0.returned.append(entry)
-                    return true
+                    return .taken
                 }
             },
             landed: { entry in self.state.withLock { $0.landed.append(entry) } },
-            paused: { _, pause in self.state.withLock { $0.paused.append(pause) } },
+            paused: { _, pause, _ in self.state.withLock { $0.paused.append(pause) } },
             working: { _, working in self.state.withLock { $0.working.append(working) } },
             prioritize: { checkout, _ in self.state.withLock { $0.prioritized.append(checkout) } },
             isBuilding: { _ in
@@ -77,8 +77,8 @@ struct MergeQueueRig {
         "echo \"$PERCOLATOR_QUEUE_BASE $PERCOLATOR_QUEUE_HEAD [$PERCOLATOR_QUEUE_VERIFIED_BASE]\" >> '\(temp.path)/runs'\n\(check)"
     }
 
-    static func make(verify check: String? = "true") async throws -> MergeQueueRig {
-        let f = try await ManagerFixture.make(loginShell: URL(fileURLWithPath: "/bin/zsh"))
+    static func make(verify check: String? = "true", agentClock: any Clock<Duration> = ContinuousClock()) async throws -> MergeQueueRig {
+        let f = try await ManagerFixture.make(agentClock: agentClock, loginShell: URL(fileURLWithPath: "/bin/zsh"))
         for (key, value) in [("user.name", "Percolator"), ("user.email", "percolator@example.com"), ("commit.gpgsign", "false")] {
             try await GitFixture.git(["config", key, value], in: f.repo)
         }
@@ -106,7 +106,7 @@ struct MergeQueueRig {
         let queue = MergeQueue(
             manager: f.manager, worktrees: WorktreeService(), database: try database ?? testDatabase(in: f.paths.root), paths: f.paths, host: probe.host,
             registry: f.registry, clock: clock, now: { [date] in date.value })
-        await f.manager.setMergeQueue(queue.checkouts)
+        await f.manager.setMergeQueue(queue.link)
         await queue.start()
         return queue
     }

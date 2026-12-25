@@ -187,7 +187,8 @@ import Testing
 
         try await queue.pause(rig.project.id)
         _ = try await queue.submit(MergeQueueSubmission(sessionID: archived.id))
-        _ = try await rig.f.manager.archiveSession(SessionArchiveParams(sessionID: archived.id, removeWorktree: false, force: true))
+        // An archive refuses queued work; a row may still say so.
+        _ = try await rig.f.store.updateSession(archived.id) { $0.status = .archived }
         try await queue.resume(rig.project.id)
         await queue.waitUntilIdle(rig.project.id)
         #expect(rig.probe.landed.map(\.movedCheckout) == [true, false])

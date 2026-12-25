@@ -226,6 +226,26 @@ public actor DaemonSession: ToolContext {
         }
     }
 
+    /// `mergeQueue.submit` (#1591). Never resent: a second one could go behind the first one's push.
+    public func submitToMergeQueue(verify: String?, verified: Bool, outcome: SessionOutcomeState, summary: String) async throws -> MergeQueueTicket {
+        let params = MergeQueueSubmitParams(sessionID: sessionID, verify: verify, verified: verified, outcome: outcome, summary: summary)
+        return try Self.ticket(await send(.mergeQueueSubmit(params), resend: false, what: "merge_queue_submit", lost: .mergeQueue))
+    }
+
+    public func mergeQueueStatus() async throws -> MergeQueueTicket {
+        try Self.ticket(await send(.mergeQueueStatus(SessionTarget(sessionID: sessionID))))
+    }
+
+    public func removeFromMergeQueue() async throws -> MergeQueueTicket {
+        let params = MergeQueueRemoveParams(sessionID: sessionID)
+        return try Self.ticket(await send(.mergeQueueRemove(params), resend: false, what: "merge_queue_remove", lost: .mergeQueue))
+    }
+
+    private static func ticket(_ response: Response) throws -> MergeQueueTicket {
+        guard case .mergeQueueTicket(let ticket) = response else { throw unexpected(response) }
+        return ticket
+    }
+
     /// `agent.compact` of the agent this server was launched for (#905); no agent id (launch without one) = a tool error.
     public func compactSession(focus: String?, minTokens: Int?, next: String?) async throws -> AgentCompactResult {
         guard let agentID else { throw ToolError("this server wasn't launched for an agent (no PERCOLATOR_MCP_AGENT), so it can't compact one") }
@@ -496,6 +516,7 @@ public actor DaemonSession: ToolContext {
         /// A browser tab's input (#318).
         case page
         case simulator
+        case mergeQueue
         /// A new terminal (#67).
         case workspace
         /// A prune (#810).
@@ -517,6 +538,7 @@ public actor DaemonSession: ToolContext {
             case .disk: "checkout"
             case .session, .archive, .agent: "daemon"
             case .panel: "panel"
+            case .mergeQueue: "merge queue"
             }
         }
 
@@ -529,6 +551,7 @@ public actor DaemonSession: ToolContext {
             case .session: "the sidebar (a created session appears there)"
             case .archive: "session_list (an archived session is gone from it)"
             case .agent: "session_list (it shows this session's agents)"
+            case .mergeQueue: "merge_queue_status"
             case .panel: "panel_check again (its program may have run)"
             }
         }

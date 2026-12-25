@@ -123,6 +123,8 @@ extension SessionManager {
     /// children's news from while the session had no agents.
     public func reopenAgent(_ target: AgentTarget) async throws -> Session {
         let reopened = try await reopen(target)
+        // Returned work nobody could take.
+        await mergeQueue?.deliver(reopened.projectID)
         guard hasWaitingEvents(for: target.agentID, in: reopened) else { return reopened }
         await deliverChildEvents(to: reopened.id, only: target.agentID)
         await deliverSessionMessages(to: reopened.id, only: target.agentID)

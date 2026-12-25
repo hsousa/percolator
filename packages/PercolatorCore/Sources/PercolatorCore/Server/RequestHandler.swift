@@ -111,6 +111,8 @@ public struct RequestHandler: RequestHandling {
     let panels: PanelService?
     /// A panel's `composer.insert` of a path (#1425) stores the file here; nil (bare test handlers) refuses it.
     let attachments: AttachmentService?
+    /// Nil (bare test handlers): `mergeQueue.*` is refused.
+    let mergeQueue: MergeQueue?
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
@@ -124,8 +126,9 @@ public struct RequestHandler: RequestHandling {
         simulatorSamples: @escaping @Sendable (String) async -> [SlotTimelineSample] = { _ in [] },
         simulatorShutdown: (@Sendable (String) async throws -> Void)? = nil,
         simulatorKeeper: SimulatorKeeper? = nil, simulatorServices: SimulatorServicesSync? = nil, panels: PanelService? = nil,
-        attachments: AttachmentService? = nil
+        attachments: AttachmentService? = nil, mergeQueue: MergeQueue? = nil
     ) {
+        self.mergeQueue = mergeQueue
         self.panels = panels
         self.attachments = attachments
         self.simulatorShutdown = simulatorShutdown
@@ -211,14 +214,13 @@ public struct RequestHandler: RequestHandling {
             case .projectAdd, .projectTrust, .projectSetTrust, .projectTrustFile, .projectBranches, .projectRename, .projectRemove,
                 .projectUpdateSetting, .projectSetPanelSetting, .projectSetDefaultAccount, .projectSetDefault:
                 return try await handleProject(request)
-            case .sidebarApply(let params):
-                return .sidebarLayout(try await manager.applySidebar(params))
-            case .projectIconImage(let params):
-                return .projectIconImage(try await iconImage(params))
-            case .projectImportIcon(let params):
-                return .projectIconImported(try await importIcon(params))
-            case .projectIconCandidates(let params):
-                return .projectIconCandidates(try await iconCandidates(params))
+            case .sidebarApply(let params): return .sidebarLayout(try await manager.applySidebar(params))
+            case .projectIconImage(let params): return .projectIconImage(try await iconImage(params))
+            case .projectImportIcon(let params): return .projectIconImported(try await importIcon(params))
+            case .projectIconCandidates(let params): return .projectIconCandidates(try await iconCandidates(params))
+            case .mergeQueueSubmit, .mergeQueueStatus, .mergeQueueRemove, .mergeQueuePause, .mergeQueueResume, .mergeQueueLog,
+                .mergeQueueAnswerConsent, .mergeQueueForgetConsent, .mergeQueueSetArchiveWhenLanded:
+                return try await handleMergeQueue(request, tool: tool)
             case .projectEmptyWorktreePool(let params):
                 return .worktreePool(try await manager.emptyWorktreePool(params.projectID))
             case .projectSimulatorServices(let params):
@@ -552,8 +554,17 @@ public struct RequestHandler: RequestHandling {
         case .sessionArchive(let params):
             // `session_archive` (#702): the same children, never forced and never stopping work (`session_stop` first), and
             // never archiving or forcing their children (#1268; depth 1: they have none).
-            guard !params.force, params.stopWork != true, params.children != .archive, params.forceChildren != true else { return false }
+            guard !params.force, params.stopWork != true, params.children != .archive, params.forceChildren != true,
+                  // Nor taking the child's work out of the merge queue: that is the child's own or the person's.
+                  params.removeFromQueue != true else { return false }
             return await store.session(params.sessionID)?.parentID == scope.sessionID
+        case .mergeQueueSubmit(let params):
+            // The merge queue tools (#1591): its own session's work. Everything else of the queue is the person's.
+            return params.sessionID == scope.sessionID
+        case .mergeQueueStatus(let target):
+            return target.sessionID == scope.sessionID
+        case .mergeQueueRemove(let params):
+            return params.sessionID == scope.sessionID
         case .sessionSpawn(let params):
             // `session_create` (#699): spawned from its own session only (the daemon refuses a child, asks the person).
             return params.sessionID == scope.sessionID

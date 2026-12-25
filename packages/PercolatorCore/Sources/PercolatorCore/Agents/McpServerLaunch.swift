@@ -98,6 +98,15 @@ struct McpServerLaunch: Sendable, Hashable {
         `panel_check` runs one once and reports its tree, errors and stderr, `panel_open` opens one as a tab and \
         `panel_read` reads an open tab. Their buttons stay the person's to click.
         """
+    /// The built-in hint for the merge queue tools (#1591, ADR 0061): the standing order to land through the queue, which the
+    /// project's own instructions override.
+    static let mergeQueueHint = """
+        Landing: to land finished, committed work on the project's remote default branch, call `merge_queue_submit` instead of \
+        rebasing and pushing yourself, unless the project's own instructions or the person say how to land. Percolator rebases, \
+        checks and pushes it while you are done; it sets the session's outcome when it lands, so submitting needs no \
+        `session_report`, and starts a turn here when it can't land. `merge_queue_status` shows where it is and \
+        `merge_queue_remove` takes it out. Submit only work you were asked to land.
+        """
     /// The built-in hint for `session_report` (#698, #1366): its own paragraph, last, so it isn't lost among the tools.
     static let reportHint = """
         Reporting: `session_report` is what shows the person this session's outcome (green when `done`). When you finish \
@@ -106,10 +115,10 @@ struct McpServerLaunch: Sendable, Hashable {
         when they act next (commit, land, review, try it), report `handoff` naming that step; `blocked` or `failed` with the \
         reason. Not after a turn that asks, proposes or waits (a build or test still running is waiting).
         """
-    /// What an agent launch is told: browser, simulator, workspace, disk, history, the editor, project settings, panels, then
-    /// reporting.
+    /// What an agent launch is told: browser, simulator, workspace, disk, history, the editor, project settings, panels, the
+    /// merge queue, then reporting.
     static let toolsHint = browserHint + "\n\n" + simulatorHint + "\n\n" + workspaceHint + "\n\n" + diskHint + "\n\n" + historyHint
-        + "\n\n" + editorHint + "\n\n" + projectHint + "\n\n" + panelHint + "\n\n" + reportHint
+        + "\n\n" + editorHint + "\n\n" + projectHint + "\n\n" + panelHint + "\n\n" + mergeQueueHint + "\n\n" + reportHint
 
     /// The path a percolator `workspace_open kind:file` or `editor_select` (#1174) call names (#478, ADR 0004: the call
     /// touches it), given the call's MCP server, tool and arguments (an object, or the JSON text of one); nil for any other

@@ -1,0 +1,123 @@
+import Foundation
+import Testing
+@testable import PercolatorProtocol
+
+/// 235 (#1591, ADR 0061): the merge queue's state, requests and what older or malformed payloads read as.
+@Suite(.timeLimit(.minutes(1)))
+struct MergeQueueWireTests {
+    static let project = ProjectID(host: HostID(rawValue: "h"), local: "p")
+    static let session = SessionID(host: HostID(rawValue: "h"), local: "s")
+    static let date = Date(timeIntervalSince1970: 0)
+    static let destination = MergeQueueDestination(remote: "origin", url: "https://x/y.git", branch: "main")
+    static let consent = MergeQueueConsent(destination: destination, verify: "make test", isConfigured: true, approvedAt: date)
+    static let landing = QueuedLanding(
+        id: "e", sessionID: session, commit: "c1", landedCommit: "c2", state: .returned, awaitsConsent: true, outcome: .handoff, summary: "Try it",
+        archivesSession: true, submittedAt: date, startedAt: date, finishedAt: date,
+        failure: QueuedLanding.Failure(kind: .conflict, message: "Conflicts"), isUndeliverable: true, notice: "n")
+    static let pause = MergeQueuePauseInfo(reason: .target, message: "main fails", output: "o", at: date)
+    static let queue = ProjectMergeQueue(
+        projectID: project, pause: pause, consent: consent,
+        request: MergeQueueConsentRequest(
+            id: "r", destination: destination, verify: "make", isConfigured: false, replaces: consent, sessionID: session, requestedAt: date),
+        entries: [QueuedLanding(id: "w", sessionID: session, commit: "c3", state: .waiting, submittedAt: date)], recent: [landing])
+    static let ticket = MergeQueueTicket(landing: landing, ahead: 2, pause: pause, destination: destination, verify: "make", output: "o")
+    static let log = MergeQueueLog(parts: [.init(name: "verify", text: "t", isCut: true)])
+    static let requests: [Request] = [
+        .mergeQueueSubmit(MergeQueueSubmitParams(sessionID: session, verify: "make", verified: true, outcome: .done, summary: "s")),
+        .mergeQueueStatus(SessionTarget(sessionID: session)),
+        .mergeQueueRemove(MergeQueueRemoveParams(sessionID: session, entryID: "e")),
+        .mergeQueuePause(ProjectTarget(projectID: project)),
+        .mergeQueueResume(ProjectTarget(projectID: project)),
+        .mergeQueueLog(MergeQueueLogParams(projectID: project, entryID: "e")),
+        .mergeQueueAnswerConsent(MergeQueueConsentAnswerParams(projectID: project, requestID: "r", allow: true, verify: "make")),
+        .mergeQueueForgetConsent(ProjectTarget(projectID: project)),
+        .mergeQueueSetArchiveWhenLanded(MergeQueueArchiveParams(sessionID: session, archives: true)),
+    ]
+
+    private func json(_ value: some Encodable) throws -> String { String(decoding: try PercolatorJSON.encoder().encode(value), as: UTF8.self) }
+    private func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try PercolatorJSON.decoder().decode(type, from: Data(text.utf8)) }
+
+    @Test func everythingComesBackAsSent() throws {
+        #expect(try decode(ProjectMergeQueue.self, json(Self.queue)) == Self.queue)
+        #expect(try decode(MergeQueueTicket.self, json(Self.ticket)) == Self.ticket)
+        #expect(try decode(MergeQueueLog.self, json(Self.log)) == Self.log)
+        for (id, request) in Self.requests.enumerated() {
+            guard case .request(_, let back) = try decode(Envelope.self, json(Envelope.request(id: UInt64(id), request))) else {
+                Issue.record("not a request")
+                continue
+            }
+            #expect(back == request)
+        }
+    }
+
+    @Test func goldenJSON() throws {
+        #expect(try json(Self.queue.entries[0])
+            == #"{"commit":"c3","id":"w","sessionID":"h:s","state":"waiting","submittedAt":"1970-01-01T00:00:00.000Z"}"#)
+        #expect(try json(MergeQueueSubmitParams(sessionID: Self.session, summary: "s")) == #"{"outcome":"done","sessionID":"h:s","summary":"s"}"#)
+        #expect(try json(MergeQueueConsentAnswerParams(projectID: Self.project, requestID: "r", allow: false))
+            == #"{"allow":false,"projectID":"h:p","requestID":"r"}"#)
+        #expect(try json(Envelope.event(SequencedEvent(seq: 1, event: .mergeQueueUpdated(ProjectMergeQueue(projectID: Self.project))))).contains(
+            #""event":"mergeQueue.updated""#))
+    }
+
+    /// An entry in a state a newer daemon added drops itself; the rest of the queue still shows.
+    @Test func aNewerDaemonsValuesNeverCostTheQueue() throws {
+        let entry = try json(Self.landing)
+        let future = entry.replacingOccurrences(of: #""state":"returned""#, with: #""state":"parked""#)
+        let queue = try decode(
+            ProjectMergeQueue.self,
+            #"{"projectID":"h:p","entries":[\#(future),\#(entry)],"recent":7,"pause":{"reason":"tide","message":"m","at":"1970-01-01T00:00:00.000Z"},"consent":3}"#)
+        #expect(queue.entries == [Self.landing] && queue.recent.isEmpty && queue.consent == nil)
+        #expect(queue.pause?.reason == .unknown)
+        #expect(try decode(QueuedLanding.Failure.self, #"{"kind":"moon","message":"m"}"#).kind == .unknown)
+    }
+
+    @Test func aWelcomeWithoutQueuesReadsNoneAndSendsNone() throws {
+        let bare = Snapshot(projects: [], sessions: [])
+        #expect(try !json(bare).contains("mergeQueues"))
+        #expect(try decode(Snapshot.self, json(bare)).mergeQueues.isEmpty)
+        let bad = try json(Snapshot(projects: [], sessions: [], mergeQueues: [Self.queue])).replacingOccurrences(of: #""projectID":"h:p""#, with: #""projectID":1"#)
+        #expect(try decode(Snapshot.self, bad).mergeQueues.isEmpty)
+    }
+
+    /// The answer decides what is pushed: a missing part fails it, never reads as a yes.
+    @Test func aConsentAnswerIsStrict() {
+        #expect(throws: (any Error).self) { try decode(MergeQueueConsentAnswerParams.self, #"{"projectID":"h:p","requestID":"r"}"#) }
+        #expect(throws: (any Error).self) { try decode(MergeQueueConsentAnswerParams.self, #"{"projectID":"h:p","allow":true}"#) }
+        #expect(throws: (any Error).self) {
+            try decode(MergeQueueConsentAnswerParams.self, #"{"projectID":"h:p","requestID":"r","allow":true,"verify":4}"#)
+        }
+    }
+
+    @Test func aSessionsLandingIsTheOneInTheQueueFirst() {
+        #expect(Self.queue.latest(of: Self.session)?.id == "w")
+        #expect(ProjectMergeQueue(projectID: Self.project, recent: [Self.landing]).latest(of: Self.session)?.id == "e")
+        #expect(Self.queue.latest(of: SessionID(host: HostID(rawValue: "h"), local: "other")) == nil)
+        #expect(Self.queue.entries[0].isInQueue && !Self.landing.isInQueue)
+    }
+
+    @Test func theCommandsAreGitOnlyCommands() {
+        #expect(ProjectSettingKey.mergeQueueVerify.rawValue == "mergeQueue.verify" && ProjectSettingKey.mergeQueueLanded.rawValue == "mergeQueue.landed")
+        for key in [ProjectSettingKey.mergeQueueVerify, .mergeQueueLanded] {
+            #expect(key.isCommand && key.isGitOnly && key.isMergeQueueKey)
+            var user = ProjectUserSettings()
+            user[key] = .string("x")
+            #expect(user.isEmpty && user[key] == nil)
+        }
+    }
+
+    @Test func notificationsSayWhatTheQueueNeeds() {
+        func body(_ kind: NotificationKind, _ text: String?) -> String {
+            NotificationText.make(.init(kind: kind, sessionName: "S", projectName: "P", body: text)).body
+        }
+        #expect(body(.mergeQueueConsent, "Land on main") == "Merge queue needs your approval: Land on main")
+        #expect(body(.mergeQueuePaused, nil) == "Merge queue paused.")
+        #expect(body(.mergeQueueReturned, "Conflicts") == "Not landed: Conflicts")
+    }
+
+    @Test func archiveCarriesTheChoiceOnlyWhenMade() throws {
+        #expect(try !json(SessionArchiveParams(sessionID: Self.session, removeWorktree: true, force: false)).contains("removeFromQueue"))
+        #expect(try json(SessionArchiveParams(sessionID: Self.session, removeWorktree: true, force: false, removeFromQueue: true)).contains(
+            #""removeFromQueue":true"#))
+    }
+}

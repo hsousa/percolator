@@ -211,6 +211,9 @@ extension SessionNotification.Kind {
         case .reportedBlocked: .reportedBlocked
         case .reportedFailed: .reportedFailed
         case .reportedHandoff: .reportedHandoff
+        case .mergeQueueConsent: .mergeQueueConsent
+        case .mergeQueuePaused: .mergeQueuePaused
+        case .mergeQueueReturned: .mergeQueueReturned
         }
     }
 }

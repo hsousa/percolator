@@ -135,6 +135,11 @@ actor HostNotifier: NotificationSubscribing {
         deliver(HostNotification(id: makeID(), sessionID: session, kind: .terminal, terminalID: terminal, title: title, body: body))
     }
 
+    /// The merge queue's news (#1591): it asks, stands still, or can't give work back. `body` is plain already.
+    func mergeQueueNotification(_ kind: NotificationKind, session: SessionID, body: String) {
+        deliver(HostNotification(id: makeID(), sessionID: session, kind: kind, body: body.isEmpty ? nil : body))
+    }
+
     private func remove(_ id: UUID) {
         subscribers[id] = nil
     }

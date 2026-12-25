@@ -12,6 +12,7 @@ enum RemoteNames {
         welcome.snapshot.sidebar = welcome.snapshot.sidebar.map(clean)
         welcome.snapshot.hostSettings = welcome.snapshot.hostSettings.map(clean)
         welcome.snapshot.vmImage = welcome.snapshot.vmImage.map(clean)
+        welcome.snapshot.mergeQueues = welcome.snapshot.mergeQueues.map(clean)
         // #1515: shown in the sidebar.
         welcome.snapshot.databaseProblem = welcome.snapshot.databaseProblem?.cleaned
         return welcome
@@ -29,6 +30,7 @@ enum RemoteNames {
         case .browserTabState(let state): .browserTabState(BrowserTabState(sessionID: state.sessionID, tab: clean(state.tab)))
         case .hostSettingsUpdated(let settings): .hostSettingsUpdated(clean(settings))
         case .vmImageUpdated(let state): .vmImageUpdated(clean(state))
+        case .mergeQueueUpdated(let queue): .mergeQueueUpdated(clean(queue))
         default: event
         }
     }
@@ -46,6 +48,8 @@ enum RemoteNames {
         case .pairing(let info): .pairing(clean(info))
         case .remoteStatus(let status): .remoteStatus(clean(status))
         case .simulatorServices(let state): .simulatorServices(clean(state))
+        case .mergeQueueLog(let log):
+            .mergeQueueLog(MergeQueueLog(parts: log.parts.map { .init(name: DeviceName.cleaned($0.name), text: plain($0.text), isCut: $0.isCut == true) }))
         default: response
         }
     }
@@ -118,6 +122,64 @@ enum RemoteNames {
         state.setup?.step = step
         state.failure = state.failure.map(DeviceName.cleaned)
         return state
+    }
+
+    /// #1591: a remote queue's words. The command is what the person approves: never cut, only without hidden characters, so
+    /// they approve what they see.
+    static func clean(_ queue: ProjectMergeQueue) -> ProjectMergeQueue {
+        var queue = queue
+        if var pause = queue.pause {
+            pause.message = plain(pause.message)
+            pause.output = pause.output.map(plain)
+            queue.pause = pause
+        }
+        queue.consent = queue.consent.map(clean)
+        if var request = queue.request {
+            request.destination = clean(request.destination)
+            request.verify = request.verify.map(plain)
+            request.replaces = request.replaces.map(clean)
+            queue.request = request
+        }
+        queue.entries = queue.entries.map(clean)
+        queue.recent = queue.recent.map(clean)
+        return queue
+    }
+
+    private static func clean(_ consent: MergeQueueConsent) -> MergeQueueConsent {
+        var consent = consent
+        consent.destination = clean(consent.destination)
+        consent.verify = consent.verify.map(plain)
+        return consent
+    }
+
+    private static func clean(_ destination: MergeQueueDestination) -> MergeQueueDestination {
+        MergeQueueDestination(remote: plain(destination.remote), url: plain(destination.url), branch: plain(destination.branch))
+    }
+
+    private static func clean(_ landing: QueuedLanding) -> QueuedLanding {
+        var landing = landing
+        landing.commit = DeviceName.cleaned(landing.commit)
+        landing.landedCommit = landing.landedCommit.map(DeviceName.cleaned)
+        landing.summary = landing.summary.map(plain)
+        landing.notice = landing.notice.map(plain)
+        if var failure = landing.failure {
+            failure.message = plain(failure.message)
+            landing.failure = failure
+        }
+        return landing
+    }
+
+    /// Without control and invisible characters, but for line breaks and tabs; not cut.
+    private static func plain(_ text: String) -> String {
+        var scalars = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            switch scalar.properties.generalCategory {
+            case .control where scalar == "\n" || scalar == "\t": scalars.append(scalar)
+            case .control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .privateUse, .unassigned: continue
+            default: scalars.append(scalar)
+            }
+        }
+        return String(scalars)
     }
 
     static func clean(_ project: Project) -> Project {

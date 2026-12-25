@@ -5,13 +5,25 @@ internal import PercolatorStore
 
 /// What the merge queue asks of the rest of the daemon.
 struct MergeQueueHost: Sendable {
-    /// The person's approval for the project as it stands now; nil: none, nothing lands.
-    var approval: @Sendable (ProjectID) async -> MergeQueueApproval?
-    /// Hands a returned entry to its session. False: not now (kept, offered again by `deliverReturned` and at start).
-    var returned: @Sendable (MergeQueueEntry) async -> Bool = { _ in false }
-    /// After a landing, the session's checkout already moved. May repeat for one entry after a restart.
+    /// Tests of the engine alone: the approval, whatever is stored. Never set by the daemon (`DaemonMergeQueueTests`).
+    var approvalOverride: (@Sendable (ProjectID) async -> MergeQueueApproval?)?
+    /// The trusted `mergeQueue.verify` and `mergeQueue.landed` as the project's main checkout has them now.
+    var configured: @Sendable (ProjectID) async -> String? = { _ in nil }
+    var landedCommand: @Sendable (ProjectID) async -> String? = { _ in nil }
+    /// Hands a returned entry to its session.
+    var returned: @Sendable (MergeQueueEntry) async -> MergeQueueDelivery = { _ in .later }
+    /// After a landing, the session's checkout already moved: its outcome, its parent. Repeats only when a crash cut it short.
     var landed: @Sendable (MergeQueueEntry) async -> Void = { _ in }
-    var paused: @Sendable (ProjectID, MergeQueuePause) async -> Void = { _, _ in }
+    /// Archive When Landed, asked for: why it was skipped; nil once archived.
+    var archive: @Sendable (MergeQueueEntry) async -> String? = { _ in nil }
+    /// Shows `notice` in the session's transcript.
+    var notice: @Sendable (MergeQueueEntry, String) async -> Void = { _, _ in }
+    /// The queue paused itself; the session it concerns most.
+    var paused: @Sendable (ProjectID, MergeQueuePause, SessionID?) async -> Void = { _, _, _ in }
+    /// The person has a new request to answer.
+    var consentRequested: @Sendable (ProjectID, MergeQueueConsentRequest) async -> Void = { _, _ in }
+    /// A returned entry's session can't take it (once per entry).
+    var undeliverable: @Sendable (MergeQueueEntry) async -> Void = { _ in }
     /// The project's queue starts or stops working (keeps the Mac awake).
     var working: @Sendable (ProjectID, Bool) async -> Void = { _, _ in }
     /// Puts the builds of a checkout first for some minutes.
@@ -26,6 +38,29 @@ extension MergeQueueHost {
         working = { [weak keepAwake] in await keepAwake?.setLanding($0, $1) }
         prioritize = { [weak slots] in await slots?.prioritize(checkout: $0, minutes: $1) }
         isBuilding = { [weak slots] in await slots?.hasBuild(in: $0) ?? false }
+    }
+
+    /// The session side (`SessionManager+MergeQueueEvents`) and the person's notifications.
+    mutating func connect(manager: SessionManager, notifier: HostNotifier) {
+        configured = { [weak manager] in await manager?.mergeQueueConfig($0)?.verify }
+        landedCommand = { [weak manager] in await manager?.mergeQueueConfig($0)?.landed }
+        returned = { [weak manager] in await manager?.takeReturned($0) ?? .later }
+        landed = { [weak manager] in await manager?.noteLanded($0) }
+        archive = { [weak manager] in await manager?.archiveLanded($0) }
+        notice = { [weak manager] in await manager?.noteMergeQueue($1, for: $0) }
+        paused = { [weak notifier] _, pause, session in
+            guard let session else { return }
+            await notifier?.mergeQueueNotification(.mergeQueuePaused, session: session, body: MergeQueueText.line(pause.message, limit: 200))
+        }
+        consentRequested = { [weak notifier] _, request in
+            await notifier?.mergeQueueNotification(
+                .mergeQueueConsent, session: request.sessionID,
+                body: MergeQueueText.line("Land on \(request.destination.branch)" + (request.verify.map { ", checked with \($0)" } ?? ", without checks"), limit: 200))
+        }
+        undeliverable = { [weak notifier] entry in
+            await notifier?.mergeQueueNotification(
+                .mergeQueueReturned, session: entry.sessionID, body: MergeQueueText.line(entry.failure?.message ?? "", limit: 200))
+        }
     }
 }
 
@@ -52,6 +87,8 @@ actor MergeQueue {
         case entry(String)
         /// The target branch alone, after two sessions failed in a row.
         case target
+        /// `mergeQueue.landed` of a landed entry.
+        case landed(String)
     }
 
     struct ProjectQueue {
@@ -90,6 +127,13 @@ actor MergeQueue {
     var queues: [ProjectID: ProjectQueue] = [:]
     private var isStarted = false
     private(set) var isStopping = false
+    /// Everything ended: the store belongs to the next daemon.
+    private(set) var isClosed = false
+    /// Projects a publish is under way for, and those that changed meanwhile.
+    var publishing: Set<ProjectID> = []
+    var republish: Set<ProjectID> = []
+    /// Entries a submission stored but hasn't confirmed: not run yet.
+    private var admitting: Set<String> = []
     private var delivering: Set<ProjectID> = []
     /// Asked for while one was under way, which may have passed the entry already.
     private var redeliver: Set<ProjectID> = []
@@ -118,6 +162,15 @@ actor MergeQueue {
 
     // MARK: Lifecycle
 
+    /// Reads every project's queue and shows it to the clients. Before serving; nothing runs until `start`.
+    func restore() async {
+        for project in await manager.store.projects where project.isGitRepository {
+            guard let queue = try? loaded(project.id), queue.isUsed else { continue }
+            guard publishing.insert(project.id).inserted else { continue }
+            await publishNow(project.id)
+        }
+    }
+
     /// Goes on where the last daemon stopped, in every project. Called after `ProcessGroupLedger.reapOrphans` (commands a
     /// crash left are gone; a push is not).
     func start() async {
@@ -132,6 +185,7 @@ actor MergeQueue {
                 Self.logger.error("The merge queue of \(project.id, privacy: .public) stays off: \(String(describing: error), privacy: .public)")
                 continue
             }
+            await refreshConsent(project.id)
             kick(project.id)
         }
     }
@@ -141,6 +195,7 @@ actor MergeQueue {
         isStopping = true
         for queue in queues.values { queue.current?.task.cancel() }
         for queue in queues.values { await queue.runner?.value }
+        isClosed = true
     }
 
     /// Returns once the project's queue has nothing it can do now.
@@ -149,39 +204,63 @@ actor MergeQueue {
     }
 
     /// For `SessionManager.setMergeQueue`.
-    nonisolated var checkouts: MergeQueueCheckouts {
-        MergeQueueCheckouts(
+    nonisolated var link: MergeQueueLink {
+        MergeQueueLink(
             checkout: { [weak self] in await self?.checkout(of: $0) },
             remove: { [weak self] in await self?.removeCheckout(of: $0, $1) ?? false },
-            projectRemoval: { [weak self] in await self?.projectRemoval(of: $0, committed: $1) })
+            projectRemoval: { [weak self] in await self?.projectRemoval(of: $0, committed: $1) },
+            hold: { [weak self] in await self?.hold($0, in: $1) ?? .none },
+            withdraw: { [weak self] in await self?.withdraw($0, in: $1) ?? true },
+            count: { [weak self] in await self?.count($0) ?? 0 },
+            configChanged: { [weak self] in await self?.configChanged($0) },
+            deliver: { [weak self] in await self?.deliver($0) },
+            movedOn: { [weak self] in await self?.noteMovedOn($1, agent: $2, in: $0) },
+            notTaken: { [weak self] in await self?.notTaken($1, in: $0) })
     }
+
+    /// Whether work of the session is in the queue: it can't be archived then.
+    private func hold(_ session: SessionID, in id: ProjectID) -> MergeQueueLink.Hold {
+        // A queue that can't be read is off: it never lands, so it holds nobody.
+        let mine = (try? loaded(id))?.entries.filter { $0.sessionID == session && $0.state.isLive } ?? []
+        return mine.contains { $0.state == .pushing } ? .pushing : mine.isEmpty ? .none : .waiting
+    }
+
+    /// Takes everything of the session out; false when its push has started.
+    private func withdraw(_ session: SessionID, in id: ProjectID) async -> Bool {
+        for entry in (try? loaded(id))?.entries ?? [] where entry.sessionID == session && entry.state.isLive {
+            guard (try? await remove(entry.id, in: id)) == true else { return false }
+        }
+        return true
+    }
+
+    private func count(_ id: ProjectID) -> Int { (try? loaded(id))?.entries.count(where: \.state.isLive) ?? 0 }
 
     // MARK: Requests
 
     /// The project's queue: its pause and every entry kept, waiting ones in landing order after the running one.
     func snapshot(_ id: ProjectID) throws -> (record: MergeQueueRecord, entries: [MergeQueueEntry]) {
         let queue = try loaded(id)
-        let live = queue.entries.filter(\.state.isLive)
-            .sorted { ($0.state.isRunning ? 0 : 1, $0.position) < ($1.state.isRunning ? 0 : 1, $1.position) }
-        let past = queue.entries.filter { !$0.state.isLive }.sorted { ($0.finishedAt ?? .distantPast) > ($1.finishedAt ?? .distantPast) }
+        let (live, past) = Self.ordered(queue.entries)
         return (queue.record, live + past)
     }
 
     /// Queues the session's `HEAD`. A session has one entry: submitting again replaces it in its place (a running one stops
     /// and the new commit goes next); after a return it goes next, `maxReturns` times in a row, then to the back. A push
-    /// already started can't be replaced: the new commit queues behind.
+    /// already started can't be replaced: the new commit queues behind. What the person's approval doesn't cover is held back
+    /// until they answer (`MergeQueue+Consent`).
     func submit(_ submission: MergeQueueSubmission) async throws -> MergeQueueEntry {
         guard let session = await manager.store.session(submission.sessionID) else {
             throw ProtocolError(code: .notFound, message: "No such session \(submission.sessionID)")
         }
-        guard let approval = await host.approval(session.projectID) else {
-            throw ProtocolError(code: .invalidRequest, message: "Landing through the merge queue isn't approved for this project")
+        let proposed = try Self.command(submission.verify)
+        guard let known = await manager.store.project(session.projectID), known.isGitRepository else {
+            throw ProtocolError(code: .invalidRequest, message: "The merge queue needs a git project")
         }
-        let target = approval.target
+        let target = try await submissionTarget(known)
         let (project, commit) = try await manager.submittable(submission.sessionID, target: target)
         let repository = URL(fileURLWithPath: project.path, isDirectory: true)
         guard try await isApproved(target, repository: repository) else {
-            throw ProtocolError(code: .invalidRequest, message: "\(target.remote) no longer points where the approval says")
+            throw ProtocolError(code: .invalidRequest, message: "\(target.remote) no longer points where it did")
         }
         // As last fetched: the run reads the remote again.
         let tip = try? await worktrees.resolveCommit(target.trackingRef, repository: repository)
@@ -193,7 +272,15 @@ actor MergeQueue {
         var entry = MergeQueueEntry(
             id: UUID().uuidString.lowercased(), projectID: project.id, sessionID: submission.sessionID, agentID: submission.agentID,
             commit: commit, verified: submission.verified, verifiedBase: verifiedBase, outcome: submission.outcome, position: 0,
-            state: .waiting, submittedAt: now())
+            state: .waiting, submittedAt: now(), target: target, proposed: proposed)
+        let approval = await approval(project.id)
+        if submission.verified { entry.verifiedCommand = proposed ?? approval?.verify }
+        let configured = await host.configured(project.id)
+        admitting.insert(entry.id)
+        defer {
+            admitting.remove(entry.id)
+            kick(project.id)
+        }
         do {
             try await worktrees.keepSubmitted(commit, entry: entry.id, repository: repository)
         } catch {
@@ -201,14 +288,19 @@ actor MergeQueue {
         }
         let replaced: MergeQueueEntry?
         do {
-            (entry, replaced) = try insert(entry)
+            (entry, replaced) = try insert(entry, configured: configured)
         } catch {
             await release(entry, repository: repository)
             throw error
         }
         if let replaced { await release(replaced, repository: repository) }
-        kick(project.id)
-        return entry
+        // An archive marks its session before it asks the queue, this asks after the entry is in: one of the two sees the other.
+        if await manager.isLeaving(submission.sessionID) {
+            _ = try await remove(entry.id, in: project.id)
+            throw ProtocolError(code: .invalidRequest, message: "The session is being archived")
+        }
+        await refreshConsent(project.id)
+        return self.entry(entry.id, in: project.id) ?? entry
     }
 
     /// Takes the entry out of the queue. False when it already left it or its push has started: it lands or returns.
@@ -228,16 +320,24 @@ actor MergeQueue {
     func pause(_ id: ProjectID) throws {
         guard try loaded(id).record.pause == nil else { return }
         try setPause(id, MergeQueuePause(reason: .person, message: "Paused", at: now()))
-        guard let current = queues[id]?.current else { return }
-        if case .entry(let entryID) = current.job, entry(entryID, in: id)?.state == .pushing { return }
-        current.task.cancel()
+        cancelCurrentRun(id)
     }
 
-    func resume(_ id: ProjectID) throws {
+    func resume(_ id: ProjectID) async throws {
+        // Paused because the remote or its default branch changed: what waits is then submitted for the new one, which the
+        // person is asked about instead of the same pause again.
+        var target: MergeQueueTarget?
+        if host.approvalOverride == nil, try loaded(id).record.pause?.reason == .settings, let project = await manager.store.project(id) {
+            target = try? await resolveTarget(project)
+        }
         try change(id) { record, entries in
             record.pause = nil
-            for index in entries.indices where entries[index].state.isLive { entries[index].pushes = 0 }
+            for index in entries.indices where entries[index].state.isLive {
+                entries[index].pushes = 0
+                if let target, entries[index].state == .waiting { entries[index].target = target }
+            }
         }
+        await refreshConsent(id)
         kick(id)
     }
 
@@ -254,12 +354,58 @@ actor MergeQueue {
             redeliver.remove(id)
             for entry in queues[id]?.entries ?? [] where entry.undelivered {
                 guard let queue = queues[id], !queue.isRemoving, !isStopping, !queue.record.checksTarget || queue.record.pause != nil else { return }
-                guard self.entry(entry.id, in: id)?.undelivered == true, await host.returned(entry) else { continue }
-                try? change(id) { _, entries in
-                    if let index = entries.firstIndex(where: { $0.id == entry.id }) { entries[index].undelivered = false }
-                }
+                guard let entry = self.entry(entry.id, in: id), entry.undelivered else { continue }
+                await deliver(entry, in: id)
             }
         } while redeliver.contains(id)
+    }
+
+    private func deliver(_ entry: MergeQueueEntry, in id: ProjectID) async {
+        let result = await host.returned(entry)
+        if result == .later { return }
+        var isNews = false
+        try? change(id) { _, entries in
+            guard let index = entries.firstIndex(where: { $0.id == entry.id }), entries[index].undelivered else { return }
+            switch result {
+            case .taken:
+                entries[index].undelivered = false
+                entries[index].undeliverable = nil
+            case .impossible(let isGone):
+                // Archived since: nobody waits for it.
+                isNews = !isGone && entries[index].undeliverable != true
+                entries[index].undeliverable = true
+                if isGone { entries[index].undelivered = false }
+            case .later: break
+            }
+        }
+        if isNews { await host.undeliverable(entry) }
+    }
+
+    /// Sessions of the project (nil: every one) can take a turn again.
+    private func deliver(_ id: ProjectID?) async {
+        for id in id.map({ [$0] }) ?? Array(queues.keys) where queues[id]?.entries.contains(where: \.undelivered) == true {
+            await deliverReturned(id)
+        }
+    }
+
+    private func noteMovedOn(_ session: SessionID, agent: AgentID, in id: ProjectID) {
+        let isIt = { (entry: MergeQueueEntry) -> Bool in
+            entry.sessionID == session && (entry.agentID ?? agent) == agent && entry.movedOn != true && (entry.state.isLive || entry.unsettled)
+        }
+        guard (try? loaded(id))?.entries.contains(where: isIt) == true else { return }
+        try? change(id) { _, entries in
+            for index in entries.indices where isIt(entries[index]) { entries[index].movedOn = true }
+        }
+    }
+
+    /// The turn that told a session of its returned entry never got through (a usage limit): told again later.
+    private func notTaken(_ entryID: String, in id: ProjectID) {
+        try? change(id) { _, entries in
+            guard let index = entries.firstIndex(where: { $0.id == entryID }), entries[index].state == .returned else { return }
+            let entry = entries[index]
+            guard !entries.contains(where: { $0.sessionID == entry.sessionID && $0.submittedAt > entry.submittedAt }) else { return }
+            entries[index].undelivered = true
+        }
     }
 
     // MARK: State
@@ -287,6 +433,7 @@ actor MergeQueue {
         try store.save(id, record: record, entries: changed, deleting: Array(deleted))
         queues[id]?.record = record
         queues[id]?.entries = entries
+        publish(id)
     }
 
     /// A run's change of its entry; throws `CancellationError` once somebody took the entry back.
@@ -299,10 +446,11 @@ actor MergeQueue {
     }
 
     /// Places `new` (see `submit`) and takes out the session's entry it replaces.
-    private func insert(_ new: MergeQueueEntry) throws -> (MergeQueueEntry, replaced: MergeQueueEntry?) {
+    private func insert(_ new: MergeQueueEntry, configured: String?) throws -> (MergeQueueEntry, replaced: MergeQueueEntry?) {
         let id = new.projectID
         let queue = try loaded(id)
-        guard !queue.isRemoving, !isStopping else { throw ProtocolError(code: .invalidRequest, message: "The project is being removed") }
+        guard !isStopping else { throw ProtocolError(code: .invalidRequest, message: "Percolator is stopping: submit again once it is back") }
+        guard !queue.isRemoving else { throw ProtocolError(code: .invalidRequest, message: "The project is being removed") }
         let mine = queue.entries.filter { $0.sessionID == new.sessionID }
         let replaced = mine.first { $0.state.isLive && $0.state != .pushing }
         let positions = queue.entries.filter(\.state.isLive).map(\.position)
@@ -311,14 +459,19 @@ actor MergeQueue {
         if let replaced {
             entry.position = replaced.state == .waiting ? replaced.position : next
             entry.returns = replaced.returns
+            entry.archives = replaced.archives
         } else {
             entry.position = last
             let latest = mine.max { $0.submittedAt < $1.submittedAt }
-            if let latest, latest.state == .returned, latest.returns < Self.maxReturns {
-                entry.position = next
-                entry.returns = latest.returns + 1
+            if let latest, latest.state == .returned {
+                entry.archives = latest.archives
+                if latest.returns < Self.maxReturns {
+                    entry.position = next
+                    entry.returns = latest.returns + 1
+                }
             }
         }
+        if host.approvalOverride == nil { entry.hold(queue.record.consent, configured: configured) }
         try change(id) { [entry] _, entries in
             entries.removeAll { $0.id == replaced?.id }
             // The session moved on: what it was not told yet no longer matters.
@@ -333,6 +486,16 @@ actor MergeQueue {
         if let current = queues[id]?.current, current.job == .entry(entryID) { current.task.cancel() }
     }
 
+    /// Ends the run under way, unless it is past stopping: a started push, or what follows a landing.
+    func cancelCurrentRun(_ id: ProjectID) {
+        guard let current = queues[id]?.current else { return }
+        switch current.job {
+        case .entry(let entryID) where entry(entryID, in: id)?.state == .pushing: return
+        case .landed: return
+        case .entry, .target: current.task.cancel()
+        }
+    }
+
     private func setPause(_ id: ProjectID, _ pause: MergeQueuePause) throws {
         try change(id) { record, entries in
             record.pause = pause
@@ -341,7 +504,7 @@ actor MergeQueue {
     }
 
     /// A run cut short before its push waits again, ahead of everything submitted meanwhile.
-    private static func takeBack(_ entries: inout [MergeQueueEntry]) {
+    static func takeBack(_ entries: inout [MergeQueueEntry]) {
         let first = entries.filter(\.state.isLive).map(\.position).min() ?? 0
         for index in entries.indices where entries[index].state.isRunning && entries[index].state != .pushing {
             entries[index].state = .waiting
@@ -359,12 +522,14 @@ actor MergeQueue {
             Self.logger.error("Couldn't store the pause: \(String(describing: error), privacy: .public)")
             queues[id]?.record.pause = pause
         }
-        await host.paused(id, pause)
+        let (live, past) = Self.ordered(queues[id]?.entries ?? [])
+        publish(id)
+        await host.paused(id, pause, (live.first ?? past.first)?.sessionID)
     }
 
     // MARK: Runner
 
-    private func kick(_ id: ProjectID) {
+    func kick(_ id: ProjectID) {
         guard isStarted, !isStopping, let queue = queues[id], queue.runner == nil, queue.maintenance == nil, !queue.isRemoving,
               nextJob(id) != nil || queue.entries.contains(where: { $0.unsettled || $0.undelivered }) else { return }
         queues[id]?.runner = Task { await self.work(id) }
@@ -379,13 +544,17 @@ actor MergeQueue {
         }
         guard queue.record.pause == nil else { return nil }
         if queue.record.checksTarget { return .target }
-        return queue.entries.filter { $0.state == .waiting }.min { $0.position < $1.position }.map { .entry($0.id) }
+        guard let next = queue.entries.filter({ $0.state == .waiting && $0.awaitsConsent != true }).min(by: { $0.position < $1.position }),
+              // Its turn, not the next one's: `submit` starts the queue again once it is confirmed.
+              !admitting.contains(next.id) else { return nil }
+        return .entry(next.id)
     }
 
     private func work(_ id: ProjectID) async {
         await host.working(id, true)
         await settleLanded(id)
         await deliverReturned(id)
+        await refreshConsent(id)
         while let job = nextJob(id) {
             let task = Task { await self.run(job, in: id) }
             queues[id]?.current = (job, task)
@@ -394,6 +563,7 @@ actor MergeQueue {
             await settleLanded(id)
             await deliverReturned(id)
             await prune(id)
+            await refreshConsent(id)
         }
         await host.working(id, false)
         queues[id]?.runner = nil
@@ -406,6 +576,8 @@ actor MergeQueue {
             switch job {
             case .entry(let entryID): try await land(entryID, in: id)
             case .target: try await checkTarget(of: id)
+            // `settleLanded` runs it itself.
+            case .landed: break
             }
         } catch {
             // Cancelled: whoever did it set the state.
@@ -414,23 +586,80 @@ actor MergeQueue {
         }
     }
 
-    /// Moves landed entries' sessions and tells the host; again after a restart that cut it short.
+    /// What follows a landing (ADR 0061), each step once also over restarts: the session's checkout moves, its outcome is
+    /// set and a parent told, `mergeQueue.landed` runs, and the session is archived if the person chose that.
     private func settleLanded(_ id: ProjectID) async {
         for entry in queues[id]?.entries ?? [] where entry.unsettled {
             await hook?(.beforeSettle, entry)
             guard !isStopping else { return }
-            var settled = entry
-            let move = await manager.moveSessionToLanded(entry.sessionID, submitted: entry.commit, landed: entry.head ?? entry.commit)
-            if case .kept(let reason) = move {
-                Self.logger.notice("\(entry.sessionID, privacy: .public) stays where it is after landing: \(reason, privacy: .public)")
+            if entry.reported != true {
+                var settled = entry
+                let move = await manager.moveSessionToLanded(entry.sessionID, submitted: entry.commit, landed: entry.head ?? entry.commit)
+                if case .kept(let reason) = move {
+                    Self.logger.notice("\(entry.sessionID, privacy: .public) stays where it is after landing: \(reason, privacy: .public)")
+                }
+                settled.movedCheckout = move == .moved
+                settled.movedOn = self.entry(entry.id, in: id)?.movedOn
+                await host.landed(settled)
+                settle(entry.id, in: id) {
+                    $0.movedCheckout = settled.movedCheckout
+                    $0.reported = true
+                }
             }
-            settled.movedCheckout = move == .moved
-            await host.landed(settled)
-            settled.unsettled = false
-            try? change(id) { [settled] _, entries in
-                if let index = entries.firstIndex(where: { $0.id == settled.id }) { entries[index] = settled }
+            if entry.ranLanded != true {
+                guard case .ended(let problem) = await runLanded(entry, in: id) else { return }
+                settle(entry.id, in: id) {
+                    $0.ranLanded = true
+                    $0.notice = problem
+                }
             }
+            guard let landed = self.entry(entry.id, in: id), !isStopping, !isRemoving(id) else { return }
+            var problems = [landed.notice].compactMap(\.self)
+            if landed.archives == true {
+                let skipped = landed.notice == nil ? await host.archive(landed) : "`mergeQueue.landed` failed"
+                if let skipped { problems.append("Not archived: \(skipped)") }
+            }
+            let notice = problems.isEmpty ? nil : MergeQueueText.line(problems.joined(separator: ". "))
+            settle(entry.id, in: id) {
+                $0.notice = notice
+                $0.unsettled = false
+            }
+            if let notice { await host.notice(landed, notice) }
             await releaseEntry(entry)
+        }
+    }
+
+    private func settle(_ entryID: String, in id: ProjectID, _ body: (inout MergeQueueEntry) -> Void) {
+        do {
+            try change(id) { _, entries in
+                if let index = entries.firstIndex(where: { $0.id == entryID }) { body(&entries[index]) }
+            }
+        } catch {
+            Self.logger.error("Couldn't store what followed the landing of \(entryID, privacy: .public): \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    private enum LandedEnd: Sendable {
+        /// The daemon stops or the project goes: run again at the next start.
+        case interrupted
+        case ended(problem: String?)
+    }
+
+    private func runLanded(_ entry: MergeQueueEntry, in id: ProjectID) async -> LandedEnd {
+        guard let command = await host.landedCommand(id) else { return .ended(problem: nil) }
+        guard let project = await manager.store.project(id), !isStopping, !isRemoving(id) else { return .interrupted }
+        let run = Task { try await self.runLanded(command, entry, project) }
+        queues[id]?.current = (.landed(entry.id), Task {
+            await withTaskCancellationHandler { _ = await run.result } onCancel: { run.cancel() }
+        })
+        defer { queues[id]?.current = nil }
+        do {
+            return .ended(problem: try await run.value)
+        } catch is CancellationError {
+            return .interrupted
+        } catch {
+            let reason = (error as? Halt)?.message ?? String(describing: error)
+            return .ended(problem: "`mergeQueue.landed` couldn't run: \(MergeQueueText.line(reason))")
         }
     }
 
@@ -498,7 +727,7 @@ actor MergeQueue {
         return (path, queue.runner != nil)
     }
 
-    private func removeCheckout(of id: ProjectID, _ removal: MergeQueueCheckouts.Removal) async -> Bool {
+    private func removeCheckout(of id: ProjectID, _ removal: MergeQueueLink.Removal) async -> Bool {
         guard let queue = try? loaded(id) else { return false }
         if case .withProject = removal {
             queues[id]?.isRemoving = true

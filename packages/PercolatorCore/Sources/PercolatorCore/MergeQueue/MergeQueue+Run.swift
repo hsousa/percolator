@@ -71,7 +71,7 @@ extension MergeQueue {
             try finish(entry, landed: landed)
             return .done
         }
-        let checkout = try await prepareCheckout(run, at: entry.commit)
+        let checkout = try await prepareCheckout(run.project, at: entry.commit)
         let head: String
         switch try await rebase(entry.commit, onto: base, in: checkout, run) {
         case .rebased(let commit):
@@ -92,9 +92,11 @@ extension MergeQueue {
             entry.state = .verifying
         }
         let elapsed = clock.stopwatch()
+        // Verified with another command than the one that applies: not verified.
+        let isSameCheck = entry.verifiedCommand == run.approval.verify
         let check = try await check(
-            run, checkout: checkout, base: base, head: head, verifiedBase: entry.verifiedBase,
-            isVerified: entry.verified && head == entry.commit, logs: logs(entry.id, in: id))
+            run, checkout: checkout, base: base, head: head, verifiedBase: isSameCheck ? entry.verifiedBase : nil,
+            isVerified: entry.verified && isSameCheck && head == entry.commit, logs: logs(entry.id, in: id))
         try update(entry.id, in: id) { _, entry in entry.verifySeconds = (entry.verifySeconds ?? 0) + elapsed().inSeconds }
         switch check {
         case .couldNotRun(let output):
@@ -158,7 +160,7 @@ extension MergeQueue {
         while true {
             let run = try await approvedRun(id)
             let tip = try await readTarget(run)
-            let checkout = try await prepareCheckout(run, at: tip)
+            let checkout = try await prepareCheckout(run.project, at: tip)
             let check = try await check(
                 run, checkout: checkout, base: tip, head: tip, verifiedBase: nil, isVerified: false, logs: logs(Self.targetLogs, in: id))
             if case .couldNotRun(let output) = check {
@@ -181,7 +183,7 @@ extension MergeQueue {
 
     private func approvedRun(_ id: ProjectID) async throws -> Run {
         guard let project = await manager.store.project(id) else { throw CancellationError() }
-        guard let approval = await host.approval(id) else {
+        guard let approval = await approval(id) else {
             throw Halt(reason: .settings, message: "Landing through the merge queue is no longer approved")
         }
         let run = Run(project: project, approval: approval)
@@ -216,15 +218,15 @@ extension MergeQueue {
     }
 
     /// The queue's worktree at `commit`. One git can't reset is replaced by a fresh one.
-    private func prepareCheckout(_ run: Run, at commit: String) async throws -> URL {
-        let id = run.project.id
+    private func prepareCheckout(_ project: Project, at commit: String) async throws -> URL {
+        let id = project.id
         let parent = folder(id).canonicalized
         if let path = queues[id]?.record.checkout {
             let checkout = URL(fileURLWithPath: path, isDirectory: true)
             // Only a folder this queue makes: the row says where to reset and clean.
             if checkout.canonicalized.deletingLastPathComponent().path == parent.path {
                 do {
-                    try await manager.prepareQueueCheckout(checkout, at: commit, project: run.project)
+                    try await manager.prepareQueueCheckout(checkout, at: commit, project: project)
                     try noteCheckout(path, in: id)
                     return checkout
                 } catch {
@@ -235,7 +237,7 @@ extension MergeQueue {
         }
         // One git can't reset, and any left without its row (a restored backup, a removal that failed).
         for path in await BlockingIO.runToCompletion({ [root] in Self.checkouts(in: root, of: id) }) {
-            if await manager.removeQueueCheckout(URL(fileURLWithPath: path, isDirectory: true), project: run.project) { retiredCheckouts.insert(path) }
+            if await manager.removeQueueCheckout(URL(fileURLWithPath: path, isDirectory: true), project: project) { retiredCheckouts.insert(path) }
         }
         var number = 1
         func candidate() -> URL { parent.appending(path: number == 1 ? "queue" : "queue-\(number)", directoryHint: .isDirectory) }
@@ -244,7 +246,7 @@ extension MergeQueue {
         // Known before it exists, so one a crash leaves half made is found again.
         try noteCheckout(checkout.path, in: id)
         do {
-            try await manager.prepareQueueCheckout(checkout, at: commit, project: run.project)
+            try await manager.prepareQueueCheckout(checkout, at: commit, project: project)
         } catch {
             try Task.checkCancellation()
             throw Halt(reason: .internalFailure, message: "Couldn't make the merge queue's worktree", output: String(describing: error))
@@ -270,13 +272,13 @@ extension MergeQueue {
         for notice in setup.notices { Self.logger.notice("Merge queue setup: \(notice, privacy: .public)") }
         if let command = setup.command {
             let log = logs.appending(path: "setup.log")
-            let end = try await runCommand(command, environment: environment, run, checkout: checkout, log: log)
+            let end = try await runCommand(command, environment: environment, run.project, checkout: checkout, log: log)
             let result = await Self.check(end, kind: .setup, what: "The worktree setup", log: log)
             guard case .passed = result else { return result }
         }
         guard let command = run.approval.verify, !isVerified else { return .passed }
         let log = logs.appending(path: "verify.log")
-        let end = try await runCommand(command, environment: environment, run, checkout: checkout, log: log)
+        let end = try await runCommand(command, environment: environment, run.project, checkout: checkout, log: log)
         let result = await Self.check(end, kind: .verify, what: "The checks", log: log)
         return result
     }
@@ -295,8 +297,8 @@ extension MergeQueue {
     }
 
     /// Runs `command` to its end and leaves nothing of it running. Throws when cancelled or when it can't be started.
-    private func runCommand(_ command: String, environment: [String: String], _ run: Run, checkout: URL, log: URL) async throws -> StallWatch.End {
-        let launch = await manager.queueLaunch(command, environment: environment, checkout: checkout, project: run.project)
+    private func runCommand(_ command: String, environment: [String: String], _ project: Project, checkout: URL, log: URL) async throws -> StallWatch.End {
+        let launch = await manager.queueLaunch(command, environment: environment, checkout: checkout, project: project)
         let queued = QueueCommand(
             executable: launch.executable, arguments: launch.arguments, environment: launch.environment, directory: launch.directory, log: log)
         await host.prioritize(checkout.path, Self.priorityMinutes)
@@ -328,6 +330,22 @@ extension MergeQueue {
         }
     }
 
+    // MARK: Landed
+
+    /// `mergeQueue.landed` in the queue's worktree at the landed commit: what went wrong; nil: nothing.
+    func runLanded(_ command: String, _ entry: MergeQueueEntry, _ project: Project) async throws -> String? {
+        let landed = entry.head ?? entry.commit
+        let checkout = try await prepareCheckout(project, at: landed)
+        let environment = ["PERCOLATOR_QUEUE_BASE": entry.base ?? "", "PERCOLATOR_QUEUE_HEAD": landed, "PERCOLATOR_QUEUE_VERIFIED_BASE": ""]
+        let end = try await runCommand(
+            command, environment: environment, project, checkout: checkout, log: logs(entry.id, in: project.id).appending(path: "landed.log"))
+        switch end {
+        case .exited(0): return nil
+        case .exited(let code): return "`mergeQueue.landed` failed (exit \(code))"
+        case .stalled, .cancelled: return "`mergeQueue.landed` stalled: no output and no build for 30 min"
+        }
+    }
+
     // MARK: Push
 
     private func push(_ entry: MergeQueueEntry, _ run: Run, base: String, head: String, checkout: URL) async throws -> Attempt {
@@ -340,13 +358,14 @@ extension MergeQueue {
             executable: worktrees.git.executable, arguments: WorktreeService.pushArguments(head, to: run.target),
             environment: launch.environment, directory: checkout, log: logs.appending(path: "push.log"))
         // The last look at what the person decided. From `update` on, nothing takes the push back.
-        guard let approval = await host.approval(id), approval == run.approval else {
+        guard let approval = await approval(id), approval == run.approval else {
             throw Halt(reason: .settings, message: "The merge queue's settings changed while this was verified")
         }
         try await requireApprovedRemote(run)
         try update(entry.id, in: id) { _, entry in
             entry.state = .pushing
             entry.verifiedBase = base
+            entry.verifiedCommand = run.approval.verify
             entry.pushes += 1
             entry.push = nil
             if !entry.attempted.contains(head) { entry.attempted.append(head) }
@@ -408,11 +427,25 @@ extension MergeQueue {
             try update(entry.id, in: id) { _, entry in entry.push = nil }
         }
         guard let project = await manager.store.project(id) else { throw CancellationError() }
-        guard let approval = await host.approval(id) else {
+        // Reading only, so also where it was pushed to while the approval has gone since.
+        let approval = await approval(id)
+        guard let target = host.approvalOverride == nil ? entry.target ?? approval?.target : approval?.target else {
             throw Halt(reason: .settings, message: "Landing through the merge queue is no longer approved; a push may have landed")
         }
-        let run = Run(project: project, approval: approval)
-        let tip = try await reachingRemote { try await worktrees.fetchTarget(run.target, repository: run.repository) }
+        let run = Run(project: project, approval: approval ?? MergeQueueApproval(target: target))
+        let tip: String
+        do {
+            tip = try await reachingRemote { try await worktrees.fetchTarget(run.target, repository: run.repository) }
+        } catch let halt as Halt {
+            guard await worktrees.isGone(run.target, repository: run.repository) else { throw halt }
+            // Nothing to read there ever again, so it would stay `pushing` for good. Where it lands next is the person's to
+            // approve; `attempted` stays, so what did land is found on that branch.
+            try update(entry.id, in: id) { _, entry in
+                entry.state = .waiting
+                entry.push = nil
+            }
+            throw Halt(reason: .settings, message: "\(run.target.remote) has no \(run.target.branch) any more", output: halt.output)
+        }
         if let landed = try await landedCommit(entry, tip: tip, repository: run.repository) {
             try finish(entry, landed: landed)
             return .done

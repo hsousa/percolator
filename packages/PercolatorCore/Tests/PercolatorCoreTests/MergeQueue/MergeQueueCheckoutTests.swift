@@ -251,15 +251,15 @@ import Testing
         let (queue, path) = try await landed(rig)
         let before = try await rig.tip()
         let session = try await rig.session("b")
-        let checkouts = queue.checkouts, id = rig.project.id
-        async let reclaimed = checkouts.remove(id, .ifIdle)
-        async let removed = checkouts.remove(id, .withProject)
+        let link = queue.link, id = rig.project.id
+        async let reclaimed = link.remove(id, .ifIdle)
+        async let removed = link.remove(id, .withProject)
         _ = await (reclaimed, removed)
         #expect(!exists(path))
         await #expect(throws: ProtocolError.self) { try await queue.submit(MergeQueueSubmission(sessionID: session.id)) }
         #expect(try await rig.tip() == before)
         // The removal failed after all: the queue takes work again.
-        await checkouts.projectRemoval(id, false)
+        await link.projectRemoval(id, false)
         #expect(try await queue.land(session).state == .landed)
     }
 
@@ -268,11 +268,11 @@ import Testing
         defer { rig.f.temp.remove() }
         let (queue, path) = try await landed(rig)
         try await GitFixture.git(["worktree", "lock", path], in: rig.f.repo)
-        #expect(await !queue.checkouts.remove(rig.project.id, .ifIdle))
+        #expect(await !queue.link.remove(rig.project.id, .ifIdle))
         #expect(exists(path))
         try await GitFixture.git(["worktree", "unlock", path], in: rig.f.repo)
         try FileManager.default.removeItem(atPath: path)
-        #expect(await queue.checkouts.remove(rig.project.id, .ifIdle))
+        #expect(await queue.link.remove(rig.project.id, .ifIdle))
         #expect(try await queue.land(try await rig.session("b")).state == .landed)
     }
 
@@ -299,7 +299,7 @@ import Testing
         // A project added there anyway keeps its files; the queue moves on to another folder.
         _ = try await rig.f.manager.addProject(path: path)
         try GitFixture.write("mine\n", to: "mine.txt", in: URL(fileURLWithPath: path, isDirectory: true))
-        #expect(await !queue.checkouts.remove(rig.project.id, .ifIdle))
+        #expect(await !queue.link.remove(rig.project.id, .ifIdle))
         #expect(try await queue.land(try await rig.session("b")).state == .landed)
         #expect(exists(path + "/mine.txt"))
     }

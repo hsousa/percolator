@@ -19,6 +19,9 @@ public struct SessionNotification: Equatable, Sendable {
         case reportedDone, reportedBlocked, reportedFailed
         /// The agent handed the next step to the person (`handoff`, #1120); `body` = that step.
         case reportedHandoff
+        /// The merge queue (#1591): it asks for the person's approval, stands still, or gave work back to a session that
+        /// can't take it; `body` = the daemon's words.
+        case mergeQueueConsent, mergeQueuePaused, mergeQueueReturned
     }
 
     public let sessionID: SessionID

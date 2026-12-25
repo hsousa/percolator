@@ -314,9 +314,9 @@ actor PushSender {
     /// `category` and `level` the relay sees: needs-you kinds interrupt (time-sensitive), terminal alerts never do.
     static func hints(for kind: NotificationKind) -> (category: String, level: String) {
         switch kind {
-        case .waiting, .browserApproval: ("needsYou", "time-sensitive")
+        case .waiting, .browserApproval, .mergeQueueConsent: ("needsYou", "time-sensitive")
         case .terminal: ("info", "passive")
-        case .finished, .stopped, .limitReached, .limitReset, .reportedDone, .reportedBlocked, .reportedFailed, .reportedHandoff, .test:
+        case .finished, .stopped, .limitReached, .limitReset, .reportedDone, .reportedBlocked, .reportedFailed, .reportedHandoff, .mergeQueuePaused, .mergeQueueReturned, .test:
             ("info", "active")
         }
     }

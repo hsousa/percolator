@@ -495,6 +495,7 @@ struct ClaudeAdapter {
             let inner = trimmed.dropFirst(tag.count + 2).dropLast(tag.count + 3)
             if ChildEvent.isChildEvent(String(inner)) { return ChildEvent.noticeText(fromBody: String(inner)) }
             if SessionMessage.isSessionMessage(String(inner)) { return SessionMessage.noticeText(fromBody: String(inner)) }
+            if MergeQueueText.isReturned(String(inner)) { return MergeQueueText.noticeText(fromBody: String(inner)) }
             return TurnContinuation.isContinuation(String(inner)) ? TurnContinuation.noticeText : "Injected context"
         }
         let status = element("status", in: trimmed)

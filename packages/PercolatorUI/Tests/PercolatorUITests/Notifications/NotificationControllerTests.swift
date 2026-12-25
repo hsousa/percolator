@@ -281,6 +281,10 @@ import Testing
         // #1120: a hand-off names the person's next step.
         #expect(body(.reportedHandoff, "Run /ptr:done") == "Your turn: Run /ptr:done")
         #expect(body(.reportedHandoff, nil) == "Your turn.")
+        // #1591
+        #expect(body(.mergeQueueConsent, "Land on main, checked with make") == "Merge queue needs your approval: Land on main, checked with make")
+        #expect(body(.mergeQueuePaused, nil) == "Merge queue paused.")
+        #expect(body(.mergeQueueReturned, "The checks failed (exit 1)") == "Not landed: The checks failed (exit 1)")
     }
 
     /// ADR 0056: with several agents the banner says which one.

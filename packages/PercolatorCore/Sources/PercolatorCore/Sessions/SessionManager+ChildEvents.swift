@@ -35,6 +35,11 @@ extension SessionManager {
         await enqueueAgentEvent(.closed, name: name, for: adder, in: session)
     }
 
+    /// `child`'s work landed and its own outcome stayed as it was.
+    func noteChildLanded(_ child: Session, on branch: String?) async {
+        await enqueueChildEvent(ChildEvent(child: child.id, childName: child.name, kind: .landed(branch: branch), agent: child.parentAgentID), of: child)
+    }
+
     /// `kind` happened to `agent` of `session`.
     private func enqueue(_ kind: ChildEvent.Kind, of agent: AgentID?, in session: Session) async {
         if let agent = session.ownedAgents.first(where: { $0.id == agent }), let adder = agent.addedBy {
@@ -152,7 +157,8 @@ extension SessionManager {
     ) async {
         guard !shuttingDown, !draining, let found = await store.session(session), found.status != .archived, found.status != .missing,
               await !agents.isInTurn(agent) else { return }
-        await waitForOperation(on: session)
+        // A removal of the project holds every guard while it waits for the merge queue, which may be the caller here.
+        guard await waitForOperation(on: session, unlessRemoving: found.projectID) else { return }
         promptingAgents[session] = agent
         defer {
             promptingAgents[session] = nil

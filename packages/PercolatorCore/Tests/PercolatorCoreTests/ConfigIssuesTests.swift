@@ -187,7 +187,8 @@ import Testing
         push: PushConfig(relays: ["https://relay.example"], awayAfterMinutes: 5, lockCountsAsAway: false),
         uiTests: UITestsConfig(vm: false, screen: false),
         simulators: SimulatorsConfig(services: ["icloud": true]),
-        panels: PanelsConfig(["prs": PanelSettings(refresh: .always, every: 60, props: ["limit": .number(5)])])
+        panels: PanelsConfig(["prs": PanelSettings(refresh: .always, every: 60, props: ["limit": .number(5)])]),
+        mergeQueue: MergeQueueConfig(verify: "make test", landed: "make close")
     )
 
     /// Nil optionals or empty collections anywhere in `value`, as paths.

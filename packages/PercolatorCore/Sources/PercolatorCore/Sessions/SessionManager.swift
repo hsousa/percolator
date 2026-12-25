@@ -108,10 +108,12 @@ public actor SessionManager {
     private var createWaiters: [ProjectID: [CheckedContinuation<Void, Never>]] = [:]
     /// Test seam: runs in `forkSession` after the transcript is written, right before the source is re-checked and the fork inserted.
     var beforeForkInsert: (@Sendable () async -> Void)?
-    /// The merge queue's worktrees, for disk usage, reclaim and project removal (#1590); nil while no queue runs.
-    var mergeQueue: MergeQueueCheckouts?
+    /// The merge queue (#1590, #1591); nil while none runs.
+    var mergeQueue: MergeQueueLink?
+    /// Agents whose running turn (`turnsStarted`) tells them of a returned entry (`takeReturned`).
+    var returnTurns: [AgentID: (project: ProjectID, entry: String, turn: Int)] = [:]
 
-    func setMergeQueue(_ checkouts: MergeQueueCheckouts?) { mergeQueue = checkouts }
+    func setMergeQueue(_ link: MergeQueueLink?) { mergeQueue = link }
     /// Runs `worktrees.teardown.command` (#1374); tests inject a fake.
     var teardownRunner: any CommandRunning = ProcessRunner()
     /// How long a teardown command may run before it is killed (ADR 0047).
@@ -386,6 +388,8 @@ public actor SessionManager {
         // Without a refresh before this one, the config under the old trust (the stored `project`).
         let before: ResolvedConfig = if let previous { previous } else { await configs.config(for: project) }
         await reconcileAgents(previousConfig: before, sessions: sessions)
+        // Whether `mergeQueue.verify` applies follows the trust.
+        await mergeQueue?.configChanged(project.id)
         guard let stored = await store.project(project.id) else {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
         }
@@ -730,8 +734,11 @@ public actor SessionManager {
         archivingSessions.insert(session.id)
         defer { archivingSessions.remove(session.id) }
         var params = params
+        // Before its children: what is in the queue refuses whatever else is asked.
+        try await checkQueued(session, params: params)
         // Children archived: the person passed the running-work question already; work started since is stopped, not asked about.
         if try await settleChildren(of: session, project: project, params: params) { params.stopWork = true }
+        try await withdrawQueued(session, project: project, params: params)
         try await checkRunningWork(session, params: params)
         // Trashed (#606): prune, branch delete and the deletion run after the reply, also when the commit below throws
         // (the folder is gone either way).

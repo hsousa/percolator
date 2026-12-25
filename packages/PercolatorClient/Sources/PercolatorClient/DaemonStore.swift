@@ -76,6 +76,8 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     public private(set) var fullDiskAccess: Bool?
     /// The host's UI-test VM images (#1045): from Welcome and `vmImage.updated`; nil until the daemon knows something.
     public private(set) var vmImage: VMImageState?
+    /// Each project's merge queue (#1591): from Welcome and `mergeQueue.updated`; none for a project that never used one.
+    public internal(set) var mergeQueues: [ProjectID: ProjectMergeQueue] = [:]
     /// Why the host's stored projects aren't in `projects` (#1515): from Welcome; nil when they are, or from an older daemon.
     public private(set) var databaseProblem: DatabaseProblem?
     /// The newest `disk.usageProgress` of each project's scan (#805): events only, reset per link, dropped with the
@@ -732,6 +734,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         providers = welcome.snapshot.providers
         fullDiskAccess = welcome.snapshot.fullDiskAccess
         vmImage = welcome.snapshot.vmImage
+        mergeQueues = Dictionary(welcome.snapshot.mergeQueues.map { ($0.projectID, $0) }) { _, last in last }
         databaseProblem = welcome.snapshot.databaseProblem
         isUnverified = welcome.unverified == true
         hostSettings = welcome.snapshot.hostSettings
@@ -788,6 +791,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         case .sessionRemoved(let removed): applySessions([removed.sessionID: Session?.none])
         case .agentContext(let update): applyAgentContext(update)
         case .vmImageUpdated(let state): vmImage = state
+        case .mergeQueueUpdated(let queue): noteMergeQueue(queue)
         case .usageUpdated(let usage): self.usage = usage
         case .modelCatalogUpdated(let provider, let models): modelCatalogs[provider] = models
         case .slashCommandsUpdated(let provider, let names, let details):
@@ -874,7 +878,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     /// `project.removed` then finds the project gone and clears those orphans.
     private func dropProject(_ id: ProjectID) {
         let knew = projects.contains { $0.id == id }
-        if knew { projects.removeAll { $0.id == id }; diskScanProgress[id] = nil }
+        if knew { projects.removeAll { $0.id == id }; diskScanProgress[id] = nil; mergeQueues[id] = nil }
         setSidebar(Self.pruned(sidebar, removing: id))
         // Only the project's sessions: removals, without diffing the rest of the store.
         applySessions(Dictionary(uniqueKeysWithValues: sessionStore.values.filter { $0.projectID == id }.map { ($0.id, Session?.none) }))

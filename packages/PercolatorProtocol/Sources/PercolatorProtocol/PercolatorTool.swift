@@ -31,5 +31,7 @@ public enum PercolatorTool: String, CaseIterable, Sendable {
 
     case projectSettings = "project_settings"
 
+    case mergeQueueSubmit = "merge_queue_submit", mergeQueueStatus = "merge_queue_status", mergeQueueRemove = "merge_queue_remove"
+
     case panelList = "panel_list", panelOpen = "panel_open", panelCheck = "panel_check", panelRead = "panel_read"
 }

@@ -57,6 +57,11 @@ struct UnavailableContext: ToolContext {
     func closeAgent(_ id: String, stopWork: Bool) async throws { throw ToolError(message) }
     func stopSession(_ id: String) async throws { throw ToolError(message) }
     func archiveSession(_ id: String) async throws -> ArchivedSession { throw ToolError(message) }
+    func submitToMergeQueue(verify: String?, verified: Bool, outcome: SessionOutcomeState, summary: String) async throws -> MergeQueueTicket {
+        throw ToolError(message)
+    }
+    func mergeQueueStatus() async throws -> MergeQueueTicket { throw ToolError(message) }
+    func removeFromMergeQueue() async throws -> MergeQueueTicket { throw ToolError(message) }
     func compactSession(focus: String?, minTokens: Int?, next: String?) async throws -> AgentCompactResult { throw ToolError(message) }
     func diskUsage() async throws -> DiskUsage { throw ToolError(message) }
     func panels() async throws -> [PanelInfo] { throw ToolError(message) }

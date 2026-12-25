@@ -7,7 +7,7 @@ extension PercolatorTool {
     static let claudePrefix = "mcp__percolator__"
 
     /// The tools that act on one thing, sharing a row symbol and a group phrase.
-    enum Family: Equatable { case browser, simulator, workspace, sessions, disk, history, editor, project, panels }
+    enum Family: Equatable { case browser, simulator, workspace, sessions, disk, history, editor, project, panels, mergeQueue }
 
     var family: Family {
         switch self {
@@ -33,6 +33,8 @@ extension PercolatorTool {
             .project
         case .panelList, .panelOpen, .panelCheck, .panelRead:
             .panels
+        case .mergeQueueSubmit, .mergeQueueStatus, .mergeQueueRemove:
+            .mergeQueue
         }
     }
 }
@@ -65,6 +67,7 @@ extension ToolSummary {
         case .editor: "text.cursor"
         case .project: "gearshape"
         case .panels: "rectangle.grid.1x2"
+        case .mergeQueue: "arrow.triangle.merge"
         }
         return (symbol, percolatorTitle(name, arguments), expands)
     }
@@ -101,6 +104,16 @@ extension ToolSummary {
         case .editor: editorTitle(tool, arguments)
         case .project: projectTitle(arguments)
         case .panels: panelTitle(tool, arguments)
+        case .mergeQueue: mergeQueueTitle(tool)
+        }
+    }
+
+    /// The merge queue tools (#1591).
+    private static func mergeQueueTitle(_ tool: PercolatorTool) -> String {
+        switch tool {
+        case .mergeQueueSubmit: String(localized: "Submitted to the merge queue", bundle: #bundle)
+        case .mergeQueueRemove: String(localized: "Left the merge queue", bundle: #bundle)
+        default: String(localized: "Checked the merge queue", bundle: #bundle)
         }
     }
 

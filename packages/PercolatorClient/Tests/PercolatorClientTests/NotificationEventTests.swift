@@ -32,6 +32,7 @@ import PercolatorProtocol
     @Test(arguments: [
         (NotificationKind.reportedDone, SessionNotification.Kind.reportedDone),
         (.reportedBlocked, .reportedBlocked), (.reportedFailed, .reportedFailed), (.reportedHandoff, .reportedHandoff),
+        (.mergeQueueConsent, .mergeQueueConsent), (.mergeQueuePaused, .mergeQueuePaused), (.mergeQueueReturned, .mergeQueueReturned),
     ])
     func aReportedOutcomeMapsWithItsSummaryAsTheBody(kind: NotificationKind, expected: SessionNotification.Kind) {
         let session = Self.session()

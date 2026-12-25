@@ -18,6 +18,44 @@ struct MergeQueueApproval: Codable, Sendable, Equatable {
     var verify: String?
 }
 
+/// The person's stored approval (#1591), in the project's record. Nothing runs or is pushed without one.
+struct MergeQueueStoredConsent: Codable, Sendable, Equatable {
+    static let maxAnswered = 20
+
+    var target: MergeQueueTarget
+    /// As the person answered; nil: land without checks.
+    var verify: String?
+    /// The trusted `mergeQueue.verify` last seen, which goes before `verify`. Once set and gone from the config the approval no
+    /// longer holds: whatever took the check out, the person is asked again.
+    var configured: String?
+    /// Commands agents proposed that the person answered (with `verify`, maybe another one): these don't ask again.
+    var answered: [String]
+    var at: Date
+
+    /// Whether the entry may land as things stand. `configured`: the trusted `mergeQueue.verify` now.
+    func covers(_ entry: MergeQueueEntry, configured now: String?) -> Bool {
+        guard entry.target == nil || entry.target == target else { return false }
+        if now != nil { return true }
+        guard configured == nil else { return false }
+        guard let proposed = entry.proposed else { return true }
+        return proposed == verify || answered.contains(proposed)
+    }
+
+    func approval(configured now: String?) -> MergeQueueApproval? {
+        if let now { return MergeQueueApproval(target: target, verify: now) }
+        return configured == nil ? MergeQueueApproval(target: target, verify: verify) : nil
+    }
+}
+
+/// How handing a returned entry to its session ended.
+enum MergeQueueDelivery: Sendable, Equatable {
+    case taken
+    /// Not now (it works, its usage limit is reached, the daemon drains): offered again.
+    case later
+    /// Nobody there can take it: the person hears it once. `isGone`: never will (archived); else offered again.
+    case impossible(isGone: Bool)
+}
+
 /// The outcome the submitter wants once its work landed: `done`, or `handoff` with its step.
 struct MergeQueueOutcome: Codable, Sendable, Equatable {
     var state: SessionOutcomeState
@@ -29,6 +67,8 @@ struct MergeQueueSubmission: Sendable, Equatable {
     var agentID: AgentID?
     /// The submitter says it ran the checks on exactly the commit it submits.
     var verified = false
+    /// The command the submitter proposes (and ran, with `verified`); nil: the approved one.
+    var verify: String?
     var outcome: MergeQueueOutcome?
 }
 
@@ -47,6 +87,8 @@ struct MergeQueueFailure: Codable, Sendable, Equatable {
         case conflict, setup, verify, stalled
         /// The project's `pre-push` hook or the remote refused the push.
         case rejected
+        /// The person said no to the consent request.
+        case declined
     }
 
     var kind: Kind
@@ -125,6 +167,24 @@ struct MergeQueueEntry: Codable, Sendable, Equatable, Identifiable {
     var unsettled: Bool = false
     /// Whether the session's checkout was moved to the landed commit.
     var movedCheckout: Bool?
+    /// Where it was submitted to land, and the command its submitter proposed (#1591).
+    var target: MergeQueueTarget?
+    var proposed: String?
+    /// Held back until the person answers: never run (`nextJob`).
+    var awaitsConsent: Bool?
+    /// The command `verified` and `verifiedBase` are about: they count only while it is the one that applies.
+    var verifiedCommand: String?
+    /// The person's Archive When Landed.
+    var archives: Bool?
+    /// The person had the submitting agent do something since: its session keeps its own word when this lands.
+    var movedOn: Bool?
+    /// Returned, and the person was told its session can't take it.
+    var undeliverable: Bool?
+    /// Landed: the outcome was set and the parent told; `mergeQueue.landed` ran to its end. So a restart repeats neither.
+    var reported: Bool?
+    var ranLanded: Bool?
+    /// What went wrong after it landed, one line.
+    var notice: String?
     var verifySeconds: Double?
     var pushSeconds: Double?
 
@@ -143,4 +203,8 @@ struct MergeQueueRecord: Codable, Sendable, Equatable {
     /// The queue's worktree (canonical path), and when an entry last used it.
     var checkout: String?
     var checkoutUsedAt: Date?
+    /// The person's approval (#1591); an unreadable one makes the whole record unreadable, so the queue stays off.
+    var consent: MergeQueueStoredConsent?
+    /// The consent request the person was notified of, so each notifies once.
+    var notifiedRequest: String?
 }

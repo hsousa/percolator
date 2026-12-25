@@ -80,6 +80,15 @@ extension PercolatorConfig: ConfigTable {
         case .simulators: SimulatorsConfig.schema
         // Panel names, each value checked by `ConfigLoader` (`panelsIssues`).
         case .panels: .userKeyed
+        case .mergeQueue: MergeQueueConfig.schema
+        }
+    }
+}
+
+extension MergeQueueConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .verify, .landed: .value
         }
     }
 }

@@ -78,6 +78,7 @@ extension SessionManager {
         }
         await reconcileAgents(previousConfig: previous ?? snapshot.config, sessions: sessions)
         await pruneIfPoolConfigChanged(params.projectID, previous: previous ?? snapshot.config)
+        if params.key.isMergeQueueKey { await mergeQueue?.configChanged(params.projectID) }
         if params.key == .icon, before.isGitRepository { await syncIconExclude(params.projectID) }
         if let failure { throw failure }
         guard let stored = await store.project(params.projectID) else {
@@ -111,6 +112,13 @@ extension SessionManager {
             }
             guard let change = try await validated(changes[key], key: key, project: project) else { continue }
             validatedChanges.append((key, change))
+        }
+        // It is what stands between a branch and the remote: taking it out would land unchecked work (#1591). Validated first:
+        // a blank command is a removal too.
+        if changes[.mergeQueueVerify] == .remove || validatedChanges.contains(where: { $0.0 == .mergeQueueVerify && $0.1 == .remove }) {
+            throw ProtocolError(
+                code: .personRequired,
+                message: "Removing \(ProjectSettingKey.mergeQueueVerify.rawValue) is the person's to do: ask them to do it in the project's Settings")
         }
         let snapshot = await configs.layers(for: project)
         for (key, change) in validatedChanges {
@@ -236,6 +244,8 @@ extension SessionManager {
            await previous.simulatorServices != projectSettings.lastConfig(id)?.simulatorServices {
             Task { await hook(id) }
         }
+        // Trust may have moved without a setting changing.
+        await mergeQueue?.configChanged(id)
         guard result.changed, let previous = result.previous else { return }
         await afterConfigRefresh?()
         // Shutdown may have begun while the refresh ran.
@@ -259,6 +269,8 @@ extension SessionManager {
             "\(name) isn't a git repository, so it has no project config to hold its resume setting"
         case .setupCommand, .setupWait, .setupCopy, .setupLink, .teardownCommand:
             "\(name) isn't a git repository, so it has no worktrees to set up"
+        case .mergeQueueVerify, .mergeQueueLanded:
+            "\(name) isn't a git repository, so it has no merge queue"
         case .tint, .icon, .model, .effort, .permissionMode, .imageSize:
             nil
         }
@@ -311,7 +323,7 @@ extension SessionManager {
         case .idleCompaction, .autoResumeOnLimit:
             guard value.boolValue != nil else { throw wrongKind() }
             return change
-        case .setupCommand, .teardownCommand:
+        case .setupCommand, .teardownCommand, .mergeQueueVerify, .mergeQueueLanded:
             guard let command = value.stringValue else { throw wrongKind() }
             // A blank command is no command: removed, as `ResolvedWorktreeSetup` would ignore it.
             return ResolvedWorktreeSetup.command(command) == nil ? .remove : change

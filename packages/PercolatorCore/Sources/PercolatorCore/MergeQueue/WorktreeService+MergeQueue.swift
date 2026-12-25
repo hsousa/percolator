@@ -18,15 +18,26 @@ extension WorktreeService {
         case kept(String)
     }
 
+    func remoteNames(repository: URL) async throws -> [String] {
+        try await read(["remote"], in: repository).split(separator: "\n").map(String.init)
+    }
+
+    /// The remote's default branch as git recorded it at the clone; nil without one.
+    func recordedDefaultBranch(_ remote: String, repository: URL) async -> String? {
+        let prefix = "refs/remotes/\(remote)/"
+        let ref = (try? await read(["symbolic-ref", "--quiet", "\(prefix)HEAD"], in: repository))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ref.flatMap { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : nil }
+    }
+
     /// Every place `remote`'s pushes go: git pushes to each one configured.
     func pushURLs(remote: String, repository: URL) async throws -> [String] {
         try await read(["remote", "get-url", "--push", "--all", "--end-of-options", remote], in: repository).split(separator: "\n").map(String.init)
     }
 
     /// The branch the remote itself calls its default; nil when it names none (a detached or unborn `HEAD`).
-    func remoteDefaultBranch(_ remote: String, repository: URL) async throws -> String? {
+    func remoteDefaultBranch(_ remote: String, repository: URL, timeout: Duration = queueNetworkTimeout) async throws -> String? {
         let output = try await git.run(
-            ["ls-remote", "--symref", "--end-of-options", remote, "HEAD"], in: repository, timeout: Self.queueNetworkTimeout,
+            ["ls-remote", "--symref", "--end-of-options", remote, "HEAD"], in: repository, timeout: timeout,
             environment: Git.unattended)
         for line in output.split(separator: "\n") where line.hasPrefix("ref: refs/heads/") {
             return line.dropFirst("ref: refs/heads/".count).split(separator: "\t").first.map(String.init)
@@ -43,6 +54,15 @@ extension WorktreeService {
             ],
             in: repository, timeout: Self.queueNetworkTimeout, environment: Git.unattended)
         return try await resolveCommit(target.trackingRef, repository: repository)
+    }
+
+    /// Whether the target's remote isn't configured any more, or answers that it has no such branch. An unreachable one: false.
+    func isGone(_ target: MergeQueueTarget, repository: URL) async -> Bool {
+        if let names = try? await remoteNames(repository: repository), !names.contains(target.remote) { return true }
+        let heads = try? await git.run(
+            ["ls-remote", "--heads", "--end-of-options", target.remote, "refs/heads/\(target.branch)"], in: repository,
+            timeout: Self.queueNetworkTimeout, environment: Git.unattended)
+        return heads?.isEmpty == true
     }
 
     func mergeBase(_ first: String, _ second: String, repository: URL) async throws -> String {

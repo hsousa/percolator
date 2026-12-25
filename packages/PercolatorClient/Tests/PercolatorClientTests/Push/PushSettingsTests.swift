@@ -58,7 +58,8 @@ import PercolatorProtocol
     /// person approvals follow Needs you.
     @Test func connectedKindsFollowTheGroupsAndTheHostSwitchButNotThePushSwitch() {
         let settings = PushSettings(enabled: false, groups: [.needsYou, .limits], mutedHosts: ["muted"])
-        #expect(settings.connectedKinds(host: "loud") == [.waiting, .browserApproval, .limitReached, .limitReset])
+        #expect(settings.connectedKinds(host: "loud")
+            == [.waiting, .browserApproval, .mergeQueueConsent, .mergeQueuePaused, .mergeQueueReturned, .limitReached, .limitReset])
         #expect(settings.connectedKinds(host: "muted").isEmpty)
         #expect(settings.notifiesPersonApprovals(host: "loud"))
         #expect(!settings.notifiesPersonApprovals(host: "muted"))

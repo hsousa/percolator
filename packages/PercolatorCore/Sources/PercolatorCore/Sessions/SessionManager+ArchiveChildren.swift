@@ -57,6 +57,7 @@ extension SessionManager {
         case .keep:
             return false
         case .archive:
+            try await checkQueuedChildren(attached, params: params)
             try await checkParentRefusals(parent, project: project, params: params)
             var losing: [ArchiveChild] = []
             for child in attached {
@@ -67,7 +68,7 @@ extension SessionManager {
             }
             if !losing.isEmpty, params.forceChildren != true { throw Self.childrenWouldLoseWork(losing) }
             for child in attached {
-                try await archiveChild(child, removeWorktree: params.removeWorktree, force: params.forceChildren == true)
+                try await archiveChild(child, params: params)
             }
             return true
         }
@@ -80,8 +81,10 @@ extension SessionManager {
 
     /// One child archived with its parent: its work stopped, never telling the parent (it is being archived). A child that
     /// started losing work after the pre-check is reported like the pre-check would have.
-    private func archiveChild(_ child: Session, removeWorktree: Bool, force: Bool) async throws {
-        let params = SessionArchiveParams(sessionID: child.id, removeWorktree: removeWorktree, force: force, stopWork: true, children: .keep)
+    private func archiveChild(_ child: Session, params: SessionArchiveParams) async throws {
+        let params = SessionArchiveParams(
+            sessionID: child.id, removeWorktree: params.removeWorktree, force: params.forceChildren == true, stopWork: true, children: .keep,
+            removeFromQueue: params.removeFromQueue == true)
         do {
             _ = try await archiveSession(params, tellsParent: false)
         } catch let error as ProtocolError where error.code == .branchUnmerged || error.code == .workspaceDirty {
@@ -91,7 +94,7 @@ extension SessionManager {
     }
 
     /// The parent's own refusals, read-only, before any child is looked at (`archive` checks them again for real).
-    private func checkParentRefusals(_ session: Session, project: Project, params: SessionArchiveParams) async throws {
+    func checkParentRefusals(_ session: Session, project: Project, params: SessionArchiveParams) async throws {
         try await checkRunningWork(session, params: params)
         // `archive`'s refusal of removing a worktree another live session works in (not even `force` overrides it).
         if params.removeWorktree, case let .worktree(path, _, _, true) = session.workspace, poolSlot(at: path, in: session.projectID) == nil,

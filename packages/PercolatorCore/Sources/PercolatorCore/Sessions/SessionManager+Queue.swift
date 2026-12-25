@@ -19,11 +19,17 @@ extension SessionManager {
         }
         await installChildEventHooks()
         await agents.setLimitResetHandler { [weak self] agentID, sessionID in
-            await self?.resumeAfterLimit(agentID, session: sessionID)
+            await self?.limitReset(agentID, session: sessionID)
         }
         await agents.idleCompactor.setHandler { [weak self] agentID in
             await self?.idleCompact(agentID)
         }
+    }
+
+    /// Work the merge queue returned meanwhile says what to do next, so it goes before a bare "continue".
+    private func limitReset(_ agentID: AgentID, session sessionID: SessionID) async {
+        if let project = await store.session(sessionID)?.projectID { await mergeQueue?.deliver(project) }
+        await resumeAfterLimit(agentID, session: sessionID)
     }
 
     func setAfterTurnCheckForTesting(_ hook: (@Sendable () async -> Void)?) { afterTurnCheck = hook }
@@ -70,6 +76,7 @@ extension SessionManager {
             if let declining { _ = await agents.decline(declining, of: agentID) }
             try await agents.startTurn(text, attachments: attachments, agent: agentID, in: session, project: project, origin: origin, next: next)
             if origin == nil { await titleAgent(agentID, from: text, in: session) }
+            await notePersonTurn(text, origin: origin, agent: agentID, in: session)
             return
         }
         queueOperations.insert(session.id)
@@ -206,6 +213,7 @@ extension SessionManager {
             await deliverChildEvents(to: sessionID, only: agentID)
             await deliverSessionMessages(to: sessionID, only: agentID)
         }
+        await settleReturned(agentID, session: sessionID, succeeded: succeeded, turn: turn)
         if succeeded, !housekeeping { await settleLanding(agentID, session: sessionID, turn: turn) }
     }
 
@@ -309,6 +317,7 @@ extension SessionManager {
                 next: head.next
             )
             await agents.finishDispatch(agent: agentID, in: session)
+            await notePersonTurn(head.text, origin: head.origin, agent: agentID, in: session)
         } catch {
             queueLogger.error("Couldn't start a queued prompt of \(agentID.description, privacy: .public): \(String(describing: error), privacy: .public)")
             await agents.restoreQueueHead(head, agent: agentID, in: session)

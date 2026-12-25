@@ -122,7 +122,7 @@ final class FakeSlotQueueControl: SlotQueueControl {
         let control = FakeSlotQueueControl(["status": Self.status([(rig.projectPath + "/App", running: false)])])
         let monitor = monitor(rig, control)
         let power = await KeepAwakeTests.Rig()
-        var host = MergeQueueHost(approval: { _ in nil })
+        var host = MergeQueueHost()
         host.connect(slots: monitor, keepAwake: power.keepAwake)
         #expect(await host.isBuilding(rig.projectPath))
         #expect(await !host.isBuilding(rig.worktreePath))
@@ -132,12 +132,12 @@ final class FakeSlotQueueControl: SlotQueueControl {
         #expect(power.assertion.held)
         control.answer("status", with: nil)
         #expect(await !host.isBuilding(rig.projectPath))
-        // Nobody listens yet (#1591): a return is kept, the rest is dropped.
+        // Without a session side a return is kept, the rest is dropped.
         let entry = MergeQueueEntry(
             id: "e", projectID: rig.project.id, sessionID: rig.home.id, commit: "c", verified: false, position: 0, state: .returned, submittedAt: Date())
-        #expect(await !host.returned(entry))
+        #expect(await host.returned(entry) == .later)
         await host.landed(entry)
-        await host.paused(rig.project.id, MergeQueuePause(reason: .person, message: "", at: Date()))
+        await host.paused(rig.project.id, MergeQueuePause(reason: .person, message: "", at: Date()), nil)
         await power.keepAwake.stop()
     }
 

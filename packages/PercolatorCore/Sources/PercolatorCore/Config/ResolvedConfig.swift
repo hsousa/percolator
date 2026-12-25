@@ -224,6 +224,9 @@ public struct ResolvedConfig: Sendable, Equatable {
     /// `simulators.services` merged per id over every layer (#1322, ADR 0045): the overrides of the built-in defaults the
     /// checkout's private simulators run with (`SimulatorServiceSettings`).
     public var simulatorServices: [String: Bool]
+    /// `mergeQueue.verify` and `mergeQueue.landed` (ADR 0061), blanks dropped. Trusted layers only.
+    public var mergeQueueVerify: String?
+    public var mergeQueueLanded: String?
     /// `panels` (ADR 0058) merged over the layers read, by panel name. A project's own layers are `ProjectSettings.panels`:
     /// only the global read's is used (`HostSettings.panelRefresh|panelEvery|panelProps`).
     public var panels: [String: PanelSettings]
@@ -235,6 +238,8 @@ public struct ResolvedConfig: Sendable, Equatable {
         disposable = config.disk?.disposable ?? []
         simulatorServices = config.simulators?.services ?? [:]
         panels = config.panels?.byName ?? [:]
+        mergeQueueVerify = config.mergeQueue?.verify.flatMap(ResolvedWorktreeSetup.command)
+        mergeQueueLanded = config.mergeQueue?.landed.flatMap(ResolvedWorktreeSetup.command)
         lowSpaceGB = config.disk?.lowSpace
         let auto = config.sessions?.autoName
         autoName = ResolvedAutoName(

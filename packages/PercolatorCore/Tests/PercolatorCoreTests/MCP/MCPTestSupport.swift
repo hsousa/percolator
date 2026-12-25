@@ -56,6 +56,7 @@ actor FakeToolContext: ToolContext {
         case closeAgent(String, stopWork: Bool)
         case stop(String)
         case archive(String)
+        case submitToQueue(verify: String?, verified: Bool, outcome: SessionOutcomeState, summary: String), queueStatus, leaveQueue
         case compact(focus: String?, minTokens: Int?, next: String?)
         case panels, openPanel(String, [String: JSONValue]?, LayoutRegion?), panelView(PanelTabID)
         case checkPanel(String, props: [String: JSONValue]?, state: [String: JSONValue]?, event: JSONValue?, screenshot: PanelPictureRequest? = nil)
@@ -287,6 +288,23 @@ actor FakeToolContext: ToolContext {
         if let failure { throw failure }
         return compactAnswer
     }
+
+    // MARK: merge queue (#1591)
+
+    private var ticket = MergeQueueTicket(landing: nil)
+    func setTicket(_ ticket: MergeQueueTicket) { self.ticket = ticket }
+
+    private func queue(_ call: WorkspaceCall) throws -> MergeQueueTicket {
+        workspaceCalls.append(call)
+        if let failure { throw failure }
+        return ticket
+    }
+
+    func submitToMergeQueue(verify: String?, verified: Bool, outcome: SessionOutcomeState, summary: String) async throws -> MergeQueueTicket {
+        try queue(.submitToQueue(verify: verify, verified: verified, outcome: outcome, summary: summary))
+    }
+    func mergeQueueStatus() async throws -> MergeQueueTicket { try queue(.queueStatus) }
+    func removeFromMergeQueue() async throws -> MergeQueueTicket { try queue(.leaveQueue) }
 
     // MARK: history (#1150)
 

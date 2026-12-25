@@ -61,6 +61,12 @@ public protocol ToolContext: Sendable {
     /// `session.archive` (#702) of a child session this one created: removes its worktree only when clean and merged, else
     /// archives it and keeps the worktree, naming why. Never forced; never resent after a lost connection.
     func archiveSession(_ id: String) async throws -> ArchivedSession
+    /// `mergeQueue.submit` of this session's `HEAD` (#1591). Never resent.
+    func submitToMergeQueue(verify: String?, verified: Bool, outcome: SessionOutcomeState, summary: String) async throws -> MergeQueueTicket
+    /// `mergeQueue.status` of this session. Resent (a read).
+    func mergeQueueStatus() async throws -> MergeQueueTicket
+    /// `mergeQueue.remove` of this session's work. Never resent.
+    func removeFromMergeQueue() async throws -> MergeQueueTicket
     /// `agent.compact` (#905) of the agent this server was launched for: queues its compaction behind the running turn.
     /// Resent after a lost connection (a compaction already queued answers `alreadyQueued`).
     func compactSession(focus: String?, minTokens: Int?, next: String?) async throws -> AgentCompactResult
@@ -319,16 +325,20 @@ public struct ToolRegistry: Sendable {
         ToolRegistry(ProjectTools.all)
     }
 
+    public static func mergeQueue() -> ToolRegistry {
+        ToolRegistry(MergeQueueTools.all)
+    }
+
     public static func panel() -> ToolRegistry {
         ToolRegistry(PanelTools.all)
     }
 
     /// What `percolator-mcp` serves: the browser tools, the simulator tools, the workspace tools, the disk tools, the
-    /// history tools, the editor tools, the project tools, then the panel tools.
+    /// history tools, the editor tools, the project tools, the panel tools, then the merge queue tools.
     public static func all() -> ToolRegistry {
         ToolRegistry(
             BrowserTools.all + SimulatorTools.all + WorkspaceTools.all + DiskTools.all + HistoryTools.all + EditorTools.all + ProjectTools.all
-                + PanelTools.all)
+                + PanelTools.all + MergeQueueTools.all)
     }
 
     public func tool(named name: String) -> ToolDefinition? {

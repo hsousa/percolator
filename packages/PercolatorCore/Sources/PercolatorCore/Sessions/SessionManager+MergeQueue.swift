@@ -2,8 +2,8 @@ import Foundation
 import os
 import PercolatorProtocol
 
-/// What the session side needs of the merge queue's worktrees (#1590, `MergeQueue.checkouts`).
-struct MergeQueueCheckouts: Sendable {
+/// What the session side needs of the merge queue (#1590, `MergeQueue.link`).
+struct MergeQueueLink: Sendable {
     enum Removal: Sendable {
         /// Unless an entry is being worked on.
         case ifIdle
@@ -20,6 +20,22 @@ struct MergeQueueCheckouts: Sendable {
     var remove: @Sendable (ProjectID, Removal) async -> Bool
     /// The project's removal committed (true) or failed (false: the queue goes on).
     var projectRemoval: @Sendable (ProjectID, Bool) async -> Void
+    enum Hold: Sendable { case none, waiting, pushing }
+
+    /// Whether work of the session is in the project's queue (#1591): its archive is refused.
+    var hold: @Sendable (SessionID, ProjectID) async -> Hold
+    /// Takes the session's work out; false when its push has started.
+    var withdraw: @Sendable (SessionID, ProjectID) async -> Bool
+    /// How many entries are in the queue.
+    var count: @Sendable (ProjectID) async -> Int
+    /// The project's config may say something else now.
+    var configChanged: @Sendable (ProjectID) async -> Void
+    /// Sessions of the project (nil: any) may take a turn now: returned work is offered again.
+    var deliver: @Sendable (ProjectID?) async -> Void
+    /// The person had the agent do something since it submitted.
+    var movedOn: @Sendable (ProjectID, SessionID, AgentID) async -> Void
+    /// The turn about a returned entry never got through.
+    var notTaken: @Sendable (ProjectID, String) async -> Void
 }
 
 /// The merge queue's worktree and landed sessions (#1590, ADR 0061): `MergeQueue` decides, this does it with the session

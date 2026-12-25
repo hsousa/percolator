@@ -372,6 +372,17 @@ import PercolatorProtocol
             .projectSimulatorServices(ProjectSimulatorServicesParams(projectID: project, set: ["icloud": true])),
             // #1382: allowed for its own session only (`toolProjectSettings`); another session's is denied.
             .projectSettings(ProjectSettingsParams(sessionID: rig.other.id, changes: [.tint: .remove])),
+            // #1591: an agent submits, looks at and removes its own session's work only (`MergeQueueRequestTests`).
+            .mergeQueueSubmit(MergeQueueSubmitParams(sessionID: rig.other.id, summary: "s")),
+            .mergeQueueStatus(SessionTarget(sessionID: rig.other.id)),
+            .mergeQueueRemove(MergeQueueRemoveParams(sessionID: rig.other.id)),
+            // The rest is the person's, its own project's queue included.
+            .mergeQueuePause(ProjectTarget(projectID: project)),
+            .mergeQueueResume(ProjectTarget(projectID: project)),
+            .mergeQueueLog(MergeQueueLogParams(projectID: project)),
+            .mergeQueueAnswerConsent(MergeQueueConsentAnswerParams(projectID: project, requestID: "r", allow: true)),
+            .mergeQueueForgetConsent(ProjectTarget(projectID: project)),
+            .mergeQueueSetArchiveWhenLanded(MergeQueueArchiveParams(sessionID: session, archives: true)),
             .diskUsage(DiskUsageParams(projectID: project)),
             .diskReclaim(DiskReclaimParams(projectID: project, dryRun: true)),
             .linkPreview(LinkPreviewParams(url: "https://example.com")),
@@ -597,7 +608,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 213
+    static let kindCount = 222
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -851,6 +862,15 @@ import PercolatorProtocol
         case .historyRead: 178
         case .sessionRunSetup: 194
         case .projectSettings: 195
+        case .mergeQueueSubmit: 213
+        case .mergeQueueStatus: 214
+        case .mergeQueueRemove: 215
+        case .mergeQueuePause: 216
+        case .mergeQueueResume: 217
+        case .mergeQueueLog: 218
+        case .mergeQueueAnswerConsent: 219
+        case .mergeQueueForgetConsent: 220
+        case .mergeQueueSetArchiveWhenLanded: 221
         }
     }
 }

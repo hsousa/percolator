@@ -155,6 +155,16 @@ import Testing
         #expect(PercolatorApproval(request) == nil)
     }
 
+    @Test func aMergeQueueSubmissionShowsItsWholeCommand() {
+        let content = Self.card("merge_queue_submit", [
+            "summary": .string("Fixed it"), "verify": .string("make test\nmake lint"), "verified": .bool(true), "outcome": .string("done"),
+        ])
+        #expect(content.eyebrow == "Submit to the merge queue")
+        #expect(content.question == "Allow this session's work to be submitted for landing?")
+        #expect(content.body.contains("make test") && content.body.contains("make lint") && content.body.contains("Already verified: yes"))
+        #expect(content.body.contains("Summary") && content.body.contains("Fixed it") && content.body.contains("Outcome once landed: done"))
+    }
+
     /// #1426: a panel check's event, state and props are objects, each on one line; a non-object keeps the raw card.
     @Test func panelCheckShowsItsObjectArgumentsOnOneLineEach() {
         let content = Self.card("panel_check", [
@@ -397,6 +407,9 @@ import Testing
         ("panel_check", [:], "Checked panel"),
         ("panel_read", ["tab": .string("panel:pn1")], "Read panel panel:pn1"),
         ("panel_read", [:], "Read panel"),
+        ("merge_queue_submit", ["summary": .string("Fixed it")], "Submitted to the merge queue"),
+        ("merge_queue_status", [:], "Checked the merge queue"),
+        ("merge_queue_remove", [:], "Left the merge queue"),
     ]
 
     @Test func transcriptTitlesSayWhatTheArgumentsNamed() {
@@ -427,6 +440,8 @@ import Testing
         #expect(header("editor_select", done: false) == "Using your editor")
         #expect(header("panel_check", "panel_read") == "Worked on panels")
         #expect(header("panel_open", done: false) == "Working on panels")
+        #expect(header("merge_queue_submit", "merge_queue_status") == "Used the merge queue")
+        #expect(header("merge_queue_status", done: false) == "Using the merge queue")
         #expect(ToolGroupText.entry(Self.row("session_list")) == .init(verb: nil, subject: "Listed sessions"))
     }
 }

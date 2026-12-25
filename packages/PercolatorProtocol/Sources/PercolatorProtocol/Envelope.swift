@@ -62,6 +62,19 @@ public enum Request: Sendable, Equatable {
     case sessionSend(SessionSendParams)
     /// `session.heldMessage.answer`: the person releases or drops a message the hop guard holds -> `.accepted`. Person-only. Added in 126 (#701).
     case heldMessageAnswer(HeldMessageAnswerParams)
+    /// The merge queue (235, #1591, ADR 0061). `submit` and `status` are tool only -> `.mergeQueueTicket`; `remove` too, also
+    /// the person's. `pause`, `resume`, `answerConsent`, `forgetConsent` and `setArchiveWhenLanded` -> `.accepted`; all but
+    /// `pause` person only.
+    case mergeQueueSubmit(MergeQueueSubmitParams)
+    case mergeQueueStatus(SessionTarget)
+    case mergeQueueRemove(MergeQueueRemoveParams)
+    case mergeQueuePause(ProjectTarget)
+    case mergeQueueResume(ProjectTarget)
+    case mergeQueueLog(MergeQueueLogParams)
+    case mergeQueueAnswerConsent(MergeQueueConsentAnswerParams)
+    /// Takes the approval back: what waits is held for a new answer.
+    case mergeQueueForgetConsent(ProjectTarget)
+    case mergeQueueSetArchiveWhenLanded(MergeQueueArchiveParams)
     /// `project.branches`: the project's local branches; answered with `.branches`. Added in 37.
     case projectBranches(ProjectBranchesParams)
     /// `link.preview`: resolve a URL to a preview card; answered with `.linkPreview`. Added in 43 (#228).
@@ -419,6 +432,15 @@ public enum Request: Sendable, Equatable {
         case .sessionList: "session.list"
         case .sessionSend: "session.send"
         case .heldMessageAnswer: "session.heldMessage.answer"
+        case .mergeQueueSubmit: "mergeQueue.submit"
+        case .mergeQueueStatus: "mergeQueue.status"
+        case .mergeQueueRemove: "mergeQueue.remove"
+        case .mergeQueuePause: "mergeQueue.pause"
+        case .mergeQueueResume: "mergeQueue.resume"
+        case .mergeQueueLog: "mergeQueue.log"
+        case .mergeQueueAnswerConsent: "mergeQueue.answerConsent"
+        case .mergeQueueForgetConsent: "mergeQueue.forgetConsent"
+        case .mergeQueueSetArchiveWhenLanded: "mergeQueue.setArchiveWhenLanded"
         case .sessionRevokePlan: "session.revokePlan"
         case .sessionDetach: "session.detach"
         case .sessionStop: "session.stop"
@@ -642,6 +664,15 @@ public enum Request: Sendable, Equatable {
         case .sessionList(let params): try container.encode(params, forKey: key)
         case .sessionSend(let params): try container.encode(params, forKey: key)
         case .heldMessageAnswer(let params): try container.encode(params, forKey: key)
+        case .mergeQueueSubmit(let params): try container.encode(params, forKey: key)
+        case .mergeQueueStatus(let params): try container.encode(params, forKey: key)
+        case .mergeQueueRemove(let params): try container.encode(params, forKey: key)
+        case .mergeQueuePause(let params): try container.encode(params, forKey: key)
+        case .mergeQueueResume(let params): try container.encode(params, forKey: key)
+        case .mergeQueueLog(let params): try container.encode(params, forKey: key)
+        case .mergeQueueAnswerConsent(let params): try container.encode(params, forKey: key)
+        case .mergeQueueForgetConsent(let params): try container.encode(params, forKey: key)
+        case .mergeQueueSetArchiveWhenLanded(let params): try container.encode(params, forKey: key)
         case .sessionRevokePlan(let target): try container.encode(target, forKey: key)
         case .sessionDetach(let target): try container.encode(target, forKey: key)
         case .sessionStop(let target): try container.encode(target, forKey: key)
@@ -836,6 +867,15 @@ public enum Request: Sendable, Equatable {
         case "session.list": .sessionList(try container.decode(SessionListParams.self, forKey: key))
         case "session.send": .sessionSend(try container.decode(SessionSendParams.self, forKey: key))
         case "session.heldMessage.answer": .heldMessageAnswer(try container.decode(HeldMessageAnswerParams.self, forKey: key))
+        case "mergeQueue.submit": .mergeQueueSubmit(try container.decode(MergeQueueSubmitParams.self, forKey: key))
+        case "mergeQueue.status": .mergeQueueStatus(try container.decode(SessionTarget.self, forKey: key))
+        case "mergeQueue.remove": .mergeQueueRemove(try container.decode(MergeQueueRemoveParams.self, forKey: key))
+        case "mergeQueue.pause": .mergeQueuePause(try container.decode(ProjectTarget.self, forKey: key))
+        case "mergeQueue.resume": .mergeQueueResume(try container.decode(ProjectTarget.self, forKey: key))
+        case "mergeQueue.log": .mergeQueueLog(try container.decode(MergeQueueLogParams.self, forKey: key))
+        case "mergeQueue.answerConsent": .mergeQueueAnswerConsent(try container.decode(MergeQueueConsentAnswerParams.self, forKey: key))
+        case "mergeQueue.forgetConsent": .mergeQueueForgetConsent(try container.decode(ProjectTarget.self, forKey: key))
+        case "mergeQueue.setArchiveWhenLanded": .mergeQueueSetArchiveWhenLanded(try container.decode(MergeQueueArchiveParams.self, forKey: key))
         case "session.revokePlan": .sessionRevokePlan(try container.decode(SessionTarget.self, forKey: key))
         case "session.detach": .sessionDetach(try container.decode(SessionTarget.self, forKey: key))
         case "session.stop": .sessionStop(try container.decode(SessionTarget.self, forKey: key))
@@ -1166,6 +1206,9 @@ public enum Response: Sendable, Equatable {
     case panelChecked(PanelCheckResult)
     /// Added in 224 (#1430): `panel.compare`.
     case panelComparison(PanelComparison)
+    /// Added in 235 (#1591).
+    case mergeQueueTicket(MergeQueueTicket)
+    case mergeQueueLog(MergeQueueLog)
     case accounts([Account])
     case account(Account)
     /// `account.login`'s answer: Claude's sign-in link (http or https), for the client to open.
@@ -1276,6 +1319,8 @@ public enum Response: Sendable, Equatable {
         case .panels(let value): try put("panels", value)
         case .panelChecked(let value): try put("panelChecked", value)
         case .panelComparison(let value): try put("panelComparison", value)
+        case .mergeQueueTicket(let value): try put("mergeQueueTicket", value)
+        case .mergeQueueLog(let value): try put("mergeQueueLog", value)
         case .accounts(let value): try put("accounts", value)
         case .account(let value): try put("account", value)
         case .accountLoginURL(let value): try put("accountLoginURL", value)
@@ -1372,6 +1417,8 @@ public enum Response: Sendable, Equatable {
         case "panels": .panels(try container.decode([PanelInfo].self, forKey: key))
         case "panelChecked": .panelChecked(try container.decode(PanelCheckResult.self, forKey: key))
         case "panelComparison": .panelComparison(try container.decode(PanelComparison.self, forKey: key))
+        case "mergeQueueTicket": .mergeQueueTicket(try container.decode(MergeQueueTicket.self, forKey: key))
+        case "mergeQueueLog": .mergeQueueLog(try container.decode(MergeQueueLog.self, forKey: key))
         case "accounts": .accounts(try container.decode([Account].self, forKey: key))
         case "account": .account(try container.decode(Account.self, forKey: key))
         case "accountLoginURL": .accountLoginURL(try container.decode(String.self, forKey: key))
@@ -1477,6 +1524,8 @@ public enum Event: Sendable, Equatable {
     /// A booted simulator has kept half the host's cores busy for minutes; once per episode. Carries no state
     /// (`BootedSimulator.highCPUSince` does). Added in 229 (#1573).
     case simulatorHighCPU(SimulatorHighCPU)
+    /// A project's merge queue changed. Full replacement of its entry in `Snapshot.mergeQueues`. Added in 235 (#1591).
+    case mergeQueueUpdated(ProjectMergeQueue)
     /// A `disk.usage` scan of a project advanced by one checkout. Added in 109 (#804).
     case diskUsageProgress(DiskUsageProgress)
     /// A panel tab's view changed (a run started, printed a tree or failed). Full replacement, newest wins per tab.
@@ -1522,6 +1571,7 @@ public enum Event: Sendable, Equatable {
         case .diskLowSpace: "disk.lowSpace"
         case .diskLowSpaceState: "disk.lowSpaceState"
         case .simulatorHighCPU: "simulator.highCPU"
+        case .mergeQueueUpdated: "mergeQueue.updated"
         case .diskUsageProgress: "disk.usageProgress"
         case .panelView: "panel.view"
         }
@@ -1568,6 +1618,7 @@ public enum Event: Sendable, Equatable {
         case .diskLowSpace(let report): try container.encode(report, forKey: key)
         case .diskLowSpaceState(let state): try container.encode(state, forKey: key)
         case .simulatorHighCPU(let report): try container.encode(report, forKey: key)
+        case .mergeQueueUpdated(let queue): try container.encode(queue, forKey: key)
         case .diskUsageProgress(let progress): try container.encode(progress, forKey: key)
         case .panelView(let view): try container.encode(view, forKey: key)
         }
@@ -1612,6 +1663,7 @@ public enum Event: Sendable, Equatable {
         case "disk.lowSpace": .diskLowSpace(try container.decode(DiskLowSpace.self, forKey: key))
         case "disk.lowSpaceState": .diskLowSpaceState(try container.decode(DiskLowSpaceState.self, forKey: key))
         case "simulator.highCPU": .simulatorHighCPU(try container.decode(SimulatorHighCPU.self, forKey: key))
+        case "mergeQueue.updated": .mergeQueueUpdated(try container.decode(ProjectMergeQueue.self, forKey: key))
         case "disk.usageProgress": .diskUsageProgress(try container.decode(DiskUsageProgress.self, forKey: key))
         case "panel.view": .panelView(try container.decode(PanelView.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown event \(name)")

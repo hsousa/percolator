@@ -133,6 +133,8 @@ public final class Daemon: Sendable {
     private let simulatorServicesMonitor = Mutex<Task<Void, Never>?>(nil)
     /// Internal for tests. The browser service (#319); the drain stops it.
     let browser: BrowserService
+    /// Lands sessions' branches (#1590); the manager holds it weakly.
+    let mergeQueue: MergeQueue
     /// Panel tabs' runs (#1417, ADR 0050).
     let panels: PanelService
     /// Keeps `Session.git` current for live sessions.
@@ -437,6 +439,9 @@ public final class Daemon: Sendable {
         let pieces = await Self.makeBootedSimulators(BootedSimulatorParts(
             simctl: simulators.simctl, registry: simRegistry, service: simulators, uses: simulatorUses, store: store, slots: slots,
             states: simulatorStates, loader: loader, clock: simulatorIdleClock, ownership: simulatorOwnership, notifier: notifier, manager: manager))
+        let keepAwake = powerAssertion.map { Self.makeKeepAwake(assertion: $0, clock: keepAwakeClock, hub: hub, store: store, slots: slots) }
+        let mergeQueue = await Self.makeMergeQueue(
+            manager: manager, database: database, paths: paths, registry: registry, slots: slots, keepAwake: keepAwake, notifier: notifier, panels: panels)
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews, fullDiskAccess: fullDiskAccess,
@@ -448,7 +453,7 @@ public final class Daemon: Sendable {
             },
             simulatorSamples: { [booted = pieces.booted] in await booted.samples(udid: $0) },
             simulatorShutdown: { [simulators] in try await simulators.personShutdown(udid: $0) }, simulatorKeeper: pieces.keeper,
-            simulatorServices: pieces.services, panels: panels, attachments: attachmentService
+            simulatorServices: pieces.services, panels: panels, attachments: attachmentService, mergeQueue: mergeQueue
         )
         (self.hostSettings, self.vmImages, self.browser, self.panels) = (hostSettings, vmImages, browser, panels)
         self.simulators = simulators
@@ -464,20 +469,16 @@ public final class Daemon: Sendable {
         self.shutdownRequests = shutdownRequests
         (self.drainer, self.toolTokens) = (handler.drainer, toolTokens)
         self.instanceLock = instanceLock
-        self.registry = registry
-        self.ledger = ledger
+        (self.registry, self.ledger) = (registry, ledger)
         self.heartbeatInterval = heartbeatInterval
-        self.paths = paths
-        self.hostID = hostID
+        (self.paths, self.hostID) = (paths, hostID)
         self.manager = manager
         self.hub = hub
-        self.agents = agents
-        self.terminals = terminals
+        (self.agents, self.terminals) = (agents, terminals)
         self.accountService = accountService
         self.systemAccountStatus = systemAccountStatus
         self.fullDiskAccess = fullDiskAccess
-        self.probers = probers
-        self.namer = namer
+        (self.probers, self.namer) = (probers, namer)
         self.diffs = diffs
         self.files = files
         self.gitStatusEnabled = gitStatus
@@ -488,7 +489,7 @@ public final class Daemon: Sendable {
         self.remote = remote
         self.notifier = notifier
         self.pushSender = pushSender
-        self.keepAwake = powerAssertion.map { Self.makeKeepAwake(assertion: $0, clock: keepAwakeClock, hub: hub, store: store, slots: slots) }
+        (self.keepAwake, self.mergeQueue) = (keepAwake, mergeQueue)
         let persons = PersonConnections(verifier: personTickets)
         self.persons = persons
         let server = DaemonServer(
@@ -508,6 +509,25 @@ public final class Daemon: Sendable {
     }
 
     // swiftlint:disable function_parameter_count - composition root: the init's own parts, split out to keep it short
+    /// The merge queue (ADR 0061), known to the session side before anything is served; it runs nothing until `start`.
+    private static func makeMergeQueue(
+        manager: SessionManager, database: DaemonDatabase?, paths: PercolatorPaths, registry: ProcessGroupRegistry, slots: SlotMonitor,
+        keepAwake: KeepAwake?, notifier: HostNotifier, panels: PanelService
+    ) async -> MergeQueue {
+        var host = MergeQueueHost()
+        host.connect(slots: slots, keepAwake: keepAwake)
+        host.connect(manager: manager, notifier: notifier)
+        host.archive = { [archive = host.archive, weak panels] entry in
+            let skipped = await archive(entry)
+            // As after any archive: its panels' runs end.
+            await panels?.forgetEnded()
+            return skipped
+        }
+        let queue = MergeQueue(manager: manager, worktrees: WorktreeService(), database: database, paths: paths, host: host, registry: registry)
+        await manager.setMergeQueue(queue.link)
+        return queue
+    }
+
     /// Accounts (the accounts provider's binary resolved per call from the global config), its sign-ins and the other
     /// providers' logins; a sign-in re-probes that account (`probers`).
     private static func makeAccountService(
@@ -1091,6 +1111,8 @@ public final class Daemon: Sendable {
             await notifier.start()
             await pushSender.start()
             await keepAwake?.start()
+            // Before the first Welcome: what each queue holds. It runs nothing before `mergeQueue.start` below.
+            await mergeQueue.restore()
             // Before serving: an orphaned browser host is reaped and host events are followed before the first browser request.
             await browser.start()
             #if DEBUG
@@ -1114,7 +1136,16 @@ public final class Daemon: Sendable {
             await probers.startAtLaunch()
             // In the background, serving already: turns the previous daemon cut short go on, then the queues a drain held.
             let manager = self.manager
-            try unlessStopped { continuations.withLock { $0 = Task { await manager.continueInterruptedTurns() } } }
+            let mergeQueue = self.mergeQueue
+            try unlessStopped {
+                continuations.withLock {
+                    $0 = Task {
+                        await manager.continueInterruptedTurns()
+                        // After them: a session told of returned work is not in a turn about to go on.
+                        await mergeQueue.start()
+                    }
+                }
+            }
         } catch {
             // A failed start must not leave restored shells running (or rerun preset commands on every retry) or the lock held.
             await stop()
@@ -1263,6 +1294,8 @@ public final class Daemon: Sendable {
         // Before the manager stops: a drain under way ends, its held queues stored to load running after a restart.
         await drainer.takeOver()
         await manager.beginShutdown()
+        // While its commands' groups are still ours to end; a started push goes on by itself.
+        await mergeQueue.stop()
         // Before the server drains: no new remote connection arrives, live ones close and the ports are freed.
         await remoteNetworkWatcher.stop()
         await remoteListener.stop()

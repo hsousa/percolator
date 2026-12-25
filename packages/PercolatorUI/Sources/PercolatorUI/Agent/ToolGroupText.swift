@@ -8,7 +8,7 @@ public enum ToolGroupText {
     /// The kinds the header counts; calls of one kind share a phrase.
     enum Kind: Equatable, Sendable {
         case subagent, command, read, edit, search, fetch, skill, image, todos, monitor, toolSearch
-        case browser, simulator, workspace, sessions, disk, history, editor, project, panels, other
+        case browser, simulator, workspace, sessions, disk, history, editor, project, panels, mergeQueue, other
     }
 
     /// One entry line: `verb` drawn secondary (nil when the subject is a sentence of its own), `subject` primary.
@@ -38,6 +38,7 @@ public enum ToolGroupText {
             case .editor: .editor
             case .project: .project
             case .panels: .panels
+            case .mergeQueue: .mergeQueue
             }
         }
         switch tool.kind {
@@ -167,7 +168,7 @@ public enum ToolGroupText {
         case .image: (String(localized: "Viewing", bundle: #bundle), String(localized: "Viewed", bundle: #bundle))
         case .subagent: (String(localized: "Running subagent", bundle: #bundle), String(localized: "Ran subagent", bundle: #bundle))
         case .monitor: (String(localized: "Watching", bundle: #bundle), String(localized: "Watched", bundle: #bundle))
-        case .todos, .toolSearch, .browser, .simulator, .workspace, .sessions, .disk, .history, .editor, .project, .panels, .other: nil
+        case .todos, .toolSearch, .browser, .simulator, .workspace, .sessions, .disk, .history, .editor, .project, .panels, .mergeQueue, .other: nil
         }
         return running ? tenses?.present : tenses?.past
     }
@@ -245,6 +246,8 @@ public enum ToolGroupText {
         case (.project, true): return String(localized: "using the project settings", bundle: #bundle)
         case (.panels, false): return String(localized: "worked on panels", bundle: #bundle)
         case (.panels, true): return String(localized: "working on panels", bundle: #bundle)
+        case (.mergeQueue, false): return String(localized: "used the merge queue", bundle: #bundle)
+        case (.mergeQueue, true): return String(localized: "using the merge queue", bundle: #bundle)
         case (.other, false):
             return one ? String(localized: "used a tool", bundle: #bundle) : String(localized: "used \(count) tools", bundle: #bundle)
         case (.other, true):

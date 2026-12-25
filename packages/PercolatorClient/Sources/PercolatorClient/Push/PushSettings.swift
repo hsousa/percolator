@@ -5,7 +5,7 @@ import PercolatorProtocol
 /// The groups the person turns notification kinds on and off by (#1128; one list for every client: titles in
 /// PercolatorUI `NotificationKindGroup.title`). Every `NotificationKind` but `test` (#1131: never filtered) is in exactly one.
 public enum NotificationKindGroup: String, Codable, CaseIterable, Sendable {
-    /// An agent waits on the person (approval, question, a site to allow).
+    /// An agent waits on the person (approval, question, a site to allow), or the merge queue does.
     case needsYou
     /// A turn ended or an agent reported.
     case finished
@@ -16,7 +16,7 @@ public enum NotificationKindGroup: String, Codable, CaseIterable, Sendable {
 
     public var kinds: [NotificationKind] {
         switch self {
-        case .needsYou: [.waiting, .browserApproval]  // the wire kind stays; an older daemon may still send it
+        case .needsYou: [.waiting, .browserApproval, .mergeQueueConsent, .mergeQueuePaused, .mergeQueueReturned]  // the wire kind stays; an older daemon may still send it
         case .finished: [.finished, .stopped, .reportedDone, .reportedBlocked, .reportedFailed, .reportedHandoff]
         case .limits: [.limitReached, .limitReset]
         case .terminal: [.terminal]

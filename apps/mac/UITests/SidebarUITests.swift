@@ -77,7 +77,7 @@ final class SidebarUITests: PercolatorUITestCase {
         XCTAssertEqual(header.label, "demo", "the header took the row's state")
     }
 
-    /// The sidebar footer: the host row, the providers card and the build queue card (shown once the daemon reports
+    /// The host row above the list and the sidebar footer: the providers card and the build queue card (shown once the daemon reports
     /// pools: idle before a job is queued, if at all, then counting it).
     func testTheFooterShowsHostProvidersAndQueue() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])

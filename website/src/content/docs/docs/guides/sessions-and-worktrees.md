@@ -17,6 +17,9 @@ covers:
   - apps/mac/Sources/Shell/WorktreeSetupSection.swift
   - apps/mac/Sources/Shell/DefaultWorkspaceSection.swift
   - apps/mac/Sources/Settings/SessionNamingPane.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/Sidebar/Spaces/*
+  - apps/mac/Sources/Shell/SpaceStrip.swift
+  - apps/mac/Sources/Shell/SpaceSheets.swift
 ---
 
 A session is one place where an agent works, with its own transcript, terminals and tabs. A project can have as many sessions as you like, and they run side by side.
@@ -168,6 +171,24 @@ Archive a session when you are done with it.
 Archiving stops the session's agents and terminals. A worktree's folder is released to the pool, or removed if reuse is off. A branch that Percolator created is deleted when it is merged. When the folder goes back to the pool, an unmerged branch is kept. A branch you made yourself is never deleted.
 
 Archived sessions are listed in the project page under Archived Sessions. Choose Restore to bring one back. Restoring checks the branch out again.
+
+## Spaces
+
+A space is a named part of a host's sidebar, such as Work or Home. The Mac sidebar shows one space at a time. Every host starts with one space, Main, which holds all its projects.
+
+To add a space, click the host's name at the top of the sidebar and choose New Space…. Give it a name, a color and a symbol from the list, or type the name of any SF Symbol. Without a symbol, the icon is the first letter of the name.
+
+With two or more spaces, a row of icons appears under the host's name.
+
+- **Switch.** Click an icon to show that space. The session or project you last had open there comes back.
+- **See what needs you.** An orange number counts the space's sessions waiting for you. A blue dot means a session has something you haven't read.
+- **Move projects.** Drag a project or a group onto an icon, or choose Move to Space in its menu. New projects and groups go to the space you are in.
+- **Reorder.** Drag an icon along the row.
+- **Edit or remove.** Right-click an icon and choose Edit Space… or Remove Space….
+
+When you remove a space that has projects, Percolator asks what to do with them. You can move them to another space, or remove them from Percolator. Removing them stops the running work the question names and deletes their sessions and history from Percolator. Files and worktrees stay on disk. If a project can't be removed, the space stays with what is left. The last space can't be removed.
+
+Spaces belong to the host, so every Mac connected to it sees the same ones. Each window remembers which space it shows.
 
 ## Layout: regions and tabs
 

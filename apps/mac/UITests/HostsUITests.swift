@@ -66,7 +66,7 @@ final class HostsUITests: PercolatorUITestCase {
     func testAddHostPairsAndShowsRemoteSessions() async throws {
         launchApp()
         XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
-        assertOnlyThisMacInHostPopover("one host: the footer lists only This Mac")
+        assertOnlyThisMacInHostPopover("one host: the menu lists only This Mac")
 
         try await addAndPairRemote()
         XCTAssertEqual(hostPopoverRows().keys.sorted(), [Self.hostName, "This Mac"].sorted())
@@ -151,18 +151,25 @@ final class HostsUITests: PercolatorUITestCase {
         XCTAssertEqual(devices.count, 1)
     }
 
-    func testFooterGearOpensHostSettingsAndPlusOpensAddHost() async throws {
+    func testTheHostMenuOpensAddHostAndHostSettings() async throws {
         launchApp()
         XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
+        XCTAssertLessThan(element("host-button").frame.maxY, projectHeader().frame.minY, "the host isn't above the list")
 
-        element("host-add-button").click()
-        XCTAssertTrue(element("add-host-name").waitForExistence(timeout: 10), "the + opened no Add Host sheet")
+        chooseFromHostMenu("host-add")
+        XCTAssertTrue(element("add-host-name").waitForExistence(timeout: 10), "Add Host… opened no sheet")
         element("add-host-cancel").click()
         XCTAssertTrue(element("add-host-name").waitForNonExistence(timeout: 10))
 
-        // The gear opens the shown host's settings (#308): Accounts, picker on This Mac.
-        element("host-settings-button").click()
-        XCTAssertTrue(element("accounts-pane").waitForExistence(timeout: 10), "the gear didn't open the host's Accounts")
+        // The shown host's settings (#308): Accounts, picker on This Mac.
+        chooseFromHostMenu("host-settings")
+        XCTAssertTrue(element("accounts-pane").waitForExistence(timeout: 10), "Host Settings… didn't open the host's Accounts")
         XCTAssertEqual(element("settings-host-picker").value as? String, "This Mac")
+    }
+
+    private func chooseFromHostMenu(_ item: String) {
+        element("host-button").click()
+        XCTAssertTrue(element(item).waitForExistence(timeout: 5), "no \(item) in the host's menu")
+        element(item).click()
     }
 }

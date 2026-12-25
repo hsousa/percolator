@@ -66,7 +66,14 @@ import Testing
         #expect(SidebarFooterModel.showsQueue(snapshot))
     }
 
-    @Test func aConnectedHostShowsCardsAndAReplacedOneOnlyTheHostRow() {
+    @Test func theFooterGoesWithItsLastCard() {
+        #expect(SidebarFooterModel.isShown(cards: true, providers: true, queue: false))
+        #expect(SidebarFooterModel.isShown(cards: true, providers: false, queue: true))
+        #expect(!SidebarFooterModel.isShown(cards: true, providers: false, queue: false))
+        #expect(!SidebarFooterModel.isShown(cards: false, providers: true, queue: true))
+    }
+
+    @Test func aConnectedHostShowsCardsAndAReplacedOneNone() {
         #expect(SidebarFooterModel.showsCards(replacesContent: false))
         #expect(!SidebarFooterModel.showsCards(replacesContent: true))
     }

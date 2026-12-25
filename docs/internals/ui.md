@@ -77,6 +77,11 @@ How-it-works and id lists for shared UI. Invariants: `packages/PercolatorUI/AGEN
 - Mac: plain `.draggable` rows + ONE List-level drop (`SidebarDragTracking` frames; apps/mac AGENTS.md Sidebar).
 - iOS: SwiftUI `.draggable` + `.dropDestination` never receive a drop inside a List (List-level or per row: the drag ends with operation copy, no drop session events; the collection view takes it). So rows are ONE flat `ForEach(SidebarRow.rows(of: items))` with `.onMove`: a move from row i to slot j = `SidebarDrop.ops(dragging:at: .before(rows[j]))`; the List shows the daemon's order once the event lands. `.onMove` reports no hover: no spring-open, line or ring (#1147). Session rows are `moveDisabled` (under `onMove` their lift never lands, #1147): their long-press menu has Move Up / Move Down (`SessionMoveItems`). Every row whose kind can move (not while searching) has Move Up / Move Down accessibility actions, their ops worked out when one fires. Group Add Project… joins via `MoveToGroupMenu.opsAdding` (both apps; the add's answer can beat the `sidebar` event). A non-manual sort: rows don't lift, the menu's last section says why (`DragDisabledNote`). Sort button label `Sort, sorted` while either sort isn't Manual (toolbar buttons drop values). Group sheet focuses in `onAppear` (`defaultFocus` leaves a sheet's field unfocused). Group header Add Project… = palette `addProject(on:group:)`, opening the group.
 
+## Spaces (#1580, ADR 0060)
+
+- Shared rules (`Sidebar/Spaces/`): `SpaceStripModel` (nil = no strip; badge: waiting count, else unread dot), `SpaceMark` (symbol, else the name's first letter), `SpaceForm` (name rules, what an edit sends), `MoveToSpaceMenu`, `SpaceStripDrop`, `RemoveSpaceConfirmation` (wording, neighbour) and `RemoveSpaceFlow`.
+- `RemoveSpaceFlow.removeProjects`: the named projects one by one, only while still in the space, forcing only work the question named; then `deleteGroup` for its groups and `deleteSpace` last. The first refusal, new work, or a project that came in meanwhile stops it: the space stays with what remains.
+
 ## Palette renderer (#1081)
 
 - `Palette/View/` draws the result list, rows and forms for both apps; the Mac `PaletteView` adds field, breadcrumb, host chip, footer and the ⌘K menu (`PaletteActionMenu`), keys through `PalettePanel`.

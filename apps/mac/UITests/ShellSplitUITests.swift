@@ -53,6 +53,20 @@ final class ShellSplitUITests: PercolatorUITestCase {
         waitForWorkspace(minX: window.minX, "⌃⌘S hid nothing")
     }
 
+    /// Hiding the sidebar disables what is in it, never a sheet it presents (#1580).
+    func testASheetOfTheHiddenSidebarStaysUsable() async throws {
+        try await openWindow()
+        element("sidebar-add-menu").click()
+        app.menuItems["Group"].firstMatch.click()
+        let field = element("group-name-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "no New Group sheet")
+        app.typeKey("s", modifierFlags: [.control, .command])
+        waitForWorkspace(minX: app.windows.firstMatch.frame.minX, "⌃⌘S hid nothing")
+        XCTAssertTrue(field.isEnabled, "the sheet went dead with the sidebar")
+        element("group-name-cancel").click()
+        waitUntilGone("group-name-field")
+    }
+
     /// The toolbar's menus open from anywhere on their glass, the gap before the chevron and the rim included.
     func testTheToolbarsMenusOpenFromAnywhereOnThem() async throws {
         try await openWindow()
@@ -94,26 +108,18 @@ final class ShellSplitUITests: PercolatorUITestCase {
         XCTAssertTrue(element("sidebar-toggle").isHittable)
     }
 
-    /// The first row's text is on the tab titles' line, and the sidebar's buttons end where the regions start.
-    func testAProjectFirstAlignsWithTheRegions() async throws {
+    /// The host's name is on the tab titles' line (#1580), the list under it, and the sidebar's buttons end where the
+    /// regions start.
+    func testTheHostRowAlignsWithTheRegions() async throws {
         try await openWindow()
-        assertAligned(projectHeader())
-    }
-
-    func testAGroupFirstAlignsWithTheRegions() async throws {
-        let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
-        _ = try await daemon.createGroup("But It Works", containing: [seed.project.id])
-        launchApp()
-        XCTAssertTrue(element("session-row-feature").waitForExistence(timeout: 20))
-        element("session-row-feature").click()
-        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
-        assertAligned(element("group-header-But It Works"))
+        assertAligned(element("host-button"))
+        XCTAssertGreaterThanOrEqual(projectHeader().frame.minY, element("host-button").frame.maxY, "the list runs under the host row")
     }
 
     private func assertAligned(_ row: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         let tab = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tab-agent'")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5) && tab.waitForExistence(timeout: 5), file: file, line: line)
-        XCTAssertEqual(row.frame.midY, tab.frame.midY, accuracy: 2, "the first row is off the tab titles' line", file: file, line: line)
+        XCTAssertEqual(row.frame.midY, tab.frame.midY, accuracy: 2, "the host row is off the tab titles' line", file: file, line: line)
         let toggle = element("sidebar-toggle").frame
         XCTAssertEqual(element("workspace").frame.minX - toggle.maxX, 8, accuracy: 3, "the toolbar's title is off the regions' edge", file: file, line: line)
     }

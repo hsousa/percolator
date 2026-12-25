@@ -1,0 +1,3 @@
+NEW mac: Organize a host's projects into spaces, and switch between them at the top of the sidebar. (#1580)
+NEW mac: The host moved to the top of the sidebar, with its settings in its menu. (#1580)
+INTERNAL ios: Share the Mac sidebar's space rules. (#1580)

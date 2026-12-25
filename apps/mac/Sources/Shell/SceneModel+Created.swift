@@ -1,8 +1,10 @@
+import AppKit
 import PercolatorClient
 import PercolatorProtocol
 import PercolatorUI
+import SwiftUI
 
-/// Opening the sessions New Session and Fork Session make, and the agents New Agent adds (#1454).
+/// Opening the sessions New Session and Fork Session make, the agents New Agent adds (#1454) and the projects Add Project adds.
 extension SceneModel {
     /// New Session on `host` listed `session`, before the create's answer: open it now (#946).
     func didList(_ session: Session, on host: HostRef) {
@@ -47,5 +49,24 @@ extension SceneModel {
     func didCreate(_ created: CreatedSession, prompt: String?, on host: HostRef) {
         guard selectedHost == host else { return }
         didCreate(created, prompt: prompt)
+    }
+
+    /// A project the Add Project step added (or showed): selected, and joined to `group` (opened, at its end) when the
+    /// step came from a group's menu. The mirror may not list the new project yet, so the op is built directly (the
+    /// daemon clamps the index). A group removed meanwhile just shows the project.
+    func projectAdded(_ project: Project, into group: GroupID?, store: DaemonStore) {
+        show(project: project, layout: store.sidebar, projects: store.projects)
+        guard let group else { return }
+        let ops = MoveToGroupMenu.opsAdding(project.id, to: group, in: store.sidebar)
+        guard !ops.isEmpty else { return }
+        // Open now: `show(project:)` ran before the move lands, so it can't expand a group the project isn't in yet.
+        withAnimation(Motion.toggle(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)) {
+            state.setGroup(group, collapsed: false)
+        }
+        Task {
+            do { _ = try await store.applySidebar(ops) } catch {
+                errorMessage = ErrorMessage.text(for: error)
+            }
+        }
     }
 }

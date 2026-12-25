@@ -66,7 +66,7 @@ On the host, in **Settings**, **Remote**, click **Pair a Device…**. A sheet sh
 
 On the client Mac:
 
-1. Choose **File**, **Add Host…**, or click the **+** next to the host name in the sidebar.
+1. Choose **File**, **Add Host…**, or click the host's name at the top of the sidebar and choose **Add Host…**.
 2. Keep **Invitation link** selected and paste the link.
 3. Check the host name, its addresses and its key, then connect.
 
@@ -80,7 +80,7 @@ Follow [the iPhone guide](/percolator/docs/guides/iphone/#pair-the-iphone).
 
 ## The host picker
 
-Once you have more than one host, the sidebar shows the host you are working on. Click its name to switch, to add another host or to open the host's settings. Each host shows how many of its sessions are waiting for you.
+The top of the sidebar shows the host you are working on. Click its name to switch hosts, add a [space](/percolator/docs/guides/sessions-and-worktrees/#spaces), open the host's settings, or add and manage hosts. The number beside the name counts the sessions waiting for you on your other hosts, and the menu shows the count for each host.
 
 **Settings**, **Hosts** lists the hosts this Mac connects to. From there you can add, edit and remove hosts. If a host presents a new identity, the list offers **Re-trust…** and you decide whether to accept it.
 

@@ -18,11 +18,13 @@ enum SidebarFooterModel {
     static func showsQueue(_ snapshot: SlotSnapshot) -> Bool { BuildQueueSummary.isVisible(snapshot) }
     /// A host's queue model/view is keyed by its queue, so a host switch never reuses the previous host's.
     static func queueIdentity(_ slots: SlotQueue) -> ObjectIdentifier { ObjectIdentifier(slots) }
-    /// A remote that isn't connected shows only the host row.
+    /// A remote that isn't connected shows no cards.
     static func showsCards(replacesContent: Bool) -> Bool { !replacesContent }
+    /// Without a card there is no footer.
+    static func isShown(cards: Bool, providers: Bool, queue: Bool) -> Bool { cards && (providers || queue) }
 }
 
-/// The sidebar's pinned footer (`sidebar-footer`): the host row, the providers card, then the compact build queue card.
+/// The sidebar's pinned footer (`sidebar-footer`): the providers card, then the compact build queue card.
 /// Only the providers scroll, in what the queue card leaves of `SidebarFooterMetrics.maxFraction` of the sidebar (#1378).
 struct SidebarFooter: View {
     let scene: SceneModel
@@ -44,12 +46,14 @@ struct SidebarFooter: View {
         let providers = SidebarFooterMetrics.providersHeight(
             content: providersContent, queue: queue ? queueHeight : 0, sidebar: sidebarHeight)
         let revealing = cards ? SidebarFooterMetrics.providersHeight(content: providersContent, queue: 0, sidebar: sidebarHeight) : 0
+        let shown = SidebarFooterModel.isShown(cards: cards, providers: SidebarFooterModel.showsProviders(rows: rows), queue: queue)
+        // Always in the tree, also without a card: the queue view answers a clicked notification (`queueRequest`).
         VStack(spacing: 0) {
-            HostFooterRow(scene: scene)
             if cards {
                 ScrollView {
                     FooterProvidersCard(store: host.store)
                         .padding(.horizontal, Spacing.m)
+                        .padding(.top, rows.isEmpty ? 0 : Spacing.m)
                         .padding(.bottom, rows.isEmpty ? 0 : queue ? Spacing.s : Spacing.m)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measure($0, into: $providersContent) }
                 }
@@ -60,17 +64,20 @@ struct SidebarFooter: View {
                 FooterBuildQueue(host: host, scene: scene)
                     .id(SidebarFooterModel.queueIdentity(host.slots))
                     .padding(.horizontal, Spacing.m)
+                    .padding(.top, queue && rows.isEmpty ? Spacing.m : 0)
                     .padding(.bottom, queue ? Spacing.m : 0)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measure($0, into: $queueHeight) }
             }
         }
         // A card in the chrome's gutters, as a region is (#1501); opaque, so the rows the list scrolls under it hide.
         .regionCard()
-        .padding(RegionCard.gutter)
+        .padding(shown ? RegionCard.gutter : 0)
+        .opacity(shown ? 1 : 0)
         .windowCorners(leading: true, trailing: false)
         .onChange(of: revealing) { onHeightChange(revealing) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sidebar-footer")
+        .accessibilityHidden(!shown)
     }
 
     /// The first measurement (from 0) sets the height without animating.

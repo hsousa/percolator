@@ -29,7 +29,7 @@ public enum StatusDot: Equatable, Sendable {
 }
 
 /// What a host button and its popover show: the shown host, the other hosts' activity, a row per host. Shared by the
-/// Mac sidebar footer and the iOS sessions list's toolbar button.
+/// Mac sidebar's host row and the iOS sessions list's toolbar button.
 @MainActor
 public struct HostButtonModel {
     public struct Row: Identifiable, Equatable {

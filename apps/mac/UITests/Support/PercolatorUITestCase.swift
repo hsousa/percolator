@@ -237,7 +237,7 @@ class PercolatorUITestCase: XCTestCase {
         waitUntilGone("palette-new-session", timeout: timeout)
     }
 
-    /// The host rows the footer's popover lists (`host-row-<name>` → whether it is the window's host, value
+    /// The host rows the host button's popover lists (`host-row-<name>` → whether it is the window's host, value
     /// `selected`), opening it and closing it again (Escape).
     func hostPopoverRows(timeout: TimeInterval = 10) -> [String: Bool] {
         let button = element("host-button")
@@ -257,7 +257,7 @@ class PercolatorUITestCase: XCTestCase {
         return listed
     }
 
-    /// One host: the footer's host button is there and its popover lists only This Mac, checked.
+    /// One host: the sidebar's host button is there and its popover lists only This Mac, checked.
     func assertOnlyThisMacInHostPopover(_ message: String = "", timeout: TimeInterval = 10) {
         XCTAssertEqual(hostPopoverRows(timeout: timeout), ["This Mac": true], message)
     }

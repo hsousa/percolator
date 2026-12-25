@@ -78,13 +78,14 @@ public enum GroupNameRules {
 
 extension GroupNameRules {
     /// Sends the sheet's request with `name` (trimmed): a create (moving its project in, at that project's place) or a
-    /// rename. Both apps' sheets save through it; a refusal throws the daemon's error.
-    @MainActor public static func save(_ request: GroupNameRequest, name: String, store: DaemonStore) async throws {
+    /// rename. Both apps' sheets save through it; a refusal throws the daemon's error. `space` (#1580): where an empty new
+    /// group goes; one made around a project stays in the project's.
+    @MainActor public static func save(_ request: GroupNameRequest, name: String, space: SpaceID? = nil, store: DaemonStore) async throws {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         switch request.mode {
         case .create(let project):
             let index = insertionIndex(for: project, in: store.sidebar)
-            _ = try await store.createGroup(name: trimmed, containing: project.map { [$0] } ?? [], at: index)
+            _ = try await store.createGroup(name: trimmed, containing: project.map { [$0] } ?? [], at: index, in: project == nil ? space : nil)
         case .rename(let id, _):
             _ = try await store.applySidebar([.renameGroup(id, name: trimmed)])
         }

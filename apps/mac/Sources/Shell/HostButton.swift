@@ -3,50 +3,48 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// The host row at the bottom of the sidebar footer: the host this window shows, its status and the other hosts'
-/// activity (the name area opens a popover to switch hosts or manage them), plus add-host and host-settings buttons.
-struct HostFooterRow: View {
+/// The host this window shows, at the top of the sidebar (#1580): its status and how many sessions wait on the other hosts.
+/// Its popover switches hosts and holds New Space, the host's settings, Add Host and Manage Hosts.
+struct HostRow: View {
     let scene: SceneModel
+    let host: HostScope
     @Environment(AppModel.self) private var app
     @Environment(\.openSettings) private var openSettings
     @State private var showsPopover = false
+    @State private var hovering = false
+
+    static let height: CGFloat = 32
 
     var body: some View {
         if let model = HostButtonModel(hosts: app.hosts, selected: scene.selectedHost) {
-            HStack(spacing: Spacing.s) {
-                Button { showsPopover = true } label: { nameRow(model) }
-                    .buttonStyle(.plain)
-                    .help("Switch host")
-                    .accessibilityIdentifier("host-button")
-                    .accessibilityValue(model.title)
-                    .popover(isPresented: $showsPopover, arrowEdge: .top) { popover(model) }
-                Button("Add Host", systemImage: "plus") { scene.showsAddHost = true }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .help("Add a host")
-                    .accessibilityIdentifier("host-add-button")
-                Button("Host Settings", systemImage: "gearshape") {
-                    app.settingsHost = scene.selectedHost
-                    app.settingsTab = .accounts
-                    openSettings()
-                }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .help("Host settings")
-                .accessibilityIdentifier("host-settings-button")
-            }
-            .padding(.horizontal, Spacing.l)
-            .padding(.vertical, Spacing.m)
+            Button { showsPopover = true } label: { nameRow(model) }
+                .buttonStyle(.plain)
+                .onHover { hovering = $0 }
+                .help("Switch host, or add a space")
+                .accessibilityIdentifier("host-button")
+                .accessibilityValue(model.title)
+                .popover(isPresented: $showsPopover, arrowEdge: .bottom) { popover(model) }
+                .padding(.horizontal, Spacing.m)
         }
+    }
+
+    /// New Space needs a connected daemon that knows spaces.
+    private var offersNewSpace: Bool {
+        !HostStateModel(host.connection).replacesContent && host.store.supportsSpaces
     }
 
     private func nameRow(_ model: HostButtonModel) -> some View {
         HStack(spacing: Spacing.m) {
             dot(model.dot)
             Text(verbatim: model.title).fontWeight(.semibold).lineLimit(1)
-            ActivityBadge(activity: model.badge)
+            Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary).accessibilityHidden(true)
             Spacer(minLength: 0)
+            ActivityBadge(activity: HostActivity(waiting: model.badge.waiting))
+                .help("Sessions waiting for you on other hosts")
         }
+        .padding(.horizontal, Spacing.m)
+        .frame(height: Self.height)
+        .background(Color.primary.opacity(hovering || showsPopover ? 0.055 : 0), in: .rect(cornerRadius: 8))
         .contentShape(Rectangle())
     }
 
@@ -67,13 +65,30 @@ struct HostFooterRow: View {
                 .accessibilityValue(row.isSelected ? "selected" : "")
             }
             Divider().padding(.vertical, Spacing.xs)
+            if offersNewSpace {
+                Button("New Space…", systemImage: "square.stack") {
+                    showsPopover = false
+                    scene.spaceForm = SpaceFormRequest(mode: .create)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("host-new-space")
+                Divider().padding(.vertical, Spacing.xs)
+            }
+            Button("Host Settings…", systemImage: "gearshape") {
+                showsPopover = false
+                app.settingsHost = scene.selectedHost
+                app.settingsTab = .accounts
+                openSettings()
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("host-settings")
             Button("Add Host…", systemImage: "plus") {
                 showsPopover = false
                 scene.showsAddHost = true
             }
             .buttonStyle(.borderless)
             .accessibilityIdentifier("host-add")
-            Button("Manage Hosts…", systemImage: "gearshape") {
+            Button("Manage Hosts…", systemImage: "desktopcomputer") {
                 showsPopover = false
                 app.settingsTab = .hosts
                 openSettings()

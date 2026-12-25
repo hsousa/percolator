@@ -10,15 +10,18 @@ struct GroupNameSheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let request: GroupNameRequest
     let host: HostScope
+    /// Where an empty new group goes: the window's space.
+    let space: SpaceID?
     @State private var name: String
     @State private var edited = false
     @State private var isSaving = false
     @State private var errorMessage: String?
     @FocusState private var nameFocused: Bool
 
-    init(request: GroupNameRequest, host: HostScope) {
+    init(request: GroupNameRequest, host: HostScope, space: SpaceID?) {
         self.request = request
         self.host = host
+        self.space = space
         if case .rename(_, let current) = request.mode {
             self._name = State(initialValue: current)
         } else {
@@ -97,7 +100,7 @@ struct GroupNameSheet: View {
         Task {
             defer { isSaving = false }
             do {
-                try await GroupNameRules.save(request, name: name, store: store)
+                try await GroupNameRules.save(request, name: name, space: space, store: store)
                 dismiss()
             } catch {
                 errorMessage = ErrorMessage.text(for: error)

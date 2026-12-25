@@ -44,6 +44,8 @@ final class SceneModel {
     /// `state.selectedProject` (#892), kept apart like `shownSession`.
     private var shownProject: ProjectID?
     private var shownHost: HostRef?
+    /// The shown host's stored space (#1580), kept apart like `collapsedGroupIDs`. Read `shownSpace(in:)`.
+    private(set) var storedSpace: SpaceID?
     /// The simulator tabs' "Show device frame" switch (`state.simulatorShowsFrame`), kept apart (#632).
     private(set) var simulatorShowsFrame = true
     /// The window's sidebar (#1560, `state.sidebarCollapsed` / `.sidebarWidth` as shown), kept apart.
@@ -71,6 +73,8 @@ final class SceneModel {
         if collapsedProjectIDs != stored.collapsedProjectIDs { collapsedProjectIDs = stored.collapsedProjectIDs }
         if collapsedParentIDs != stored.collapsedParentIDs { collapsedParentIDs = stored.collapsedParentIDs }
         if shownHost != stored.selectedHost { shownHost = stored.selectedHost }
+        let space = stored.shownSpaces[(stored.selectedHost ?? .local).rawValue]
+        if storedSpace != space { storedSpace = space }
         if simulatorShowsFrame != stored.simulatorShowsFrame { simulatorShowsFrame = stored.simulatorShowsFrame }
         if sidebarCollapsed != stored.sidebarCollapsed { sidebarCollapsed = stored.sidebarCollapsed }
         let width = SidebarWidth.shown(stored.sidebarWidth)
@@ -214,25 +218,6 @@ final class SceneModel {
         return addProjectRequest
     }
 
-    /// A project the Add Project step added (or showed): selected, and joined to `group` (opened, at its end) when the
-    /// step came from a group's menu. The mirror may not list the new project yet, so the op is built directly (the
-    /// daemon clamps the index). A group removed meanwhile just shows the project.
-    func projectAdded(_ project: Project, into group: GroupID?, store: DaemonStore) {
-        show(project: project, layout: store.sidebar, projects: store.projects)
-        guard let group else { return }
-        let ops = MoveToGroupMenu.opsAdding(project.id, to: group, in: store.sidebar)
-        guard !ops.isEmpty else { return }
-        // Open now: `show(project:)` ran before the move lands, so it can't expand a group the project isn't in yet.
-        withAnimation(Motion.toggle(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)) {
-            state.setGroup(group, collapsed: false)
-        }
-        Task {
-            do { _ = try await store.applySidebar(ops) } catch {
-                errorMessage = ErrorMessage.text(for: error)
-            }
-        }
-    }
-
     /// An Archive the daemon refused `workRunning` (#836: an agent works, a background task or a terminal's job runs):
     /// asks before stopping it. The archive questions' types: `SceneModel+Archive.swift`.
     var confirmingArchive: ArchiveAsk?
@@ -276,6 +261,12 @@ final class SceneModel {
 
     /// The project whose tint popover is open.
     var tintProject: ProjectID?
+    /// The New Space or Edit Space form that is open (#1580).
+    var spaceForm: SpaceFormRequest?
+    /// The space Remove Space… asks about.
+    var removingSpace: SpaceID?
+    /// A space to show once the mirror has it (`showSpace`).
+    @ObservationIgnored var awaitedSpace: SpaceID?
     /// The Add Host sheet is open in this window.
     var showsAddHost = false
     /// Restored-terminal notices the person dismissed (or that timed out), by the restore they answered: a later
@@ -524,7 +515,7 @@ final class SceneModel {
 
     /// The window's own sheet. A window presents one sheet at a time (alerts and dialogs too), so the pairing prompt,
     /// a trust review and Add Host share one presentation.
-    enum Sheet: Equatable, Sendable { case pairing, trustReview, diskReclaim, saveCopy, panelCompare, panelSettings, addHost }
+    enum Sheet: Equatable, Sendable { case pairing, trustReview, diskReclaim, saveCopy, panelCompare, panelSettings, spaceForm, removeSpace, addHost }
 
     /// The sheet this window shows: the pairing prompt first (`pairing`: this window has it), then a trust review,
     /// then Add Host; the others wait and show once it goes. The prompt never interrupts another sheet: a window
@@ -536,6 +527,8 @@ final class SceneModel {
         if saveCopy != nil { return .saveCopy }
         if panelCompare != nil { return .panelCompare }
         if panelSettings != nil { return .panelSettings }
+        if spaceForm != nil { return .spaceForm }
+        if removingSpace != nil { return .removeSpace }
         if showsAddHost { return .addHost }
         return nil
     }
@@ -546,7 +539,7 @@ final class SceneModel {
         !presentations.isEmpty || errorMessage != nil || closeConfirmation != nil || confirmingArchive != nil || confirmingDetach != nil || dirtyArchive != nil
             || childArchive != nil || confirmingAccountSwitch != nil || confirmingRemoveProject != nil || removeProjectKept != nil
             || providerLoss != nil || personApprovalID != nil || diskReclaim != nil || saveCopy != nil || panelCompare != nil
-            || panelSettings != nil || confirmingPanelReset != nil
+            || panelSettings != nil || confirmingPanelReset != nil || spaceForm != nil || removingSpace != nil
     }
 
     /// Whether `project`'s page is this window's selection (#892). Reads its own flag only, as `isSelected(_:)`.
@@ -560,7 +553,7 @@ final class SceneModel {
         switch sheet(pairing: showingPairing) {
         case .pairing: true
         case nil: !hasOtherPresentation
-        case .trustReview, .diskReclaim, .saveCopy, .panelCompare, .panelSettings, .addHost: false
+        case .trustReview, .diskReclaim, .saveCopy, .panelCompare, .panelSettings, .spaceForm, .removeSpace, .addHost: false
         }
     }
 
@@ -664,6 +657,9 @@ final class SceneModel {
         panelCompare = nil
         panelSettings = nil
         confirmingPanelReset = nil
+        spaceForm = nil
+        removingSpace = nil
+        awaitedSpace = nil
         personApprovalID = nil
         newSessionRequest = nil
         renameRequest = nil
@@ -984,15 +980,4 @@ final class SceneModel {
     func requestAddressFocus(_ tab: BrowserTabID) { browserAddressFocusRequests[tab, default: 0] += 1 }
     func requestMediaRestart(_ tab: BrowserTabID) { browserMediaRestartRequests[tab, default: 0] += 1 }
     func noteOwnNavigation(_ tab: BrowserTabID) { browserOwnNavigations[tab, default: 0] += 1 }
-}
-
-/// One way into Add Project (#916): the group the added project joins (nil: none).
-struct AddProjectRequest: Equatable {
-    var group: GroupID?
-}
-
-/// One way into New Session (#866): the project it names (nil: the draft's or the window's) and a prompt to seed.
-struct NewSessionRequest: Equatable {
-    var project: ProjectID?
-    var prompt: String
 }

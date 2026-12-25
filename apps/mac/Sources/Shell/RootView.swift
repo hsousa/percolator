@@ -57,6 +57,10 @@ struct RootView: View {
                 PanelCompareSheet(model: model) { _ in if scene.panelCompare === model { scene.panelCompare = nil } }
             case .panelSettings(let model):
                 PanelSettingsSheet(model: model) { if scene.panelSettings === model { scene.panelSettings = nil } }
+            case .spaceForm(let request):
+                SpaceFormSheet(request: request, scene: scene, host: host)
+            case .removeSpace(let space):
+                RemoveSpaceSheet(space: space, scene: scene, host: host)
             case .personApproval(let model):
                 PersonApprovalSheet(model: model)
             }
@@ -256,6 +260,8 @@ struct RootView: View {
                 case .saveCopy: return scene.saveCopy.map(WindowSheetItem.saveCopy)
                 case .panelCompare: return scene.panelCompare.map(WindowSheetItem.panelCompare)
                 case .panelSettings: return scene.panelSettings.map(WindowSheetItem.panelSettings)
+                case .spaceForm: return scene.spaceForm.map(WindowSheetItem.spaceForm)
+                case .removeSpace: return scene.removingSpace.map(WindowSheetItem.removeSpace)
                 case .addHost: return .addHost
                 // Last: never over another sheet (they wait behind them, kept by `SceneSideEffects`).
                 case nil: return personApprovalItem
@@ -269,6 +275,8 @@ struct RootView: View {
                 case .saveCopy: scene.saveCopy = nil
                 case .panelCompare: scene.panelCompare = nil
                 case .panelSettings: scene.panelSettings = nil
+                case .spaceForm: scene.spaceForm = nil
+                case .removeSpace: scene.removingSpace = nil
                 case .addHost: scene.showsAddHost = false
                 case .pairing, nil: break
                 }
@@ -339,13 +347,14 @@ private struct SidebarSideEffects: View {
         return SidebarModel(
             projects: store.projects, sessions: store.sidebarSessions, layout: store.sidebar,
             collapsedGroups: scene.collapsedGroupIDs, collapsedProjects: scene.collapsedProjectIDs,
-            collapsedParents: scene.collapsedParentIDs
+            collapsedParents: scene.collapsedParentIDs, space: scene.shownSpace(in: store.sidebar)
         ).sessionOrder
     }
 
     var body: some View {
         Color.clear
             .background { SelectionExpander(scene: scene, host: host) }
+            .background { SpaceFollower(scene: scene, host: host) }
             .background { ArchiveLanding(scene: scene, host: host) }
             // The Session menu follows `scene`'s copy only, set when the items change.
             .onChange(of: sessionOrder, initial: true) { _, items in scene.setSessionOrder(items) }
@@ -353,6 +362,50 @@ private struct SidebarSideEffects: View {
             .onChange(of: host.store.sidebar.groupIDs) { _, groups in
                 guard case .connected = host.store.connection else { return }
                 scene.reconcile(withGroups: groups)
+            }
+    }
+}
+
+/// Keeps the window's space on what is open (#1580): after every change of selection, when the selected session first
+/// appears, and when the layout changes (its project moved, a space was deleted).
+private struct SpaceFollower: View {
+    let scene: SceneModel
+    let host: HostScope
+    /// The last connected layout, and the store it is of: a reconnect compares with it, another host doesn't.
+    @State private var last: Watch?
+
+    private struct Watch: Equatable {
+        let store: ObjectIdentifier
+        let layout: SidebarLayout
+        let isConnected: Bool
+
+        @MainActor init(_ store: DaemonStore) {
+            self.store = ObjectIdentifier(store)
+            layout = store.sidebar
+            if case .connected = store.connection { isConnected = true } else { isConnected = false }
+        }
+    }
+
+    private struct Anchor: Equatable {
+        let selection: SceneSelection?
+        let isKnown: Bool
+    }
+
+    private var anchor: Anchor {
+        let selection = scene.selection
+        let known = if case .session(let id)? = selection { host.store.session(id) != nil } else { true }
+        return Anchor(selection: selection, isKnown: known)
+    }
+
+    var body: some View {
+        Color.clear
+            .onChange(of: Watch(host.store), initial: true) { _, watch in
+                guard watch.isConnected else { return }
+                scene.spacesChanged(in: host.store, was: last?.store == watch.store ? last?.layout : nil)
+                last = watch
+            }
+            .onChange(of: anchor, initial: true) { _, anchor in
+                if anchor.isKnown { scene.showSpaceOfSelection(in: host.store) }
             }
     }
 }
@@ -711,6 +764,8 @@ private enum WindowSheetItem: Identifiable {
     case saveCopy(SceneModel.SaveCopyRequest)
     case panelCompare(PanelCompareModel)
     case panelSettings(PanelSettingsSheetModel)
+    case spaceForm(SpaceFormRequest)
+    case removeSpace(SpaceID)
     case personApproval(PersonApprovalSheetModel)
 
     var id: String {
@@ -722,6 +777,8 @@ private enum WindowSheetItem: Identifiable {
         case .saveCopy(let request): "save-copy-\(request.id)"
         case .panelCompare(let model): "panel-compare-\(ObjectIdentifier(model))"
         case .panelSettings(let model): "panel-settings-\(ObjectIdentifier(model))"
+        case .spaceForm(let request): "space-form-\(request.id)"
+        case .removeSpace(let space): "remove-space-\(space)"
         case .personApproval(let model): "person-approval-\(model.request.id)"
         }
     }

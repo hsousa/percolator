@@ -65,7 +65,7 @@ A session window has three regions.
 - **Side.** Diff, Files, Tasks, browser, simulator and preview tabs open here. Toggle it with Toggle Side Region (`⌥⌘S`).
 - **Bottom.** Terminals open here. Toggle it with Toggle Bottom Region (`⌘J`).
 
-The sidebar lists your projects and sessions. Hide or show it with Hide Sidebar in the View menu (`⌃⌘S`) or the button above it.
+The sidebar lists your projects and sessions, under the name of the Mac they are on. To keep many projects apart, put them in [spaces](/percolator/docs/guides/sessions-and-worktrees/#spaces). Hide or show it with Hide Sidebar in the View menu (`⌃⌘S`) or the button above it.
 
 Useful actions, all in the Session menu or the command palette (`⌘K`):
 

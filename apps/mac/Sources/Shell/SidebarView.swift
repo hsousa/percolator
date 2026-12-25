@@ -248,33 +248,38 @@ struct SidebarView: View {
         grouped ? SidebarMetrics.memberProjectLeading : SidebarMetrics.topLevelProjectLeading
     }
 
-    /// How far the list starts above the safe area (#1560), so that the first row's text is on the tab titles' line
-    /// (`ShellSplitUITests` measures it): a project's name, or a group's.
-    private var firstRowLift: CGFloat {
-        if case .group? = host.store.sidebar.entries.first { 10 } else { 12 }
-    }
-
     var body: some View {
-        content
-            // The footer card floats over the list's end (#1501): rows scroll under it, and show in its gutters.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                SidebarFooter(scene: scene, host: host, sidebarHeight: sidebarHeight, onHeightChange: { footerHeight = $0 })
-                    .disabled(isCollapsed)
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sidebarHeight = $0 }
-            .toolbar {
-                if let shellSidebar {
-                    ToolbarItem(placement: .navigation) {
-                        ShellSidebarToolbarItem(sidebar: shellSidebar) {
-                            if !HostStateModel(host.connection).replacesContent {
-                                addMenu.toolbarGlass(width: 43, isMenu: true)
-                                SidebarSortMenu(scene: scene, host: host).toolbarGlass(width: 49, isMenu: true)
-                            }
-                        }
-                    }
-                    .sharedBackgroundVisibility(.hidden)
+        VStack(spacing: 0) {
+            // On the tab titles' line (`ShellSplitUITests` measures it).
+            // Hidden, both are out of the keyboard's reach. The list disables itself, inside its sheets.
+            Group {
+                HostRow(scene: scene, host: host)
+                if !HostStateModel(host.connection).replacesContent {
+                    SpaceStrip(scene: scene, host: host, draggedRow: dragging, apply: apply)
                 }
             }
+            .disabled(isCollapsed)
+            content
+        }
+        // The footer card floats over the list's end (#1501): rows scroll under it, and show in its gutters.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            SidebarFooter(scene: scene, host: host, sidebarHeight: sidebarHeight, onHeightChange: { footerHeight = $0 })
+                .disabled(isCollapsed)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sidebarHeight = $0 }
+        .toolbar {
+            if let shellSidebar {
+                ToolbarItem(placement: .navigation) {
+                    ShellSidebarToolbarItem(sidebar: shellSidebar) {
+                        if !HostStateModel(host.connection).replacesContent {
+                            addMenu.toolbarGlass(width: 43, isMenu: true)
+                            SidebarSortMenu(scene: scene, host: host).toolbarGlass(width: 49, isMenu: true)
+                        }
+                    }
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
+        }
     }
 
     private var addMenu: some View {
@@ -314,10 +319,11 @@ struct SidebarView: View {
     private var sessionList: some View {
         let store = host.store
         let layout = store.sidebar
+        let space = scene.shownSpace(in: layout)
         let model = SidebarModel(
             projects: store.projects, sessions: store.sidebarSessions, layout: layout,
             collapsedGroups: scene.collapsedGroupIDs, collapsedProjects: scene.collapsedProjectIDs,
-            collapsedParents: scene.collapsedParentIDs, keeping: scene.archiving
+            collapsedParents: scene.collapsedParentIDs, keeping: scene.archiving, space: space
         )
         let sections = Dictionary(model.sections.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let rows = SidebarRow.rows(of: model)
@@ -358,7 +364,6 @@ struct SidebarView: View {
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
         .mask { SidebarFade() }
-        .padding(.top, -firstRowLift)
         .onDragSessionUpdated { drag in
             // The drag in flight is the row whose payload SwiftUI asked for; a drag that ends anywhere (dropped,
             // cancelled, released outside the List) clears it (a cancel late: the watchdog below usually first).
@@ -395,6 +400,8 @@ struct SidebarView: View {
                 frames: tracking.frames, list: tracking.list, rows: slots
             )
         }
+        // Another space's rows replace these: no row travels from one to the other.
+        .transaction(value: space) { $0.animation = nil }
         .animation(
             Motion.toggle(reduceMotion: reduceMotion),
             value: SidebarAnimationKey(
@@ -429,7 +436,7 @@ struct SidebarView: View {
             RenameProjectSheet(project: project, host: host)
         }
         .sheet(item: $groupName) { request in
-            GroupNameSheet(request: request, host: host)
+            GroupNameSheet(request: request, host: host, space: scene.shownSpace(in: host.store.sidebar))
         }
         // The archive questions are the window's (`SceneModel.confirmingArchive|childArchive|dirtyArchive`), presented by `RootView`.
         // A project or group removed here or by another client closes the sheet naming it.
@@ -593,6 +600,7 @@ struct SidebarView: View {
         .accessibilityIdentifier("group-menu-add-project")
         Button("New Group…") { groupName = GroupNameRequest(mode: .create(project: nil)) }
             .accessibilityIdentifier("group-menu-new-group")
+        moveToSpaceMenu(.group(header.id))
         Divider()
         Button("Rename Group…") { groupName = GroupNameRequest(mode: .rename(header.id, current: header.name)) }
             .accessibilityIdentifier("group-menu-rename")
@@ -728,6 +736,23 @@ struct SidebarView: View {
         .accessibilityIdentifier("project-menu-move")
     }
 
+    /// Move to Space ▸ (#1580): only with several. By title in UI tests, as Move to Group's items.
+    @ViewBuilder
+    private func moveToSpaceMenu(_ row: SidebarRowID) -> some View {
+        let menu = MoveToSpaceMenu(moving: row, in: host.store.sidebar)
+        if !menu.items.isEmpty {
+            Menu("Move to Space") {
+                ForEach(menu.items) { item in
+                    Toggle(item.name, isOn: Binding(
+                        get: { item.isCurrent },
+                        set: { _ in apply(MoveToSpaceMenu.ops(moving: row, to: item.id, in: host.store.sidebar)) }
+                    ))
+                }
+            }
+            .accessibilityIdentifier("sidebar-menu-move-to-space")
+        }
+    }
+
     @ViewBuilder
     private func headerMenu(_ section: SidebarModel.ProjectSection) -> some View {
         let store = host.store
@@ -740,6 +765,7 @@ struct SidebarView: View {
         }
         Divider()
         moveToGroupMenu(section.id, layout: store.sidebar)
+        moveToSpaceMenu(.project(section.id))
         Button("Project Settings…") { scene.showProjectPage(section.id, tab: .settings) }
             .accessibilityIdentifier("project-settings-\(section.name)")
         Button("Tint…") { scene.tintProject = section.id }

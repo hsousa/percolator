@@ -112,7 +112,9 @@ import SwiftUI
         let draft = AddProjectDraft(
             hostName: host.connection.name, isLocal: host.ref == .local,
             browse: { path in try await store.browseHost(path: path) },
-            add: { path in try await store.addProject(path: path) },
+            add: { [weak scene] path in
+                try await store.addProject(path: path, space: scene?.spaceForNewProject(in: group, store: store))
+            },
             existing: { id in store.projects.first { $0.id == id } })
         draft.onAdded = { [weak scene, weak window] project in
             scene?.projectAdded(project, into: group, store: store)

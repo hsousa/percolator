@@ -218,6 +218,7 @@ actor MergeQueue {
         MergeQueueLink(
             checkout: { [weak self] in await self?.checkout(of: $0) },
             remove: { [weak self] in await self?.removeCheckout(of: $0, $1) ?? false },
+            removeCache: { [weak self] in await self?.removeCache(of: $0, onlyUnused: $1) ?? false },
             projectRemoval: { [weak self] in await self?.projectRemoval(of: $0, committed: $1) },
             hold: { [weak self] in await self?.hold($0, in: $1) ?? .none },
             withdraw: { [weak self] in await self?.withdraw($0, in: $1) ?? true },
@@ -777,6 +778,21 @@ actor MergeQueue {
         guard let queue = queues[id], queue.runner == nil, queue.maintenance == nil, let path = queue.record.checkout else { return false }
         if case .ifUnused = removal, let used = queue.record.checkoutUsedAt, now().timeIntervalSince(used) < Self.idleLimit { return false }
         let task = Task { await self.trashCheckout(path, project) }
+        queues[id]?.maintenance = task
+        return await task.value
+    }
+
+    /// Deletes the verify command's folder of an idle queue (`cache`), all of it: a command's own files belong together.
+    private func removeCache(of id: ProjectID, onlyUnused: Bool) async -> Bool {
+        guard let queue = try? loaded(id), queue.runner == nil, queue.maintenance == nil, !queue.isRemoving else { return false }
+        if onlyUnused, let used = queue.record.checkoutUsedAt, now().timeIntervalSince(used) < Self.idleLimit { return false }
+        // No run starts meanwhile.
+        let task = Task { () -> Bool in
+            let removed = await self.deleteCache(id)
+            self.queues[id]?.maintenance = nil
+            self.kick(id)
+            return removed
+        }
         queues[id]?.maintenance = task
         return await task.value
     }

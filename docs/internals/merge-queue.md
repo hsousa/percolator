@@ -1,6 +1,6 @@
 # Merge queue (daemon)
 
-Decisions: ADR 0061, 0063. Code: `Sources/PercolatorCore/MergeQueue/`, `Sessions/SessionManager+MergeQueue.swift` (worktree setup, trash, moving landed sessions, what runs in the project folder), `+MergeQueueEvents` (returns, landings, archive), `Server/RequestHandler+MergeQueue.swift`, `PercolatorStore/MergeQueueTables.swift`; tools `PercolatorMCPKit/MergeQueueTools.swift`, wire `PercolatorProtocol/MergeQueue.swift`, client `DaemonStore+MergeQueue.swift`. The invariants are in the area's `AGENTS.md`.
+Decisions: ADR 0061, 0063, 0064. Code: `Sources/PercolatorCore/MergeQueue/`, `Sessions/SessionManager+MergeQueue.swift` (worktree setup, trash, moving landed sessions, what runs in the project folder), `+MergeQueueEvents` (returns, landings, archive), `Server/RequestHandler+MergeQueue.swift`, `PercolatorStore/MergeQueueTables.swift`; tools `PercolatorMCPKit/MergeQueueTools.swift`, wire `PercolatorProtocol/MergeQueue.swift`, client `DaemonStore+MergeQueue.swift`. The invariants are in the area's `AGENTS.md`.
 
 ## Pieces
 
@@ -9,7 +9,7 @@ Decisions: ADR 0061, 0063. Code: `Sources/PercolatorCore/MergeQueue/`, `Sessions
 - Order in `Daemon`: `setMergeQueue` before serving, `restore()` before the first Welcome (shows, runs nothing), `start()` after `reapOrphans` and the continued turns, `stop()` at shutdown.
 - `MergeQueueLink`: what `SessionManager` asks of the queue (`hold`, `withdraw`, `count`, `deliver`, `notTaken`, `configChanged`, the worktree).
 - `QueueProcess`: a command in its own process group with stdout and stderr in one log file. `StallWatch` waits for it.
-- Files: `<home>/merge-queue/<project>/queue` (the worktree; `queue-2`… after a removal) and `logs/<entry>/{setup,verify,push,landed}.log`, `push.trace`; `logs/target` for a check of the target alone.
+- Files: `<home>/merge-queue/<project>/queue` (the worktree; `queue-2`… after a removal) and `logs/<entry>/{setup,verify,push,landed}.log`, `push.trace`; `logs/target` for a check of the target alone; `cache` (`PERCOLATOR_QUEUE_CACHE`, Passes below).
 - Rows: `mergeQueue` (pause, last failed session, check due, worktree, consent) and `mergeQueueEntry`, JSON payloads, both gone with the project and never restored from a backup (an old queue would push work removed or landed since).
 - Refs: `refs/percolator/merge-queue/<entry>` keeps a submitted commit from being pruned until the entry leaves.
 
@@ -21,9 +21,21 @@ Decisions: ADR 0061, 0063. Code: `Sources/PercolatorCore/MergeQueue/`, `Sessions
 4. Reset the worktree to the submitted commit, or make it. One git can't reset, and any `queue*` folder without a row (restored backup), is trashed and replaced; one a session or project works in is left alone and another folder used.
 5. Rebase onto the target: commits as submitted, merges kept, `rerere` off, in a terminal's environment (signing). A conflict returns the entry (`conflict`); git stopping for another reason pauses `internalFailure`. Nothing left: landed.
 6. `worktrees.setup` (copy, link, command) for every entry, earlier copies deleted first so the project's current files are used: its dependencies may have changed and hooks may need them. Failure returns (`setup`).
-7. The approved command, in the login shell with `PERCOLATOR_QUEUE_BASE`, `_HEAD` and `_VERIFIED_BASE` (empty: none known). Skipped when the submitter verified exactly this commit with exactly this command and the rebase changed nothing; `_VERIFIED_BASE` counts for that command only too. `BASE == HEAD`: the target alone, so the command must run everything (said in the submit tool). 0 passes; 75 is tried again after 1, 5 and 15 min, then pause `couldNotRun`; 30 min with no output and no xcslot job of the worktree ends it (`stalled`); anything else returns (`verify`). What it left running is ended.
+7. The approved command, in the login shell with `PERCOLATOR_QUEUE_BASE`, `_HEAD` and `_VERIFIED_BASE` (empty: none known) and `PERCOLATOR_QUEUE_CACHE`. Skipped when the queue remembers a pass of it (Passes below), or when the submitter verified exactly this commit with exactly this command and the rebase changed nothing; `_VERIFIED_BASE` counts for that command only too. `BASE == HEAD`: the target alone, so the command must run everything (said in the submit tool). 0 passes; 75 is tried again after 1, 5 and 15 min, then pause `couldNotRun`; 30 min with no output and no xcslot job of the worktree ends it (`stalled`); anything else returns (`verify`). What it left running is ended.
 8. Push (below). It touches neither the main checkout nor a session's branch.
 9. Landed: the session's worktree moves to the landed commit if it is still at the submitted one, clean, and no ignored file is in the way, so its branch counts as merged. A project-folder session is never moved by it. Then what follows a landing (Sessions below), and the project folder is looked at (Project folder below).
+
+## Passes (#1603)
+
+`MergeQueuePass.swift`; stored in the queue's record (`passes`: at most 50, a day old at most; unreadable: none, never an unreadable record).
+
+- The key hashes: the command's text; the base commit; the commits of `base..head` as git stores them, without what a rebase changes (`commitContents`: ids, commit dates, signature text; whether one is signed stays); and `queueSurroundings`: macOS, the chosen and installed Xcodes or the Command Line Tools, the command's environment without a few exact names of shells and logins (`QueueSurroundings.transient`; the project's own `env` always counts), `worktrees.reuse.wipe`, `worktrees.setup` with inode, size and time of each file it copies and each entry it links. The worktree's path is in the environment, so a replaced worktree checks again. Not seen: other tools' versions, what is inside a linked folder. Hence the day.
+- Taken before the setup, after it (with the very environment the command starts with) and after the command. A skip needs the first two to agree, remembering all three, each time with `HEAD` at the commit and no tracked file changed. `at` is the start of the run. Never remembered: 75, a skip on the submitter's word, the target alone.
+- `claimedBase`: a run told a `_VERIFIED_BASE` may have checked less, on the submitter's word. It covers only runs told the same, or whose entry says it passed on the current base (stored with a push after the queue's own pass).
+- `_VERIFIED_BASE` is never the current base: that would tell a command there is nothing to check, just when no pass holds any more. Such a retry is a whole run.
+- Forgotten: its key when a run of it fails; all, and the command's `cache` with them, when the target fails alone.
+- A skip still runs the setup (the `pre-push` hook may need it) and adds a line to `verify.log`.
+- `cache` is made for each run, 0700. Empty variable: the target alone, `landed`, or it couldn't be made. Deleted whole (renamed to `deleted-cache-<id>` first, leftovers go with the next one), only while no command runs: a week after the last run (`pruneWorktreePools`, also when the worktree went earlier), on low space after the queues' worktrees, when the target fails alone, with the project. Freeing the worktree by hand keeps it. Not in disk usage.
 
 ## Push and settling
 

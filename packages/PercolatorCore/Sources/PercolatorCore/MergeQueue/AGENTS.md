@@ -1,4 +1,4 @@
-# Merge queue (daemon): lands sessions' branches one at a time (ADR 0061, 0063, #1590, #1591)
+# Merge queue (daemon): lands sessions' branches one at a time (ADR 0061, 0063, 0064, #1590, #1591)
 
 Read `docs/internals/merge-queue.md` before changing the order of a run's steps, what pauses or returns, push settling, recovery, places in the queue, the worktree, consent, or what a return or a landing does to a session.
 
@@ -12,6 +12,8 @@ This code pushes to people's main branches:
 - `resetDetached` discards everything: only after `isLinkedWorktree` with no session or project working there, and only in the project's folder under `mergeQueueRoot` (the stored path is not trusted). A removed worktree's path is not reused this run (`retiredCheckouts`).
 - `moveToLanded` moves a session only from exactly the submitted commit, clean, by compare-and-swap; an ignored file in the way keeps it where it is (git would overwrite it).
 - A failure that may be the target's own (`mayBeTarget`) of two different sessions in a row checks the target alone before the second is told; `BASE == HEAD` means that run.
+- Checks are skipped in two cases only: the submitter verified exactly this commit, or `passes` holds this run's `passKey` (ADR 0064). In doubt they run: anything new a result depends on goes into the key (`queueSurroundings`), what can't be read makes it nil, only a run the queue started and that changed nothing is remembered. The target alone never looks at `passes`, gets an empty `PERCOLATOR_QUEUE_CACHE`, and its failure forgets every pass and the cache. Never tell a command `_VERIFIED_BASE` == `_BASE` (it would check nothing).
+- `cache/` (`PERCOLATOR_QUEUE_CACHE`) is the verify command's: deleted whole or not at all, only through `deleteCache` with no command running, or with the project.
 - `MergeQueueStore`: rows are untrusted (ids name files and refs, commits go to git): `isUsable`. An unreadable record keeps that queue off (it may hold a pause). New fields optional; a new state makes older daemons skip the entry.
 - The queue never waits for a session's operation guard while its project is being removed (`waitForOperation(on:unlessRemoving:)`): the removal holds them all and waits for the queue.
 - Time on the injected `clock`; default `SuspendingClock` (sleep never counts as a stall). `now` only for stored dates and the idle week.

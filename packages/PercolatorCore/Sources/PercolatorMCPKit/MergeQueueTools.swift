@@ -21,7 +21,9 @@ public enum MergeQueueTools {
             branch's commit), PERCOLATOR_QUEUE_HEAD (the commit to check) and, when known, PERCOLATOR_QUEUE_VERIFIED_BASE (the \
             base this work already passed on, so only what came since needs a run). Exit 0 lands, 75 means it could not run \
             (tried again later), anything else fails. When PERCOLATOR_QUEUE_BASE equals PERCOLATOR_QUEUE_HEAD the target branch \
-            is checked alone: run everything. Choosing what to run and running flaky tests again are the command's job.
+            is checked alone: run everything. PERCOLATOR_QUEUE_CACHE is a folder of the project for the command's own partial \
+            results, kept between runs (empty when there is none, as for the target alone). Choosing what to run and \
+            running flaky tests again are the command's job.
             """,
         inputSchema: SimulatorTools.schema([
             "summary": .object([

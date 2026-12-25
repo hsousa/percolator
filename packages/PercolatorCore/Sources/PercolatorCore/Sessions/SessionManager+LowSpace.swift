@@ -126,8 +126,8 @@ extension SessionManager {
         return result
     }
 
-    /// Trashes the volume's free slots, oldest released first across projects, then idle merge queue worktrees, until it is above the threshold, then
-    /// reports once per episode: slots trashed, or still low with nothing left to free. Returns the volume when it is
+    /// Trashes the volume's free slots, oldest released first across projects, then idle merge queue worktrees, then those
+    /// queues' caches, until it is above the threshold, then reports once per episode: slots trashed, or still low with nothing left to free. Returns the volume when it is
     /// still below the threshold (or nil: above again, or the daemon is stopping); unreadable now = the check's figure.
     private func reclaim(_ volume: WatchedVolume) async -> DiskLowVolume? {
         let mountPath = volume.space.mountPath
@@ -162,6 +162,13 @@ extension SessionManager {
                 trashed += 1
                 await waitForWorktreeCleanups(project.id)
                 free = await readFree() ?? free
+            }
+            let queues = paths.mergeQueueRoot
+            if free < volume.threshold, await BlockingIO.runToCompletion({ reader.space(of: queues)?.mountPath }) == mountPath {
+                for project in await store.projects where free < volume.threshold && project.isGitRepository && !removingProjects.contains(project.id) {
+                    guard !shuttingDown else { return nil }
+                    if await mergeQueue?.removeCache(project.id, false) == true { free = await readFree() ?? free }
+                }
             }
         }
         let stillLow = free < volume.threshold

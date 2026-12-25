@@ -118,6 +118,7 @@ These environment variables tell it what is being landed:
 | `PERCOLATOR_QUEUE_BASE` | The target branch's commit the work was rebased onto. |
 | `PERCOLATOR_QUEUE_HEAD` | The commit that would be pushed. |
 | `PERCOLATOR_QUEUE_VERIFIED_BASE` | The commit the work was based on when the agent already ran this command on it. Empty when that isn't known. |
+| `PERCOLATOR_QUEUE_CACHE` | A folder where your command can keep results between runs. Empty when there is none. |
 
 You can use them to test only what changed between the base and the head.
 
@@ -130,6 +131,27 @@ else
   scripts/test-changed.sh "$PERCOLATOR_QUEUE_BASE" "$PERCOLATOR_QUEUE_HEAD"
 fi
 ```
+
+### When a check is skipped
+
+Percolator doesn't run the command again for work it has just checked, for example when a push failed or Percolator restarted. It skips the command only if its own run passed within the last day and all of this is unchanged:
+
+- The command.
+- The target branch's commit, and the commits on top of it with their files, messages and authors.
+- macOS, Xcode and the command's environment variables.
+- The project's worktree setup, the files it copies in, and the build output it wipes.
+
+The log then says that the checks didn't run again. The command also doesn't run if the agent says it ran it on exactly this commit and the target branch hasn't moved. A check of the target branch alone always runs. If that check fails, Percolator forgets every earlier pass and deletes the results your command kept.
+
+Percolator can't notice every change on your Mac, such as an update of another tool. That is why a pass counts for one day only.
+
+### Keep partial results
+
+A command with several steps can keep what each one found in `PERCOLATOR_QUEUE_CACHE`, so a later run carries on where the last one stopped. The folder belongs to the project and stays when Percolator resets or replaces the queue's worktree.
+
+- Name each result after everything it depends on, such as `git rev-parse 'HEAD^{tree}'` and the version of your tools.
+- The variable is empty when the target branch is checked alone, so that check can't use an old result.
+- Delete what you no longer need. Percolator only deletes the whole folder: after a week without a run, when the disk runs low, when the target branch fails its own check, or when you remove the project. It never does so while your command runs.
 
 ## Set it for the project
 

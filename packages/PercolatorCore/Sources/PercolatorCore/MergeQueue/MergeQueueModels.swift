@@ -226,4 +226,6 @@ struct MergeQueueRecord: Codable, Sendable, Equatable {
     var consent: MergeQueueStoredConsent?
     /// The consent request the person was notified of, so each notifies once.
     var notifiedRequest: String?
+    /// Checks that passed here lately (#1603).
+    var passes: MergeQueuePasses?
 }

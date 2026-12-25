@@ -186,6 +186,9 @@ extension MergeQueue {
                 record.failedSession = nil
             }
             if case .failed(let failure) = check {
+                // What broke it may have been there for the passes too, and for the results the command kept.
+                try change(id) { record, _ in record.passes = nil }
+                _ = await deleteCache(id)
                 throw Halt(reason: .target, message: "\(run.target.branch) fails its own checks: \(failure.message)", output: failure.output)
             }
             return
@@ -274,26 +277,76 @@ extension MergeQueue {
         }
     }
 
-    /// The project's worktree setup (hooks may need it too), then the approved command unless this exact commit is verified.
+    /// The project's worktree setup (hooks may need it too), then the approved command, unless this exact commit is verified
+    /// or the queue's own run of it passed before (`passKey`). `base == head`, the target alone: always runs, and gets no
+    /// folder it could take results from.
     private func check(
         _ run: Run, checkout: URL, base: String, head: String, verifiedBase: String?, isVerified: Bool, logs: URL
     ) async throws -> Check {
         var environment = ["PERCOLATOR_QUEUE_BASE": base, "PERCOLATOR_QUEUE_HEAD": head]
         // Empty, not missing: a daemon started inside a verify command passes its own on.
         environment["PERCOLATOR_QUEUE_VERIFIED_BASE"] = verifiedBase ?? ""
-        let setup = await manager.setUpQueueCheckout(checkout, project: run.project)
+        let project = run.project, id = project.id, isTargetAlone = base == head
+        environment["PERCOLATOR_QUEUE_CACHE"] = isTargetAlone ? "" : await preparedCache(id)
+        let command = isVerified ? nil : run.approval.verify
+        let started = now()
+        // Before the setup too: what it copies may change right after.
+        var early: String?
+        if let command, !isTargetAlone {
+            let launch = await manager.queueLaunch(command, environment: environment, checkout: checkout, project: project)
+            early = await passKey(command, base: base, head: head, environment: launch.environment, checkout: checkout, project: project)
+        }
+        let setup = await manager.setUpQueueCheckout(checkout, project: project)
         for notice in setup.notices { Self.logger.notice("Merge queue setup: \(notice, privacy: .public)") }
         if let command = setup.command {
             let log = logs.appending(path: "setup.log")
-            let end = try await runCommand(command, environment: environment, run.project, checkout: checkout, log: log)
+            let end = try await runCommand(command, environment: environment, project, checkout: checkout, log: log)
             let result = await Self.check(end, kind: .setup, what: "The worktree setup", log: log)
             guard case .passed = result else { return result }
         }
-        guard let command = run.approval.verify, !isVerified else { return .passed }
+        guard let command else { return .passed }
         let log = logs.appending(path: "verify.log")
-        let end = try await runCommand(command, environment: environment, run.project, checkout: checkout, log: log)
+        // The very environment the command gets.
+        var launch = await manager.queueLaunch(command, environment: environment, checkout: checkout, project: project)
+        let keyed = launch.environment
+        func keyNow() async -> String? {
+            guard (try? await worktrees.isExactly(head, in: checkout)) == true else { return nil }
+            return await passKey(command, base: base, head: head, environment: keyed, checkout: checkout, project: project)
+        }
+        var key: String?
+        if let early, await keyNow() == early { key = early }
+        if let key, queues[id]?.record.passes?.holds(key, claimedBase: verifiedBase, base: base, at: now()) == true {
+            await Self.append("Percolator: this work passed before with nothing changed since, so the checks didn't run again.\n", to: log)
+            return .passed
+        }
+        // "It passed on this very base" is what no pass vouches for any more: told so, a command would find nothing to check.
+        let claimedBase = verifiedBase == base ? nil : verifiedBase
+        launch.environment["PERCOLATOR_QUEUE_VERIFIED_BASE"] = claimedBase ?? ""
+        let end = try await runCommand(launch, checkout: checkout, log: log)
         let result = await Self.check(end, kind: .verify, what: "The checks", log: log)
+        switch result {
+        case .passed:
+            // Only when nothing it depends on changed while it ran.
+            if let key, await keyNow() == key {
+                try Task.checkCancellation()
+                try remember(MergeQueuePass(key: key, claimedBase: claimedBase, at: started), in: id)
+            }
+        case .failed:
+            if let key { try change(id) { record, _ in record.passes?.forget(key) } }
+        case .couldNotRun: break
+        }
         return result
+    }
+
+    /// Adds `line` to a log an earlier run of the entry may have left.
+    private static func append(_ line: String, to log: URL) async {
+        await BlockingIO.runToCompletion {
+            try? FileManager.default.createDirectory(
+                at: log.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let file = open(log.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o600)
+            guard file >= 0 else { return }
+            try? FileHandle(fileDescriptor: file, closeOnDealloc: true).write(contentsOf: Data(line.utf8))
+        }
     }
 
     private static func check(_ end: StallWatch.End, kind: MergeQueueFailure.Kind, what: String, log: URL) async -> Check {
@@ -311,7 +364,11 @@ extension MergeQueue {
 
     /// Runs `command` to its end and leaves nothing of it running. Throws when cancelled or when it can't be started.
     private func runCommand(_ command: String, environment: [String: String], _ project: Project, checkout: URL, log: URL) async throws -> StallWatch.End {
-        let launch = await manager.queueLaunch(command, environment: environment, checkout: checkout, project: project)
+        try await runCommand(
+            await manager.queueLaunch(command, environment: environment, checkout: checkout, project: project), checkout: checkout, log: log)
+    }
+
+    private func runCommand(_ launch: SessionManager.QueueLaunch, checkout: URL, log: URL) async throws -> StallWatch.End {
         let queued = QueueCommand(
             executable: launch.executable, arguments: launch.arguments, environment: launch.environment, directory: launch.directory, log: log)
         await host.prioritize(checkout.path, Self.priorityMinutes)
@@ -349,7 +406,7 @@ extension MergeQueue {
     func runLanded(_ command: String, _ entry: MergeQueueEntry, _ project: Project) async throws -> String? {
         let landed = entry.head ?? entry.commit
         let checkout = try await prepareCheckout(project, at: landed)
-        let environment = ["PERCOLATOR_QUEUE_BASE": entry.base ?? "", "PERCOLATOR_QUEUE_HEAD": landed, "PERCOLATOR_QUEUE_VERIFIED_BASE": ""]
+        let environment = ["PERCOLATOR_QUEUE_BASE": entry.base ?? "", "PERCOLATOR_QUEUE_HEAD": landed, "PERCOLATOR_QUEUE_VERIFIED_BASE": "", "PERCOLATOR_QUEUE_CACHE": ""]
         let end = try await runCommand(
             command, environment: environment, project, checkout: checkout, log: logs(entry.id, in: project.id).appending(path: "landed.log"))
         switch end {

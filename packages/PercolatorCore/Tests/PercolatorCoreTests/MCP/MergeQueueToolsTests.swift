@@ -38,7 +38,7 @@ import PercolatorProtocol
     /// Codex reads only the description: the command's contract is there, the target checked alone included.
     @Test func theDescriptionStatesTheVerifyContract() {
         let text = MergeQueueTools.submit.description
-        for part in ["PERCOLATOR_QUEUE_BASE equals PERCOLATOR_QUEUE_HEAD", "run everything", "PERCOLATOR_QUEUE_VERIFIED_BASE", "75 means it could not run"] {
+        for part in ["PERCOLATOR_QUEUE_BASE equals PERCOLATOR_QUEUE_HEAD", "run everything", "PERCOLATOR_QUEUE_VERIFIED_BASE", "PERCOLATOR_QUEUE_CACHE", "75 means it could not run"] {
             #expect(text.contains(part), "\(part)")
         }
     }

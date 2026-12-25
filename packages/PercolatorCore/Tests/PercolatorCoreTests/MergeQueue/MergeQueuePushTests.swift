@@ -299,9 +299,9 @@ import Testing
         #expect(await rig.pump(.seconds(2)) { await next.state(of: entry) == .landed })
         await next.waitUntilIdle(rig.project.id)
         let landed = try #require(await next.entry(entry.id, in: rig.project.id))
-        // Landed by the push of the first daemon, or verified and pushed again.
+        // Landed by the push of the first daemon, or pushed again: what passed there isn't checked twice.
         #expect(landed.pushes == (lands ? 1 : 2))
-        #expect(rig.runs.count == (lands ? 1 : 2))
+        #expect(rig.runs.count == 1)
         #expect(try await rig.log() == ["a", "init"])
         #expect(try await rig.revision("HEAD", in: rig.checkout(session)) == (try await rig.tip()))
     }

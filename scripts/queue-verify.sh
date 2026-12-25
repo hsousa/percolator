@@ -6,7 +6,8 @@
 #   scripts/queue-verify.sh                          the checked-out commit against its merge-base with origin/main
 #   scripts/queue-verify.sh --verified-base <ref>    it passed on <ref> before a rebase without conflicts: only what main's
 #                                                    commits since then and the branch can have broken together
-# In the queue, from its environment: PERCOLATOR_QUEUE_BASE, PERCOLATOR_QUEUE_HEAD, PERCOLATOR_QUEUE_VERIFIED_BASE.
+# In the queue, from its environment: PERCOLATOR_QUEUE_BASE, PERCOLATOR_QUEUE_HEAD, PERCOLATOR_QUEUE_VERIFIED_BASE,
+# PERCOLATOR_QUEUE_CACHE.
 #
 # Lanes (affected-packages.sh):
 #   base == head         everything (main alone is checked: is main itself broken?), stored results ignored
@@ -24,8 +25,10 @@
 # The shims can do this too (XCSLOT_RERUN_FAILED, #1602), but the installed ones may be older than this branch: #1606.
 # Script tests and --host run once more as a whole. A hung run (124) never does. Flakes go to `flakes.log`.
 #
-# Results: `$(git rev-parse --git-common-dir)/ptr-verify/<tree>-<toolchain>/<lane>`, shared by every worktree, so a rerun
-# resumes and nothing the queue resets or replaces loses them. The key is the exact tree: any changed file is a new one.
+# Results: `ptr-verify/<tree>-<toolchain>/<lane>` in $PERCOLATOR_QUEUE_CACHE, the queue's own folder for them (#1603); in a
+# session, for main alone and under a Percolator without it (26.6 beta 9), in `$(git rev-parse --git-common-dir)`, shared by
+# every worktree. So a rerun resumes and nothing the queue resets or replaces loses them. The key is the exact tree: any
+# changed file is a new one.
 # Beside them `<lane>.log` of a failed lane. Untouched for 7 days: deleted.
 #
 # Prints a line per lane and what failed last (the queue hands the session the end of the output). No heartbeat: the queue
@@ -42,25 +45,26 @@ verified=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --verified-base) [[ -n "${2:-}" ]] || die "--verified-base takes a commit"; verified=$2; shift 2 ;;
-    -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,37p' "$0"; exit 0 ;;
     *) die "unknown argument $1" ;;
   esac
 done
 
 root=$(git rev-parse --show-toplevel) && cd "$root" || die "not in a git checkout"
 head=$(git rev-parse --verify --quiet 'HEAD^{commit}') || die "no commit checked out"
-in_queue=0
+in_queue=0 cache=""
 if [[ -n "${PERCOLATOR_QUEUE_BASE:-}${PERCOLATOR_QUEUE_HEAD:-}" ]]; then
   in_queue=1
   base=$(git rev-parse --verify --quiet "${PERCOLATOR_QUEUE_BASE:-}^{commit}") || die "PERCOLATOR_QUEUE_BASE is no commit here"
   wanted=$(git rev-parse --verify --quiet "${PERCOLATOR_QUEUE_HEAD:-}^{commit}") || die "PERCOLATOR_QUEUE_HEAD is no commit here"
   [[ "$wanted" == "$head" ]] || die "checked out ${head:0:9}, not PERCOLATOR_QUEUE_HEAD ${wanted:0:9}"
   verified=${PERCOLATOR_QUEUE_VERIFIED_BASE:-}
+  cache=${PERCOLATOR_QUEUE_CACHE:-}
 else
   base=$(git merge-base HEAD origin/main) || die "no merge-base with origin/main"
 fi
 # The lanes test the queue and this script too: none of it reaches them.
-unset PERCOLATOR_QUEUE_BASE PERCOLATOR_QUEUE_HEAD PERCOLATOR_QUEUE_VERIFIED_BASE
+unset PERCOLATOR_QUEUE_BASE PERCOLATOR_QUEUE_HEAD PERCOLATOR_QUEUE_VERIFIED_BASE PERCOLATOR_QUEUE_CACHE
 git merge-base --is-ancestor "$base" "$head" || die "${base:0:9} is not an ancestor of ${head:0:9}"
 
 # No change the commit lacks: it would be tested and never land. (Ignored files are build output here, never read by tests.)
@@ -111,7 +115,7 @@ done <<< "$lanes"
 
 toolchain=$({ sw_vers -buildVersion; xcodebuild -version; } 2> /dev/null | shasum | cut -c1-8)
 common=$(git rev-parse --path-format=absolute --git-common-dir) && [[ -n "$common" ]] || die "no git directory"
-store="$common/ptr-verify"
+store="${cache:-$common}/ptr-verify"
 tree=$(git rev-parse 'HEAD^{tree}') || die "no tree"
 results="$store/$tree-$toolchain"
 mkdir -p "$results" || die "can't write $results"

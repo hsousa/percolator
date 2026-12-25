@@ -18,6 +18,9 @@ struct MergeQueueLink: Sendable {
     var checkout: @Sendable (ProjectID) async -> (path: String, isWorking: Bool)?
     /// Whether the worktree was removed.
     var remove: @Sendable (ProjectID, Removal) async -> Bool
+    /// Deletes the verify command's own folder unless the queue works (`true`: and only after `idleLimit` without use);
+    /// whether something was deleted.
+    var removeCache: @Sendable (ProjectID, Bool) async -> Bool
     /// The project's removal committed (true) or failed (false: the queue goes on).
     var projectRemoval: @Sendable (ProjectID, Bool) async -> Void
     enum Hold: Sendable { case none, waiting, pushing }
@@ -103,10 +106,12 @@ extension SessionManager {
         return (setup.command, notices)
     }
 
+    typealias QueueLaunch = (executable: URL, arguments: [String], environment: [String: String], directory: URL)
+
     /// How a command runs in the queue's worktree: like a worktree teardown, never taking the screen for UI tests.
     func queueLaunch(
         _ command: String, environment: [String: String], checkout: URL, project: Project
-    ) async -> (executable: URL, arguments: [String], environment: [String: String], directory: URL) {
+    ) async -> QueueLaunch {
         let session = queueSession(project, checkout: checkout)
         var extra = Self.setupEnvironment(session: session, project: project)
         extra["PERCOLATOR_SESSION_ID"] = ""

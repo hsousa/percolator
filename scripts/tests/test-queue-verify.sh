@@ -9,7 +9,7 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
 work=$(cd -- "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$work"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null PERCOLATOR_VERIFY_POLL=0.05
-unset PERCOLATOR_QUEUE_BASE PERCOLATOR_QUEUE_HEAD PERCOLATOR_QUEUE_VERIFIED_BASE PERCOLATOR_VERIFY_JOBS
+unset PERCOLATOR_QUEUE_BASE PERCOLATOR_QUEUE_HEAD PERCOLATOR_QUEUE_VERIFIED_BASE PERCOLATOR_QUEUE_CACHE PERCOLATOR_VERIFY_JOBS
 export CONTROL="$work/control" CALLS="$work/calls"
 mkdir -p "$CONTROL" "$work/bin"
 export PATH="$work/bin:$PATH"
@@ -29,7 +29,7 @@ for argument in "$@"; do
   previous=$argument
 done
 echo "$name $*" | sed -E 's# (--event-stream-output-path|-resultBundlePath) [^ ]+##' >> "$CALLS"
-[[ -z "${PERCOLATOR_QUEUE_BASE+x}${PERCOLATOR_QUEUE_HEAD+x}${PERCOLATOR_QUEUE_VERIFIED_BASE+x}" ]] || echo "leaked the queue's environment" >> "$CALLS"
+[[ -z "${PERCOLATOR_QUEUE_BASE+x}${PERCOLATOR_QUEUE_HEAD+x}${PERCOLATOR_QUEUE_VERIFIED_BASE+x}${PERCOLATOR_QUEUE_CACHE+x}" ]] || echo "leaked the queue's environment" >> "$CALLS"
 started() { echo '{"kind":"event","payload":{"kind":"runStarted"}}' >> "$stream"; }
 ended() { echo '{"kind":"event","payload":{"kind":"runEnded"}}' >> "$stream"; }
 # ran <id> <name> [bad|known|warning]
@@ -118,6 +118,17 @@ check "another worktree uses the same results" $([[ $rc -eq 0 && ! -s "$CALLS" ]
 git -C "$repo" worktree remove --force "$work/other"
 FAKE_XCODE=28.0 queue "$main"
 check "another Xcode doesn't use them" $([[ $rc -eq 0 && $(grep -c . "$CALLS") -eq 3 ]]; echo $?)
+
+# The queue's own folder (#1603); without one (an older Percolator), every case above and below.
+common=$(g rev-parse --path-format=absolute --git-common-dir)
+mkdir "$work/cache"; reset
+PERCOLATOR_QUEUE_CACHE="$work/cache" queue "$main"
+check "with a folder from the queue, a session's results don't count" $([[ $rc -eq 0 && $(grep -c . "$CALLS") -eq 3 ]]; echo $?)
+rm -rf "$common/ptr-verify"; : > "$CALLS"
+PERCOLATOR_QUEUE_CACHE="$work/cache" queue "$main"
+check "... its own do, and nothing goes to the git folder" $([[ $rc -eq 0 && ! -s "$CALLS" && ! -e "$common/ptr-verify" ]]; echo $?)
+(cd "$repo" && PERCOLATOR_QUEUE_CACHE="$work/cache" scripts/queue-verify.sh) > "$work/out" 2>&1; rc=$?
+check "outside the queue the variable is ignored" $([[ $rc -eq 0 && $(grep -c . "$CALLS") -eq 3 && -d "$common/ptr-verify" ]]; echo $?)
 change $slots; reset; queue "$main"
 check "a changed file is another tree: everything runs again" $([[ $rc -eq 0 && $(grep -c . "$CALLS") -eq 3 ]]; echo $?)
 

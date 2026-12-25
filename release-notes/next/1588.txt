@@ -1,0 +1,1 @@
+INTERNAL: ADR 0061: the daemon lands branches through a merge queue. (#1588)

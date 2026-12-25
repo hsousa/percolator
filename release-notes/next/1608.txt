@@ -1,0 +1,1 @@
+FIXED: Your own simulator services now apply in worktree sessions too. (#1608)

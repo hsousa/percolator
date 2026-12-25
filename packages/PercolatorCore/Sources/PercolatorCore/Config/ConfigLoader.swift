@@ -88,8 +88,9 @@ public struct ConfigLoader: Sendable {
     /// a project without repo layers); `layers` are the raw per-file configs this same read produced.
     /// `approvedClaudeFiles` (`Project.trustedClaudeFiles`) gates the Claude files found in `claudeRoot` (the workspace a
     /// status is asked for; nil = the repo root, else `userSettingsRoot`), separately from the config hash (#1271).
+    /// `localRoot`: the folder of `.percolator.local.json` when it isn't `repositoryRoot` (`readLayers(checkout:projectRoot:)`).
     public func loadWithTrust(
-        repositoryRoot: URL?, localLayer: LocalLayer = .repo, approvedHash: String?, userSettings: ProjectUserSettings? = nil,
+        repositoryRoot: URL?, localRoot: URL? = nil, localLayer: LocalLayer = .repo, approvedHash: String?, userSettings: ProjectUserSettings? = nil,
         userSettingsRoot: URL? = nil, approvedClaudeFiles: [TrustItem]? = nil, claudeRoot: URL? = nil
     ) -> (config: ResolvedConfig, issues: [ConfigIssue], trust: Trust, layers: ConfigLayers) {
         var issues: [ConfigIssue] = []
@@ -110,14 +111,14 @@ public struct ConfigLoader: Sendable {
             layers.append(Layer(path: Self.userSettingsSource, name: Self.userSettingsSource, gate: .none, config: config))
         }
         var approvedLocalHash: String?
-        if let repositoryRoot {
+        if let localRoot = repositoryRoot.map({ localRoot ?? $0 }) {
             var gate = LayerGate.shared
             if case .person(let hash) = localLayer {
                 gate = .local
                 approvedLocalHash = hash
             }
             layers.append(readLayer(
-                repositoryRoot.appending(path: Self.localFileName), repositoryRoot: repositoryRoot, gate: gate, issues: &fileIssues
+                localRoot.appending(path: Self.localFileName), repositoryRoot: localRoot, gate: gate, issues: &fileIssues
             ))
         }
         issues += fileIssues + userIssues
@@ -198,6 +199,7 @@ public struct ConfigLoader: Sendable {
         resolved.worktreeSetup.withheldCommand = withheldWorktreeCommand && resolved.worktreeSetup.command == nil
         // A launch judges its own workspace against these (the Claude provider's launch).
         resolved.approvedClaudeProjectFiles = approvedClaudeFiles ?? []
+        resolved.localSimulatorServices = raw.local?.simulators?.services ?? [:]
         return (resolved, issues, trust, files)
     }
 
@@ -216,6 +218,12 @@ public struct ConfigLoader: Sendable {
 
     public func readLayers(repositoryRoot: URL?) -> ConfigLayers {
         loadWithTrust(repositoryRoot: repositoryRoot, approvedHash: nil).layers
+    }
+
+    /// The layers of one checkout of a git project: its own `.percolator.json`, and the person's `.percolator.local.json`
+    /// from the project root (git-excluded, so a worktree never gets one, #1608).
+    func readLayers(checkout: URL, projectRoot: URL) -> ConfigLayers {
+        loadWithTrust(repositoryRoot: checkout, localRoot: projectRoot, approvedHash: nil).layers
     }
 
     /// The `ConfigIssue.file` of a problem in `Project.userSettings`.

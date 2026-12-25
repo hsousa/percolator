@@ -224,6 +224,9 @@ public struct ResolvedConfig: Sendable, Equatable {
     /// `simulators.services` merged per id over every layer (#1322, ADR 0045): the overrides of the built-in defaults the
     /// checkout's private simulators run with (`SimulatorServiceSettings`).
     public var simulatorServices: [String: Bool]
+    /// What `.percolator.local.json` alone sets of them: it reaches every checkout of the project (#1608), so a change
+    /// counts also where the merge above hides it.
+    public var localSimulatorServices: [String: Bool] = [:]
     /// `panels` (ADR 0058) merged over the layers read, by panel name. A project's own layers are `ProjectSettings.panels`:
     /// only the global read's is used (`HostSettings.panelRefresh|panelEvery|panelProps`).
     public var panels: [String: PanelSettings]

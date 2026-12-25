@@ -250,9 +250,11 @@ extension SessionManager {
         let result = await projectSettings.refreshReportingPrevious(id)
         // Not in `Project.settings`: compared on its own (#1322). Off this path: it runs xcslot per private simulator, and
         // agents mustn't wait for it (`SimulatorServicesSync.stop` refuses it once the daemon stops).
-        if let previous = result.previous, let hook = simulatorServicesChanged, !shuttingDown,
-           await previous.simulatorServices != projectSettings.lastConfig(id)?.simulatorServices {
-            Task { await hook(id) }
+        if let previous = result.previous, let hook = simulatorServicesChanged, !shuttingDown {
+            let now = await projectSettings.lastConfig(id)
+            if previous.simulatorServices != now?.simulatorServices || previous.localSimulatorServices != now?.localSimulatorServices {
+                Task { await hook(id) }
+            }
         }
         // Trust may have moved without a setting changing.
         await mergeQueue?.configChanged(id)

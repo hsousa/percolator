@@ -214,7 +214,7 @@ A project's `.claude/settings.json` and `.mcp.json` are approved on their own. P
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `services` | object of booleans | Maps a simulator service to `true` (keep running) or `false` (turn off) on a checkout's private simulators. Unset uses the default: on when one of the project's entitlements needs the service (push notifications excepted), else the built-in default. Merged per service across all layers. Change them in Settings > Simulators > Simulator services. |
+| `services` | object of booleans | Maps a simulator service to `true` (keep running) or `false` (turn off) on a checkout's private simulators. Unset uses the default: on when one of the project's entitlements needs the service (push notifications excepted), else the built-in default. Merged per service across all layers. A worktree uses its own `.percolator.json` and the project root's `.percolator.local.json`. Change them in Settings > Simulators > Simulator services. |
 
 ## Attachments
 

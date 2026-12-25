@@ -162,6 +162,7 @@ Percolator doesn't run the command again for work it has just checked, for examp
 - The target branch's commit, and the commits on top of it with their files, messages and authors.
 - macOS, Xcode and the command's environment variables.
 - The project's worktree setup, the files it copies in, and the build output it wipes.
+- The simulator services set in the global config and in the project root's `.percolator.local.json`.
 
 The log then says that the checks didn't run again. The command also doesn't run if the agent says it ran it on exactly this commit and the target branch hasn't moved. A check of the target branch alone always runs. If that check fails, Percolator forgets every earlier pass and deletes the results your command kept.
 

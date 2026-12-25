@@ -100,7 +100,7 @@ import Testing
             icloud on (.percolator.json) iCloud: iCloud doesn't sync. Off saves about 3000 MB.
             icloud.cloudkit on (.percolator.json) CloudKit: CloudKit fails. Not in this runtime: com.apple.cloudd.
             siri off (default) Siri: Siri doesn't answer.
-            health off (.percolator.local.json) Health: HealthKit fails.
+            health off (the project folder's .percolator.local.json, which wins over .percolator.json) Health: HealthKit fails.
             safari on (global config) Safari: Safari history doesn't run.
             The checkout's entitlements suggest keeping (suggestions only; pass them to keep):
               health: com.apple.developer.healthkit in App/App.entitlements

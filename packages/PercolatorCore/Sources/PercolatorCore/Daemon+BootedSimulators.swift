@@ -117,7 +117,7 @@ extension Daemon {
             booted: booted, eviction: eviction, idle: idle, keeper: keeper, services: services, abandoned: abandoned)
     }
 
-    /// A checkout's `simulators.services` (#1322) over its entitlements (#1517): read from its own files when it is a git
+    /// A checkout's `simulators.services` (#1322) over its entitlements (#1517): its own shared file and the project root's local one (#1608) when it is a git
     /// project's root, its merge queue's worktree or one of its unarchived sessions' checkouts; the global config alone for a non-git project's; nil
     /// (left alone) otherwise, and while its folder is gone.
     static func serviceSettings(
@@ -139,7 +139,7 @@ extension Daemon {
                 guard let owner, isFolder(worktree) else { return nil }
                 let checkout = URL(fileURLWithPath: worktree, isDirectory: true)
                 return SimulatorServiceSettings(
-                    layers: loader.readLayers(repositoryRoot: owner.isGitRepository ? checkout : nil),
+                    checkout: checkout, of: owner, loader: loader,
                     entitlements: entitlements.found(in: checkout, look: look).turnedOn)
             }
         }

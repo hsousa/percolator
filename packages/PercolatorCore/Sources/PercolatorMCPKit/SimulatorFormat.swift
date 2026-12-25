@@ -121,7 +121,7 @@ enum SimulatorFormat {
             service.entitlement.map { "entitlement: \(sanitized($0.key, max: 200)) in \(sanitized($0.file, max: 200))" } ?? "entitlement"
         case .global: "global config"
         case .shared: ".percolator.json"
-        case .local: ".percolator.local.json"
+        case .local: "the project folder's .percolator.local.json, which wins over .percolator.json"
         }
     }
 

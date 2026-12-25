@@ -103,7 +103,7 @@ import Testing
     // MARK: Again
 
     enum Change: CaseIterable {
-        case message, files, base, command, environment, shellLikeName, setupCommand, copiedFile, copiedDuringSetup, wipe, age, clockSetBack
+        case message, files, base, command, environment, shellLikeName, setupCommand, copiedFile, copiedDuringSetup, wipe, simulatorServices, age, clockSetBack
     }
 
     @Test(arguments: Change.allCases) func whateverMayMakeItStaleRunsTheChecksAgain(_ change: Change) async throws {
@@ -128,6 +128,8 @@ import Testing
         // The same command as before, which now finds a reason to write another `.env`, after the first look at it.
         case .copiedDuringSetup: try rig.touch("rewrite")
         case .wipe: try GitFixture.write(#"{"worktrees": {"reuse": {"wipe": ["stale/**"]}}}"#, to: ".percolator.json", in: rig.f.repo)
+        case .simulatorServices:
+            try GitFixture.write(#"{"simulators": {"services": {"health": true}}}"#, to: ".percolator.local.json", in: rig.f.repo)
         case .age: rig.date.value += MergeQueuePasses.lifetime
         case .clockSetBack: rig.date.value -= 1
         }

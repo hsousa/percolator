@@ -3,7 +3,7 @@ import PercolatorProtocol
 import SlotsClient
 
 /// `simulators.services` resolved for one checkout (ADR 0045, #1322): per id, the last layer that sets it wins (global
-/// `config.json` -> the checkout's `.percolator.json` -> its `.percolator.local.json`) over what the checkout's
+/// `config.json` -> the checkout's `.percolator.json` -> the project root's `.percolator.local.json`, #1608) over what the checkout's
 /// entitlements turn on (ADR 0059, #1517), over the built-in defaults of `SlotsSimServices`; a subgroup nobody sets
 /// follows its group.
 struct SimulatorServiceSettings: Sendable, Equatable {
@@ -24,6 +24,14 @@ struct SimulatorServiceSettings: Sendable, Equatable {
     init(overrides: [String: Bool] = [:], sources: [String: Source] = [:]) {
         self.overrides = overrides
         self.sources = sources
+    }
+
+    /// `checkout`'s set, read now: a non-git project has the global layer only.
+    init(checkout: URL, of project: Project, loader: ConfigLoader, entitlements: [String: Entitlement]) {
+        let layers = project.isGitRepository
+            ? loader.readLayers(checkout: checkout, projectRoot: URL(fileURLWithPath: project.path, isDirectory: true))
+            : loader.readLayers(repositoryRoot: nil)
+        self.init(layers: layers, entitlements: entitlements)
     }
 
     /// From a checkout's raw layers (`ConfigLoader.readLayers`) and what its entitlements turn on

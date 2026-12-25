@@ -238,7 +238,8 @@ private struct BootedB2Simctl: SimctlRunning {
         }
     }
 
-    /// A worktree session's checkout reads its own files; the periodic look pushes them to its simulator.
+    /// A worktree session's checkout reads its own shared file under the project root's local one (#1608), never a local file
+    /// of its own; the periodic look pushes the set to its simulator and `simulator.services` answers the same.
     @Test func aWorktreeSessionsSimulatorGetsItsOwnCheckoutsSet() async throws {
         try await run { rig in
             let project = try #require(await rig.daemon.manager.store.session(rig.session)?.projectID)
@@ -247,16 +248,55 @@ private struct BootedB2Simctl: SimctlRunning {
             let stored = try #require(await rig.daemon.manager.store.session(created.id))
             let owner = try #require(await rig.daemon.manager.store.project(project))
             let worktree = CheckoutEnvironment.checkout(session: stored, project: owner).worktree
-            try #"{"simulators": {"services": {"siri": true}}}"#.write(
-                to: URL(fileURLWithPath: worktree).appending(path: ".percolator.local.json"), atomically: true, encoding: .utf8)
+            let folder = URL(fileURLWithPath: worktree, isDirectory: true)
+            for (file, services) in [
+                (folder.appending(path: ".percolator.json"), #"{"siri": true, "photos": true}"#),
+                (folder.appending(path: ".percolator.local.json"), #"{"spotlight": true}"#),
+                (rig.repo.appending(path: ".percolator.local.json"), #"{"health": true, "photos": false}"#),
+            ] {
+                try #"{"simulators": {"services": \#(services)}}"#.write(to: file, atomically: true, encoding: .utf8)
+            }
             rig.registry.update { state in
                 state.sims.append(FakeSimRegistry.sim("W1", worktree: worktree, name: "ptr-p-w1", state: "Shutdown", servicesOff: SlotsSimServices.defaultOff))
             }
             await rig.daemon.simulatorServices.syncAll()
-            let w1 = rig.registry.sims.first { $0.udid == "W1" }
-            #expect(w1?.servicesOff?.contains("siri") == false)
-            // The root checkout's file has no such key: its simulator keeps the built-in set.
-            #expect(rig.b2?.servicesOff == SlotsSimServices.defaultOff)
+            let off = try #require(rig.registry.sims.first { $0.udid == "W1" }?.servicesOff)
+            #expect(!off.contains("siri") && !off.contains("health"))
+            #expect(off.contains("photos") && off.contains("spotlight"))
+            guard case .simulatorServices(let state) = try await rig.client.request(
+                .simulatorServices(SimulatorServicesParams(sessionID: created.id))) else {
+                Issue.record("no services answer")
+                return
+            }
+            let sources = Dictionary(uniqueKeysWithValues: state.services.map { ($0.id, $0.source) })
+            #expect(sources["siri"] == .shared && sources["health"] == .local && sources["photos"] == .local)
+            #expect(sources["spotlight"] == .builtIn)
+            // The root checkout has the local file too, not the worktree's shared one.
+            let root = try #require(rig.b2?.servicesOff)
+            #expect(!root.contains("health") && root.contains("siri"))
+        }
+    }
+
+    /// #1608: the root's local file reaches a worktree at once, also when the root's own merge stays the same.
+    @Test func aLocalFileChangeTheRootsSharedFileHidesStillReachesAWorktree() async throws {
+        try await run { rig in
+            let manager = rig.daemon.manager
+            let project = try #require(await manager.store.session(rig.session)?.projectID)
+            let created = try await manager.createSession(
+                SessionCreateParams(projectID: project, name: "wt", workspace: .newWorktree(branch: nil, baseRef: nil))).session
+            let stored = try #require(await manager.store.session(created.id))
+            let owner = try #require(await manager.store.project(project))
+            let worktree = CheckoutEnvironment.checkout(session: stored, project: owner).worktree
+            let services = #"{"simulators": {"services": {"siri": true}}}"#
+            try services.write(to: rig.repo.appending(path: ".percolator.json"), atomically: true, encoding: .utf8)
+            await manager.configFilesChanged(project)
+            #expect(await waitFor { rig.b2?.servicesOff?.contains("siri") == false })
+            rig.registry.update { state in
+                state.sims.append(FakeSimRegistry.sim("W1", worktree: worktree, name: "ptr-p-w1", state: "Shutdown", servicesOff: SlotsSimServices.defaultOff))
+            }
+            try services.write(to: rig.repo.appending(path: ".percolator.local.json"), atomically: true, encoding: .utf8)
+            await manager.configFilesChanged(project)
+            #expect(await waitFor { rig.registry.sims.first { $0.udid == "W1" }?.servicesOff?.contains("siri") == false })
         }
     }
 

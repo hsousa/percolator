@@ -30,12 +30,11 @@ extension RequestHandler {
         try Self.validateFeatures(requires)
         let root = URL(fileURLWithPath: worktree, isDirectory: true)
         let loader = manager.configs.loader
-        let layersRoot = project.isGitRepository ? root : nil
         let scanner = simulatorServices.entitlements
         let found = await BlockingIO.runToCompletion { scanner.found(in: root, look: .full) }
         let entitled = found.turnedOn
         let before = await BlockingIO.runToCompletion {
-            SimulatorServiceSettings(layers: loader.readLayers(repositoryRoot: layersRoot), entitlements: entitled)
+            SimulatorServiceSettings(checkout: root, of: project, loader: loader, entitlements: entitled)
         }
         var written: String?
         if !set.isEmpty || !unset.isEmpty {
@@ -55,7 +54,7 @@ extension RequestHandler {
             written = file.path
         }
         let after = await BlockingIO.runToCompletion {
-            SimulatorServiceSettings(layers: loader.readLayers(repositoryRoot: layersRoot), entitlements: entitled)
+            SimulatorServiceSettings(checkout: root, of: project, loader: loader, entitlements: entitled)
         }
         let devices = await simulatorServices.sync(worktree: worktree, settings: after)
         let off = after.off

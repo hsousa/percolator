@@ -181,13 +181,14 @@ extension WorktreeService {
 
 extension SessionManager {
     /// What a verify command started with `environment` depends on beside the work, as text to compare: macOS, the Xcodes,
-    /// the environment, which build output its worktree keeps, and the worktree setup with the files it brings from the
+    /// the environment, which build output its worktree keeps, the services its simulators run, and the worktree setup with the files it brings from the
     /// project folder. What is left out (other tools' versions, what is inside a linked folder) is why a pass expires. nil:
     /// the project's files couldn't be listed.
     func queueSurroundings(_ environment: [String: String], project: Project) async -> [String]? {
         let config = await configs.config(for: project)
         let setup = config.worktreeSetup
         let root = URL(fileURLWithPath: project.path, isDirectory: true)
+        let loader = configs.loader
         // The refused ones are never copied (`copyAndLink`).
         let globs = setup.copy.filter { WorktreeSetupFiles.refusal(of: $0) == nil }
         guard let copied = try? await worktrees.ignoredFiles(repository: root, globs: globs) else { return nil }
@@ -199,6 +200,11 @@ extension SessionManager {
             parts += ["env"] + config.env.sorted { $0.key < $1.key }.flatMap { [$0.key, $0.value] }
             parts += ["setup", setup.command ?? "", "\(setup.withheldCommand)"] + ["copy"] + setup.copy + ["link"] + setup.link
             parts += ["wipe"] + config.worktreeReuse.wipe
+            // What its simulators run beside the commits' own shared file and entitlements (#1608).
+            let layers = loader.readLayers(repositoryRoot: root)
+            for (name, layer) in [("global", layers.global), ("local", layers.local)] {
+                parts += ["simulators", name] + (layer?.simulators?.services ?? [:]).sorted { $0.key < $1.key }.flatMap { [$0.key, "\($0.value)"] }
+            }
             parts += (copied.sorted() + setup.link).map { QueueSurroundings.identity(of: root.appending(path: $0)) }
             return parts
         }

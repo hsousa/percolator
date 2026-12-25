@@ -23,7 +23,6 @@ The merge queue's two commands (`.percolator.json` `mergeQueue`), also what `/pt
 - Evidence, measured with Xcode 27.3 / Swift 6.4: `swift test --filter <no match>` and `xcodebuild -only-testing:<no match>` exit 0. `--event-stream-output-path` appends one runStarted…runEnded per test target, a crashed target has no runEnded, and issues outside any test have no `testID`. A result bundle marks every test that was running at a crash as failed with "Crash: …". `swift test` failing hides nothing of the iOS build after it, but the lane's exit code does: the rerun ends with `test.sh <pkg> --build`.
 - Warnings only show when a file compiles, so a cold build lists all of the repo's and a warm one the changed files'. The script touches the files that warned, so the next run compiles them again; what an earlier `build.sh` alone showed stays unseen until the queue builds.
 - Stall rule: the queue ends a command after 30 min without output unless xcslot has a ticket, waiting or running, whose worktree is the queue's. Builds and tests always have one, also while they wait. `xcslot` gives up after `XCSLOT_MAX_WAIT` (60 min): exit 75, the queue tries again.
-- `integrate-lock.sh` is a stub: the lock (#838) is gone; it sends a session that began with the old `/ptr:done` on to the new one and frees a lock it still holds. Delete it once no such session is left.
 - `queue-landed.sh`: marks in `<common git dir>/ptr-landed/`.
 
 ## Gatekeeper (#460)

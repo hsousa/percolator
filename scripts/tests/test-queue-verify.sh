@@ -361,13 +361,6 @@ g update-ref refs/remotes/origin/main "$main"
 session --bogus
 check "an unknown argument: exit 2" $([[ $rc -eq 2 ]]; echo $?)
 
-# The stub for sessions that began with the lock's /ptr:done.
-mkdir -p "$repo/.git/ptr-integrate"; touch "$repo/.git/ptr-integrate/held"
-(cd "$repo" && "$here/../integrate-lock.sh" status) > "$work/out" 2>&1; rc=$?
-check "the old lock script: nothing is held, and it names the new way" $([[ $rc -eq 1 ]] && said ".claude/commands/ptr/done.md"; echo $?)
-(cd "$repo" && "$here/../integrate-lock.sh" release) > "$work/out" 2>&1; rc=$?
-check "... release frees a lock taken before" $([[ $rc -eq 0 && ! -e "$repo/.git/ptr-integrate/held" ]]; echo $?)
-
 # This repo's config names the queue's scripts.
 for key in verify landed; do
   command=$(sed -nE "s/.*\"mergeQueue\".*\"$key\": \"([^\"]+)\".*/\\1/p" "$here/../../.percolator.json")

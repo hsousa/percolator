@@ -291,6 +291,29 @@ import PercolatorProtocol
         #expect(Self.groupedModel(collapsed: [Self.work], sessions: busy).runningCount == 1)
     }
 
+    /// #1604: the merge queue's question counts like an agent's, and shows over everything but one.
+    @Test func workWaitingForTheApprovalToLandNeedsThePerson() throws {
+        let quiet = Fixtures.session("quiet", in: Self.beta), busy = Fixtures.session("busy", in: Self.beta, status: .running)
+        var asking = Fixtures.session("asking", in: Self.beta, status: .waiting)
+        asking.agents[0].pendingRequest = PendingRequestSummary(requestID: "r", kind: .question, tool: "AskUserQuestion", detail: "?")
+        let missing = Fixtures.session("missing", in: Self.beta, status: .missing)
+        let sessions = [quiet, busy, asking, missing]
+        func model(_ held: [Session]) -> SidebarModel {
+            SidebarModel(
+                projects: [Self.alpha, Self.beta, Self.gamma, Self.delta], sessions: sessions, layout: Self.grouped, landingApprovals: Set(held.map(\.id)))
+        }
+        func rows(_ model: SidebarModel) -> [SessionID: SidebarModel.Row] {
+            Dictionary(uniqueKeysWithValues: model.sections.flatMap(\.rows).map { ($0.id, $0) })
+        }
+        let plain = rows(model([])), held = rows(model(sessions))
+        #expect(plain.values.filter(\.needsInput).map(\.id) == [asking.id])
+        #expect(held.values.allSatisfy(\.needsInput) && plain[quiet.id] != held[quiet.id])
+        #expect(held[quiet.id]?.glyph == .waitingApproval && held[busy.id]?.glyph == .waitingApproval)
+        #expect(held[asking.id]?.glyph == .waitingQuestion && held[missing.id]?.glyph == .missing)
+        let header = try #require(model([quiet, busy]).items.lazy.compactMap { if case .group(let header) = $0 { header } else { nil } }.first)
+        #expect(header.attentionCount == 3)
+    }
+
     @Test func theAttentionCountCountsPendingSessionsOfTheGroupHomesIncludedArchivedNot() {
         let pending = PendingRequestSummary(requestID: "r", kind: .approval, tool: "Bash", detail: "ls")
         func waiting(_ name: String, in project: Project, status: SessionStatus = .waiting) -> Session {

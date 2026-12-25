@@ -323,7 +323,8 @@ struct SidebarView: View {
         let model = SidebarModel(
             projects: store.projects, sessions: store.sidebarSessions, layout: layout,
             collapsedGroups: scene.collapsedGroupIDs, collapsedProjects: scene.collapsedProjectIDs,
-            collapsedParents: scene.collapsedParentIDs, keeping: scene.archiving, space: space
+            collapsedParents: scene.collapsedParentIDs, keeping: scene.archiving,
+            landingApprovals: store.landingApprovals, space: space
         )
         let sections = Dictionary(model.sections.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let rows = SidebarRow.rows(of: model)

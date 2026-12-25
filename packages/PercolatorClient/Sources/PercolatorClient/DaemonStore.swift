@@ -87,6 +87,9 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     /// sessions it touched.
     @ObservationIgnored let landingCells = ObservedCells<SessionID, SessionLanding?>(empty: nil)
     @ObservationIgnored let consentCells = ObservedCells<SessionID, PendingMergeConsent?>(empty: nil)
+    /// The sessions whose work waits for the person's approval to land (#1604): written only when it changes, so the sidebar
+    /// follows it and no other step of a queue.
+    public internal(set) var landingApprovals: Set<SessionID> = []
     @ObservationIgnored public let mergeConsentDrafts = MergeConsentDrafts()
     /// Why the host's stored projects aren't in `projects` (#1515): from Welcome; nil when they are, or from an older daemon.
     public private(set) var databaseProblem: DatabaseProblem?

@@ -41,6 +41,19 @@ import PercolatorProtocol
         #expect(shown.map(\.hasLog) == [true, false, false])
         #expect(shown.map(\.archivesSession) == [false, false, true])
         #expect(shown.filter(\.isPaused).count == 3)
+        #expect(shown.allSatisfy { $0.pause?.message == nil && $0.pause?.isProblem == false }, "the person's own pause is no problem")
+        var broken = queue
+        broken.pause = MergeQueuePauseInfo(reason: .remote, message: "Couldn't read the remote", at: Self.at)
+        let pause = try #require(SessionLanding(entries[2], in: broken)?.pause)
+        #expect(pause.message == "Couldn't read the remote" && pause.isProblem)
+    }
+
+    /// Held while the daemon can't read how the project lands: there is nothing to approve, so nothing asks for it.
+    @Test func aHoldWithoutARequestAsksForNothing() {
+        let queue = Self.queue([Self.entry("h", "h", held: true)])
+        let landing = SessionLanding(queue.entries[0], in: queue)
+        #expect(landing?.phase == .held && landing?.isRunning == false && landing?.canRemove == true)
+        #expect(store([queue]).landingApprovals.isEmpty)
     }
 
     @Test(arguments: [QueuedLanding.State.landed, .returned, .removed])
@@ -77,6 +90,18 @@ import PercolatorProtocol
         #expect(store.queuedLanding(of: Self.id("a"))?.id == "two")
         store.mergeQueues = [:]
         #expect(store.queuedLanding(of: Self.id("a")) == nil)
+    }
+
+    /// The sidebar follows this set (#1604): only a hold that starts or ends wakes it.
+    @Test func theHeldSessionsAreKeptApart() {
+        let store = store([Self.queue([Self.entry("a", "a", held: true), Self.entry("b", "b")], request: Self.request("r", "a"))])
+        #expect(store.landingApprovals == [Self.id("a")])
+        nonisolated(unsafe) var woken = 0
+        withObservationTracking { _ = store.landingApprovals } onChange: { woken += 1 }
+        store.mergeQueues = [Self.project.id: Self.queue([Self.entry("a", "a", held: true), Self.entry("b", "b", .verifying)], request: Self.request("r", "a"))]
+        #expect(woken == 0)
+        store.mergeQueues = [Self.project.id: Self.queue([Self.entry("a", "a"), Self.entry("b", "b", .verifying)])]
+        #expect(woken == 1 && store.landingApprovals.isEmpty)
     }
 
     /// Another session's change never re-runs this one's row.

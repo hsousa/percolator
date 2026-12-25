@@ -13,6 +13,8 @@ struct MergeQueueHost: Sendable {
     var returned: @Sendable (MergeQueueEntry) async -> MergeQueueDelivery = { _ in .later }
     /// After a landing, the session's checkout already moved: its outcome, its parent. Repeats only when a crash cut it short.
     var landed: @Sendable (MergeQueueEntry) async -> Void = { _ in }
+    /// Says in the session's transcript that its work landed.
+    var announced: @Sendable (MergeQueueEntry) async -> Void = { _ in }
     /// Archive When Landed, asked for: why it was skipped; nil once archived.
     var archive: @Sendable (MergeQueueEntry) async -> String? = { _ in nil }
     /// Shows `notice` in the session's transcript.
@@ -45,6 +47,7 @@ extension MergeQueueHost {
         settings = { [weak manager] in await manager?.landingSettings($0, files: $1) }
         returned = { [weak manager] in await manager?.takeReturned($0) ?? .later }
         landed = { [weak manager] in await manager?.noteLanded($0) }
+        announced = { [weak manager] in await manager?.announceLanded($0) }
         archive = { [weak manager] in await manager?.archiveLanded($0) }
         notice = { [weak manager] in await manager?.noteMergeQueue($1, for: $0) }
         paused = { [weak notifier] _, pause, session in
@@ -617,6 +620,11 @@ actor MergeQueue {
                     $0.reported = true
                 }
             }
+            if entry.announced != true {
+                // Marked first: a restart in between loses the row and never says it twice.
+                settle(entry.id, in: id) { $0.announced = true }
+                if self.entry(entry.id, in: id)?.announced == true { await host.announced(entry) }
+            }
             if entry.ranLanded != true {
                 guard case .ended(let problem, let isSkipped) = await runLanded(entry, in: id) else { return }
                 settle(entry.id, in: id) {
@@ -628,7 +636,7 @@ actor MergeQueue {
             guard let landed = self.entry(entry.id, in: id), !isStopping, !isRemoving(id) else { return }
             var problems = [landed.notice].compactMap(\.self)
             if landed.archives == true {
-                let skipped = landed.notice == nil || landed.skippedLanded == true ? await host.archive(landed) : "`mergeQueue.landed` failed"
+                let skipped = landed.notice == nil || landed.skippedLanded == true ? await host.archive(landed) : "The After Landing command failed"
                 if let skipped { problems.append("Not archived: \(skipped)") }
             }
             let notice = problems.isEmpty ? nil : MergeQueueText.line(problems.joined(separator: ". "))
@@ -665,11 +673,11 @@ actor MergeQueue {
                 return .ended(problem: nil)
             }
             guard !landed.isShared || queues[id]?.record.consent?.allows(landed: landed) == true else {
-                return .ended(problem: "`mergeQueue.landed` is new or changed, so it didn't run: it needs your approval first", isSkipped: true)
+                return .ended(problem: "The After Landing command is new or changed, so it didn't run: it needs your approval first", isSkipped: true)
             }
             command = landed.text
         } catch {
-            return isStopping ? .interrupted : .ended(problem: "`mergeQueue.landed` couldn't be read: \(MergeQueueText.line(String(describing: error)))")
+            return isStopping ? .interrupted : .ended(problem: "The After Landing command couldn't be read: \(MergeQueueText.line(String(describing: error)))")
         }
         guard let project = await manager.store.project(id), !isStopping, !isRemoving(id) else { return .interrupted }
         let run = Task { try await self.runLanded(command, entry, project) }
@@ -683,7 +691,7 @@ actor MergeQueue {
             return .interrupted
         } catch {
             let reason = (error as? Halt)?.message ?? String(describing: error)
-            return .ended(problem: "`mergeQueue.landed` couldn't run: \(MergeQueueText.line(reason))")
+            return .ended(problem: "The After Landing command couldn't run: \(MergeQueueText.line(reason))")
         }
     }
 

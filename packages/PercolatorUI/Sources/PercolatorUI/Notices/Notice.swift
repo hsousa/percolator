@@ -99,6 +99,8 @@ public struct Notice: Equatable, Sendable, Identifiable {
         public var symbol: String?
         public var help: String?
         public var choices: [Choice]?
+        /// Lines above a menu's choices, not to be picked.
+        public var notes: [String]
         public var isDisabled: Bool
         /// Its request is under way: a spinner in place of the title.
         public var isBusy: Bool
@@ -106,14 +108,15 @@ public struct Notice: Equatable, Sendable, Identifiable {
         public var isDestructive: Bool
 
         public init(
-            id: String, title: String, symbol: String? = nil, help: String? = nil, choices: [Choice]? = nil, isDisabled: Bool = false, isBusy: Bool = false,
-            isDestructive: Bool = false
+            id: String, title: String, symbol: String? = nil, help: String? = nil, choices: [Choice]? = nil, notes: [String] = [],
+            isDisabled: Bool = false, isBusy: Bool = false, isDestructive: Bool = false
         ) {
             self.id = id
             self.title = title
             self.symbol = symbol
             self.help = help
             self.choices = choices
+            self.notes = notes
             self.isDisabled = isDisabled
             self.isBusy = isBusy
             self.isDestructive = isDestructive
@@ -129,6 +132,8 @@ public struct Notice: Equatable, Sendable, Identifiable {
     public var symbol: String?
     /// Replaces the severity's own colour: something that is just going on.
     public var symbolTint: SymbolTint?
+    /// What VoiceOver reads for the symbol, in place of the severity.
+    public var symbolLabel: String?
     public var title: String
     public var titleID: String?
     public var titleHelp: String?
@@ -149,7 +154,8 @@ public struct Notice: Equatable, Sendable, Identifiable {
     public var id: NoticeKind { kind }
 
     public init(
-        _ kind: NoticeKind, _ severity: Severity, host: HostRef? = nil, symbol: String? = nil, symbolTint: SymbolTint? = nil, title: String, titleID: String? = nil,
+        _ kind: NoticeKind, _ severity: Severity, host: HostRef? = nil, symbol: String? = nil, symbolTint: SymbolTint? = nil,
+        symbolLabel: String? = nil, title: String, titleID: String? = nil,
         titleHelp: String? = nil, titleLines: Int? = nil, details: [Detail] = [], showsProgress: Bool = false, actions: [Action] = [], isEvent: Bool = false,
         dismissID: String? = nil, disclosure: String? = nil, occurrence: String = ""
     ) {
@@ -158,6 +164,7 @@ public struct Notice: Equatable, Sendable, Identifiable {
         self.host = host
         self.symbol = symbol
         self.symbolTint = symbolTint
+        self.symbolLabel = symbolLabel
         self.title = title
         self.titleID = titleID
         self.titleHelp = titleHelp ?? (titleLines == nil ? nil : title)

@@ -197,6 +197,8 @@ struct MergeQueueEntry: Codable, Sendable, Equatable, Identifiable {
     var undeliverable: Bool?
     /// Landed: the outcome was set and the parent told; `mergeQueue.landed` ran to its end. So a restart repeats neither.
     var reported: Bool?
+    /// Its transcript has the row that says so (or lost it to a crash: never twice).
+    var announced: Bool?
     var ranLanded: Bool?
     /// This landing changed `mergeQueue.landed`, so it didn't run (ADR 0063): said, but no failure.
     var skippedLanded: Bool?

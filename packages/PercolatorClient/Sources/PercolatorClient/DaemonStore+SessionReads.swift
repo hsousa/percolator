@@ -70,6 +70,16 @@ extension DaemonStore {
         return projections.badges.values
     }
 
+    /// `sessionBadges` with the work held for the person's approval; also wakes when a hold starts or ends.
+    var badgesWithLandings: [SessionBadgeFacts] {
+        let held = landingApprovals
+        return sessionBadges.map { id, facts in
+            var facts = facts
+            facts.awaitsLandingApproval = held.contains(id)
+            return facts
+        }
+    }
+
     /// What the notification controller follows of each session; wakes on membership, an agent's unread mark or its request.
     public var notificationFacts: [SessionID: SessionNotificationFacts] {
         access(keyPath: \.notificationFacts)

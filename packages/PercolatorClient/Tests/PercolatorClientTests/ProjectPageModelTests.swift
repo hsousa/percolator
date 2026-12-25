@@ -11,10 +11,11 @@ import PercolatorProtocol
     static let accounts = [Account(id: work, label: "work", createdAt: Date(timeIntervalSince1970: 0))]
 
     static func model(
-        _ project: Project = project, sessions: [Session], globalDefaults: [ProviderID: AccountID] = [:]
+        _ project: Project = project, sessions: [Session], globalDefaults: [ProviderID: AccountID] = [:], landingApprovals: Set<SessionID> = []
     ) -> ProjectPageModel {
         ProjectPageModel(
             project: project, sessions: sessions, accounts: accounts, globalDefaults: globalDefaults,
+            landingApprovals: landingApprovals,
             providerName: { $0 == .codex ? "Codex" : "Claude" }
         )
     }
@@ -52,6 +53,8 @@ import PercolatorProtocol
         #expect(model.liveCount == 2)
         #expect(model.needsYouCount == 1)
         #expect(model.liveSummary == "2 · 1 needs you")
+        let held = Self.model(sessions: sessions, landingApprovals: [sessions[0].id, sessions[1].id, sessions[2].id])
+        #expect(held.needsYouCount == 2, "work to approve counts, each live session once")
         #expect(Self.model(sessions: [Fixtures.session("a", in: Self.project)]).liveSummary == "1")
         #expect(Self.model(sessions: []).liveSummary == "0")
     }

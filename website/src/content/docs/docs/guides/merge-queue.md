@@ -29,15 +29,15 @@ For each submission, Percolator:
 
 If the rebase or a check fails, nothing is pushed. The work goes back to its session with the output, and the agent can fix it and submit again. The next submission carries on.
 
-Once the work has landed, the session shows as Done, or as Your turn when something is left for you.
+Once the work has landed, the session's conversation says so with the commit, and the session shows as Done, or as Your turn when something is left for you.
 
 ## Approve it first
 
-Nothing runs until you allow it. The first time a session submits work in a project, its transcript asks **Let Percolator land work in** the project. The card shows:
+Nothing runs until you allow it. The first time a session submits work in a project, its transcript asks **Let Percolator land work in** the project. Until you answer, the session has an orange mark in the sidebar. The card shows:
 
-- The remote, its address and the branch.
-- The verify command the agent proposes. You can change it. It runs outside the agent's sandbox, so read it.
-- The command that runs after each landing, if the branch has one in its `.percolator.json`.
+- **Pushes to**: the branch, the remote and its address.
+- **Checks with**: the verify command the agent proposes. You can change it. It runs outside the agent's sandbox, so read it.
+- **After landing**: the command that runs after each landing, if the branch has one in its `.percolator.json`.
 
 Choose one:
 
@@ -45,7 +45,7 @@ Choose one:
 - **Land Without Checks** pushes without running anything.
 - **Not Now** sends the work back to its session.
 
-Percolator asks again when an agent proposes another command, or when the remote or its default branch changes. It also asks when the commands in the branch's `.percolator.json` are new or changed, and submissions wait until you answer. If the project's settings name the verify command, the card shows it and you can't change it there.
+Percolator asks again when an agent proposes another command, or when the remote or its default branch changes. It also asks when the commands in the branch's `.percolator.json` are new or changed, and submissions wait until you answer. The card then shows what you approved **Before** under each value that changes. If the project's settings name the verify command, the card shows it and you can't change it there.
 
 You can answer on the Mac, or on an iPhone or iPad paired with it.
 
@@ -53,17 +53,28 @@ To withdraw the approval, open the project's settings on the Mac and choose **Tu
 
 ## Follow the queue
 
-A session in the queue shows a merge symbol in the sidebar. It is gray while the session waits and green while its work is being landed. On the Mac, point at the row to see its place or how long it has been running. If the session needs you or its agent is working, that shows instead.
+A session in the queue shows a merge symbol in the sidebar. It is gray while the session waits and green while its work is being landed. An orange mark means the work needs your approval. On the Mac, point at the row to see its place or how long it has been running. If an agent asks you something else or is working, that shows instead.
 
 If you turn on **Differentiate without color** in the device's accessibility settings, the green symbol also has a ring around it.
 
-Above the message box, one line shows the same with the target branch. **Log** opens the output. The menu beside it removes the work from the queue, or takes back Archive When Landed.
+Above the message box, one line says where the work is going and how far it is:
 
-Select the project in the sidebar, or tap it on iPhone and iPad, to see its whole queue under **Merge Queue**, with the submissions that landed recently.
+| The line | What it means |
+| --- | --- |
+| Approve above to land this on main | Nothing happens until you answer the card in the conversation. |
+| Will land on main · 2nd in line | Its turn comes by itself. |
+| Landing on main · Checking, 6m | It is being rebased, checked or pushed now. |
+| Won't land yet · Queue paused | You paused the queue, or something is wrong and the line says what. |
+
+You can keep using the session meanwhile. New commits aren't included until the agent submits again.
+
+**Log** opens the output. While the queue is paused, **Show Queue** opens the project's page instead, where you resume it. The **…** menu removes the work from the queue, or takes back Archive When Landed.
+
+Select the project in the sidebar, or tap it on iPhone and iPad, to see its whole queue under **Merge Queue**. **Recent** lists the work that landed, and the work that came back with the reason.
 
 - **Pause** stops the current check and starts nothing new. A push that has started finishes.
 - **Resume** carries on.
-- A row's menu opens the session, shows its log or removes it from the queue. Landed work keeps its log too, with the output of the command that runs after landing. Work can't be removed once its push has started.
+- A row's menu opens the session, shows its log or removes it from the queue. Work under Recent keeps its log too. For landed work it includes the output of the command that runs after landing. Work can't be removed once its push has started.
 
 Percolator pauses the queue itself when it can't go on, for example when the remote can't be reached or the target branch fails its own checks. The page says why. Fix it, then choose **Resume**.
 

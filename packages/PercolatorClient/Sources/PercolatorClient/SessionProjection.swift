@@ -36,6 +36,8 @@ public struct SessionBadgeFacts: Equatable, Sendable {
     public let unread: Bool
     /// Every agent's limit, in agent order (`Session.activeLimit(at:)` picks the first active one).
     public let limits: [AgentLimit]
+    /// Its work waits for the person to approve landing it (`DaemonStore.landingApprovals`), which the session doesn't know.
+    public var awaitsLandingApproval = false
 
     public init(_ session: Session) {
         projectID = session.projectID

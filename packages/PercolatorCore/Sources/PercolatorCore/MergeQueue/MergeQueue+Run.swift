@@ -354,8 +354,8 @@ extension MergeQueue {
             command, environment: environment, project, checkout: checkout, log: logs(entry.id, in: project.id).appending(path: "landed.log"))
         switch end {
         case .exited(0): return nil
-        case .exited(let code): return "`mergeQueue.landed` failed (exit \(code))"
-        case .stalled, .cancelled: return "`mergeQueue.landed` stalled: no output and no build for 30 min"
+        case .exited(let code): return "The After Landing command failed (exit \(code))"
+        case .stalled, .cancelled: return "The After Landing command was stopped: no output and no build for 30 min"
         }
     }
 

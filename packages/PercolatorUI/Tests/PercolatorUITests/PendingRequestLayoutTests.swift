@@ -33,4 +33,13 @@ import Testing
         #expect(PendingRequestLayout.approvalMaxHeight(bodyMaxHeight: 1000) == PendingRequestLayout.approvalHeight)
         #expect(PendingRequestLayout.approvalMaxHeight(bodyMaxHeight: 50) == 50)
     }
+
+    /// Two answers beside each other on a phone: equal halves cut a long title's (#1604).
+    @Test func buttonsShareOnlyTheWidthLeftOver() {
+        #expect(FilledRow.widths([180, 60], spacing: 10, in: 320) == [215, 95])
+        #expect(FilledRow.widths([60], spacing: 10, in: 320) == [320])
+        #expect(FilledRow.widths([180, 60], spacing: 10, in: 200) == [180, 60])
+        #expect(FilledRow.widths([180, 60], spacing: 10, in: nil) == [180, 60])
+        #expect(FilledRow.widths([], spacing: 10, in: 320).isEmpty)
+    }
 }

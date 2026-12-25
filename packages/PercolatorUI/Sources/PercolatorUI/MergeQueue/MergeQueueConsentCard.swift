@@ -2,10 +2,11 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// The question a project's first submission asks (#1592), as a request card: the target with its URL, the command (a field,
-/// or as the project's settings have it), what the branch runs after landing, then Not Now | Land Without Checks, Allow. Text
+/// The question a project's first submission asks (#1592), as a request card: a labelled row each for the target with
+/// its URL, the command (a field, or as the project's settings have it) and what the branch runs after landing, each with what it replaces (#1604), then Not Now | Land Without Checks, Allow. Text
 /// never truncates or scrolls inside the card. Shown in the transcript of the session that submitted, and on the project page when that session has no agent left to show it.
-/// Ids: `merge-queue-consent`, `merge-queue-consent-allow|without-checks|not-now|command|landed|target|scope`.
+/// Ids: `merge-queue-consent`, `merge-queue-consent-allow|without-checks|not-now|command|landed|target|scope`,
+/// `merge-queue-consent-before-target|command|landed`.
 public struct MergeQueueConsentCard: View {
     @Bindable var model: MergeQueueConsentModel
     /// ⌘↩ / ⌘⌫ answer (the card is the surface's current request).
@@ -13,6 +14,7 @@ public struct MergeQueueConsentCard: View {
     /// ⌘⌫ deletes to the line's start while the command is typed.
     @FocusState private var editing: Bool
     @Environment(\.transcriptStyle) private var style
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     public init(model: MergeQueueConsentModel, bindsShortcuts: Bool = false) {
         self.model = model
@@ -43,35 +45,69 @@ public struct MergeQueueConsentCard: View {
         .accessibilityIdentifier("merge-queue-consent")
     }
 
+    /// What is approved, one labelled row per fact; what else is asked one day is another row. At the largest text sizes each
+    /// label goes above its value.
     private var details: some View {
-        VStack(alignment: .leading, spacing: Spacing.m) {
-            VStack(alignment: .leading, spacing: Spacing.xs) {
-                Text(verbatim: model.explanation).textSelection(.enabled)
-                Text(verbatim: model.pending.request.destination.url)
-                    .font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
-                    .accessibilityIdentifier("merge-queue-consent-target")
-            }
+        VStack(alignment: .leading, spacing: Spacing.l) {
+            Text(verbatim: model.explanation).textSelection(.enabled)
             if let scope = model.scope {
                 Text(verbatim: scope).font(.callout).foregroundStyle(.secondary).accessibilityIdentifier("merge-queue-consent-scope")
             }
-            if let current = model.current {
-                Text(verbatim: current).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
-            }
-            VStack(alignment: .leading, spacing: Spacing.s) {
-                Text("Check each one with", bundle: .module).font(.callout).foregroundStyle(.secondary)
-                command
-                Text(verbatim: model.commandNote).font(.callout).foregroundStyle(.secondary)
-            }
-            if let landed = model.landed {
-                VStack(alignment: .leading, spacing: Spacing.s) {
-                    Text("Run after each landing", bundle: .module).font(.callout).foregroundStyle(.secondary)
-                    Text(verbatim: landed).font(.callout.monospaced()).textSelection(.enabled)
-                        .accessibilityIdentifier("merge-queue-consent-landed")
-                    Text(verbatim: model.landedNote).font(.callout).foregroundStyle(.secondary)
-                }
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: Spacing.l) { rows }
+            } else {
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Spacing.l, verticalSpacing: Spacing.l) { rows }
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var rows: some View {
+        row(Text("Pushes to", bundle: .module)) {
+            Text(verbatim: model.target).textSelection(.enabled)
+            Text(verbatim: model.targetURL)
+                .font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                .accessibilityIdentifier("merge-queue-consent-target")
+            note(model.previousTarget, id: "merge-queue-consent-before-target")
+        }
+        row(Text("Checks with", bundle: .module)) {
+            command
+            note(model.previousVerify, id: "merge-queue-consent-before-command")
+            note(model.commandNote)
+        }
+        if let landed = model.landed {
+            row(Text("After landing", bundle: .module)) {
+                Text(verbatim: landed).font(.callout.monospaced()).textSelection(.enabled)
+                    .accessibilityIdentifier("merge-queue-consent-landed")
+                note(model.previousLanded, id: "merge-queue-consent-before-landed")
+                note(model.landedNote)
+            }
+        } else if model.dropsLanded {
+            row(Text("After landing", bundle: .module)) {
+                Text("Nothing", bundle: .module)
+                note(model.previousLanded, id: "merge-queue-consent-before-landed")
+            }
+        }
+    }
+
+    @ViewBuilder private func row(_ label: Text, @ViewBuilder _ value: () -> some View) -> some View {
+        let label = label.foregroundStyle(.secondary)
+        let value = VStack(alignment: .leading, spacing: Spacing.xs, content: value).frame(maxWidth: .infinity, alignment: .leading)
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                label
+                value
+            }
+        } else {
+            GridRow {
+                label.fixedSize()
+                value
+            }
+        }
+    }
+
+    @ViewBuilder private func note(_ text: String?, id: String = "") -> some View {
+        if let text { Text(verbatim: text).font(.callout).foregroundStyle(.secondary).textSelection(.enabled).accessibilityIdentifier(id) }
     }
 
     @ViewBuilder private var command: some View {

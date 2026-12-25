@@ -60,7 +60,7 @@ struct SessionsList: View {
             projects: store.projects, sessions: store.sidebarSessions, layout: store.sidebar,
             collapsedGroups: searching ? [] : scene.collapsedGroupIDs,
             collapsedProjects: searching ? [] : scene.collapsedProjectIDs,
-            collapsedParents: searching ? [] : scene.collapsedParentIDs
+            collapsedParents: searching ? [] : scene.collapsedParentIDs, landingApprovals: store.landingApprovals
         )
         let items = model.items(matching: query) { row in
             row.git?.branch ?? store.session(row.id).flatMap(SidebarRowInputs.fallbackBranch(of:))

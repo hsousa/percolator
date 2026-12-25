@@ -155,12 +155,14 @@ struct PendingCardButtonLabel: View {
     var onAccent = false
     @Environment(\.pendingCardHidesKeys) private var hidesKeys
     @Environment(\.pendingCardWrapsTitles) private var wrapsTitles
+    @Environment(\.pendingCardFillsWidth) private var fillsWidth
 
     var body: some View {
         ZStack {
             HStack(spacing: Spacing.s) {
                 // Never broken mid-word: a narrow footer drops the keys instead.
                 title.lineLimit(wrapsTitles ? nil : 1).fixedSize(horizontal: !wrapsTitles, vertical: true)
+                    .multilineTextAlignment(.center)
                 #if os(macOS)
                 if !keys.isEmpty && !hidesKeys {
                     HStack(spacing: 2) { ForEach(keys, id: \.self) { Keycap(key: $0, onAccent: onAccent) } }
@@ -172,6 +174,7 @@ struct PendingCardButtonLabel: View {
             Keycap(key: "↩").hidden().frame(width: 0).accessibilityHidden(true)
             #endif
         }
+        .frame(maxWidth: fillsWidth ? .infinity : nil)
     }
 }
 
@@ -180,11 +183,13 @@ extension EnvironmentValues {
     @Entry var pendingCardHidesKeys = false
     /// Set by a footer too narrow for a button's title on one line (a phone at the largest text sizes).
     @Entry var pendingCardWrapsTitles = false
+    /// Set by a footer with its buttons on several lines: each line fills the card, so no edge is ragged.
+    @Entry var pendingCardFillsWidth = false
 }
 
 /// The footer: a leading slot (a link, a destructive button), then the secondary and primary buttons trailing.
 /// Too narrow for that: the buttons lose their key hints (the shortcuts still work), then the leading slot goes below the
-/// others, then each button on a line of its own.
+/// others, then each button on a line of its own, both as wide as the card.
 struct PendingCardFooter<Leading: View, Trailing: View>: View {
     @ViewBuilder let leading: Leading
     @ViewBuilder let trailing: Trailing
@@ -197,14 +202,16 @@ struct PendingCardFooter<Leading: View, Trailing: View>: View {
                 row
                 row.environment(\.pendingCardHidesKeys, true)
                 VStack(alignment: .trailing, spacing: Spacing.m) {
-                    HStack(spacing: 10) { trailing }
+                    FilledRow(spacing: 10) { trailing }
                     leading
                 }
+                .environment(\.pendingCardFillsWidth, true)
                 .environment(\.pendingCardHidesKeys, true)
                 VStack(alignment: .trailing, spacing: Spacing.m) {
                     trailing
                     leading
                 }
+                .environment(\.pendingCardFillsWidth, true)
                 .environment(\.pendingCardHidesKeys, true)
                 .environment(\.pendingCardWrapsTitles, true)
             }
@@ -219,6 +226,37 @@ struct PendingCardFooter<Leading: View, Trailing: View>: View {
             Spacer(minLength: Spacing.s)
             trailing
         }
+    }
+}
+
+/// A row as wide as it is offered, each subview at its own width plus an equal share of what is left: with equal parts, a long
+/// title ran out of its half (#1604).
+struct FilledRow: Layout {
+    let spacing: CGFloat
+
+    /// The width of each subview, from the widths they want.
+    static func widths(_ ideal: [CGFloat], spacing: CGFloat, in width: CGFloat?) -> [CGFloat] {
+        guard let width, width.isFinite, !ideal.isEmpty else { return ideal }
+        let free = width - ideal.reduce(0, +) - spacing * CGFloat(ideal.count - 1)
+        return ideal.map { $0 + max(0, free) / CGFloat(ideal.count) }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        let widths = widths(subviews, in: proposal.width)
+        let heights = zip(subviews, widths).map { $0.sizeThatFits(ProposedViewSize(width: $1, height: nil)).height }
+        return CGSize(width: widths.reduce(0, +) + spacing * CGFloat(max(0, widths.count - 1)), height: heights.max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        var x = bounds.minX
+        for (subview, width) in zip(subviews, widths(subviews, in: bounds.width)) {
+            subview.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: width, height: nil))
+            x += width + spacing
+        }
+    }
+
+    private func widths(_ subviews: Subviews, in width: CGFloat?) -> [CGFloat] {
+        Self.widths(subviews.map { $0.sizeThatFits(.unspecified).width }, spacing: spacing, in: width)
     }
 }
 

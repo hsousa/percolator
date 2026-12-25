@@ -28,6 +28,6 @@ struct RingedSymbol: View {
 }
 
 extension SessionLanding {
-    /// The sidebar's glyph for it; work still waiting for the first approval shows the waiting one.
-    var glyph: SidebarModel.GlyphState { isRunning ? .merging : .mergeQueued }
+    /// The sidebar's glyph for it; work waiting for the approval looks like every other request (#1604).
+    var glyph: SidebarModel.GlyphState { phase == .needsApproval ? .waitingApproval : isRunning ? .merging : .mergeQueued }
 }

@@ -149,6 +149,14 @@ public enum NoticeMetrics {
     /// The least width the words keep beside the buttons; narrower, the buttons go below.
     static let minTextWidth: CGFloat = 200
     static let disclosureMaxHeight: CGFloat = 160
+    /// A bare symbol's side to click or tap.
+    static let symbolTarget: CGFloat = {
+        #if os(iOS)
+        DiffSurfaceLayout.touchTarget
+        #else
+        28
+        #endif
+    }()
     /// No region is this narrow: a proposal below it is a question about the least size (`NoticeWidthFloor`).
     static let leastWidth: CGFloat = 160
 }
@@ -222,7 +230,7 @@ private struct NoticeRow: View {
         } else {
             Image(systemName: notice.symbol ?? notice.severity.symbol)
                 .foregroundStyle(notice.symbolTint?.color ?? notice.severity.color)
-                .accessibilityLabel(notice.severity.label)
+                .accessibilityLabel(notice.symbolLabel ?? notice.severity.label)
         }
     }
 
@@ -279,7 +287,11 @@ private struct NoticeRow: View {
 
     @ViewBuilder private func button(_ action: Notice.Action) -> some View {
         if let choices = action.choices {
-            Menu {
+            let menu = Menu {
+                if !action.notes.isEmpty {
+                    ForEach(action.notes, id: \.self) { Text(verbatim: $0) }
+                    Divider()
+                }
                 ForEach(choices) { choice in
                     Button(role: choice.isDestructive ? .destructive : nil) { item?.perform(action.id, choice.value) } label: {
                         Text(verbatim: choice.title)
@@ -288,7 +300,7 @@ private struct NoticeRow: View {
                 }
             } label: {
                 if let symbol = action.symbol {
-                    Image(systemName: symbol).font(BarSymbol.font).contentShape(.rect)
+                    BareSymbol(name: symbol)
                 } else {
                     Text(verbatim: action.title)
                 }
@@ -296,13 +308,15 @@ private struct NoticeRow: View {
             .menuStyle(.button)
             .menuIndicator(action.symbol == nil ? .automatic : .hidden)
             .accessibilityLabel(Text(verbatim: action.title))
+            if action.symbol == nil { menu } else { menu.buttonStyle(.plain).reachingIntoPadding() }
         } else if let symbol = action.symbol, !action.isBusy {
             // The bare symbol, like the dismiss button: no bezel.
             Button(role: action.isDestructive ? .destructive : nil) { item?.perform(action.id, nil) } label: {
-                Image(systemName: symbol).font(BarSymbol.font).contentShape(.rect)
+                BareSymbol(name: symbol)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text(verbatim: action.title))
+            .reachingIntoPadding()
         } else {
             Button(role: action.isDestructive ? .destructive : nil) { item?.perform(action.id, nil) } label: {
                 if action.isBusy {
@@ -323,6 +337,23 @@ private struct NoticeRow: View {
                 .accessibilityIdentifier(notice.dismissID)
         }
     }
+}
+
+/// An action drawn without a bezel, with a full-size target; `reachingIntoPadding` keeps the card as high as its words and
+/// buttons.
+private struct BareSymbol: View {
+    let name: String
+
+    var body: some View {
+        Image(systemName: name).font(BarSymbol.font)
+            .frame(minWidth: NoticeMetrics.symbolTarget, minHeight: NoticeMetrics.symbolTarget)
+            .contentShape(.rect)
+    }
+}
+
+private extension View {
+    /// Around the control, never inside its label: a label's own padding makes the control itself smaller.
+    func reachingIntoPadding() -> some View { padding(.vertical, -Spacing.m).padding(.trailing, -Spacing.m) }
 }
 
 /// An id only where there is one: an empty id would still replace the element's own.

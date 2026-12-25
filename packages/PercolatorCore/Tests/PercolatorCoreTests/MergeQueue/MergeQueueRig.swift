@@ -78,7 +78,7 @@ struct MergeQueueRig {
     }
 
     static func make(verify check: String? = "true", agentClock: any Clock<Duration> = ContinuousClock()) async throws -> MergeQueueRig {
-        let f = try await ManagerFixture.make(agentClock: agentClock, loginShell: URL(fileURLWithPath: "/bin/zsh"))
+        let f = try await ManagerFixture.make(agentClock: agentClock, recordConversations: true, loginShell: URL(fileURLWithPath: "/bin/zsh"))
         for (key, value) in [("user.name", "Percolator"), ("user.email", "percolator@example.com"), ("commit.gpgsign", "false")] {
             try await GitFixture.git(["config", key, value], in: f.repo)
         }

@@ -9,7 +9,7 @@ public enum HostsStoreError: Error, Equatable {
 
 /// Sessions on a host that want the person: the data behind the host popover's badges.
 public struct HostActivity: Equatable, Sendable {
-    /// Live sessions waiting on the person (`SidebarModel`'s `.waiting` badge).
+    /// Live sessions waiting on the person (`SidebarModel`'s `.waiting` badge, or work to approve for landing).
     public var waiting: Int
     /// Live sessions whose last turn finished unseen (`SidebarModel`'s `.unread` badge).
     public var unread: Int
@@ -22,6 +22,10 @@ public struct HostActivity: Equatable, Sendable {
     init(_ badges: some Sequence<SessionBadgeFacts>, now: Date) {
         self.init()
         for facts in badges {
+            if facts.awaitsLandingApproval {
+                waiting += 1
+                continue
+            }
             // The same badge the sidebar shows: a limited idle session is a wait, not unread.
             switch facts.badge(at: now) {
             case .waiting: waiting += 1
@@ -202,13 +206,13 @@ public final class HostConnection {
     /// `sessionBadges` (#636): woken by a badge input changing, not by every session update.
     public var activity: HostActivity {
         guard case .connected = store.connection else { return HostActivity() }
-        return HostActivity(store.sessionBadges.values, now: Date())
+        return HostActivity(store.badgesWithLandings, now: Date())
     }
 
     /// `activity` per space (#1579), only spaces with something to say; also woken by a layout change.
     public var spaceActivity: [SpaceID: HostActivity] {
         guard case .connected = store.connection else { return [:] }
-        return HostActivity.bySpace(store.sessionBadges.values, in: store.sidebar, now: Date())
+        return HostActivity.bySpace(store.badgesWithLandings, in: store.sidebar, now: Date())
     }
 
     // MARK: Lifecycle (driven by `HostsStore`; each returns its place on the chain)

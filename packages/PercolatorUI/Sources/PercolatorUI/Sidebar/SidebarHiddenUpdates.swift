@@ -9,7 +9,7 @@ public struct SidebarHiddenUpdates: Equatable, Sendable {
     public struct Side: Equatable, Sendable {
         /// Hidden list rows with news on this side.
         public let count: Int
-        /// One of them waits on an approval or a question.
+        /// One of them waits for the person's answer.
         public let needsInput: Bool
         /// The nearest of them: where a click scrolls.
         public let target: Int
@@ -34,11 +34,11 @@ public struct SidebarHiddenUpdates: Equatable, Sendable {
     }
 
     /// Each list row's news (a list row may stack several rows). A collapsed header or parent carries what it hides;
-    /// a collapsed group only its pending requests (`GroupHeader.attentionCount`).
+    /// a collapsed group only what waits for an answer (`GroupHeader.attentionCount`).
     public static func updates(for listRows: [[SidebarRow]], in model: SidebarModel) -> [Update?] {
         let sections = Dictionary(model.sections.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         func update(_ row: SidebarModel.Row) -> Update? {
-            row.pending != nil ? .needsInput : row.badge == .unread ? .unread : nil
+            row.needsInput ? .needsInput : row.badge == .unread ? .unread : nil
         }
         func worst(_ updates: [Update?]) -> Update? {
             updates.compactMap { $0 }.max { $0.rawValue < $1.rawValue }

@@ -13,13 +13,16 @@ public struct MergeQueueSectionModel: Equatable, Sendable {
         public var name: String { session ?? String(localized: "Removed session", bundle: #bundle) }
     }
 
-    public struct Landed: Equatable, Sendable, Identifiable {
+    /// What left the queue lately: landed, or back at its session.
+    public struct Recent: Equatable, Sendable, Identifiable {
         public let id: String
         public let sessionID: SessionID
         public let session: String?
-        /// The commit it landed as, short.
+        /// The commit it landed as, else the submitted one, short.
         public let commit: String
         public let at: Date
+        /// Why it came back; nil: it landed.
+        public let failure: String?
         /// Something after the landing went wrong.
         public let notice: String?
         /// Its commands' output; nil when nothing ran for it.
@@ -51,7 +54,7 @@ public struct MergeQueueSectionModel: Equatable, Sendable {
 
     public let projectID: ProjectID
     public let entries: [Entry]
-    public let landed: [Landed]
+    public let recent: [Recent]
     public let pause: Pause?
     public let folder: Folder?
 
@@ -61,10 +64,11 @@ public struct MergeQueueSectionModel: Equatable, Sendable {
         entries = queue.entries.compactMap { entry in
             SessionLanding(entry, in: queue).map { Entry(landing: $0, session: sessionName(entry.sessionID)) }
         }
-        landed = queue.recent.filter { $0.state == .landed }.map { entry in
-            Landed(
+        recent = queue.recent.filter { $0.state != .removed }.map { entry in
+            Recent(
                 id: entry.id, sessionID: entry.sessionID, session: sessionName(entry.sessionID),
-                commit: String((entry.landedCommit ?? entry.commit).prefix(9)), at: entry.finishedAt ?? entry.submittedAt, notice: entry.notice,
+                commit: String((entry.landedCommit ?? entry.commit).prefix(9)), at: entry.finishedAt ?? entry.submittedAt,
+                failure: entry.state == .returned ? MergeQueueWords.returned(entry.failure) : nil, notice: entry.notice,
                 log: entry.startedAt.map { _ in
                     MergeQueueLogRequest(project: queue.projectID, entry: entry.id, title: sessionName(entry.sessionID) ?? "")
                 })

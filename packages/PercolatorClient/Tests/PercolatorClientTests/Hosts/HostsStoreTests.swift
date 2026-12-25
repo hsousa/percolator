@@ -295,7 +295,13 @@ import PercolatorProtocol
         defer { harness.cleanUp() }
         let session = HostFixtures.session("w", host: "local", status: .waiting)
         let home = SpaceID(host: session.id.host, local: "home"), work = SpaceID(host: session.id.host, local: "work")
-        var welcome = HostFixtures.welcome(host: "local", sessions: [session])
+        let held = HostFixtures.session("h", host: "local", unread: true)
+        var welcome = HostFixtures.welcome(host: "local", sessions: [session, held])
+        let main = MergeQueueDestination(remote: "origin", url: "u", branch: "main")
+        welcome.snapshot.mergeQueues = [ProjectMergeQueue(
+            projectID: held.projectID,
+            request: MergeQueueConsentRequest(id: "r", destination: main, verify: nil, sessionID: held.id, requestedAt: .distantPast),
+            entries: [QueuedLanding(id: "e", sessionID: held.id, commit: "c", state: .waiting, awaitsConsent: true, submittedAt: .distantPast)])]
         welcome.snapshot.sidebar = SidebarLayout(
             entries: [.project(session.projectID)], spaces: [SidebarSpace(id: home, name: "Home"), SidebarSpace(id: work, name: "Work")],
             projectSpaces: [session.projectID: work])
@@ -304,7 +310,12 @@ import PercolatorProtocol
         #expect(hosts.local!.spaceActivity.isEmpty)
         hosts.startAll()
         await waitUntil { isConnected(hosts.local!.store) }
-        #expect(hosts.local!.spaceActivity == [work: HostActivity(waiting: 1, unread: 0)])
+        #expect(hosts.local!.spaceActivity == [work: HostActivity(waiting: 2, unread: 0)])
+        // #1604: work to approve for landing waits for the person too; the unread session counts once.
+        let store = hosts.local!.store
+        #expect(store.landingApprovals == [held.id])
+        store.mergeQueues = [:]
+        #expect(hosts.local!.spaceActivity == [work: HostActivity(waiting: 1, unread: 1)] && hosts.local!.activity == HostActivity(waiting: 1, unread: 1))
         await hosts.stopAll()
         #expect(hosts.local!.spaceActivity.isEmpty)
     }

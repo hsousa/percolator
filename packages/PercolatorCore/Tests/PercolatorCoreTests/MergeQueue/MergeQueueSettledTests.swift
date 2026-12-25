@@ -135,6 +135,28 @@ import Testing
         #expect(try await rig.f.fake.waitForStdinLine(containing: "landed its work on") != nil)
     }
 
+    private func notices(_ rig: MergeQueueRig, _ session: Session) -> [String] {
+        guard let agent = session.agents.first?.id else { return [] }
+        return rig.f.agents.hub.conversation(agent).items.compactMap { if case .notice(let notice) = $0 { notice.text } else { nil } }
+    }
+
+    /// #1604: the session says once that its work landed, whatever else it reported since.
+    @Test func theTranscriptSaysItLanded() async throws {
+        let rig = try await MergeQueueRig.unapproved()
+        defer { Task { await rig.stop() } }
+        try landedCommand(rig, "exit 4")
+        let queue = try await rig.approved()
+        let session = try await rig.session("a")
+        let entry = try await rig.submit(queue, session)
+        let head = try #require(entry.head)
+        let shown = ["Landed on main as \(head.prefix(9))", "Merge queue: The After Landing command failed (exit 4)"]
+        #expect(notices(rig, session) == shown)
+        await queue.stop()
+        let second = try await rig.connected()
+        await second.waitUntilIdle(rig.project.id)
+        #expect(notices(rig, session) == shown, "a restart says nothing again")
+    }
+
     // MARK: mergeQueue.landed
 
     private func landedCommand(_ rig: MergeQueueRig, _ command: String) throws {
@@ -193,6 +215,7 @@ import Testing
         #expect(rig.lines("landed").count == 2)
         #expect(await second.entry(entry.id, in: rig.project.id)?.unsettled == false)
         #expect(await outcome(rig, session)?.state == .failed)
+        #expect(notices(rig, session).filter { $0.hasPrefix("Landed on") }.count == 1)
     }
 
     /// The queue's worktree can't be made: said, and nothing else is lost.

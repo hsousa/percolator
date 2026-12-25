@@ -181,9 +181,19 @@ extension SessionManager {
         }
     }
 
-    /// `text` as an info row in the transcript of the agent that submitted `entry`.
+    /// The row that says the work landed, whatever became of the session's outcome.
+    func announceLanded(_ entry: MergeQueueEntry) async {
+        await post(AgentNotice(level: .info, text: MergeQueueText.landedNotice(entry), sentAt: now()), for: entry)
+    }
+
+    /// `text` as a warning row in the transcript of the agent that submitted `entry`.
     func noteMergeQueue(_ text: String, for entry: MergeQueueEntry) async {
+        await post(AgentNotice(level: .warning, text: "Merge queue: \(text)", sentAt: now()), for: entry)
+    }
+
+    /// Archived too: Archive When Landed runs before the last notice.
+    private func post(_ notice: AgentNotice, for entry: MergeQueueEntry) async {
         guard let session = await store.session(entry.sessionID), let agent = session.recipient(for: entry.agentID) else { return }
-        agents.hub.publish(.notice(AgentNotice(level: .warning, text: "Merge queue: \(text)", sentAt: now())), for: agent)
+        await agents.post(notice, to: agent)
     }
 }

@@ -77,6 +77,10 @@ import Testing
         defer { Task { await rig.stop() } }
         let queue = try await rig.approved()
         let session = try await rig.session("a", try file(landed: log(rig, "landed")))
+        let agent = try #require(session.agents.first?.id)
+        try rig.f.fake.enqueue(["#await", FakeLine.initialize(), FakeLine.text("Done.", messageID: "msg_1"), FakeLine.result("Done.")])
+        try await rig.f.manager.prompt(AgentPromptParams(agentID: agent, text: "do it"))
+        #expect(await waitFor { await !rig.f.agents.isInTurn(agent) && rig.f.agents.hub.conversation(agent).items.count > 1 })
         try await queue.pause(rig.project.id)
         _ = try await rig.submit(queue, session, outcome: MergeQueueOutcome(state: .done, summary: "d"))
         try await queue.setArchiveWhenLanded(MergeQueueArchiveParams(sessionID: session.id, archives: true))
@@ -87,10 +91,36 @@ import Testing
         #expect(entry.notice?.contains("Not archived") == false, "nothing failed")
         #expect(await rig.f.store.session(session.id)?.status == .archived)
         #expect(!rig.exists("landed"))
+        // Archived by then, its transcript still says both (#1604).
+        let said = rig.f.agents.hub.conversation(agent).items.compactMap { if case .notice(let notice) = $0 { notice.text } else { nil } }
+        #expect(said.count == 2 && said.first?.hasPrefix("Landed on main as") == true && said.last?.contains("needs your approval") == true, "\(said)")
         #expect(try await rig.submit(queue, try await rig.session("b")).awaitsConsent == true)
         #expect(await rig.request(queue)?.landed == log(rig, "landed"))
         try await rig.answer(queue, verify: rig.verify())
         #expect(rig.lines("landed").count == 1)
+    }
+
+    /// The remote's default branch became one without the approved `landed` (#1604): the request says what stops running, but
+    /// never the person's own command, which stays.
+    @Test(arguments: [false, true]) func aRequestSaysWhichLandedCommandGoes(_ isPersons: Bool) async throws {
+        let rig = try await MergeQueueRig.unapproved()
+        defer { rig.f.temp.remove() }
+        let queue = try await rig.approved()
+        try await GitFixture.git(["branch", "next", "main"], in: rig.remote)
+        if isPersons {
+            _ = try await rig.f.update(rig.project, .mergeQueueLanded, user: .set(.string(log(rig, "mine"))))
+        } else {
+            try await rig.moveMain(try file(landed: log(rig, "landed")))
+        }
+        _ = try await rig.submit(queue, try await rig.session("a"))
+        if !isPersons { try await rig.answer(queue, verify: rig.verify()) }
+        try await GitFixture.git(["symbolic-ref", "HEAD", "refs/heads/next"], in: rig.remote)
+        _ = try await rig.submit(queue, try await rig.session("b"))
+        try await queue.resume(rig.project.id)
+        await queue.waitUntilIdle(rig.project.id)
+        let request = try #require(await rig.request(queue))
+        #expect(request.destination.branch == "next" && request.landed == nil)
+        #expect(request.replaces?.landed == (isPersons ? nil : log(rig, "landed")))
     }
 
     /// The landing that takes `landed` out: its script may be gone with it.

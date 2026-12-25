@@ -59,14 +59,18 @@ import PercolatorProtocol
         #expect(model.sections.flatMap(\.rows).contains { $0.runningTasks > 0 })
     }
 
-    /// #1592: a queue being landed, a paused one and one that asks, each about sessions of the sample.
+    /// #1592, #1604: every step of a landing, both kinds of pause and of approval, each about sessions of the sample.
     @Test func theSampleShowsEveryMergeQueueState() async throws {
         let (store, temp) = try await seeded()
         defer { temp.remove() }
         let queues = await store.snapshot.mergeQueues
         let sessions = Set(await allSessions(store).map(\.id))
         let entries = queues.flatMap(\.entries)
-        #expect(entries.contains { $0.state == .verifying } && entries.contains { $0.archivesSession == true } && entries.contains { $0.awaitsConsent == true })
+        #expect(Set(entries.map(\.state)) == [.waiting, .rebasing, .verifying, .pushing])
+        #expect(Set(queues.flatMap(\.recent).map(\.state)) == [.landed, .returned])
+        #expect(queues.contains { $0.pause?.reason == .person } && queues.contains { $0.pause?.output != nil })
+        #expect(queues.contains { $0.request?.replaces != nil } && queues.contains { $0.request != nil && $0.request?.replaces == nil })
+        #expect(entries.contains { $0.archivesSession == true } && entries.contains { $0.awaitsConsent == true })
         #expect(queues.contains { $0.pause != nil } && queues.contains { $0.request != nil } && queues.contains { !$0.recent.isEmpty })
         #expect((entries + queues.flatMap(\.recent)).allSatisfy { sessions.contains($0.sessionID) })
         #expect(await store.projects.allSatisfy { !$0.isGitRepository }, "the real queue leaves them alone")

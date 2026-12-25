@@ -1,0 +1,1 @@
+INTERNAL: Merge queue: clearer line, approval card and project page; work waiting for approval stands out in the sidebar. (#1604)

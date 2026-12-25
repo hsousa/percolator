@@ -122,18 +122,6 @@ final class InvitationUITests: PercolatorUITestCase {
         assertOnlyThisMacInHostPopover("one host: the footer lists only This Mac")
     }
 
-    /// Hands `url` to the running app the way Launch Services does for a link the person clicks. Not XCUI's
-    /// `app.open(_:)`: it launches a second instance of the app (XCUI then talks to that one, an empty window that is
-    /// never active, while the URL goes to the first), which failed these tests in the VM lane (#185).
-    private func openLink(_ url: URL) async throws {
-        let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.butitworks.percolator.debug")
-        let bundleURL = try XCTUnwrap(running.first?.bundleURL, "the app isn't running")
-        XCTAssertEqual(running.count, 1, "one instance of the app")
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = true
-        try await NSWorkspace.shared.open([url], withApplicationAt: bundleURL, configuration: configuration)
-    }
-
     // MARK: Tests
 
     func testValidLinkPreviewsThenPairsWithoutACode() async throws {

@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// Base class (main actor: it drives the app's UI): a fresh daemon in a throwaway home per test, and an app launched against it.
@@ -179,6 +180,17 @@ class PercolatorUITestCase: XCTestCase {
     func waitUntilGone(_ identifier: String, timeout: TimeInterval = 10) {
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element(identifier))
         XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: timeout), .completed, "\(identifier) is still there")
+    }
+
+    /// Hands `url` to the running app as Launch Services does (not `app.open(_:)`: it launches a second
+    /// instance, an empty window that is never active, while the URL goes to the first; #185).
+    func openLink(_ url: URL) async throws {
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.butitworks.percolator.debug")
+        let bundleURL = try XCTUnwrap(running.first?.bundleURL, "the app isn't running")
+        XCTAssertEqual(running.count, 1, "one instance of the app")
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        try await NSWorkspace.shared.open([url], withApplicationAt: bundleURL, configuration: configuration)
     }
 
     /// Waits until the window's title is `title` followed by the subtitle: the detail's navigation title leads the

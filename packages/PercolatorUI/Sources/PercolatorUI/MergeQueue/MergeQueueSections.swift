@@ -27,9 +27,10 @@ public struct MergeQueueActions {
 }
 
 /// The merge queue as sections of a project's `Form` (#1592): why it stands still with Log and Resume, the entry being landed
-/// and the waiting ones, the project folder while it is behind, then what landed lately. Ids:
+/// and the waiting ones, the project folder while it is behind, then what landed or came back lately. Ids:
 /// `merge-queue-pause|resume|paused|paused-log|empty`, `merge-queue-folder`, `merge-queue-folder-update`,
-/// `merge-queue-entry-<session>`, `merge-queue-entry-menu-<session>`, `merge-queue-landed-<commit>`, `merge-queue-landed-menu-<commit>`.
+/// `merge-queue-entry-<session>`, `merge-queue-entry-menu-<session>`, `merge-queue-landed-<commit>`, `merge-queue-landed-menu-<commit>`,
+/// `merge-queue-returned-<commit>`, `merge-queue-returned-menu-<commit>`.
 public struct MergeQueueSections: View {
     let model: MergeQueueSectionModel
     let actions: MergeQueueActions
@@ -62,11 +63,11 @@ public struct MergeQueueSections: View {
             }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model)
-        if !model.landed.isEmpty {
+        if !model.recent.isEmpty {
             Section {
-                ForEach(model.landed) { landedRow($0) }
+                ForEach(model.recent) { recentRow($0) }
             } header: {
-                Text("Recently Landed", bundle: .module)
+                Text("Recent", bundle: .module)
             }
         }
     }
@@ -176,25 +177,34 @@ public struct MergeQueueSections: View {
         .rowMenu(for: entry.name, id: "merge-queue-entry-menu-\(entry.name)")
     }
 
-    private func landedRow(_ landed: MergeQueueSectionModel.Landed) -> some View {
+    private func recentRow(_ recent: MergeQueueSectionModel.Recent) -> some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             HStack(spacing: Spacing.m) {
-                StatusGlyph(.done)
-                NameAndFacts(name: landed.name) {
-                    Text(verbatim: landed.commit).font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
-                        .accessibilityIdentifier("merge-queue-landed-\(landed.commit)")
-                    Text(landed.at, format: .relative(presentation: .named)).foregroundStyle(.secondary)
+                StatusGlyph(recent.failure == nil ? .done : .failed)
+                NameAndFacts(name: recent.name) {
+                    Text(verbatim: recent.commit).font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                        .accessibilityIdentifier("merge-queue-\(recent.failure == nil ? "landed" : "returned")-\(recent.commit)")
+                    Text(recent.at, format: .relative(presentation: .named)).foregroundStyle(.secondary)
                 }
-                if let log = landed.log {
+                if recent.session != nil || recent.log != nil {
                     Menu {
-                        Button { actions.log(log) } label: { Text("Show Log", bundle: .module) }
+                        if recent.session != nil {
+                            Button { actions.open(recent.sessionID) } label: { Text("Open Session", bundle: .module) }
+                        }
+                        if let log = recent.log {
+                            Button { actions.log(log) } label: { Text("Show Log", bundle: .module) }
+                        }
                     } label: {
                         RowMenuLabel()
                     }
-                    .rowMenu(for: landed.name, id: "merge-queue-landed-menu-\(landed.commit)")
+                    .rowMenu(for: recent.name, id: "merge-queue-\(recent.failure == nil ? "landed" : "returned")-menu-\(recent.commit)")
                 }
             }
-            if let notice = landed.notice {
+            if let failure = recent.failure {
+                Text(verbatim: failure).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let notice = recent.notice {
                 Label { Text(verbatim: notice) } icon: { Image(systemName: "exclamationmark.triangle.fill") }
                     .font(.callout).foregroundStyle(.statusWaiting)
                     .fixedSize(horizontal: false, vertical: true)

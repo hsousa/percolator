@@ -19,7 +19,8 @@ public struct ProjectPageModel: Equatable, Sendable {
     public let location: String
     /// The project's live (not archived) sessions.
     public let liveCount: Int
-    /// Live sessions holding a pending approval or question (`Session.firstPendingRequest`).
+    /// Live sessions holding a pending approval or question (`Session.firstPendingRequest`), or work to approve
+    /// for landing.
     public let needsYouCount: Int
     /// "<held> held · <free> free" for a git project (counts unknown read 0); nil outside git (no worktrees).
     public let worktrees: String?
@@ -35,10 +36,11 @@ public struct ProjectPageModel: Equatable, Sendable {
 
     /// `sessions` may hold any project's, live and archived, a session more than once (the later copy wins).
     /// `globalDefaults` = `DaemonStore.defaultAccountIDs`;
+    /// `landingApprovals` = `DaemonStore.landingApprovals`;
     /// `providerName` names a provider (`ProviderDisplay.name`).
     public init(
         project: Project, sessions: [Session], accounts: [Account], globalDefaults: [ProviderID: AccountID],
-        providerName: (ProviderID) -> String
+        landingApprovals: Set<SessionID> = [], providerName: (ProviderID) -> String
     ) {
         title = project.name
         var byID: [SessionID: Session] = [:]
@@ -51,7 +53,7 @@ public struct ProjectPageModel: Equatable, Sendable {
             .lazy.compactMap { $0.git?.branch }.first
         location = branch.map { "\(project.path) · \($0)" } ?? project.path
         liveCount = live.count
-        needsYouCount = live.count { $0.firstPendingRequest != nil }
+        needsYouCount = live.count { $0.firstPendingRequest != nil || landingApprovals.contains($0.id) }
         if project.isGitRepository {
             let counts = project.worktreePool ?? WorktreePoolCounts(free: 0, held: 0)
             worktrees = String(localized: "\(counts.held) held · \(counts.free) free")

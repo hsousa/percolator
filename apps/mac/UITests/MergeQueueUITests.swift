@@ -110,8 +110,8 @@ final class MergeQueueUITests: PercolatorUITestCase {
         attach("mq-consent")
         approve()
 
-        waitForLine("Verifying for main")
-        waitForRow("Verifying for main")
+        waitForLine("Landing on main · Checking")
+        waitForRow("Landing on main · Checking")
         attach("mq-verifying")
         element("merge-queue-line-log").click()
         XCTAssertTrue(element("merge-queue-log").waitForExistence(timeout: 10), "Log opened nothing")
@@ -177,7 +177,7 @@ final class MergeQueueUITests: PercolatorUITestCase {
         let scene = try await scene()
         try await submit(scene)
         approve()
-        waitForLine("Verifying for main")
+        waitForLine("Landing on main · Checking")
         openProjectPage()
         let pause = element("merge-queue-pause")
         XCTAssertTrue(pause.waitForExistence(timeout: 10), "the project page has no Merge Queue")
@@ -207,18 +207,18 @@ final class MergeQueueDemoUITests: PercolatorUITestCase {
     override func makeDaemon() throws -> TestDaemon { try TestDaemon(demoSidebar: true) }
 
     // The flag takes a value: without one AppKit pairs it with the next argument and opens that as a file, with no window.
-    func testTheSampleShowsEachStateInLight() { showEachState("light") }
-    func testTheSampleShowsEachStateInDark() { showEachState("dark", arguments: ["-PercolatorDarkAppearance", "YES"]) }
+    func testTheSampleShowsEachStateInLight() async throws { try await showEachState("light") }
+    func testTheSampleShowsEachStateInDark() async throws { try await showEachState("dark", arguments: ["-PercolatorDarkAppearance", "YES"]) }
 
-    private func showEachState(_ name: String, arguments: [String] = []) {
+    private func showEachState(_ name: String, arguments: [String] = []) async throws {
         launchApp(extraArguments: arguments)
         let verifying = element("session-row-verifying in the merge queue")
         XCTAssertTrue(verifying.waitForExistence(timeout: 20), "no queue in the sample")
         // Below the long first project: brought into view before the picture.
         for _ in 0..<12 where !verifying.isHittable { element("sidebar-column").scroll(byDeltaX: 0, deltaY: -120) }
         element("sidebar-column").scroll(byDeltaX: 0, deltaY: -160)
-        XCTAssertTrue(verifying.label.contains("Verifying for main"), verifying.label)
-        XCTAssertTrue(element("session-row-second in the merge queue").label.contains("In the merge queue: 2nd"))
+        XCTAssertTrue(verifying.label.contains("Landing on main · Checking"), verifying.label)
+        XCTAssertTrue(element("session-row-second in the merge queue").label.contains("Will land on main · 2nd in line"))
         XCTAssertTrue(element("session-row-asks to land for the first time").label.contains("Needs your approval"))
         attach("mq-sidebar-\(name)")
         projectHeader("queue").click()
@@ -230,6 +230,35 @@ final class MergeQueueDemoUITests: PercolatorUITestCase {
         element("session-row-asks to land for the first time").click()
         XCTAssertTrue(element("merge-queue-consent").waitForExistence(timeout: 10), "the session doesn't ask")
         attach("mq-card-\(name)")
+        for (session, picture) in [
+            ("queue-changed-0", "card-changed"), ("queue-0", "line-verifying"), ("queue-1", "line-second"), ("queue-2", "line-archives"),
+            ("queue-3", "line-working"), ("queue-5", "line-returned"), ("queue-rebasing-0", "line-rebasing"),
+            ("queue-pushing-0", "line-pushing"), ("queue-held-0", "line-held"), ("queue-remote-0", "line-remote"),
+        ] {
+            try await open(session)
+            attach("mq-\(picture)-\(name)")
+        }
+        // The queue that stands still: the line leads to its page.
+        element("merge-queue-line-show-queue").click()
+        XCTAssertTrue(element("merge-queue-resume").waitForExistence(timeout: 10), "Show Queue shows no queue")
+        attach("mq-page-remote-\(name)")
+        try await open("queue-0")
+        let menu = element("merge-queue-line-menu")
+        XCTAssertTrue(menu.frame.width >= 24 && menu.frame.height >= 24, "a slim menu button: \(menu.frame)")
+        menu.click()
+        XCTAssertTrue(app.menuItems["Remove from Queue"].firstMatch.waitForExistence(timeout: 5))
+        attach("mq-menu-\(name)")
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
+    /// Shows a sample session through its link: scrolling a long sidebar to each takes minutes.
+    private func open(_ session: String) async throws {
+        let host = try await daemon.withConnection { _, welcome in welcome.snapshot.sessions.first?.id.host }
+        let id = SessionID(host: try XCTUnwrap(host), local: "demo-\(session)")
+        let name = try await daemon.withConnection { _, welcome in welcome.snapshot.sessions.first { $0.id == id }?.name }
+        try await openLink(AppURLRoute.sessionURL(id, scheme: PairingLink.debugScheme))
+        waitForWindowTitle(try XCTUnwrap(name), timeout: 10)
+        XCTAssertTrue(element("composer-field").waitForExistence(timeout: 10), "\(session) shows no composer")
     }
 
     private func attach(_ name: String) {

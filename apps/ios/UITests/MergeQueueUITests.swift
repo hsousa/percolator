@@ -95,7 +95,7 @@ final class MergeQueueUITests: PercolatorCompanionUITestCase {
         openSession()
         let command = element("merge-queue-consent-command")
         XCTAssertTrue(command.waitForExistence(timeout: 15), app.debugDescription)
-        waitForLine("Needs your approval to land on main")
+        waitForLine("Approve above to land this on main")
         XCTAssertTrue(element("merge-queue-consent-target").label.hasSuffix("/origin.git"), app.debugDescription)
         let asked = try await harness.mergeQueue(fixture).asked
         let seeded = try XCTUnwrap(asked)
@@ -115,14 +115,14 @@ final class MergeQueueUITests: PercolatorCompanionUITestCase {
         let approved = try await harness.mergeQueue(fixture).approved
         XCTAssertEqual(approved, shown, "approved another command than the card showed")
 
-        waitForLine("Verifying for main")
+        waitForLine("Landing on main · Checking")
         attach("mq-verifying")
         element("merge-queue-line-log").tap()
         XCTAssertTrue(element("slot-job-output").waitForExistence(timeout: 10), "the log is empty: \(app.debugDescription)")
         attach("mq-log")
         pick("merge-queue-log-done")
         showList()
-        wait(row, "label CONTAINS %@", "Verifying for main")
+        wait(row, "label CONTAINS %@", "Landing on main · Checking")
 
         tapArchive()
         XCTAssertTrue(app.buttons["archive-queued-remove"].waitForExistence(timeout: 15), app.debugDescription)
@@ -160,7 +160,7 @@ final class MergeQueueUITests: PercolatorCompanionUITestCase {
         try await launch()
         openSession()
         approve()
-        waitForLine("Verifying for main")
+        waitForLine("Landing on main · Checking")
         openProject()
         pick("merge-queue-pause")
         let resume = app.buttons["merge-queue-resume"].firstMatch
@@ -177,7 +177,7 @@ final class MergeQueueUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(open.waitForExistence(timeout: 5), app.debugDescription)
         attach("mq-entry-menu")
         open.tap()
-        waitForLine("Verifying for main")
+        waitForLine("Landing on main · Checking")
 
         showList()
         element("project-header-demo").press(forDuration: 1.2)
@@ -225,9 +225,9 @@ final class MergeQueueSampleUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(element("sessions.list").waitForExistence(timeout: 30), app.debugDescription)
 
         let verifying = reveal("session-row-verifying in the merge queue")
-        XCTAssertTrue(verifying.label.contains("Verifying for main"), verifying.label)
+        XCTAssertTrue(verifying.label.contains("Landing on main · Checking"), verifying.label)
         let second = element("session-row-second in the merge queue")
-        XCTAssertTrue(second.label.contains("In the merge queue: 2nd"), second.label)
+        XCTAssertTrue(second.label.contains("Will land on main · 2nd in line"), second.label)
         attach("mq-list-\(name)")
         reveal("project-header-queue").tap()
         XCTAssertTrue(element("project-page").waitForExistence(timeout: 10), app.debugDescription)
@@ -256,15 +256,50 @@ final class MergeQueueSampleUITests: PercolatorCompanionUITestCase {
             XCTAssertTrue(button.minX >= window.minX && button.maxX <= window.maxX, "\(id) runs off the screen: \(button)")
         }
         attach("mq-card-\(name)")
+        back()
+        for (session, picture) in [
+            ("asks to land with another command", "card-changed"), ("verifying in the merge queue", "line-verifying"),
+            ("second in the merge queue", "line-second"), ("came back from the queue", "line-returned"),
+            ("rebasing in the merge queue", "line-rebasing"), ("pushing from the merge queue", "line-pushing"),
+            ("waiting while you paused it", "line-held"), ("waiting for the remote", "line-remote"),
+        ] {
+            reveal("session-row-\(session)").tap()
+            XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10), app.debugDescription)
+            try await Task.sleep(for: .milliseconds(700))
+            attach("mq-\(picture)-\(name)")
+            if picture == "line-verifying" {
+                let menu = element("merge-queue-line-menu")
+                XCTAssertTrue(menu.frame.width >= 44 && menu.frame.height >= 44, "too small to tap: \(menu.frame)")
+                menu.tap()
+                let remove = app.buttons["Remove from Queue"].firstMatch
+                XCTAssertTrue(remove.waitForExistence(timeout: 5), app.debugDescription)
+                attach("mq-menu-\(name)")
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+                XCTAssertTrue(remove.waitForNonExistence(timeout: 5))
+            }
+            if picture == "line-remote" {
+                element("merge-queue-line-show-queue").tap()
+                XCTAssertTrue(element("project-page").waitForExistence(timeout: 10), "Show Queue shows no page: \(app.debugDescription)")
+            }
+            back()
+        }
+        for project in ["queue-held", "queue-remote"] {
+            reveal("project-header-\(project)").tap()
+            XCTAssertTrue(element("project-page").waitForExistence(timeout: 10), app.debugDescription)
+            scrollPage(to: "merge-queue-resume")
+            attach("mq-page-\(project)-\(name)")
+            back()
+        }
     }
 
     /// Scrolled to where a finger reaches it, clear of the bars.
     private func reveal(_ id: String) -> XCUIElement {
         let target = element(id)
         let list = element("sessions.list")
-        for _ in 0..<40 {
+        // Rows off the screen don't exist: down first, then up for one that lies above.
+        for attempt in 0..<60 {
             if target.exists, target.frame.minY > 160, target.frame.maxY < list.frame.maxY - 190 { return target }
-            let up = target.exists && target.frame.minY <= 160
+            let up = target.exists ? target.frame.minY <= 160 : attempt >= 20
             let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: up ? 0.4 : 0.7))
             let to = list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: up ? 0.6 : 0.4))
             from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0.1)

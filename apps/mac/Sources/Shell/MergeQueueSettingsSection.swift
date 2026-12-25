@@ -14,7 +14,7 @@ struct MergeQueueSettingsSection: View {
         let settings = MergeQueueSettings(project: project, queue: host.store.mergeQueue(of: project.id))
         Section {
             command(
-                settings, title: "Verify Command", prompt: "make test", current: settings.verify, key: .mergeQueueVerify,
+                settings, title: "Verify Command", prompt: MergeQueueWords.verifyPrompt(settings.consent), current: settings.verify, key: .mergeQueueVerify,
                 id: "settings-merge-queue-verify")
             command(
                 settings, title: "After Landing", prompt: "scripts/deploy.sh", current: settings.landed, key: .mergeQueueLanded,

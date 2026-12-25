@@ -62,9 +62,11 @@ public final class MergeQueueConsentModel {
             : String(localized: "Change how Percolator lands work in \(pending.projectName)?", bundle: #bundle)
     }
 
-    public var explanation: String {
-        String(localized: "Approved branches are pushed to \(MergeQueueWords.target(request.destination)) without asking again.", bundle: #bundle)
-    }
+    public var explanation: String { String(localized: "Work that sessions submit is checked, then pushed without asking again.", bundle: #bundle) }
+
+    /// "main on origin", with the remote's address apart.
+    public var target: String { MergeQueueWords.target(request.destination) }
+    public var targetURL: String { request.destination.url }
 
     /// In a session that waits behind the one asking: what the answer is about. True whether both ask for the same or not.
     public var scope: String? {
@@ -72,17 +74,28 @@ public final class MergeQueueConsentModel {
         return String(localized: "Another session asked first. Your answer covers every session that asks for the same.", bundle: #bundle)
     }
 
-    /// What applies until this is answered; nil on the first submission.
-    public var current: String? {
-        guard let consent = request.replaces else { return nil }
-        let target = MergeQueueWords.target(consent.destination) + " (\(consent.destination.url))"
-        let checked = consent.verify.map { String(localized: "Approved now: \(target), checked with \($0)", bundle: #bundle) }
-            ?? String(localized: "Approved now: \(target), without checks", bundle: #bundle)
-        return consent.landed.map { String(localized: "\(checked). After landing: \($0)", bundle: #bundle) } ?? checked
+    /// What the approval in force has where this asks for something else; nil: the same, or nothing approved yet.
+    public var previousTarget: String? {
+        guard let old = request.replaces?.destination, old != request.destination else { return nil }
+        return before("\(MergeQueueWords.target(old)) (\(old.url))")
     }
+
+    public var previousVerify: String? {
+        guard let old = request.replaces, old.verify != request.verify else { return nil }
+        return before(old.verify ?? String(localized: "no checks", bundle: #bundle))
+    }
+
+    public var previousLanded: String? {
+        guard let old = request.replaces, old.landed != request.landed else { return nil }
+        return before(old.landed ?? String(localized: "nothing", bundle: #bundle))
+    }
+
+    private func before(_ value: String) -> String { String(localized: "Before: \(value)", bundle: #bundle) }
 
     /// What the branch runs after each landing: approved with the rest, never edited here.
     public var landed: String? { request.landed }
+    /// A command approved before that no longer runs: said, though there is nothing to run.
+    public var dropsLanded: Bool { landed == nil && previousLanded != nil }
 
     public var landedNote: String {
         String(localized: "From \(request.destination.branch)'s shared settings. Runs outside the agent's sandbox.", bundle: #bundle)

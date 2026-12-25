@@ -126,6 +126,12 @@ enum MergeQueueText {
         "Merge queue: \(entry.commit.prefix(9)) didn't land. \(quoted(entry.failure?.message ?? ""))"
     }
 
+    /// The transcript's row once it landed (#1604).
+    static func landedNotice(_ entry: MergeQueueEntry) -> String {
+        let commit = (entry.head ?? entry.commit).prefix(9)
+        return entry.target.map { "Landed on \(quoted($0.branch)) as \(commit)" } ?? "Landed as \(commit)"
+    }
+
     /// The prompt (before the provider wraps it): information from the daemon, the output fenced as data. `fence` is new each
     /// time, so no output can close it.
     static func returnedBody(_ entry: MergeQueueEntry, branch: String?, fence: String = UUID().uuidString.lowercased()) -> String {

@@ -1,4 +1,3 @@
-import AppKit
 import PercolatorProtocol
 import XCTest
 
@@ -31,15 +30,5 @@ final class SessionURLUITests: PercolatorUITestCase {
         components.host = "session"
         components.queryItems = [URLQueryItem(name: "id", value: id)]
         return try XCTUnwrap(components.url)
-    }
-
-    /// Hands `url` to the running app as Launch Services does (not `app.open(_:)`, which starts a second instance; #185).
-    private func openLink(_ url: URL) async throws {
-        let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.butitworks.percolator.debug")
-        let bundleURL = try XCTUnwrap(running.first?.bundleURL, "the app isn't running")
-        XCTAssertEqual(running.count, 1, "one instance of the app")
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = true
-        try await NSWorkspace.shared.open([url], withApplicationAt: bundleURL, configuration: configuration)
     }
 }

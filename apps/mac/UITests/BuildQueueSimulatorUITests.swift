@@ -1,4 +1,3 @@
-import AppKit
 import PercolatorProtocol
 import XCTest
 
@@ -41,14 +40,5 @@ final class BuildQueueSimulatorUITests: PercolatorUITestCase {
         try await openLink(url)
         XCTAssertTrue(element("build-queue-sim-\(FakeSimulator.booted)").waitForExistence(timeout: 20), "the queue didn't open")
         XCTAssertTrue(element("slot-simulator-title").waitForExistence(timeout: 10), "the simulator's detail didn't show")
-    }
-
-    /// Hands `url` to the running app as Launch Services does (not `app.open(_:)`, which starts a second instance; #185).
-    private func openLink(_ url: URL) async throws {
-        let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.butitworks.percolator.debug")
-        let bundleURL = try XCTUnwrap(running.first?.bundleURL, "the app isn't running")
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = true
-        try await NSWorkspace.shared.open([url], withApplicationAt: bundleURL, configuration: configuration)
     }
 }

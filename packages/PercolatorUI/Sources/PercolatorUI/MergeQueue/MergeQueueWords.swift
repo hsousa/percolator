@@ -5,63 +5,87 @@ import PercolatorProtocol
 /// The merge queue's words, the same in the sidebar, above the composer and on the project page (#1592). Pure; `now` is
 /// passed in.
 public enum MergeQueueWords {
-    /// "In the merge queue: 2nd" / "Verifying for main, 6m": the row's tooltip and label.
+    /// The row's tooltip and label: the line's words, without Archive When Landed.
     public static func row(_ landing: SessionLanding, now: Date) -> String {
-        let state = state(landing)
-        switch landing.phase {
-        case .needsApproval: return state
-        case .waiting(let place): return paused(String(localized: "\(state): \(ordinal(place))", bundle: #bundle), landing)
-        case .rebasing, .verifying, .pushing:
-            guard let elapsed = elapsed(landing, now: now) else { return paused(state, landing) }
-            return String(localized: "\(state), \(elapsed)", bundle: #bundle)
-        }
+        guard landing.phase == .needsApproval else { return outcome(landing, now: now) }
+        return landing.branch.map { String(localized: "Needs your approval to land on \($0)", bundle: #bundle) }
+            ?? String(localized: "Needs your approval to land", bundle: #bundle)
     }
 
-    private static func paused(_ text: String, _ landing: SessionLanding) -> String {
-        landing.isPaused ? String(localized: "\(text), queue paused", bundle: #bundle) : text
-    }
-
-    /// Beside the session's name on the project page: "Verifying · 6m", "2nd", "Needs your approval".
+    /// Beside the session's name on the project page: "Checking · 6m", "2nd", "Needs your approval".
     static func entry(_ landing: SessionLanding, now: Date) -> String {
-        let state: String
         switch landing.phase {
-        case .needsApproval: return String(localized: "Needs your approval", bundle: #bundle)
-        case .waiting(let place): return ordinal(place)
-        case .rebasing: state = String(localized: "Rebasing", bundle: #bundle)
-        case .verifying: state = String(localized: "Verifying", bundle: #bundle)
-        case .pushing: state = String(localized: "Pushing", bundle: #bundle)
+        case .needsApproval: String(localized: "Needs your approval", bundle: #bundle)
+        case .held: String(localized: "Won't land yet", bundle: #bundle)
+        case .waiting(let place): ordinal(place)
+        case .rebasing, .verifying, .pushing: [step(landing), elapsed(landing, now: now)].compactMap(\.self).joined(separator: " · ")
         }
-        return [state, elapsed(landing, now: now)].compactMap(\.self).joined(separator: " · ")
     }
 
-    /// The line above the composer: "Verifying for main · 6m", "In the merge queue for main · 2nd · Paused".
+    /// The line above the composer (#1604): where the work is going first, then where it is: "Landing on main · Checking, 6m",
+    /// "Will land on main · 2nd in line", "Won't land yet · Queue paused: main fails its own checks".
     public static func line(_ landing: SessionLanding, now: Date) -> String {
-        var parts: [String]
-        switch landing.phase {
-        case .needsApproval: parts = [state(landing)]
-        case .waiting(let place):
-            let target = landing.branch.map { String(localized: "In the merge queue for \($0)", bundle: #bundle) } ?? state(landing)
-            parts = [target, ordinal(place)]
-        case .rebasing, .verifying, .pushing: parts = [state(landing), elapsed(landing, now: now)].compactMap(\.self)
-        }
-        if landing.isPaused, landing.phase != .needsApproval { parts.append(String(localized: "Paused", bundle: #bundle)) }
-        if landing.archivesSession { parts.append(String(localized: "Archives when landed", bundle: #bundle)) }
-        return parts.joined(separator: " · ")
+        let archives = landing.archivesSession ? String(localized: "Archives when landed", bundle: #bundle) : nil
+        return [ask(landing) ?? outcome(landing, now: now), archives].compactMap(\.self).joined(separator: " · ")
     }
 
-    /// What it is doing, without place or time.
-    static func state(_ landing: SessionLanding) -> String {
-        switch (landing.phase, landing.branch) {
-        case (.waiting, _): String(localized: "In the merge queue", bundle: #bundle)
-        case (.needsApproval, let branch?): String(localized: "Needs your approval to land on \(branch)", bundle: #bundle)
-        case (.needsApproval, nil): String(localized: "Needs your approval to land", bundle: #bundle)
-        case (.rebasing, let branch?): String(localized: "Rebasing onto \(branch)", bundle: #bundle)
-        case (.rebasing, nil): String(localized: "Rebasing", bundle: #bundle)
-        case (.verifying, let branch?): String(localized: "Verifying for \(branch)", bundle: #bundle)
-        case (.verifying, nil): String(localized: "Verifying", bundle: #bundle)
-        case (.pushing, let branch?): String(localized: "Pushing to \(branch)", bundle: #bundle)
-        case (.pushing, nil): String(localized: "Pushing", bundle: #bundle)
+    /// The card is the transcript's last row, above the line.
+    private static func ask(_ landing: SessionLanding) -> String? {
+        guard landing.phase == .needsApproval else { return nil }
+        return landing.branch.map { String(localized: "Approve above to land this on \($0)", bundle: #bundle) }
+            ?? String(localized: "Approve above to land this", bundle: #bundle)
+    }
+
+    private static func outcome(_ landing: SessionLanding, now: Date) -> String {
+        if let pause = landing.pause {
+            // A push whose answer never came may have landed: only Resume finds out.
+            let state = landing.phase == .pushing
+                ? String(localized: "Push not confirmed", bundle: #bundle) : String(localized: "Won't land yet", bundle: #bundle)
+            return "\(state) · \(paused(pause))"
         }
+        if landing.phase == .held { return String(localized: "Won't land yet", bundle: #bundle) }
+        if case .waiting(let place) = landing.phase {
+            let goal = landing.branch.map { String(localized: "Will land on \($0)", bundle: #bundle) } ?? String(localized: "Will land", bundle: #bundle)
+            return "\(goal) · \(String(localized: "\(ordinal(place)) in line", bundle: #bundle))"
+        }
+        let goal = landing.branch.map { String(localized: "Landing on \($0)", bundle: #bundle) } ?? String(localized: "Landing", bundle: #bundle)
+        return [goal, [step(landing), elapsed(landing, now: now)].compactMap(\.self).joined(separator: ", ")].joined(separator: " · ")
+    }
+
+    /// "Queue paused: Couldn't read the remote"; the person's own pause needs no reason.
+    private static func paused(_ pause: SessionLanding.Pause) -> String {
+        pause.message.flatMap { $0.isEmpty ? nil : $0 }.map { String(localized: "Queue paused: \($0)", bundle: #bundle) }
+            ?? String(localized: "Queue paused", bundle: #bundle)
+    }
+
+    /// The step under way; nil while it waits.
+    private static func step(_ landing: SessionLanding) -> String? {
+        switch landing.phase {
+        case .needsApproval, .held, .waiting: nil
+        case .rebasing: String(localized: "Rebasing", bundle: #bundle)
+        case .verifying: String(localized: "Checking", bundle: #bundle)
+        case .pushing: String(localized: "Pushing", bundle: #bundle)
+        }
+    }
+
+    /// The line's menu: what the person may do meanwhile.
+    static var keepWorking: [String] {
+        [
+            String(localized: "You can keep working here.", bundle: #bundle),
+            String(localized: "New commits aren't included until the agent submits again.", bundle: #bundle),
+        ]
+    }
+
+    /// "Came back: The checks failed (exit 1)".
+    static func returned(_ failure: QueuedLanding.Failure?) -> String {
+        failure.flatMap { $0.message.isEmpty ? nil : $0.message }.map { String(localized: "Came back: \($0)", bundle: #bundle) }
+            ?? String(localized: "Came back", bundle: #bundle)
+    }
+
+    /// The verify command's empty field: what applies without one in the settings, an example before any approval.
+    public static func verifyPrompt(_ consent: MergeQueueConsent?) -> String {
+        guard let consent else { return "make test" }
+        return consent.verify ?? String(localized: "No checks", bundle: #bundle)
     }
 
     /// The run's time in minutes, nil in its first one: it is re-read every 30 s only.

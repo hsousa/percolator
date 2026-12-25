@@ -184,6 +184,27 @@ import PercolatorProtocol
         #expect(again.conversation.items.count == 6)
     }
 
+    /// #1604: the merge queue writes to sessions long idle.
+    @Test(.timeLimit(.minutes(1)))
+    func aNoticeToAnEvictedConversationKeepsItsHistory() async throws {
+        let f = try await ManagerFixture.make(conversationIdleTimeout: .zero, recordConversations: true)
+        defer { f.temp.remove() }
+        let agent = try await f.rootSession().agents[0].id
+        await Self.seed(turns: 3, answerLength: 10, for: agent, in: f)
+        // The first sweep may only notice that the seed's own follower left.
+        _ = await f.agents.evictIdleConversations()
+        _ = await f.agents.evictIdleConversations()
+        #expect(!f.agents.hub.isLoaded(agent))
+        await f.agents.post(AgentNotice(level: .info, text: "Landed"), to: agent)
+        let (snapshot, _) = try await f.agents.subscribe(agent)
+        #expect(snapshot.conversation.items.count == 7)
+        guard case .notice(let last)? = snapshot.conversation.items.last else { Issue.record("no notice"); return }
+        #expect(last.text == "Landed")
+        let gone = AgentID(host: agent.host, local: "gone")
+        await f.agents.post(AgentNotice(level: .info, text: "x"), to: gone)
+        #expect(!f.agents.hub.isLoaded(gone))
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aConversationWithARunningProcessIsKept() async throws {
         let f = try await ManagerFixture.make(conversationIdleTimeout: .zero)

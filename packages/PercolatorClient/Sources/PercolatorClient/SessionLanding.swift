@@ -9,7 +9,21 @@ public struct SessionLanding: Equatable, Sendable, Identifiable {
         case waiting(place: Int)
         /// Waits for the person to approve landing in this project.
         case needsApproval
+        /// Held back with nothing to approve: the daemon couldn't read how the project lands.
+        case held
         case rebasing, verifying, pushing
+    }
+
+    /// What a paused queue says in the sessions waiting in it.
+    public struct Pause: Equatable, Sendable {
+        /// One line, daemon-worded; nil for the person's own pause.
+        public let message: String?
+        /// The person's own pause is no problem.
+        public var isProblem: Bool { message != nil }
+
+        init(_ info: MergeQueuePauseInfo) {
+            message = info.reason == .person ? nil : info.message
+        }
     }
 
     /// The entry's id.
@@ -21,14 +35,15 @@ public struct SessionLanding: Equatable, Sendable, Identifiable {
     public let branch: String?
     /// When its run started; nil before.
     public let startedAt: Date?
-    public let isPaused: Bool
+    /// Why the queue stands still; nil while it runs.
+    public let pause: Pause?
     /// The person chose Archive When Landed.
     public let archivesSession: Bool
 
     /// Nil for an entry that left the queue.
     public init?(_ entry: QueuedLanding, in queue: ProjectMergeQueue) {
         switch entry.state {
-        case .waiting where entry.awaitsConsent == true: phase = .needsApproval
+        case .waiting where entry.awaitsConsent == true: phase = queue.request == nil ? .held : .needsApproval
         case .waiting:
             // Entries held for an approval don't take a turn: they have no place.
             let turns = queue.entries.filter { $0.awaitsConsent != true }
@@ -46,16 +61,18 @@ public struct SessionLanding: Equatable, Sendable, Identifiable {
             ? queue.request?.destination.branch ?? queue.consent?.destination.branch
             : queue.consent?.destination.branch
         startedAt = entry.startedAt
-        isPaused = queue.pause != nil
+        pause = queue.pause.map(Pause.init)
         archivesSession = entry.archivesSession == true
     }
+
+    public var isPaused: Bool { pause != nil }
 
     /// It is being landed now. A push whose answer never came keeps its phase while the paused queue waits for the person.
     public var isRunning: Bool {
         guard !isPaused else { return false }
         return switch phase {
         case .rebasing, .verifying, .pushing: true
-        case .waiting, .needsApproval: false
+        case .waiting, .needsApproval, .held: false
         }
     }
 
@@ -160,6 +177,8 @@ extension DaemonStore {
                 for entry in queue.entries where entry.awaitsConsent == true { consents[entry.sessionID] = pending }
             }
         }
+        let approvals = Set(landings.filter { $0.value.phase == .needsApproval }.keys)
+        if approvals != landingApprovals { landingApprovals = approvals }
         landingCells.updateAll { landings[$0] }
         for (id, landing) in landings { landingCells.set(id, landing) }
         consentCells.updateAll { consents[$0] }

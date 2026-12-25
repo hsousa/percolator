@@ -194,9 +194,16 @@ extension MergeQueue {
         let held = queue.entries.filter { $0.state == .waiting && $0.awaitsConsent == true }
         guard let entry = held.min(by: { $0.submittedAt < $1.submittedAt }), let asked = Self.asked(entry, queue.record.consent, settings)
         else { return nil }
+        let replaces = queue.record.consent.map { consent in
+            let settings = settings[consent.target]
+            var shown = consent.shown(settings)
+            // The person's own command isn't asked about, so it isn't told as gone either.
+            if settings?.landed?.isShared == false { shown.landed = nil }
+            return shown
+        }
         return MergeQueueConsentRequest(
             id: asked.id, destination: asked.target.shown, verify: asked.verify, isConfigured: asked.isConfigured, landed: asked.landed,
-            replaces: queue.record.consent.map { $0.shown(settings[$0.target]) }, sessionID: entry.sessionID, requestedAt: entry.submittedAt)
+            replaces: replaces, sessionID: entry.sessionID, requestedAt: entry.submittedAt)
     }
 
     /// What a held entry asks the person to approve; `id` is made of exactly these values.

@@ -41,6 +41,8 @@ public struct SidebarModel: Equatable, Sendable {
         /// `pendingAgentID`.
         public let pending: PendingRequestSummary?
         public let pendingAgentID: AgentID?
+        /// The session's work waits for the person to approve landing it (`DaemonStore.landingApprovals`, #1604).
+        public let awaitsLandingApproval: Bool
         public let git: GitSummary?
         /// The session has an agent that has been used (`SidebarModel.hasUsedAgent`). Every session gets an agent when
         /// it is made, so one never prompted has one too: that one doesn't count.
@@ -63,6 +65,9 @@ public struct SidebarModel: Equatable, Sendable {
         /// The session's activity time while the layout sorts sessions by `recentActivity`, else nil.
         fileprivate let orderingActivity: Date?
 
+        /// Something of it waits for the person's answer: a request of an agent's, or the merge queue's approval.
+        public var needsInput: Bool { pending != nil || awaitsLandingApproval }
+
         /// The session has a used agent (`hasAgent`) and is not missing.
         public var isAlive: Bool { hasAgent && glyph != .missing }
 
@@ -79,6 +84,7 @@ public struct SidebarModel: Equatable, Sendable {
                 && lhs.parentID == rhs.parentID && lhs.plan == rhs.plan && lhs.parentName == rhs.parentName
                 && lhs.isNested == rhs.isNested && lhs.crossProjectParent == rhs.crossProjectParent
                 && lhs.children == rhs.children && lhs.childrenCollapsed == rhs.childrenCollapsed
+                && lhs.awaitsLandingApproval == rhs.awaitsLandingApproval
         }
     }
 
@@ -240,7 +246,7 @@ public struct SidebarModel: Equatable, Sendable {
         public let name: String
         public let projectCount: Int
         public let isCollapsed: Bool
-        /// Live sessions of the group's projects holding a pending approval or question (`Row.pending`).
+        /// Live sessions of the group's projects holding something for the person to answer (`Row.needsInput`).
         /// Always computed; the UI shows it only while the group is collapsed.
         public let attentionCount: Int
     }
@@ -279,12 +285,13 @@ public struct SidebarModel: Equatable, Sendable {
     /// `layout` is the host's (the mirror's `sidebar`): its effective form gives the project order, the groups and each
     /// project's session order; projects it lacks are appended (`SidebarLayout.effective`). Archived sessions are not listed,
     /// except those in `keeping`: a window's own archive keeps its row in place until the row's fade starts.
+    /// `landingApprovals`: the sessions the merge queue holds for the person's approval (`DaemonStore.landingApprovals`).
     /// `space` (`ClientSceneState.shownSpace(in:)`) lists only that space, `sessionOrder` included; the counts stay the
     /// host's. Nil lists every one.
     public init(
         projects: [Project], sessions: [Session], layout: SidebarLayout = .empty, collapsedGroups: Set<GroupID> = [],
         collapsedProjects: Set<ProjectID> = [], collapsedParents: Set<SessionID> = [], keeping: Set<SessionID> = [],
-        space: SpaceID? = nil, now: Date = Date()
+        landingApprovals: Set<SessionID> = [], space: SpaceID? = nil, now: Date = Date()
     ) {
         let effective = layout.effective(projects: projects, sessions: sessions)
         let byActivity = effective.sessionSort == .recentActivity
@@ -300,7 +307,9 @@ public struct SidebarModel: Equatable, Sendable {
             // Sessions per folder, counted once: a folder two or more live sessions use is shared.
             let perFolder = Dictionary(inProjectByID.values.map { (Self.workspaceKey($0), 1) }, uniquingKeysWith: +)
             func row(_ session: Session) -> Row {
-                Row(session: session, shared: perFolder[Self.workspaceKey(session), default: 0] > 1, byActivity: byActivity, now: now)
+                Row(
+                    session: session, shared: perFolder[Self.workspaceKey(session), default: 0] > 1, byActivity: byActivity,
+                    awaitsLandingApproval: landingApprovals.contains(session.id), now: now)
             }
             let ordered = (effective.sessionOrder[id] ?? []).compactMap { inProjectByID[$0] }.map(row)
             let rows = Self.nested(ordered, project: id, live: liveByID, collapsedParents: collapsedParents)
@@ -321,7 +330,7 @@ public struct SidebarModel: Equatable, Sendable {
                     ))
                 }
                 let attention = members.reduce(0) { total, section in
-                    total + section.rows.count { $0.pending != nil }
+                    total + section.rows.count { $0.needsInput }
                 }
                 items.append(.group(GroupHeader(
                     id: group.id, name: group.name, projectCount: members.count, isCollapsed: collapsed, attentionCount: attention
@@ -362,6 +371,16 @@ public struct SidebarModel: Equatable, Sendable {
         case .missing: .missing
         case .archived: .idle
         case .idle: session.agents.map { restingGlyph(of: $0, now: now) }.max { urgency($0) < urgency($1) } ?? .idle
+        }
+    }
+
+    /// The merge queue's question goes before everything but another question, and a session that isn't there.
+    fileprivate static func glyph(of session: Session, awaitsLandingApproval: Bool, now: Date) -> GlyphState {
+        let own = glyph(of: session, now: now)
+        guard awaitsLandingApproval else { return own }
+        return switch session.status {
+        case .creating, .waiting, .missing, .archived: own
+        case .running, .stopped, .idle: .waitingApproval
         }
     }
 
@@ -574,7 +593,7 @@ extension SidebarModel {
 }
 
 extension SidebarModel.Row {
-    fileprivate init(session: Session, shared: Bool, byActivity: Bool, now: Date) {
+    fileprivate init(session: Session, shared: Bool, byActivity: Bool, awaitsLandingApproval: Bool = false, now: Date) {
         id = session.id
         name = session.name
         badge = SidebarModel.badge(for: session.status, unread: session.unread, limit: session.activeLimit(at: now), now: now)
@@ -590,7 +609,8 @@ extension SidebarModel.Row {
         pendingAgentID = first?.agent
         git = session.git
         turnStartedAt = session.agents.compactMap(\.turnStartedAt).min()
-        glyph = SidebarModel.glyph(of: session, now: now)
+        self.awaitsLandingApproval = awaitsLandingApproval
+        glyph = SidebarModel.glyph(of: session, awaitsLandingApproval: awaitsLandingApproval, now: now)
         switch session.workspace {
         case .root: kind = .root
         case .worktree: kind = .worktree

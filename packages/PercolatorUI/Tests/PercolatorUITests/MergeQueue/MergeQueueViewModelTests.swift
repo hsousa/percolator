@@ -14,12 +14,12 @@ enum MergeQueueFixtures {
 
     static func entry(
         _ id: String, _ state: QueuedLanding.State = .waiting, held: Bool = false, archives: Bool = false, landedCommit: String? = nil,
-        notice: String? = nil
+        notice: String? = nil, failure: QueuedLanding.Failure? = nil
     ) -> QueuedLanding {
         QueuedLanding(
             id: id, sessionID: session(id), commit: "0123456789abcdef", landedCommit: landedCommit, state: state, awaitsConsent: held,
             archivesSession: archives, submittedAt: at, startedAt: state == .waiting ? nil : at, finishedAt: landedCommit == nil ? nil : at,
-            notice: notice)
+            failure: failure, notice: notice)
     }
 
     static func queue(
@@ -31,9 +31,10 @@ enum MergeQueueFixtures {
             request: request, entries: entries, recent: recent)
     }
 
-    static func landing(_ state: QueuedLanding.State = .waiting, held: Bool = false, archives: Bool = false, paused: Bool = false) -> SessionLanding {
+    static func landing(_ state: QueuedLanding.State = .waiting, held: Bool = false, archives: Bool = false, paused: Bool = false, problem: String? = nil) -> SessionLanding {
         let entry = entry("a", state, held: held, archives: archives)
-        return SessionLanding(entry, in: queue([entry], pause: paused ? MergeQueuePauseInfo(reason: .person, message: "", at: at) : nil))!
+        let pause = problem.map { MergeQueuePauseInfo(reason: .remote, message: $0, at: at) } ?? (paused ? MergeQueuePauseInfo(reason: .person, message: "", at: at) : nil)
+        return SessionLanding(entry, in: queue([entry], pause: pause, request: held ? consent().request : nil))!
     }
 
     static func consent(verify: String? = "make", isConfigured: Bool = false, landed: String? = nil, replaces: MergeQueueConsent? = nil) -> PendingMergeConsent {
@@ -49,12 +50,18 @@ private typealias F = MergeQueueFixtures
 @Suite(.timeLimit(.minutes(1))) struct MergeQueueWordsTests {
     private static let later = F.at.addingTimeInterval(6 * 60 + 5)
 
-    @Test func theRowSaysStatePlaceAndTime() {
-        #expect(MergeQueueWords.row(F.landing(), now: Self.later) == "In the merge queue: 1st")
-        #expect(MergeQueueWords.row(F.landing(paused: true), now: Self.later) == "In the merge queue: 1st, queue paused")
-        #expect(MergeQueueWords.row(F.landing(.verifying), now: Self.later) == "Verifying for main, 6m")
-        #expect(MergeQueueWords.row(F.landing(.verifying), now: F.at.addingTimeInterval(59)) == "Verifying for main")
+    @Test func theRowSaysWhereItGoesAndWhereItIs() {
+        #expect(MergeQueueWords.row(F.landing(), now: Self.later) == "Will land on main · 1st in line")
+        #expect(MergeQueueWords.row(F.landing(paused: true), now: Self.later) == "Won't land yet · Queue paused")
+        #expect(MergeQueueWords.row(F.landing(.verifying, archives: true), now: Self.later) == "Landing on main · Checking, 6m")
+        #expect(MergeQueueWords.row(F.landing(.verifying), now: F.at.addingTimeInterval(59)) == "Landing on main · Checking")
         #expect(MergeQueueWords.row(F.landing(held: true), now: Self.later) == "Needs your approval to land on main")
+    }
+
+    @Test func anEmptyCommandFieldNamesWhatApplies() {
+        #expect(MergeQueueWords.verifyPrompt(nil) == "make test")
+        #expect(MergeQueueWords.verifyPrompt(MergeQueueConsent(destination: F.main, verify: "scripts/verify.sh", approvedAt: F.at)) == "scripts/verify.sh")
+        #expect(MergeQueueWords.verifyPrompt(MergeQueueConsent(destination: F.main, verify: nil, approvedAt: F.at)) == "No checks")
     }
 
     @Test func theSettingsSayWhatIsUsed() {
@@ -76,36 +83,41 @@ private typealias F = MergeQueueFixtures
         #expect(words(folder: "same", branch: "same") == nil)
     }
 
-    @Test func theLineAddsPauseAndArchive() {
-        #expect(MergeQueueWords.line(F.landing(paused: true), now: Self.later) == "In the merge queue for main · 1st · Paused")
-        #expect(MergeQueueWords.line(F.landing(.rebasing), now: Self.later) == "Rebasing onto main · 6m")
-        #expect(MergeQueueWords.line(F.landing(.pushing, archives: true), now: F.at) == "Pushing to main · Archives when landed")
-        #expect(MergeQueueWords.line(F.landing(held: true), now: F.at) == "Needs your approval to land on main")
+    @Test func theLineSaysTheOutcomeFirst() {
+        #expect(MergeQueueWords.line(F.landing(.rebasing), now: Self.later) == "Landing on main · Rebasing, 6m")
+        #expect(MergeQueueWords.line(F.landing(.pushing, archives: true), now: F.at) == "Landing on main · Pushing · Archives when landed")
+        #expect(MergeQueueWords.line(F.landing(held: true), now: F.at) == "Approve above to land this on main")
+        #expect(MergeQueueWords.line(F.landing(problem: "main fails its own checks"), now: F.at)
+            == "Won't land yet · Queue paused: main fails its own checks")
+        #expect(MergeQueueWords.line(F.landing(problem: ""), now: F.at) == "Won't land yet · Queue paused")
     }
 
-    /// A push whose answer never came stays `pushing` while the queue stands still: it isn't being landed.
+    /// A push whose answer never came stays `pushing` while the queue stands still: it may have landed.
     @Test func aPausedPushSaysSoAndCountsNoTime() {
-        let stuck = F.landing(.pushing, paused: true)
-        #expect(MergeQueueWords.row(stuck, now: Self.later) == "Pushing to main, queue paused")
-        #expect(MergeQueueWords.line(stuck, now: Self.later) == "Pushing to main · Paused")
+        let stuck = F.landing(.pushing, problem: "The push stalled")
+        #expect(MergeQueueWords.row(stuck, now: Self.later) == "Push not confirmed · Queue paused: The push stalled")
+        #expect(MergeQueueWords.line(stuck, now: Self.later) == MergeQueueWords.row(stuck, now: Self.later))
         #expect(stuck.glyph == .mergeQueued && !stuck.canRemove)
     }
 
     @Test func aQueueWithoutATargetNamesNone() throws {
-        for (state, words) in [(QueuedLanding.State.waiting, "In the merge queue · 1st"), (.rebasing, "Rebasing"), (.verifying, "Verifying"), (.pushing, "Pushing")] {
+        for (state, words) in [(QueuedLanding.State.waiting, "Will land · 1st in line"), (.rebasing, "Landing · Rebasing"), (.verifying, "Landing · Checking"), (.pushing, "Landing · Pushing")] {
             let entry = F.entry("a", state)
             let landing = try #require(SessionLanding(entry, in: F.queue([entry], consented: false)))
             #expect(MergeQueueWords.line(landing, now: F.at) == words)
         }
         let held = F.entry("a", held: true)
         let landing = try #require(SessionLanding(held, in: F.queue([held], consented: false)))
-        #expect(MergeQueueWords.line(landing, now: F.at) == "Needs your approval to land")
+        #expect(MergeQueueWords.line(landing, now: F.at) == "Won't land yet", "there is no card to approve on")
+        #expect(MergeQueueWords.row(landing, now: F.at) == "Won't land yet" && MergeQueueWords.entry(landing, now: F.at) == "Won't land yet")
+        #expect(AgentNoticeCard.landing(landing, now: F.at).severity == .info && landing.glyph == .mergeQueued)
     }
 
     @Test func theProjectPageSaysItShort() {
         let states: [QueuedLanding.State] = [.waiting, .rebasing, .verifying, .pushing]
-        #expect(states.map { MergeQueueWords.entry(F.landing($0), now: Self.later) } == ["1st", "Rebasing · 6m", "Verifying · 6m", "Pushing · 6m"])
+        #expect(states.map { MergeQueueWords.entry(F.landing($0), now: Self.later) } == ["1st", "Rebasing · 6m", "Checking · 6m", "Pushing · 6m"])
         #expect(MergeQueueWords.entry(F.landing(held: true), now: Self.later) == "Needs your approval")
+        #expect(MergeQueueWords.returned(nil) == "Came back" && MergeQueueWords.returned(.init(kind: .verify, message: "It failed")) == "Came back: It failed")
     }
 
     @Test func logPartsHaveHeadingsAndAnUnknownOneItsName() {
@@ -120,17 +132,21 @@ private typealias F = MergeQueueFixtures
             #expect(SidebarRowContent(name: "a", glyph: glyph, landing: running).displayGlyph == (yields ? .merging : glyph), "\(glyph)")
             #expect(SidebarRowContent(name: "a", glyph: glyph, landing: waiting).displayGlyph == (yields ? .mergeQueued : glyph), "\(glyph)")
         }
-        #expect(SidebarRowContent(name: "a", glyph: .idle, landing: F.landing(held: true)).displayGlyph == .mergeQueued)
+        #expect(SidebarRowContent(name: "a", glyph: .idle, landing: F.landing(held: true)).displayGlyph == .waitingApproval)
     }
 
     @Test func theRowsTooltipAndLabelCarryTheQueueInEveryState() throws {
         for glyph in [SidebarModel.GlyphState.idle, .working, .done] {
             let content = SidebarRowContent(name: "a", glyph: glyph, outcomeSummary: "Fixed it", landing: F.landing(.verifying))
             let help = try #require(SidebarRowText.help(content, now: Self.later))
-            #expect(help.contains("Verifying for main, 6m"))
+            #expect(help.contains("Landing on main · Checking, 6m"))
             #expect(help.contains("Fixed it") == (glyph == .working), "the report waits for the landing: \(glyph)")
-            #expect(SidebarRowText.accessibilityLabel(content, provider: nil, now: Self.later).contains("Verifying for main, 6m"))
+            #expect(SidebarRowText.accessibilityLabel(content, provider: nil, now: Self.later).contains("Landing on main · Checking, 6m"))
         }
+        // The approval is said once, in the queue's words.
+        let held = SidebarRowContent(name: "a", glyph: .waitingApproval, landing: F.landing(held: true))
+        #expect(SidebarRowText.help(held, now: Self.later) == "Needs your approval to land on main")
+        #expect(SidebarRowText.accessibilityLabel(held, provider: nil, now: Self.later) == "a, Needs your approval to land on main")
         #expect(ElapsedSchedule(SidebarRowContent(name: "a", glyph: .idle, landing: F.landing(.verifying))).hasSlot)
         #expect(!ElapsedSchedule(SidebarRowContent(name: "a", glyph: .idle, landing: F.landing())).hasSlot)
     }
@@ -198,6 +214,20 @@ private typealias F = MergeQueueFixtures
         #expect(choices(F.landing(archives: true)) == [AgentNoticeCard.keepSession, AgentNoticeCard.removeLanding])
         #expect(choices(F.landing(.pushing, archives: true)) == [AgentNoticeCard.keepSession])
         #expect(choices(F.landing(.pushing)) == nil, "no empty menu")
+    }
+
+    /// #1604: orange only where the person must act, with the way to the queue instead of the log.
+    @Test func aStandingQueueLeadsToItsPage() {
+        func notice(_ landing: SessionLanding, offersQueue: Bool = true) -> Notice { AgentNoticeCard.landing(landing, offersQueue: offersQueue, now: F.at) }
+        let ids = [AgentNoticeCard.showQueue, AgentNoticeCard.landingMenu]
+        let person = notice(F.landing(paused: true)), problem = notice(F.landing(.verifying, problem: "No remote"))
+        #expect(person.actions.map(\.id) == ids && person.severity == .info && person.symbolTint == .secondary)
+        #expect(problem.actions.map(\.id) == ids && problem.severity == .warning && problem.symbol == nil && problem.symbolTint == nil)
+        #expect(notice(F.landing(.verifying, problem: "No remote"), offersQueue: false).actions.first?.id == AgentNoticeCard.landingLog)
+        let asks = notice(F.landing(held: true))
+        #expect(asks.severity == .warning && asks.symbol == "exclamationmark.circle.fill" && asks.actions.map(\.id) == [AgentNoticeCard.landingMenu])
+        #expect([person, problem, asks].allSatisfy { $0.symbolLabel == "Merge queue" })
+        #expect(person.actions.last?.notes == MergeQueueWords.keepWorking)
     }
 
     @Test func aConsentIsShownOnlyWhereItCanBeAnswered() {
@@ -298,21 +328,29 @@ private typealias F = MergeQueueFixtures
         let old = MergeQueueConsent(destination: F.main, verify: nil, landed: "old", approvedAt: F.at)
         let shown = model(F.consent(landed: "deploy", replaces: old), Sent())
         #expect(shown.landed == "deploy" && shown.landedNote.hasPrefix("From main's shared settings."))
-        #expect(shown.current?.hasSuffix("without checks. After landing: old") == true)
+        #expect(shown.previousLanded == "Before: old" && shown.previousVerify == "Before: no checks" && shown.previousTarget == nil)
+        let first = MergeQueueConsent(destination: F.main, verify: "make", approvedAt: F.at)
+        let added = model(F.consent(landed: "deploy", replaces: first), Sent())
+        #expect(added.previousLanded == "Before: nothing" && added.previousVerify == nil, "only what changes")
+        let dropped = model(F.consent(replaces: MergeQueueConsent(destination: F.main, verify: "make", landed: "deploy", approvedAt: F.at)), Sent())
+        #expect(dropped.landed == nil && dropped.dropsLanded && dropped.previousLanded == "Before: deploy")
+        #expect(!shown.dropsLanded && !model(F.consent(replaces: first), Sent()).dropsLanded)
     }
 
     @Test func itSaysWhereAndWhatItReplaces() {
         let first = model(F.consent(), Sent())
-        #expect(first.title == "Let Percolator land work in app?" && first.current == nil && first.explanation.contains("main on origin"))
+        #expect(first.title == "Let Percolator land work in app?" && first.previousVerify == nil && first.previousTarget == nil)
+        #expect(first.target == "main on origin" && first.targetURL == F.main.url && first.explanation.contains("without asking again"))
         let old = MergeQueueConsent(destination: F.main, verify: "old", approvedAt: F.at)
         let changed = model(F.consent(replaces: old), Sent())
         var behind = F.consent()
         behind.isBehindAnother = true
         #expect(first.scope == nil && model(behind, Sent()).scope?.hasPrefix("Another session asked first") == true)
         #expect(changed.title == "Change how Percolator lands work in app?")
-        #expect(changed.current == "Approved now: main on origin (git@example.com:a/b.git), checked with old")
-        let unchecked = model(F.consent(replaces: MergeQueueConsent(destination: F.main, verify: nil, approvedAt: F.at)), Sent())
-        #expect(unchecked.current?.hasSuffix("without checks") == true)
+        #expect(changed.previousVerify == "Before: old" && changed.previousTarget == nil)
+        let elsewhere = MergeQueueDestination(remote: "origin", url: "git@example.com:a/c.git", branch: "main")
+        let moved = model(F.consent(replaces: MergeQueueConsent(destination: elsewhere, verify: "make", approvedAt: F.at)), Sent())
+        #expect(moved.previousTarget == "Before: main on origin (git@example.com:a/c.git)" && moved.previousVerify == nil)
         #expect(MergeQueueConsentModel(pending: F.consent(), hostName: "Studio", drafts: MergeConsentDrafts()) { _, _ in }.eyebrow == "Merge queue · Studio")
     }
 }
@@ -412,15 +450,17 @@ private typealias F = MergeQueueFixtures
         #expect(MergeQueueSectionModel(queue: nil) { _ in nil } == nil)
     }
 
-    @Test func itListsTheQueueInOrderAndOnlyWhatLanded() throws {
+    @Test func itListsTheQueueInOrderAndWhatLeftIt() throws {
         let recent = [
-            F.entry("l", .landed, landedCommit: "abcdef0123456", notice: "Deploy failed"), F.entry("r", .returned), F.entry("gone", .landed),
+            F.entry("l", .landed, landedCommit: "abcdef0123456", notice: "Deploy failed"), F.entry("x", .removed),
+            F.entry("r", .returned, failure: .init(kind: .verify, message: "The checks failed (exit 1)")), F.entry("gone", .landed),
         ]
         let model = try model(F.queue([F.entry("a", .verifying), F.entry("gone")], recent: recent))
         #expect(model.entries.map(\.name) == ["name of a", "Removed session"] && model.pause == nil)
-        #expect(model.landed.map(\.commit) == ["abcdef012", "012345678"])
-        #expect(model.landed.map(\.notice) == ["Deploy failed", nil] && model.landed[1].name == "Removed session")
-        #expect(model.landed.map { $0.log?.entry } == ["l", "gone"])
+        #expect(model.recent.map(\.commit) == ["abcdef012", "012345678", "012345678"])
+        #expect(model.recent.map(\.notice) == ["Deploy failed", nil, nil] && model.recent[2].name == "Removed session")
+        #expect(model.recent.map(\.failure) == [nil, "Came back: The checks failed (exit 1)", nil])
+        #expect(model.recent.map { $0.log?.entry } == ["l", "r", "gone"])
     }
 
     @Test func aPauseSaysWhyHowManyWaitAndWhichLog() throws {

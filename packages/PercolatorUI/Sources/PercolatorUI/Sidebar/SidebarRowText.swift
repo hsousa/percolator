@@ -146,8 +146,11 @@ enum SidebarRowText {
         return pending.tool
     }
 
-    private static func stateWords(_ glyph: SidebarModel.GlyphState) -> String? {
-        switch glyph {
+    private static func stateWords(_ content: SidebarRowContent) -> String? {
+        // The merge queue's line says what is asked.
+        if content.landing?.phase == .needsApproval, content.pending == nil, content.displayGlyph == .waitingApproval { return nil }
+        let glyph = content.displayGlyph
+        return switch glyph {
         case .idle, .building, .queued, .mergeQueued, .merging: nil  // the slot's and the merge queue's own lines name them
         default: String(localized: StatusGlyphStyle(state: glyph).label)
         }
@@ -165,7 +168,7 @@ enum SidebarRowText {
     /// session runs ("Worktree"), branch and the shared-folder marker, each on its own line; nil when there is none.
     static func help(_ content: SidebarRowContent, provider: String? = nil, now: Date) -> String? {
         var lines: [String] = []
-        if let state = stateWords(content.displayGlyph) {
+        if let state = stateWords(content) {
             if let elapsed = elapsedText(content, now: now) {
                 lines.append(String(localized: "\(state) \(elapsed)", bundle: #bundle))
             } else {
@@ -207,7 +210,7 @@ enum SidebarRowText {
     /// <label>", "Another session uses this folder", "Project root"/"Worktree", branch. No change summary (#589).
     static func accessibilityLabel(_ content: SidebarRowContent, provider: String?, now: Date) -> String {
         var parts = [content.name]
-        if let state = stateWords(content.displayGlyph) {
+        if let state = stateWords(content) {
             parts.append(state)
             if let summary = content.outcomeSummary { parts.append(summary) }
         }

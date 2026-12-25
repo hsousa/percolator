@@ -167,7 +167,7 @@ struct AgentNotices: View {
                 now: now, autoResumes: limitAutoResumes)
             if let notice = AgentNoticeCard.limit(model, accounts: accountChoices, offersUsage: usageURL != nil) { notices.append(notice) }
         }
-        if let landing = mergeQueue.landing { notices.append(AgentNoticeCard.landing(landing, now: now)) }
+        if let landing = mergeQueue.landing { notices.append(AgentNoticeCard.landing(landing, offersQueue: mergeQueue.onShowQueue != nil, now: now)) }
         return notices.map { NoticeItem($0, perform: perform) }
     }
 
@@ -187,6 +187,7 @@ struct AgentNotices: View {
         case AgentNoticeCard.switchAccount:
             if let entry = accountChoices.first(where: { $0.id == choice }) { onSwitchAccount?(entry.accountID) }
         case AgentNoticeCard.landingLog: if let landing = mergeQueue.landing { mergeQueue.onLog(landing) }
+        case AgentNoticeCard.showQueue: if let landing = mergeQueue.landing { mergeQueue.onShowQueue?(landing) }
         case AgentNoticeCard.landingMenu:
             guard let landing = mergeQueue.landing else { return }
             switch choice {

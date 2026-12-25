@@ -71,14 +71,22 @@ enum DemoSidebarSeed {
     private static let projects: [ProjectSpec] = [
         // Top level: one of every shape.
         ProjectSpec(name: "percolator", sessions: everyState),
-        // Merge queues (#1592, `mergeQueues`): one landing, one paused, one asking for its first approval.
+        // Merge queues (#1592, #1604, `mergeQueues`): every state a landing, a pause and an approval can be in.
         ProjectSpec(name: "queue", sessions: [
             Spec(name: "verifying in the merge queue", worktree: true), Spec(name: "second in the merge queue", worktree: true),
             Spec(name: "third, archives when landed", worktree: true), Spec(name: "queued but working again", status: .running, worktree: true),
             Spec(name: "landed a while ago", outcome: .done, worktree: true),
+            Spec(name: "came back from the queue", worktree: true),
         ]),
         ProjectSpec(name: "queue-paused", sessions: [Spec(name: "waiting in a paused queue", worktree: true)]),
         ProjectSpec(name: "queue-first", sessions: [Spec(name: "asks to land for the first time", worktree: true)]),
+        ProjectSpec(name: "queue-rebasing", sessions: [Spec(name: "rebasing in the merge queue", worktree: true)]),
+        ProjectSpec(name: "queue-pushing", sessions: [Spec(name: "pushing from the merge queue", worktree: true)]),
+        ProjectSpec(name: "queue-held", sessions: [
+            Spec(name: "waiting while you paused it", worktree: true), Spec(name: "waiting behind that one", worktree: true),
+        ]),
+        ProjectSpec(name: "queue-remote", sessions: [Spec(name: "waiting for the remote", worktree: true)]),
+        ProjectSpec(name: "queue-changed", sessions: [Spec(name: "asks to land with another command", worktree: true)]),
         ProjectSpec(name: "scratchpad", sessions: []),
         ProjectSpec(name: "notes", sessions: [Spec(name: "which template should it use?", status: .waiting, pending: .question),
             Spec(name: "draft the release notes", status: .running, parent: "demo-percolator-0"),
@@ -154,11 +162,35 @@ enum DemoSidebarSeed {
         let consent = MergeQueueConsent(destination: main, verify: "make test", approvedAt: now)
         var landed = entry("queue", 4, .landed)
         (landed.landedCommit, landed.finishedAt) = ("86d1b1d7c2f4", now.addingTimeInterval(-3600))
-        landed.notice = "mergeQueue.landed failed (exit 1)"
+        landed.notice = "The After Landing command failed (exit 1)"
+        var returned = entry("queue", 5, .returned)
+        returned.finishedAt = now.addingTimeInterval(-1800)
+        returned.failure = .init(kind: .verify, message: "The checks failed (exit 1)")
+        func queue(
+            _ project: String, pause: MergeQueuePauseInfo? = nil, request: MergeQueueConsentRequest? = nil, _ entries: [QueuedLanding]
+        ) -> ProjectMergeQueue {
+            ProjectMergeQueue(
+                projectID: ProjectID(host: host, local: "demo-\(project)"), pause: pause, consent: consent, request: request, entries: entries)
+        }
         return [
+            queue("queue-rebasing", [entry("queue-rebasing", 0, .rebasing)]),
+            queue("queue-pushing", [entry("queue-pushing", 0, .pushing)]),
+            queue("queue-held", pause: MergeQueuePauseInfo(reason: .person, message: "", at: now), [entry("queue-held", 0), entry("queue-held", 1)]),
+            queue(
+                "queue-remote",
+                pause: MergeQueuePauseInfo(
+                    reason: .remote, message: "Couldn't read the remote",
+                    output: "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.", at: now),
+                [entry("queue-remote", 0)]),
+            queue(
+                "queue-changed",
+                request: MergeQueueConsentRequest(
+                    id: "demo-request-changed", destination: main, verify: "scripts/verify.sh --lint --unit --ui --since \"$PERCOLATOR_QUEUE_BASE\"",
+                    replaces: consent, sessionID: session("queue-changed", 0), requestedAt: now),
+                [entry("queue-changed", 0, held: true)]),
             ProjectMergeQueue(
                 projectID: ProjectID(host: host, local: "demo-queue"), consent: consent,
-                entries: [entry("queue", 0, .verifying), entry("queue", 1), entry("queue", 2, archives: true), entry("queue", 3)], recent: [landed],
+                entries: [entry("queue", 0, .verifying), entry("queue", 1), entry("queue", 2, archives: true), entry("queue", 3)], recent: [returned, landed],
                 folder: ProjectFolderStatus(behind: 12, reason: .uncommitted)),
             ProjectMergeQueue(
                 projectID: ProjectID(host: host, local: "demo-queue-paused"),

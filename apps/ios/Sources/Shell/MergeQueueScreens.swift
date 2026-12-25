@@ -5,6 +5,7 @@ import SwiftUI
 
 /// What the merge queue's line and page need from the shell (#1593): its log sheet and its alert.
 struct MergeQueueScene: Sendable {
+    let showProject: @MainActor @Sendable (ProjectID) -> Void
     let showLog: @MainActor @Sendable (MergeQueueLogRequest) -> Void
     let showError: @MainActor @Sendable (String) -> Void
 }
@@ -30,7 +31,8 @@ extension EnvironmentValues {
                 scene.showLog(MergeQueueLogRequest(project: landing.projectID, entry: landing.id, title: store?.session(session)?.name ?? ""))
             },
             onRemove: remove,
-            onKeepSession: { landing in send { try await $0.setArchiveWhenLanded(landing.sessionID, false) } }
+            onKeepSession: { landing in send { try await $0.setArchiveWhenLanded(landing.sessionID, false) } },
+            onShowQueue: { [scene] in scene.showProject($0.projectID) }
         )
     }
 
@@ -59,6 +61,8 @@ struct MergeQueueProjectSections: View {
     let host: HostConnection
     let scene: MergeQueueScene
     let open: @MainActor (SessionID) -> Void
+    /// The glyphs follow the text size, as the sessions list's.
+    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 100
 
     var body: some View {
         let store = host.store
@@ -76,6 +80,7 @@ struct MergeQueueProjectSections: View {
                 }
             }
             MergeQueueSections(model: model, actions: MergeQueueSceneActions(store: store, scene: scene).page(of: project.id, open: open))
+                .environment(\.sidebarGeometry, .touch(scale: textScale / 100))
         }
     }
 }

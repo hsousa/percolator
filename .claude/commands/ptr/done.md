@@ -42,19 +42,27 @@ git log --oneline "$BASE"..HEAD
 
 One commit per issue: group commits by `(#N)` (fold obviously related untagged ones; leave unrelated ones standalone). `git reset --soft "$BASE"`, then per group stage by name and commit `type: summary of the whole body of work (#N)` (feat > fix > refactor > chore) with a why-body, via HEREDOC; keep every `No-Release-Note:`/`No-Docs-Update:` trailer of the group's commits (and the docs waivers step 1 noted) as trailers of the new message. Then `scripts/docs/check.sh` must exit 0. Add no attribution lines unless the harness reminder asks for them. Verify nothing is left unstaged.
 
-## 5. Lock, rebase, verify the rebase, push
+## 5. Catch up, lock, rebase, verify the rebase, push
 
-One worktree at a time integrates (#838): `scripts/integrate-lock.sh acquire` (xcslot pool `integrate`; waits while another worktree integrates: run it with `run_in_background`; if it is still running, wait with `scripts/integrate-lock.sh wait` (background/Monitor; silent, never write your own `status | grep` loop: `status` prints `integrate-lock: held`, not `held`). Exit 0 = held → go on; 75 = not held / gave up (read acquire's output), report, stop). The lock is tied to this agent session (it frees if the session dies) and capped at 60m. From here **every** exit path, push or stop, runs `scripts/integrate-lock.sh release` first; release right after the push succeeds, before step 6.
+One worktree at a time integrates (#838), so do the slow part outside the lock (#1589): the hold covers only what landed since.
 
-```bash
-git fetch origin main
-git rebase origin/main
-```
+**Catch up** (no lock):
+1. `git fetch origin main`, `git rev-parse origin/main` (note the sha: other worktrees' fetches move the ref), `git rebase <sha>` (conflicts: below).
+2. Verify what the rebase can have broken (below) up to `<sha>`; green or nothing to verify → `scripts/verified-tree.sh record`.
 
-Conflicts: resolve them, never stop to ask. Keep both sides' intent: main's changes stand, the branch's are re-applied on top (a wire addition that collides on `ProtocolVersion` moves to the next free version: renumber its pins, `+MessageFieldsNN` file, docs; a colliding exhaustive-switch index takes the next free one). `git add` each file, `git rebase --continue`. Only stop if a conflict's intent is genuinely ambiguous (both sides rewrote the same logic differently): then `git rebase --abort`, release, and report the files and why.
+**Lock:** then `scripts/integrate-lock.sh acquire` (xcslot pool `integrate`; run it with `run_in_background`). Exit 0 = held → go on.
+- Still waiting: catch up again whenever `origin/main` moved; a check still running when the lock is granted finishes under it. With nothing to catch up, wait with `scripts/integrate-lock.sh wait` (background/Monitor; silent, never write your own `status | grep` loop: `status` prints `integrate-lock: held`, not `held`).
+- Exit 75 (gave up after 3h, or not held): don't stop or ask; catch up and `acquire` again to rejoin the line. Only after the 3rd give-up in a row: report and stop.
+- Exit 1 or 2: read acquire's output, report, stop.
 
-Then verify only what the rebase can have broken, with step 3's lane commands (one plain call each):
-- `scripts/affected-packages.sh --rebase <vbase>..origin/main` (`<vbase>` = `scripts/verified-tree.sh base`; no record: `$BASE` from step 4): the lanes main's new commits and the branch both reach, at compile level unless both touched that code (its header). Nothing printed → nothing to verify (docs-only main, disjoint areas).
+The lock is tied to this agent session (it frees if the session dies) and capped at 60m. From here **every** exit path, push or stop, runs `scripts/integrate-lock.sh release` first; release right after the push succeeds, before step 6.
+
+**Under the lock:** catch up once more (usually nothing or a small delta), then push.
+
+Conflicts: resolve them, never stop to ask. Keep both sides' intent: main's changes stand, the branch's are re-applied on top (a wire addition that collides on `ProtocolVersion` moves to the next free version: renumber its pins, `+MessageFieldsNN` file, docs; a colliding exhaustive-switch index takes the next free one). `git add` each file, `git rebase --continue`. Only stop if a conflict's intent is genuinely ambiguous (both sides rewrote the same logic differently): then `git rebase --abort`, release (if held or waiting), and report the files and why.
+
+Verify only what the rebase can have broken, with step 3's lane commands (one plain call each):
+- `scripts/affected-packages.sh --rebase <vbase>..<sha>` (`<vbase>` = `scripts/verified-tree.sh base`, read before recording: each catch-up covers only what landed since the last; no record: `$BASE` from step 4): the lanes main's new commits and the branch both reach, at compile level unless both touched that code (its header). Nothing printed → nothing to verify (docs-only main, disjoint areas).
 - Conflicts: plus the lanes of `scripts/affected-packages.sh -- <every conflicted file>`.
 - No `--mac` or `--ios` full lane beside its `build:` twin: the full lane builds the same app.
 

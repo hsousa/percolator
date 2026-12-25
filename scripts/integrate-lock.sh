@@ -4,11 +4,11 @@
 #
 # Usage:
 #   scripts/integrate-lock.sh acquire   wait for the lock, then hold it in a background holder; exit 0 held (also when
-#                                       this worktree already holds it), 75 gave up (XCSLOT_MAX_WAIT, default 60m),
+#                                       this worktree already holds it), 75 gave up (XCSLOT_MAX_WAIT, default 3h),
 #                                       1 the holder failed (its log is printed), 2 usage
 #   scripts/integrate-lock.sh wait      attach to an acquire in flight, silently, until the lock is held: exit 0 held, 75 not
 #                                       held (nothing running, the acquire gave up or died) or nothing after
-#                                       XCSLOT_MAX_WAIT (default 60m; the acquire keeps waiting), 2 usage
+#                                       XCSLOT_MAX_WAIT (default 3h; the acquire keeps waiting), 2 usage
 #   scripts/integrate-lock.sh release   end this worktree's hold or wait; exit 0 (also with none)
 #   scripts/integrate-lock.sh status    "held", "waiting" or "not held"; exit 0 only when held
 #
@@ -24,6 +24,8 @@ set -euo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
 self="$here/integrate-lock.sh"
+# Well above one capped hold, so a slow holder never uses up a waiter's limit (#1589).
+max_wait=${XCSLOT_MAX_WAIT:-3h}
 usage() { echo "usage: integrate-lock.sh acquire|wait|release|status" >&2; exit 2; }
 [[ $# -ge 1 ]] || usage
 # On PATH (#1011): Percolator's shims dir holds it; a lock can't fail open, so without one acquire stops (exit 1).
@@ -70,7 +72,7 @@ case "$1" in
     # (an installed app older than this checkout) refuses it, so only when its usage names it.
     lend=()
     [[ "$("$xcslot" 2>&1 || true)" == *--prioritize-worktree* ]] && lend=(--prioritize-worktree)
-    env XCSLOT_MAX_IDLE=0 XCSLOT_MAX_RUN="${PERCOLATOR_INTEGRATE_MAX_HOLD:-60m}" \
+    env XCSLOT_MAX_WAIT="$max_wait" XCSLOT_MAX_IDLE=0 XCSLOT_MAX_RUN="${PERCOLATOR_INTEGRATE_MAX_HOLD:-60m}" \
       "$xcslot" run --pool integrate --label integrate ${lend[@]+"${lend[@]}"} -- "$self" hold "$state" || rc=$?
     rm -f "$state/held"
     echo "$rc" > "$state/exit.tmp" && mv "$state/exit.tmp" "$state/exit"
@@ -103,7 +105,7 @@ case "$1" in
     if alive; then echo "integrate-lock: waiting"; else echo "integrate-lock: not held"; fi
     exit 1 ;;
   wait)
-    limit=${XCSLOT_MAX_WAIT:-60m}  # seconds, or with an s/m/h suffix (xcslot's duration syntax)
+    limit=$max_wait  # seconds, or with an s/m/h suffix (xcslot's duration syntax)
     case "$limit" in
       *h) limit=$((${limit%h} * 3600)) ;;
       *m) limit=$((${limit%m} * 60)) ;;

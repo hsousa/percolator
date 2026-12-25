@@ -1,0 +1,1 @@
+INTERNAL: /ptr:done verifies before taking the merge lock, waits up to 3 h and rejoins. (#1589)

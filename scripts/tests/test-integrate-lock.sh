@@ -149,6 +149,20 @@ check "an xcslot without --prioritize-worktree still holds the lock" $?
 ! lends; check "and lends nothing" $?
 lock a release
 
+# A waiter outlasts several capped holds by default (#1589); XCSLOT_MAX_WAIT still wins.
+cat > "$work/env-xcslot" <<SH
+#!/bin/sh
+[ "\$1" != run ] || echo "\$XCSLOT_MAX_WAIT" > "$work/max-wait"
+exec "$PERCOLATOR_XCSLOT" "\$@"
+SH
+chmod +x "$work/env-xcslot"
+(cd "$work/a" && PERCOLATOR_XCSLOT="$work/env-xcslot" "$script" acquire) > "$work/out" 2>&1
+[[ "$(cat "$work/max-wait")" == 3h ]]; check "acquire waits up to 3h by default" $?
+lock a release
+(cd "$work/a" && XCSLOT_MAX_WAIT=5m PERCOLATOR_XCSLOT="$work/env-xcslot" "$script" acquire) > "$work/out" 2>&1
+[[ "$(cat "$work/max-wait")" == 5m ]]; check "XCSLOT_MAX_WAIT overrides the default" $?
+lock a release
+
 lock a bogus; [[ $? -eq 2 ]]; check "unknown command exits 2" $?
 
 echo "integrate-lock: $failures failures"

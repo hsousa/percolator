@@ -8,8 +8,6 @@ extension DecisionMark {
         case .allowed: String(localized: "Allowed", bundle: #bundle)
         case .allowedAlways: String(localized: "Allowed · always", bundle: #bundle)
         case .denied: String(localized: "Denied", bundle: #bundle)
-        case .released: String(localized: "Released", bundle: #bundle)
-        case .dropped: String(localized: "Dropped", bundle: #bundle)
         }
     }
 }

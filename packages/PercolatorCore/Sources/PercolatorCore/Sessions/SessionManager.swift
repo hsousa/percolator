@@ -41,17 +41,6 @@ public actor SessionManager {
     var childEvents: [SessionID: [ChildEvent]] = [:]
     /// Messages waiting for their recipient's next turn (#701, `+Messages`).
     var sessionMessages: [SessionID: [SessionMessage]] = [:]
-    /// Messages the hop guard holds for the person, by id, with their arrival order and reasons.
-    var heldMessages: [String: SessionMessage] = [:]
-    var heldOrder: [String] = []
-    var heldReasons: [String: String] = [:]
-    /// Hops of the message-triggered turn each agent is running now; absent = the turn is not a message's.
-    var messageHops: [AgentID: Int] = [:]
-    var messageGuard = MessageGuard()
-    /// Time since an origin, for the hop guard's window (`ManualClock` in tests).
-    let messageElapsed: @Sendable () -> Duration
-    /// Message events go out in order through one serial chain.
-    var messageEventTail: Task<Void, Never>?
     let now: @Sendable () -> Date
     private var busySessions: Set<SessionID> = []
     private(set) var shuttingDown = false
@@ -224,11 +213,8 @@ public actor SessionManager {
         database: DaemonDatabase?,
         hostID: HostID,
         cleaner: (any WorktreeArtifactCleaning)? = nil,
-        now: @escaping @Sendable () -> Date = { Date() },
-        messageElapsed: (@Sendable () -> Duration)? = nil
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
-        let origin = ContinuousClock.now
-        self.messageElapsed = messageElapsed ?? { origin.duration(to: .now) }
         self.cleaner = cleaner
         self.store = store
         self.worktrees = worktrees

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The request-card chrome (#939, #1442): what approvals, spawn plans, held messages and questions are made of, read
+/// The request-card chrome (#939, #1442): what approvals, spawn plans and questions are made of, read
 /// from `\.transcriptStyle.requestCard`: the card frame (no fill, hairline at the card radius), the plain card header
 /// band, and a tinted "Needs you" pill in it while an approval waits, every section inset by the card padding.
 extension PanelTint.Role {

@@ -6,7 +6,7 @@ import SwiftUI
 import Testing
 @testable import PercolatorUI
 
-/// #1442: request cards (tool approval, spawn plan, held message, question) are the card frame plus the needs-you band,
+/// #1442: request cards (tool approval, spawn plan, question) are the card frame plus the needs-you band,
 /// read from `\.transcriptStyle.requestCard`; the answered record and the limit banner take the plain card frame
 /// (`\.transcriptStyle.card`). In-process hosting builds no AX tree: sizes stand in.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct RequestCardTests {

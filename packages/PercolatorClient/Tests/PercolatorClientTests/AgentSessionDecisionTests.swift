@@ -39,20 +39,4 @@ import Testing
         #expect(session.decisions == DecisionLog())
         await session.stop()
     }
-
-    @Test func spawnAndHeldAnswersMarkTheirOpenCalls() async {
-        let source = FakeAgentSource()
-        let (stream, _) = FakeAgentSource.makeStream()
-        let calls: [ConversationItem] = [
-            .assistant(AssistantMessage(id: "m1", parentToolUseID: nil, blocks: [.toolUse(ToolUse(id: "sp", name: "mcp__p__session_create", input: .null))])),
-            .assistant(AssistantMessage(id: "m2", parentToolUseID: nil, blocks: [.toolUse(ToolUse(id: "se", name: "mcp__p__session_send", input: .null))])),
-        ]
-        source.enqueue(.stream(ConversationSnapshot(agentID: Self.agent, conversation: Conversation(items: calls), seq: 1), stream))
-        let session = makeSession(source)
-        session.start()
-        await waitUntil { session.phase == .live }
-        session.recordHeldDecision(released: false)
-        #expect(session.decisions.tools == ["se": .dropped], "a spawn call is never marked (#1069: answered at once)")
-        await session.stop()
-    }
 }

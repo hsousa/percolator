@@ -114,7 +114,6 @@ extension SessionManager {
         }
         await afterStop?()
         await agents.close(agent.id)
-        messageHops[agent.id] = nil
         return await store.session(current.id) ?? closed
     }
 

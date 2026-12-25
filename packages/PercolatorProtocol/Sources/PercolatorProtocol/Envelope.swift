@@ -60,7 +60,7 @@ public enum Request: Sendable, Equatable {
     case sessionList(SessionListParams)
     /// `session.send`: a tool's agent messages another live session on the host -> `.sessionSent`. Tool only. Added in 126 (#701).
     case sessionSend(SessionSendParams)
-    /// `session.heldMessage.answer`: the person releases or drops a message the hop guard holds -> `.accepted`. Person-only. Added in 126 (#701).
+    /// `session.heldMessage.answer`: shim (ADR 0062), always `notFound`: nothing is held any more. Person-only. Added in 126 (#701).
     case heldMessageAnswer(HeldMessageAnswerParams)
     /// The merge queue (235, #1591, ADR 0061). `submit` and `status` are tool only -> `.mergeQueueTicket`; `remove` too, also
     /// the person's. `pause`, `resume`, `answerConsent`, `forgetConsent` and `setArchiveWhenLanded` -> `.accepted`; all but
@@ -1509,9 +1509,9 @@ public enum Event: Sendable, Equatable {
     /// A person-only request from a client that isn't the person waits for the person's answer; shown until
     /// `personApprovalResolved`. Added in 87 (#488, ADR 0005).
     case personApprovalRequested(PersonApprovalRequest)
-    /// The hop guard holds a message for the person; ends with `heldMessageResolved`. Added in 126 (#701).
+    /// Shim (ADR 0062): only a daemon from before it holds messages; never sent. Added in 126 (#701).
     case heldMessageHeld(HeldSessionMessage)
-    /// The held message with this id was released, dropped or its sender/recipient went away. Added in 126 (#701).
+    /// Shim (ADR 0062), as `heldMessageHeld`; never sent. Added in 126 (#701).
     case heldMessageResolved(String)
     /// The person approval with this id was answered, expired or its asker disconnected; clients drop it. Added in 87.
     case personApprovalResolved(String)

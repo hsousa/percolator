@@ -155,13 +155,17 @@ import PercolatorProtocol
         await r.finish()
     }
 
-    /// The hop guard follows the agent whose turn a message started, not its whole session.
-    @Test func hopsAreTheSendingAgentsOwn() async throws {
-        let r = try await rig()
-        await r.f.manager.setMessageTurnHops(5, for: Self.second)
-        let params = SessionSendParams(sessionID: r.session.id, to: r.other.id, text: "x")
-        #expect(try await r.f.manager.sendSessionMessage(params, agent: Self.second).status == .held)
-        #expect(try await r.f.manager.sendSessionMessage(params, agent: r.first).status == .delivered)
+    /// The limit on waiting messages is each agent's: one agent's full queue never refuses another's message.
+    @Test func aFullQueueRefusesOnlyItsOwnAgentsMessages() async throws {
+        let r = try await rig(turns: 0)
+        try r.f.fake.enqueue(Self.busyThenIdle)
+        try r.f.fake.enqueue(FakeLine.textTurn(reply: "ok"))
+        try await r.f.manager.prompt(AgentPromptParams(agentID: Self.second, text: "start"))
+        #expect(await r.f.fake.reached("busy"))
+        for index in 1...SessionManager.maxPendingMessages { #expect(try await r.send("n\(index)", toAgent: Self.second).status == .queued) }
+        #expect(await code { try await r.send("too many", toAgent: Self.second) } == .sessionBusy)
+        #expect(try await r.send("for the idle one", toAgent: r.first).status == .delivered)
+        #expect(await r.ran(r.first))
         await r.finish()
     }
 

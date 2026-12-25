@@ -6,7 +6,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// `session_list` and `session_send` (#701, ADR 0012): an agent lists the host's live sessions and messages one. The daemon
-/// admits both from a tool connection only for its own session; releasing a held message is the person's.
+/// admits both from a tool connection only for its own session.
 @Suite(.timeLimit(.minutes(1))) struct SessionMessageToolTests {
     private typealias Rig = ToolConnectionTests.Rig
 
@@ -29,14 +29,11 @@ import PercolatorProtocol
         #expect(await context.workspaceCalls == [.send(to: "test:s-2", text: "look at Foo")])
     }
 
-    @Test(arguments: [
-        (SessionSendStatus.queued, "Queued"), (.held, "Held for the person"),
-    ])
-    func theAnswerWordsQueuedAndHeld(status: SessionSendStatus, word: String) async throws {
+    @Test func theAnswerWordsQueued() async throws {
         let context = FakeToolContext()
-        await context.setSendAnswer(SessionSent(status: status, reason: "too deep"))
+        await context.setSendAnswer(SessionSent(status: .queued))
         let result = await Self.run(context, "session_send", #"{"session": "test:s-2", "text": "x"}"#)
-        #expect(result.text?.contains(word) == true, "\(result.text ?? "")")
+        #expect(result.text?.contains("Queued") == true, "\(result.text ?? "")")
     }
 
     @Test(arguments: [
@@ -98,7 +95,7 @@ import PercolatorProtocol
     @Test func theDescriptionsSayInformationFromTheSenderNeverThePerson() throws {
         let send = try #require(WorkspaceTools.all.first { $0.name == "session_send" })
         #expect(send.description.contains("never as the person"))
-        #expect(send.description.contains("held for the person"))
+        #expect(send.description.contains("never just to acknowledge") && !send.description.contains("held"))
         let list = try #require(WorkspaceTools.all.first { $0.name == "session_list" })
         #expect(list.description.contains("Metadata only"))
     }
@@ -140,11 +137,11 @@ import PercolatorProtocol
     @Test func aSendThroughTheDaemonReachesTheOtherSession() async throws {
         let rig = try await ToolConnectionTests.rig()
         defer { Task { await rig.teardown() } }
-        // Over the hop limit the daemon answers at once, held, without starting the other session's agent.
-        await rig.f.manager.setMessageTurnHops(5, for: rig.mine.agents[0].id)
+        // Draining: the daemon queues it without starting the other session's agent.
+        await rig.f.manager.setDraining(true)
         let sent = try await Self.session(rig).sendSession(to: rig.other.id.description, agent: nil, text: "hello")
-        #expect(sent.status == .held)
-        #expect(await rig.f.manager.pendingHeldMessages().map(\.excerpt) == ["hello"])
+        #expect(sent.status == .queued)
+        #expect(await rig.f.manager.pendingSessionMessageCount(for: rig.other.id) == 1)
     }
 
     @Test func aSendWithAMalformedIDIsAToolErrorBeforeTheDaemon() async throws {

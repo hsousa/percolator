@@ -3,13 +3,12 @@ import PercolatorClient
 import PercolatorProtocol
 
 /// What waits on the person as the transcript's last row (#939, #941): a question (`AskUserQuestion`), a tool approval, a
-/// spawn approval, the merge queue's approval (#1592) or a held message. The type keeps its name from #939.
+/// spawn approval or the merge queue's approval (#1592). The type keeps its name from #939.
 public struct PendingQuestion: Equatable, Identifiable, Sendable {
     public enum Payload: Hashable, Sendable {
         case request(PermissionRequest)
         case spawn(PendingSpawnPlan)
         case merge(PendingMergeConsent)
-        case held(HeldSessionMessage)
     }
 
     public let payload: Payload
@@ -17,7 +16,6 @@ public struct PendingQuestion: Equatable, Identifiable, Sendable {
     public init(request: PermissionRequest) { payload = .request(request) }
     public init(spawn: PendingSpawnPlan) { payload = .spawn(spawn) }
     public init(merge: PendingMergeConsent) { payload = .merge(merge) }
-    public init(held: HeldSessionMessage) { payload = .held(held) }
 
     /// The permission request behind a question or tool approval row; nil for the others.
     public var request: PermissionRequest? {
@@ -29,13 +27,11 @@ public struct PendingQuestion: Equatable, Identifiable, Sendable {
         case .request(let request): Self.idPrefix + request.id
         case .spawn(let spawn): Self.spawnPrefix + spawn.id
         case .merge(let merge): Self.mergePrefix + merge.id
-        case .held(let held): Self.heldPrefix + held.id
         }
     }
     static let idPrefix = "pending-question-"
     static let spawnPrefix = "pending-spawn-"
     static let mergePrefix = "pending-merge-"
-    static let heldPrefix = "pending-held-"
 }
 
 /// Puts pending questions at the end of an `IncrementalTranscript` output, after the task card (what needs the person is
@@ -55,20 +51,20 @@ final class PendingQuestionInsertion {
 
     /// The reference.
     static func rows(_ rows: [TranscriptRow], pending: [PermissionRequest], spawns: [PendingSpawnPlan] = [],
-                     merge: PendingMergeConsent? = nil, held: [HeldSessionMessage] = [], isTurnActive: Bool) -> [TranscriptRow] {
+                     merge: PendingMergeConsent? = nil, isTurnActive: Bool) -> [TranscriptRow] {
         let questions = questionRequests(pending)
         let hidden = Set(hiddenIndices(rows, pending: questions, isTurnActive: isTurnActive))
         return rows.enumerated().filter { !hidden.contains($0.offset) }.map(\.element)
-            + cards(pending, spawns: spawns, merge: merge, held: held)
+            + cards(pending, spawns: spawns, merge: merge)
     }
 
     func rows(_ base: TranscriptRows, pending: [PermissionRequest], spawns: [PendingSpawnPlan] = [],
-              merge: PendingMergeConsent? = nil, held: [HeldSessionMessage] = [], isTurnActive: Bool) -> TranscriptRows {
+              merge: PendingMergeConsent? = nil, isTurnActive: Bool) -> TranscriptRows {
         defer { baseGeneration = base.generation }
         let questions = Self.questionRequests(pending)
         let hidden = Self.hiddenIndices(base, pending: questions, isTurnActive: isTurnActive)
         let ids = hidden.map { base[$0].id }
-        let cards = Self.cards(pending, spawns: spawns, merge: merge, held: held)
+        let cards = Self.cards(pending, spawns: spawns, merge: merge)
         if base.generation == baseGeneration, outputGeneration != 0, ids == hiddenIDs, cards == trailing { return output }
         guard !hidden.isEmpty || !cards.isEmpty else {
             if cut == nil || outputGeneration == 0 {
@@ -112,13 +108,11 @@ final class PendingQuestionInsertion {
         pending.filter { $0.questions?.isEmpty == false }
     }
 
-    /// Requests (questions and tool approvals) first in their order, then spawn approvals, the merge queue's, then held messages.
-    private static func cards(_ requests: [PermissionRequest], spawns: [PendingSpawnPlan], merge: PendingMergeConsent?,
-                              held: [HeldSessionMessage]) -> [TranscriptRow] {
+    /// Requests (questions and tool approvals) first in their order, then spawn approvals, then the merge queue's.
+    private static func cards(_ requests: [PermissionRequest], spawns: [PendingSpawnPlan], merge: PendingMergeConsent?) -> [TranscriptRow] {
         requests.map { .pendingQuestion(PendingQuestion(request: $0)) }
             + spawns.map { .pendingQuestion(PendingQuestion(spawn: $0)) }
             + [merge].compactMap(\.self).map { .pendingQuestion(PendingQuestion(merge: $0)) }
-            + held.map { .pendingQuestion(PendingQuestion(held: $0)) }
     }
 
     /// The current turn's unanswered question calls that hide, in order: a pending request's, or any while the turn runs

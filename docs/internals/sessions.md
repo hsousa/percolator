@@ -19,7 +19,7 @@ Moved from `Sessions/AGENTS.md`; rules that prevent wrong changes live there.
 - A tool's `session.stop`/`archive` reach only its own attached children (`RequestHandler.allows`). A committed archive calls `detachChildren`: any new archive path must too. A parent's archive asks first (#1268). Read `docs/internals/session-spawn.md` (Child control) first.
 
 ## Child events (#700, ADR 0012)
-- A child's report, new request, crash or detach prompts its parent as `TurnKind.childEvent` (info-notice row, never a user message); events wait in memory, batch while the parent runs. Read `docs/internals/session-spawn.md` (Child events, Session messages #701) before changing delivery, wording, drops, the hop guard or held messages. `detachSession` calls `noteChildDetached`; any new code clearing `parentID` must too.
+- A child's report, new request, crash or detach prompts its parent as `TurnKind.childEvent` (info-notice row, never a user message); events wait in memory, batch while the parent runs. Read `docs/internals/session-spawn.md` (Child events, Session messages #701) before changing delivery, wording or drops. `detachSession` calls `noteChildDetached`; any new code clearing `parentID` must too.
 
 ## Create (#667)
 - `Session.startHead` (#1154): a root session's HEAD at create (nil outside git/without commits); a fork into the root keeps a root source's, else records HEAD; worktrees none. Never changed after.

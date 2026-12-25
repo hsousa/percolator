@@ -1,1 +1,1 @@
-NEW: Approvals, questions, spawn plans and held messages share one outlined card look; an approval waiting on you carries a tinted "Needs you" pill. (#1442, #1469)
+NEW: Approvals, questions and spawn plans share one outlined card look; an approval waiting on you carries a tinted "Needs you" pill. (#1442, #1469)

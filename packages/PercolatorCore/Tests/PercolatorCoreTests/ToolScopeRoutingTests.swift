@@ -412,7 +412,7 @@ import PercolatorProtocol
             // Allowed only from the caller's own session (`SessionMessageToolTests`): another's is denied.
             .sessionList(SessionListParams(sessionID: rig.other.id)),
             .sessionSend(SessionSendParams(sessionID: rig.other.id, to: session, text: "x")),
-            // The person's (#701): a tool never releases or drops a held message.
+            // A shim (ADR 0062), still the person's: refused for a tool before it answers `notFound`.
             .heldMessageAnswer(HeldMessageAnswerParams(messageID: "m", release: true)),
             .layoutApply(LayoutApplyParams(sessionID: session, op: .closeTab(.agent(agent)))),
             .layoutReveal(LayoutRevealParams(sessionID: rig.other.id, surface: .diff)),

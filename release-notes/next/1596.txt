@@ -1,0 +1,1 @@
+NEW: Agents can message each other for as long as the work needs. (#1596)

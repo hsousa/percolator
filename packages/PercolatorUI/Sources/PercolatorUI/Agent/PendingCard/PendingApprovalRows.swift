@@ -53,34 +53,3 @@ struct PendingSpawnRow: View {
         .simultaneousGesture(TapGesture().onEnded { host.onFocusGained?() })
     }
 }
-
-/// A held message as a transcript row (#941): Drop | Release, armed after `HeldMessageModel.armDelay`.
-struct PendingHeldRow: View {
-    let message: HeldSessionMessage
-    let host: PendingQuestionHost
-    @State private var model: HeldMessageModel
-
-    init(message: HeldSessionMessage, host: PendingQuestionHost) {
-        self.message = message
-        self.host = host
-        _model = State(initialValue: HeldMessageModel(message: message, hostName: host.hostName, answer: host.recordingHeld()))
-    }
-
-    var body: some View {
-        PendingApprovalCard(
-            content: .held(message),
-            canAct: model.canAct,
-            bindsShortcuts: host.shortcutOwner == PendingQuestion(held: message).id && host.surfaceHasFocus && !host.composerFocused,
-            notice: model.notThePerson ? HeldMessageModel.notThePersonLine
-                : model.answerFailed ? String(localized: "Couldn't send your answer. Try again.", bundle: #bundle) : nil,
-            deny: { Task { await model.answer(release: false) } },
-            allow: { Task { await model.answer(release: true) } }
-        )
-        .task {
-            try? await Task.sleep(for: HeldMessageModel.armDelay)
-            model.arm()
-        }
-        .simultaneousGesture(TapGesture().onEnded { host.onFocusGained?() })
-        .id(message.id)
-    }
-}

@@ -4,23 +4,21 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// #701 (ADR 0012): `session.send` hands text to another live session on the host as a turn labelled with its sender,
-/// information never the person; queued while busy; a parent's send is an instruction; the hop guard holds chains and floods.
+/// information never the person; queued while busy; a parent's send is an instruction; no limit on how long agents talk (ADR 0062).
 @Suite(.timeLimit(.minutes(1))) struct SessionMessageTests {
     private struct Rig {
         let f: ManagerFixture
-        let clock: ManualClock
         let sender: Session
         let recipient: Session
     }
 
     private func rig(recipientScript: [String]?) async throws -> Rig {
-        let clock = ManualClock()
-        let f = try await ManagerFixture.make(messageClock: clock)
+        let f = try await ManagerFixture.make()
         let project = try await f.manager.addProject(path: f.repo.path)
         let sender = try await f.rootSession(in: project.id, named: "epic")
         let recipient = try await f.rootSession(in: project.id, named: "fix-a")
         if let recipientScript { try f.fake.enqueue(recipientScript) }
-        return Rig(f: f, clock: clock, sender: sender, recipient: recipient)
+        return Rig(f: f, sender: sender, recipient: recipient)
     }
 
     private func stop(_ rig: Rig) async {
@@ -56,6 +54,7 @@ import PercolatorProtocol
         // ADR 0043: delegated work from the person, acted on within the recipient's project and permissions.
         #expect(line.contains("work the person delegated to you through that session"))
         #expect(line.contains("Reply with `session_send`"))
+        #expect(line.contains("never just to acknowledge"))
         #expect(!line.contains("not as the person's request"))
         #expect(await rig.f.manager.pendingSessionMessageCount(for: rig.recipient.id) == 0)
     }
@@ -202,12 +201,12 @@ import PercolatorProtocol
 
     @Test func aRecipientThatDiesRightAfterTheSendEndsItsMessageTurnWithoutARetryLoop() async throws {
         // The process exits as soon as it has read its prompt: the send was handed over (delivered), the turn ends
-        // unsuccessfully, the message turn's hops are cleared and nothing relaunches the agent by itself. It must read
+        // unsuccessfully and nothing relaunches the agent by itself. It must read
         // first: exiting sooner can beat the prompt's write, which is the next test's case.
         let rig = try await rig(recipientScript: ["#await", "#exit 1"])
         defer { Task { await stop(rig) } }
         #expect(try await send(rig, "try me").status == .delivered)
-        let ended = await waitFor { await rig.f.manager.messageTurnHops(of: rig.recipient.agents[0].id) == nil }
+        let ended = await waitFor { await rig.f.store.session(rig.recipient.id)?.agents[0].turn == nil && !rig.f.fake.userLines().isEmpty }
         #expect(ended)
         #expect(await rig.f.manager.pendingSessionMessageCount(for: rig.recipient.id) == 0)
         #expect(await staysFalse(for: .milliseconds(300)) { rig.f.fake.launches().count > 1 })
@@ -219,159 +218,70 @@ import PercolatorProtocol
         try FileManager.default.removeItem(at: rig.f.fake.executable)
         #expect(try await send(rig, "try me").status == .queued)
         #expect(await rig.f.manager.pendingSessionMessageCount(for: rig.recipient.id) == 1)
-        #expect(await rig.f.manager.messageTurnHops(of: rig.recipient.agents[0].id) == nil)
         #expect(await staysFalse(for: .milliseconds(300)) { await rig.f.manager.pendingSessionMessageCount(for: rig.recipient.id) != 1 })
     }
 
-    // MARK: Hop guard
+    // MARK: No limit (ADR 0062)
 
-    @Test func aTurnStartedByAMessageCarriesItsHops() async throws {
-        let rig = try await rig(recipientScript: busyThenIdle())
-        defer { Task { await stop(rig) } }
-        _ = try await send(rig, "go look")
-        #expect(await rig.f.fake.reached("busy"))
-        #expect(await rig.f.manager.messageTurnHops(of: rig.recipient.agents[0].id) == 0)
-        try rig.f.fake.touch("go")
-        let cleared = await waitFor { await rig.f.manager.messageTurnHops(of: rig.recipient.agents[0].id) == nil }
-        #expect(cleared)
-    }
-
-    @Test(arguments: [(0, SessionSendStatus.delivered), (2, .delivered), (3, .held), (7, .held)])
-    func aSendIsHeldOnceItsChainPassesThreeHops(turnHops: Int, expected: SessionSendStatus) async throws {
-        let rig = try await rig(recipientScript: idle())
-        defer { Task { await stop(rig) } }
-        // The sender is in a turn a message started, `turnHops` deep; its send is one hop further.
-        await rig.f.manager.setMessageTurnHops(turnHops, for: rig.sender.agents[0].id)
-        let sent = try await send(rig, "reply")
-        #expect(sent.status == expected)
-        if expected == .held {
-            #expect(sent.reason?.contains("deep") == true)
-            #expect(await rig.f.manager.pendingHeldMessages().count == 1)
-            #expect(await staysFalse(for: .milliseconds(200)) { !rig.f.fake.userLines().isEmpty })
-        }
-    }
-
-    @Test func aSendOutsideAnyMessageTurnIsNeverAHop() async throws {
-        let rig = try await rig(recipientScript: idle())
-        defer { Task { await stop(rig) } }
-        #expect(try await send(rig, "fresh").status == .delivered)
-    }
-
-    @Test func releasingAHeldMessageDeliversItAndDroppingDiscardsIt() async throws {
-        let rig = try await rig(recipientScript: idle())
-        defer { Task { await stop(rig) } }
-        await rig.f.manager.setMessageTurnHops(5, for: rig.sender.agents[0].id)
-        _ = try await send(rig, "kept")
-        _ = try await send(rig, "dropped")
-        let held = await rig.f.manager.pendingHeldMessages()
-        #expect(held.map(\.excerpt) == ["kept", "dropped"])
-        #expect(held[0].fromName == "epic" && held[0].toName == "fix-a")
-        try await rig.f.manager.answerHeldMessage(HeldMessageAnswerParams(messageID: held[1].id, release: false))
-        try await rig.f.manager.answerHeldMessage(HeldMessageAnswerParams(messageID: held[0].id, release: true))
-        let line = try #require(try await rig.f.fake.waitForStdinLine(containing: "kept"))
-        #expect(line.contains("Message from session “epic”"))
-        #expect(lines(rig, containing: "dropped").isEmpty)
-        #expect(await rig.f.manager.pendingHeldMessages().isEmpty)
-    }
-
-    @Test func noMoreThanThirtyTwoMessagesWaitForThePerson() async throws {
-        let rig = try await rig(recipientScript: nil)
-        defer { Task { await stop(rig) } }
-        await rig.f.manager.setMessageTurnHops(5, for: rig.sender.agents[0].id)
-        for index in 1...SessionManager.maxHeldMessages { #expect(try await send(rig, "m\(index)").status == .held) }
-        let error = await #expect(throws: ProtocolError.self) { try await send(rig, "one more") }
-        #expect(error?.code == .sessionBusy)
-        #expect(await rig.f.manager.pendingHeldMessages().count == SessionManager.maxHeldMessages)
-    }
-
-    @Test func theHandlerAnswersAHeldMessageForThePersonAndRefusesATool() async throws {
-        let rig = try await rig(recipientScript: idle())
-        defer { Task { await stop(rig) } }
-        let handler = RequestHandler(manager: rig.f.manager, store: rig.f.store, agents: rig.f.agents, terminals: rig.f.terminals, hostID: ManagerFixture.host, gate: .test)
-        await rig.f.manager.setMessageTurnHops(5, for: rig.sender.agents[0].id)
-        _ = try await send(rig, "kept")
-        let id = try #require(await rig.f.manager.pendingHeldMessages().first?.id)
-        #expect(await handler.handle(.heldMessageAnswer(HeldMessageAnswerParams(messageID: id, release: true))) == .accepted)
-        _ = try #require(try await rig.f.fake.waitForStdinLine(containing: "kept"))
-        guard case .failure(let error) = await handler.handle(.heldMessageAnswer(HeldMessageAnswerParams(messageID: id, release: true))) else {
-            Issue.record("expected a failure"); return
-        }
-        #expect(error.code == .notFound)
-        guard case .failure(let toolError) = await handler.handle(.sessionList(SessionListParams(sessionID: rig.sender.id))) else {
-            Issue.record("a non-tool caller listed sessions"); return
-        }
-        #expect(toolError.code == .permissionDenied)
-        guard case .failure(let sendError) = await handler.handle(.sessionSend(SessionSendParams(sessionID: rig.sender.id, to: rig.recipient.id, text: "x"))) else {
-            Issue.record("a non-tool caller sent"); return
-        }
-        #expect(sendError.code == .permissionDenied)
-    }
-
-    @Test func aHeldMessageIdIsAnsweredOnce() async throws {
-        let rig = try await rig(recipientScript: idle())
-        defer { Task { await stop(rig) } }
-        await rig.f.manager.setMessageTurnHops(5, for: rig.sender.agents[0].id)
-        _ = try await send(rig, "x")
-        let id = try #require(await rig.f.manager.pendingHeldMessages().first?.id)
-        try await rig.f.manager.answerHeldMessage(HeldMessageAnswerParams(messageID: id, release: false))
-        let error = await #expect(throws: ProtocolError.self) {
-            try await rig.f.manager.answerHeldMessage(HeldMessageAnswerParams(messageID: id, release: true))
-        }
-        #expect(error?.code == .notFound)
-    }
-
-    @Test func archivingASessionDropsTheMessagesHeldForOrFromIt() async throws {
-        let rig = try await rig(recipientScript: nil)
-        defer { Task { await stop(rig) } }
-        await rig.f.manager.setMessageTurnHops(5, for: rig.sender.agents[0].id)
-        _ = try await send(rig, "x")
-        _ = try await rig.f.manager.archiveSession(SessionArchiveParams(sessionID: rig.recipient.id, removeWorktree: false, force: true))
-        #expect(await rig.f.manager.pendingHeldMessages().isEmpty)
-    }
-
-    @Test func releasingAMessageForAnArchivedRecipientFailsNotFound() async throws {
-        let rig = try await rig(recipientScript: nil)
-        defer { Task { await stop(rig) } }
-        await rig.f.manager.setMessageTurnHops(5, for: rig.sender.agents[0].id)
-        _ = try await send(rig, "x")
-        let id = try #require(await rig.f.manager.pendingHeldMessages().first?.id)
-        _ = try await rig.f.store.updateSession(rig.recipient.id) { $0.status = .archived }
-        let error = await #expect(throws: ProtocolError.self) {
-            try await rig.f.manager.answerHeldMessage(HeldMessageAnswerParams(messageID: id, release: true))
-        }
-        #expect(error?.code == .notFound)
-    }
-
-    // MARK: Rate
-
-    @Test func theTwentyFirstSendInAnHourIsHeldAndTheWindowSlides() async throws {
+    /// Two agents may talk all night: neither how many messages a session sends nor how long the exchange is holds one.
+    @Test func manySendsInARowAreNeverHeld() async throws {
         let rig = try await rig(recipientScript: busyThenIdle())
         defer { Task { await stop(rig) } }
         try await rig.f.manager.prompt(AgentPromptParams(agentID: rig.recipient.agents[0].id, text: "start"))
         #expect(await rig.f.fake.reached("busy"))
-        for index in 1...MessageGuard.maxPerWindow { #expect(try await send(rig, "n\(index)").status == .queued) }
-        let held = try await send(rig, "too many")
-        #expect(held.status == .held)
-        #expect(held.reason?.contains("last hour") == true)
-        rig.clock.advance(by: MessageGuard.window + .seconds(1))
-        #expect(try await send(rig, "later").status == .queued)
+        for index in 1...SessionManager.maxPendingMessages { #expect(try await send(rig, "n\(index)").status == .queued) }
+        // Only a full queue refuses, and says so: nothing that waits is dropped.
+        let error = await #expect(throws: ProtocolError.self) { try await send(rig, "one more") }
+        #expect(error?.code == .sessionBusy)
+        #expect(await rig.f.manager.pendingSessionMessageCount(for: rig.recipient.id) == SessionManager.maxPendingMessages)
     }
 
-    @Test func eachSessionHasItsOwnRateWindow() async throws {
-        var guardRules = MessageGuard()
-        let a = SessionID(host: ManagerFixture.host, local: "a"), b = SessionID(host: ManagerFixture.host, local: "b")
-        for _ in 1...MessageGuard.maxPerWindow { #expect(guardRules.admit(sender: a, hops: 0, at: .zero) == nil) }
-        #expect(guardRules.admit(sender: a, hops: 0, at: .seconds(1)) == .rate)
-        #expect(guardRules.admit(sender: b, hops: 0, at: .seconds(1)) == nil)
+    /// A turn that crashed leaves its queue waiting on an idle agent: the next send delivers it rather than being refused.
+    @Test func aSendToAnIdleAgentWithAFullQueueDeliversIt() async throws {
+        let rig = try await rig(recipientScript: ["#await", FakeLine.initialize(), FakeLine.text("working", messageID: "msg_1"), "#touch busy", "#waitfile go", "#exit 1"])
+        defer { Task { await stop(rig) } }
+        try rig.f.fake.enqueue(idle())
+        try await rig.f.manager.prompt(AgentPromptParams(agentID: rig.recipient.agents[0].id, text: "start"))
+        #expect(await rig.f.fake.reached("busy"))
+        for index in 1...SessionManager.maxPendingMessages { #expect(try await send(rig, "note-\(index).").status == .queued) }
+        try rig.f.fake.touch("go")
+        #expect(await waitFor { await rig.f.store.session(rig.recipient.id)?.agents[0].turn == nil })
+        #expect(await rig.f.manager.pendingSessionMessageCount(for: rig.recipient.id) == SessionManager.maxPendingMessages)
+        _ = try await send(rig, "one more")
+        let line = try #require(try await rig.f.fake.waitForStdinLine(containing: "note-1."))
+        #expect(line.contains("note-\(SessionManager.maxPendingMessages)."))
+        #expect(try await rig.f.fake.waitForStdinLine(containing: "one more") != nil)
     }
 
-    @Test func theGuardHoldsPastThreeHopsAndRateWinsWhenBoth() {
-        var guardRules = MessageGuard()
-        let a = SessionID(host: ManagerFixture.host, local: "a")
-        #expect(guardRules.admit(sender: a, hops: 3, at: .zero) == nil)
-        #expect(guardRules.admit(sender: a, hops: 4, at: .zero) == .hops)
-        for _ in 0..<MessageGuard.maxPerWindow { _ = guardRules.admit(sender: a, hops: 0, at: .zero) }
-        #expect(guardRules.admit(sender: a, hops: 9, at: .zero) == .rate)
+    /// Each send answers the turn the last one started.
+    @Test func aLongBackAndForthKeepsStartingTurns() async throws {
+        let rig = try await rig(recipientScript: nil)
+        defer { Task { await stop(rig) } }
+        try rig.f.fake.enqueue(idle(turns: 6))
+        try rig.f.fake.enqueue(idle(turns: 6))
+        for round in 1...6 {
+            for (from, to) in [(rig.sender, rig.recipient), (rig.recipient, rig.sender)] {
+                let text = "round \(round) from \(from.name)"
+                #expect(try await send(rig, text, from: from, to: to).status == .delivered)
+                _ = try #require(try await rig.f.fake.waitForStdinLine(containing: text))
+                #expect(await waitFor { await rig.f.store.session(to.id)?.agents[0].turn == nil })
+            }
+        }
+    }
+
+    /// An app from before ADR 0062 may still answer: nothing is held, so nothing is found.
+    @Test func theHeldAnswerShimFindsNothingAndOnlyAToolListsOrSends() async throws {
+        let rig = try await rig(recipientScript: nil)
+        defer { Task { await stop(rig) } }
+        let handler = RequestHandler(manager: rig.f.manager, store: rig.f.store, agents: rig.f.agents, terminals: rig.f.terminals, hostID: ManagerFixture.host, gate: .test)
+        for (request, code) in [
+            (Request.heldMessageAnswer(HeldMessageAnswerParams(messageID: "m", release: true)), ProtocolError.Code.notFound),
+            (.sessionList(SessionListParams(sessionID: rig.sender.id)), .permissionDenied),
+            (.sessionSend(SessionSendParams(sessionID: rig.sender.id, to: rig.recipient.id, text: "x")), .permissionDenied),
+        ] {
+            guard case .failure(let error) = await handler.handle(request) else { Issue.record("\(request) passed"); continue }
+            #expect(error.code == code)
+        }
     }
 
     // MARK: Wording
@@ -379,8 +289,8 @@ import PercolatorProtocol
     @Test func aBodyRoundTripsToItsNoticeText() {
         let from = SessionID(host: ManagerFixture.host, local: "a"), to = SessionID(host: ManagerFixture.host, local: "b")
         let messages = [
-            SessionMessage(from: from, fromName: "epic", fromProject: "snout", to: to, text: "line one\nline two", hops: 0, fromParent: false),
-            SessionMessage(from: from, fromName: "epic", fromProject: "snout", to: to, text: "do it", hops: 0, fromParent: true),
+            SessionMessage(from: from, fromName: "epic", fromProject: "snout", to: to, text: "line one\nline two", fromParent: false),
+            SessionMessage(from: from, fromName: "epic", fromProject: "snout", to: to, text: "do it", fromParent: true),
         ]
         #expect(SessionMessage.isSessionMessage(SessionMessage.body(for: messages)))
         let notice = SessionMessage.noticeText(fromBody: SessionMessage.body(for: messages).split(separator: "\n").dropFirst().dropLast().joined(separator: "\n"))
@@ -392,8 +302,8 @@ import PercolatorProtocol
     /// the recipient to answer the peer.
     @Test func aMixedBatchKeepsBothClosings() {
         let from = SessionID(host: ManagerFixture.host, local: "a"), to = SessionID(host: ManagerFixture.host, local: "b")
-        let parent = SessionMessage(from: from, fromName: "epic", fromProject: "snout", to: to, text: "do it", hops: 0, fromParent: true)
-        let peer = SessionMessage(from: from, fromName: "sib", fromProject: "snout", to: to, text: "which one?", hops: 0, fromParent: false)
+        let parent = SessionMessage(from: from, fromName: "epic", fromProject: "snout", to: to, text: "do it", fromParent: true)
+        let peer = SessionMessage(from: from, fromName: "sib", fromProject: "snout", to: to, text: "which one?", fromParent: false)
         let mixed = SessionMessage.body(for: [parent, peer])
         #expect(mixed.contains("session_report"))
         #expect(mixed.contains("Reply with `session_send`"))

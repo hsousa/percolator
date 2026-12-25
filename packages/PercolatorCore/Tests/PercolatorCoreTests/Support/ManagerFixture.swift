@@ -51,7 +51,6 @@ struct ManagerFixture {
         mcp: (tokens: ToolTokenRegistry, command: URL?)? = nil,
         upsertWindow: Duration = StateStore.defaultUpsertWindow,
         worktreeReuse: Bool = false,
-        messageClock: ManualClock? = nil,
         /// A conversation log on `paths`' database (#868), as the daemon wires it; off by default.
         recordConversations: Bool = false,
         /// The terminals' login shell; nil: the scripted `FakeShell`, which runs no command.
@@ -112,12 +111,9 @@ struct ManagerFixture {
             shell: loginShell ?? shell.executable, registry: registry, paths: paths, flushInterval: flushInterval, flushMaxStaleness: flushMaxStaleness, flushClock: flushClock, subscriberPendingLimit: subscriberPendingLimit,
             now: { now }
         )
-        var messageElapsed: (@Sendable () -> Duration)?
-        if let messageClock { messageElapsed = { messageClock.now.offset } }
         let manager = SessionManager(
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
-            terminals: terminals, accounts: accounts, paths: paths, database: database, hostID: host, cleaner: cleaner, now: { now },
-            messageElapsed: messageElapsed
+            terminals: terminals, accounts: accounts, paths: paths, database: database, hostID: host, cleaner: cleaner, now: { now }
         )
         await manager.installQueueHooks()
         let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")

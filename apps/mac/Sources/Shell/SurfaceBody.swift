@@ -307,9 +307,6 @@ private struct AgentSurfaceHost: View, Equatable {
             // This session's plan to start child sessions (#1069): answered in the card, person-only.
             spawnApprovals: store.pendingSpawnPlans.filter { $0.sessionID == sessionID },
             onAnswerSpawn: { [weak store] pending, answer in try await store?.answerSpawnPlan(pending, answer) },
-            // Messages this session's agents sent that the hop guard holds (#701): released or dropped in the card, person-only.
-            heldMessages: store.heldMessages.filter { $0.from == sessionID },
-            onAnswerHeld: { [weak store] id, release in try await store?.answerHeldMessage(id, release: release) },
             // The session's work in the merge queue (#1592): its line, and the first approval as a card, person-only.
             mergeQueue: mergeQueue(store: store, scene: scene, sessionID: sessionID),
             // A refused model (#814): the write goes to the layer it came from (`ModelProblemFix`), read when clicked.

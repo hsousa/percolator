@@ -1,6 +1,6 @@
 # 0056. A session holds several equal agents
 
-- Status: Accepted
+- Status: Accepted; hop guard and rate cap superseded by 0062
 - Issue: #1454 (amends 0012, 0032, 0043)
 
 ## Context

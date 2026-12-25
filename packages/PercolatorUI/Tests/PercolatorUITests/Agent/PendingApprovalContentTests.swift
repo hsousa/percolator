@@ -36,17 +36,4 @@ import Testing
         #expect(one.meta == nil && one.allowTitle == "Allow")
         #expect(one.footnote == "Allow starts this session only; anything else the agent wants asks you again.")
     }
-
-    @Test func aHeldMessageAsksToReleaseIt() {
-        let message = HeldSessionMessage(id: "m", from: SessionID(host: HostID(rawValue: "h"), local: "p"), fromName: "epic",
-                                         to: SessionID(host: HostID(rawValue: "h"), local: "c"), toName: "fix", excerpt: "hello",
-                                         reason: "Hop limit reached")
-        let content = PendingApprovalContent.held(message)
-        #expect(content.eyebrow == "Held message")
-        #expect(content.question == "“epic” → “fix”: release this message?")
-        #expect(content.secondary == "Hop limit reached")
-        #expect(content.body == "hello")
-        #expect(content.denyTitle == "Drop" && content.allowTitle == "Release")
-        #expect(content.cardID == "held-message" && content.allowID == "held-message-release" && content.denyID == "held-message-drop")
-    }
 }

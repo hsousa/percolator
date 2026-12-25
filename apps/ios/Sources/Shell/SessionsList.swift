@@ -90,18 +90,6 @@ struct SessionsList: View {
                 }
                 .accessibilityIdentifier("spawn-approvals")
             }
-            // Messages between sessions the hop guard holds (#701): released or dropped here (the Mac shows the card in the
-            // sending session's surface).
-            if !store.heldMessages.isEmpty {
-                Section {
-                    ForEach(store.heldMessages) { message in
-                        HeldMessageRow(message: message) { id, release in try await store.answerHeldMessage(id, release: release) }
-                            .id(message.id)
-                            .listRowInsets(EdgeInsets(top: 0, leading: Spacing.l, bottom: 0, trailing: Spacing.l))
-                    }
-                }
-                .accessibilityIdentifier("held-messages")
-            }
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                 listRow(row, previous: index > 0 ? rows[index - 1] : nil, sections: sections, store: store, drag: drag, searching: searching)
             }

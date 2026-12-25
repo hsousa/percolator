@@ -16,7 +16,7 @@ Tokens + components of both apps (ADR 0002). UI-test ids/suites: `apps/mac/UITes
 ## Shared app logic
 - `HostScope/`: one per host; new host-bound registry added here, closed in `stop()`, observers hold store/self weakly.
 - `NotificationController` = the ONE `notificationEvents` consumer per host; identifiers `<host>|<session>[|agent|<id>|slot|terminal|<id>]`, `pairing-<id>`, `<host>|person|<id>` never change.
-- Spawn plans, held messages, tool approvals = last transcript rows (never pinned); `SpawnApprovalRow`/`HeldMessageRow` iOS sessions list only. Answers leave `ToolRow.decision` marks, never a record row. Read `ui.md` Pending approvals before changing.
+- Spawn plans, tool approvals = last transcript rows (never pinned); `SpawnApprovalRow` iOS sessions list only. Answers leave `ToolRow.decision` marks, never a record row. Read `ui.md` Pending approvals before changing.
 - `SpawnApprovalModel`: arm 1 s; Allow N = the listed sessions (ADR 0032).
 - `HostPairing` = the ONE add-and-follow of a host (removes a half-added host on refusal/cancel, never a re-invited one); `InvitationLinkInput` = link parse for both apps.
 - A client without tab bars presents the daemon layout through `WorkspacePresentation` only.

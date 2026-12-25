@@ -1,6 +1,6 @@
 # 0012. Agents create, message and manage sessions
 
-- Status: Accepted; Consent superseded by 0032; transcript reads superseded by 0037; peer message framing superseded by 0043
+- Status: Accepted; Consent superseded by 0032; transcript reads superseded by 0037; peer message framing superseded by 0043; hop guard, rate cap and held messages superseded by 0062
 - Issue: #697
 
 ## Context

@@ -29,9 +29,8 @@ struct AgentTranscriptSection: View {
     let linkPreviewer: LinkPreviewer?
     /// What the pending question rows need (#939).
     let pendingQuestionHost: PendingQuestionHost
-    /// This session's pending spawn plan and held messages (#941, #1069), rows on the Mac.
+    /// This session's pending spawn plan (#941, #1069), rows on the Mac.
     var spawnApprovals: [PendingSpawnPlan] = []
-    var heldMessages: [HeldSessionMessage] = []
     /// The merge queue's approval this session's submission asks for (#1592).
     var mergeConsent: PendingMergeConsent?
     /// The session's agent jobs in the build/test queue (#1073, #1140), read here: a queue push re-runs only this section.
@@ -69,11 +68,11 @@ struct AgentTranscriptSection: View {
                     jobs: statuses.map { ToolJob($0, now: now) }, isTurnActive: activity.isTurnActive
                 ),
                 pending: session.pendingRequests,
-                spawns: spawnApprovals, merge: mergeConsent, held: heldMessages,
+                spawns: spawnApprovals, merge: mergeConsent,
                 isTurnActive: activity.isTurnActive
             ),
             isTurnActive: activity.isTurnActive,
-            hasPendingAsk: !session.pendingRequests.isEmpty || !spawnApprovals.isEmpty || !heldMessages.isEmpty || mergeConsent != nil,
+            hasPendingAsk: !session.pendingRequests.isEmpty || !spawnApprovals.isEmpty || mergeConsent != nil,
             retry: providerBlock == nil ? retry : nil,
             hasMore: session.hasMore,
             isLoadingOlder: session.isLoadingOlder,

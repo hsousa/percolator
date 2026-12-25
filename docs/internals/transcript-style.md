@@ -81,7 +81,7 @@ Outlined: task, compaction, subagent cards.
 
 ### Request card
 
-A card that needs the person: tool approvals, questions, spawn plans, the merge queue's approval, held messages (SwiftUI, hosted; ADR 0014).
+A card that needs the person: tool approvals, questions, spawn plans, the merge queue's approval (SwiftUI, hosted; ADR 0014).
 
 - Anatomy: a Card frame (`requestCard.card`: hairline, radius; no tint, the body is the surface's `.background` so
   the current question tab, filled with it, opens into the card); always a header on the plain card band (`card.bandOpacity`). A waiting approval adds a "Needs you" pill
@@ -148,7 +148,7 @@ state (`line.tool.failed`, `card.todos.live`, `request.spawn`, `content.diff`, �
 - Fixtures: each `TranscriptGallerySamples` sample (Protocol; the same events the demo home's "transcript gallery"
   project shows, Core `DemoTranscriptSeed`) folded and built as the agent surface builds rows (grouped, live row, task
   card, pending cards). What isn't an agent event (a prompt being sent, a paused queue, decision marks, slot jobs, spawn
-  plans, held messages, turn folds) is added on top as `client: …`/`waiting: …` entries.
+  plans, turn folds) is added on top as `client: …`/`waiting: …` entries.
 - `keys(of:)` reads each key from the row's state; it is an exhaustive switch, so a new `TranscriptRow` case doesn't
   compile until it has keys. Expanded/collapsed and folded/unfolded are no keys: every layout holds both states.
 - `TranscriptGalleryTests`: the fixtures draw exactly `coverage`; every row case appears. `TranscriptGalleryRenderTests`

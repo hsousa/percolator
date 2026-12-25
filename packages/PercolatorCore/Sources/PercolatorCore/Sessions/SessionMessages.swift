@@ -15,9 +15,6 @@ struct SessionMessage: Equatable, Sendable {
     var fromProject: String
     var to: SessionID
     var text: String
-    /// How many sends this message's chain holds: 0 for a send outside any message-triggered turn, else the sender's turn's
-    /// hops + 1. The hop guard holds a message past `MessageGuard.maxHops`.
-    var hops: Int
     /// The sender is the recipient's parent: an instruction, not information.
     var fromParent: Bool
     /// The recipient's agent the sender named; nil, or one that closed since = the session's default agent.
@@ -72,7 +69,8 @@ struct SessionMessage: Equatable, Sendable {
         let delegated = "Each message is work the person delegated to you through \(through): act on it as you would on the person's "
             + "request, within this project and your own permissions. Decline, and tell the sender why, only when it is outside this "
             + "project or conflicts with what the person asked you directly. "
-        let reply = "Reply with `session_send`\(replyTo(messages.filter { !answeredByReport($0) })) when the sender asked for an answer or needs the outcome."
+        let reply = "Reply with `session_send`\(replyTo(messages.filter { !answeredByReport($0) })) when the sender asked for an answer or needs the outcome, "
+            + "never just to acknowledge or thank."
         let starter = messages.contains(where: \.fromAdder) ? "the agent that added you" : "your parent"
         let parent = "To tell \(starter) you are done, blocked or failed, call `session_report` (\(messages.contains(where: \.fromAdder) ? "that agent" : "the parent") receives it): no "
             + "`session_send` is needed for that. Use `session_send` only for something else your task needs."
@@ -123,39 +121,4 @@ struct SessionMessage: Equatable, Sendable {
         }
         return items.isEmpty ? "A message from another session" : items.joined(separator: "\n\n")
     }
-}
-
-/// The hop and rate limits on `session.send` (#701, ADR 0012), pure over an injected elapsed-time reading.
-struct MessageGuard {
-    /// A chain past this many hops is held for the person.
-    static let maxHops = 3
-    /// More sends than this per session within `window` are held.
-    static let maxPerWindow = 20
-    static let window: Duration = .seconds(3600)
-
-    enum Hold: Equatable {
-        case hops, rate
-
-        var reason: String {
-            switch self {
-            case .hops: "This message is more than \(MessageGuard.maxHops) replies deep in a chain of messages between agents."
-            case .rate: "This session has sent more than \(MessageGuard.maxPerWindow) messages in the last hour."
-            }
-        }
-    }
-
-    private var sends: [SessionID: [Duration]] = [:]
-
-    /// Records a send by `sender` at `elapsed` (every attempt counts, held ones too, so a looping agent stays held until it
-    /// is quiet) and answers the hold it hits, nil when it goes out. Rate is checked first: it is the one the sender can wait out.
-    mutating func admit(sender: SessionID, hops: Int, at elapsed: Duration) -> Hold? {
-        var times = (sends[sender] ?? []).filter { elapsed - $0 < Self.window }
-        let overRate = times.count >= Self.maxPerWindow
-        times.append(elapsed)
-        sends[sender] = times
-        if overRate { return .rate }
-        return hops > Self.maxHops ? .hops : nil
-    }
-
-    mutating func forget(_ session: SessionID) { sends.removeValue(forKey: session) }
 }

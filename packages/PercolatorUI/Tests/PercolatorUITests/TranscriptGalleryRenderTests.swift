@@ -94,7 +94,7 @@ import Testing
             #expect(hosting.fittingSize.height > 100, "\(entry)")
             window.close()
         }
-        #expect(kinds == ["request.approval", "request.question", "request.spawn", "request.mergeQueue", "request.held"])
+        #expect(kinds == ["request.approval", "request.question", "request.spawn", "request.mergeQueue"])
         await session.stop()
     }
 }

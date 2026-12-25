@@ -49,9 +49,6 @@ public struct AgentSurfaceView: View {
     /// This session's pending spawn plan (#1069) and the answer path; nil `onAnswerSpawn` (a host without one) shows none.
     let spawnApprovals: [PendingSpawnPlan]
     let onAnswerSpawn: (@MainActor (PendingSpawnPlan, SpawnApprovalAnswer) async throws -> Void)?
-    /// Messages between sessions held for the person (#701) that this session sent, and the answer path (release or drop).
-    let heldMessages: [HeldSessionMessage]
-    let onAnswerHeld: (@MainActor (String, Bool) async throws -> Void)?
     /// The session's work in the merge queue (#1592): its line above the composer, and its first approval as a card.
     let mergeQueue: AgentMergeQueue
     /// A remote host's name for its cards.
@@ -136,8 +133,6 @@ public struct AgentSurfaceView: View {
         providerRecovery: ProviderRecovery = ProviderRecovery(), state: AgentSurfaceState? = nil,
         spawnApprovals: [PendingSpawnPlan] = [],
         onAnswerSpawn: (@MainActor (PendingSpawnPlan, SpawnApprovalAnswer) async throws -> Void)? = nil,
-        heldMessages: [HeldSessionMessage] = [],
-        onAnswerHeld: (@MainActor (String, Bool) async throws -> Void)? = nil,
         mergeQueue: AgentMergeQueue = AgentMergeQueue(), hostName: String? = nil,
         onFixModel: ((ModelProblemFix.Action) -> Void)? = nil
     ) {
@@ -146,8 +141,6 @@ public struct AgentSurfaceView: View {
         self.mergeQueue = mergeQueue
         self.spawnApprovals = spawnApprovals
         self.onAnswerSpawn = onAnswerSpawn
-        self.heldMessages = heldMessages
-        self.onAnswerHeld = onAnswerHeld
         self.state = state
         self.providerRecovery = providerRecovery
         self.providerBlock = providerBlock
@@ -331,7 +324,7 @@ public struct AgentSurfaceView: View {
 
     /// Something of the session's asks the person in the transcript's last rows, with or without a conversation above it.
     private var hasAsk: Bool {
-        mergeQueue.shownConsent != nil || (onAnswerSpawn != nil && !spawnApprovals.isEmpty) || (onAnswerHeld != nil && !heldMessages.isEmpty)
+        mergeQueue.shownConsent != nil || (onAnswerSpawn != nil && !spawnApprovals.isEmpty)
     }
 
     private func transcript(_ facts: AgentSurfaceFacts) -> some View {
@@ -340,14 +333,13 @@ public struct AgentSurfaceView: View {
             queue: queueActions, fork: forkAction, linkPreviewer: linkPreviewer,
             pendingQuestionHost: PendingQuestionHost(
                 session: session, composerFocused: composerFocused, surfaceHasFocus: hasSurfaceFocus,
-                onFocusGained: onFocusGained, spawnAnswer: onAnswerSpawn, heldAnswer: onAnswerHeld,
+                onFocusGained: onFocusGained, spawnAnswer: onAnswerSpawn,
                 mergeAnswer: mergeQueue.onAnswer, mergeDrafts: mergeQueue.drafts,
                 hostName: hostName,
                 shortcutOwner: PendingQuestionInsertion.shortcutOwner(
-                    requests: facts.pendingRequests, spawns: spawnApprovals, merge: mergeQueue.shownConsent, held: heldMessages)
+                    requests: facts.pendingRequests, spawns: spawnApprovals, merge: mergeQueue.shownConsent)
             ),
             spawnApprovals: onAnswerSpawn == nil ? [] : spawnApprovals,
-            heldMessages: onAnswerHeld == nil ? [] : heldMessages,
             mergeConsent: mergeQueue.shownConsent,
             slot: slot
         )

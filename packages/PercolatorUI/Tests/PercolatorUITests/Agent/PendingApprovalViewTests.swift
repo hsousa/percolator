@@ -13,9 +13,6 @@ import Testing
                                         description: "Lists", questions: nil)
     static let spawn = PendingSpawnPlan(sessionID: sessionID, sessionName: "epic", plan: SpawnPlan(
         id: "sp", summary: "s", items: [SpawnPlanItem(id: "i", title: "fix it", purpose: "")], requestedAt: Date(timeIntervalSince1970: 60)))
-    static let held = HeldSessionMessage(id: "hm", from: sessionID, fromName: "epic", to: SessionID(host: HostID(rawValue: "h"), local: "c"),
-                                         toName: "fix", excerpt: "hi", reason: "hop limit")
-
     private func height(of view: some View) -> CGFloat {
         let hosting = NSHostingView(rootView: view.frame(width: 600))
         let window = TestWindow(width: 600, height: 800)
@@ -40,7 +37,7 @@ import Testing
     @Test func eachKindDrawsACardWithItsNotice() async {
         let session = await liveSession()
         let host = PendingQuestionHost(session: session, composerFocused: false, surfaceHasFocus: true)
-        for pending in [PendingQuestion(request: Self.tool), PendingQuestion(spawn: Self.spawn), PendingQuestion(held: Self.held),
+        for pending in [PendingQuestion(request: Self.tool), PendingQuestion(spawn: Self.spawn),
                         PendingQuestion(merge: MergeQueueFixtures.consent()), PendingQuestion(merge: MergeQueueFixtures.consent(isConfigured: true))] {
             #expect(height(of: PendingQuestionRow(pending: pending, host: host)) > 100, "\(pending.id)")
         }
@@ -64,28 +61,26 @@ import Testing
         #expect(height(of: card(String(repeating: "word ", count: 80))) > short)
     }
 
-    @Test func aPlanAnswerIsSentAndMarksNoCallButAHeldAnswerDoes() async throws {
-        let session = await liveSession(calls: [call("sp1", "mcp__p__session_create"), call("se1", "mcp__p__session_send")])
+    @Test func aPlanAnswerIsSentAndMarksNoCall() async throws {
+        let session = await liveSession(calls: [call("sp1", "mcp__p__session_create")])
         var answered: [String] = []
         let host = PendingQuestionHost(session: session, composerFocused: false, surfaceHasFocus: true,
-                                       spawnAnswer: { pending, _ in answered.append(pending.id) }, heldAnswer: { id, _ in answered.append(id) })
+                                       spawnAnswer: { pending, _ in answered.append(pending.id) })
         try await host.spawnAnswerPath()(Self.spawn, .allow)
-        try await host.recordingHeld()("hm", false)
-        #expect(answered == ["sp", "hm"])
-        #expect(session.decisions.tools == ["se1": .dropped], "the spawn call was answered at once (#1069)")
+        #expect(answered == ["sp"])
+        #expect(session.decisions.tools.isEmpty, "the spawn call was answered at once (#1069)")
         let failing = PendingQuestionHost(session: session, composerFocused: false, surfaceHasFocus: true,
                                           spawnAnswer: { _, _ in throw ProtocolError(code: .internalError, message: "x") })
         await #expect(throws: ProtocolError.self) { try await failing.spawnAnswerPath()(Self.spawn, .deny) }
         await session.stop()
     }
 
-    @Test func spawnAndHeldRowsHaveNoRequestAndTheOldestSpawnOwnsTheKeys() {
+    @Test func aSpawnRowHasNoRequestAndTheOldestSpawnOwnsTheKeys() {
         #expect(PendingQuestion(spawn: Self.spawn).request == nil)
         #expect(PendingQuestion(request: Self.tool).request == Self.tool)
-        #expect(PendingQuestionInsertion.shortcutOwner(requests: [Self.tool], spawns: [Self.spawn], held: [Self.held]) == nil)
-        #expect(PendingQuestionInsertion.shortcutOwner(requests: [], spawns: [Self.spawn], held: [Self.held]) == "pending-spawn-sp")
-        #expect(PendingQuestionInsertion.shortcutOwner(requests: [], spawns: [], held: [Self.held]) == "pending-held-hm")
-        #expect(PendingQuestionInsertion.shortcutOwner(requests: [], spawns: [], held: []) == nil)
+        #expect(PendingQuestionInsertion.shortcutOwner(requests: [Self.tool], spawns: [Self.spawn]) == nil)
+        #expect(PendingQuestionInsertion.shortcutOwner(requests: [], spawns: [Self.spawn]) == "pending-spawn-sp")
+        #expect(PendingQuestionInsertion.shortcutOwner(requests: [], spawns: []) == nil)
     }
 
     @Test func aMarkLeavingTheLogReturnsTheBaseRows() {

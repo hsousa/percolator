@@ -9,8 +9,6 @@ import Testing
         #expect(DecisionMark.allowed.label == "Allowed")
         #expect(DecisionMark.allowedAlways.label == "Allowed · always")
         #expect(DecisionMark.denied.label == "Denied")
-        #expect(DecisionMark.released.label == "Released")
-        #expect(DecisionMark.dropped.label == "Dropped")
     }
 
     @Test func aMarkedCallsHeaderSaysIt() throws {

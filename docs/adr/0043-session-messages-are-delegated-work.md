@@ -1,6 +1,6 @@
 # 0043. Session messages are delegated work from the person
 
-- Status: Accepted
+- Status: Accepted; hop guard and rate cap superseded by 0062
 - Issue: #1290
 
 ## Context

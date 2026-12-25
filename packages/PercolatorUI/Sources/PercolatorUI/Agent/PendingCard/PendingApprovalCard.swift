@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A tool approval, spawn approval or held message as a request card (#941, #1442): a `PendingCard` of header (the
+/// A tool approval or spawn approval as a request card (#941, #1442): a `PendingCard` of header (the
 /// needs-you band: pill, eyebrow, question), the request in full (scrolling past the cap), then Deny | Allow. Ids come
 /// from the content.
 struct PendingApprovalCard: View {

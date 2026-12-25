@@ -155,12 +155,6 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     public internal(set) var pendingSpawnPlans: [PendingSpawnPlan] = []
     /// Plan ids with an `answerSpawnPlan` in flight: hidden until the daemon's upsert ends them, shown again on failure.
     @ObservationIgnored var answeringSpawnPlans: Set<String> = []
-    /// Messages between sessions the hop guard holds for the person (#701, ADR 0012), in arrival order: `session.messageHeld`
-    /// appends (by id), `.resolved` removes, `answerHeldMessage` removes at once (restored on failure). Reset on every
-    /// (re)connect: the daemon replays what is held after the Welcome.
-    public internal(set) var heldMessages: [HeldSessionMessage] = []
-    @ObservationIgnored var answeringHeldMessages: Set<String> = []
-    @ObservationIgnored var heldResolvedWhileAnswering: Set<String> = []
     /// Devices paired with this daemon (`device.list`, then `devices` events).
     public private(set) var devices: [Device] = [] {
         didSet { devicesRevision &+= 1 }
@@ -756,7 +750,6 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         lowSpaceVolumes = welcome.snapshot.lowSpaceVolumes
         accountLogins = [:]; diskScanProgress = [:]
         pendingPersonApprovals = []
-        heldMessages = []
         pendingPairing = nil
         devices = []
         remoteStatus = nil
@@ -782,8 +775,6 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         switch sequenced.event {
         case .personApprovalRequested(let request): notePersonApproval(request)
         case .personApprovalResolved(let id): notePersonApprovalResolved(id)
-        case .heldMessageHeld(let message): noteHeldMessage(message)
-        case .heldMessageResolved(let id): noteHeldMessageResolved(id)
         default: break
         }
         guard sequenced.seq > lastSeq else { return }
@@ -843,7 +834,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         case .layoutRevealed(let reveal): layoutRevealFanOut.yield(reveal)
         case .browserApprovalRequested, .browserApprovalResolved: break  // site approval is gone; an older daemon may still send these
         case .personApprovalRequested, .personApprovalResolved: break  // applied above, before the seq guard
-        case .heldMessageHeld, .heldMessageResolved: break  // applied above, before the seq guard
+        case .heldMessageHeld, .heldMessageResolved: break  // an older daemon's (ADR 0062): this app has no card for them
         case .diskLowSpace(let report): lowSpaceReportFanOut.yield(report)  // one-shot; the menu bar helper notifies from it
         case .simulatorHighCPU(let report): highCPUReportFanOut.yield(report)  // one-shot; the menu bar helper notifies from it
         case .diskLowSpaceState(let state): lowSpaceVolumes = state.volumes

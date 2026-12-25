@@ -575,9 +575,9 @@ public enum WorkspaceTools {
             there, both together one agent of it. It arrives as a turn labelled \
             with your session's name and project (or your agent's name), as work the person delegated through you (never as the person's own \
             words): the recipient acts on it within its project and permissions. If it is busy it waits until its turn \
-            ends. Messages answering messages are \
-            limited: a long back-and-forth, or many messages in an hour, is held for the person to release. Write it so it \
-            needs no other context. The answer says whether it was delivered, queued or held.
+            ends. Each message costs the recipient \
+            a turn: send one only when it moves the work forward, never just to acknowledge, thank or agree. Write it so it \
+            needs no other context. The answer says whether it was delivered or queued.
             """,
         inputSchema: SimulatorTools.schema([
             "session": .object(["type": .string("string"), "description": .string("The recipient session's id as session_list shows it (host:local); omitted: this session.")]),
@@ -599,8 +599,8 @@ public enum WorkspaceTools {
         switch sent.status {
         case .delivered: return ToolResult(text: "Delivered to \(recipient): \(agent == nil ? "its agent" : "it") is working on it.")
         case .queued: return ToolResult(text: "Queued for \(recipient): it is busy and gets the message when its turn ends.")
-        case .held: return ToolResult(text: "Held for the person: \(sent.reason ?? "a limit on messages between sessions"). \(recipient) hears nothing unless they release it.")
-        case .unknown: return ToolResult(text: "Sent to \(recipient).")
+        // `held`: only a daemon from before ADR 0062 answers it, and this tool ships with its daemon.
+        case .held, .unknown: return ToolResult(text: "Sent to \(recipient).")
         }
     }
 

@@ -206,7 +206,6 @@ extension SessionManager {
     /// the queue after this found it empty starts the head itself: `deliver` checks the turn again.) `turn`: the agent's
     /// `turnsStarted` when this turn ended (nil: unchecked); a later turn's start makes this settle leave the queue alone.
     func turnSettled(_ agentID: AgentID, session sessionID: SessionID, succeeded: Bool, housekeeping: Bool = false, turn: Int? = nil) async {
-        if !housekeeping { noteMessageTurnEnded(agentID) }
         await settleQueue(agentID, session: sessionID, succeeded: succeeded, housekeeping: housekeeping, turn: turn)
         // Events that came in during the turn go out as one turn (#700), unless the queue just started the next one.
         if succeeded {

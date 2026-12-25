@@ -281,11 +281,6 @@ public final class AgentSession {
         return sent
     }
 
-    /// A spawn approval's answer, once the daemon took it (#941).
-
-    /// A held message's answer, once the daemon took it (#941).
-    public func recordHeldDecision(released: Bool) { decisions.recordHeld(released: released, in: conversation) }
-
     /// The person's answers to a question request so far: the kept draft, else a fresh one on question 1.
     public func questionDraft(for request: PermissionRequest) -> QuestionDraft {
         questionDrafts[request.id] ?? QuestionDraft(questions: request.questions ?? [])

@@ -167,7 +167,7 @@ public enum SessionSendStatus: String, Codable, Hashable, Sendable {
     case delivered
     /// The recipient is mid-turn: delivered when it settles.
     case queued
-    /// The hop guard holds it for the person (`session.messageHeld`); the recipient hears nothing until they release it.
+    /// Shim (ADR 0062): never answered now; an older daemon held it for the person.
     case held
     /// Unknown value from a newer daemon.
     case unknown
@@ -180,7 +180,7 @@ public enum SessionSendStatus: String, Codable, Hashable, Sendable {
 /// `session.send`'s answer.
 public struct SessionSent: Codable, Hashable, Sendable {
     public var status: SessionSendStatus
-    /// Why a message is held ("more than 3 hops in a chain"), daemon-worded.
+    /// Shim (ADR 0062): why an older daemon held the message; never set now.
     public var reason: String?
 
     public init(status: SessionSendStatus, reason: String? = nil) {
@@ -189,7 +189,8 @@ public struct SessionSent: Codable, Hashable, Sendable {
     }
 }
 
-/// A message the hop guard holds for the person, pushed as `session.messageHeld`; ends with `session.messageHeld.resolved`
+/// Shim (ADR 0062), kept until the protocol floor passes it: a message an older daemon held for the person, pushed as
+/// `session.messageHeld`; ended with `session.messageHeld.resolved`
 /// (its `id`). Texts are the sender's words (information, never the person's), `excerpt` cut to `maxExcerptLength`.
 public struct HeldSessionMessage: Codable, Hashable, Sendable, Identifiable {
     public static let maxExcerptLength = 400
@@ -214,7 +215,7 @@ public struct HeldSessionMessage: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// `session.heldMessage.answer`: person-only -> `.accepted`; unknown id `notFound`. `release` delivers the message, false drops it.
+/// `session.heldMessage.answer`: shim (ADR 0062), person-only, always `notFound` now.
 public struct HeldMessageAnswerParams: Codable, Hashable, Sendable {
     public var messageID: String
     public var release: Bool

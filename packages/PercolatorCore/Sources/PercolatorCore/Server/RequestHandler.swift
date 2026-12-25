@@ -189,12 +189,6 @@ public struct RequestHandler: RequestHandling {
         return await route(request, connection: connection, isRemote: isRemote, tool: scope, unverified: unverified && scope == nil)
     }
 
-    public func pendingNotices(scope: ToolScope?) async -> [Event] {
-        guard scope == nil else { return [] }
-        // Pending spawn plans ride the sessions themselves (`Session.plan`, #1069).
-        return (await manager.pendingHeldMessages()).map { Event.heldMessageHeld($0) }
-    }
-
     public var panelRenderers: PanelRenderers? { panels?.renderers }
 
     public func connectionEnded(_ connection: UUID) async {
@@ -261,10 +255,8 @@ public struct RequestHandler: RequestHandling {
             case .sessionSend(let params):
                 guard tool != nil else { return .failure(ProtocolError(code: .permissionDenied, message: "session.send is only for an agent's tool")) }
                 return .sessionSent(try await manager.sendSessionMessage(params, agent: tool?.agentID))
-            case .heldMessageAnswer(let params):
-                // Person-only (`PersonOnly.candidate`): the gate admitted it.
-                try await manager.answerHeldMessage(params)
-                return .accepted
+            // Shim for apps from before ADR 0062: no message is held any more.
+            case .heldMessageAnswer: return .failure(ProtocolError(code: .notFound, message: "No such held message"))
             case .sessionPlanAnswer(let params):
                 // Person-only (`PersonOnly.candidate`): the gate admitted it.
                 try await manager.answerPlan(params)

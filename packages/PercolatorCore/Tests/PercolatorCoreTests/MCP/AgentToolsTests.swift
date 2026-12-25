@@ -150,9 +150,10 @@ import PercolatorProtocol
         #expect(name?.isEmpty == false && problem == nil)
         let list = try #require(await Self.run(context, "session_list", "{}").text)
         #expect(list.contains("agent \(id)") && list.contains("(added by you)") && list.contains("(you)"))
-        // Over the hop limit it is held at once, without a turn.
-        await rig.f.manager.setMessageTurnHops(5, for: rig.mine.agents[0].id)
-        #expect(try await context.sendSession(to: nil, agent: id, text: "hello").status == .held)
+        // Draining: it is queued at once, without a turn.
+        await rig.f.manager.setDraining(true)
+        #expect(try await context.sendSession(to: nil, agent: id, text: "hello").status == .queued)
+        await rig.f.manager.setDraining(false)
         await #expect(throws: ToolError.self) { try await context.closeAgent(rig.mine.agents[0].id.description, stopWork: true) }
         try await context.closeAgent(id, stopWork: true)
         #expect(await rig.f.store.session(rig.mine.id)?.agents.map(\.id) == rig.mine.agents.map(\.id))

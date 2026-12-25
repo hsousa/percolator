@@ -124,8 +124,6 @@ struct AgentTab: View {
             providerRecovery: providerRecovery(inputs), state: state,
             spawnApprovals: store.pendingSpawnPlans.filter { $0.sessionID == sessionID },
             onAnswerSpawn: { [weak store] pending, answer in try await store?.answerSpawnPlan(pending, answer) },
-            heldMessages: store.heldMessages.filter { $0.from == sessionID },
-            onAnswerHeld: { [weak store] id, release in try await store?.answerHeldMessage(id, release: release) },
             // The session's work in the merge queue (#1593): its line, and the first approval as a card.
             mergeQueue: mergeQueueScene.map { MergeQueueSceneActions(store: store, scene: $0).surface(of: sessionID) } ?? AgentMergeQueue(),
             hostName: hostName,

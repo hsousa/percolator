@@ -2,19 +2,19 @@ import Foundation
 import PercolatorClient
 import PercolatorProtocol
 
-/// What an approval-style pending card says (#941): a tool approval, a spawn approval or a held message, all on the
+/// What an approval-style pending card says (#941): a tool approval or a spawn approval, both on the
 /// #939 chrome. Pure: the view only draws it.
 struct PendingApprovalContent: Equatable {
-    enum Kind: Equatable { case tool, spawn, held }
+    enum Kind: Equatable { case tool, spawn }
 
     var kind: Kind
     var eyebrow = ""
     var question = ""
     /// A line under the question (a spawn plan's summary and mode).
     var meta: String?
-    /// The tool's description / the held message's reason.
+    /// The tool's description.
     var secondary: String?
-    /// The request itself: monospace for a tool, quoted for a spawn plan's sessions or a held message.
+    /// The request itself: monospace for a tool, quoted for a spawn plan's sessions.
     var body = ""
     /// A percolator tool's request (#950), drawn line by line instead of `body`.
     var lines: [PercolatorApproval.Line]?
@@ -58,16 +58,6 @@ struct PendingApprovalContent: Equatable {
             question: model.title, meta: meta.isEmpty ? nil : meta.joined(separator: " · "), body: body,
             footnote: model.footnote, denyTitle: String(localized: "Deny", bundle: #bundle), allowTitle: model.allowTitle,
             cardID: "spawn-approval", allowID: "spawn-approval-allow", denyID: "spawn-approval-deny"
-        )
-    }
-
-    static func held(_ message: HeldSessionMessage) -> Self {
-        Self(
-            kind: .held, eyebrow: String(localized: "Held message", bundle: #bundle),
-            question: String(localized: "“\(message.fromName)” → “\(message.toName)”: release this message?", bundle: #bundle),
-            secondary: message.reason, body: message.excerpt,
-            denyTitle: String(localized: "Drop", bundle: #bundle), allowTitle: String(localized: "Release", bundle: #bundle),
-            cardID: "held-message", allowID: "held-message-release", denyID: "held-message-drop"
         )
     }
 }

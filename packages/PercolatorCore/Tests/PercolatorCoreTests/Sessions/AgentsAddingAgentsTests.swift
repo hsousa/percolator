@@ -432,22 +432,6 @@ import PercolatorProtocol
         await r.finish()
     }
 
-    @Test func aHeldMessageNamesBothAgentsAndGoesNowhereOnceItsRecipientClosed() async throws {
-        let r = try await rig(launches: 1)
-        try await r.edit { $0.agents[0].name = "Lead" }
-        let added = try await r.add()
-        #expect(await r.ran(added))
-        _ = try await r.f.manager.renameAgent(AgentRenameParams(agentID: added, name: "Reviewer"))
-        await r.f.manager.setMessageTurnHops(5, for: r.adder)
-        #expect(try await send(r, "deep", from: r.adder, to: added).status == .held)
-        let held = try #require(await r.f.manager.pendingHeldMessages().first)
-        #expect(held.fromName == "Lead" && held.toName == "Reviewer")
-        _ = try await r.f.manager.closeAgent(AgentCloseParams(agentID: added), by: r.adder)
-        #expect(await code { try await r.f.manager.answerHeldMessage(HeldMessageAnswerParams(messageID: held.id, release: true)) } == .notFound)
-        #expect(await r.f.manager.pendingHeldMessages().isEmpty)
-        await r.finish()
-    }
-
     @Test func aMessageFromASessionWithSeveralAgentsNamesTheOneThatSentIt() async throws {
         let r = try await rig(launches: 2)
         try await r.edit { $0.agents[0].name = "Lead" }

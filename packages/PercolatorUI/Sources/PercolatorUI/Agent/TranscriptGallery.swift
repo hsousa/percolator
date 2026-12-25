@@ -5,7 +5,7 @@ import PercolatorProtocol
 /// The transcript row gallery (#1439): every archetype (line, card, request card, content block) and prose/prompt in
 /// every state, as rows built the way the agent surface builds them. Fixtures come from `TranscriptGallerySamples`
 /// (Protocol), the events the demo home's "transcript gallery" project shows (`scripts/demo-sidebar.sh`); what isn't an
-/// agent event (a prompt on its way, a paused queue, answers, slot jobs, spawn plans, held messages) is added on top here.
+/// agent event (a prompt on its way, a paused queue, answers, slot jobs, spawn plans) is added on top here.
 /// Expanded/collapsed and folded/unfolded aren't data: every layout holds both (`RowLayout.collapsedHeight`, folds).
 /// `TranscriptGalleryTests` holds `coverage` to the fixtures; spec `docs/internals/transcript-style.md` Gallery.
 @MainActor
@@ -33,7 +33,7 @@ enum TranscriptGallery {
         "card.toolGroup", "card.toolGroup.live", "card.subagent", "card.questionRecord",
         "card.questionRecord.unanswered", "card.compaction",
         "card.todos", "card.todos.live", "card.todos.done",
-        "request.approval", "request.question", "request.spawn", "request.mergeQueue", "request.held",
+        "request.approval", "request.question", "request.spawn", "request.mergeQueue",
         "content.code", "content.table", "content.diff", "content.output", "content.raw", "content.imagePlaceholder",
         "content.gallery", "content.gallery.single", "content.gallery.generating",
     ]
@@ -84,7 +84,6 @@ enum TranscriptGallery {
             case .request(let request): [request.questions == nil ? "request.approval" : "request.question"]
             case .spawn: ["request.spawn"]
             case .merge: ["request.mergeQueue"]
-            case .held: ["request.held"]
             }
         }
     }
@@ -134,7 +133,6 @@ enum TranscriptGallery {
         var entries = samples.map { Entry(name: $0.name, rows: rows(of: $0, now: now)) }
         func sample(_ name: String) -> [TranscriptRow] { entries.first { $0.name == name }?.rows ?? [] }
         let sessionID = SessionID(host: HostID(rawValue: "gallery"), local: "s")
-        let otherID = SessionID(host: HostID(rawValue: "gallery"), local: "other")
         entries += [
             Entry(name: "client: sending", rows: sample("live: percolating") + [
                 .sending(UserMessage(id: "sending", text: "Also check the logs.", parentToolUseID: nil, sentAt: nil)),
@@ -186,10 +184,6 @@ enum TranscriptGallery {
             Entry(name: "waiting: merge queue, configured", rows: [.pendingQuestion(PendingQuestion(merge: mergeConsent(
                 id: "configured", verify: "scripts/verify.sh --all", isConfigured: true,
                 replaces: MergeQueueConsent(destination: mergeDestination, verify: "make test", approvedAt: now)
-            )))]),
-            Entry(name: "waiting: held message", rows: [.pendingQuestion(PendingQuestion(held: HeldSessionMessage(
-                id: "held", from: otherID, fromName: "row gallery", to: sessionID, toName: "transcript style",
-                excerpt: "The gallery is done; can you review it?", reason: "Hop limit reached"
             )))]),
         ]
         return entries

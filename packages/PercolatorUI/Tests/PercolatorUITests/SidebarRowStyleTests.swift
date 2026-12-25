@@ -14,6 +14,7 @@ import Testing
         (SidebarModel.GlyphState.waitingApproval, true), (.waitingQuestion, true), (.unread, true),
         (.idle, false), (.working, false), (.limited, false), (.stopped, false), (.missing, false), (.creating, false),
         (.background, false), (.done, false), (.blocked, true), (.failed, true), (.handoff, true), (.building, false), (.queued, false),
+        (.mergeQueued, false), (.merging, false),
     ])
     func onlyWaitingUnreadBlockedFailedAndHandoffNeedAttention(glyph: SidebarModel.GlyphState, expected: Bool) {
         #expect(SidebarRowStyle.needsAttention(glyph) == expected)

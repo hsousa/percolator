@@ -1,0 +1,227 @@
+import Foundation
+import Observation
+import Testing
+import PercolatorProtocol
+@testable import PercolatorClient
+
+/// What a session shows of its project's merge queue (#1592).
+@MainActor @Suite(.timeLimit(.minutes(1))) struct SessionLandingTests {
+    private static let project = Fixtures.project("p")
+    private static let at = Date(timeIntervalSince1970: 1000)
+    private static let main = MergeQueueDestination(remote: "origin", url: "u", branch: "main")
+
+    private static func id(_ name: String) -> SessionID { SessionID(host: Fixtures.host, local: name) }
+
+    private static func entry(
+        _ id: String, _ session: String, _ state: QueuedLanding.State = .waiting, held: Bool = false, archives: Bool = false
+    ) -> QueuedLanding {
+        QueuedLanding(
+            id: id, sessionID: Self.id(session), commit: "c", state: state, awaitsConsent: held, archivesSession: archives, submittedAt: at,
+            startedAt: state == .waiting ? nil : at)
+    }
+
+    private static func queue(_ entries: [QueuedLanding], paused: Bool = false, request: MergeQueueConsentRequest? = nil) -> ProjectMergeQueue {
+        ProjectMergeQueue(
+            projectID: project.id, pause: paused ? MergeQueuePauseInfo(reason: .person, message: "Paused", at: at) : nil,
+            consent: MergeQueueConsent(destination: main, verify: "make", approvedAt: at), request: request, entries: entries)
+    }
+
+    private static func request(_ id: String, _ session: String, branch: String = "trunk") -> MergeQueueConsentRequest {
+        MergeQueueConsentRequest(
+            id: id, destination: MergeQueueDestination(remote: "origin", url: "u", branch: branch), verify: "make", sessionID: Self.id(session), requestedAt: at)
+    }
+
+    @Test func placesCountTheRunningOneAndSkipHeldOnes() throws {
+        let entries = [Self.entry("a", "a", .verifying), Self.entry("h", "h", held: true), Self.entry("b", "b", archives: true)]
+        let queue = Self.queue(entries, paused: true, request: Self.request("r", "h"))
+        let shown = entries.compactMap { SessionLanding($0, in: queue) }
+        #expect(shown.map(\.phase) == [.verifying, .needsApproval, .waiting(place: 2)])
+        #expect(shown.map(\.branch) == ["main", "trunk", "main"], "a held one names the branch it asks for")
+        #expect(shown.map(\.isRunning) == [false, false, false], "nothing is landed while the queue is paused")
+        #expect(shown.map(\.hasLog) == [true, false, false])
+        #expect(shown.map(\.archivesSession) == [false, false, true])
+        #expect(shown.filter(\.isPaused).count == 3)
+    }
+
+    @Test(arguments: [QueuedLanding.State.landed, .returned, .removed])
+    func whatLeftTheQueueShowsNothing(_ state: QueuedLanding.State) {
+        let entry = Self.entry("a", "a", state)
+        #expect(SessionLanding(entry, in: Self.queue([])) == nil)
+    }
+
+    @Test func onlyAStartedPushCantBeRemoved() {
+        for state in [QueuedLanding.State.waiting, .rebasing, .verifying, .pushing] {
+            let entry = Self.entry("a", "a", state)
+            #expect(SessionLanding(entry, in: Self.queue([entry]))?.canRemove == (state != .pushing))
+        }
+    }
+
+    /// A push the paused queue can't settle waits for the person like the rest.
+    @Test func nothingIsBeingLandedInAPausedQueue() throws {
+        let entry = Self.entry("a", "a", .pushing)
+        #expect(try #require(SessionLanding(entry, in: Self.queue([entry]))).isRunning)
+        let stuck = try #require(SessionLanding(entry, in: Self.queue([entry], paused: true)))
+        #expect(!stuck.isRunning && stuck.phase == .pushing && !stuck.canRemove)
+    }
+
+    private func store(_ queues: [ProjectMergeQueue]) -> DaemonStore {
+        let store = DaemonStore(connector: ScriptedConnector())
+        store.mergeQueues = Dictionary(uniqueKeysWithValues: queues.map { ($0.projectID, $0) })
+        return store
+    }
+
+    @Test func aSessionShowsItsPushingEntryBeforeTheOneBehindIt() {
+        let store = store([Self.queue([Self.entry("one", "a", .pushing), Self.entry("two", "a")])])
+        #expect(store.queuedLanding(of: Self.id("a"))?.id == "one")
+        store.mergeQueues = [Self.project.id: Self.queue([Self.entry("two", "a")])]
+        #expect(store.queuedLanding(of: Self.id("a"))?.id == "two")
+        store.mergeQueues = [:]
+        #expect(store.queuedLanding(of: Self.id("a")) == nil)
+    }
+
+    /// Another session's change never re-runs this one's row.
+    @Test func aChangeWakesOnlyTheSessionsItTouched() {
+        let store = store([Self.queue([Self.entry("a", "a", .verifying), Self.entry("b", "b")])])
+        nonisolated(unsafe) var woken: [String] = []
+        for name in ["a", "b"] {
+            withObservationTracking { _ = store.queuedLanding(of: Self.id(name)) } onChange: { woken.append(name) }
+        }
+        store.mergeQueues = [Self.project.id: Self.queue([Self.entry("a", "a", .pushing), Self.entry("b", "b")])]
+        #expect(woken == ["a"])
+    }
+
+    @Test func theSessionThatAskedShowsTheRequestAndANewOneIsAnotherCard() async throws {
+        var parent = Fixtures.session("a", in: Self.project), child = Fixtures.session("b", in: Self.project)
+        parent.id = Self.id("a")
+        child.id = Self.id("b")
+        child.parentID = parent.id
+        let link = ScriptedLink(welcome: Welcome(
+            protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: Fixtures.host,
+            snapshot: Snapshot(projects: [Self.project], sessions: [parent, child], mergeQueues: [
+                Self.queue([Self.entry("a", "a", held: true)], request: Self.request("r1", "a")),
+            ]), seq: 0))
+        let connector = ScriptedConnector()
+        connector.enqueue(link)
+        let store = DaemonStore(connector: connector)
+        store.start()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        let first = store.mergeConsent(for: Self.id("a"))
+        #expect(first?.projectName == Self.project.name && first?.request.id == "r1")
+        #expect(store.mergeConsent(for: Self.id("b")) == nil)
+        #expect(store.mergeConsent(in: Self.project.id) == first)
+        // One request, answered from any session it holds back.
+        store.mergeQueues = [Self.project.id: Self.queue(
+            [Self.entry("a", "a", held: true), Self.entry("b", "b", held: true), Self.entry("c", "c")], request: Self.request("r1", "a"))]
+        let behind = store.mergeConsent(for: Self.id("b"))
+        #expect(behind?.id == first?.id && behind?.isBehindAnother == true)
+        #expect(store.queuedChildren(of: parent.id) == [ArchiveChild(sessionID: child.id, name: child.name)] && store.queuedChildren(of: child.id).isEmpty)
+        let pending = try #require(behind)
+        try await store.answerMergeConsent(pending, .allow(verify: "make"))
+        try await store.answerMergeConsent(pending, .decline)
+        #expect(link.requests.suffix(2) == [
+            .mergeQueueAnswerConsent(MergeQueueConsentAnswerParams(projectID: Self.project.id, requestID: "r1", allow: true, verify: "make")),
+            .mergeQueueAnswerConsent(MergeQueueConsentAnswerParams(projectID: Self.project.id, requestID: "r1", allow: false)),
+        ])
+        #expect(first?.isBehindAnother == false && store.mergeConsent(for: Self.id("c")) == nil)
+        if let first { store.mergeConsentDrafts[first.id] = "make test" }
+        store.mergeQueues = [Self.project.id: Self.queue([Self.entry("a", "a", held: true)], request: Self.request("r1", "a"))]
+        #expect(first.flatMap { store.mergeConsentDrafts[$0.id] } == "make test", "kept while the same is asked")
+        store.mergeQueues = [Self.project.id: Self.queue([Self.entry("a", "a", held: true)], request: Self.request("r2", "a"))]
+        #expect(store.mergeConsent(for: Self.id("a"))?.id != first?.id)
+        #expect(first.flatMap { store.mergeConsentDrafts[$0.id] } == nil, "another request starts from its own command")
+        store.mergeQueues = [Self.project.id: Self.queue([])]
+        #expect(store.mergeConsent(for: Self.id("a")) == nil)
+        await store.stop()
+    }
+}
+
+/// Archiving a session with work in the merge queue (#1592): what `sessionQueued` asks and what each choice sends.
+@Suite(.timeLimit(.minutes(1))) struct QueuedArchivePromptTests {
+    private static let session = SessionID(host: Fixtures.host, local: "s")
+    private static let refusal = ProtocolError(code: .sessionQueued, message: "m")
+
+    private static func landing(_ state: QueuedLanding.State) -> SessionLanding? {
+        let entry = QueuedLanding(id: "e", sessionID: session, commit: "c", state: state, submittedAt: .distantPast)
+        return SessionLanding(entry, in: ProjectMergeQueue(projectID: Fixtures.project("p").id, entries: [entry]))
+    }
+
+    @Test func threeChoicesAndTheRemovalIsAddedToTheRequestSoFar() throws {
+        var flow = ArchiveFlow(sessionID: Self.session)
+        flow.apply(.keepChildren)
+        let prompt = try #require(flow.queuedPrompt(for: Self.refusal, sessionName: "Fix", landing: Self.landing(.waiting)))
+        #expect(prompt.title == "“Fix” is in the merge queue")
+        #expect(prompt.buttons.map(\.label) == ["Archive When Landed", "Remove from Queue and Archive", "Cancel"])
+        #expect(prompt.buttons.map(\.role) == [.plain, .destructive, .cancel] && prompt.message.contains("once its work lands"))
+        flow.apply(.removeFromQueue(children: []))
+        #expect(flow.params.removeFromQueue == true && flow.params.children == .keep && flow.params.ifIdle == true)
+    }
+
+    @Test func aStartedPushOffersNoRemoval() throws {
+        let prompt = try #require(ArchiveFlow(sessionID: Self.session).queuedPrompt(for: Self.refusal, sessionName: "Fix", landing: Self.landing(.pushing)))
+        #expect(prompt.buttons.map(\.choice) == [.whenLanded, .cancel] && prompt.message.contains("is being pushed"))
+    }
+
+    @Test func childrensWorkCanOnlyBeRemoved() throws {
+        let child = ArchiveChild(sessionID: SessionID(host: Fixtures.host, local: "c"), name: "Tests")
+        let error = ProtocolError(code: .sessionQueued, message: "m", children: [child])
+        var flow = ArchiveFlow(sessionID: Self.session)
+        let prompt = try #require(flow.queuedPrompt(for: error, sessionName: "Epic", landing: nil))
+        #expect(prompt.buttons.map(\.choice) == [.removeAndArchive, .cancel])
+        #expect(prompt.message.hasSuffix("Tests"))
+        // Refused again: a child's push started, nothing is left to choose.
+        flow.apply(.removeFromQueue(children: prompt.children.map(\.sessionID)))
+        #expect(flow.queuedPrompt(for: error, sessionName: "Epic", landing: nil) == nil)
+    }
+
+    /// The daemon's removal covers the children too: none leaves the queue without having been named.
+    @Test func childrenAreNamedBeforeTheirWorkGoesWithTheParents() throws {
+        let one = ArchiveChild(sessionID: SessionID(host: Fixtures.host, local: "one"), name: "One")
+        let two = ArchiveChild(sessionID: SessionID(host: Fixtures.host, local: "two"), name: "Two")
+        var flow = ArchiveFlow(sessionID: Self.session)
+        flow.apply(.archiveChildren)
+        #expect(flow.request(queuedChildren: [one]) == flow.params, "the daemon asks")
+        flow.apply(.removeFromQueue(children: []))
+        #expect(flow.params.removeFromQueue == true && flow.request(queuedChildren: [one]).removeFromQueue == nil)
+        let prompt = try #require(flow.queuedPrompt(for: Self.refusal, sessionName: "Epic", landing: nil, queuedChildren: [one]))
+        #expect(prompt.children == [one] && prompt.buttons.map(\.choice) == [.removeAndArchive, .cancel])
+        flow.apply(.removeFromQueue(children: [one.sessionID]))
+        #expect(flow.request(queuedChildren: [one]).removeFromQueue == true)
+        #expect(flow.queuedPrompt(for: Self.refusal, sessionName: "Epic", landing: nil, queuedChildren: [one, two])?.children == [two], "queued since")
+        flow.apply(.keepChildren)
+        #expect(flow.request(queuedChildren: [two]).removeFromQueue == true, "kept children keep their work")
+    }
+
+    @Test func otherRefusalsAskNothingAboutTheQueue() {
+        let flow = ArchiveFlow(sessionID: Self.session)
+        #expect(flow.queuedPrompt(for: ProtocolError(code: .workRunning, message: "m"), sessionName: "x", landing: nil) == nil)
+        #expect(flow.queuedPrompt(for: ClientError.unexpectedResponse, sessionName: "x", landing: nil) == nil)
+    }
+}
+
+/// The Merge Queue settings rows (#1592).
+@Suite(.timeLimit(.minutes(1))) struct MergeQueueSettingsTests {
+    private static func settings(_ entry: ProjectSettingEntry?) -> MergeQueueSettings {
+        var project = Fixtures.project("p")
+        var settings = ProjectSettings()
+        if let entry { settings.entries[.mergeQueueVerify] = entry }
+        project.settings = settings
+        return MergeQueueSettings(project: project, queue: nil)
+    }
+
+    @Test func aFieldWritesTheUsersCommandAndABlankOneRemovesIt() {
+        let none = Self.settings(nil)
+        #expect(none.verify.isEmpty && none.landed.isEmpty && none.consent == nil)
+        #expect(none.commandWrite("make", baseline: "", key: .mergeQueueVerify)?.key == .mergeQueueVerify)
+        #expect(none.commandWrite("make", baseline: "make", key: .mergeQueueVerify) == nil)
+        #expect(none.commandWrite("", baseline: "make", key: .mergeQueueVerify) == nil, "nothing of the user's to remove")
+        let mine = Self.settings(ProjectSettingEntry(user: .string("make"), userApplied: true))
+        #expect(mine.verify == "make" && !mine.isWithheld(.mergeQueueVerify))
+        #expect(mine.commandWrite(" ", baseline: "make", key: .mergeQueueVerify) == SettingWrite(key: .mergeQueueVerify, user: .remove))
+        #expect(mine.commandWrite("make", baseline: "old", key: .mergeQueueVerify) == nil)
+    }
+
+    @Test func aSharedCommandShowsWithheldUntilTrusted() {
+        let shared = Self.settings(ProjectSettingEntry(shared: .string("make check"), sharedApplied: false))
+        #expect(shared.verify == "make check" && shared.isWithheld(.mergeQueueVerify))
+    }
+}

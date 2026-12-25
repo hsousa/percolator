@@ -310,6 +310,8 @@ private struct AgentSurfaceHost: View, Equatable {
             // Messages this session's agents sent that the hop guard holds (#701): released or dropped in the card, person-only.
             heldMessages: store.heldMessages.filter { $0.from == sessionID },
             onAnswerHeld: { [weak store] id, release in try await store?.answerHeldMessage(id, release: release) },
+            // The session's work in the merge queue (#1592): its line, and the first approval as a card, person-only.
+            mergeQueue: mergeQueue(store: store, scene: scene, sessionID: sessionID),
             // A refused model (#814): the write goes to the layer it came from (`ModelProblemFix`), read when clicked.
             onFixModel: { action in
                 guard let current = store.session(sessionID), let agent = current.agents.first(where: { $0.id == agentID }),
@@ -334,6 +336,22 @@ private struct AgentSurfaceHost: View, Equatable {
                 Task { await WorkspaceActions(store: store, scene: scene).openDiff(in: current, selecting: relative) }
             }
         })
+    }
+
+    private func mergeQueue(store: DaemonStore, scene: SceneModel, sessionID: SessionID) -> AgentMergeQueue {
+        guard store.supportsMergeQueue else { return AgentMergeQueue() }
+        let actions = WorkspaceActions(store: store, scene: scene)
+        return AgentMergeQueue(
+            landing: store.queuedLanding(of: sessionID), consent: store.mergeConsent(for: sessionID),
+            onAnswer: { [weak store] pending, answer in try await store?.answerMergeConsent(pending, answer) },
+            drafts: store.mergeConsentDrafts,
+            onLog: { landing in
+                scene.mergeQueueLog = MergeQueueLogRequest(
+                    project: landing.projectID, entry: landing.id, title: store.session(sessionID)?.name ?? "")
+            },
+            onRemove: { actions.removeFromMergeQueue($0) },
+            onKeepSession: { landing in actions.mergeQueue { try await $0.setArchiveWhenLanded(landing.sessionID, false) } }
+        )
     }
 
     /// `/archive`, `/rename`, `/diff` and `/fork` (#923): each reads the session as it is when run, like the other surface

@@ -90,6 +90,18 @@ private let tail = "Archived history is deleted. The folder stays on disk."
         #expect(c.force)
     }
 
+    /// #1592: the daemon refuses an unforced removal while work is queued, so the dialog names it and forces.
+    @Test func queuedWorkIsNamedAndForced() {
+        func queue(_ count: Int) -> ProjectMergeQueue {
+            ProjectMergeQueue(projectID: Self.project.id, entries: (0..<count).map { MergeQueueFixtures.entry("\($0)") })
+        }
+        let one = RemoveProjectConfirmation(project: Self.project, sessions: [], queue: queue(1))
+        #expect(one.message == "1 submission is in the merge queue and won't land. " + tail && one.force)
+        let both = RemoveProjectConfirmation(project: Self.project, sessions: [Self.session("a", busyAgents: 1)], queue: queue(2), afterBusy: true)
+        #expect(both.message == "1 agent is running and will stop. 2 submissions are in the merge queue and won't land. " + tail)
+        #expect(!RemoveProjectConfirmation(project: Self.project, sessions: [], queue: queue(0)).force)
+    }
+
     @Test func theFirstPromptIsNotAfterBusy() {
         #expect(confirmation([Self.session("a")]).afterBusy == false)
         #expect(confirmation([Self.session("a", busyAgents: 1)]).message == "1 agent is running and will stop. " + tail)

@@ -7,11 +7,11 @@ import Testing
 @Suite(.timeLimit(.minutes(1))) struct AgentSurfaceRulesTests {
     /// #1105: only a composer with nothing stacked above it meets the transcript (no top padding); any banner keeps it.
     @Test func anyBannerAboveTheComposerKeepsItFromMeetingTheTranscript() {
-        func meets(limit: Bool = false, model: Bool = false, start: Bool = false, block: Bool = false) -> Bool {
-            AgentSurfaceRules.composerMeetsTranscript(hasLimit: limit, hasModelProblem: model, hasStartError: start, hasProviderBlock: block)
+        func meets(limit: Bool = false, model: Bool = false, start: Bool = false, block: Bool = false, landing: Bool = false) -> Bool {
+            AgentSurfaceRules.composerMeetsTranscript(hasLimit: limit, hasModelProblem: model, hasStartError: start, hasProviderBlock: block, hasLanding: landing)
         }
         #expect(meets())
-        #expect(!meets(limit: true) && !meets(model: true) && !meets(start: true) && !meets(block: true))
+        #expect(!meets(limit: true) && !meets(model: true) && !meets(start: true) && !meets(block: true) && !meets(landing: true))
     }
 
     @Test func aLiveAgentWithNoItemsShowsTheEmptyState() {
@@ -24,6 +24,11 @@ import Testing
 
     @Test func aRunningTurnHidesTheEmptyState() {
         #expect(!AgentSurfaceRules.showsEmptyState(phase: .live, hasItems: false, isTurnActive: true))
+    }
+
+    /// A question to the person is the transcript's last row (#1592): an agent never spoken to must still show it.
+    @Test func aQuestionToThePersonHidesTheEmptyState() {
+        #expect(!AgentSurfaceRules.showsEmptyState(phase: .live, hasItems: false, isTurnActive: false, hasAsk: true))
     }
 
     @Test(arguments: [AgentSession.Phase.loading, .reconnecting, .unavailable])

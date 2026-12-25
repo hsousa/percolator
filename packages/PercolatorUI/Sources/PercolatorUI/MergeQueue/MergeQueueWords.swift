@@ -1,0 +1,111 @@
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+
+/// The merge queue's words, the same in the sidebar, above the composer and on the project page (#1592). Pure; `now` is
+/// passed in.
+public enum MergeQueueWords {
+    /// "In the merge queue: 2nd" / "Verifying for main, 6m": the row's tooltip and label.
+    public static func row(_ landing: SessionLanding, now: Date) -> String {
+        let state = state(landing)
+        switch landing.phase {
+        case .needsApproval: return state
+        case .waiting(let place): return paused(String(localized: "\(state): \(ordinal(place))", bundle: #bundle), landing)
+        case .rebasing, .verifying, .pushing:
+            guard let elapsed = elapsed(landing, now: now) else { return paused(state, landing) }
+            return String(localized: "\(state), \(elapsed)", bundle: #bundle)
+        }
+    }
+
+    private static func paused(_ text: String, _ landing: SessionLanding) -> String {
+        landing.isPaused ? String(localized: "\(text), queue paused", bundle: #bundle) : text
+    }
+
+    /// Beside the session's name on the project page: "Verifying · 6m", "2nd", "Needs your approval".
+    static func entry(_ landing: SessionLanding, now: Date) -> String {
+        let state: String
+        switch landing.phase {
+        case .needsApproval: return String(localized: "Needs your approval", bundle: #bundle)
+        case .waiting(let place): return ordinal(place)
+        case .rebasing: state = String(localized: "Rebasing", bundle: #bundle)
+        case .verifying: state = String(localized: "Verifying", bundle: #bundle)
+        case .pushing: state = String(localized: "Pushing", bundle: #bundle)
+        }
+        return [state, elapsed(landing, now: now)].compactMap(\.self).joined(separator: " · ")
+    }
+
+    /// The line above the composer: "Verifying for main · 6m", "In the merge queue for main · 2nd · Paused".
+    public static func line(_ landing: SessionLanding, now: Date) -> String {
+        var parts: [String]
+        switch landing.phase {
+        case .needsApproval: parts = [state(landing)]
+        case .waiting(let place):
+            let target = landing.branch.map { String(localized: "In the merge queue for \($0)", bundle: #bundle) } ?? state(landing)
+            parts = [target, ordinal(place)]
+        case .rebasing, .verifying, .pushing: parts = [state(landing), elapsed(landing, now: now)].compactMap(\.self)
+        }
+        if landing.isPaused, landing.phase != .needsApproval { parts.append(String(localized: "Paused", bundle: #bundle)) }
+        if landing.archivesSession { parts.append(String(localized: "Archives when landed", bundle: #bundle)) }
+        return parts.joined(separator: " · ")
+    }
+
+    /// What it is doing, without place or time.
+    static func state(_ landing: SessionLanding) -> String {
+        switch (landing.phase, landing.branch) {
+        case (.waiting, _): String(localized: "In the merge queue", bundle: #bundle)
+        case (.needsApproval, let branch?): String(localized: "Needs your approval to land on \(branch)", bundle: #bundle)
+        case (.needsApproval, nil): String(localized: "Needs your approval to land", bundle: #bundle)
+        case (.rebasing, let branch?): String(localized: "Rebasing onto \(branch)", bundle: #bundle)
+        case (.rebasing, nil): String(localized: "Rebasing", bundle: #bundle)
+        case (.verifying, let branch?): String(localized: "Verifying for \(branch)", bundle: #bundle)
+        case (.verifying, nil): String(localized: "Verifying", bundle: #bundle)
+        case (.pushing, let branch?): String(localized: "Pushing to \(branch)", bundle: #bundle)
+        case (.pushing, nil): String(localized: "Pushing", bundle: #bundle)
+        }
+    }
+
+    /// The run's time in minutes, nil in its first one: it is re-read every 30 s only.
+    static func elapsed(_ landing: SessionLanding, now: Date) -> String? {
+        guard landing.isRunning, let start = landing.startedAt else { return nil }
+        let seconds = now.timeIntervalSince(start)
+        return seconds < 60 ? nil : SidebarRowText.elapsed(seconds)
+    }
+
+    /// "2nd".
+    static func ordinal(_ place: Int) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .ordinal
+        return formatter.string(from: place as NSNumber) ?? "\(place)"
+    }
+
+    /// Why the queue stands still, on its banner. The daemon words the reason.
+    static func pauseTitle(_ pause: MergeQueuePauseInfo) -> String {
+        pause.reason == .person || pause.message.isEmpty
+            ? String(localized: "Paused", bundle: #bundle) : String(localized: "Paused: \(pause.message)", bundle: #bundle)
+    }
+
+    /// "2 sessions are waiting."; nil for none.
+    static func waiting(_ count: Int) -> String? {
+        switch count {
+        case 0: nil
+        case 1: String(localized: "1 session is waiting.", bundle: #bundle)
+        default: String(localized: "\(count) sessions are waiting.", bundle: #bundle)
+        }
+    }
+
+    /// "main on origin".
+    public static func target(_ destination: MergeQueueDestination) -> String {
+        String(localized: "\(destination.branch) on \(destination.remote)", bundle: #bundle)
+    }
+
+    /// A log's part as its heading.
+    static func logPart(_ name: String) -> String {
+        switch name {
+        case "setup": String(localized: "Setup", bundle: #bundle)
+        case "verify": String(localized: "Checks", bundle: #bundle)
+        case "push": String(localized: "Push", bundle: #bundle)
+        case "landed": String(localized: "After landing", bundle: #bundle)
+        default: name
+        }
+    }
+}

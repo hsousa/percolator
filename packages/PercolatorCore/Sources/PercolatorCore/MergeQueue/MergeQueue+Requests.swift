@@ -126,7 +126,7 @@ extension MergeQueueEntry {
         QueuedLanding(
             id: id, sessionID: sessionID, commit: commit, landedCommit: state == .landed ? head : nil,
             state: QueuedLanding.State(rawValue: state.rawValue) ?? .waiting, awaitsConsent: state == .waiting && awaitsConsent == true,
-            outcome: outcome?.state, summary: outcome?.summary, archivesSession: archives == true, submittedAt: submittedAt, startedAt: startedAt,
+            outcome: outcome?.state, summary: outcome?.summary, archivesSession: archives == true, submittedAt: submittedAt, startedAt: runStartedAt ?? startedAt,
             finishedAt: finishedAt,
             failure: failure.map {
                 QueuedLanding.Failure(kind: QueuedLanding.Failure.Kind(rawValue: $0.kind.rawValue) ?? .unknown, message: MergeQueueText.line($0.message))

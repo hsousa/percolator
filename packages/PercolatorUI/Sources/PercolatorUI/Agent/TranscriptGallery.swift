@@ -33,7 +33,7 @@ enum TranscriptGallery {
         "card.toolGroup", "card.toolGroup.live", "card.subagent", "card.questionRecord",
         "card.questionRecord.unanswered", "card.compaction",
         "card.todos", "card.todos.live", "card.todos.done",
-        "request.approval", "request.question", "request.spawn", "request.held",
+        "request.approval", "request.question", "request.spawn", "request.mergeQueue", "request.held",
         "content.code", "content.table", "content.diff", "content.output", "content.raw", "content.imagePlaceholder",
         "content.gallery", "content.gallery.single", "content.gallery.generating",
     ]
@@ -83,6 +83,7 @@ enum TranscriptGallery {
             switch pending.payload {
             case .request(let request): [request.questions == nil ? "request.approval" : "request.question"]
             case .spawn: ["request.spawn"]
+            case .merge: ["request.mergeQueue"]
             case .held: ["request.held"]
             }
         }
@@ -179,12 +180,30 @@ enum TranscriptGallery {
                     ], requestedAt: now
                 )
             )))]),
+            Entry(name: "waiting: merge queue", rows: [.pendingQuestion(PendingQuestion(merge: mergeConsent(id: "first", verify: "make test")))]),
+            Entry(name: "waiting: merge queue, no command", rows: [.pendingQuestion(PendingQuestion(merge: mergeConsent(id: "empty", verify: nil)))]),
+            // The project's settings name the command: shown, not edited; and the approval it replaces.
+            Entry(name: "waiting: merge queue, configured", rows: [.pendingQuestion(PendingQuestion(merge: mergeConsent(
+                id: "configured", verify: "scripts/verify.sh --all", isConfigured: true,
+                replaces: MergeQueueConsent(destination: mergeDestination, verify: "make test", approvedAt: now)
+            )))]),
             Entry(name: "waiting: held message", rows: [.pendingQuestion(PendingQuestion(held: HeldSessionMessage(
                 id: "held", from: otherID, fromName: "row gallery", to: sessionID, toName: "transcript style",
                 excerpt: "The gallery is done; can you review it?", reason: "Hop limit reached"
             )))]),
         ]
         return entries
+    }
+
+    private static let mergeDestination = MergeQueueDestination(remote: "origin", url: "git@github.com:acme/app.git", branch: "main")
+
+    private static func mergeConsent(
+        id: String, verify: String?, isConfigured: Bool = false, replaces: MergeQueueConsent? = nil
+    ) -> PendingMergeConsent {
+        let host = HostID(rawValue: "gallery")
+        return PendingMergeConsent(projectID: ProjectID(host: host, local: "p"), projectName: "app", request: MergeQueueConsentRequest(
+            id: id, destination: mergeDestination, verify: verify, isConfigured: isConfigured, replaces: replaces,
+            sessionID: SessionID(host: host, local: "s"), requestedAt: Date(timeIntervalSince1970: 0)))
     }
 
     /// `sample`'s rows as the agent surface builds them: grouped, with the live row, the task card and pending cards.

@@ -123,6 +123,11 @@ How parts of `apps/mac` work, per feature. Read on demand; rules for every chang
 - Project page: header = `SceneSelection.project` → `ProjectPage` (Overview / Settings; `projectPageTabs` per window, not restored); stored `.settings` tab points to it. Every session an ordinary row; project may have none. History table `ArchivedHistorySection` (ids `<prefix>-history…`).
 - Session naming: built-ins `apple`/`cheapest` toggled, never removed.
 
+## Merge queue (#1592)
+- Shared views in PercolatorUI `MergeQueue/` (`ui.md` Merge queue). Here: `MergeQueuePresentations` (`SceneModel.queuedArchive`, `mergeQueueLog`), the project page's `MergeQueueOverview`, `MergeQueueSettingsSection`, and the one set of actions, `WorkspaceActions.mergeQueue(_:)`.
+- Remove Project and Remove Space questions name queued sessions; the daemon answers `sessionBusy` without `force`.
+- UI tests: a queue needs `daemon.scriptTerminalShell("exec /bin/zsh -f \"$@\"")`: the scripted shell ignores the command and exits 0, so every check passes at once.
+
 ## Palette (details)
 - Logic pure in PercolatorUI `Palette/`; views `Palette/View/`; `Sources/Palette` = panel, field, footer, ⌘K menu. Child glass `PalettePanel` (no dimming) via `PalettePresenter`; dismissed by Esc, ⌘K or click outside in an app window (`isOutside`), never on losing key (Spotlight, other-app drags keep app active). In-palette ⌘K action list = child glass menu `PaletteActionMenu`, own field. Keys routed in panel (`performKeyEquivalent`/`sendEvent` → `PaletteKeys`); unused app-command chords stop there. Ids `palette-*`; `-UITesting` stub `UITestPalettePlugin`.
 - Built-ins in `Palette/Plugins/` via `MacPaletteSource`/`MacPaletteActions`: another host's row switches the window's host first; new-window open via `AppModel.openInNewWindow`. "This Session" = `CurrentSessionPalettePlugin`. Archive runs directly (`requestArchive` asks only when needed). Recents `PaletteRecents` in defaults `paletteRecents` (memory under `-UITesting`).

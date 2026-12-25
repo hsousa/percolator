@@ -222,6 +222,10 @@ final class SceneModel {
     /// asks before stopping it. The archive questions' types: `SceneModel+Archive.swift`.
     var confirmingArchive: ArchiveAsk?
     /// A parent's Archive refused `hasChildren`/`childrenWouldLoseWork` (#1269); the first one's title outlives its dismissal.
+    /// The session being archived has work in the merge queue (`sessionQueued`, #1592).
+    var queuedArchive: QueuedArchive?
+    /// The merge queue output this window shows as a sheet.
+    var mergeQueueLog: MergeQueueLogRequest?
     var childArchive: ChildArchive? { didSet { if let prompt = childArchive?.prompt, prompt.kind == .unfinishedChildren { unfinishedChildrenTitle = prompt.title } } }
     private(set) var unfinishedChildrenTitle = ""
     /// Detaching a child session from its parent, awaiting the person's answer (#704): from the row menu or a drag out of
@@ -515,7 +519,7 @@ final class SceneModel {
 
     /// The window's own sheet. A window presents one sheet at a time (alerts and dialogs too), so the pairing prompt,
     /// a trust review and Add Host share one presentation.
-    enum Sheet: Equatable, Sendable { case pairing, trustReview, diskReclaim, saveCopy, panelCompare, panelSettings, spaceForm, removeSpace, addHost }
+    enum Sheet: Equatable, Sendable { case pairing, trustReview, diskReclaim, saveCopy, panelCompare, panelSettings, spaceForm, removeSpace, mergeQueueLog, addHost }
 
     /// The sheet this window shows: the pairing prompt first (`pairing`: this window has it), then a trust review,
     /// then Add Host; the others wait and show once it goes. The prompt never interrupts another sheet: a window
@@ -529,6 +533,7 @@ final class SceneModel {
         if panelSettings != nil { return .panelSettings }
         if spaceForm != nil { return .spaceForm }
         if removingSpace != nil { return .removeSpace }
+        if mergeQueueLog != nil { return .mergeQueueLog }
         if showsAddHost { return .addHost }
         return nil
     }
@@ -540,6 +545,7 @@ final class SceneModel {
             || childArchive != nil || confirmingAccountSwitch != nil || confirmingRemoveProject != nil || removeProjectKept != nil
             || providerLoss != nil || personApprovalID != nil || diskReclaim != nil || saveCopy != nil || panelCompare != nil
             || panelSettings != nil || confirmingPanelReset != nil || spaceForm != nil || removingSpace != nil
+            || queuedArchive != nil || mergeQueueLog != nil
     }
 
     /// Whether `project`'s page is this window's selection (#892). Reads its own flag only, as `isSelected(_:)`.
@@ -553,7 +559,7 @@ final class SceneModel {
         switch sheet(pairing: showingPairing) {
         case .pairing: true
         case nil: !hasOtherPresentation
-        case .trustReview, .diskReclaim, .saveCopy, .panelCompare, .panelSettings, .spaceForm, .removeSpace, .addHost: false
+        case .trustReview, .diskReclaim, .saveCopy, .panelCompare, .panelSettings, .spaceForm, .removeSpace, .mergeQueueLog, .addHost: false
         }
     }
 
@@ -648,6 +654,8 @@ final class SceneModel {
         removeProjectKept = nil
         confirmingArchive = nil
         childArchive = nil
+        queuedArchive = nil
+        mergeQueueLog = nil
         confirmingDetach = nil
         confirmingAccountSwitch = nil
         dirtyArchive = nil
@@ -885,6 +893,8 @@ final class SceneModel {
         if let sheet = panelSettings, !sessionIDs.contains(sheet.key.session) { panelSettings = nil }
         if let pending = confirmingRemoveProject, !projectIDs.contains(pending.projectID) { confirmingRemoveProject = nil }
         if let pending = confirmingArchive, !sessionIDs.contains(pending.id) { confirmingArchive = nil }
+        if let pending = queuedArchive, !sessionIDs.contains(pending.id) { queuedArchive = nil }
+        if let log = mergeQueueLog, !projectIDs.contains(log.project) { mergeQueueLog = nil }
         if let pending = childArchive, !sessionIDs.contains(pending.id) { childArchive = nil }
         if let pending = confirmingDetach, !sessionIDs.contains(pending.child) { confirmingDetach = nil }
         if let pending = dirtyArchive, !sessionIDs.contains(pending.id) { dirtyArchive = nil }

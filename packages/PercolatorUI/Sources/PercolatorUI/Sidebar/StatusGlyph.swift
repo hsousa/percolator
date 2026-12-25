@@ -7,14 +7,15 @@ import SwiftUI
 /// tooltip, `kind`); any other state replaces it. Pure, so the status
 /// language is tested without drawing.
 struct StatusGlyphStyle: Equatable, Sendable {
-    enum Shape: Equatable, Sendable { case none, spinner, ring, symbol(String) }
+    enum Shape: Equatable, Sendable { case none, spinner, ring, symbol(String), ringed(String) }
     enum Tone: Equatable, Sendable { case green, gray, faint, orange, blue, purple, red, teal }
 
     let shape: Shape
     let tone: Tone
     let label: LocalizedStringResource
 
-    init(state: SidebarModel.GlyphState, kind: SidebarModel.Kind? = nil) {
+    /// `ringsLanding`: work being landed gets a ring (`LandingGlyph.isRinged`).
+    init(state: SidebarModel.GlyphState, kind: SidebarModel.Kind? = nil, ringsLanding: Bool = LandingGlyph.alwaysRinged) {
         switch state {
         case .idle:
             switch kind {
@@ -63,6 +64,13 @@ struct StatusGlyphStyle: Equatable, Sendable {
             (shape, tone, label) = (.symbol("hammer"), .gray, LocalizedStringResource("Building", bundle: #bundle))
         case .queued:
             (shape, tone, label) = (.symbol("hourglass"), .gray, LocalizedStringResource("Queued", bundle: #bundle))
+        case .mergeQueued:
+            (shape, tone, label) = (.symbol(LandingGlyph.symbol), .gray, LocalizedStringResource("In the merge queue", bundle: #bundle))
+        case .merging:
+            (shape, tone, label) = (
+                ringsLanding ? .ringed(LandingGlyph.symbol) : .symbol(LandingGlyph.symbol), .green,
+                LocalizedStringResource("Landing", bundle: #bundle)
+            )
         case .background:
             (shape, tone, label) = (
                 .symbol(RunningTasksPresentation.symbol), .gray, LocalizedStringResource("Background work running", bundle: #bundle)
@@ -93,13 +101,22 @@ struct StatusGlyphStyle: Equatable, Sendable {
 /// when it draws nothing (the gutter, so the text never shifts). Decorative: the row's label says the state; the tooltip
 /// is the row's (the session row puts it on the glyph too, outside its leaf). Its size is the `sidebarGeometry`'s.
 public struct StatusGlyph: View {
-    private let style: StatusGlyphStyle
+    private let state: SidebarModel.GlyphState
+    private let kind: SidebarModel.Kind?
     private let reservesSpace: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.sidebarGeometry) private var geometry
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
+
+    private var style: StatusGlyphStyle {
+        StatusGlyphStyle(
+            state: state, kind: kind,
+            ringsLanding: LandingGlyph.isRinged(differentiateWithoutColor: differentiateWithoutColor))
+    }
 
     public init(_ state: SidebarModel.GlyphState, kind: SidebarModel.Kind? = nil, reservesSpace: Bool = false) {
-        style = StatusGlyphStyle(state: state, kind: kind)
+        self.state = state
+        self.kind = kind
         self.reservesSpace = reservesSpace
     }
 
@@ -116,6 +133,8 @@ public struct StatusGlyph: View {
                 Circle().strokeBorder(style.color(in: scheme, tertiaryIdle: geometry.tertiaryIdleRing), lineWidth: SidebarMetrics.spinnerLineWidth)
             case .symbol(let name):
                 symbol(name)
+            case .ringed(let name):
+                RingedSymbol(name: name, side: geometry.glyph).foregroundStyle(style.color(in: scheme))
             }
         }
         .frame(width: geometry.glyph, height: geometry.glyph)

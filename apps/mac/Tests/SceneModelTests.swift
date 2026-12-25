@@ -975,6 +975,9 @@ import Testing
             session: session, flow: ArchiveFlow(sessionID: session.id),
             prompt: ChildArchivePrompt(.unfinishedChildren, parentName: session.name, children: [])
         )
+        model.queuedArchive = SceneModel.QueuedArchive(
+            session: session, flow: ArchiveFlow(sessionID: session.id), prompt: QueuedArchivePrompt(sessionName: session.name))
+        model.mergeQueueLog = MergeQueueLogRequest(project: session.projectID, entry: "e", title: "t")
         model.confirmingAccountSwitch = SceneModel.AccountSwitch(sessionID: session.id, agentID: AgentID(host: HostID(rawValue: "h"), local: "a"), accountID: "work", accountName: "Work")
         let target = MessageTarget(rowID: "m#0", kind: .reply, text: "t", isStreaming: false, messageID: "m", forkable: true)
         if let request = ForkRequest(session: session, agentID: agent, target: target) { model.requestFork(request) }
@@ -986,7 +989,7 @@ import Testing
             model.trustReview != nil, model.newSessionRequest != nil, model.tintProject != nil,
             model.closeConfirmation != nil,
             model.confirmingArchive != nil, model.dirtyArchive != nil, model.confirmingAccountSwitch != nil,
-            model.forkRequest != nil, model.childArchive != nil,
+            model.forkRequest != nil, model.childArchive != nil, model.queuedArchive != nil, model.mergeQueueLog != nil,
         ]
     }
 

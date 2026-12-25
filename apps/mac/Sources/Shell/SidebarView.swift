@@ -29,7 +29,7 @@ private struct SidebarSessionRow: View {
         let session = store.session(row.id)
         let content = SidebarRowInputs.content(
             for: row, session: session, account: session.flatMap { sidebarAccount(for: $0, store: store) },
-            slot: slots.status(for: row.id)
+            slot: slots.status(for: row.id), landing: store.queuedLanding(of: row.id)
         )
         SidebarSessionRowView(
             content: content,
@@ -537,7 +537,8 @@ struct SidebarView: View {
         return {
             let session = store.session(sessionRow.id)
             let content = SidebarRowInputs.content(
-                for: sessionRow, session: session, account: nil, slot: host.slots.status(for: sessionRow.id)
+                for: sessionRow, session: session, account: nil, slot: host.slots.status(for: sessionRow.id),
+                landing: store.queuedLanding(of: sessionRow.id)
             )
             let view = SidebarSessionDragPreview(content: content, title: content.name)
             // A bitmap: SwiftUI's preview renderer drew only the shapes of the view (no text, no symbols).
@@ -790,7 +791,8 @@ struct SidebarView: View {
         if let project {
             Divider()
             Button("Remove Project…", role: .destructive) {
-                scene.confirmingRemoveProject = RemoveProjectConfirmation(project: project, sessions: store.sessions)
+                scene.confirmingRemoveProject = RemoveProjectConfirmation(
+                    project: project, sessions: store.sessions, queue: store.mergeQueue(of: project.id))
             }
             .accessibilityIdentifier("project-remove-\(section.name)")
         }

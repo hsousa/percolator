@@ -175,6 +175,20 @@ import Testing
         await store.stop()
     }
 
+    /// A dialog that named only queued work forces, so an agent that started since must be asked about first (#1592).
+    @Test func workTheDialogDidNotNameIsNeverForced() async {
+        let busy = Self.session("a", busyAgents: 1)
+        let (store, link) = await connected(sessions: [busy]) { _ in Self.refuse(.sessionBusy) }
+        let entry = QueuedLanding(id: "e", sessionID: busy.id, commit: "c", state: .waiting, submittedAt: .distantPast)
+        let queue = ProjectMergeQueue(projectID: Self.project.id, entries: [entry])
+        let stale = RemoveProjectConfirmation(project: Self.project, sessions: [], queue: queue)
+        #expect(stale.force)
+        let outcome = await RemoveProjectFlow.remove(stale, removeWorktrees: false, store: store)
+        #expect(outcome == .askAgain(RemoveProjectConfirmation(project: Self.project, sessions: [busy], afterBusy: true)))
+        #expect(link.requests == [.projectRemove(ProjectRemoveParams(projectID: Self.project.id, removeWorktrees: false, force: false))])
+        await store.stop()
+    }
+
     @Test func aProjectAlreadyGoneSendsNothing() async {
         let (store, link) = await connected(projects: []) { _ in .accepted }
         let confirmation = RemoveProjectConfirmation(project: Self.project, sessions: [])

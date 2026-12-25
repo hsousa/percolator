@@ -205,7 +205,8 @@ import SwiftUI
     func removeProject(_ project: ProjectID, on host: HostRef) {
         guard let (scene, _) = workspace(on: host), let store = app.scope(for: host)?.store,
               let target = store.projects.first(where: { $0.id == project }) else { return }
-        scene.confirmingRemoveProject = RemoveProjectConfirmation(project: target, sessions: store.sessions)
+        scene.confirmingRemoveProject = RemoveProjectConfirmation(
+            project: target, sessions: store.sessions, queue: store.mergeQueue(of: target.id))
     }
 
     func canRunSetup(_ session: Session, on host: HostRef) -> Bool {

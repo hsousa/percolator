@@ -81,7 +81,7 @@ private func revealInFinder(_ path: String) {
 /// accessibility tree, and the copy that carries the identifier keeps its first value: after a rename or a trust change
 /// it still read the old text while the visible one, with no identifier, showed the new. Keyed by its text, the value
 /// is a new view when the text changes, so no copy keeps the old one.
-private struct ChangingValue: View {
+struct ChangingValue: View {
     let text: String
     let id: String
 
@@ -186,6 +186,9 @@ private struct ProjectSettingsSection: View {
             CompactionSection(project: project, scene: scene, host: host)
             WorktreePoolSection(project: project, scene: scene, host: host)
             if WorktreeSetupSettings.shows(project) { WorktreeSetupSection(project: project, scene: scene, host: host) }
+            if WorktreeSetupSettings.shows(project), host.store.supportsMergeQueue {
+                MergeQueueSettingsSection(project: project, scene: scene, host: host)
+            }
             ProjectSimulatorServicesSection(project: project, scene: scene, host: host)
             DiskSection(project: project, scene: scene, host: host)
         }
@@ -418,7 +421,8 @@ private struct RemoveProjectSection: View {
     var body: some View {
         Section {
             Button("Remove Project…", role: .destructive) {
-                scene.confirmingRemoveProject = RemoveProjectConfirmation(project: project, sessions: host.store.sessions)
+                scene.confirmingRemoveProject = RemoveProjectConfirmation(
+                    project: project, sessions: host.store.sessions, queue: host.store.mergeQueue(of: project.id))
             }
             .accessibilityIdentifier("settings-remove-project")
         } footer: {

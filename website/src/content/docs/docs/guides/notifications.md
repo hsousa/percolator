@@ -24,6 +24,7 @@ Percolator tells you when an agent needs you or has finished, so you can leave a
 - **Finished and reports.** A turn ended, or an agent reported done, blocked, failed or a hand-off.
 - **Usage limits.** A usage limit was reached, or it reset.
 - **Terminal alerts.** A terminal rang its bell or asked for attention.
+- **Merge queue.** The [merge queue](/percolator/docs/guides/merge-queue/) asks for your approval, paused because of a problem, or couldn't hand failed work back to its session.
 
 A notification names the host, project and session, and says what happened. An approval shows the tool and what it wants to do.
 

@@ -2,7 +2,7 @@
 title: Browser and simulator
 description: Use the built-in browser, iOS simulators and the other tabs of a session, alone or together with your agents.
 sidebar:
-  order: 7
+  order: 8
 covers:
   - packages/PercolatorProtocol/Sources/PercolatorProtocol/Layout.swift
   - packages/PercolatorProtocol/Sources/PercolatorProtocol/OpeningRegion.swift

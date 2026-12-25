@@ -33,12 +33,16 @@ public struct SidebarRowContent: Equatable, Sendable {
     public var crossProjectParent: String?
     /// The sessions this session's agent planned to start (#1069); its line is in the tooltip.
     public var plan: SpawnPlan?
+    /// The session's work in the merge queue (#1592); nil when it has none there.
+    public var landing: SessionLanding?
 
-    /// The leading glyph as drawn (#924): the row's `glyph`, except that build activity shows on a row with no news and no
+    /// The leading glyph as drawn. Work in the merge queue (#1592) shows on a row with no news, nobody waited for and no
+    /// running turn, ahead of its builds; also over `done`, which then means landed. Else (#924) the row's `glyph`, except that build activity shows on a row with no news and no
     /// running turn (idle or background-only): its running job as `building`, its waiting one as `queued`, both above
     /// background work. News, a working turn and every other state keep their glyph; the slot's detail stays in the
     /// tooltip and label.
     public var displayGlyph: SidebarModel.GlyphState {
+        if let landing, glyph == .idle || glyph == .background || glyph == .done { return landing.glyph }
         guard glyph == .idle || glyph == .background, let slot else { return glyph }
         if case .running = slot.phase { return .building }
         return .queued
@@ -50,7 +54,7 @@ public struct SidebarRowContent: Equatable, Sendable {
         fallbackBranch: String? = nil, account: SidebarAccountBadge? = nil,
         sharedWorkspace: Bool = false, slot: SlotStatus? = nil, kind: SidebarModel.Kind? = nil, outcomeSummary: String? = nil,
         childrenRollup: SidebarModel.Rollup? = nil, childrenCollapsed: Bool = false, crossProjectParent: String? = nil,
-        plan: SpawnPlan? = nil
+        plan: SpawnPlan? = nil, landing: SessionLanding? = nil
     ) {
         self.name = name
         self.glyph = glyph
@@ -68,17 +72,19 @@ public struct SidebarRowContent: Equatable, Sendable {
         self.childrenCollapsed = childrenCollapsed
         self.crossProjectParent = crossProjectParent
         self.plan = plan
+        self.landing = landing
     }
 
     public init(
-        row: SidebarModel.Row, fallbackBranch: String? = nil, account: SidebarAccountBadge? = nil, slot: SlotStatus? = nil
+        row: SidebarModel.Row, fallbackBranch: String? = nil, account: SidebarAccountBadge? = nil, slot: SlotStatus? = nil,
+        landing: SessionLanding? = nil
     ) {
         self.init(
             name: row.name, glyph: row.glyph, runningTasks: row.runningTasks, turnStartedAt: row.turnStartedAt,
             pending: row.pending, git: row.git, hasAgent: row.hasAgent,
             fallbackBranch: fallbackBranch, account: account, sharedWorkspace: row.sharedWorkspace, slot: slot,
             kind: row.kind, outcomeSummary: row.outcome.map(SidebarRowText.outcomeWords), childrenRollup: row.children,
-            childrenCollapsed: row.childrenCollapsed, crossProjectParent: row.crossProjectParent, plan: row.plan
+            childrenCollapsed: row.childrenCollapsed, crossProjectParent: row.crossProjectParent, plan: row.plan, landing: landing
         )
     }
 
@@ -142,7 +148,7 @@ enum SidebarRowText {
 
     private static func stateWords(_ glyph: SidebarModel.GlyphState) -> String? {
         switch glyph {
-        case .idle, .building, .queued: nil  // building/queued: the slot's own line names them
+        case .idle, .building, .queued, .mergeQueued, .merging: nil  // the slot's and the merge queue's own lines name them
         default: String(localized: StatusGlyphStyle(state: glyph).label)
         }
     }
@@ -167,6 +173,7 @@ enum SidebarRowText {
             }
             if let summary = content.outcomeSummary { lines.append(summary) }
         }
+        if let landing = content.landing { lines.append(MergeQueueWords.row(landing, now: now)) }
         if let slot = content.slot { lines.append(SlotChipPresentation(status: slot, now: now).label) }
         if let tasks = RunningTasksPresentation(count: content.runningTasks) { lines.append(tasks.label) }
         if let parent = content.crossProjectParent { lines.append(String(localized: "From \(parent)", bundle: #bundle)) }
@@ -205,6 +212,7 @@ enum SidebarRowText {
             if let summary = content.outcomeSummary { parts.append(summary) }
         }
         if let elapsed = elapsedText(content, now: now) { parts.append(elapsed) }
+        if let landing = content.landing { parts.append(MergeQueueWords.row(landing, now: now)) }
         if let tool = approvalTool(content.pending) {
             parts.append(tool)
             if let pending = content.pending, pending.count > 1 {

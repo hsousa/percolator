@@ -15,15 +15,17 @@ public struct WorktreeSetupSettings: Equatable, Sendable {
     public init(project: Project) {
         settings = project.settings
         let settings = project.settings ?? ProjectSettings()
-        func written(_ key: ProjectSettingKey) -> String {
-            let entry = settings[key]
-            return (entry.user ?? entry.shared ?? entry.inherited)?.stringValue ?? ""
-        }
-        command = written(.setupCommand)
+        command = Self.written(.setupCommand, in: settings)
         wait = settings[.setupWait].effective?.boolValue ?? false
         copy = settings[.setupCopy].effective?.stringsValue ?? []
         link = settings[.setupLink].effective?.stringsValue ?? []
-        teardownCommand = written(.teardownCommand)
+        teardownCommand = Self.written(.teardownCommand, in: settings)
+    }
+
+    /// A command as a file says it, applied or not; empty when none does.
+    static func written(_ key: ProjectSettingKey, in settings: ProjectSettings) -> String {
+        let entry = settings[key]
+        return (entry.user ?? entry.shared ?? entry.inherited)?.stringValue ?? ""
     }
 
     /// The section exists only in git projects (the keys are git-only) of a daemon that has the keys: one that does
@@ -37,7 +39,9 @@ public struct WorktreeSetupSettings: Equatable, Sendable {
 
     /// The command shown for `key` comes from a file whose trust gate isn't honoured: it won't run until the project's
     /// commands are trusted.
-    public func isWithheld(_ key: ProjectSettingKey) -> Bool {
+    public func isWithheld(_ key: ProjectSettingKey) -> Bool { Self.isWithheld(key, in: settings) }
+
+    static func isWithheld(_ key: ProjectSettingKey, in settings: ProjectSettings?) -> Bool {
         let entry = (settings ?? ProjectSettings())[key]
         if entry.user != nil { return !entry.userApplied }
         return entry.shared != nil && !entry.sharedApplied
@@ -64,11 +68,17 @@ public struct WorktreeSetupSettings: Equatable, Sendable {
     /// A command field's commit, `baseline` as in `listWrite`. A blank field removes the User command (the Shared one,
     /// if any, then applies); nil when nothing would change.
     public func commandWrite(_ text: String, baseline: String, key: ProjectSettingKey) -> SettingWrite? {
+        Self.commandWrite(text, baseline: baseline, current: key == .teardownCommand ? teardownCommand : command, key: key, in: settings)
+    }
+
+    static func commandWrite(
+        _ text: String, baseline: String, current: String, key: ProjectSettingKey, in settings: ProjectSettings?
+    ) -> SettingWrite? {
         guard text != baseline else { return nil }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return (settings ?? ProjectSettings())[key].user == nil ? nil : SettingWrite(key: key, user: .remove)
         }
-        guard text != (key == .teardownCommand ? teardownCommand : command) else { return nil }
-        return write(.string(text), key: key)
+        guard text != current else { return nil }
+        return SettingWrite.edit(.string(text), key: key, in: settings)
     }
 }

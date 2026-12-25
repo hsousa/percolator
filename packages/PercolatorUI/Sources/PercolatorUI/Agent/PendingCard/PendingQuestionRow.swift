@@ -14,9 +14,12 @@ struct PendingQuestionHost: Equatable {
     /// Answer paths for spawn plans and held messages (#941, #1069); nil where the host has none.
     var spawnAnswer: (@MainActor (PendingSpawnPlan, SpawnApprovalAnswer) async throws -> Void)?
     var heldAnswer: (@MainActor (String, Bool) async throws -> Void)?
+    /// The merge queue's approval (#1592).
+    var mergeAnswer: (@MainActor (PendingMergeConsent, MergeConsentAnswer) async throws -> Void)?
+    var mergeDrafts: MergeConsentDrafts?
     /// The asking host's name for a remote host.
     var hostName: String?
-    /// The spawn/held card (row id) that takes ⌘↩ / ⌘⌫: the oldest, and only while no request waits.
+    /// The spawn/merge/held card (row id) that takes ⌘↩ / ⌘⌫: the oldest, and only while no request waits.
     var shortcutOwner: String?
 
     /// The spawn plan answer path. No decision mark (#1069): the asking calls were answered at once; the agent hears
@@ -56,11 +59,13 @@ extension EnvironmentValues {
 /// Pending requests (questions, approvals; #941), spawn approvals and held messages are the transcript's last rows on
 /// both apps (#984), never pinned over the composer.
 extension PendingQuestionInsertion {
-    /// The spawn/held row whose card takes the keys (#941): the oldest spawn, else the oldest held message, and only when no
+    /// The spawn/held row whose card takes the keys (#941): the oldest spawn, else the merge queue's, else the oldest held message, and only when no
     /// request waits (a request's card has them).
-    static func shortcutOwner(requests: [PermissionRequest], spawns: [PendingSpawnPlan], held: [HeldSessionMessage]) -> String? {
+    static func shortcutOwner(requests: [PermissionRequest], spawns: [PendingSpawnPlan], merge: PendingMergeConsent? = nil,
+                              held: [HeldSessionMessage]) -> String? {
         guard requests.isEmpty else { return nil }
         if let spawn = spawns.first { return PendingQuestion(spawn: spawn).id }
+        if let merge { return PendingQuestion(merge: merge).id }
         return held.first.map { PendingQuestion(held: $0).id }
     }
 }
@@ -88,6 +93,8 @@ struct PendingQuestionRow: View {
             .id(request.id)
         case .request(let request): PendingToolApprovalRow(request: request, host: host)
         case .spawn(let pending): PendingSpawnRow(pending: pending, host: host).id(pending.cardKey)
+        // A fresh card per request: one that changed is armed again and starts from its own command.
+        case .merge(let pending): PendingMergeConsentRow(pending: pending, host: host).id(pending.id)
         case .held(let message): PendingHeldRow(message: message, host: host)
         }
     }

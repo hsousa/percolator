@@ -1,0 +1,118 @@
+---
+title: Merge queue
+description: How Percolator checks finished work and lands it on your main branch, what you approve first, and how to write the verify command.
+sidebar:
+  order: 7
+covers:
+  - packages/PercolatorCore/Sources/PercolatorCore/MergeQueue/*
+  - packages/PercolatorProtocol/Sources/PercolatorProtocol/MergeQueue.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/MergeQueue/*
+  - apps/mac/Sources/Shell/MergeQueueSettingsSection.swift
+  - apps/mac/Sources/Shell/MergeQueuePresentations.swift
+---
+
+When several sessions finish at once, each has to rebase, run the checks and push before the others move the branch again. The merge queue does this for them. An agent submits its finished branch, and Percolator lands the submissions one at a time.
+
+The queue works in git projects with a remote. It lands on the remote's default branch, such as `main`.
+
+## How work lands
+
+An agent submits its work with a [Percolator tool](/percolator/docs/reference/agent-tools/). You can ask for it in your own words, such as "land this through the merge queue". The work must be committed on a branch of its own.
+
+For each submission, Percolator:
+
+1. Fetches the target branch and rebases the work onto it, in a worktree of its own. Your project folder and the session's folder aren't used.
+2. Prepares that worktree with the project's worktree setup.
+3. Runs the verify command.
+4. Pushes to the target branch. It never force-pushes.
+
+If the rebase or a check fails, nothing is pushed. The work goes back to its session with the output, and the agent can fix it and submit again. The next submission carries on.
+
+Once the work has landed, the session shows as Done, or as Your turn when something is left for you.
+
+## Approve it first
+
+Nothing runs until you allow it. The first time a session submits work in a project, its transcript asks **Let Percolator land work in** the project. The card shows:
+
+- The remote, its address and the branch.
+- The verify command the agent proposes. You can change it. It runs outside the agent's sandbox, so read it.
+
+Choose one:
+
+- **Allow** checks every submission with that command. Later ones land without asking again.
+- **Land Without Checks** pushes without running anything.
+- **Not Now** sends the work back to its session.
+
+Percolator asks again when an agent proposes another command, or when the remote or its default branch changes. If the project's settings name the command, the card shows it and you can't change it there.
+
+To withdraw the approval, open the project's settings and choose **Turn Off** under **Merge Queue**. Nothing lands until you allow it again.
+
+## Follow the queue
+
+A session in the queue shows a merge symbol in the sidebar. It is gray while the session waits and green while its work is being landed. Point at the row to see its place or how long it has been running. If the session needs you or its agent is working, that shows instead.
+
+If you turn on **Differentiate without color** in the Mac's accessibility settings, the green symbol also has a ring around it.
+
+Above the message box, one line shows the same with the target branch. **Log** opens the output. The menu beside it removes the work from the queue, or takes back Archive When Landed.
+
+Select the project in the sidebar to see its whole queue under **Merge Queue**, with the submissions that landed recently.
+
+- **Pause** stops the current check and starts nothing new. A push that has started finishes.
+- **Resume** carries on.
+- A row's menu opens the session, shows its log or removes it from the queue. Landed work keeps its log too, with the output of the command that runs after landing. Work can't be removed once its push has started.
+
+Percolator pauses the queue itself when it can't go on, for example when the remote can't be reached or the target branch fails its own checks. The page says why. Fix it, then choose **Resume**.
+
+## Archive a queued session
+
+Archiving a session with work in the queue asks first. **Archive When Landed** keeps the session until its work has landed, then archives it. The session stays if the work fails, if it has new changes, or if something is still running in it.
+
+## Write a verify command
+
+The verify command runs in your login shell, in the queue's worktree, with the rebased work checked out. How it exits decides what happens:
+
+| Exit code | What happens |
+| --- | --- |
+| `0` | The work is pushed. |
+| `75` | The command couldn't run, for example because a device was busy. Percolator tries again after 1, 5 and 15 minutes, then pauses the queue. |
+| Anything else | The work goes back to its session with the end of the output. |
+
+A command that prints nothing for 30 minutes is stopped, unless it has a job in the [build queue](/percolator/docs/guides/build-queue/). The work then goes back to its session.
+
+These environment variables tell it what is being landed:
+
+| Variable | Value |
+| --- | --- |
+| `PERCOLATOR_QUEUE_BASE` | The target branch's commit the work was rebased onto. |
+| `PERCOLATOR_QUEUE_HEAD` | The commit that would be pushed. |
+| `PERCOLATOR_QUEUE_VERIFIED_BASE` | The commit the work was based on when the agent already ran this command on it. Empty when that isn't known. |
+
+You can use them to test only what changed between the base and the head.
+
+When `PERCOLATOR_QUEUE_BASE` equals `PERCOLATOR_QUEUE_HEAD`, Percolator is checking the target branch alone, to find out whether the branch itself is broken. **Your command must then run everything.** If it tests only what changed, it finds nothing to test and passes a broken branch.
+
+```sh
+if [ "$PERCOLATOR_QUEUE_BASE" = "$PERCOLATOR_QUEUE_HEAD" ]; then
+  make test
+else
+  scripts/test-changed.sh "$PERCOLATOR_QUEUE_BASE" "$PERCOLATOR_QUEUE_HEAD"
+fi
+```
+
+## Set it for the project
+
+Set the commands in the project's settings under **Merge Queue**, or in `.percolator.json`:
+
+```json
+{
+  "mergeQueue": {
+    "verify": "scripts/verify.sh",
+    "landed": "scripts/deploy.sh"
+  }
+}
+```
+
+- `verify` replaces the command you approved.
+- `landed` runs after each landing, at the landed commit. It can run twice for one landing, for example when Percolator restarts, so make that safe. If it fails, the work stays landed, and the project page and the session's transcript say so.
+
+A project file's commands need your trust, and Percolator reads them from the project folder, not from the submitted branch. See [Settings](/percolator/docs/reference/settings/#merge-queue).

@@ -61,6 +61,8 @@ struct RootView: View {
                 SpaceFormSheet(request: request, scene: scene, host: host)
             case .removeSpace(let space):
                 RemoveSpaceSheet(space: space, scene: scene, host: host)
+            case .mergeQueueLog(let request):
+                MergeQueueLogSheet(request: request, scene: scene, store: host.store)
             case .personApproval(let model):
                 PersonApprovalSheet(model: model)
             }
@@ -132,6 +134,14 @@ struct RootView: View {
         })
         .modifier(ChildArchiveAlert(kind: .childrenWouldLoseWork, scene: scene) { answer, pending in
             answerArchive(answer, session: pending.session, flow: pending.flow)
+        })
+        .modifier(QueuedArchiveAlert(asksChildren: false, scene: scene) { choice, pending in
+            let actions = WorkspaceActions(store: host.store, scene: scene)
+            Task { await actions.answer(choice, pending) }
+        })
+        .modifier(QueuedArchiveAlert(asksChildren: true, scene: scene) { choice, pending in
+            let actions = WorkspaceActions(store: host.store, scene: scene)
+            Task { await actions.answer(choice, pending) }
         })
         // Detach a child session from its parent (#704): always asked, from the row menu or a drag out of its run.
         .confirmationDialog(
@@ -262,6 +272,7 @@ struct RootView: View {
                 case .panelSettings: return scene.panelSettings.map(WindowSheetItem.panelSettings)
                 case .spaceForm: return scene.spaceForm.map(WindowSheetItem.spaceForm)
                 case .removeSpace: return scene.removingSpace.map(WindowSheetItem.removeSpace)
+                case .mergeQueueLog: return scene.mergeQueueLog.map(WindowSheetItem.mergeQueueLog)
                 case .addHost: return .addHost
                 // Last: never over another sheet (they wait behind them, kept by `SceneSideEffects`).
                 case nil: return personApprovalItem
@@ -277,6 +288,7 @@ struct RootView: View {
                 case .panelSettings: scene.panelSettings = nil
                 case .spaceForm: scene.spaceForm = nil
                 case .removeSpace: scene.removingSpace = nil
+                case .mergeQueueLog: scene.mergeQueueLog = nil
                 case .addHost: scene.showsAddHost = false
                 case .pairing, nil: break
                 }
@@ -766,6 +778,7 @@ private enum WindowSheetItem: Identifiable {
     case panelSettings(PanelSettingsSheetModel)
     case spaceForm(SpaceFormRequest)
     case removeSpace(SpaceID)
+    case mergeQueueLog(MergeQueueLogRequest)
     case personApproval(PersonApprovalSheetModel)
 
     var id: String {
@@ -779,6 +792,7 @@ private enum WindowSheetItem: Identifiable {
         case .panelSettings(let model): "panel-settings-\(ObjectIdentifier(model))"
         case .spaceForm(let request): "space-form-\(request.id)"
         case .removeSpace(let space): "remove-space-\(space)"
+        case .mergeQueueLog(let request): "merge-queue-log-\(request.id)"
         case .personApproval(let model): "person-approval-\(model.request.id)"
         }
     }

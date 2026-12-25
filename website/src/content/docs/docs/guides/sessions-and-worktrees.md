@@ -168,6 +168,8 @@ Archive a session when you are done with it.
 1. Choose Archive in the session's menu in the sidebar, or type `/archive` in the message box.
 2. If the session has work that is not safe, Percolator tells you before it acts: uncommitted changes, or a branch that is not merged and would be deleted. Archive Anyway or Discard Changes and Archive proceeds. Otherwise cancel and save your work first.
 
+If the session's work is in the [merge queue](/percolator/docs/guides/merge-queue/), Percolator asks what to do with it. **Archive When Landed** archives the session once its work has landed. **Remove from Queue and Archive** archives it now, and the work doesn't land.
+
 Archiving stops the session's agents and terminals. A worktree's folder is released to the pool, or removed if reuse is off. A branch that Percolator created is deleted when it is merged. When the folder goes back to the pool, an unmerged branch is kept. A branch you made yourself is never deleted.
 
 Archived sessions are listed in the project page under Archived Sessions. Choose Restore to bring one back. Restoring checks the branch out again.

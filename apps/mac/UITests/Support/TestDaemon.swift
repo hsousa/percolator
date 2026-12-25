@@ -83,6 +83,8 @@ final class TestDaemon: @unchecked Sendable {
     /// Whether the daemon computes `Session.git` (`PERCOLATOR_GIT_STATUS`, DEBUG daemons only). Off unless a suite shows
     /// git summaries: every other suite's daemon then starts no FSEvents watcher or `git status` per session.
     let gitStatus: Bool
+    /// Whether the daemon seeds the sample sidebar (`PERCOLATOR_DEMO_SIDEBAR`, `DemoSidebarSeed`, DEBUG daemons only).
+    let demoSidebar: Bool
     /// Whether the person-only gate is on without a rendezvous (`PERCOLATOR_PERSON_GATE`, DEBUG daemons only, #492): no
     /// local client is the person, a paired device (the app adding this daemon as a remote host) is.
     private(set) var personGate = false
@@ -117,7 +119,7 @@ final class TestDaemon: @unchecked Sendable {
     init(
         remote access: RemoteAccess = .none, hostID: String? = nil, protocolVersion: Int? = nil,
         autoName: Bool = false, extraProviders: [String] = [], systemStatus: Bool = false,
-        gitStatus: Bool = false, fullDiskAccess: Bool = true, simulators: Bool = false
+        gitStatus: Bool = false, fullDiskAccess: Bool = true, simulators: Bool = false, demoSidebar: Bool = false
     ) throws {
         guard let path = ProcessInfo.processInfo.environment["PERCOLATORD_BINARY"],
               FileManager.default.isExecutableFile(atPath: path) else { throw HarnessError.missingDaemonBinary }
@@ -125,6 +127,7 @@ final class TestDaemon: @unchecked Sendable {
         self.autoName = autoName
         self.systemStatus = systemStatus
         self.gitStatus = gitStatus
+        self.demoSidebar = demoSidebar
         self.extraProviders = extraProviders
         binary = URL(fileURLWithPath: path)
         home = URL(fileURLWithPath: "/tmp/pct-\(UUID().uuidString.prefix(6).lowercased())", isDirectory: true)
@@ -317,6 +320,7 @@ final class TestDaemon: @unchecked Sendable {
         if !pinned { process.environment?["PERCOLATOR_REMOTE_ANY_PORT"] = "1" }
         if !extraProviders.isEmpty { process.environment?["PERCOLATOR_TEST_PROVIDERS"] = extraProviders.joined(separator: ",") }
         if let protocolVersion { process.environment?["PERCOLATOR_PROTOCOL_VERSION_OVERRIDE"] = String(protocolVersion) }
+        if demoSidebar { process.environment?["PERCOLATOR_DEMO_SIDEBAR"] = "1" }
         if personGate { process.environment?["PERCOLATOR_PERSON_GATE"] = "1" }
         if let fakeSimulator {
             process.environment?["PERCOLATOR_SIMCTL"] = fakeSimulator.simctl.path

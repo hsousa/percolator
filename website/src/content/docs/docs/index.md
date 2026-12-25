@@ -39,6 +39,7 @@ an iOS simulator beside it. The iPhone app follows the same sessions from your p
 - [Notifications](/percolator/docs/guides/notifications/): when Percolator tells you an agent needs you, on the Mac
   and the phone.
 - [Build queue](/percolator/docs/guides/build-queue/): how parallel Xcode builds and tests take turns.
+- [Merge queue](/percolator/docs/guides/merge-queue/): let finished sessions check and land their work, one at a time.
 - [Browser and simulator](/percolator/docs/guides/browser-and-simulator/): the tabs you and your agents share.
 - [Panels](/percolator/docs/guides/panels/): write your own native tabs as small programs, or have an agent write
   them.

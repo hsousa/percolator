@@ -149,6 +149,8 @@ struct MergeQueueEntry: Codable, Sendable, Equatable, Identifiable {
     var state: MergeQueueState
     var submittedAt: Date
     var startedAt: Date?
+    /// The current or last run's start: a pause or a restarted check begins another (`startedAt` stays, for `waitSeconds`).
+    var runStartedAt: Date?
     var finishedAt: Date?
     /// Times in a row this session's returned work went next.
     var returns: Int = 0

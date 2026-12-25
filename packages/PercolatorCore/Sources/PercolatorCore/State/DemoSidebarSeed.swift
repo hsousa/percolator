@@ -71,6 +71,14 @@ enum DemoSidebarSeed {
     private static let projects: [ProjectSpec] = [
         // Top level: one of every shape.
         ProjectSpec(name: "percolator", sessions: everyState),
+        // Merge queues (#1592, `mergeQueues`): one landing, one paused, one asking for its first approval.
+        ProjectSpec(name: "queue", sessions: [
+            Spec(name: "verifying in the merge queue", worktree: true), Spec(name: "second in the merge queue", worktree: true),
+            Spec(name: "third, archives when landed", worktree: true), Spec(name: "queued but working again", status: .running, worktree: true),
+            Spec(name: "landed a while ago", outcome: .done, worktree: true),
+        ]),
+        ProjectSpec(name: "queue-paused", sessions: [Spec(name: "waiting in a paused queue", worktree: true)]),
+        ProjectSpec(name: "queue-first", sessions: [Spec(name: "asks to land for the first time", worktree: true)]),
         ProjectSpec(name: "scratchpad", sessions: []),
         ProjectSpec(name: "notes", sessions: [Spec(name: "which template should it use?", status: .waiting, pending: .question),
             Spec(name: "draft the release notes", status: .running, parent: "demo-percolator-0"),
@@ -127,6 +135,40 @@ enum DemoSidebarSeed {
             ops.append(.createGroup(GroupID(host: host, local: "demo-group-\(group.name)"), name: group.name, index: .max, projectIDs: ids))
         }
         if !ops.isEmpty { try await store.applySidebar(ops) }
+        for queue in mergeQueues(host: host, now: now) { await store.setMergeQueue(queue) }
+    }
+
+    /// The sample's merge queues as clients see them: nothing runs, their buttons are refused (the projects are no
+    /// repositories, so the real queue leaves them alone).
+    private static func mergeQueues(host: HostID, now: Date) -> [ProjectMergeQueue] {
+        func session(_ project: String, _ index: Int) -> SessionID { SessionID(host: host, local: "demo-\(project)-\(index)") }
+        func entry(
+            _ project: String, _ index: Int, _ state: QueuedLanding.State = .waiting, held: Bool = false, archives: Bool = false
+        ) -> QueuedLanding {
+            QueuedLanding(
+                id: "demo-landing-\(project)-\(index)", sessionID: session(project, index), commit: "4f1c2ab90d3e", state: state,
+                awaitsConsent: held, outcome: .done, archivesSession: archives, submittedAt: now.addingTimeInterval(-900),
+                startedAt: state == .waiting ? nil : now.addingTimeInterval(-390))
+        }
+        let main = MergeQueueDestination(remote: "origin", url: "git@github.com:acme/app.git", branch: "main")
+        let consent = MergeQueueConsent(destination: main, verify: "make test", approvedAt: now)
+        var landed = entry("queue", 4, .landed)
+        (landed.landedCommit, landed.finishedAt) = ("86d1b1d7c2f4", now.addingTimeInterval(-3600))
+        landed.notice = "mergeQueue.landed failed (exit 1)"
+        return [
+            ProjectMergeQueue(
+                projectID: ProjectID(host: host, local: "demo-queue"), consent: consent,
+                entries: [entry("queue", 0, .verifying), entry("queue", 1), entry("queue", 2, archives: true), entry("queue", 3)], recent: [landed]),
+            ProjectMergeQueue(
+                projectID: ProjectID(host: host, local: "demo-queue-paused"),
+                pause: MergeQueuePauseInfo(reason: .target, message: "main fails its own checks", at: now), consent: consent,
+                entries: [entry("queue-paused", 0)]),
+            ProjectMergeQueue(
+                projectID: ProjectID(host: host, local: "demo-queue-first"),
+                request: MergeQueueConsentRequest(
+                    id: "demo-request", destination: main, verify: "make test", sessionID: session("queue-first", 0), requestedAt: now),
+                entries: [entry("queue-first", 0, held: true)]),
+        ]
     }
 
     private static func makeSession(_ spec: Spec, id: SessionID, project: Project, path: String, now: Date, order: Double) -> Session {

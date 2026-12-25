@@ -44,7 +44,10 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         didSet {
             projectIndex = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             // Plan cards name other projects' items (#1132): a renamed, added or removed project changes them.
-            if oldValue.map(\.name) != projects.map(\.name) || oldValue.map(\.id) != projects.map(\.id) { refreshPendingSpawnPlans() }
+            if oldValue.map(\.name) != projects.map(\.name) || oldValue.map(\.id) != projects.map(\.id) {
+                refreshPendingSpawnPlans()
+                refreshLandings()
+            }
         }
     }
     /// `projects` by id, rebuilt with every write (#627).
@@ -77,7 +80,14 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     /// The host's UI-test VM images (#1045): from Welcome and `vmImage.updated`; nil until the daemon knows something.
     public private(set) var vmImage: VMImageState?
     /// Each project's merge queue (#1591): from Welcome and `mergeQueue.updated`; none for a project that never used one.
-    public internal(set) var mergeQueues: [ProjectID: ProjectMergeQueue] = [:]
+    public internal(set) var mergeQueues: [ProjectID: ProjectMergeQueue] = [:] {
+        didSet { if oldValue != mergeQueues { refreshLandings() } }
+    }
+    /// What of `mergeQueues` one session shows (`queuedLanding(of:)`, `mergeConsent(for:)`): a queue's change wakes only the
+    /// sessions it touched.
+    @ObservationIgnored let landingCells = ObservedCells<SessionID, SessionLanding?>(empty: nil)
+    @ObservationIgnored let consentCells = ObservedCells<SessionID, PendingMergeConsent?>(empty: nil)
+    @ObservationIgnored public let mergeConsentDrafts = MergeConsentDrafts()
     /// Why the host's stored projects aren't in `projects` (#1515): from Welcome; nil when they are, or from an older daemon.
     public private(set) var databaseProblem: DatabaseProblem?
     /// The newest `disk.usageProgress` of each project's scan (#805): events only, reset per link, dropped with the

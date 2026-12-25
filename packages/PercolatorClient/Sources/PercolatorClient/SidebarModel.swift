@@ -15,6 +15,9 @@ public struct SidebarModel: Equatable, Sendable {
         /// The session's build/test job runs or waits in the machine-wide queue (#924). Never produced here: the UI
         /// derives them from the row's slot (`SidebarRowContent.displayGlyph`).
         case building, queued
+        /// The session's work waits in the project's merge queue or is being landed (#1592). As above: the UI derives them
+        /// (`SidebarRowContent.landing`).
+        case mergeQueued, merging
         /// An agent reported its outcome and rests (#698, `session_report`); `handoff`
         /// (#1120): its part is finished and the person acts next.
         case done, blocked, failed, handoff
@@ -206,7 +209,7 @@ public struct SidebarModel: Equatable, Sendable {
             case .stopped, .missing, .failed: .failed
             case .limited, .blocked: .blocked
             case .handoff: .handoff
-            case .idle, .working, .unread, .creating, .background, .building, .queued, .done: nil
+            case .idle, .working, .unread, .creating, .background, .building, .queued, .mergeQueued, .merging, .done: nil
             }
         }
 

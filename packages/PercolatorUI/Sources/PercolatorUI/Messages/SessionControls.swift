@@ -63,15 +63,18 @@ public enum RemoveProjectFlow {
 
     @MainActor
     public static func remove(_ confirmation: RemoveProjectConfirmation, removeWorktrees: Bool, store: DaemonStore) async -> Outcome {
-        guard store.projects.contains(where: { $0.id == confirmation.projectID }) else { return .gone }
+        guard let project = store.projects.first(where: { $0.id == confirmation.projectID }) else { return .gone }
+        // Forcing would also stop what started while the dialog was open: then the daemon refuses, and this asks again.
+        let now = RemoveProjectConfirmation(project: project, sessions: store.sessions, queue: store.mergeQueue(of: project.id))
+        let force = confirmation.afterBusy || (confirmation.force && confirmation.covers(now))
         do {
-            let removal = try await store.removeProject(confirmation.projectID, removeWorktrees: removeWorktrees, force: confirmation.force)
+            let removal = try await store.removeProject(confirmation.projectID, removeWorktrees: removeWorktrees, force: force)
             let kept = removal.keptWorktrees.isEmpty
                 ? nil : RemoveProjectKept(projectName: confirmation.projectName, worktrees: removal.keptWorktrees)
             return .removed(kept: kept)
         } catch let error as ProtocolError where error.code == .sessionBusy {
             guard let project = store.projects.first(where: { $0.id == confirmation.projectID }) else { return .gone }
-            return .askAgain(RemoveProjectConfirmation(project: project, sessions: store.sessions, afterBusy: true))
+            return .askAgain(RemoveProjectConfirmation(project: project, sessions: store.sessions, queue: store.mergeQueue(of: project.id), afterBusy: true))
         } catch {
             return .failed(ErrorMessage.text(for: error))
         }

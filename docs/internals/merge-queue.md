@@ -80,6 +80,8 @@ Two different sessions whose failures may be the target's (`setup`, `verify`, `s
 
 `Snapshot.mergeQueues` and `mergeQueue.updated` (whole project queue, coalesced, no output but a pause's); logs only by `mergeQueue.log` (last 256 KB each). Tools: `submit`, `status`, `remove` for their own session, answered with a `MergeQueueTicket`; the rest is denied to them. `answerConsent`, `forgetConsent`, `resume`, `setArchiveWhenLanded` and changing `mergeQueue.*` are the person's; pausing and removing only hold back and are open to every client. A project removal without `force` is `sessionBusy` while entries are in the queue; clients warn from `entries`.
 
+`startedAt` on the wire is the current run's start (`runStartedAt`); the entry's own `startedAt` stays the first one.
+
 ## Upkeep
 
 The worktree has no pool slot and doesn't count towards the pool. Removed after a week without use (`pruneWorktreePools`), by disk reclaim when idle, by the low-space monitor after all free slots. Disk usage shows it as a slot, held while the queue works. The newest 100 finished entries are kept, the newest 20 with logs. Build priority is renewed every minute for 5 min and never replaces another checkout's. The Mac stays awake while a queue works, unless `host.keepAwake` is off.

@@ -209,20 +209,24 @@ import Testing
         #expect(PendingQuestion(request: Self.approval).id == "pending-question-a")
     }
 
-    /// Spawn approvals and held messages follow the requests, oldest first, each its own row (#941).
+    /// Spawn approvals, the merge queue's (#1592) and held messages follow the requests, oldest first, each its own row (#941).
     @Test func spawnApprovalsAndHeldMessagesAreRowsAfterTheRequests() {
+        let merge = MergeQueueFixtures.consent()
         let rows = [C.prompt("u0")]
         let spawn = PendingSpawnPlan(sessionID: SessionID(host: HostID(rawValue: "h"), local: "p"), sessionName: "epic", plan: SpawnPlan(
             id: "s1", summary: "", items: [SpawnPlanItem(id: "i", title: "go", purpose: "")], requestedAt: Date(timeIntervalSince1970: 0)))
         let held = HeldSessionMessage(id: "m1", from: SessionID(host: HostID(rawValue: "h"), local: "p"), fromName: "epic", to: SessionID(host: HostID(rawValue: "h"), local: "c"),
                                       toName: "fix", excerpt: "hi", reason: "hop limit")
-        let out = PendingQuestionInsertion.rows(rows, pending: [Self.approval], spawns: [spawn], held: [held], isTurnActive: true)
+        let out = PendingQuestionInsertion.rows(rows, pending: [Self.approval], spawns: [spawn], merge: merge, held: [held], isTurnActive: true)
         #expect(out == rows + [
             .pendingQuestion(PendingQuestion(request: Self.approval)),
             .pendingQuestion(PendingQuestion(spawn: spawn)),
+            .pendingQuestion(PendingQuestion(merge: merge)),
             .pendingQuestion(PendingQuestion(held: held)),
         ])
-        #expect(out.dropFirst().map(\.id) == ["pending-question-a", "pending-spawn-s1", "pending-held-m1"])
+        #expect(PendingQuestionInsertion.shortcutOwner(requests: [], spawns: [spawn], merge: merge, held: [held]) == "pending-spawn-s1")
+        #expect(PendingQuestionInsertion.shortcutOwner(requests: [], spawns: [], merge: merge, held: [held]) == PendingQuestion(merge: merge).id)
+        #expect(out.dropFirst().map(\.id) == ["pending-question-a", "pending-spawn-s1", "pending-merge-\(merge.id)", "pending-held-m1"])
     }
 
     /// Answered, the call shows again (its record), right where it was; while the answer is on its way (turn running, no

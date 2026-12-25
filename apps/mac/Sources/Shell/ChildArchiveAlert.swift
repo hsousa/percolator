@@ -57,6 +57,7 @@ struct ChildArchiveAlert: ViewModifier {
         // Not a children answer: never on this alert's buttons.
         case .stopWork: "stop-work"
         case .force: "force"
+        case .removeFromQueue: "remove-from-queue"
         }
     }
 }

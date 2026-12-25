@@ -65,6 +65,7 @@ extension MergeQueue {
         try update(entry.id, in: id) { [now = now()] _, entry in
             entry.state = .rebasing
             entry.startedAt = entry.startedAt ?? now
+            entry.runStartedAt = now
         }
         let base = try await readTarget(run)
         if let landed = try await landedCommit(entry, tip: base, repository: run.repository) {

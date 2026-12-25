@@ -7,9 +7,10 @@ public enum SidebarRowInputs {
     /// The view's content: the row's fields, the branch the session was made on (shown until git reports one) and the
     /// account when it is worth naming.
     public static func content(
-        for row: SidebarModel.Row, session: Session?, account: SidebarAccountBadge? = nil, slot: SlotStatus? = nil
+        for row: SidebarModel.Row, session: Session?, account: SidebarAccountBadge? = nil, slot: SlotStatus? = nil,
+        landing: SessionLanding? = nil
     ) -> SidebarRowContent {
-        SidebarRowContent(row: row, fallbackBranch: session.flatMap(fallbackBranch(of:)), account: account, slot: slot)
+        SidebarRowContent(row: row, fallbackBranch: session.flatMap(fallbackBranch(of:)), account: account, slot: slot, landing: landing)
     }
 
     /// The worktree's branch from creation (`Workspace.worktree.branch`); nil for the root or a detached HEAD.

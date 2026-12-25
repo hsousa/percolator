@@ -15,7 +15,7 @@ public struct SidebarRowStyle: Equatable {
     public static func needsAttention(_ glyph: SidebarModel.GlyphState) -> Bool {
         switch glyph {
         case .waitingApproval, .waitingQuestion, .unread, .blocked, .failed, .handoff: true
-        case .idle, .working, .limited, .stopped, .missing, .creating, .background, .building, .queued, .done: false
+        case .idle, .working, .limited, .stopped, .missing, .creating, .background, .building, .queued, .mergeQueued, .merging, .done: false
         }
     }
 
@@ -41,7 +41,7 @@ public struct SidebarRowStyle: Equatable {
 }
 
 /// When a row's elapsed time (tooltip, accessibility label) is re-read: once a second while a turn works (once a
-/// minute in low-frequency mode); every 30 s while the row has a build/test queue slot (its help names the slot's age);
+/// minute in low-frequency mode); every 30 s while the row has a build/test queue slot or its work is being landed (its help names the time);
 /// a single entry otherwise, so an idle or waiting row never re-renders on a timer (and shows no elapsed time:
 /// `SidebarRowText` names it only while a turn ticks).
 struct ElapsedSchedule: TimelineSchedule, Equatable {
@@ -54,7 +54,7 @@ struct ElapsedSchedule: TimelineSchedule, Equatable {
     }
 
     init(_ content: SidebarRowContent) {
-        self.init(ticking: Self.ticks(content), hasSlot: content.slot != nil)
+        self.init(ticking: Self.ticks(content), hasSlot: content.slot != nil || content.landing?.isRunning == true)
     }
 
     /// Only a working turn ticks, and only it shows elapsed time.

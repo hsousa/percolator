@@ -30,6 +30,7 @@ public enum NoticeKind: String, CaseIterable, Sendable {
     case filesRoot = "files-tree-notice"
     case panelRun = "panel-run-error"
     case panelAction = "panel-notice"
+    case mergeQueue = "merge-queue-notice"
 
     /// What a notice is about; the wider one wins between equal severities.
     public enum Level: Int, Comparable, Sendable {
@@ -43,7 +44,7 @@ public enum NoticeKind: String, CaseIterable, Sendable {
         case .databaseProblem, .hostIDConflict, .daemonHolding: .host
         case .trust, .trustReadOnly: .session
         case .providerUnavailable, .startError, .modelProblem, .limit, .terminalExited, .terminalRestored, .browserSiteData,
-             .preview, .filesRoot, .panelRun, .panelAction: .region
+             .preview, .filesRoot, .panelRun, .panelAction, .mergeQueue: .region
         }
     }
 }
@@ -55,6 +56,8 @@ public struct Notice: Equatable, Sendable, Identifiable {
         case info, warning, error
         public static func < (a: Severity, b: Severity) -> Bool { a.rawValue < b.rawValue }
     }
+
+    public enum SymbolTint: Equatable, Sendable { case secondary, success }
 
     /// A line under the title.
     public struct Detail: Equatable, Sendable {
@@ -79,11 +82,14 @@ public struct Notice: Equatable, Sendable, Identifiable {
             public var id: String
             public var value: String
             public var title: String
+            /// Ends or removes something.
+            public var isDestructive: Bool
 
-            public init(id: String, value: String, title: String) {
+            public init(id: String, value: String, title: String, isDestructive: Bool = false) {
                 self.id = id
                 self.value = value
                 self.title = title
+                self.isDestructive = isDestructive
             }
         }
 
@@ -121,6 +127,8 @@ public struct Notice: Equatable, Sendable, Identifiable {
     public var host: HostRef?
     /// Replaces the severity's own symbol.
     public var symbol: String?
+    /// Replaces the severity's own colour: something that is just going on.
+    public var symbolTint: SymbolTint?
     public var title: String
     public var titleID: String?
     public var titleHelp: String?
@@ -141,7 +149,7 @@ public struct Notice: Equatable, Sendable, Identifiable {
     public var id: NoticeKind { kind }
 
     public init(
-        _ kind: NoticeKind, _ severity: Severity, host: HostRef? = nil, symbol: String? = nil, title: String, titleID: String? = nil,
+        _ kind: NoticeKind, _ severity: Severity, host: HostRef? = nil, symbol: String? = nil, symbolTint: SymbolTint? = nil, title: String, titleID: String? = nil,
         titleHelp: String? = nil, titleLines: Int? = nil, details: [Detail] = [], showsProgress: Bool = false, actions: [Action] = [], isEvent: Bool = false,
         dismissID: String? = nil, disclosure: String? = nil, occurrence: String = ""
     ) {
@@ -149,6 +157,7 @@ public struct Notice: Equatable, Sendable, Identifiable {
         self.severity = severity
         self.host = host
         self.symbol = symbol
+        self.symbolTint = symbolTint
         self.title = title
         self.titleID = titleID
         self.titleHelp = titleHelp ?? (titleLines == nil ? nil : title)

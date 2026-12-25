@@ -81,7 +81,7 @@ Outlined: task, compaction, subagent cards.
 
 ### Request card
 
-A card that needs the person: tool approvals, questions, spawn plans, held messages (SwiftUI, hosted; ADR 0014).
+A card that needs the person: tool approvals, questions, spawn plans, the merge queue's approval, held messages (SwiftUI, hosted; ADR 0014).
 
 - Anatomy: a Card frame (`requestCard.card`: hairline, radius; no tint, the body is the surface's `.background` so
   the current question tab, filled with it, opens into the card); always a header on the plain card band (`card.bandOpacity`). A waiting approval adds a "Needs you" pill
@@ -90,7 +90,7 @@ A card that needs the person: tool approvals, questions, spawn plans, held messa
   a question has no pill (obviously waiting). Every section (header, rows, footer) inset by `card.padding`; option-row hover and the
   secondary button fill are the label colour at `hoverOpacity` / `buttonFillOpacity`.
 - Pieces: `PendingCard`, `PendingCardHeader(needsYou:)`, `PendingCardHairline`, `PendingCardFooter`,
-  `PendingCardButtonStyle` (`PendingCardChrome.swift`); cards `PendingApprovalCard` (approval, spawn, held) and
+  `PendingCardButtonStyle` (`PendingCardChrome.swift`); cards `PendingApprovalCard` (approval, spawn, merge queue, held) and
   `QuestionBlock`.
 - Buttons: a hit area at least `requestCard.minHitTarget` square (touch 44; the pill keeps its size).
 - Controls: footer buttons and question tabs round at `controlCornerRadius` (8), a button pressed / disabled at

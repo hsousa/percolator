@@ -73,7 +73,7 @@ struct WorktreeSetupSection: View {
 }
 
 /// A command that won't run until the project's commands are trusted.
-private struct WithheldNote: View {
+struct WithheldNote: View {
     let id: String
     var body: some View {
         Label("Not run until this project’s commands are trusted.", systemImage: "exclamationmark.shield")
@@ -84,7 +84,7 @@ private struct WithheldNote: View {
 /// A text field committed on Return or when it loses focus. `commit` gets the text and the baseline it was last seeded
 /// or committed with (text still equal to it was not edited, so it never overwrites a value changed elsewhere) and
 /// answers the write, if any; nothing to send, or a refused `save`, shows what applies again.
-private struct SetupCommitField: View {
+struct SetupCommitField: View {
     let project: ProjectID
     let save: (SettingWrite) async -> Bool
     let title: LocalizedStringKey

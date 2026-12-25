@@ -229,9 +229,13 @@ import Testing
         #expect(await queue.state(of: entry) == .waiting)
         #expect(rig.probe.returned.isEmpty)
         try rig.touch("go")
+        // The time shown is the new run's, not the pause's.
+        rig.date.value += 3600
         try await queue.resume(rig.project.id)
         await queue.waitUntilIdle(rig.project.id)
-        #expect(await queue.state(of: entry) == .landed)
+        let landed = try #require(await queue.entry(entry.id, in: rig.project.id))
+        #expect(landed.state == .landed && landed.shown.startedAt == rig.date.value)
+        #expect(landed.startedAt == rig.date.value.addingTimeInterval(-3600))
     }
 
     // MARK: Time

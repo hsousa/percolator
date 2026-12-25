@@ -94,6 +94,7 @@ import SwiftUI
             case .discardChildrenWork: prefix + "discard"
             case .stopWork: prefix + "stop"
             case .force: prefix + "force"
+            case .removeFromQueue: prefix + "remove-from-queue"
             case nil: prefix + "cancel"
             }
         }

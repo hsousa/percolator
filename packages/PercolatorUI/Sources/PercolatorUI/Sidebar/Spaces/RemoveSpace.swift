@@ -16,21 +16,25 @@ public struct RemoveSpaceConfirmation: Equatable, Sendable {
     public let defaultDestination: SpaceID
 
     /// Nil when the space is gone, or is the host's last one (never removed).
-    public init?(space id: SpaceID, layout: SidebarLayout, projects: [Project], sessions: [Session]) {
+    public init?(
+        space id: SpaceID, layout: SidebarLayout, projects: [Project], sessions: [Session], queues: [ProjectID: ProjectMergeQueue] = [:]
+    ) {
         guard let index = layout.spaces.firstIndex(where: { $0.id == id }), layout.spaces.count > 1 else { return nil }
         space = layout.spaces[index]
         destinations = layout.spaces.filter { $0.id != id }
         defaultDestination = destinations[max(index - 1, 0)].id
         let ids = SidebarLayout(entries: layout.entries(in: id)).projectIDs
         let byID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        self.projects = ids.compactMap { byID[$0] }.map { RemoveProjectConfirmation(project: $0, sessions: sessions) }
+        self.projects = ids.compactMap { byID[$0] }.map {
+            RemoveProjectConfirmation(project: $0, sessions: sessions, queue: queues[$0.id])
+        }
         let own = sessions.filter { $0.status != .archived && ids.contains($0.projectID) }
         sessionCount = own.count
         liveWork = LiveWork.count(in: own)
     }
 
     @MainActor public init?(space id: SpaceID, store: DaemonStore) {
-        self.init(space: id, layout: store.sidebar, projects: store.projects, sessions: store.sessions)
+        self.init(space: id, layout: store.sidebar, projects: store.projects, sessions: store.sessions, queues: store.mergeQueues)
     }
 
     /// A space without projects goes without a question.
@@ -51,6 +55,11 @@ public struct RemoveSpaceConfirmation: Equatable, Sendable {
         var sentences: [String] = []
         if !liveWork.isIdle {
             sentences.append(String(localized: "Stops \(RunningWorkMessage.subject(liveWork)).", bundle: #bundle))
+        }
+        switch projects.reduce(0, { $0 + $1.queuedLandings }) {
+        case 0: break
+        case 1: sentences.append(String(localized: "1 submission in the merge queue won't land.", bundle: #bundle))
+        case let count: sentences.append(String(localized: "\(count) submissions in merge queues won't land.", bundle: #bundle))
         }
         sentences.append(sessionCount > 0
             ? String(localized: "Removes \(sessionsText) and archived history.", bundle: #bundle)
@@ -107,8 +116,8 @@ public enum RemoveSpaceFlow {
     @MainActor
     private static func remove(_ named: RemoveProjectConfirmation, store: DaemonStore) async -> String? {
         guard let project = store.projects.first(where: { $0.id == named.projectID }) else { return nil }
-        let now = RemoveProjectConfirmation(project: project, sessions: store.sessions).liveWork
-        guard now.isCovered(by: named.liveWork) else { return workStarted(in: named) }
+        let now = RemoveProjectConfirmation(project: project, sessions: store.sessions, queue: store.mergeQueue(of: project.id))
+        guard named.covers(now) else { return workStarted(in: named) }
         switch await RemoveProjectFlow.remove(named, removeWorktrees: false, store: store) {
         case .removed, .gone: return nil
         case .askAgain: return workStarted(in: named)
@@ -140,12 +149,5 @@ public enum RemoveSpaceFlow {
             ops.removeFirst(min(SidebarApplyParams.maxOps, ops.count))
         }
         return .removed
-    }
-}
-
-private extension LiveWork {
-    /// No kind of work runs more of than `named` said.
-    func isCovered(by named: LiveWork) -> Bool {
-        runningTerminals <= named.runningTerminals && busyAgents <= named.busyAgents && backgroundTasks <= named.backgroundTasks
     }
 }

@@ -61,6 +61,7 @@ private struct ProjectOverview: View {
                 }
                 LabeledContent("Defaults") { value(model.defaults, id: "project-defaults") }
             }
+            MergeQueueOverview(project: project, scene: scene, host: host)
             ArchivedHistorySection(rows: model.history, scene: scene, host: host, idPrefix: "project", title: "Archived Sessions")
         }
         .formStyle(.grouped)
@@ -106,5 +107,41 @@ private struct ProjectOverview: View {
     /// Keyed by its text: a grouped Form's accessibility copy would otherwise keep the first value.
     private func value(_ text: String, id: String) -> some View {
         Text(verbatim: text).accessibilityIdentifier(id).id(text)
+    }
+}
+
+/// The project's merge queue on its page (#1592), hidden until first used. A view of its own: a queue's change re-runs only it.
+private struct MergeQueueOverview: View {
+    let project: Project
+    let scene: SceneModel
+    let host: HostScope
+
+    var body: some View {
+        let store = host.store
+        let queue = store.supportsMergeQueue ? store.mergeQueue(of: project.id) : nil
+        if MergeQueueSectionModel.shows(queue), let model = MergeQueueSectionModel(queue: queue, sessionName: { store.session($0)?.name }) {
+            if let pending = store.mergeConsent(in: project.id), !hasAgent(pending.request.sessionID) {
+                // Nothing else can ask: the session that submitted has no agent whose transcript shows the card.
+                Section {
+                    MergeQueueConsentPanel(pending: pending, drafts: store.mergeConsentDrafts) { [weak store] in try await store?.answerMergeConsent($0, $1) }
+                        .id(pending.id)
+                }
+            }
+            MergeQueueSections(model: model, actions: actions(store))
+        }
+    }
+
+    private func hasAgent(_ session: SessionID) -> Bool { host.store.session(session)?.agents.isEmpty == false }
+
+    private func actions(_ store: DaemonStore) -> MergeQueueActions {
+        let actions = WorkspaceActions(store: store, scene: scene)
+        let id = project.id
+        return MergeQueueActions(
+            open: { scene.selectedSessionID = $0 },
+            log: { scene.mergeQueueLog = $0 },
+            remove: { actions.removeFromMergeQueue($0) },
+            pause: { actions.mergeQueue { try await $0.pauseMergeQueue(id) } },
+            resume: { actions.mergeQueue { try await $0.resumeMergeQueue(id) } }
+        )
     }
 }

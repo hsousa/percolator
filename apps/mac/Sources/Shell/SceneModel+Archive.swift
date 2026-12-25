@@ -25,6 +25,14 @@ extension SceneModel {
         var id: SessionID { session.id }
     }
 
+    /// `sessionQueued` (`queuedArchive`, #1592), worded by `prompt`.
+    struct QueuedArchive: Identifiable, Equatable {
+        let session: Session
+        let flow: ArchiveFlow
+        let prompt: QueuedArchivePrompt
+        var id: SessionID { session.id }
+    }
+
     /// The parent's uncommitted changes or unmerged branch (`dirtyArchive`); `force` is added to `flow`.
     struct PendingArchive: Identifiable {
         let session: Session

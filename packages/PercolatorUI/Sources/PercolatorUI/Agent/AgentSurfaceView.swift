@@ -52,6 +52,8 @@ public struct AgentSurfaceView: View {
     /// Messages between sessions held for the person (#701) that this session sent, and the answer path (release or drop).
     let heldMessages: [HeldSessionMessage]
     let onAnswerHeld: (@MainActor (String, Bool) async throws -> Void)?
+    /// The session's work in the merge queue (#1592): its line above the composer, and its first approval as a card.
+    let mergeQueue: AgentMergeQueue
     /// A remote host's name for its cards.
     let hostName: String?
     /// Fixes a refused model (#814, `ModelProblemFix`): the host applies the write to the layer it came from and surfaces a
@@ -136,11 +138,12 @@ public struct AgentSurfaceView: View {
         onAnswerSpawn: (@MainActor (PendingSpawnPlan, SpawnApprovalAnswer) async throws -> Void)? = nil,
         heldMessages: [HeldSessionMessage] = [],
         onAnswerHeld: (@MainActor (String, Bool) async throws -> Void)? = nil,
-        hostName: String? = nil,
+        mergeQueue: AgentMergeQueue = AgentMergeQueue(), hostName: String? = nil,
         onFixModel: ((ModelProblemFix.Action) -> Void)? = nil
     ) {
         self.onFixModel = onFixModel
         self.hostName = hostName
+        self.mergeQueue = mergeQueue
         self.spawnApprovals = spawnApprovals
         self.onAnswerSpawn = onAnswerSpawn
         self.heldMessages = heldMessages
@@ -223,7 +226,7 @@ public struct AgentSurfaceView: View {
     public var body: some View {
         let facts = bodyFacts()
         let showsEmptyState = AgentSurfaceRules.showsEmptyState(
-            phase: facts.phase, hasItems: facts.hasItems, isTurnActive: activity.isTurnActive
+            phase: facts.phase, hasItems: facts.hasItems, isTurnActive: activity.isTurnActive, hasAsk: hasAsk
         )
         VStack(spacing: 0) {
             Group {
@@ -326,6 +329,11 @@ public struct AgentSurfaceView: View {
         .accessibilityIdentifier("agent-surface")
     }
 
+    /// Something of the session's asks the person in the transcript's last rows, with or without a conversation above it.
+    private var hasAsk: Bool {
+        mergeQueue.shownConsent != nil || (onAnswerSpawn != nil && !spawnApprovals.isEmpty) || (onAnswerHeld != nil && !heldMessages.isEmpty)
+    }
+
     private func transcript(_ facts: AgentSurfaceFacts) -> some View {
         AgentTranscriptSection(
             session: session, activity: activity, providerBlock: providerBlock, state: surface,
@@ -333,12 +341,14 @@ public struct AgentSurfaceView: View {
             pendingQuestionHost: PendingQuestionHost(
                 session: session, composerFocused: composerFocused, surfaceHasFocus: hasSurfaceFocus,
                 onFocusGained: onFocusGained, spawnAnswer: onAnswerSpawn, heldAnswer: onAnswerHeld,
+                mergeAnswer: mergeQueue.onAnswer, mergeDrafts: mergeQueue.drafts,
                 hostName: hostName,
                 shortcutOwner: PendingQuestionInsertion.shortcutOwner(
-                    requests: facts.pendingRequests, spawns: spawnApprovals, held: heldMessages)
+                    requests: facts.pendingRequests, spawns: spawnApprovals, merge: mergeQueue.shownConsent, held: heldMessages)
             ),
             spawnApprovals: onAnswerSpawn == nil ? [] : spawnApprovals,
             heldMessages: onAnswerHeld == nil ? [] : heldMessages,
+            mergeConsent: mergeQueue.shownConsent,
             slot: slot
         )
     }
@@ -349,7 +359,8 @@ public struct AgentSurfaceView: View {
         let limit = LimitBannerModel.bannerLimit(for: activity)
         let problem = onFixModel == nil ? nil : ModelProblemBannerModel.bannerProblem(for: activity)
         let meetsTranscript = AgentSurfaceRules.composerMeetsTranscript(
-            hasLimit: limit != nil, hasModelProblem: problem != nil, hasStartError: startError != nil, hasProviderBlock: providerBlock != nil
+            hasLimit: limit != nil, hasModelProblem: problem != nil, hasStartError: startError != nil, hasProviderBlock: providerBlock != nil,
+            hasLanding: mergeQueue.landing != nil
         )
         return VStack(spacing: 0) {
             AgentNotices(
@@ -360,7 +371,8 @@ public struct AgentSurfaceView: View {
                 onArchive: onArchiveInstead, startError: startError, modelProblem: problem,
                 models: problem == nil ? [] : ProviderChoices(provider: provider).models(catalog: statusBar?.catalog ?? []),
                 onFixModel: onFixModel, limit: limit, limitAccountName: limitAccountName, limitAutoResumes: limitAutoResumes,
-                accountChoices: accountChoices, onSwitchAccount: onSwitchAccount, onOpenURL: onOpenURL
+                accountChoices: accountChoices, onSwitchAccount: onSwitchAccount, onOpenURL: onOpenURL,
+                mergeQueue: mergeQueue
             )
             .contentColumn()
             Composer(
@@ -504,8 +516,9 @@ enum AgentSurfaceRules {
     static func blockInset(_ sizeClass: UserInterfaceSizeClass?) -> CGFloat { sizeClass == .compact ? Spacing.xl : Spacing.xxl }
 
     /// A live agent that has never said or been told anything: invite the first prompt instead of a blank transcript.
-    static func showsEmptyState(phase: AgentSession.Phase, hasItems: Bool, isTurnActive: Bool) -> Bool {
-        phase == .live && !hasItems && !isTurnActive
+    /// Never over a question to the person (`hasAsk`), which is a row of the transcript.
+    static func showsEmptyState(phase: AgentSession.Phase, hasItems: Bool, isTurnActive: Bool, hasAsk: Bool = false) -> Bool {
+        phase == .live && !hasItems && !isTurnActive && !hasAsk
     }
 
     /// What Retry sends: the last top-level prompt's text with its attachments (number and id; the daemon fills `info`).
@@ -515,8 +528,8 @@ enum AgentSurfaceRules {
     }
 
     /// Nothing is stacked between the transcript and the composer (#1105): the bubble takes no top padding.
-    static func composerMeetsTranscript(hasLimit: Bool, hasModelProblem: Bool, hasStartError: Bool, hasProviderBlock: Bool) -> Bool {
-        !hasLimit && !hasModelProblem && !hasStartError && !hasProviderBlock
+    static func composerMeetsTranscript(hasLimit: Bool, hasModelProblem: Bool, hasStartError: Bool, hasProviderBlock: Bool, hasLanding: Bool = false) -> Bool {
+        !hasLimit && !hasModelProblem && !hasStartError && !hasProviderBlock && !hasLanding
     }
 
     /// Why the composer can't send (#235): an unavailable provider.

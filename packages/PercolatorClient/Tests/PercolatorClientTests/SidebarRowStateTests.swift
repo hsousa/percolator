@@ -164,9 +164,10 @@ import PercolatorProtocol
         #expect(both.needYou == 2 && both.worst == .blocked)
     }
 
-    /// `building`/`queued` (#924) are the UI's, drawn from a row's queue slot: this model never produces them.
+    /// `building`/`queued` (#924) and the merge queue's two (#1592) are the UI's: this model never produces them.
     @Test func everyGlyphStateTheModelProducesIsCoveredByTheTable() {
-        let produced = SidebarModel.GlyphState.allCases.filter { $0 != .building && $0 != .queued }
+        let drawnByTheUI: Set<SidebarModel.GlyphState> = [.building, .queued, .mergeQueued, .merging]
+        let produced = SidebarModel.GlyphState.allCases.filter { !drawnByTheUI.contains($0) }
         #expect(Set(Self.cases.map { "\($0.expected)" }) == Set(produced.map { "\($0)" }))
     }
 

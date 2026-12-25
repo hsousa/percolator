@@ -134,11 +134,12 @@ struct AgentNotices: View {
     let accountChoices: [AccountPickerEntry]
     let onSwitchAccount: ((AccountID?) -> Void)?
     let onOpenURL: (URL) -> Void
+    var mergeQueue = AgentMergeQueue()
 
     @State private var recovering = ProviderRecoveryState()
 
     var body: some View {
-        TimelineView(LimitSchedule(isLimited: limit != nil)) { context in
+        TimelineView(LimitSchedule(isLimited: limit != nil || mergeQueue.landing?.isRunning == true)) { context in
             NoticeStack(items(now: context.date), insets: Self.insets, scope: agent)
         }
         // An answer is about one outage: the next one starts without it.
@@ -166,6 +167,7 @@ struct AgentNotices: View {
                 now: now, autoResumes: limitAutoResumes)
             if let notice = AgentNoticeCard.limit(model, accounts: accountChoices, offersUsage: usageURL != nil) { notices.append(notice) }
         }
+        if let landing = mergeQueue.landing { notices.append(AgentNoticeCard.landing(landing, now: now)) }
         return notices.map { NoticeItem($0, perform: perform) }
     }
 
@@ -184,6 +186,14 @@ struct AgentNotices: View {
         case AgentNoticeCard.usage: if let usageURL { onOpenURL(usageURL) }
         case AgentNoticeCard.switchAccount:
             if let entry = accountChoices.first(where: { $0.id == choice }) { onSwitchAccount?(entry.accountID) }
+        case AgentNoticeCard.landingLog: if let landing = mergeQueue.landing { mergeQueue.onLog(landing) }
+        case AgentNoticeCard.landingMenu:
+            guard let landing = mergeQueue.landing else { return }
+            switch choice {
+            case AgentNoticeCard.removeLanding: mergeQueue.onRemove(landing)
+            case AgentNoticeCard.keepSession: mergeQueue.onKeepSession(landing)
+            default: break
+            }
         default: break
         }
     }

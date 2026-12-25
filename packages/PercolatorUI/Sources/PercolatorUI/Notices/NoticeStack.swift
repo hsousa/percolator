@@ -219,7 +219,7 @@ private struct NoticeRow: View {
             ProgressView().controlSize(.small)
         } else {
             Image(systemName: notice.symbol ?? notice.severity.symbol)
-                .foregroundStyle(notice.severity.color)
+                .foregroundStyle(notice.symbolTint?.color ?? notice.severity.color)
                 .accessibilityLabel(notice.severity.label)
         }
     }
@@ -279,13 +279,21 @@ private struct NoticeRow: View {
         if let choices = action.choices {
             Menu {
                 ForEach(choices) { choice in
-                    Button { item?.perform(action.id, choice.value) } label: { Text(verbatim: choice.title) }
+                    Button(role: choice.isDestructive ? .destructive : nil) { item?.perform(action.id, choice.value) } label: {
+                        Text(verbatim: choice.title)
+                    }
                         .accessibilityIdentifier(choice.id)
                 }
             } label: {
-                Text(verbatim: action.title)
+                if let symbol = action.symbol {
+                    Image(systemName: symbol).font(BarSymbol.font).contentShape(.rect)
+                } else {
+                    Text(verbatim: action.title)
+                }
             }
             .menuStyle(.button)
+            .menuIndicator(action.symbol == nil ? .automatic : .hidden)
+            .accessibilityLabel(Text(verbatim: action.title))
         } else if let symbol = action.symbol, !action.isBusy {
             // The bare symbol, like the dismiss button: no bezel.
             Button(role: action.isDestructive ? .destructive : nil) { item?.perform(action.id, nil) } label: {
@@ -321,6 +329,15 @@ private struct OptionalID: ViewModifier {
 
     func body(content: Content) -> some View {
         if let id { content.accessibilityIdentifier(id) } else { content }
+    }
+}
+
+extension Notice.SymbolTint {
+    var color: Color {
+        switch self {
+        case .secondary: .secondary
+        case .success: .statusSuccess
+        }
     }
 }
 

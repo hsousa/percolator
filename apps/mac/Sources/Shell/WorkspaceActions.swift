@@ -252,10 +252,11 @@ struct WorkspaceActions {
         let session = store.session(asked.id) ?? asked
         guard scene.archiving.insert(session.id).inserted else { return }
         defer { scene.archiving.remove(session.id) }
+        let queuedChildren = store.queuedChildren(of: session.id)
         do {
-            _ = try await store.archiveSession(flow.params)
+            _ = try await store.archiveSession(flow.request(queuedChildren: queuedChildren))
         } catch {
-            ask(about: error, archiving: session, flow: flow)
+            ask(about: error, archiving: session, flow: flow, queuedChildren: queuedChildren)
             return
         }
         // The daemon's answer may precede its `session.upserted`: the archived one is never live, whatever the mirror says.
@@ -268,7 +269,12 @@ struct WorkspaceActions {
     }
 
     /// The question an archive refusal asks (`ArchiveFlow.question`), with the request so far; any other error is shown.
-    private func ask(about error: any Error, archiving session: Session, flow: ArchiveFlow) {
+    private func ask(about error: any Error, archiving session: Session, flow: ArchiveFlow, queuedChildren: [ArchiveChild]) {
+        if let prompt = flow.queuedPrompt(
+            for: error, sessionName: session.name, landing: store.queuedLanding(of: session.id), queuedChildren: queuedChildren) {
+            scene.queuedArchive = SceneModel.QueuedArchive(session: session, flow: flow, prompt: prompt)
+            return
+        }
         switch ArchiveFlow.question(for: error, sessionName: session.name) {
         case .children(let prompt), .childLosses(let prompt):
             scene.childArchive = SceneModel.ChildArchive(session: session, flow: flow, prompt: prompt)
@@ -281,6 +287,31 @@ struct WorkspaceActions {
                 scene.errorMessage = ErrorMessage.text(for: error)
             }
         case nil: scene.errorMessage = ErrorMessage.text(for: error)
+        }
+    }
+
+    /// The person's answer about archiving a session with work in the merge queue (#1592).
+    func answer(_ choice: QueuedArchivePrompt.Choice, _ pending: SceneModel.QueuedArchive) async {
+        switch choice {
+        case .cancel: return
+        case .whenLanded:
+            do { try await store.setArchiveWhenLanded(pending.id, true) } catch { scene.errorMessage = ErrorMessage.text(for: error) }
+        case .removeAndArchive: await answer(.removeFromQueue(children: pending.prompt.children.map(\.sessionID)), session: pending.session, flow: pending.flow)
+        }
+    }
+
+    /// The merge queue's own requests (its line, the project page): a refusal shows in the window's alert.
+    func mergeQueue(_ request: @escaping @MainActor (DaemonStore) async throws -> Void) {
+        Task { [store, scene] in
+            do { try await request(store) } catch { scene.errorMessage = ErrorMessage.text(for: error) }
+        }
+    }
+
+    /// Takes one landing out of the queue; one that left meanwhile is no error.
+    func removeFromMergeQueue(_ landing: SessionLanding) {
+        mergeQueue { store in
+            guard let entry = store.mergeQueue(of: landing.projectID)?.entries.first(where: { $0.id == landing.id }) else { return }
+            do { try await store.removeFromMergeQueue(entry) } catch let error as ProtocolError where error.code == .notFound {}
         }
     }
 

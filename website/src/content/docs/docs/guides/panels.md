@@ -2,7 +2,7 @@
 title: Panels
 description: Write your own native tabs (issue lists, review queues, boards, forms) as small programs in any language.
 sidebar:
-  order: 8
+  order: 9
 covers:
   - packages/PercolatorCore/Sources/PercolatorCore/Panels/PanelManifest.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Panels/PanelRefreshSpec.swift

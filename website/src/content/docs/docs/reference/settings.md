@@ -48,7 +48,7 @@ These apply only in `~/.percolator/config.json`. In a project file they are igno
 
 A project file can carry commands. If you clone a repo you do not know, those commands must not run on their own. Percolator holds back these keys from a project's files until you approve them:
 
-- Commands: `terminals[].command`, `worktrees.setup.command`, `worktrees.teardown.command` and the `resolve` command of a `sessions.autoName.references` entry.
+- Commands: `terminals[].command`, `worktrees.setup.command`, `worktrees.teardown.command`, `mergeQueue.verify`, `mergeQueue.landed` and the `resolve` command of a `sessions.autoName.references` entry.
 - `agent.permissionMode`
 - `agent.env` and `env`
 - `agent.appendSystemPrompt`
@@ -95,6 +95,15 @@ A project's `.claude/settings.json` and `.mcp.json` are approved on their own. P
 | `teardown.command` | string | Runs before a worktree is removed or recycled. Needs trust. |
 
 `setup.copy` and `setup.link` work only on files inside the project folder.
+
+## Merge queue
+
+`mergeQueue`: how the project's [merge queue](/percolator/docs/guides/merge-queue/) checks work. Both keys are commands, so a project file's need your trust. Percolator reads them from the project folder, never from a session's branch. In the app they are in the project's settings, under **Merge Queue**.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `verify` | string | Must succeed before anything is pushed. It replaces the command you approved, and agents can't propose another. |
+| `landed` | string | Runs after each landing, at the landed commit. It can run twice for one landing, so make that safe. |
 
 ## Agent
 

@@ -40,7 +40,8 @@ import Testing
     @Test func eachKindDrawsACardWithItsNotice() async {
         let session = await liveSession()
         let host = PendingQuestionHost(session: session, composerFocused: false, surfaceHasFocus: true)
-        for pending in [PendingQuestion(request: Self.tool), PendingQuestion(spawn: Self.spawn), PendingQuestion(held: Self.held)] {
+        for pending in [PendingQuestion(request: Self.tool), PendingQuestion(spawn: Self.spawn), PendingQuestion(held: Self.held),
+                        PendingQuestion(merge: MergeQueueFixtures.consent()), PendingQuestion(merge: MergeQueueFixtures.consent(isConfigured: true))] {
             #expect(height(of: PendingQuestionRow(pending: pending, host: host)) > 100, "\(pending.id)")
         }
         let content = PendingApprovalContent.tool(Self.tool, summary: "ls")

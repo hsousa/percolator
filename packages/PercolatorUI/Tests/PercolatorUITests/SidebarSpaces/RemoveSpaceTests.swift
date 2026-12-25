@@ -26,6 +26,16 @@ import Testing
         #expect(home.removalDetail == "Removes archived history. Files and worktrees stay on disk.")
     }
 
+    @Test func itNamesTheWorkThatWontLand() throws {
+        func detail(_ count: Int) throws -> String {
+            let queue = ProjectMergeQueue(projectID: F.b, entries: (0..<count).map { MergeQueueFixtures.entry("\($0)") })
+            let asked = RemoveSpaceConfirmation(space: F.work, layout: F.layout, projects: F.projects, sessions: [], queues: [F.b: queue])
+            return try #require(asked).removalDetail
+        }
+        #expect(try detail(1).hasPrefix("1 submission in the merge queue won't land."))
+        #expect(try detail(2).hasPrefix("2 submissions in merge queues won't land."))
+    }
+
     @Test func theNeighbourIsTheSpaceBeforeElseTheNext() throws {
         #expect(try #require(confirmation(F.home)).defaultDestination == F.work)
         #expect(try #require(confirmation(F.work)).defaultDestination == F.home)

@@ -106,7 +106,12 @@ final class MergeQueueUITests: PercolatorUITestCase {
         try await submit(scene)
         XCTAssertTrue(element("merge-queue-consent").waitForExistence(timeout: 15), "the first submission asked nothing")
         XCTAssertTrue(element("merge-queue-consent-target").exists, "the card doesn't show where it pushes")
-        waitForRow("Needs your approval to land on main")
+        waitForRow("Asks you how to land")
+        // The queue's rows go with the queue.
+        element("merge-queue-consent-method-pullRequest").click()
+        waitUntilGone("merge-queue-consent-target")
+        element("merge-queue-consent-method-queue").click()
+        XCTAssertTrue(element("merge-queue-consent-target").waitForExistence(timeout: 5), "the queue's rows never came back")
         attach("mq-consent")
         approve()
 
@@ -166,6 +171,7 @@ final class MergeQueueUITests: PercolatorUITestCase {
         let turnOff = element("settings-merge-queue-turn-off")
         for _ in 0..<12 where !turnOff.isHittable { element("settings-surface").scroll(byDeltaX: 0, deltaY: -200) }
         XCTAssertTrue(element("settings-merge-queue-verify").exists && element("settings-merge-queue-landed").exists)
+        XCTAssertTrue(element("settings-landing-method").exists && element("settings-landing-when").exists)
         attach("mq-settings")
         turnOff.click()
         waitUntilGone("settings-merge-queue-turn-off")
@@ -219,7 +225,7 @@ final class MergeQueueDemoUITests: PercolatorUITestCase {
         element("sidebar-column").scroll(byDeltaX: 0, deltaY: -160)
         XCTAssertTrue(verifying.label.contains("Landing on main · Checking"), verifying.label)
         XCTAssertTrue(element("session-row-second in the merge queue").label.contains("Will land on main · 2nd in line"))
-        XCTAssertTrue(element("session-row-asks to land for the first time").label.contains("Needs your approval"))
+        XCTAssertTrue(element("session-row-asks to land for the first time").label.contains("Asks you how to land"))
         attach("mq-sidebar-\(name)")
         projectHeader("queue").click()
         XCTAssertTrue(element("merge-queue-pause").waitForExistence(timeout: 10), "the page shows no queue")

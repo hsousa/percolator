@@ -10,6 +10,8 @@ public enum MCPLaunch {
     /// The agent the server was launched for, wire form `host:local` (#67: marks its own tab, picks its tasks tab).
     /// Optional: missing or malformed = unknown.
     public static let agentVariable = "PERCOLATOR_MCP_AGENT"
+    /// How work lands in the session's project, for an agent that gets it no other way (#1598). Optional.
+    public static let landingVariable = "PERCOLATOR_MCP_LANDING"
     /// The tools `percolator-mcp` serves (browser, simulator, workspace).
     public static var registry: ToolRegistry { .all() }
 

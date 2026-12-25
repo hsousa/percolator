@@ -29,7 +29,7 @@ import PercolatorProtocol
             #expect(tool["description"]?.stringValue?.contains(PanelTools.guideURL) == true)
         }
         await harness.finish()
-        for name in Self.panelToolNames { #expect(McpServerLaunch.toolsHint.contains("`\(name)`"), "\(name)") }
+        for name in Self.panelToolNames { #expect(McpServerLaunch.toolsHint(landing: LandingText.launch(nil)).contains("`\(name)`"), "\(name)") }
         #expect(Set(PercolatorTool.allCases.map(\.rawValue)).isSuperset(of: Self.panelToolNames))
         #expect(McpServerLaunch.panelHint.contains(PanelTools.guideURL))
     }

@@ -66,7 +66,7 @@ extension SettingScope {
         if kind == .override {
             actions = sharedAvailable ? [.shareThisValue, .revertToShared] : [.revertToShared]
         } else if currentValue != nil {
-            actions = sharedAvailable ? [.useUser, .useShared] : [.useUser]
+            actions = (offersUser ? [.useUser] : []) + (sharedAvailable ? [.useShared] : [])
         }
         if hasAnythingSet { actions.append(.resetToDefault) }
         return actions
@@ -94,10 +94,14 @@ extension SettingScope {
         case .useShared:
             return kind == .shared ? nil : moveToShared()
         case .useUser:
-            guard kind != .user, let value = currentValue else { return nil }
+            guard offersUser, kind != .user, let value = currentValue else { return nil }
             return SettingWrite(key: key, user: .set(value), shared: sharedValue == nil || !sharedAvailable ? nil : .remove)
         }
     }
+
+    /// The folder's shared value of a landing choice may not be the one that applies (`MergeQueueSettings`): the person makes one
+    /// theirs by picking it, or a shared `finished` would be turned on by moving it.
+    private var offersUser: Bool { !(key.isLandingChoice && kind == .shared) }
 
     private func moveToShared() -> SettingWrite? {
         guard sharedAvailable, let value = currentValue else { return nil }

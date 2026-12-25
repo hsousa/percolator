@@ -61,7 +61,9 @@ struct MergeQueueSettingsSection: View {
         } header: {
             Text("Merge Queue")
         } footer: {
-            Text(settings.consent == nil
+            Text(settings.method.map { $0 != .queue } == true
+                ? "Not used: this project’s work lands another way."
+                : settings.consent == nil
                 ? "Off until you allow the first session that asks to land its work. The verify command must pass before anything is pushed. Shared commands are read from the branch work lands on."
                 : "The verify command must pass before anything is pushed. Shared commands are read from the branch work lands on. Turning the queue off lands nothing until you allow it again.")
         }

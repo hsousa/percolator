@@ -1,6 +1,6 @@
 # 0061. The daemon lands branches through a merge queue per project
 
-- Status: Accepted; amended by 0063, 0064
+- Status: Accepted; amended by 0063, 0064, 0065
 - Issue: #1588
 
 ## Context

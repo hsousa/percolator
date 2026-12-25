@@ -135,6 +135,11 @@ actor AgentSupervisor {
     let attachmentPrepareHook: (@Sendable () -> Void)?
     /// Gives each launch the percolator MCP server (#258); nil: agents launch without it.
     private let mcp: McpServerSetup?
+    /// How work lands in a project, as an agent is told at its launch (#1598); the merge queue's to say.
+    private var landing: @Sendable (ProjectID) async -> LandingSettings? = { _ in nil }
+
+    func setLanding(_ landing: @escaping @Sendable (ProjectID) async -> LandingSettings?) { self.landing = landing }
+
     /// Stored bytes a conversation load seeds the hub with (#648, #869); pages below them read the store.
     static let defaultRecentHistoryBytes = ConversationWindow.byteBudget
     let recentHistoryBytes: Int
@@ -256,7 +261,7 @@ actor AgentSupervisor {
                 let settings = await self.storedSettings(agent: agentID, session: sessionID, config: config) ?? fallback
                 await self.runBeforeLaunch()
                 // A fresh token per launch, released by the runner once this launch's process is gone.
-                let grant = await self.mcp?.grant(session: sessionID, agent: agentID)
+                let grant = await self.mcp?.grant(session: sessionID, agent: agentID, landing: self.landing(project.id))
                 let launchBase = await self.withXcode(
                     CheckoutEnvironment.addingUIScreen(
                         to: CheckoutEnvironment.adding(to: shell, session: session, project: project, config: config),

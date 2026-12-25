@@ -9,7 +9,7 @@ private let mergeQueueLogger = Logger(subsystem: "dev.percolator.daemon", catego
 /// None of it waits for the guard of a session whose project is being removed: the removal waits for the queue.
 extension SessionManager {
     /// The project's landing settings with the target branch's `files` (ADR 0063).
-    func landingSettings(_ id: ProjectID, files: [MergeQueueConfig]) async -> LandingSettings? {
+    func landingSettings(_ id: ProjectID, files: [LandingFile]) async -> LandingSettings? {
         guard let project = await store.project(id) else { return nil }
         return await configs.landing(for: project, files: files)
     }

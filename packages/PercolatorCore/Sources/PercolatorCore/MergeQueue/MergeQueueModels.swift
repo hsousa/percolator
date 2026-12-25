@@ -51,7 +51,7 @@ struct MergeQueueStoredConsent: Codable, Sendable, Equatable {
 
     /// What applies with `settings`; nil: something in them, or their loss, waits for the person.
     func approval(_ settings: LandingSettings?) -> MergeQueueApproval? {
-        guard let settings, settings.landed.map(allows(landed:)) ?? true else { return nil }
+        guard let settings, settings.allowsQueue, settings.landed.map(allows(landed:)) ?? true else { return nil }
         if let now = settings.verify { return allows(verify: now) ? MergeQueueApproval(target: target, verify: now.text) : nil }
         return configured == nil ? MergeQueueApproval(target: target, verify: verify) : nil
     }
@@ -102,12 +102,27 @@ struct MergeQueueFailure: Codable, Sendable, Equatable {
         case rejected
         /// The person said no to the consent request.
         case declined
+        /// The project's work lands another way, or the asking agent has the choice to commit first (ADR 0065).
+        case method
     }
 
     var kind: Kind
     var message: String
     /// The end of the command's output, as it printed it.
     var output: String?
+    /// With `method`: how work lands here, and whether the agent puts that in the shared settings.
+    var method: LandingMethod?
+    var shares: Bool?
+
+    /// It goes back because the project's work lands by `method`; `shares`: for everyone, so the agent commits that.
+    static func lands(by method: LandingMethod, shares: Bool = false) -> MergeQueueFailure {
+        let message = switch method {
+        case .queue: "How work lands has to be committed with it first"
+        case .pullRequest: "Work in this project lands through pull requests"
+        case .leave: "Work in this project stays on its branch until the person lands it"
+        }
+        return MergeQueueFailure(kind: .method, message: message, method: method, shares: shares ? true : nil)
+    }
 
     /// Whether the target branch itself may be what is broken (two sessions in a row: it is checked alone).
     var mayBeTarget: Bool { kind == .setup || kind == .verify || kind == .stalled }

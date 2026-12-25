@@ -127,7 +127,10 @@ public struct ConfigLoader: Sendable {
             global: layers[0].config, shared: repositoryRoot == nil ? nil : layers[1].config, local: repositoryRoot == nil ? nil : layers[layers.count - 1].config,
             issues: fileIssues, globalIssues: []
         )
-        for index in layers.indices where layers[index].gate == .shared { layers[index].config?.mergeQueue = nil }
+        for index in layers.indices where layers[index].gate == .shared {
+            layers[index].config?.mergeQueue = nil
+            layers[index].config?.landing = nil
+        }
         func items(_ gate: LayerGate) -> [TrustItem] {
             layers.filter { $0.gate == gate }.flatMap { $0.config?.trustGatedItems(file: $0.name) ?? [] }
         }

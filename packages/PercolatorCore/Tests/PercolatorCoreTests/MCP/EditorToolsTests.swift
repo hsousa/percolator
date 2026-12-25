@@ -41,7 +41,7 @@ import PercolatorProtocol
     }
 
     @Test func theLaunchHintNamesBoth() {
-        for name in Self.editorToolNames { #expect(McpServerLaunch.toolsHint.contains("`\(name)`"), "\(name)") }
+        for name in Self.editorToolNames { #expect(McpServerLaunch.toolsHint(landing: LandingText.launch(nil)).contains("`\(name)`"), "\(name)") }
     }
 
     @Test func editorSelectCountsAsTouchingItsPath() {

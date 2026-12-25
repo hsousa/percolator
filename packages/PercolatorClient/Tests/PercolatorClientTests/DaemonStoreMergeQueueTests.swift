@@ -63,6 +63,32 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    /// #1598: a host whose projects don't say how work lands gets no such rows.
+    @Test func howWorkLandsNeedsAHostThatKnowsIt() async {
+        for (version, supported) in [(ProtocolVersion.landing - 1, false), (ProtocolVersion.landing, true)] {
+            var welcome = Self.welcome([])
+            welcome.protocolVersion = version
+            let store = await connected(ScriptedLink(welcome: welcome))
+            #expect(store.supportsLanding == supported)
+            await store.stop()
+        }
+    }
+
+    @Test func theAnswerSaysHowWorkLandsAndForWhom() async throws {
+        let link = ScriptedLink(welcome: Self.welcome([]), responder: { _ in .accepted })
+        let store = await connected(link)
+        let id = Self.project.id
+        let pending = PendingMergeConsent(projectID: id, projectName: "p", request: Self.request(landed: "deploy"))
+        try await store.answerMergeConsent(pending, .allow(verify: nil, method: .pullRequest, shares: true))
+        try await store.answerMergeConsent(pending, .allow(verify: "make"))
+        #expect(link.intents.filter { $0.method.hasPrefix("mergeQueue.") } == [
+            .mergeQueueAnswerConsent(MergeQueueConsentAnswerParams(
+                projectID: id, requestID: "r", allow: true, landed: "deploy", method: .pullRequest, shares: true)),
+            .mergeQueueAnswerConsent(MergeQueueConsentAnswerParams(projectID: id, requestID: "r", allow: true, verify: "make", landed: "deploy")),
+        ])
+        await store.stop()
+    }
+
     @Test func aSessionsLandingIsTheOneInTheQueueElseItsNewest() async {
         let session = Fixtures.session("x", in: Self.project)
         let link = ScriptedLink(welcome: Self.welcome([

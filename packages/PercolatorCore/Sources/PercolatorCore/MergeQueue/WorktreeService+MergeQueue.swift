@@ -88,10 +88,10 @@ extension WorktreeService {
         }.first
     }
 
-    /// The `mergeQueue` tables of the config files in `commit`, lowest first (ADR 0063). Only regular files under their exact
+    /// The landing tables of the config files in `commit`, lowest first (ADR 0063). Only regular files under their exact
     /// names, as git has them; one that can't be read says nothing, so a check it set is missed and asked about.
-    func landingFiles(at commit: String, repository: URL) async throws -> [MergeQueueConfig] {
-        var tables: [MergeQueueConfig] = []
+    func landingFiles(at commit: String, repository: URL) async throws -> [LandingFile] {
+        var tables: [LandingFile] = []
         for name in [ConfigLoader.repositoryFileName, ConfigLoader.localFileName] {
             // `<mode> blob <id> <size>\t<name>`
             let entry = try await read(["ls-tree", "-z", "-l", "--full-tree", commit, "--", name], in: repository)
@@ -103,7 +103,7 @@ extension WorktreeService {
             }
             guard size <= Self.maxLandingFileBytes else { continue }
             let text = try await read(["cat-file", "blob", String(fields[2])], in: repository)
-            if let table = LandingSettings.table(of: Data(text.utf8)) { tables.append(table) }
+            if let table = LandingSettings.file(of: Data(text.utf8)) { tables.append(table) }
         }
         return tables
     }

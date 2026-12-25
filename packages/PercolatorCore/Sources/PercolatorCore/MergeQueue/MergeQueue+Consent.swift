@@ -58,7 +58,7 @@ extension MergeQueue {
         let repository = URL(fileURLWithPath: project.path, isDirectory: true)
         var tip = commit
         if tip == nil { tip = try await worktrees.fetchedCommit(target, repository: repository) }
-        var files: [MergeQueueConfig] = []
+        var files: [LandingFile] = []
         if let tip {
             if let known = landingFiles[id], known.commit == tip {
                 files = known.files
@@ -68,6 +68,38 @@ extension MergeQueue {
             }
         }
         return await host.settings(id, files)
+    }
+
+    // MARK: How work lands
+
+    /// The project's landing settings (ADR 0065) as far as they are known without asking the remote: with the files of its target
+    /// as last fetched, else without. A project whose queue is approved lands by it unless something says otherwise. Nil: the
+    /// project is gone, or they can't be read.
+    func landing(of id: ProjectID) async -> LandingSettings? {
+        guard let project = await manager.store.project(id), project.isGitRepository else { return nil }
+        let consent = (try? loaded(id))?.record.consent
+        var target = consent?.target
+        if target == nil { target = await recordedTarget(project) }
+        var settings: LandingSettings?
+        if let target { settings = try? await self.settings(id, target) } else { settings = await host.settings(id, []) }
+        if consent != nil, settings?.method == nil { settings?.method = .queue }
+        return settings
+    }
+
+    /// Where the project's work would land, from what git has recorded.
+    private func recordedTarget(_ project: Project) async -> MergeQueueTarget? {
+        let repository = URL(fileURLWithPath: project.path, isDirectory: true)
+        guard let names = try? await worktrees.remoteNames(repository: repository),
+              let remote = names.contains("origin") ? "origin" : names.count == 1 ? names[0] : nil,
+              let url = try? await worktrees.pushURLs(remote: remote, repository: repository).first,
+              let branch = await worktrees.recordedDefaultBranch(remote, repository: repository) else { return nil }
+        return MergeQueueTarget(remote: remote, url: url, branch: branch)
+    }
+
+    /// Refuses a submission where work lands another way, saying which.
+    static func requireQueue(_ settings: LandingSettings?) throws {
+        guard let method = settings?.method, method != .queue else { return }
+        throw ProtocolError(code: .invalidRequest, message: LandingText.refusal(method))
     }
 
     // MARK: Target
@@ -97,7 +129,7 @@ extension MergeQueue {
             let names = try await worktrees.remoteNames(repository: repository)
             guard let remote = names.contains("origin") ? "origin" : names.count == 1 ? names[0] : nil else {
                 throw refuse(names.isEmpty
-                    ? "\(project.name) has no remote to land on" : "\(project.name) has several remotes and none is called origin")
+                    ? "\(project.name) has no remote to land on: leave the work committed on its branch and hand it to the person" : "\(project.name) has several remotes and none is called origin")
             }
             let urls = try await worktrees.pushURLs(remote: remote, repository: repository)
             guard urls.count == 1, let url = urls.first else { throw refuse("\(remote) pushes to \(urls.count) places; the merge queue needs exactly one") }
@@ -152,7 +184,8 @@ extension MergeQueue {
         if let target = queue.record.consent?.target, settings[target] == nil { return }
         do {
             var restarts = false
-            try change(id) { record, entries in
+            var given: [MergeQueueEntry] = []
+            try change(id) { [now = now(), sharing = sharing[id]] record, entries in
                 // The run under way was started for what applied until now.
                 let approval = record.consent.flatMap { $0.approval(settings[$0.target]) }
                 if let consent = record.consent, consent.lastApproval != approval {
@@ -164,12 +197,25 @@ extension MergeQueue {
                         record.failedSession = nil
                     }
                 }
+                // Gone with the queue: should the setting that closed it stop applying (a file edited, its trust lost), the person
+                // is asked again, never pushed for.
+                if let consent = record.consent, settings[consent.target]?.allowsQueue == false {
+                    record.consent = nil
+                    record.checksTarget = false
+                    record.failedSession = nil
+                }
                 if let approval, let verify = settings[approval.target]?.verify { record.consent?.configured = verify.text }
                 for index in entries.indices where entries[index].state == .waiting {
                     entries[index].hold(record.consent, settings)
+                    // Work lands another way now (ADR 0065): its session is told which. A started push isn't waiting.
+                    if let method = entries[index].target.flatMap({ settings[$0]?.method }), method != .queue {
+                        entries[index].giveBack(.lands(by: method, shares: entries[index].id == sharing), at: now)
+                        given.append(entries[index])
+                    }
                 }
             }
             if restarts { cancelCurrentRun(id) }
+            for entry in given { await releaseEntry(entry) }
         } catch {
             Self.logger.error("Couldn't check the approval of \(id, privacy: .public): \(String(describing: error), privacy: .public)")
         }
@@ -203,7 +249,7 @@ extension MergeQueue {
         }
         return MergeQueueConsentRequest(
             id: asked.id, destination: asked.target.shown, verify: asked.verify, isConfigured: asked.isConfigured, landed: asked.landed,
-            replaces: replaces, sessionID: entry.sessionID, requestedAt: entry.submittedAt)
+            replaces: replaces, asksMethod: asked.asksMethod, sessionID: entry.sessionID, requestedAt: entry.submittedAt)
     }
 
     /// What a held entry asks the person to approve; `id` is made of exactly these values.
@@ -214,15 +260,19 @@ extension MergeQueue {
         var isConfigured: Bool
         /// The target branch's own only: the person's needs no approval.
         var landed: String?
+        /// How work lands isn't said yet: asked with the rest, which is about the queue only.
+        var asksMethod: Bool
 
         var id: String { MergeQueue.requestID(self) }
     }
 
     private static func asked(_ entry: MergeQueueEntry, _ consent: MergeQueueStoredConsent?, _ settings: SettingsByTarget) -> Asked? {
-        guard let target = entry.target, let settings = settings[target] else { return nil }
+        guard let target = entry.target, let settings = settings[target], settings.allowsQueue else { return nil }
         return Asked(
             target: target, verify: settings.verify?.text ?? entry.proposed ?? consent?.configured ?? consent?.verify,
-            isConfigured: settings.verify != nil, landed: settings.landed.flatMap { $0.isShared ? $0.text : nil })
+            isConfigured: settings.verify != nil, landed: settings.landed.flatMap { $0.isShared ? $0.text : nil },
+            // An approved queue is an answer already.
+            asksMethod: consent == nil && settings.method == nil)
     }
 
     private static func requestID(_ asked: Asked) -> String {
@@ -232,6 +282,8 @@ extension MergeQueue {
             target.remote, target.url, target.branch, asked.verify == nil ? "none" : "some", asked.verify ?? "", asked.isConfigured ? "config" : "asked",
         ]
         if let landed = asked.landed { parts.append(landed) }
+        // After an optional part, so never one that could be read as it.
+        if asked.asksMethod { parts += ["", "", "method"] }
         let text = parts.map { "\($0.utf8.count):\($0)" }.joined()
         return SHA256.hash(data: Data(text.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
@@ -261,15 +313,32 @@ extension MergeQueue {
             try change(id) { [now = now()] record, entries in
                 record.notifiedRequest = nil
                 for index in entries.indices where isMine(entries[index]) {
-                    entries[index].state = .returned
-                    entries[index].awaitsConsent = nil
-                    entries[index].failure = MergeQueueFailure(kind: .declined, message: "The person declined the request to land it")
-                    entries[index].finishedAt = now
-                    entries[index].undelivered = true
+                    entries[index].giveBack(MergeQueueFailure(kind: .declined, message: "The person declined the request to land it"), at: now)
                 }
             }
             for entry in mine { await releaseEntry(entry) }
             kick(id)
+            return
+        }
+        guard request.asksMethod == true || params.method == nil else {
+            throw ProtocolError(code: .invalidRequest, message: "How work lands is set already: change it in the project's settings")
+        }
+        // The session that asked, in the request.
+        let asking = mine.min { $0.submittedAt < $1.submittedAt }
+        if let method = params.method, method != .queue {
+            // Nothing of the queue is approved. Stored first: once it applies, `refreshConsent` gives back everything held, whatever
+            // command it came with.
+            sharing[id] = params.shares == true ? asking?.id : nil
+            defer { sharing[id] = nil }
+            try await host.choseMethod(id, method)
+            await refreshConsent(id)
+            publish(id)
+            kick(id)
+            guard await landing(of: id)?.method == method else {
+                throw ProtocolError(
+                    code: .invalidRequest,
+                    message: "Your choice is saved but doesn't apply: .percolator.local.json has other changes you haven't trusted, or git tracks it. Check it in the project's settings on the Mac")
+            }
             return
         }
         guard let target = mine.first?.target, let current = settings[target] else { throw ProtocolError(code: .notFound, message: "Nothing waits for this answer any more") }
@@ -291,7 +360,7 @@ extension MergeQueue {
             sharedVerify: current.verify?.isShared == true ? configured : old?.sharedVerify, sharedLanded: request.landed ?? old?.sharedLanded,
             answered: answered.suffix(MergeQueueStoredConsent.maxAnswered), at: now())
         let restarts = consent?.lastApproval != new.lastApproval
-        try change(id) { record, entries in
+        try change(id) { [now = now()] record, entries in
             record.consent = new
             record.notifiedRequest = nil
             if record.pause?.reason == .settings { record.pause = nil }
@@ -300,11 +369,25 @@ extension MergeQueue {
                 // One target per project: what was submitted for an older one goes where the person says now.
                 entries[index].target = target
                 entries[index].hold(new, settings)
+                // For everyone: it lands with the setting in it, once its agent has put it there.
+                if params.method != nil, params.shares == true, entries[index].id == asking?.id {
+                    entries[index].giveBack(.lands(by: .queue, shares: true), at: now)
+                }
             }
         }
         if restarts { cancelCurrentRun(id) }
-        kick(id)
-        checkFolder(id)
+        if params.shares == true, let asking, entry(asking.id, in: id)?.state == .returned { await releaseEntry(asking) }
+        defer {
+            kick(id)
+            checkFolder(id)
+        }
+        guard let method = params.method else { return }
+        do {
+            try await host.choseMethod(id, method)
+        } catch {
+            // The approval says it too (`landing(of:)`).
+            Self.logger.error("Couldn't store how \(id, privacy: .public) lands: \(String(describing: error), privacy: .public)")
+        }
     }
 
     /// Takes the approval back: a run stops (a started push doesn't), everything waiting is held for a new answer.
@@ -348,6 +431,15 @@ extension MergeQueue {
 }
 
 extension MergeQueueEntry {
+    /// Back to its session, which `deliverReturned` tells.
+    mutating func giveBack(_ failure: MergeQueueFailure, at now: Date) {
+        state = .returned
+        awaitsConsent = nil
+        self.failure = failure
+        finishedAt = now
+        undelivered = true
+    }
+
     mutating func hold(_ consent: MergeQueueStoredConsent?, _ settings: MergeQueue.SettingsByTarget) {
         awaitsConsent = consent.map { $0.covers(self, settings[$0.target]) } == true ? nil : true
     }

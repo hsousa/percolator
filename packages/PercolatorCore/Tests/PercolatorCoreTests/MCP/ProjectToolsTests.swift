@@ -30,7 +30,7 @@ import PercolatorProtocol
         #expect(tool["inputSchema"]?["properties"]?["scope"]?["enum"] == .array([.string("user"), .string("shared")]))
         let description = tool["description"]?.stringValue ?? ""
         #expect(description.contains("never runs until the person trusts it in the trust sheet"))
-        #expect(description.contains("agent.permissionMode is the person's"))
+        #expect(description.contains("they and agent.permissionMode are the person's"))
         await harness.finish()
     }
 

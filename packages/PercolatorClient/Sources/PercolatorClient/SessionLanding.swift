@@ -35,6 +35,8 @@ public struct SessionLanding: Equatable, Sendable, Identifiable {
     public let branch: String?
     /// When its run started; nil before.
     public let startedAt: Date?
+    /// The approval it waits for also asks how work lands (ADR 0065).
+    public let asksMethod: Bool
     /// Why the queue stands still; nil while it runs.
     public let pause: Pause?
     /// The person chose Archive When Landed.
@@ -60,6 +62,7 @@ public struct SessionLanding: Equatable, Sendable, Identifiable {
         branch = phase == .needsApproval
             ? queue.request?.destination.branch ?? queue.consent?.destination.branch
             : queue.consent?.destination.branch
+        asksMethod = phase == .needsApproval && queue.request?.asksMethod == true
         startedAt = entry.startedAt
         pause = queue.pause.map(Pause.init)
         archivesSession = entry.archivesSession == true
@@ -101,29 +104,42 @@ public struct PendingMergeConsent: Hashable, Sendable, Identifiable {
     public var id: String { "\(projectID.description)-\(request.id)" }
 }
 
-/// The commands the person typed on approval cards, by request (`PendingMergeConsent.id`): THE home of the edit, so a card
+/// An approval card as the person left it.
+public struct MergeConsentDraft: Equatable, Sendable {
+    /// The command they typed; nil: untouched.
+    public var verify: String?
+    /// How work lands, where the card asks (ADR 0065).
+    public var method = LandingMethod.queue
+    /// That choice is for everyone who works on the project.
+    public var shares = false
+
+    public init() {}
+}
+
+/// What the person changed on approval cards, by request (`PendingMergeConsent.id`): THE home of the edit, so a card
 /// drawn again, in another session or window, never falls back to the agent's proposal. In memory; gone with its request.
 @MainActor @Observable
 public final class MergeConsentDrafts {
-    private var commands: [PendingMergeConsent.ID: String] = [:]
+    private var drafts: [PendingMergeConsent.ID: MergeConsentDraft] = [:]
 
     public init() {}
 
-    public subscript(_ id: PendingMergeConsent.ID) -> String? {
-        get { commands[id] }
-        set { commands[id] = newValue }
+    public subscript(_ id: PendingMergeConsent.ID) -> MergeConsentDraft {
+        get { drafts[id] ?? MergeConsentDraft() }
+        set { drafts[id] = newValue }
     }
 
     func keep(_ ids: Set<PendingMergeConsent.ID>) {
-        guard commands.keys.contains(where: { !ids.contains($0) }) else { return }
-        commands = commands.filter { ids.contains($0.key) }
+        guard drafts.keys.contains(where: { !ids.contains($0) }) else { return }
+        drafts = drafts.filter { ids.contains($0.key) }
     }
 }
 
 /// The person's answer to a `PendingMergeConsent`.
 public enum MergeConsentAnswer: Equatable, Sendable {
-    /// `verify`: the command as the person left it; nil: land without checks.
-    case allow(verify: String?)
+    /// `verify`: the command as the person left it; nil: land without checks. `method` and `shares`: only where the request
+    /// `asksMethod`; with a method other than the queue nothing else is approved.
+    case allow(verify: String?, method: LandingMethod? = nil, shares: Bool = false)
     case decline
 }
 
@@ -152,7 +168,8 @@ extension DaemonStore {
 
     public func answerMergeConsent(_ pending: PendingMergeConsent, _ answer: MergeConsentAnswer) async throws {
         switch answer {
-        case .allow(let verify): try await allowMergeQueue(pending.projectID, request: pending.request, verify: verify)
+        case .allow(let verify, let method, let shares):
+            try await allowMergeQueue(pending.projectID, request: pending.request, verify: verify, method: method, shares: shares)
         case .decline: try await declineMergeQueue(pending.projectID, request: pending.request)
         }
     }

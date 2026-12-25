@@ -1,12 +1,14 @@
 ---
 title: Merge queue
-description: How Percolator checks finished work and lands it on your main branch, what you approve first, and how to write the verify command.
+description: Choose how agents land finished work, and how Percolator checks it and lands it on your main branch.
 sidebar:
   order: 7
 covers:
   - packages/PercolatorCore/Sources/PercolatorCore/MergeQueue/*
   - packages/PercolatorProtocol/Sources/PercolatorProtocol/MergeQueue.swift
   - packages/PercolatorUI/Sources/PercolatorUI/MergeQueue/*
+  - packages/PercolatorCore/Sources/PercolatorCore/Config/LandingSettings.swift
+  - apps/mac/Sources/Shell/LandingSettingsSection.swift
   - apps/mac/Sources/Shell/MergeQueueSettingsSection.swift
   - apps/mac/Sources/Shell/MergeQueuePresentations.swift
   - apps/ios/Sources/Shell/MergeQueueScreens.swift
@@ -16,7 +18,27 @@ When several sessions finish at once, each has to rebase, run the checks and pus
 
 The queue works in git projects with a remote. It lands on the remote's default branch, such as `main`.
 
-## How work lands
+## Choose how work lands
+
+The first time an agent wants to land its work in a project, the session's transcript asks **How should work land in** the project. Choose one:
+
+- **Merge Queue**: Percolator checks the work, then pushes it. The card also shows what you [approve](#approve-it-first).
+- **Pull Request**: the agent pushes its branch, opens a pull request with its own tools and gives you the link. Percolator doesn't follow or merge it.
+- **Leave It to Me**: the agent stops at a finished branch, and you land it.
+
+**Applies to** says for whom. **Just Me** keeps the choice in your `.percolator.local.json`, so nothing has to be committed. With **Everyone**, the agent also commits it to the project's `.percolator.json` with its work.
+
+Agents in the project follow the choice from then on, whatever the project's own instructions say. What you ask an agent for directly goes before it. The one exception: while work lands another way, the merge queue takes nothing.
+
+To change it, open the project's settings on the Mac and pick another way under **Landing**. If you leave the merge queue, work that was waiting or being checked goes back to its sessions, and their agents are told the new way. A push that has started finishes. If you choose the merge queue again later, you approve it again. A running agent follows a change from its next start.
+
+A project whose queue you approved already uses the merge queue, and isn't asked.
+
+### Land without asking
+
+Agents land their work when you ask. To have them land it once it's finished and checked, set **When** to **When It's Finished** under **Landing**. If the project's shared settings suggest that, it still takes your choice here: a shared file never turns it on for you.
+
+## How the queue lands work
 
 An agent submits its work with a [Percolator tool](/percolator/docs/reference/agent-tools/). You can ask for it in your own words, such as "land this through the merge queue". The work must be committed on a branch of its own.
 
@@ -33,7 +55,7 @@ Once the work has landed, the session's conversation says so with the commit, an
 
 ## Approve it first
 
-Nothing runs until you allow it. The first time a session submits work in a project, its transcript asks **Let Percolator land work in** the project. Until you answer, the session has an orange mark in the sidebar. The card shows:
+The queue runs nothing until you allow it. You do that on the card that asks how work lands. If the project's settings say already that it lands through the queue, the card asks **Let Percolator land work in** the project instead. Until you answer, the session has an orange mark in the sidebar. The card shows:
 
 - **Pushes to**: the branch, the remote and its address.
 - **Checks with**: the verify command the agent proposes. You can change it. It runs outside the agent's sandbox, so read it.
@@ -43,7 +65,7 @@ Choose one:
 
 - **Allow** checks every submission with that command. Later ones land without asking again.
 - **Land Without Checks** pushes without running anything.
-- **Not Now** sends the work back to its session.
+- **Not Now** sends the work back to its session. Percolator asks again the next time.
 
 Percolator asks again when an agent proposes another command, or when the remote or its default branch changes. It also asks when the commands in the branch's `.percolator.json` are new or changed, and submissions wait until you answer. The card then shows what you approved **Before** under each value that changes. If the project's settings name the verify command, the card shows it and you can't change it there.
 
@@ -61,7 +83,7 @@ Above the message box, one line says where the work is going and how far it is:
 
 | The line | What it means |
 | --- | --- |
-| Approve above to land this on main | Nothing happens until you answer the card in the conversation. |
+| Choose above how this lands<br>Approve above to land this on main | Nothing happens until you answer the card in the conversation. |
 | Will land on main · 2nd in line | Its turn comes by itself. |
 | Landing on main · Checking, 6m | It is being rebased, checked or pushed now. |
 | Won't land yet · Queue paused | You paused the queue, or something is wrong and the line says what. |

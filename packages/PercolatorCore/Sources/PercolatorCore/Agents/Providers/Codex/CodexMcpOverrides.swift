@@ -7,7 +7,7 @@ import Foundation
 ///
 /// No hint: `thread/start`'s `developerInstructions` (and `-c developer_instructions`) replace the person's own
 /// `developer_instructions` from `config.toml` rather than adding to it (checked with `codex debug prompt-input`), so
-/// Codex learns the tools from their descriptions alone.
+/// Codex learns the tools from their descriptions alone, and how work lands from the server's instructions (`landingVariable`).
 ///
 /// The token never goes into argv (#539: process lists, spindumps): it rides the Codex process's own environment
 /// (`environment(for:)`) and `env_vars` forwards it to the server (Codex starts stdio servers with a filtered environment;
@@ -28,7 +28,8 @@ enum CodexMcpOverrides {
         var arguments = [
             "-c", prefix + "command=" + CodexToml.string(launch.command.path),
             "-c", prefix + "args=[]",
-            "-c", prefix + "env=" + CodexToml.inlineTable(launch.env.filter { !forwardedVariables.contains($0.key) }),
+            "-c", prefix + "env=" + CodexToml.inlineTable(launch.env.filter { !forwardedVariables.contains($0.key) }
+                .merging(launch.landing.map { [McpServerLaunch.landingVariable: $0] } ?? [:]) { $1 }),
             // Every percolator tool is pre-allowed (#1289, ADR 0042): the daemon's `ToolScope` is the gate. Verified on
             // 0.166.0: the value is validated at load (`auto|prompt|writes|approve`), while unknown `mcp_servers.*` keys
             // are ignored, so a build without this key still launches and only keeps asking.

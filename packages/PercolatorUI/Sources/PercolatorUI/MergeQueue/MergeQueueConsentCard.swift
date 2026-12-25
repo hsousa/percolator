@@ -4,9 +4,10 @@ import SwiftUI
 
 /// The question a project's first submission asks (#1592), as a request card: a labelled row each for the target with
 /// its URL, the command (a field, or as the project's settings have it) and what the branch runs after landing, each with what it replaces (#1604), then Not Now | Land Without Checks, Allow. Text
-/// never truncates or scrolls inside the card. Shown in the transcript of the session that submitted, and on the project page when that session has no agent left to show it.
+/// never truncates or scrolls inside the card. Where the project hasn't said how work lands (ADR 0065) the ways to land come
+/// first, the queue's rows show only with the queue, and Applies To says for whom. Shown in the transcript of the session that submitted, and on the project page when that session has no agent left to show it.
 /// Ids: `merge-queue-consent`, `merge-queue-consent-allow|without-checks|not-now|command|landed|target|scope`,
-/// `merge-queue-consent-before-target|command|landed`.
+/// `merge-queue-consent-before-target|command|landed`, `merge-queue-consent-method-queue|pullRequest|none`, `merge-queue-consent-shares`.
 public struct MergeQueueConsentCard: View {
     @Bindable var model: MergeQueueConsentModel
     /// ⌘↩ / ⌘⌫ answer (the card is the surface's current request).
@@ -53,6 +54,7 @@ public struct MergeQueueConsentCard: View {
             if let scope = model.scope {
                 Text(verbatim: scope).font(.callout).foregroundStyle(.secondary).accessibilityIdentifier("merge-queue-consent-scope")
             }
+            if model.asksMethod { methods }
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: Spacing.l) { rows }
             } else {
@@ -62,7 +64,50 @@ public struct MergeQueueConsentCard: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
+    private var methods: some View {
+        VStack(alignment: .leading, spacing: Spacing.m) {
+            ForEach(LandingMethod.allCases, id: \.self) { method in
+                let selected = model.method == method
+                Button { model.method = method } label: {
+                    HStack(alignment: .top, spacing: Spacing.m) {
+                        PendingChoiceMark(selected: selected, multi: false).padding(.top, 1)
+                        VStack(alignment: .leading, spacing: Spacing.xs) {
+                            Text(verbatim: method.title)
+                            Text(verbatim: MergeQueueConsentModel.detail(method)).font(.callout).foregroundStyle(.secondary)
+                        }
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("merge-queue-consent-method-\(method.rawValue)")
+            }
+        }
+    }
+
     @ViewBuilder private var rows: some View {
+        if model.usesQueue { queueRows }
+        if model.asksMethod {
+            row(Text("Applies to", bundle: .module)) {
+                Picker(selection: $model.shares) {
+                    Text("Just Me", bundle: .module).tag(false)
+                    Text("Everyone", bundle: .module).tag(true)
+                } label: {
+                    Text("Applies to", bundle: .module)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .accessibilityIdentifier("merge-queue-consent-shares")
+                note(model.sharesNote)
+            }
+        }
+    }
+
+    @ViewBuilder private var queueRows: some View {
         row(Text("Pushes to", bundle: .module)) {
             Text(verbatim: model.target).textSelection(.enabled)
             Text(verbatim: model.targetURL)
@@ -144,7 +189,7 @@ public struct MergeQueueConsentCard: View {
             .accessibilityIdentifier("merge-queue-consent-not-now")
             .disabled(!model.canAct)
         } trailing: {
-            if model.canEdit {
+            if model.offersWithoutChecks {
                 Button { Task { await model.answer(.landWithoutChecks) } } label: {
                     PendingCardButtonLabel(title: Text("Land Without Checks", bundle: .module))
                 }

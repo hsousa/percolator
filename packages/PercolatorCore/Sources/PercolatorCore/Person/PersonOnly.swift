@@ -28,6 +28,9 @@ public enum PersonOnly: Hashable, Sendable {
         // Its commands decide what is checked before a push and run after one.
         case .projectUpdateSetting(let params) where params.key.isMergeQueueCommand:
             .approvable(summary: "Change a project's merge queue commands")
+        // How work reaches the remote, and whether anybody is asked first (ADR 0065).
+        case .projectUpdateSetting(let params) where params.key.isLandingChoice:
+            .approvable(summary: "Change how a project's work lands")
         case .pairingApprove: .approvable(summary: "Pair a new device with this Mac")
         case .invitationCreate: .approvable(summary: "Create an invitation to pair a device")
         case .remoteConfigure: .approvable(summary: "Change remote access")

@@ -8,6 +8,7 @@ public enum MergeQueueWords {
     /// The row's tooltip and label: the line's words, without Archive When Landed.
     public static func row(_ landing: SessionLanding, now: Date) -> String {
         guard landing.phase == .needsApproval else { return outcome(landing, now: now) }
+        if landing.asksMethod { return String(localized: "Asks you how to land", bundle: #bundle) }
         return landing.branch.map { String(localized: "Needs your approval to land on \($0)", bundle: #bundle) }
             ?? String(localized: "Needs your approval to land", bundle: #bundle)
     }
@@ -15,6 +16,7 @@ public enum MergeQueueWords {
     /// Beside the session's name on the project page: "Checking · 6m", "2nd", "Needs your approval".
     static func entry(_ landing: SessionLanding, now: Date) -> String {
         switch landing.phase {
+        case .needsApproval where landing.asksMethod: String(localized: "Asks you how to land", bundle: #bundle)
         case .needsApproval: String(localized: "Needs your approval", bundle: #bundle)
         case .held: String(localized: "Won't land yet", bundle: #bundle)
         case .waiting(let place): ordinal(place)
@@ -32,6 +34,7 @@ public enum MergeQueueWords {
     /// The card is the transcript's last row, above the line.
     private static func ask(_ landing: SessionLanding) -> String? {
         guard landing.phase == .needsApproval else { return nil }
+        if landing.asksMethod { return String(localized: "Choose above how this lands", bundle: #bundle) }
         return landing.branch.map { String(localized: "Approve above to land this on \($0)", bundle: #bundle) }
             ?? String(localized: "Approve above to land this", bundle: #bundle)
     }
@@ -165,6 +168,23 @@ public enum MergeQueueWords {
         case (true, nil): String(localized: "The shared value applies once it’s on \(branch).", bundle: #bundle)
         case (false, let value): String(localized: "\(branch) still shares: \(value ?? "")", bundle: #bundle)
         }
+    }
+
+    /// Under the settings' When row. `settings.suggestsFinished`: the project asks for it, which takes the person's own word.
+    public static func moment(_ settings: MergeQueueSettings) -> String {
+        if settings.suggestsFinished {
+            return String(localized: "The project suggests When It’s Finished. Choose it here to turn it on.", bundle: #bundle)
+        }
+        return switch settings.moment {
+        case .asked: String(localized: "Agents land their work only when you ask.", bundle: #bundle)
+        case .finished: String(localized: "Agents land their work once it’s finished and checked, without asking.", bundle: #bundle)
+        }
+    }
+
+    /// Under the settings' How row.
+    public static func method(_ settings: MergeQueueSettings) -> String {
+        settings.method.map(MergeQueueConsentModel.detail)
+            ?? String(localized: "The first agent that wants to land its work asks you.", bundle: #bundle)
     }
 
     /// A log's part as its heading.

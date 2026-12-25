@@ -43,12 +43,27 @@ import PercolatorProtocol
         }
     }
 
-    /// The standing hint: land with the tool, unless the project says otherwise; no report after it.
+    /// The standing hint while nobody said how work lands: the tool first, whatever the project's instructions say.
     @Test func theLaunchHintTellsAgentsToLandWithIt() {
-        let hint = McpServerLaunch.mergeQueueHint
+        let hint = LandingText.launch(nil)
         for name in Self.toolNames { #expect(hint.contains("`\(name)`"), "\(name)") }
-        #expect(hint.contains("unless the project's own instructions"))
-        #expect(McpServerLaunch.toolsHint.contains(hint) && McpServerLaunch.toolsHint.hasSuffix(McpServerLaunch.reportHint))
+        #expect(hint.contains("a pull request") && hint.contains("goes before what the project's own instructions say"))
+        #expect(hint.contains("Submit only work you were asked to land."))
+        let all = McpServerLaunch.toolsHint(landing: hint)
+        #expect(all.contains(hint) && all.hasSuffix(McpServerLaunch.reportHint))
+        #expect(MergeQueueTools.submit.description.contains("Call it before landing in any way"))
+    }
+
+    /// Codex gets no hint: how work lands leads the server's instructions.
+    @Test func theServerSaysHowWorkLandsWhenItIsTold() async {
+        func instructions(_ landing: String?) async -> String? {
+            let server = MCPServer(registry: .mergeQueue(), context: FakeToolContext(), landing: landing)
+            let answer = await server.handle(Data(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#.utf8))
+            return answer.flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }?["result"]?["instructions"]?.stringValue
+        }
+        #expect(await instructions("Landing: x") == "Landing: x\n\n" + MCPServer.instructions)
+        #expect(await instructions(nil) == MCPServer.instructions)
+        #expect(await instructions("") == MCPServer.instructions)
     }
 
     @Test func submitSendsWhatWasGivenAndDefaultsToDone() async {
@@ -97,7 +112,7 @@ import PercolatorProtocol
         let context = FakeToolContext()
         #expect(await run(context, "merge_queue_status").text == "Nothing of this session was submitted to the merge queue.")
         let expected: [(QueuedLanding, String)] = [
-            (Self.landing(.waiting), "is next in the merge queue."), (Self.landing(.waiting, awaitsConsent: true), "waits for the person to approve"),
+            (Self.landing(.waiting), "is next in the merge queue."), (Self.landing(.waiting, awaitsConsent: true), "waits for the person to say how work lands here, or to approve"),
             (Self.landing(.rebasing), "is being rebased."), (Self.landing(.verifying), "is being checked."), (Self.landing(.pushing), "is being pushed."),
             (Self.landing(.landed, notice: "Not archived"), "landed as bbbbbbbbb.\nNote: \"Not archived\""), (Self.landing(.removed), "was taken out"),
         ]

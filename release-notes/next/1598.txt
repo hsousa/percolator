@@ -1,0 +1,1 @@
+INTERNAL: Landing: a project says how agents land finished work: merge queue, pull request or left to you, asked on the first landing; when is in settings. (#1598)

@@ -379,7 +379,12 @@ public enum ProtocolVersion {
     /// 238: prop choices a panel's program supplies (#1569): `PanelProp.choices` (`PanelPropChoices`, optional, lossy);
     ///      `panel.choices` (`PanelChoicesParams`, person only) -> `panelChoices` (`PanelChoices`); `PanelCheckResult.options`
     ///      (optional, lossy) for a check with a `choices` event
-    public static let current = 238
+    /// 239: how work lands (#1598, ADR 0065): `ProjectSettingKey.landingMethod|landingWhen` (`.string`), `LandingMethod`,
+    ///      `MergeQueueConsentRequest.asksMethod`, `method` and `shares` on `MergeQueueConsentAnswerParams`, `method` and `when` on
+    ///      `MergeQueueCommands` (all optional), the landing failure kind `method` (an older client reads `unknown`)
+    public static let current = 239
+    /// The first version whose projects say how their work lands (#1598, ADR 0065).
+    public static let landing = 239
     /// The first version whose daemon has a merge queue (#1591).
     public static let mergeQueue = 235
     /// The first version whose sidebar layout has spaces (#1579, ADR 0060).

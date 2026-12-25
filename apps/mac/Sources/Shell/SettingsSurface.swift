@@ -187,6 +187,7 @@ private struct ProjectSettingsSection: View {
             WorktreePoolSection(project: project, scene: scene, host: host)
             if WorktreeSetupSettings.shows(project) { WorktreeSetupSection(project: project, scene: scene, host: host) }
             if WorktreeSetupSettings.shows(project), host.store.supportsMergeQueue {
+                if host.store.supportsLanding { LandingSettingsSection(project: project, scene: scene, host: host) }
                 MergeQueueSettingsSection(project: project, scene: scene, host: host)
             }
             ProjectSimulatorServicesSection(project: project, scene: scene, host: host)

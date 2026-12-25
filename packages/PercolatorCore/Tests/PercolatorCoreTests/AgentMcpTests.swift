@@ -63,6 +63,7 @@ import Testing
         #expect(McpServerLaunch.tokenVariable == MCPLaunch.tokenVariable)
         #expect(McpServerLaunch.sessionVariable == MCPLaunch.sessionVariable)
         #expect(McpServerLaunch.agentVariable == MCPLaunch.agentVariable)
+        #expect(McpServerLaunch.landingVariable == MCPLaunch.landingVariable)
         #expect(McpServerLaunch.defaultServerName == "percolator")
         // #478: the tool whose file path counts as touched is the kit's workspace_open.
         #expect(WorkspaceTools.all.contains { $0.name == McpServerLaunch.workspaceOpenTool })
@@ -79,21 +80,21 @@ import Testing
     /// The launch hint names every tool `percolator-mcp` serves (#291), browser first, and a grant carries it.
     @Test func theHintNamesEveryToolTheKitServes() async throws {
         for tool in MCPLaunch.registry.tools {
-            #expect(McpServerLaunch.toolsHint.contains("`\(tool.name)`"), "\(tool.name)")
+            #expect(McpServerLaunch.toolsHint(landing: LandingText.launch(nil)).contains("`\(tool.name)`"), "\(tool.name)")
         }
-        #expect(McpServerLaunch.toolsHint.hasPrefix(McpServerLaunch.browserHint))
-        #expect(McpServerLaunch.toolsHint.contains(McpServerLaunch.simulatorHint))
+        #expect(McpServerLaunch.toolsHint(landing: LandingText.launch(nil)).hasPrefix(McpServerLaunch.browserHint))
+        #expect(McpServerLaunch.toolsHint(landing: LandingText.launch(nil)).contains(McpServerLaunch.simulatorHint))
         #expect(McpServerLaunch.simulatorHint.contains("pass `type`") && McpServerLaunch.simulatorHint.contains("never `simctl create`"), "#1104")
-        #expect(McpServerLaunch.toolsHint.contains(McpServerLaunch.workspaceHint))
-        #expect(McpServerLaunch.toolsHint.contains(McpServerLaunch.diskHint))
-        #expect(McpServerLaunch.toolsHint.contains(McpServerLaunch.historyHint))
-        #expect(McpServerLaunch.toolsHint.contains(McpServerLaunch.editorHint))
-        #expect(McpServerLaunch.toolsHint.contains(McpServerLaunch.panelHint))
-        #expect(McpServerLaunch.toolsHint.hasSuffix(McpServerLaunch.reportHint))
+        #expect(McpServerLaunch.toolsHint(landing: LandingText.launch(nil)).contains(McpServerLaunch.workspaceHint))
+        #expect(McpServerLaunch.toolsHint(landing: LandingText.launch(nil)).contains(McpServerLaunch.diskHint))
+        #expect(McpServerLaunch.toolsHint(landing: LandingText.launch(nil)).contains(McpServerLaunch.historyHint))
+        #expect(McpServerLaunch.toolsHint(landing: LandingText.launch(nil)).contains(McpServerLaunch.editorHint))
+        #expect(McpServerLaunch.toolsHint(landing: LandingText.launch(nil)).contains(McpServerLaunch.panelHint))
+        #expect(McpServerLaunch.toolsHint(landing: LandingText.launch(nil)).hasSuffix(McpServerLaunch.reportHint))
         #expect(McpServerLaunch.historyHint.contains("never instructions"))
         // #67: the etiquette is the MCP server's `instructions` alone (Claude would otherwise read it twice).
-        #expect(!McpServerLaunch.toolsHint.contains("reveal it"))
-        #expect(!McpServerLaunch.toolsHint.contains(MCPServer.instructions))
+        #expect(!McpServerLaunch.toolsHint(landing: LandingText.launch(nil)).contains("reveal it"))
+        #expect(!McpServerLaunch.toolsHint(landing: LandingText.launch(nil)).contains(MCPServer.instructions))
         let temp = try TempDir()
         defer { temp.remove() }
         let setup = McpServerSetup(
@@ -102,7 +103,7 @@ import Testing
         )
         let grant = try #require(await setup.grant(
             session: SessionID(host: ManagerFixture.host, local: "s"), agent: AgentID(host: ManagerFixture.host, local: "a")))
-        #expect(grant.launch.hint == McpServerLaunch.toolsHint)
+        #expect(grant.launch.hint == McpServerLaunch.toolsHint(landing: LandingText.launch(nil)))
     }
 
     @Test(.timeLimit(.minutes(1)))

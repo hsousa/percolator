@@ -54,8 +54,10 @@ extension SessionManager {
         if shared != nil { gatedFiles.insert(ConfigLoader.repositoryFileName) }
         if user != nil, before.isGitRepository, snapshot.localTracked { gatedFiles.insert(ConfigLoader.localFileName) }
         // A value some layer holds unapproved (a scope move of a withheld command) is never approved by writing it again.
-        let copiesWithheld = Self.copiesWithheld(
-            user: user, shared: shared, entry: before.settings?[params.key], approved: await approvedQueueCommand(params.key, in: params.projectID))
+        // Not for how work lands: a repository's value there waits for its branch, not for trust, and a pick names all there is to it.
+        let approved = await approvedQueueCommand(params.key, in: params.projectID)
+        let copiesWithheld = !params.key.isLandingChoice
+            && Self.copiesWithheld(user: user, shared: shared, entry: before.settings?[params.key], approved: approved)
         if approvesTrust, params.key.isTrustGated, !copiesWithheld, !gatedFiles.isEmpty, snapshot.trust.shared.honoured {
             let after = await configs.layers(for: before).trust.shared
             if Self.repinAllowed(before: snapshot.trust.shared.items, after: after.items, writtenFiles: gatedFiles, key: params.key) {
@@ -79,7 +81,7 @@ extension SessionManager {
         }
         await reconcileAgents(previousConfig: previous ?? snapshot.config, sessions: sessions)
         await pruneIfPoolConfigChanged(params.projectID, previous: previous ?? snapshot.config)
-        if params.key.isMergeQueueKey { await mergeQueue?.configChanged(params.projectID) }
+        if params.key.isLandingKey { await mergeQueue?.configChanged(params.projectID) }
         if params.key == .icon, before.isGitRepository { await syncIconExclude(params.projectID) }
         if let failure { throw failure }
         guard let stored = await store.project(params.projectID) else {
@@ -102,6 +104,11 @@ extension SessionManager {
             throw ProtocolError(
                 code: .personRequired,
                 message: "\(ProjectSettingKey.permissionMode.rawValue) is the person's to change: ask them to set it in the project's Settings")
+        }
+        // How an agent's own work reaches the remote, and whether anybody is asked first (ADR 0065).
+        if let key = changes.keys.filter(\.isLandingChoice).min(by: { $0.rawValue < $1.rawValue }) {
+            throw ProtocolError(
+                code: .personRequired, message: "\(key.rawValue) is the person's to change: ask them to set it in the project's Settings")
         }
         if shared, !project.isGitRepository {
             throw ProtocolError(code: .invalidRequest, message: "\(project.name) isn't a git repository, so it has no shared settings")
@@ -146,7 +153,7 @@ extension SessionManager {
     ) -> String? {
         guard key.isTrustGated, case .set(let value) = change else { return nil }
         // In the repository's files the queue's commands are in no gate (ADR 0063): the person approves them once landed.
-        if key.isMergeQueueKey, shared || snapshot.localTracked { return nil }
+        if key.isLandingKey, shared || snapshot.localTracked { return nil }
         let file = shared ? ConfigLoader.repositoryFileName : ConfigLoader.localFileName
         let gate = shared || snapshot.localTracked ? snapshot.trust.shared : snapshot.trust.local
         let written = gate.items.first { $0.file == file && $0.key == key.rawValue }
@@ -274,6 +281,8 @@ extension SessionManager {
             "\(name) isn't a git repository, so it has no worktrees to set up"
         case .mergeQueueVerify, .mergeQueueLanded, .mergeQueueUpdatesFolder:
             "\(name) isn't a git repository, so it has no merge queue"
+        case .landingMethod, .landingWhen:
+            "\(name) isn't a git repository, so its work doesn't land anywhere"
         case .tint, .icon, .model, .effort, .permissionMode, .imageSize:
             nil
         }
@@ -342,6 +351,13 @@ extension SessionManager {
                 }
             }
             return .set(.strings(entries))
+        case .landingMethod, .landingWhen:
+            guard let raw = value.stringValue else { throw wrongKind() }
+            let known = key == .landingMethod ? LandingMethod.allCases.map(\.rawValue) : LandingMoment.allCases.map(\.rawValue)
+            guard known.contains(raw) else {
+                throw ProtocolError(code: .invalidRequest, message: "\(key.rawValue) is one of \(known.joined(separator: ", ")), not \(raw)")
+            }
+            return change
         case .defaultWorkspace:
             guard let raw = value.stringValue else { throw wrongKind() }
             guard DefaultWorkspace(rawValue: raw) != nil else {

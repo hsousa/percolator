@@ -18,10 +18,10 @@ struct MergeQueueWireTests {
     static let queue = ProjectMergeQueue(
         projectID: project, pause: pause, consent: consent,
         request: MergeQueueConsentRequest(
-            id: "r", destination: destination, verify: "make", isConfigured: false, landed: "deploy", replaces: consent, sessionID: session,
+            id: "r", destination: destination, verify: "make", isConfigured: false, landed: "deploy", replaces: consent, asksMethod: true, sessionID: session,
             requestedAt: date),
         entries: [QueuedLanding(id: "w", sessionID: session, commit: "c3", state: .waiting, submittedAt: date)], recent: [landing],
-        shared: MergeQueueCommands(verify: "make", landed: "deploy", updatesProjectFolder: false),
+        shared: MergeQueueCommands(verify: "make", landed: "deploy", updatesProjectFolder: false, method: "queue", when: "asked"),
         folder: ProjectFolderStatus(behind: 3, reason: .inUse, detail: "A build", hookFailure: "h"))
     static let ticket = MergeQueueTicket(landing: landing, ahead: 2, pause: pause, destination: destination, verify: "make", output: "o")
     static let log = MergeQueueLog(parts: [.init(name: "verify", text: "t", isCut: true)])
@@ -32,7 +32,7 @@ struct MergeQueueWireTests {
         .mergeQueuePause(ProjectTarget(projectID: project)),
         .mergeQueueResume(ProjectTarget(projectID: project)),
         .mergeQueueLog(MergeQueueLogParams(projectID: project, entryID: "e")),
-        .mergeQueueAnswerConsent(MergeQueueConsentAnswerParams(projectID: project, requestID: "r", allow: true, verify: "make", landed: "deploy")),
+        .mergeQueueAnswerConsent(MergeQueueConsentAnswerParams(projectID: project, requestID: "r", allow: true, verify: "make", landed: "deploy", method: .pullRequest, shares: true)),
         .mergeQueueForgetConsent(ProjectTarget(projectID: project)),
         .mergeQueueSetArchiveWhenLanded(MergeQueueArchiveParams(sessionID: session, archives: true)),
         .mergeQueueUpdateFolder(MergeQueueUpdateFolderParams(projectID: project, force: true)),
@@ -83,7 +83,7 @@ struct MergeQueueWireTests {
             == #"{"allow":true,"landed":"deploy","projectID":"h:p","requestID":"r"}"#)
         let old = try decode(ProjectMergeQueue.self, #"{"projectID":"h:p","entries":[],"recent":[]}"#)
         #expect(old.shared == nil)
-        let bad = try json(Self.queue).replacingOccurrences(of: #""shared":{"landed":"deploy","updatesProjectFolder":false,"verify":"make"}"#, with: #""shared":{"verify":4}"#)
+        let bad = try json(Self.queue).replacingOccurrences(of: #""shared":{"landed":"deploy","method":"queue","updatesProjectFolder":false,"verify":"make","when":"asked"}"#, with: #""shared":{"verify":4}"#)
         let queue = try decode(ProjectMergeQueue.self, bad)
         #expect(queue.shared == nil && queue.request == Self.queue.request && queue.consent == Self.consent)
         #expect(throws: (any Error).self) {
@@ -101,6 +101,21 @@ struct MergeQueueWireTests {
         #expect(try decode(ProjectMergeQueue.self, #"{"projectID":"h:p","folder":{"behind":"x"},"shared":{"verify":"v"}}"#)
             == ProjectMergeQueue(projectID: Self.project, shared: MergeQueueCommands(verify: "v")))
         #expect(throws: (any Error).self) { try decode(MergeQueueUpdateFolderParams.self, #"{"projectID":"h:p","force":"yes"}"#) }
+    }
+
+    /// 239 (#1598): asked and answered only where it matters; an answer with a way nobody knows fails, never reads as the queue.
+    @Test func howWorkLandsIsOptional() throws {
+        #expect(LandingMethod.allCases.map(\.rawValue) == ["queue", "pullRequest", "none"])
+        #expect(try json(MergeQueueConsentAnswerParams(projectID: Self.project, requestID: "r", allow: true, method: .leave, shares: true))
+            == #"{"allow":true,"method":"none","projectID":"h:p","requestID":"r","shares":true}"#)
+        #expect(throws: (any Error).self) {
+            try decode(MergeQueueConsentAnswerParams.self, #"{"projectID":"h:p","requestID":"r","allow":true,"method":"pigeon"}"#)
+        }
+        #expect(LandingMethod(setting: " pullRequest ") == .pullRequest && LandingMethod(setting: "pigeon") == .leave && LandingMethod(setting: " ") == nil)
+        #expect(LandingMoment(setting: "finished") == .finished && LandingMoment(setting: "soon") == .asked && LandingMoment(setting: "") == nil)
+        for key in [ProjectSettingKey.landingMethod, .landingWhen] {
+            #expect(key.isGitOnly && key.isLandingKey && key.isLandingChoice && !key.isCommand)
+        }
     }
 
     @Test func aWelcomeWithoutQueuesReadsNoneAndSendsNone() throws {
@@ -130,14 +145,14 @@ struct MergeQueueWireTests {
     @Test func theCommandsAreGitOnlyCommands() {
         #expect(ProjectSettingKey.mergeQueueVerify.rawValue == "mergeQueue.verify" && ProjectSettingKey.mergeQueueLanded.rawValue == "mergeQueue.landed")
         for key in [ProjectSettingKey.mergeQueueVerify, .mergeQueueLanded] {
-            #expect(key.isCommand && key.isGitOnly && key.isMergeQueueKey)
+            #expect(key.isCommand && key.isGitOnly && key.isLandingKey)
             var user = ProjectUserSettings()
             user[key] = .string("x")
             #expect(user.isEmpty && user[key] == nil)
         }
         let folder = ProjectSettingKey.mergeQueueUpdatesFolder
         #expect(folder.rawValue == "mergeQueue.updateProjectFolder")
-        #expect(folder.isGitOnly && folder.isMergeQueueKey && !folder.isMergeQueueCommand && !folder.isCommand)
+        #expect(folder.isGitOnly && folder.isLandingKey && !folder.isMergeQueueCommand && !folder.isCommand)
     }
 
     @Test func notificationsSayWhatTheQueueNeeds() {

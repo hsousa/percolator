@@ -43,6 +43,13 @@ import Testing
         #expect(configuration.environment[McpServerLaunch.tokenVariable] == Self.token)
     }
 
+    /// #1598: Codex gets no hint, so how work lands goes to the server, which adds it to its instructions.
+    @Test func theServerIsToldHowWorkLands() {
+        var told = launch(env: [:])
+        told.landing = "Landing: \"x\""
+        #expect(CodexMcpOverrides.arguments(for: told).contains(#"mcp_servers.percolator.env={"PERCOLATOR_MCP_LANDING" = "Landing: \"x\""}"#))
+    }
+
     @Test func configEnvNeverReplacesTheAppServersToken() throws {
         let configuration = provider.launch(
             binary: URL(fileURLWithPath: "/opt/codex"), conversation: .new(id: nil),

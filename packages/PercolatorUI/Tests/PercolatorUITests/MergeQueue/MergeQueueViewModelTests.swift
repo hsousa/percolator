@@ -37,9 +37,9 @@ enum MergeQueueFixtures {
         return SessionLanding(entry, in: queue([entry], pause: pause, request: held ? consent().request : nil))!
     }
 
-    static func consent(verify: String? = "make", isConfigured: Bool = false, landed: String? = nil, replaces: MergeQueueConsent? = nil) -> PendingMergeConsent {
+    static func consent(verify: String? = "make", isConfigured: Bool = false, landed: String? = nil, replaces: MergeQueueConsent? = nil, asksMethod: Bool = false) -> PendingMergeConsent {
         PendingMergeConsent(projectID: project, projectName: "app", request: MergeQueueConsentRequest(
-            id: "r", destination: main, verify: verify, isConfigured: isConfigured, landed: landed, replaces: replaces, sessionID: session("a"),
+            id: "r", destination: main, verify: verify, isConfigured: isConfigured, landed: landed, replaces: replaces, asksMethod: asksMethod, sessionID: session("a"),
             requestedAt: at))
     }
 }
@@ -56,6 +56,28 @@ private typealias F = MergeQueueFixtures
         #expect(MergeQueueWords.row(F.landing(.verifying, archives: true), now: Self.later) == "Landing on main · Checking, 6m")
         #expect(MergeQueueWords.row(F.landing(.verifying), now: F.at.addingTimeInterval(59)) == "Landing on main · Checking")
         #expect(MergeQueueWords.row(F.landing(held: true), now: Self.later) == "Needs your approval to land on main")
+    }
+
+    /// #1598: nothing to approve yet, a choice to make.
+    @Test func aFirstLandingAsksHow() {
+        let entry = F.entry("a", held: true)
+        let landing = SessionLanding(entry, in: F.queue([entry], consented: false, request: F.consent(asksMethod: true).request))!
+        #expect(MergeQueueWords.row(landing, now: Self.later) == "Asks you how to land" && MergeQueueWords.entry(landing, now: Self.later) == "Asks you how to land")
+        #expect(MergeQueueWords.line(landing, now: Self.later) == "Choose above how this lands")
+    }
+
+    @Test func theSettingsSayHowAndWhenWorkLands() {
+        func settings(_ key: ProjectSettingKey, _ entry: ProjectSettingEntry?) -> MergeQueueSettings {
+            var project = Project(id: F.project, name: "app", path: "/app", isGitRepository: true)
+            project.settings = ProjectSettings(entries: entry.map { [key: $0] } ?? [:])
+            return MergeQueueSettings(project: project, queue: nil)
+        }
+        #expect(MergeQueueWords.method(settings(.landingMethod, nil)).contains("asks you"))
+        let methods = LandingMethod.allCases.map { MergeQueueWords.method(settings(.landingMethod, ProjectSettingEntry(shared: .string($0.rawValue)))) }
+        #expect(Set(methods).count == 3)
+        #expect(MergeQueueWords.moment(settings(.landingWhen, nil)).contains("only when you ask"))
+        #expect(MergeQueueWords.moment(settings(.landingWhen, ProjectSettingEntry(shared: .string("finished")))).contains("Choose it here"))
+        #expect(MergeQueueWords.moment(settings(.landingWhen, ProjectSettingEntry(inherited: .string("finished")))).contains("without asking"))
     }
 
     @Test func anEmptyCommandFieldNamesWhatApplies() {
@@ -297,6 +319,41 @@ private typealias F = MergeQueueFixtures
         #expect(sent.answers == [.allow(verify: "make")])
     }
 
+    /// #1598: how work lands goes with the answer, and the queue's part only with the queue.
+    @Test func itAsksHowWorkLands() async {
+        let sent = Sent(), drafts = MergeConsentDrafts()
+        let model = model(F.consent(verify: nil, asksMethod: true), sent, drafts: drafts)
+        #expect(model.title == "How should work land in app?" && model.eyebrow == "Landing" && model.method == .queue && !model.shares)
+        #expect(!model.canAllow && model.offersWithoutChecks, "the queue still needs a command or a word")
+        await model.answer(.landWithoutChecks)
+        model.verify = "make"
+        await model.answer(.allow)
+        model.method = .pullRequest
+        #expect(model.canAllow && !model.usesQueue && !model.offersWithoutChecks)
+        await model.answer(.landWithoutChecks)
+        model.shares = true
+        #expect(model.sharesNote.contains(".percolator.json"))
+        await model.answer(.allow)
+        model.method = .leave
+        // Drawn again elsewhere: as they left it.
+        let again = self.model(F.consent(verify: nil, asksMethod: true), sent, drafts: drafts)
+        #expect(again.method == .leave && again.shares && again.verify == "make")
+        await again.answer(.allow)
+        #expect(sent.answers == [
+            .allow(verify: nil, method: .queue), .allow(verify: "make", method: .queue), .allow(verify: nil, method: .pullRequest, shares: true),
+            .allow(verify: nil, method: .leave, shares: true),
+        ])
+    }
+
+    @Test func aCardThatDoesntAskNamesNoMethod() async {
+        let sent = Sent()
+        let model = model(F.consent(), sent)
+        (model.method, model.shares) = (.leave, true)
+        #expect(model.method == .queue && !model.shares && model.usesQueue)
+        await model.answer(.allow)
+        #expect(sent.answers == [.allow(verify: "make")])
+    }
+
     @Test func anOutdatedRequestStaysUnanswerable() async {
         let sent = Sent()
         sent.failure = ProtocolError(code: .notFound, message: "x")
@@ -320,6 +377,9 @@ private typealias F = MergeQueueFixtures
         sent.failure = nil
         await lost.answer(.allow)
         #expect(!lost.answerFailed && lost.notice == nil)
+        sent.failure = ProtocolError(code: .invalidRequest, message: "Trust it first")
+        await lost.answer(.allow)
+        #expect(lost.notice == "Trust it first" && lost.canAct, "the daemon says why")
     }
 
     /// #1600: the branch's command after landing is part of what is approved.

@@ -8,7 +8,7 @@ struct MergeQueueHost: Sendable {
     /// Tests of the engine alone: the approval, whatever is stored. Never set by the daemon (`DaemonMergeQueueTests`).
     var approvalOverride: (@Sendable (ProjectID) async -> MergeQueueApproval?)?
     /// The project's landing settings with the target branch's files; nil: the project is gone.
-    var settings: @Sendable (ProjectID, [MergeQueueConfig]) async -> LandingSettings? = { _, _ in nil }
+    var settings: @Sendable (ProjectID, [LandingFile]) async -> LandingSettings? = { _, _ in nil }
     /// Hands a returned entry to its session.
     var returned: @Sendable (MergeQueueEntry) async -> MergeQueueDelivery = { _ in .later }
     /// After a landing, the session's checkout already moved: its outcome, its parent. Repeats only when a crash cut it short.
@@ -21,6 +21,8 @@ struct MergeQueueHost: Sendable {
     var notice: @Sendable (MergeQueueEntry, String) async -> Void = { _, _ in }
     /// The queue paused itself; the session it concerns most.
     var paused: @Sendable (ProjectID, MergeQueuePause, SessionID?) async -> Void = { _, _, _ in }
+    /// The person said on the card how the project's work lands: stored as their own setting.
+    var choseMethod: @Sendable (ProjectID, LandingMethod) async throws -> Void = { _, _ in }
     /// The person has a new request to answer.
     var consentRequested: @Sendable (ProjectID, MergeQueueConsentRequest) async -> Void = { _, _ in }
     /// A returned entry's session can't take it (once per entry).
@@ -45,6 +47,9 @@ extension MergeQueueHost {
     /// The session side (`SessionManager+MergeQueueEvents`) and the person's notifications.
     mutating func connect(manager: SessionManager, notifier: HostNotifier) {
         settings = { [weak manager] in await manager?.landingSettings($0, files: $1) }
+        choseMethod = { [weak manager] in
+            _ = try await manager?.updateProjectSetting(UpdateProjectSettingParams(projectID: $0, key: .landingMethod, user: .set(.string($1.rawValue))))
+        }
         returned = { [weak manager] in await manager?.takeReturned($0) ?? .later }
         landed = { [weak manager] in await manager?.noteLanded($0) }
         announced = { [weak manager] in await manager?.announceLanded($0) }
@@ -57,7 +62,7 @@ extension MergeQueueHost {
         consentRequested = { [weak notifier] _, request in
             await notifier?.mergeQueueNotification(
                 .mergeQueueConsent, session: request.sessionID,
-                body: MergeQueueText.line("Land on \(request.destination.branch)" + (request.verify.map { ", checked with \($0)" } ?? ", without checks"), limit: 200))
+                body: request.asksMethod == true ? "Choose how work lands in this project" : MergeQueueText.line("Land on \(request.destination.branch)" + (request.verify.map { ", checked with \($0)" } ?? ", without checks"), limit: 200))
         }
         undeliverable = { [weak notifier] entry in
             await notifier?.mergeQueueNotification(
@@ -144,7 +149,9 @@ actor MergeQueue {
     /// Worktree paths removed this run: their cleanup deletes build leftovers by path, so none is used again.
     var retiredCheckouts: Set<String> = []
     /// The config files of the target commit read last: a commit's never change.
-    var landingFiles: [ProjectID: (commit: String, files: [MergeQueueConfig])] = [:]
+    var landingFiles: [ProjectID: (commit: String, files: [LandingFile])] = [:]
+    /// The entry whose agent commits the way just chosen, while the answer is being stored (ADR 0065).
+    var sharing: [ProjectID: MergeQueueEntry.ID] = [:]
     /// Test seam: runs at named points of a run.
     var hook: (@Sendable (HookPoint, MergeQueueEntry) async -> Void)?
 
@@ -268,6 +275,8 @@ actor MergeQueue {
         guard let known = await manager.store.project(session.projectID), known.isGitRepository else {
             throw ProtocolError(code: .invalidRequest, message: "The merge queue needs a git project")
         }
+        // Before the remote is asked anything: other ways to land need no target.
+        try Self.requireQueue(await landing(of: known.id))
         let target = try await submissionTarget(known)
         let (project, commit) = try await manager.submittable(submission.sessionID, target: target)
         let repository = URL(fileURLWithPath: project.path, isDirectory: true)
@@ -289,6 +298,7 @@ actor MergeQueue {
         let approval = (try? await approval(project.id)) ?? nil
         if submission.verified { entry.verifiedCommand = proposed ?? approval?.verify }
         let settings = await settings(project.id, including: target)
+        try Self.requireQueue(settings[target])
         admitting.insert(entry.id)
         defer {
             admitting.remove(entry.id)
@@ -578,6 +588,8 @@ actor MergeQueue {
             await prune(id)
             await refreshConsent(id)
         }
+        // What the last look sent back because the project's work lands another way now.
+        await deliverReturned(id)
         await host.working(id, false)
         queues[id]?.runner = nil
         // Work that came while the runner was ending; entries only waiting for their session don't start another round.

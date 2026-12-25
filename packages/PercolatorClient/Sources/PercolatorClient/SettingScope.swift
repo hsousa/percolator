@@ -45,7 +45,7 @@ public struct SettingScope: Equatable, Sendable {
         self.user = user
         inherited = entry.inherited
         sharedValue = entry.shared
-        sharedNeedsTrust = entry.shared != nil && !entry.sharedApplied && !key.isMergeQueueKey
+        sharedNeedsTrust = entry.shared != nil && !entry.sharedApplied && !key.isLandingKey
         userNotApplied = entry.user != nil && !entry.userApplied
         hasAnythingSet = entry.user != nil || entry.shared != nil
         switch (user, entry.shared) {

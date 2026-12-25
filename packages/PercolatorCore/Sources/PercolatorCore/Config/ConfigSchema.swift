@@ -81,6 +81,7 @@ extension PercolatorConfig: ConfigTable {
         // Panel names, each value checked by `ConfigLoader` (`panelsIssues`).
         case .panels: .userKeyed
         case .mergeQueue: MergeQueueConfig.schema
+        case .landing: LandingConfig.schema
         }
     }
 }
@@ -89,6 +90,14 @@ extension MergeQueueConfig: ConfigTable {
     static func schema(of key: CodingKeys) -> ConfigSchema {
         switch key {
         case .verify, .landed, .updateProjectFolder: .value
+        }
+    }
+}
+
+extension LandingConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .method, .when: .value
         }
     }
 }

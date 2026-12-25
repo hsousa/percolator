@@ -142,7 +142,7 @@ import PercolatorProtocol
     }
 
     @Test func theLaunchHintNamesBothAndTheInstructionsSayWhen() {
-        for name in Self.diskToolNames { #expect(McpServerLaunch.toolsHint.contains("`\(name)`"), "\(name)") }
+        for name in Self.diskToolNames { #expect(McpServerLaunch.toolsHint(landing: LandingText.launch(nil)).contains("`\(name)`"), "\(name)") }
         #expect(MCPServer.instructions.contains(".running"))
         #expect(MCPServer.instructions.contains("disk_prune"))
     }

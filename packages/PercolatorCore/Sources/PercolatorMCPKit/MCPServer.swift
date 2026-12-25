@@ -15,8 +15,11 @@ public struct MCPServer: Sendable {
 
     let registry: ToolRegistry
     let context: any ToolContext
+    /// How work lands in the session's project (`MCPLaunch.landingVariable`), before the instructions every session gets.
+    let landing: String?
 
-    public init(registry: ToolRegistry, context: any ToolContext) {
+    public init(registry: ToolRegistry, context: any ToolContext, landing: String? = nil) {
+        self.landing = landing.flatMap { $0.isEmpty ? nil : $0 }
         self.registry = registry
         self.context = context
     }
@@ -81,7 +84,7 @@ public struct MCPServer: Sendable {
             "protocolVersion": .string(version),
             "capabilities": .object(["tools": .object(["listChanged": .bool(false)])]),
             "serverInfo": .object(["name": .string(Self.serverName), "version": .string(Self.serverVersion)]),
-            "instructions": .string(Self.instructions),
+            "instructions": .string([landing, Self.instructions].compactMap(\.self).joined(separator: "\n\n")),
         ])
     }
 

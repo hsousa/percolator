@@ -9,7 +9,9 @@ public enum MergeQueueTools {
     static let submit = ToolDefinition(
         name: "merge_queue_submit",
         description: """
-            Land this session's work: submits the checkout's HEAD to the project's merge queue. Percolator rebases the \
+            Land this session's work. Call it before landing in any way, a pull request too: when the project hasn't said how its \
+            work lands the person is asked, and where it lands another way this is refused with what to do instead. It submits the \
+            checkout's HEAD to the project's merge queue. Percolator rebases the \
             session's commits onto the remote's default branch in a worktree of its own, runs the project's one verify \
             command there and pushes a fast-forward, never forced, one submission at a time. Commit first: the checkout must be \
             clean, and commits land as they are, never squashed. It answers at once and you are done: don't wait, poll, or push \
@@ -119,7 +121,10 @@ public enum MergeQueueTools {
         let commit = short(landing.commit)
         switch landing.state {
         case .waiting where landing.awaitsConsent == true:
-            return "\(commit) waits for the person to approve the target branch and the verify command. Nothing runs before that."
+            return """
+                \(commit) waits for the person to say how work lands here, or to approve the target branch and the verify command. \
+                Nothing runs before that, and you hear the answer: don't land it another way meanwhile.
+                """
         case .waiting:
             return ticket.ahead == 0 ? "\(commit) is next in the merge queue." : "\(commit) waits in the merge queue, \(ticket.ahead) ahead of it."
         case .rebasing: return "\(commit) is being rebased."

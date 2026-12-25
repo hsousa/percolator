@@ -130,13 +130,13 @@ actor ProjectSettingsService {
             var user = Self.normalized(local ?? fallback[key], key)
             let shared = project.isGitRepository ? Self.normalized(read.layers.shared?.settingValue(key), key) : nil
             // Only `agent.permissionMode` and the worktree commands are gated among the settings; the rest apply untrusted.
-            // The queue's commands never apply from the repository's files here: the target branch's do (ADR 0063).
+            // How work lands never applies from the repository's files here: the target branch's do (ADR 0063).
             let gated = key.isTrustGated
-            let applied = shared == nil || !key.isMergeQueueKey && (!gated || read.trust.shared.honoured)
+            let applied = shared == nil || !key.isLandingKey && (!gated || read.trust.shared.honoured)
             // A tracked local file is gated with `.percolator.json`, an untracked one by its own pin (#517); the fallback,
             // when it's the source, always applies.
             let localGate = read.localTracked ? read.trust.shared : read.trust.local
-            var userApplied = local == nil || !(key.isMergeQueueKey && read.localTracked) && (!gated || localGate.honoured)
+            var userApplied = local == nil || !(key.isLandingKey && read.localTracked) && (!gated || localGate.honoured)
             // A stripped local value lets the fallback apply (the merge's next layer): that's the User value shown.
             if !userApplied, let value = fallback[key] {
                 user = Self.normalized(value, key)
@@ -230,6 +230,7 @@ actor ProjectSettingsService {
         case .autoResumeOnLimit: .bool(ResolvedConfig.defaultAutoResumeOnLimit)
         case .setupWait: .bool(false)
         case .mergeQueueUpdatesFolder: .bool(true)
+        case .landingWhen: .string(LandingMoment.asked.rawValue)
         case .setupCopy, .setupLink: .strings([])
         default: nil
         }
@@ -249,6 +250,8 @@ actor ProjectSettingsService {
         case .poolWipe: value?.stringsValue.map { .strings($0.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) }
         case .setupCopy, .setupLink: value?.stringsValue.map { .strings(ResolvedWorktreeSetup.entries($0)) }
         case .setupCommand, .teardownCommand, .mergeQueueVerify, .mergeQueueLanded: value?.stringValue.flatMap(ResolvedWorktreeSetup.command).map { .string($0) }
+        case .landingMethod: value?.stringValue.flatMap(LandingMethod.init(setting:)).map { .string($0.rawValue) }
+        case .landingWhen: value?.stringValue.flatMap(LandingMoment.init(setting:)).map { .string($0.rawValue) }
         default: value
         }
     }
@@ -280,11 +283,13 @@ extension PercolatorConfig {
         case .mergeQueueVerify: mergeQueue?.verify.map { .string($0) }
         case .mergeQueueLanded: mergeQueue?.landed.map { .string($0) }
         case .mergeQueueUpdatesFolder: mergeQueue?.updateProjectFolder.map { .bool($0) }
+        case .landingMethod: landing?.method.map { .string($0) }
+        case .landingWhen: landing?.when.map { .string($0) }
         }
     }
 }
 
 extension ProjectSettingKey {
     /// The settings a repo layer sets only while its trust gate is honoured (`PercolatorConfig.removingTrustedOnlyKeys`).
-    var isTrustGated: Bool { self == .permissionMode || isCommand }
+    var isTrustGated: Bool { self == .permissionMode || isCommand || isLandingChoice }
 }

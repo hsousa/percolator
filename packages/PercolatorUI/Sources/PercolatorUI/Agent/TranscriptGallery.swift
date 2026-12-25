@@ -180,6 +180,8 @@ enum TranscriptGallery {
             )))]),
             Entry(name: "waiting: merge queue", rows: [.pendingQuestion(PendingQuestion(merge: mergeConsent(id: "first", verify: "make test")))]),
             Entry(name: "waiting: merge queue, no command", rows: [.pendingQuestion(PendingQuestion(merge: mergeConsent(id: "empty", verify: nil)))]),
+            Entry(name: "waiting: how work lands", rows: [.pendingQuestion(PendingQuestion(merge: mergeConsent(
+                id: "method", verify: "make test", landed: "scripts/deploy.sh", asksMethod: true)))]),
             // The project's settings name the command: shown, not edited; and the approval it replaces.
             Entry(name: "waiting: merge queue, configured", rows: [.pendingQuestion(PendingQuestion(merge: mergeConsent(
                 id: "configured", verify: "scripts/verify.sh --all", isConfigured: true,
@@ -192,12 +194,12 @@ enum TranscriptGallery {
     private static let mergeDestination = MergeQueueDestination(remote: "origin", url: "git@github.com:acme/app.git", branch: "main")
 
     private static func mergeConsent(
-        id: String, verify: String?, isConfigured: Bool = false, landed: String? = nil, replaces: MergeQueueConsent? = nil
+        id: String, verify: String?, isConfigured: Bool = false, landed: String? = nil, replaces: MergeQueueConsent? = nil, asksMethod: Bool = false
     ) -> PendingMergeConsent {
         let host = HostID(rawValue: "gallery")
         return PendingMergeConsent(projectID: ProjectID(host: host, local: "p"), projectName: "app", request: MergeQueueConsentRequest(
             id: id, destination: mergeDestination, verify: verify, isConfigured: isConfigured, landed: landed, replaces: replaces,
-            sessionID: SessionID(host: host, local: "s"), requestedAt: Date(timeIntervalSince1970: 0)))
+            asksMethod: asksMethod, sessionID: SessionID(host: host, local: "s"), requestedAt: Date(timeIntervalSince1970: 0)))
     }
 
     /// `sample`'s rows as the agent surface builds them: grouped, with the live row, the task card and pending cards.

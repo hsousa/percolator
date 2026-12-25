@@ -203,6 +203,20 @@ public struct MergeQueueConfig: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey, CaseIterable { case verify, landed, updateProjectFolder }
 }
 
+/// `landing` (ADR 0065): how and when an agent's work lands, trusted-only in the person's file. Raw text, so a value of a newer
+/// version never costs the layer (`LandingMethod(setting:)`). Read only through `LandingSettings`.
+public struct LandingConfig: Codable, Sendable, Equatable {
+    public var method: String?
+    public var when: String?
+
+    public init(method: String? = nil, when: String? = nil) {
+        self.method = method
+        self.when = when
+    }
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case method, when }
+}
+
 /// `worktrees.reuse`: a bool (`enabled` only) or `{enabled, maxFree, idleDays, wipe}`. Always encoded as a table.
 public struct WorktreeReuseConfig: Codable, Sendable, Equatable {
     public var enabled: Bool?
@@ -608,15 +622,16 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
     public var simulators: SimulatorsConfig?
     public var panels: PanelsConfig?
     public var mergeQueue: MergeQueueConfig?
+    public var landing: LandingConfig?
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case version, sessions, worktrees, agent, terminals, env, appearance, claude, codex, remote, linkPreviews, xcslot, attachments, disk, browser, host,
-            push, uiTests, simulators, panels, mergeQueue
+            push, uiTests, simulators, panels, mergeQueue, landing
     }
 
     /// Drops keys that only trusted layers may set. They let a cloned repo run code once an agent or
     /// terminal starts (#26, #40): terminal commands, `agent.permissionMode`, `agent.appendSystemPrompt`,
-    /// `agent.env`, `env`, the worktree setup and teardown commands (ADR 0047) and the merge queue's (ADR 0061). `worktrees.directory` too (#526):
+    /// `agent.env`, `env`, the worktree setup and teardown commands (ADR 0047) and the merge queue's (ADR 0061), how work lands (ADR 0065). `worktrees.directory` too (#526):
     /// checking a repo out into `~/.claude/skills` would make its files user-level skills in every project. A panel's `props`
     /// (ADR 0058): they are input to a program that may already be approved.
     func removingTrustedOnlyKeys(file: String, issues: inout [ConfigIssue]) -> PercolatorConfig {
@@ -646,6 +661,14 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
         if mergeQueue?.landed != nil {
             report("mergeQueue.landed")
             copy.mergeQueue?.landed = nil
+        }
+        if landing?.method != nil {
+            report("landing.method")
+            copy.landing?.method = nil
+        }
+        if landing?.when != nil {
+            report("landing.when")
+            copy.landing?.when = nil
         }
         if env != nil {
             report("env")
@@ -713,6 +736,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
         if let command = worktrees?.teardown?.command { add("worktrees.teardown.command", command) }
         if let command = mergeQueue?.verify { add("mergeQueue.verify", command) }
         if let command = mergeQueue?.landed { add("mergeQueue.landed", command) }
+        if let method = landing?.method { add("landing.method", method) }
+        if let when = landing?.when { add("landing.when", when) }
         for (index, reference) in (sessions?.autoName?.references ?? []).enumerated() {
             if let resolve = reference.resolve { add("sessions.autoName.references.\(index).resolve", Self.displayed(argv: resolve)) }
         }
@@ -813,7 +838,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             mergeQueue: MergeQueueConfig(
                 verify: overlay.mergeQueue?.verify.flatMap(ResolvedWorktreeSetup.command) ?? mergeQueue?.verify,
                 landed: overlay.mergeQueue?.landed.flatMap(ResolvedWorktreeSetup.command) ?? mergeQueue?.landed,
-                updateProjectFolder: overlay.mergeQueue?.updateProjectFolder ?? mergeQueue?.updateProjectFolder)
+                updateProjectFolder: overlay.mergeQueue?.updateProjectFolder ?? mergeQueue?.updateProjectFolder),
+            landing: LandingConfig(method: overlay.landing?.method ?? landing?.method, when: overlay.landing?.when ?? landing?.when)
         )
     }
 }

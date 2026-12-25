@@ -40,6 +40,10 @@ public enum ProjectSettingKey: String, Codable, Sendable, CaseIterable, Hashable
     /// `.bool`: after a landing Percolator brings the project folder up to the target branch when that is safe (ADR 0063). Not
     /// trusted-only. Added in 237 (#1605).
     case mergeQueueUpdatesFolder = "mergeQueue.updateProjectFolder"
+    /// How finished work lands (a `LandingMethod`) and when (a `LandingMoment`), git projects only, `.string`, trusted-only in
+    /// the person's file (ADR 0065). Added in 239 (#1598).
+    case landingMethod = "landing.method"
+    case landingWhen = "landing.when"
 
     /// The worktree pool's keys (#750).
     public var isWorktreePoolKey: Bool {
@@ -63,13 +67,17 @@ public enum ProjectSettingKey: String, Codable, Sendable, CaseIterable, Hashable
     /// The merge queue's commands (#1591).
     public var isMergeQueueCommand: Bool { self == .mergeQueueVerify || self == .mergeQueueLanded }
 
-    /// The merge queue's keys: a repository file's value counts as the target branch has it, not as the folder does (ADR 0063).
-    public var isMergeQueueKey: Bool { isMergeQueueCommand || self == .mergeQueueUpdatesFolder }
+    /// How and when work lands (#1598, ADR 0065): the person's to choose, never an agent's.
+    public var isLandingChoice: Bool { self == .landingMethod || self == .landingWhen }
 
-    /// Keys that exist only in git projects: the pool's, the setup's, the merge queue's, `defaultWorkspace`, the compaction pair and
+    /// Everything about how work lands: a repository file's value counts as the target branch has it, not as the folder does
+    /// (ADR 0063).
+    public var isLandingKey: Bool { isMergeQueueCommand || self == .mergeQueueUpdatesFolder || isLandingChoice }
+
+    /// Keys that exist only in git projects: the pool's, the setup's, the landing ones, `defaultWorkspace`, the compaction pair and
     /// `autoResumeOnLimit`. Never in `ProjectUserSettings`.
     public var isGitOnly: Bool {
-        isWorktreePoolKey || isWorktreeSetupKey || isMergeQueueKey || self == .defaultWorkspace || self == .autoCompactAfter || self == .idleCompaction
+        isWorktreePoolKey || isWorktreeSetupKey || isLandingKey || self == .defaultWorkspace || self == .autoCompactAfter || self == .idleCompaction
             || self == .autoResumeOnLimit
     }
 }
@@ -520,7 +528,7 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
             case .imageSize: imageSize.map { .string($0) }
             case .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace, .autoCompactAfter, .idleCompaction, .autoResumeOnLimit,
                  .setupCommand, .setupWait, .setupCopy, .setupLink, .teardownCommand,
-                 .mergeQueueVerify, .mergeQueueLanded, .mergeQueueUpdatesFolder: nil
+                 .mergeQueueVerify, .mergeQueueLanded, .mergeQueueUpdatesFolder, .landingMethod, .landingWhen: nil
             }
         }
         set {
@@ -539,7 +547,7 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
             case .imageSize: imageSize = string
             case .icon, .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace, .autoCompactAfter, .idleCompaction, .autoResumeOnLimit,
                  .setupCommand, .setupWait, .setupCopy, .setupLink, .teardownCommand,
-                 .mergeQueueVerify, .mergeQueueLanded, .mergeQueueUpdatesFolder: break
+                 .mergeQueueVerify, .mergeQueueLanded, .mergeQueueUpdatesFolder, .landingMethod, .landingWhen: break
             }
         }
     }

@@ -119,14 +119,20 @@ public struct MergeQueueUpdateFolderParams: Codable, Hashable, Sendable {
     }
 }
 
-/// The `mergeQueue` settings of one config file, the commands as they would run. Untrusted text.
+/// The landing settings (`mergeQueue`, `landing`) of one config file, the commands as they would run. Untrusted text.
 public struct MergeQueueCommands: Codable, Hashable, Sendable {
     public var verify: String?
     public var landed: String?
     /// `mergeQueue.updateProjectFolder` (237).
     public var updatesProjectFolder: Bool?
+    /// `landing.method` and `landing.when` as `LandingMethod(setting:)` and `LandingMoment(setting:)` read them (239). A shared
+    /// `finished` never applies by itself.
+    public var method: String?
+    public var when: String?
 
-    public init(verify: String? = nil, landed: String? = nil, updatesProjectFolder: Bool? = nil) {
+    public init(verify: String? = nil, landed: String? = nil, updatesProjectFolder: Bool? = nil, method: String? = nil, when: String? = nil) {
+        self.method = method
+        self.when = when
         self.verify = verify
         self.landed = landed
         self.updatesProjectFolder = updatesProjectFolder
@@ -183,14 +189,18 @@ public struct MergeQueueConsentRequest: Codable, Hashable, Sendable, Identifiabl
     public var landed: String?
     /// The approval in force, when this asks for another command or target.
     public var replaces: MergeQueueConsent?
+    /// The project hasn't said how work lands (239, ADR 0065): the answer names a `method`, and the values above are approved
+    /// only with `queue`. Omitted when false.
+    public var asksMethod: Bool?
     /// The session whose submission raised it.
     public var sessionID: SessionID
     public var requestedAt: Date
 
     public init(
         id: String, destination: MergeQueueDestination, verify: String?, isConfigured: Bool = false, landed: String? = nil,
-        replaces: MergeQueueConsent? = nil, sessionID: SessionID, requestedAt: Date
+        replaces: MergeQueueConsent? = nil, asksMethod: Bool = false, sessionID: SessionID, requestedAt: Date
     ) {
+        self.asksMethod = asksMethod ? true : nil
         self.id = id
         self.destination = destination
         self.verify = verify
@@ -256,6 +266,8 @@ public struct QueuedLanding: Codable, Hashable, Sendable, Identifiable {
             case conflict, setup, verify, stalled, rejected
             /// The person said no to the consent request.
             case declined
+            /// The project doesn't land work through the queue, or its agent has the choice to commit first (239).
+            case method
             case unknown
 
             public init(from decoder: any Decoder) throws {
@@ -434,8 +446,18 @@ public struct MergeQueueConsentAnswerParams: Codable, Hashable, Sendable {
     /// With `allow`: the request's `landed` as it was shown (236). Missing where the request has one, the answer is refused
     /// `invalidRequest`: its app never showed it.
     public var landed: String?
+    /// With `allow`, only where the request `asksMethod` (239): how work lands from now on, stored as the person's setting. Nil
+    /// there (an older app): the queue, with nothing stored. With another method nothing is approved.
+    public var method: LandingMethod?
+    /// The choice is for everyone: the asking agent is told to commit it too. Omitted when false.
+    public var shares: Bool?
 
-    public init(projectID: ProjectID, requestID: String, allow: Bool, verify: String? = nil, landed: String? = nil) {
+    public init(
+        projectID: ProjectID, requestID: String, allow: Bool, verify: String? = nil, landed: String? = nil, method: LandingMethod? = nil,
+        shares: Bool = false
+    ) {
+        self.method = method
+        self.shares = shares ? true : nil
         self.projectID = projectID
         self.requestID = requestID
         self.allow = allow

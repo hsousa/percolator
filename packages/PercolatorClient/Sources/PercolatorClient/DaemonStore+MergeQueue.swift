@@ -7,6 +7,9 @@ extension DaemonStore {
     /// Whether the connected daemon has merge queues: UI hides them otherwise.
     public var supportsMergeQueue: Bool { supports(method: "mergeQueue.pause") }
 
+    /// Whether the connected daemon's projects say how their work lands (#1598).
+    public var supportsLanding: Bool { (peerProtocol ?? ProtocolVersion.current) >= ProtocolVersion.landing }
+
     /// A project's queue; nil while it never used one.
     public func mergeQueue(of project: ProjectID) -> ProjectMergeQueue? { mergeQueues[project] }
 
@@ -51,11 +54,13 @@ extension DaemonStore {
 
     /// Allows exactly what `request` shows, with `verify` as the person left it (nil or blank: land without checks). A
     /// configured command (`isConfigured`) and the one after landing go back as they are. `notFound`: the request
-    /// changed since; show the new one.
-    public func allowMergeQueue(_ project: ProjectID, request: MergeQueueConsentRequest, verify: String?) async throws {
+    /// changed since; show the new one. `method`, `shares`: `MergeConsentAnswer.allow`.
+    public func allowMergeQueue(
+        _ project: ProjectID, request: MergeQueueConsentRequest, verify: String?, method: LandingMethod? = nil, shares: Bool = false
+    ) async throws {
         let command = request.isConfigured ? request.verify : verify.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
         try await sendToQueue(.mergeQueueAnswerConsent(
-            MergeQueueConsentAnswerParams(projectID: project, requestID: request.id, allow: true, verify: command, landed: request.landed)))
+            MergeQueueConsentAnswerParams(projectID: project, requestID: request.id, allow: true, verify: command, landed: request.landed, method: method, shares: shares)))
     }
 
     /// The submissions that wait for the answer go back to their sessions.

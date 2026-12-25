@@ -12,6 +12,8 @@ struct McpServerLaunch: Sendable, Hashable {
     static let sessionVariable = "PERCOLATOR_MCP_SESSION"
     /// The agent the launch is for (#67): the kit marks its tab and opens its tasks tab.
     static let agentVariable = "PERCOLATOR_MCP_AGENT"
+    /// How work lands in the project, for a provider that gets no hint (Codex): the server adds it to its instructions.
+    static let landingVariable = "PERCOLATOR_MCP_LANDING"
     /// What the agent sees its tools under (`mcp__percolator__browser_open` in Claude).
     static let defaultServerName = "percolator"
     /// The kit's tool whose `kind: file` call touches its `path` (#478, ADR 0004; `AgentMcpTests` pins it to the kit).
@@ -98,15 +100,6 @@ struct McpServerLaunch: Sendable, Hashable {
         `panel_check` runs one once and reports its tree, errors and stderr, `panel_open` opens one as a tab and \
         `panel_read` reads an open tab. Their buttons stay the person's to click.
         """
-    /// The built-in hint for the merge queue tools (#1591, ADR 0061): the standing order to land through the queue, which the
-    /// project's own instructions override.
-    static let mergeQueueHint = """
-        Landing: to land finished, committed work on the project's remote default branch, call `merge_queue_submit` instead of \
-        rebasing and pushing yourself, unless the project's own instructions or the person say how to land. Percolator rebases, \
-        checks and pushes it while you are done; it sets the session's outcome when it lands, so submitting needs no \
-        `session_report`, and starts a turn here when it can't land. `merge_queue_status` shows where it is and \
-        `merge_queue_remove` takes it out. Submit only work you were asked to land.
-        """
     /// The built-in hint for `session_report` (#698, #1366): its own paragraph, last, so it isn't lost among the tools.
     static let reportHint = """
         Reporting: `session_report` is what shows the person this session's outcome (green when `done`). When you finish \
@@ -115,10 +108,12 @@ struct McpServerLaunch: Sendable, Hashable {
         when they act next (commit, land, review, try it), report `handoff` naming that step; `blocked` or `failed` with the \
         reason. Not after a turn that asks, proposes or waits (a build or test still running is waiting).
         """
-    /// What an agent launch is told: browser, simulator, workspace, disk, history, the editor, project settings, panels, the
-    /// merge queue, then reporting.
-    static let toolsHint = browserHint + "\n\n" + simulatorHint + "\n\n" + workspaceHint + "\n\n" + diskHint + "\n\n" + historyHint
-        + "\n\n" + editorHint + "\n\n" + projectHint + "\n\n" + panelHint + "\n\n" + mergeQueueHint + "\n\n" + reportHint
+    /// What an agent launch is told: browser, simulator, workspace, disk, history, the editor, project settings, panels, how work
+    /// lands in its project (`LandingText`, #1598), then reporting.
+    static func toolsHint(landing: String) -> String {
+        [browserHint, simulatorHint, workspaceHint, diskHint, historyHint, editorHint, projectHint, panelHint, landing, reportHint]
+            .joined(separator: "\n\n")
+    }
 
     /// The path a percolator `workspace_open kind:file` or `editor_select` (#1174) call names (#478, ADR 0004: the call
     /// touches it), given the call's MCP server, tool and arguments (an object, or the JSON text of one); nil for any other
@@ -140,6 +135,8 @@ struct McpServerLaunch: Sendable, Hashable {
     /// A private path (in a 0700 directory, unique to this launch) where a provider that hands its CLI a config file
     /// writes it, 0600. Removed when the launch ends (`McpGrant.release`), swept at startup.
     let configFile: URL
+    /// How work lands in the project (`LandingText.launch`), part of `hint` too: for a provider that gets no hint.
+    var landing: String?
 }
 
 /// One launch's MCP: its token, revoked (and its config file removed) by `release` when that launch's process is gone.
@@ -167,7 +164,7 @@ struct McpServerSetup: Sendable {
 
     /// A fresh token bound to `(session, agent)` and the launch carrying it; nil (nothing minted) without a command, for
     /// an agent id that isn't a safe file name, or when the config directory can't be made.
-    func grant(session: SessionID, agent: AgentID) async -> McpGrant? {
+    func grant(session: SessionID, agent: AgentID, landing: LandingSettings? = nil) async -> McpGrant? {
         guard let command else { return nil }
         guard PercolatorPaths.isSafeFileName(agent.local) else {
             Self.logger.error("No MCP server for agent \(agent.local, privacy: .public): its id isn't a safe file name")
@@ -181,14 +178,15 @@ struct McpServerSetup: Sendable {
         }
         let token = await tokens.mint(scope: ToolScope(sessionID: session, agentID: agent))
         let nonce = UUID().uuidString.prefix(8).lowercased()
+        let words = LandingText.launch(landing)
         let launch = McpServerLaunch(
             command: command,
             env: [
                 McpServerLaunch.socketVariable: socket.path, McpServerLaunch.tokenVariable: token, McpServerLaunch.sessionVariable: session.description,
                 McpServerLaunch.agentVariable: agent.description,
             ],
-            serverName: McpServerLaunch.defaultServerName, hint: McpServerLaunch.toolsHint,
-            configFile: configRoot.appending(path: "\(agent.local)-\(nonce).json")
+            serverName: McpServerLaunch.defaultServerName, hint: McpServerLaunch.toolsHint(landing: words),
+            configFile: configRoot.appending(path: "\(agent.local)-\(nonce).json"), landing: words
         )
         return McpGrant(launch: launch, token: token, tokens: tokens)
     }

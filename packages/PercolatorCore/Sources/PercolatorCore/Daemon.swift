@@ -442,6 +442,7 @@ public final class Daemon: Sendable {
         let keepAwake = powerAssertion.map { Self.makeKeepAwake(assertion: $0, clock: keepAwakeClock, hub: hub, store: store, slots: slots) }
         let mergeQueue = await Self.makeMergeQueue(
             manager: manager, database: database, paths: paths, registry: registry, slots: slots, keepAwake: keepAwake, notifier: notifier, panels: panels)
+        await agents.setLanding { [weak mergeQueue] in await mergeQueue?.landing(of: $0) }
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews, fullDiskAccess: fullDiskAccess,

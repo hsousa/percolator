@@ -98,6 +98,15 @@ A project's `.claude/settings.json` and `.mcp.json` are approved on their own. P
 
 `setup.copy` and `setup.link` work only on files inside the project folder.
 
+## Landing
+
+`landing`: how and when agents [land finished work](/percolator/docs/guides/merge-queue/#choose-how-work-lands). The shared file's values are read from the branch work lands on. In your own `.percolator.local.json` they need trust. In the app they are in the project's settings, under **Landing**. You can also set them for all projects in the global file.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `method` | `"queue"`, `"pullRequest"` or `"none"` | Through the merge queue, through a pull request the agent opens, or left to you. Unset, the first landing asks. A value Percolator doesn't know counts as `none`. |
+| `when` | `"asked"` or `"finished"` | Land when you ask, or once the work is finished and checked. `asked` by default. `finished` in the shared file only suggests it: each person turns it on for themselves. |
+
 ## Merge queue
 
 `mergeQueue`: how the project's [merge queue](/percolator/docs/guides/merge-queue/) checks work and what follows a landing. `verify` and `landed` are commands and need your approval. The shared file's values are read from the branch work lands on, as it is on the remote, never from your project folder or a session's branch. In the app they are in the project's settings, under **Merge Queue**.

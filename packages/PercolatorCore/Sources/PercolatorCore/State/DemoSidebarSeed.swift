@@ -199,7 +199,7 @@ enum DemoSidebarSeed {
             ProjectMergeQueue(
                 projectID: ProjectID(host: host, local: "demo-queue-first"),
                 request: MergeQueueConsentRequest(
-                    id: "demo-request", destination: main, verify: "make test", sessionID: session("queue-first", 0), requestedAt: now),
+                    id: "demo-request", destination: main, verify: "make test", asksMethod: true, sessionID: session("queue-first", 0), requestedAt: now),
                 entries: [entry("queue-first", 0, held: true)]),
         ]
     }

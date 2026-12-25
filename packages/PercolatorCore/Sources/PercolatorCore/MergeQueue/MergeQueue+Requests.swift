@@ -23,21 +23,24 @@ extension MergeQueue {
         repeat {
             republish.remove(id)
             let settings = await settings(id)
+            // Without an approval there may still be a branch that says how work lands.
+            var shared: MergeQueueCommands?
+            if queues[id]?.record.consent == nil, queues[id]?.isUsed == true, host.approvalOverride == nil { shared = await landing(of: id)?.shared }
             let isShown = await manager.store.hasMergeQueue(id)
             // One paused and resumed before any use is shown once more, or it stays paused on every client.
             guard let queue = queues[id], queue.isUsed || isShown, !isClosed else { break }
-            await manager.store.setMergeQueue(view(queue, of: id, settings))
+            await manager.store.setMergeQueue(view(queue, of: id, settings, shared: shared))
         } while republish.contains(id)
         publishing.remove(id)
     }
 
-    private func view(_ queue: ProjectQueue, of id: ProjectID, _ settings: SettingsByTarget) -> ProjectMergeQueue {
+    private func view(_ queue: ProjectQueue, of id: ProjectID, _ settings: SettingsByTarget, shared: MergeQueueCommands?) -> ProjectMergeQueue {
         let (live, past) = Self.ordered(queue.entries)
         return ProjectMergeQueue(
             projectID: id, pause: queue.record.pause.map(Self.shown), consent: queue.record.consent.map { $0.shown(settings[$0.target]) },
             request: consentRequest(queue, settings), entries: live.map(\.shown),
             recent: past.prefix(ProjectMergeQueue.maxRecent).map(\.shown),
-            shared: queue.record.consent.flatMap { settings[$0.target]?.shared },
+            shared: queue.record.consent.map { settings[$0.target]?.shared } ?? shared,
             folder: queue.record.consent.flatMap { _ in folders[id]?.shown })
     }
 

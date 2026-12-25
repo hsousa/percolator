@@ -53,6 +53,13 @@ import PercolatorProtocol
             projectID: session.projectID, key: .permissionMode, user: .set(.string("plan"))
         )))
         #expect(Self.isApprovable(mode))
+        // #1598: how and when work lands; adopting, removing and sharing too.
+        let name = try #require(await rig.f.store.project(session.projectID)?.name)
+        for key in [ProjectSettingKey.landingMethod, .landingWhen] {
+            let landing = await rig.handler.personOnly(.projectUpdateSetting(UpdateProjectSettingParams(
+                projectID: session.projectID, key: key, user: .remove)))
+            #expect(landing == .approvable(summary: "Change how work in “\(name)” lands"))
+        }
         let model = await rig.handler.personOnly(.projectUpdateSetting(UpdateProjectSettingParams(
             projectID: session.projectID, key: .model, user: .set(.string("opus"))
         )))

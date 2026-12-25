@@ -8,11 +8,12 @@ import PercolatorMCPKit
 // A client that hung up must not kill the process mid-write with SIGPIPE: the write fails and the next read sees EOF.
 signal(SIGPIPE, SIG_IGN)
 
-let context = MCPLaunch.context(environment: ProcessInfo.processInfo.environment) { message in
+let environment = ProcessInfo.processInfo.environment
+let context = MCPLaunch.context(environment: environment) { message in
     FileHandle.standardError.write(Data("percolator-mcp: \(message)\n".utf8))
 }
 let output = StdioLineWriter(handle: .standardOutput)
-let server = MCPServer(registry: MCPLaunch.registry, context: context)
+let server = MCPServer(registry: MCPLaunch.registry, context: context, landing: environment[MCPLaunch.landingVariable])
 await server.run(input: StdioLineWriter.lines(from: .standardInput)) { line in
     await output.write(line)
 }

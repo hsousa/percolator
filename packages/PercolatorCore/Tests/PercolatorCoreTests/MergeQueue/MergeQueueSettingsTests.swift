@@ -55,7 +55,7 @@ import Testing
         let session = try await f.rootSession(in: project.id, named: "a")
         _ = try await f.manager.agentProjectSettings(session: session.id, changes: [key: .set(.bool(false))], shared: false)
         #expect(await f.store.project(project.id)?.settings?[key] == ProjectSettingEntry(user: .bool(false), inherited: .bool(true)))
-        #expect(await f.manager.landingSettings(project.id, files: [MergeQueueConfig(updateProjectFolder: true)])?.updatesProjectFolder == false)
+        #expect(await f.manager.landingSettings(project.id, files: [LandingFile(mergeQueue: MergeQueueConfig(updateProjectFolder: true))])?.updatesProjectFolder == false)
         let shared = try await f.update(project, key, user: .remove, shared: .set(.bool(false)))
         #expect(shared.settings?[key] == ProjectSettingEntry(shared: .bool(false), sharedApplied: false, inherited: .bool(true)))
         #expect(await f.manager.landingSettings(project.id, files: [])?.updatesProjectFolder == true)

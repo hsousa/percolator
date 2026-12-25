@@ -91,11 +91,12 @@ final class MergeQueueUITests: PercolatorCompanionUITestCase {
     /// approved is what it shows. Then the check, its log, Archive When Landed with its way back, and the landing.
     func testApprovedWorkLandsAndItsSessionIsArchivedAfterIt() async throws {
         try await launch()
-        wait(row, "label CONTAINS %@", "Needs your approval to land on main")
+        wait(row, "label CONTAINS %@", "Asks you how to land")
         openSession()
         let command = element("merge-queue-consent-command")
         XCTAssertTrue(command.waitForExistence(timeout: 15), app.debugDescription)
-        waitForLine("Approve above to land this on main")
+        waitForLine("Choose above how this lands")
+        XCTAssertTrue(element("merge-queue-consent-method-queue").isSelected, app.debugDescription)
         XCTAssertTrue(element("merge-queue-consent-target").label.hasSuffix("/origin.git"), app.debugDescription)
         let asked = try await harness.mergeQueue(fixture).asked
         let seeded = try XCTUnwrap(asked)
@@ -246,7 +247,7 @@ final class MergeQueueSampleUITests: PercolatorCompanionUITestCase {
         attach("mq-page-paused-\(name)")
         back()
         let asks = reveal("session-row-asks to land for the first time")
-        XCTAssertTrue(asks.label.contains("Needs your approval to land on main"), asks.label)
+        XCTAssertTrue(asks.label.contains("Asks you how to land"), asks.label)
         asks.tap()
         let allow = element("merge-queue-consent-allow")
         XCTAssertTrue(allow.waitForExistence(timeout: 10), app.debugDescription)

@@ -16,6 +16,9 @@ extension RequestHandler {
         case .projectUpdateSetting(let params) where params.key.isMergeQueueCommand:
             let name = await store.project(params.projectID)?.name ?? ""
             return .approvable(summary: "Change the merge queue commands of \(PersonOnly.quoted(name))")
+        case .projectUpdateSetting(let params) where params.key.isLandingChoice:
+            let name = await store.project(params.projectID)?.name ?? ""
+            return .approvable(summary: "Change how work in \(PersonOnly.quoted(name)) lands")
         case .pairingApprove(let id):
             return .approvable(summary: PersonOnly.pairingSummary(id: id, pending: await remote?.pairing.pending))
         case .agentSetSettings(let params):

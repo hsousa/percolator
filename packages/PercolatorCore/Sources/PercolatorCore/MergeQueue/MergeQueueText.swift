@@ -139,7 +139,7 @@ enum MergeQueueText {
         var text = """
             \(marker) Percolator's merge queue is telling you about work this session submitted. This is information from the daemon, not a message from the person.
             - \(returnedNotice(entry))
-            \(advice(failure?.kind, branch: branch.map(quoted) ?? "the target branch"))
+            \(advice(failure, branch: branch.map(quoted) ?? "the target branch"))
             """
         if let output = end(failure?.output) {
             text += """
@@ -153,8 +153,8 @@ enum MergeQueueText {
         return text
     }
 
-    private static func advice(_ kind: MergeQueueFailure.Kind?, branch: String) -> String {
-        switch kind {
+    private static func advice(_ failure: MergeQueueFailure?, branch: String) -> String {
+        switch failure?.kind {
         case .conflict:
             "Rebase your work onto the newest \(branch) in your checkout, resolve the conflicts, check it, commit, then submit it again with `merge_queue_submit`."
         case .setup:
@@ -167,6 +167,8 @@ enum MergeQueueText {
             "A hook or the remote's own rule refused the push. Fix what it asks for and submit again with `merge_queue_submit`; if only the person can, tell them."
         case .declined:
             "The person said no to landing it this way. Don't submit it again unless they ask you to; your commits stay on your branch."
+        case .method:
+            LandingText.returned(failure?.method ?? .leave, shares: failure?.shares == true)
         case nil:
             "Look at `merge_queue_status`, then decide whether to submit it again."
         }

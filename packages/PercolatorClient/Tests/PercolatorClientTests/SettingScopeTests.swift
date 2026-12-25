@@ -137,6 +137,7 @@ struct SettingScopeTests {
             .teardownCommand: "settings-scope-worktrees-teardown-command",
             .mergeQueueVerify: "settings-scope-mergeQueue-verify", .mergeQueueLanded: "settings-scope-mergeQueue-landed",
             .mergeQueueUpdatesFolder: "settings-scope-mergeQueue-updateProjectFolder",
+            .landingMethod: "settings-scope-landing-method", .landingWhen: "settings-scope-landing-when",
         ]
         #expect(expected.count == ProjectSettingKey.allCases.count)
         for key in ProjectSettingKey.allCases {

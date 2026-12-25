@@ -150,12 +150,12 @@ import PercolatorProtocol
             .mergeQueueAnswerConsent(MergeQueueConsentAnswerParams(projectID: Self.project.id, requestID: "r1", allow: false)),
         ])
         #expect(first?.isBehindAnother == false && store.mergeConsent(for: Self.id("c")) == nil)
-        if let first { store.mergeConsentDrafts[first.id] = "make test" }
+        if let first { store.mergeConsentDrafts[first.id].verify = "make test" }
         store.mergeQueues = [Self.project.id: Self.queue([Self.entry("a", "a", held: true)], request: Self.request("r1", "a"))]
-        #expect(first.flatMap { store.mergeConsentDrafts[$0.id] } == "make test", "kept while the same is asked")
+        #expect(first.flatMap { store.mergeConsentDrafts[$0.id].verify } == "make test", "kept while the same is asked")
         store.mergeQueues = [Self.project.id: Self.queue([Self.entry("a", "a", held: true)], request: Self.request("r2", "a"))]
         #expect(store.mergeConsent(for: Self.id("a"))?.id != first?.id)
-        #expect(first.flatMap { store.mergeConsentDrafts[$0.id] } == nil, "another request starts from its own command")
+        #expect(first.flatMap { store.mergeConsentDrafts[$0.id].verify } == nil, "another request starts from its own command")
         store.mergeQueues = [Self.project.id: Self.queue([])]
         #expect(store.mergeConsent(for: Self.id("a")) == nil)
         await store.stop()
@@ -301,6 +301,79 @@ import PercolatorProtocol
         #expect(settings(nil, branch: onBranchOff).updatesFolderWrite(true) == write(.set(.bool(true))))
         let globalOff = settings(ProjectSettingEntry(inherited: .bool(false)), branch: MergeQueueCommands())
         #expect(!globalOff.updatesProjectFolder && globalOff.updatesFolderWrite(true) == write(.set(.bool(true))))
+    }
+
+    private static func landing(
+        _ entries: [ProjectSettingKey: ProjectSettingEntry], branch: MergeQueueCommands? = nil, consented: Bool = false
+    ) -> MergeQueueSettings {
+        var project = Fixtures.project("p")
+        project.settings = ProjectSettings(entries: entries)
+        let consent = MergeQueueConsent(
+            destination: MergeQueueDestination(remote: "origin", url: "u", branch: "main"), verify: nil, approvedAt: Date(timeIntervalSince1970: 0))
+        return MergeQueueSettings(project: project, queue: ProjectMergeQueue(projectID: project.id, consent: consented ? consent : nil, shared: branch))
+    }
+
+    /// #1598: the person's own, the branch's, the global one, an approved queue; else the first landing asks.
+    @Test func howWorkLandsComesFromTheFirstThatSaysSo() {
+        let own = ProjectSettingEntry(user: .string("none"), userApplied: true, shared: .string("queue"), inherited: .string("pullRequest"))
+        let shared = ProjectSettingEntry(shared: .string("queue"), inherited: .string("pullRequest"))
+        #expect(Self.landing([:]).method == nil && Self.landing([:], consented: true).method == .queue)
+        #expect(Self.landing([.landingMethod: own]).method == .leave && Self.landing([.landingMethod: shared]).method == .queue)
+        #expect(Self.landing([.landingMethod: shared], branch: MergeQueueCommands()).method == .pullRequest, "not on the branch yet")
+        #expect(Self.landing([.landingMethod: shared], branch: MergeQueueCommands(method: "none")).method == .leave)
+        var withheld = own
+        withheld.userApplied = false
+        #expect(Self.landing([.landingMethod: withheld]).method == .queue && Self.landing([.landingMethod: withheld]).isWithheld(.landingMethod))
+        #expect(Self.landing([.landingMethod: shared], branch: MergeQueueCommands(), consented: true).branchDifference(.landingMethod)
+            == .init(branch: "main", value: nil, isPending: true))
+        #expect(Self.landing([:], branch: MergeQueueCommands(method: "none"), consented: true).branchDifference(.landingMethod)?.value == "Leave It to Me")
+    }
+
+    @Test func pickingHowWorkLandsKeepsItAsThePersons() {
+        func write(_ change: SettingChange) -> SettingWrite { SettingWrite(key: .landingMethod, user: change) }
+        let none = Self.landing([:]), consented = Self.landing([:], consented: true)
+        #expect(none.methods == [nil, .queue, .pullRequest, .leave] && consented.methods == [.queue, .pullRequest, .leave])
+        #expect(none.methodWrite(.queue) == write(.set(.string("queue"))) && none.methodWrite(nil) == nil && consented.methodWrite(.queue) == nil)
+        let own = Self.landing([.landingMethod: ProjectSettingEntry(user: .string("none"), userApplied: true)], branch: MergeQueueCommands(method: "pullRequest"))
+        #expect(own.methodWrite(.pullRequest) == write(.remove) && own.methodWrite(.queue) == write(.set(.string("queue"))))
+    }
+
+    /// The folder's file may not be on the branch: a pick is kept as the person's, and never hides a global `finished`.
+    @Test func whileTheBranchIsntKnownAPickIsAlwaysStored() {
+        let moment = ProjectSettingEntry(user: .string("finished"), userApplied: true, shared: .string("asked"), inherited: .string("finished"))
+        #expect(Self.landing([.landingWhen: moment]).momentWrite(.asked) == SettingWrite(key: .landingWhen, user: .set(.string("asked"))))
+        #expect(Self.landing([.landingWhen: ProjectSettingEntry(shared: .string("asked"), inherited: .string("finished"))]).moment == .finished)
+        let method = ProjectSettingEntry(user: .string("none"), userApplied: true, shared: .string("queue"))
+        #expect(Self.landing([.landingMethod: method]).methodWrite(.queue) == SettingWrite(key: .landingMethod, user: .set(.string("queue"))))
+    }
+
+    /// Moving the shared `finished` to the person's file would turn it on.
+    @Test func aSharedLandingChoiceIsntMovedToThePerson() {
+        for key in [ProjectSettingKey.landingWhen, .landingMethod] {
+            let scope = SettingScope(settings: ProjectSettings(entries: [key: ProjectSettingEntry(shared: .string("finished"))], sharedAvailable: true), key: key)
+            #expect(scope.menuActions == [.useShared, .resetToDefault] && scope.write(for: .useUser) == nil)
+        }
+    }
+
+    @Test func everyChoiceHasItsOwnTitle() {
+        #expect(LandingMethod.allCases.map(\.title) == ["Merge Queue", "Pull Request", "Leave It to Me"])
+        #expect(LandingMoment.allCases.map(\.title) == ["When I Ask", "When It’s Finished"])
+    }
+
+    /// A shared `finished` is a suggestion: picking it stores the person's own.
+    @Test func finishedTakesThePersonsWord() {
+        func write(_ change: SettingChange) -> SettingWrite { SettingWrite(key: .landingWhen, user: change) }
+        let shared = Self.landing([.landingWhen: ProjectSettingEntry(shared: .string("finished"))])
+        #expect(shared.moment == .asked && shared.suggestsFinished && shared.momentWrite(.finished) == write(.set(.string("finished"))))
+        let on = Self.landing([.landingWhen: ProjectSettingEntry(user: .string("finished"), userApplied: true)], branch: MergeQueueCommands(when: "finished"))
+        #expect(on.moment == .finished && !on.suggestsFinished && on.momentWrite(.asked) == write(.remove))
+        let declined = Self.landing([.landingWhen: ProjectSettingEntry(user: .string("asked"), userApplied: true, shared: .string("finished"))])
+        #expect(declined.moment == .asked && !declined.suggestsFinished)
+        let global = ProjectSettingEntry(inherited: .string("finished"))
+        #expect(Self.landing([.landingWhen: global]).moment == .finished && Self.landing([.landingWhen: global]).momentWrite(.asked) == write(.set(.string("asked"))))
+        #expect(Self.landing([.landingWhen: global], branch: MergeQueueCommands(when: "asked")).moment == .asked)
+        #expect(Self.landing([.landingWhen: ProjectSettingEntry(shared: .string("finished"))], branch: MergeQueueCommands(), consented: true)
+            .branchDifference(.landingWhen) == nil)
     }
 
     /// Only the person's own file waits for the trust sheet.

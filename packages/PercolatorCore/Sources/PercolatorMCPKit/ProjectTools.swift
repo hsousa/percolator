@@ -24,7 +24,8 @@ public enum ProjectTools {
             answer says so. mergeQueue.verify and mergeQueue.landed are the merge queue's check and after-landing commands: the \
             person confirms every change to them, and a shared one applies only once it is on the branch work lands on (commit it \
             and land it), where the person approves it with the next submission. mergeQueue.updateProjectFolder (true/false) says whether the project folder \
-            is brought up to that branch after a landing; it needs no approval. agent.permissionMode is the person's: ask them to change it in Settings.
+            is brought up to that branch after a landing; it needs no approval. landing.method (queue, pullRequest or none) and landing.when \
+            (asked or finished) say how and when agents land work; they and agent.permissionMode are the person's: ask them to change them in Settings.
             """,
         inputSchema: SimulatorTools.schema([
             "set": .object([
@@ -118,7 +119,7 @@ public enum ProjectTools {
         let settings = project.settings ?? ProjectSettings()
         let withheld = ProjectSettingKey.allCases.filter { key in
             let entry = settings[key]
-            if key.isMergeQueueKey { return entry.user != nil && !entry.userApplied && !settings.localFileTracked }
+            if key.isLandingKey { return entry.user != nil && !entry.userApplied && !settings.localFileTracked }
             return (entry.user != nil && !entry.userApplied) || (entry.shared != nil && !entry.sharedApplied)
         }
         if !withheld.isEmpty {
@@ -138,7 +139,7 @@ public enum ProjectTools {
     }
 
     static func line(_ key: ProjectSettingKey, _ entry: ProjectSettingEntry, localTracked: Bool = false) -> String {
-        if key.isMergeQueueKey { return queueLine(key, entry, localTracked: localTracked) }
+        if key.isLandingKey { return queueLine(key, entry, localTracked: localTracked) }
         var line = "- \(key.rawValue): "
         if let user = entry.user, entry.userApplied {
             line += "\(text(user)) (user)"

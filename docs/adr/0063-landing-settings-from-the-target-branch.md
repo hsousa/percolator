@@ -1,6 +1,6 @@
 # 0063. Landing settings come from the target branch, and the project folder follows it
 
-- Status: Accepted; amends 0061
+- Status: Accepted; amends 0061; amended by 0065
 - Issue: #1600, #1605
 
 ## Context

@@ -43,6 +43,8 @@ public struct PaletteSettingsPane: Hashable, Sendable {
     /// The host's sessions (any status: plugins pick).
     func sessions(on host: HostRef) -> [Session]
     func projects(on host: HostRef) -> [Project]
+    /// The host's spaces (#1581); nil with fewer than two, or where the app doesn't show them.
+    func spaces(on host: HostRef) -> PaletteSpaces?
     /// `agent` of `session` (#1318); nil while the host isn't connected or the agent is gone.
     func agent(_ agent: AgentID, in session: Session, on host: HostRef) -> PaletteAgent?
     /// The providers whose host defaults can be set, in the host's order.
@@ -103,6 +105,10 @@ public struct PaletteCapabilities: OptionSet, Hashable, Sendable {
     func forkSession(_ session: SessionID, on host: HostRef) -> PalettePage?
     /// Add Project's page on `host` (its host first), pushed in this palette (#916); nil = nothing to show.
     func addProject(on host: HostRef) -> PalettePage?
+    /// Shows `space` (its host first) in this window (#1581).
+    func showSpace(_ space: SpaceID, on host: HostRef)
+    /// Moves `project` to the end of `space` (#1581); a refusal shows as the app's error.
+    func moveProject(_ project: ProjectID, to space: SpaceID, on host: HostRef)
     func openProjectSettings(of project: ProjectID, on host: HostRef)
     /// Archive, after the palette's confirm step (the app's own refusal dialogs still apply).
     func archive(session: SessionID, on host: HostRef)

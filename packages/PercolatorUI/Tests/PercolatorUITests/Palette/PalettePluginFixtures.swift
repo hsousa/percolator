@@ -10,10 +10,20 @@ enum PaletteFixtures {
     static let studioID = HostID(rawValue: "studio")
     static let hosts = [PaletteHost(ref: .local, name: "This Mac"), PaletteHost(ref: studio, name: "Studio")]
 
-    static func context(session: SessionID? = nil, scope: PaletteHostScope? = nil) -> PaletteContext {
-        var context = PaletteContext(windowHost: .local, hosts: hosts, session: session)
+    static func context(session: SessionID? = nil, project: ProjectID? = nil, scope: PaletteHostScope? = nil) -> PaletteContext {
+        var context = PaletteContext(windowHost: .local, hosts: hosts, session: session, project: project)
         if let scope { context.hostScope = scope }
         return context
+    }
+
+    /// Home, then Work: each project (its local id) in the space given.
+    static func spaces(_ projects: [String: String], host: HostID = localID, shown: String? = "home") -> PaletteSpaces? {
+        let ids = ["home", "work"].map { SpaceID(host: host, local: $0) }
+        let layout = SidebarLayout(
+            entries: projects.keys.sorted().map { .project(ProjectID(host: host, local: $0)) },
+            spaces: zip(ids, ["Home", "Work"]).map { SidebarSpace(id: $0, name: $1) },
+            projectSpaces: Dictionary(uniqueKeysWithValues: projects.map { (ProjectID(host: host, local: $0), SpaceID(host: host, local: $1)) }))
+        return PaletteSpaces(layout: layout, shown: shown.map { SpaceID(host: host, local: $0) })
     }
 
     static func project(_ local: String, name: String, host: HostID = localID, path: String = "/Users/me/Code/app") -> Project {
@@ -49,6 +59,8 @@ enum PaletteFixtures {
 
     func sessions(on host: HostRef) -> [Session] { sessions[host] ?? [] }
     func projects(on host: HostRef) -> [Project] { projects[host] ?? [] }
+    var spaces: [HostRef: PaletteSpaces] = [:]
+    func spaces(on host: HostRef) -> PaletteSpaces? { spaces[host] }
     func agent(_ agent: AgentID, in session: Session, on host: HostRef) -> PaletteAgent? { agents[agent] }
     func agentDefaults(on host: HostRef) -> [PaletteAgentDefaults] { defaults[host] ?? [] }
 
@@ -100,6 +112,8 @@ enum PaletteFixtures {
         log.append("add-project \(host.rawValue)")
         return nil
     }
+    func showSpace(_ space: SpaceID, on host: HostRef) { log.append("show-space \(space) \(host.rawValue)") }
+    func moveProject(_ project: ProjectID, to space: SpaceID, on host: HostRef) { log.append("move \(project) to \(space) \(host.rawValue)") }
     func openProjectSettings(of project: ProjectID, on host: HostRef) { log.append("project-settings \(project)") }
     func archive(session: SessionID, on host: HostRef) { log.append("archive \(session)") }
     func stopSession(_ session: SessionID, on host: HostRef) { log.append("stop \(session) \(host.rawValue)") }

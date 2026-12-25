@@ -47,6 +47,19 @@ import Testing
         #expect(state.shownSpace(in: Self.layout) == Self.play)
     }
 
+    /// #1581: a swipe or a mouse button goes one space on and stops at the ends.
+    @Test func theAdjacentSpaceStopsAtTheEnds() {
+        var state = ClientSceneState()
+        #expect(state.adjacentSpace(1, in: Self.layout) == Self.work, "from the first, though none was picked")
+        #expect(state.adjacentSpace(-1, in: Self.layout) == nil)
+        Self.show(Self.work, in: &state)
+        #expect(state.adjacentSpace(-1, in: Self.layout) == Self.home)
+        #expect(state.adjacentSpace(1, in: Self.layout) == Self.play)
+        Self.show(Self.play, in: &state)
+        #expect(state.adjacentSpace(1, in: Self.layout) == nil)
+        #expect(state.adjacentSpace(1, in: .empty) == nil, "a daemon without spaces")
+    }
+
     @Test func selectingASessionOrProjectShowsItsSpace() {
         #expect(Self.window(.session(Self.sb.id)).shownSpace(in: Self.layout) == Self.work)
         #expect(Self.window(.project(Self.c.id)).shownSpace(in: Self.layout) == Self.work)

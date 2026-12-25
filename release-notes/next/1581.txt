@@ -1,0 +1,2 @@
+NEW mac: Switch spaces with Control-1 to Control-9, a sideways swipe over the sidebar that follows your fingers, a mouse's back and forward buttons there, or the command palette, which also moves projects between spaces and names the space in its results. (#1581)
+INTERNAL ios: Shared code only: the Mac's space commands and palette rows; nothing changes on iOS. (#1581)

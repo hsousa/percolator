@@ -34,7 +34,8 @@ import SwiftUI
             let context = PaletteContext(
                 windowHost: windowHost,
                 hosts: hosts.contains { $0.ref == windowHost } ? hosts : [PaletteHost(ref: windowHost, name: "")] + hosts,
-                session: scene.selectedSessionID, agent: target.actions?.focusedAgent, destination: destination)
+                session: scene.selectedSessionID, agent: target.actions?.focusedAgent,
+                project: target.actions?.currentProject, destination: destination)
             let testing = app.options.isUITesting
             var recents = testing ? testRecents : PaletteRecents(data: UserDefaults.standard.data(forKey: recentsKey))
             let model = PaletteModel(
@@ -257,13 +258,14 @@ import SwiftUI
     }
 
     private static func plugins(app: AppModel, scene: SceneModel, target: MacCommandTarget) -> [any PalettePlugin] {
-        let source = MacPaletteSource(app: app)
+        let source = MacPaletteSource(app: app, scene: scene)
         let actions = MacPaletteActions(app: app, scene: scene, openSettings: target.openSettings)
         let builtIn: [any PalettePlugin] = [
             CurrentSessionPalettePlugin(source: source, actions: actions),
             SessionsPalettePlugin(source: source, actions: actions),
             CommandsPalettePlugin(registry: .builtIn, context: target.context, target: target),
             OpenPalettePlugin(source: source, actions: actions),
+            SpacesPalettePlugin(source: source, actions: actions),
             ProjectsPalettePlugin(source: source, actions: actions),
             SettingsPalettePlugin(panes: SettingsTab.palettePanes.map(\.pane), source: source, actions: actions),
             HostsPalettePlugin(actions: actions),

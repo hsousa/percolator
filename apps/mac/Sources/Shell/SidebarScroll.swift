@@ -1,4 +1,5 @@
 import AppKit
+import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
@@ -13,13 +14,35 @@ import SwiftUI
     /// A reveal asked for before the table was known (a restored selection).
     @ObservationIgnored private var pending: Int?
     @ObservationIgnored private var measureScheduled = false
+    /// The space whose List this is about: another that is there too (`SpacePager`, a swipe) doesn't count.
+    @ObservationIgnored private(set) var page: SpaceID?
+    /// Every page's table while it lives: one that was there before it is shown has no new row to say so.
+    @ObservationIgnored private var tables: [SpaceID?: WeakTable] = [:]
+
+    private struct WeakTable { weak var table: NSTableView? }
 
     /// Room left around a revealed row, so an update hint doesn't cover it.
     private static let margin: CGFloat = 32
 
+    /// `page`'s List shows from now on.
+    func show(_ page: SpaceID?) {
+        guard page != self.page else { return }
+        tables = tables.filter { $0.value.table?.window != nil }
+        self.page = page
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers = []
+        table = nil
+        pending = nil
+        if let known = tables[page]?.table { attach(known, page: page) }
+        // Not now: this runs inside the sidebar's update. No table yet: no visible rows either.
+        measureSoon()
+    }
+
     /// Called by every row's probe. Rows arriving in a List shorter than its view move no bounds and no frame, so each
     /// call measures again.
-    func attach(_ table: NSTableView) {
+    func attach(_ table: NSTableView, page: SpaceID? = nil) {
+        if tables[page]?.table !== table { tables[page] = WeakTable(table: table) }
+        guard page == self.page else { return }
         guard table !== self.table else { return measureSoon() }
         guard let clip = table.enclosingScrollView?.contentView else { return }
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
@@ -32,7 +55,7 @@ import SwiftUI
                     MainActor.assumeIsolated { self?.measureSoon() }
                 }
             }
-        if let row = pending { reveal(row) }
+        if let row = pending { reveal(row, animated: false) }
         measureSoon()
     }
 
@@ -77,7 +100,10 @@ import SwiftUI
     }
 
     private func measure() {
-        guard let table, let clip = table.enclosingScrollView?.contentView else { return }
+        guard let table, let clip = table.enclosingScrollView?.contentView else {
+            if visibleRows != nil { visibleRows = nil }
+            return
+        }
         let insets = clip.contentInsets
         let area = (clip.bounds.minY + insets.top)...(clip.bounds.maxY - insets.bottom)
         let shown = (0..<table.numberOfRows).filter { area.contains(table.convert(table.rect(ofRow: $0), to: clip).midY) }
@@ -86,12 +112,13 @@ import SwiftUI
     }
 }
 
-/// Hands the List's table to `SidebarScroll` from a row's background.
+/// Hands the List's table to `SidebarScroll` from a row's background, as its space's (`\.sidebarPage`).
 struct SidebarScrollProbe: NSViewRepresentable {
     let scroll: SidebarScroll
 
     final class Probe: NSView {
         var scroll: SidebarScroll?
+        var page: SpaceID?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -101,7 +128,7 @@ struct SidebarScrollProbe: NSViewRepresentable {
         func attach() {
             guard window != nil else { return }
             let table = sequence(first: superview, next: { $0?.superview }).lazy.compactMap { $0 as? NSTableView }.first
-            if let table { scroll?.attach(table) }
+            if let table { scroll?.attach(table, page: page) }
         }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -111,6 +138,7 @@ struct SidebarScrollProbe: NSViewRepresentable {
 
     func updateNSView(_ view: Probe, context: Context) {
         view.scroll = scroll
+        view.page = context.environment.sidebarPage
         view.attach()
     }
 }

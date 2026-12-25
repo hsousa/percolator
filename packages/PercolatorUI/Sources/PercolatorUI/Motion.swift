@@ -15,6 +15,13 @@ public enum Motion {
         reduceMotion ? 0 : toggleDuration
     }
 
+    /// What fingers let go of comes to rest, going on at their speed: `velocity` in distances left to go per second
+    /// (towards the rest > 0). Never past it. Reduce Motion: a short fade's time.
+    public static func settle(velocity: Double, reduceMotion: Bool) -> Animation {
+        reduceMotion ? .easeOut(duration: 0.15)
+            : .interpolatingSpring(Spring(duration: 0.3, bounce: 0), initialVelocity: max(0, min(18, velocity)))
+    }
+
     // Drop feedback (tab drag overlay, #265): quick fades, and a steep ease-out slide between drop zones.
 
     /// A drop overlay appearing: 0.18 s ease-in-out.

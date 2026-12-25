@@ -15,6 +15,13 @@ extension ClientSceneState {
         return layout.spaces.first?.id
     }
 
+    /// The space `step` places after the shown one (-1: before), as the strip orders them (#1581); nil past an end.
+    public func adjacentSpace(_ step: Int, in layout: SidebarLayout) -> SpaceID? {
+        let order = layout.spaces.map(\.id)
+        guard let from = shownSpace(in: layout).flatMap(order.firstIndex(of:)), order.indices.contains(from + step) else { return nil }
+        return order[from + step]
+    }
+
     /// Shows the selected session's or project's space and remembers it as that space's last selection: after every change
     /// of selection, however it came about, and when the selected session first appears in the mirror. Without a selection,
     /// or for one the layout doesn't have yet, nothing changes.

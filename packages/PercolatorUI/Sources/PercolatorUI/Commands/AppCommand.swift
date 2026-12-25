@@ -115,6 +115,8 @@ public struct CommandContext: Hashable, Sendable {
     public var canCycleSessions: Bool
     /// ⌘1–9's sessions, as the sidebar shows them.
     public var quickSwitchNames: [String]
+    /// ⌃1–9's spaces (#1581), as the strip shows them; empty with fewer than two.
+    public var spaceNames: [String] = []
     /// The ids of commands this app can't run at all (#1082, iOS: no browser, no panels): disabled whatever their rule.
     public var unsupported: Set<String> = []
 
@@ -196,6 +198,8 @@ public struct CommandContext: Hashable, Sendable {
     /// The previous (-1) / next (1) session in the sidebar's order, wrapping.
     func cycleSession(_ step: Int)
     func switchToSession(at index: Int)
+    /// Shows the window's nth space (#1581).
+    func switchToSpace(at index: Int)
 }
 
 /// The app menus commands render in.
@@ -244,6 +248,8 @@ public struct AppCommand: Identifiable, Sendable {
     /// A checkmark item (menus render a toggle); nil = a plain item.
     public let isChecked: (@Sendable (CommandContext) -> Bool)?
     public let run: @MainActor @Sendable (any AppCommandTarget) -> Void
+    /// No menu item at all while it can't run (#1581), so its shortcut stays with what has focus (⌃1 in a terminal).
+    public var hidesWhenUnavailable = false
 
     /// Whether it runs in `context`: the app supports it and its own rule allows it now. Menus, key commands and the
     /// palette read this, never `isEnabled` alone.
@@ -319,6 +325,11 @@ public struct AppCommandRegistry: Sendable {
         let placed = commands.filter { $0.menu?.menu == menu }
         let groups = Set(placed.compactMap(\.menu?.group)).sorted()
         return groups.map { group in placed.filter { $0.menu?.group == group } }
+    }
+
+    /// `menu`'s commands as `context` shows them: without the unavailable ones that hide, or the groups left empty.
+    public func menu(_ menu: AppMenu, in context: CommandContext) -> [[AppCommand]] {
+        self.menu(menu).map { $0.filter { !$0.hidesWhenUnavailable || $0.isAvailable(in: context) } }.filter { !$0.isEmpty }
     }
 
     /// The shortcut `command` answers to in `context` (nil when its scope isn't live).

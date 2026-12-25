@@ -50,24 +50,25 @@ import PercolatorProtocol
         let params = HistorySearchParams(query: query, agentID: agent, limit: scoped ? Self.scopedLimit : Self.rootLimit)
         guard let hits = await source.searchHistory(params, on: host) else { return [] }
         let sessions = Dictionary(source.sessions(on: host).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let spaces = source.spaces(on: host)
         var seen = Set<String>()
         return hits.compactMap { hit in
             guard hit.current, let session = sessions[hit.sessionID], let agent = session.ownedAgents.first(where: { $0.id == hit.agentID })
             else { return nil }
             let id = "transcript:\(host.rawValue):\(hit.conversationID):\(hit.position)"
             guard seen.insert(id).inserted else { return nil }
-            return item(id, hit: hit, session: session, agent: agent, terms: terms, host: host)
+            return item(id, hit: hit, session: session, space: spaces?.name(of: session.projectID), agent: agent, terms: terms, host: host)
         }
     }
 
     private func item(
-        _ id: String, hit: HistorySearchHit, session: Session, agent: Agent, terms: [String], host: HostRef
+        _ id: String, hit: HistorySearchHit, session: Session, space: String?, agent: Agent, terms: [String], host: HostRef
     ) -> PaletteItem {
         let actions = actions
         let target = TranscriptTarget(position: hit.position, role: hit.role, terms: terms)
         let place = "\(session.name) › \(Self.name(of: agent, in: session))"
         let subtitle = [
-            Self.speaker(hit.role), place, hit.time?.formatted(.relative(presentation: .named)),
+            Self.speaker(hit.role), space, place, hit.time?.formatted(.relative(presentation: .named)),
             session.status == .archived ? paletteText("Archived")
                 : session.closedAgents?.contains { $0.id == agent.id } == true ? paletteText("Closed") : nil,
         ].compactMap(\.self).joined(separator: " · ")

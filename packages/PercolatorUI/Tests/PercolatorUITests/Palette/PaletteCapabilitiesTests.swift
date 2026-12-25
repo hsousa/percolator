@@ -80,6 +80,8 @@ import Testing
         func canRunSetup(_ session: Session, on host: HostRef) -> Bool { false }
         func runSetup(session: SessionID, on host: HostRef) {}
         func addProject(on host: HostRef) -> PalettePage? { nil }
+        func showSpace(_ space: SpaceID, on host: HostRef) {}
+        func moveProject(_ project: ProjectID, to space: SpaceID, on host: HostRef) {}
         func openProjectSettings(of project: ProjectID, on host: HostRef) {}
         func archive(session: SessionID, on host: HostRef) {}
         func stopSession(_ session: SessionID, on host: HostRef) {}

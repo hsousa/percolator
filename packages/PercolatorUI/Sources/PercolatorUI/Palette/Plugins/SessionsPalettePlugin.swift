@@ -24,24 +24,26 @@ import PercolatorProtocol
     public static func itemID(_ session: SessionID, on host: HostRef) -> String { "session:\(host.rawValue):\(session)" }
 
     public func items(in context: PaletteContext) -> [PaletteItem] {
-        live(in: context).map { item($0.session, project: $0.project, host: $0.host) }
+        live(in: context).map { item($0) }
     }
 
     /// Recent picks never bring back the window's own session (it is shown already).
     public func recentItems(in context: PaletteContext) -> [PaletteItem] {
-        live(in: context).filter { !Self.isWindowSession($0, in: context) }.map { item($0.session, project: $0.project, host: $0.host) }
+        live(in: context).filter { !Self.isWindowSession($0, in: context) }.map { item($0) }
     }
 
     public func emptyStateItems(in context: PaletteContext) -> [PaletteItem] {
         live(in: context).filter { !Self.isWindowSession($0, in: context) }
             .sorted { $0.session.lastActivityAt > $1.session.lastActivityAt }
             .prefix(Self.emptyStateCount)
-            .map { item($0.session, project: $0.project, host: $0.host) }
+            .map { item($0) }
     }
 
     private struct Entry {
         let session: Session
         let project: Project?
+        /// The name of its project's space, on a host with several (#1581).
+        let space: String?
         let host: HostRef
     }
 
@@ -51,21 +53,25 @@ import PercolatorProtocol
 
     private func live(in context: PaletteContext) -> [Entry] {
         context.targetHosts.flatMap { host -> [Entry] in
-            let projects = source.projects(on: host)
+            let projects = source.projects(on: host), spaces = source.spaces(on: host)
             return source.sessions(on: host)
                 .filter { $0.status != .archived }
-                .map { session in Entry(session: session, project: projects.first { $0.id == session.projectID }, host: host) }
+                .map { session in
+                    Entry(
+                        session: session, project: projects.first { $0.id == session.projectID }, space: spaces?.name(of: session.projectID), host: host)
+                }
         }
     }
 
-    private func item(_ session: Session, project: Project?, host: HostRef) -> PaletteItem {
+    private func item(_ entry: Entry) -> PaletteItem {
+        let session = entry.session, project = entry.project, host = entry.host
         let branch = Self.branch(of: session)
-        let subtitle = [project?.name, branch].compactMap(\.self).joined(separator: " · ")
+        let subtitle = [entry.space, project?.name, branch].compactMap(\.self).joined(separator: " · ")
         let providers = session.agents.map(\.resolvedProvider.rawValue)
         return PaletteItem(
             id: Self.itemID(session.id, on: host), title: session.name, subtitle: subtitle.isEmpty ? nil : subtitle,
             symbol: "bubble.left.and.text.bubble.right", section: Self.section.id,
-            keywords: [project?.name, branch].compactMap(\.self) + providers, host: host,
+            keywords: [entry.space, project?.name, branch].compactMap(\.self) + providers, host: host,
             actions: actions(for: session, project: project, branch: branch, host: host))
     }
 

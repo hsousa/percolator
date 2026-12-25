@@ -132,6 +132,7 @@ import UIKit
     func goForward() {}
     func cycleSession(_ step: Int) {}
     func switchToSession(at index: Int) {}
+    func switchToSpace(at index: Int) {}
 }
 
 /// The focused scene's commands, for the key commands (`SceneCommands`).

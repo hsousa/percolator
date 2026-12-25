@@ -20,6 +20,9 @@ covers:
   - packages/PercolatorUI/Sources/PercolatorUI/Sidebar/Spaces/*
   - apps/mac/Sources/Shell/SpaceStrip.swift
   - apps/mac/Sources/Shell/SpaceSheets.swift
+  - apps/mac/Sources/Shell/SpaceGestures.swift
+  - apps/mac/Sources/Shell/SpacePager.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/Palette/Plugins/SpacesPalettePlugin.swift
 ---
 
 A session is one place where an agent works, with its own transcript, terminals and tabs. A project can have as many sessions as you like, and they run side by side.
@@ -183,10 +186,14 @@ To add a space, click the host's name at the top of the sidebar and choose New S
 With two or more spaces, a row of icons appears under the host's name.
 
 - **Switch.** Click an icon to show that space. The session or project you last had open there comes back.
+- **Switch without the icons.** On the Mac, press Control-1 to Control-9 for a space by its position. Swipe sideways with two fingers over the sidebar to go to the space beside it: the list follows your fingers, and goes back if you let go early. A mouse's back and forward buttons do the same there. You can also type a space's name in the command palette (Command-K).
 - **See what needs you.** An orange number counts the space's sessions waiting for you. A blue dot means a session has something you haven't read.
-- **Move projects.** Drag a project or a group onto an icon, or choose Move to Space in its menu. New projects and groups go to the space you are in.
+- **Move projects.** Drag a project or a group onto an icon, or choose Move to Space in its menu. The command palette has Move Project to Space… for the project you are in. New projects and groups go to the space you are in.
 - **Reorder.** Drag an icon along the row.
+- **Find anything.** The command palette searches every space and names the space in its results. Opening a session from there, a notification or a link shows its space.
 - **Edit or remove.** Right-click an icon and choose Edit Space… or Remove Space….
+
+macOS can use Control-1 to Control-9 to switch its own desktops. If a key switches desktops instead, turn it off in System Settings › Keyboard › Keyboard Shortcuts › Mission Control.
 
 When you remove a space that has projects, Percolator asks what to do with them. You can move them to another space, or remove them from Percolator. Removing them stops the running work the question names and deletes their sessions and history from Percolator. Files and worktrees stay on disk. If a project can't be removed, the space stays with what is left. The last space can't be removed.
 

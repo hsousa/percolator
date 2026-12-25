@@ -79,7 +79,8 @@ How-it-works and id lists for shared UI. Invariants: `packages/PercolatorUI/AGEN
 
 ## Spaces (#1580, ADR 0060)
 
-- Shared rules (`Sidebar/Spaces/`): `SpaceStripModel` (nil = no strip; badge: waiting count, else unread dot), `SpaceMark` (symbol, else the name's first letter), `SpaceForm` (name rules, what an edit sends), `MoveToSpaceMenu`, `SpaceStripDrop`, `RemoveSpaceConfirmation` (wording, neighbour) and `RemoveSpaceFlow`.
+- Shared rules (`Sidebar/Spaces/`): `SpaceStripModel` (nil = no strip; badge: waiting count, else unread dot), `SpaceMark` (symbol, else the name's first letter), `SpaceForm` (name rules, what an edit sends), `MoveToSpaceMenu`, `SpaceStripDrop`, `RemoveSpaceConfirmation` (wording, neighbour) and `RemoveSpaceFlow`, `SpaceSwipe` (which scroll events, how far, how fast), `SpacePages` (which lists are built, which of them are on the track and where it is; a swipe lands past the middle or by a flick, one space at most, the ends give a little) and `SpaceTravel` (which side a switch comes from) (#1581).
+- Palette (#1581): `PaletteSource.spaces(on:)` nil = fewer than two spaces or an app that doesn't show them (iOS until #1582): no Spaces section, no Move to Space…, no space names in results.
 - `RemoveSpaceFlow.removeProjects`: the named projects one by one, only while still in the space, forcing only work the question named; then `deleteGroup` for its groups and `deleteSpace` last. The first refusal, new work, or a project that came in meanwhile stops it: the space stays with what remains.
 
 ## Palette renderer (#1081)

@@ -23,6 +23,7 @@ extension SceneModel {
     /// The person picked `id`: its last session or project comes back. One the mirror doesn't have yet (just created: the
     /// answer can beat the `sidebar` event) shows once it is there.
     func showSpace(_ id: SpaceID, in store: DaemonStore) {
+        if landingSpace != nil { landingSpace = nil }
         guard store.sidebar.spaces.contains(where: { $0.id == id }) else {
             awaitedSpace = id
             return
@@ -33,8 +34,23 @@ extension SceneModel {
         state = next
     }
 
+    /// A swipe or a mouse button over the sidebar (#1581): the space `step` places on, none past an end.
+    func showAdjacentSpace(_ step: Int, in store: DaemonStore) {
+        let layout = store.sidebar
+        // From where a swipe is landing.
+        var from = unobservedState
+        if let landingSpace { from.showSpace(landingSpace, in: layout, project: { _ in nil }, isLive: { _ in false }) }
+        if let id = from.adjacentSpace(step, in: layout) { showSpace(id, in: store) } else { landSpace(in: store) }
+    }
+
+    /// The slide a swipe left has arrived: its space shows, unless another switch came first.
+    func landSpace(in store: DaemonStore) {
+        if let landingSpace { showSpace(landingSpace, in: store) }
+    }
+
     /// After every change of selection, and once the selected session is in the mirror: the sidebar lists what is open.
     func showSpaceOfSelection(in store: DaemonStore) {
+        if landingSpace != nil { landingSpace = nil }
         var next = unobservedState
         next.showSpaceOfSelection(in: store.sidebar) { store.session($0)?.projectID }
         state = next
@@ -43,6 +59,7 @@ extension SceneModel {
     /// The shown host's layout replaced `old` (nil: the first since the window shows it).
     func spacesChanged(in store: DaemonStore, was old: SidebarLayout?) {
         state = unobservedState.reconciled(withSpacesOf: store.sidebar, was: old) { store.session($0)?.projectID }
+        if let id = landingSpace, !store.sidebar.spaces.contains(where: { $0.id == id }) { landingSpace = nil }
         if spaceForm?.isStale(in: store.sidebar) == true { spaceForm = nil }
         // Gone, or the last one now.
         if let id = removingSpace, RemoveSpaceConfirmation(space: id, store: store) == nil { removingSpace = nil }

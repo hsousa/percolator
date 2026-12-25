@@ -151,6 +151,8 @@ import UIKit
 
     func sessions(on host: HostRef) -> [Session] { store(host)?.sidebarSessions ?? [] }
     func projects(on host: HostRef) -> [Project] { store(host)?.projects ?? [] }
+    /// The sessions list doesn't show spaces yet (#1582): no rows, no names.
+    func spaces(on host: HostRef) -> PaletteSpaces? { nil }
 
     /// The live commands are a warm conversation's (one the scene showed).
     func agent(_ agent: AgentID, in session: Session, on host: HostRef) -> PaletteAgent? {
@@ -328,6 +330,10 @@ import UIKit
         }
         return AddProjectPage.make(draft)
     }
+
+    // Never offered: `IOSPaletteSource.spaces` is nil (#1582).
+    func showSpace(_ space: SpaceID, on host: HostRef) {}
+    func moveProject(_ project: ProjectID, to space: SpaceID, on host: HostRef) {}
 
     /// The project's settings page (#1099), on its host's page in Settings.
     func openProjectSettings(of project: ProjectID, on host: HostRef) {

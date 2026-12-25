@@ -7,15 +7,24 @@ import SwiftUI
 /// The built-in plugins' reads (#865) from the app's host stores.
 @MainActor final class MacPaletteSource: PaletteSource {
     private let app: AppModel
+    /// The window the palette is over: the space it shows.
+    private weak var scene: SceneModel?
 
-    init(app: AppModel) {
+    init(app: AppModel, scene: SceneModel?) {
         self.app = app
+        self.scene = scene
     }
 
     private func store(_ host: HostRef) -> DaemonStore? { app.scope(for: host)?.store }
 
     func sessions(on host: HostRef) -> [Session] { store(host)?.sessions ?? [] }
     func projects(on host: HostRef) -> [Project] { store(host)?.projects ?? [] }
+
+    func spaces(on host: HostRef) -> PaletteSpaces? {
+        guard let store = store(host), store.supportsSpaces else { return nil }
+        let shown = scene.flatMap { $0.selectedHost == host ? $0.shownSpace(in: store.sidebar) : nil }
+        return PaletteSpaces(layout: store.sidebar, shown: shown)
+    }
 
     /// The live commands are a warm conversation's (the window's own agent always is).
     func agent(_ agent: AgentID, in session: Session, on host: HostRef) -> PaletteAgent? {
@@ -180,6 +189,21 @@ import SwiftUI
                     let created = try await store.forkSession(params)
                     scene?.didCreate(created, prompt: nil, on: ref)
                 }))
+    }
+
+    func showSpace(_ space: SpaceID, on host: HostRef) {
+        guard let (scene, _) = workspace(on: host), let store = app.scope(for: host)?.store else { return }
+        scene.showSpace(space, in: store)
+    }
+
+    /// Worked out from the layout as it is now; the window keeps its host.
+    func moveProject(_ project: ProjectID, to space: SpaceID, on host: HostRef) {
+        guard let store = app.scope(for: host)?.store else { return }
+        let ops = MoveToSpaceMenu.ops(moving: .project(project), to: space, in: store.sidebar)
+        guard !ops.isEmpty else { return }
+        Task { [weak scene] in
+            do { _ = try await store.applySidebar(ops) } catch { scene?.errorMessage = ErrorMessage.text(for: error) }
+        }
     }
 
     /// The project page's Settings (#892).

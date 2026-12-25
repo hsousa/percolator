@@ -46,6 +46,7 @@ import Testing
     func goForward() { entries.append("goForward") }
     func cycleSession(_ step: Int) { entries.append("cycleSession \(step)") }
     func switchToSession(at index: Int) { entries.append("switchToSession \(index)") }
+    func switchToSpace(at index: Int) { entries.append("switchToSpace \(index)") }
 }
 
 extension CommandContext {
@@ -174,7 +175,7 @@ extension CommandContext {
     /// that tab wraps.
     @Test func wrapLinesTogglesTheFocusedPreviewsWrap() throws {
         let command = try command("wrap-lines")
-        #expect(registry.menu(.view).map { $0.map(\.id) } == [["toggle-sidebar"], ["wrap-lines"]])
+        #expect(registry.menu(.view, in: .window).map { $0.map(\.id) } == [["toggle-sidebar"], ["wrap-lines"]])
         #expect(command.title(.session) == "Wrap Lines" && command.shortcut == nil && !command.inPalette)
         #expect(command.accessibilityID == "menu-wrap-lines")
         let wrapping = CommandContext(hasWindow: true, hasSession: true, previewWraps: true)
@@ -302,6 +303,22 @@ extension CommandContext {
         #expect(try command("switch-session-2").isEnabled(context))
         #expect(try command("switch-session-3").title(context) == "Session 3")
         #expect(try !command("switch-session-3").isEnabled(context))
+    }
+
+    /// #1581: ⌃1–9 show a space by position. Without one there no menu item holds the key: a terminal gets it.
+    @Test func controlDigitsShowTheSpacesThereAre() throws {
+        var context = CommandContext.window
+        #expect(registry.menu(.view, in: context).map { $0.map(\.id) } == [["toggle-sidebar"], ["wrap-lines"]])
+        context.spaceNames = ["Home", "Work"]
+        let items = try #require(registry.menu(.view, in: context).dropFirst().first)
+        #expect(items.map { "\($0.title(context)) \($0.shortcut?.displayText ?? "-")" } == ["Show “Home” ⌃1", "Show “Work” ⌃2"])
+        let log = CommandLog()
+        items.last?.run(log)
+        #expect(log.entries == ["switchToSpace 1"])
+        #expect(items.allSatisfy { !$0.inPalette }, "the palette has its own Spaces section")
+        #expect(registry.menu(.view).joined().filter(\.hidesWhenUnavailable).count == 9)
+        context.unsupported = Set(registry.commands.map(\.id))
+        #expect(registry.menu(.view, in: context).joined().allSatisfy { !$0.hidesWhenUnavailable })
     }
 
     // MARK: Shortcuts

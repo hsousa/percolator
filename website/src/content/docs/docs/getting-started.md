@@ -78,6 +78,7 @@ Useful actions, all in the Session menu or the command palette (`⌘K`):
 | Show Diff | `⌘D` |
 | Show Files | `⇧⌘E` |
 | Next Session / Previous Session | `⇧⌘]` / `⇧⌘[` |
+| Switch to one of the first nine [spaces](/percolator/docs/guides/sessions-and-worktrees/#spaces) | `⌃1` to `⌃9` |
 | Move focus between regions | `⌃⌘` and an arrow key |
 
 The palette also finds sessions, files, settings and every transcript by typing.

@@ -22,6 +22,9 @@ struct SceneActions {
     /// The host's panel tab models (#1419); nil: Search Panel is off.
     var panelTabs: PanelTabModelRegistry?
 
+    /// The sidebar lists the host's spaces (#1581): not while a disconnected host's state is in their place.
+    var listsSpaces = true
+
     /// A focus command with nowhere to go.
     var beep: @MainActor () -> Void = { SystemBeep.play() }
 
@@ -207,6 +210,15 @@ struct SceneActions {
         if items.indices.contains(index) { scene.selectedSessionID = items[index].id }
     }
 
+    /// ⌃1–9 (#1581): the nth space of the strip, the one the menu item names.
+    func switchToSpace(at index: Int) {
+        let spaces = store.sidebar.spaces
+        if spaces.indices.contains(index) { scene.showSpace(spaces[index].id, in: store) }
+    }
+
+    /// The shown session's project, or the one whose page shows.
+    var currentProject: ProjectID? { current?.projectID ?? scene.selectedProjectID }
+
     /// Whether a visited selection still exists: a session that is not archived, a project that is listed (#367).
     func isLive(_ selection: SceneSelection) -> Bool { store.isLive(selection) }
 
@@ -226,6 +238,8 @@ struct SceneActions {
             previewWraps: previewTextOptions.flatMap { options in
                 focusedTextPreview.map { options.wraps(tab: $0.tab.description, path: $0.path) }
             })
+        let spaces = store.sidebar.spaces
+        if listsSpaces, spaces.count > 1 { context.spaceNames = spaces.map(\.name) }
         context.canRunSetup = canRunSetup
         context.canReopenTab = canReopenTab
         context.sidebarCollapsed = scene.sidebarCollapsed
@@ -372,6 +386,7 @@ struct SceneActions {
     func focusRegion(_ direction: RegionDirection) { actions?.focusRegion(direction) }
     func cycleTab(_ step: Int) { actions?.cycleTab(step) }
     func switchToSession(at index: Int) { actions?.switchToSession(at: index) }
+    func switchToSpace(at index: Int) { actions?.switchToSpace(at: index) }
     func goBack() { actions?.goBack() }
     func goForward() { actions?.goForward() }
     func cycleSession(_ step: Int) { actions?.cycleSession(step) }

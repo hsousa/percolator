@@ -109,6 +109,8 @@ public struct PaletteContext: Sendable {
     public let hosts: [PaletteHost]
     public let session: SessionID?
     public let agent: AgentID?
+    /// The project of the window's session, or the one whose page it shows (#1581).
+    public let project: ProjectID?
     public internal(set) var hostScope: PaletteHostScope
     /// The scope shown (`PaletteScope.id`), the one an async search runs in; nil at the root.
     public internal(set) var scope: String?
@@ -116,12 +118,14 @@ public struct PaletteContext: Sendable {
     public internal(set) var destination: PaletteDestination
 
     public init(
-        windowHost: HostRef, hosts: [PaletteHost], session: SessionID? = nil, agent: AgentID? = nil, destination: PaletteDestination = .auto
+        windowHost: HostRef, hosts: [PaletteHost], session: SessionID? = nil, agent: AgentID? = nil, project: ProjectID? = nil,
+        destination: PaletteDestination = .auto
     ) {
         self.windowHost = windowHost
         self.hosts = hosts
         self.session = session
         self.agent = agent
+        self.project = project
         self.hostScope = .host(windowHost)
         self.destination = destination
     }

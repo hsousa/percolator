@@ -74,7 +74,11 @@ final class SceneModel {
         if collapsedParentIDs != stored.collapsedParentIDs { collapsedParentIDs = stored.collapsedParentIDs }
         if shownHost != stored.selectedHost { shownHost = stored.selectedHost }
         let space = stored.shownSpaces[(stored.selectedHost ?? .local).rawValue]
-        if storedSpace != space { storedSpace = space }
+        if storedSpace != space {
+            storedSpace = space
+            // Its header is only out of sight (`SpacePager`): the popover would stay without it.
+            tintProject = nil
+        }
         if simulatorShowsFrame != stored.simulatorShowsFrame { simulatorShowsFrame = stored.simulatorShowsFrame }
         if sidebarCollapsed != stored.sidebarCollapsed { sidebarCollapsed = stored.sidebarCollapsed }
         let width = SidebarWidth.shown(stored.sidebarWidth)
@@ -271,6 +275,8 @@ final class SceneModel {
     var removingSpace: SpaceID?
     /// A space to show once the mirror has it (`showSpace`).
     @ObservationIgnored var awaitedSpace: SpaceID?
+    /// The space a swipe let go for (#1581), shown once the sidebar's slide is there. Any other switch meanwhile drops it.
+    var landingSpace: SpaceID?
     /// The Add Host sheet is open in this window.
     var showsAddHost = false
     /// Restored-terminal notices the person dismissed (or that timed out), by the restore they answered: a later
@@ -668,6 +674,7 @@ final class SceneModel {
         spaceForm = nil
         removingSpace = nil
         awaitedSpace = nil
+        landingSpace = nil
         personApprovalID = nil
         newSessionRequest = nil
         renameRequest = nil

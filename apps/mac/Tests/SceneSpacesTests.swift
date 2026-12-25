@@ -82,12 +82,91 @@ import Testing
         scene.selection = .project(Self.a)
         scene.showSpaceOfSelection(in: store)
         #expect(scene.shownSpace(in: store.sidebar) == Self.home)
+        scene.tintProject = Self.a
         scene.showSpace(Self.work, in: store)
         #expect(scene.selection == .session(Self.sb.id))
+        #expect(scene.tintProject == nil, "its header is out of sight, not gone: the popover would stay")
         scene.showSpace(Self.play, in: store)
         #expect(scene.selection == nil)
         scene.showSpace(Self.home, in: store)
         #expect(scene.selection == .project(Self.a))
+        await store.stop()
+    }
+
+    /// #1581: ⌃1–9 by position, a swipe or a mouse button one on and no further than the ends.
+    @Test func keysAndGesturesShowSpacesByPosition() async {
+        let (scene, store, link) = await connected()
+        let actions = SceneActions(scene: scene, store: store)
+        #expect(actions.commandContext.spaceNames == ["home", "work", "play"])
+        var offline = actions
+        offline.listsSpaces = false
+        #expect(offline.commandContext.spaceNames.isEmpty, "the host's state is in the list's place")
+        actions.switchToSpace(at: 2)
+        #expect(scene.shownSpace(in: store.sidebar) == Self.play)
+        actions.switchToSpace(at: 3)
+        scene.showAdjacentSpace(1, in: store)
+        #expect(scene.shownSpace(in: store.sidebar) == Self.play, "past the end")
+        scene.showAdjacentSpace(-1, in: store)
+        #expect(scene.shownSpace(in: store.sidebar) == Self.work)
+        // One space left: the commands go.
+        await change(Self.layout([Self.home], b: Self.home), scene, store, link)
+        #expect(actions.commandContext.spaceNames.isEmpty)
+        await store.stop()
+    }
+
+    /// #1581: a swipe's space shows when its slide lands; what the person does meanwhile wins.
+    @Test func aSwipesSpaceShowsWhenItLandsUnlessAnotherSwitchCameFirst() async {
+        let (scene, store, link) = await connected()
+        scene.landingSpace = Self.work
+        #expect(scene.shownSpace(in: store.sidebar) == Self.home)
+        scene.landSpace(in: store)
+        #expect(scene.shownSpace(in: store.sidebar) == Self.work && scene.landingSpace == nil)
+
+        // ⌃2, the space it still shows: back to it.
+        scene.landingSpace = Self.play
+        scene.showSpace(Self.work, in: store)
+        scene.landSpace(in: store)
+        #expect(scene.shownSpace(in: store.sidebar) == Self.work)
+        // A mouse button goes on from where the swipe lands; at the end it lands at once.
+        scene.landingSpace = Self.home
+        scene.showAdjacentSpace(1, in: store)
+        #expect(scene.shownSpace(in: store.sidebar) == Self.work && scene.landingSpace == nil)
+        scene.landingSpace = Self.play
+        scene.showAdjacentSpace(1, in: store)
+        #expect(scene.shownSpace(in: store.sidebar) == Self.play && scene.landingSpace == nil)
+        // An opened session.
+        scene.landingSpace = Self.work
+        scene.selection = .session(Self.sa.id)
+        scene.showSpaceOfSelection(in: store)
+        #expect(scene.shownSpace(in: store.sidebar) == Self.home && scene.landingSpace == nil)
+        // Its space is deleted, or the window shows another host.
+        scene.landingSpace = Self.play
+        await change(Self.layout([Self.home, Self.work]), scene, store, link)
+        #expect(scene.landingSpace == nil)
+        scene.landingSpace = Self.work
+        scene.selectHost(.remote("studio"))
+        #expect(scene.landingSpace == nil)
+        await store.stop()
+    }
+
+    /// Back, and an opened session (a link, a notification, a palette row), show the session's space; ⇧⌘] stays in it.
+    @Test func navigationShowsTheSessionsSpaceAndCyclingStaysInIt() async {
+        let (scene, store, _) = await connected()
+        scene.selectedSessionID = Self.sa.id
+        scene.showSpaceOfSelection(in: store)
+        scene.show(HostSession(host: .local, session: Self.sb.id))
+        scene.showSpaceOfSelection(in: store)
+        #expect(scene.shownSpace(in: store.sidebar) == Self.work)
+        #expect(SceneActions(scene: scene, store: store).currentProject == Self.b)
+        scene.goBack { store.isLive($0) }
+        scene.showSpaceOfSelection(in: store)
+        #expect(scene.selectedSessionID == Self.sa.id)
+        #expect(scene.shownSpace(in: store.sidebar) == Self.home)
+
+        let model = SidebarModel(projects: store.projects, sessions: store.sidebarSessions, layout: store.sidebar, space: scene.shownSpace(in: store.sidebar))
+        scene.setSessionOrder(model.sessionOrder)
+        scene.cycleSession(1)
+        #expect(scene.selectedSessionID == Self.sa.id, "the other space's session is not next")
         await store.stop()
     }
 

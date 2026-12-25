@@ -97,6 +97,51 @@ final class SidebarSpacesUITests: PercolatorUITestCase {
         XCTAssertTrue(icon("Play").waitForExistence(timeout: 10), "the space wasn't renamed")
     }
 
+    /// #1581: ⌃1–3, also from a composer; the palette's Switch to Space, Move Project to Space, and a session of another space.
+    func testSwitchingAndMovingByKeysAndPalette() async throws {
+        let projects = try await open(spaces: ["Work"])
+        let beta = try XCTUnwrap(projects["beta"])
+        let work = try await daemon.sidebar().spaces.last
+        try await daemon.applySidebar([.moveProject(beta.id, group: nil, index: 0, space: try XCTUnwrap(work).id)])
+        waitUntilGone("project-header-beta")
+        element("session-row-alpha").click()
+        XCTAssertTrue(element("composer-field").waitForExistence(timeout: 10))
+        element("composer-field").click()
+
+        app.typeKey("2", modifierFlags: .control)
+        XCTAssertTrue(element("project-header-beta").waitForExistence(timeout: 10), "⌃2 didn't show Work")
+        waitUntilGone("project-header-alpha")
+        element("session-row-beta").click()
+        app.typeKey("1", modifierFlags: .control)
+        XCTAssertTrue(element("project-header-alpha").waitForExistence(timeout: 10), "⌃1 didn't show Main")
+        waitUntilGone("project-header-beta")
+        // The list that slid in takes clicks, and its selection is the window's.
+        element("session-row-alpha").click()
+        waitForWindowTitle("alpha")
+
+        palette("switch to work")
+        XCTAssertTrue(element("project-header-beta").waitForExistence(timeout: 10), "the palette didn't show Work")
+        palette("alpha")
+        XCTAssertTrue(element("project-header-alpha").waitForExistence(timeout: 10), "opening a session didn't show its space")
+        waitUntilGone("project-header-beta")
+
+        palette("move project", closes: false)
+        app.typeText("Work")
+        app.typeKey(.return, modifierFlags: [])
+        waitUntilGone("palette-field")
+        try await waitForLayout("alpha in Work") { Self.space(of: projects["alpha"], in: $0) == "Work" }
+        // The window follows its session's project.
+        XCTAssertTrue(element("project-header-beta").waitForExistence(timeout: 10), "the window didn't follow alpha")
+    }
+
+    private func palette(_ query: String, closes: Bool = true) {
+        app.typeKey("k", modifierFlags: .command)
+        XCTAssertTrue(element("palette-field").waitForExistence(timeout: 5), "no palette")
+        app.typeText(query)
+        app.typeKey(.return, modifierFlags: [])
+        if closes { waitUntilGone("palette-field") }
+    }
+
     func testMovingAProjectByDragAndByMenuAndReorderingTheIcons() async throws {
         let projects = try await open(spaces: ["Work", "Play"])
         XCTAssertTrue(icon("Work").waitForExistence(timeout: 10))

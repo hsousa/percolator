@@ -58,7 +58,7 @@ private struct CommandMenuItems: View {
 
     var body: some View {
         let context = target.context
-        ForEach(Array(registry.menu(menu).enumerated()), id: \.offset) { index, group in
+        ForEach(Array(registry.menu(menu, in: context).enumerated()), id: \.offset) { index, group in
             if index > 0 { Divider() }
             ForEach(group) { command in
                 item(command, context: context)
@@ -89,6 +89,7 @@ extension SceneActions {
         }
         actions.previewTextOptions = app.previewTextOptions
         actions.panelTabs = scope.panelTabs
+        actions.listsSpaces = !HostStateModel(scope.connection).replacesContent
         return actions
     }
 }

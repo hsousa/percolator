@@ -221,6 +221,8 @@ struct SidebarView: View {
     @State private var tracking = SidebarDragTracking()
     /// The List's table: which rows are on screen, and the animated scroll to one.
     @State private var scroll = SidebarScroll()
+    /// The spaces' Lists on their track: a swipe moves it.
+    @State private var pager = SpacePagerModel()
     /// The host's installed Xcodes for the session menus' Xcode submenu (#1067): read here, a menu builds only when open.
     @State private var installedXcodes: [XcodeInstall]?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -267,6 +269,13 @@ struct SidebarView: View {
                 .disabled(isCollapsed)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sidebarHeight = $0 }
+        .onSpaceGestures(isEnabled: switchesSpaces) { pan in
+            let order = host.store.sidebar.spaces.map(\.id)
+            let store = host.store
+            pager.pan(pan, in: order, reduceMotion: reduceMotion, chose: { scene.landingSpace = $0 }, landed: { scene.landSpace(in: store) })
+        } step: {
+            scene.showAdjacentSpace($0, in: host.store)
+        }
         .toolbar {
             if let shellSidebar {
                 ToolbarItem(placement: .navigation) {
@@ -280,6 +289,11 @@ struct SidebarView: View {
                 .sharedBackgroundVisibility(.hidden)
             }
         }
+    }
+
+    /// The strip shows, so a swipe or a mouse button over the sidebar has somewhere to go (#1581).
+    private var switchesSpaces: Bool {
+        !isCollapsed && host.store.sidebar.spaces.count > 1 && !HostStateModel(host.connection).replacesContent
     }
 
     private var addMenu: some View {
@@ -316,23 +330,84 @@ struct SidebarView: View {
         host.store.databaseProblem.map { DatabaseProblemPresentation($0, hostName: host.connection.name) }
     }
 
-    private var sessionList: some View {
+    /// What one space's List shows.
+    private struct SpaceRows {
+        let model: SidebarModel
+        let rows: [SidebarRow]
+        /// One entry per List row (the table's rows).
+        let listRows: [SidebarListRow]
+        let sections: [ProjectID: SidebarModel.ProjectSection]
+
+        init(_ model: SidebarModel) {
+            self.model = model
+            rows = SidebarRow.rows(of: model)
+            listRows = SidebarListRow.rows(rows)
+            sections = Dictionary(model.sections.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+    }
+
+    private func spaceRows(_ space: SpaceID?) -> SpaceRows {
         let store = host.store
-        let layout = store.sidebar
-        let space = scene.shownSpace(in: layout)
-        let model = SidebarModel(
-            projects: store.projects, sessions: store.sidebarSessions, layout: layout,
+        return SpaceRows(SidebarModel(
+            projects: store.projects, sessions: store.sidebarSessions, layout: store.sidebar,
             collapsedGroups: scene.collapsedGroupIDs, collapsedProjects: scene.collapsedProjectIDs,
             collapsedParents: scene.collapsedParentIDs, keeping: scene.archiving,
             landingApprovals: store.landingApprovals, space: space
-        )
-        let sections = Dictionary(model.sections.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let rows = SidebarRow.rows(of: model)
+        ))
+    }
+
+    private var sessionList: some View {
+        let layout = host.store.sidebar
+        let space = scene.shownSpace(in: layout)
+        let shown = spaceRows(space)
+        let updates = SidebarHiddenUpdates.updates(for: shown.listRows.map { $0.rows(in: shown.rows) }, in: shown.model)
+        scroll.show(space)
+        return SpacePager(model: pager, space: space, order: layout.spaces.map(\.id), landing: { scene.landingSpace }, page: { page in
+            list(page == space ? shown : spaceRows(page))
+        })
+        // From here on it is the sidebar's, not one space's List: a switch neither closes a sheet nor slides these.
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { tracking.list = $0 }
+        .mask { SidebarFade() }
+        .overlay { SidebarUpdateHints(scroll: scroll, updates: updates) }
+        // Hidden, its rows and buttons are out of the keyboard's reach; its sheets (outside this) stay live.
+        .disabled(isCollapsed)
+        .background { SidebarSelectionReveal(scene: scene, scroll: scroll, rows: shown.listRows.map(\.id)).id(space).id(host.ref) }
+        .sheet(item: $renamingProject) { project in
+            RenameProjectSheet(project: project, host: host)
+        }
+        .sheet(item: $groupName) { request in
+            GroupNameSheet(request: request, host: host, space: scene.shownSpace(in: host.store.sidebar))
+        }
+        // The archive questions are the window's (`SceneModel.confirmingArchive|childArchive|dirtyArchive`), presented by `RootView`.
+        // A project or group removed here or by another client closes the sheet naming it.
+        .onChange(of: SidebarPresentationTargets(store: host.store)) { _, targets in dropStalePresentations(targets) }
+        .onChange(of: host.ref) { endDrag() }
+        .task(id: InstalledXcodes.key(host)) {
+            installedXcodes = await InstalledXcodes.read(host.store)
+        }
+        // The drag's safety net: a cancelled drag (released outside the List or the window) reports `.ended` only once
+        // its image has slid back, ~2 s after the release (VM-traced); Esc is untraced. Like a tab drag (#265), two
+        // released-button ticks end it (`TabDragWatchdog`), so rows never stay dimmed after the button is up.
+        .task(id: dragging) {
+            guard dragging != nil else { return }
+            var watchdog = TabDragWatchdog()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: TabDragWatchdog.interval)
+                guard !Task.isCancelled else { return }
+                if watchdog.tick(mouseDown: NSEvent.pressedMouseButtons & 1 != 0) {
+                    endDrag()
+                    return
+                }
+            }
+        }
+    }
+
+    /// One space's List. What outlives a switch is on the pager (`sessionList`).
+    private func list(_ content: SpaceRows) -> some View {
+        let store = host.store
+        let layout = store.sidebar
+        let (model, rows, listRows, sections) = (content.model, content.rows, content.listRows, content.sections)
         let slots = rows.map(\.slot)
-        // One entry per List row (the table's rows).
-        let listRows = SidebarListRow.rows(rows)
-        let listRowIDs = listRows.map(\.id)
-        let updates = SidebarHiddenUpdates.updates(for: listRows.map { $0.rows(in: rows) }, in: model)
         return ScrollViewReader { proxy in
         List(selection: $scene.selection) {
             // One flat list (group headers, project headers, session rows), not nested `Section`s: a macOS sidebar List
@@ -350,6 +425,8 @@ struct SidebarView: View {
                         }
                     }
                     .padding(.top, listRow.id == listRows.first?.id ? 0 : Self.groupTopSpace)
+                    // A space may hold nothing but groups.
+                    .background(SidebarScrollProbe(scroll: scroll).accessibilityHidden(true))
                     .listRowInsets(Self.groupInsets)
                     .selectionDisabled()
                     .accessibilityElement(children: .contain)
@@ -364,7 +441,6 @@ struct SidebarView: View {
         // The window's chrome is the sidebar's surface too (#1560).
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
-        .mask { SidebarFade() }
         .onDragSessionUpdated { drag in
             // The drag in flight is the row whose payload SwiftUI asked for; a drag that ends anywhere (dropped,
             // cancelled, released outside the List) clears it (a cancel late: the watchdog below usually first).
@@ -378,7 +454,6 @@ struct SidebarView: View {
             }
         }
         // The drop is the List's: a drop destination on a row (any form) stops a click selecting it (VM-bisected).
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { tracking.list = $0 }
         .dropDestination(for: SidebarDragPayload.self) { items, session in
             listDrop(items, at: session.location, rows: slots, layout: layout, sections: sections)
         }
@@ -401,8 +476,6 @@ struct SidebarView: View {
                 frames: tracking.frames, list: tracking.list, rows: slots
             )
         }
-        // Another space's rows replace these: no row travels from one to the other.
-        .transaction(value: space) { $0.animation = nil }
         .animation(
             Motion.toggle(reduceMotion: reduceMotion),
             value: SidebarAnimationKey(
@@ -420,10 +493,6 @@ struct SidebarView: View {
                 .emptyStateFill()
             }
         }
-        .overlay { SidebarUpdateHints(scroll: scroll, updates: updates) }
-        // Hidden, its rows and buttons are out of the keyboard's reach; its sheets (outside this) stay live.
-        .disabled(isCollapsed)
-        .background { SidebarSelectionReveal(scene: scene, scroll: scroll, rows: listRowIDs).id(host.ref) }
         .onChange(of: footerHeight) {
             // The List shrinks from the bottom when the footer grows: keep the selected row in view (nil anchor =
             // minimal scroll, nothing when it is already visible).
@@ -431,34 +500,6 @@ struct SidebarView: View {
             case .session(let id)?: proxy.scrollTo(SidebarRowID.session(id))
             case .project(let id)?: proxy.scrollTo(SidebarRowID.project(id))
             case nil: break
-            }
-        }
-        .sheet(item: $renamingProject) { project in
-            RenameProjectSheet(project: project, host: host)
-        }
-        .sheet(item: $groupName) { request in
-            GroupNameSheet(request: request, host: host, space: scene.shownSpace(in: host.store.sidebar))
-        }
-        // The archive questions are the window's (`SceneModel.confirmingArchive|childArchive|dirtyArchive`), presented by `RootView`.
-        // A project or group removed here or by another client closes the sheet naming it.
-        .onChange(of: SidebarPresentationTargets(store: store)) { _, targets in dropStalePresentations(targets) }
-        .onChange(of: host.ref) { endDrag() }
-        .task(id: InstalledXcodes.key(host)) {
-            installedXcodes = await InstalledXcodes.read(host.store)
-        }
-        // The drag's safety net: a cancelled drag (released outside the List or the window) reports `.ended` only once
-        // its image has slid back, ~2 s after the release (VM-traced); Esc is untraced. Like a tab drag (#265), two
-        // released-button ticks end it (`TabDragWatchdog`), so rows never stay dimmed after the button is up.
-        .task(id: dragging) {
-            guard dragging != nil else { return }
-            var watchdog = TabDragWatchdog()
-            while !Task.isCancelled {
-                try? await Task.sleep(for: TabDragWatchdog.interval)
-                guard !Task.isCancelled else { return }
-                if watchdog.tick(mouseDown: NSEvent.pressedMouseButtons & 1 != 0) {
-                    endDrag()
-                    return
-                }
             }
         }
         }

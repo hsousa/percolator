@@ -191,10 +191,25 @@ extension AppCommandRegistry {
                 keywords: ["projects", "sessions", "toggle"], symbol: "sidebar.leading", shortcut: CommandShortcut("s", [.command, .control]),
                 menu: MenuPlacement(.view, group: 0), isEnabled: window, run: { $0.toggleSidebar() }),
             AppCommand(
-                id: "wrap-lines", title: text("Wrap Lines"), menu: MenuPlacement(.view, group: 1), inPalette: false,
+                id: "wrap-lines", title: text("Wrap Lines"), menu: MenuPlacement(.view, group: 2), inPalette: false,
                 accessibilityID: "menu-wrap-lines", isEnabled: { $0.previewWraps != nil }, isChecked: { $0.previewWraps == true },
                 run: { $0.toggleWrapLines() }),
-        ]
+        ] + (1 ... 9).map(showSpace)
+    }
+
+    static func spaceCommandID(_ number: Int) -> String { "switch-space-\(number)" }
+
+    /// ⌃1–9 (#1581): the nth space of the strip; only as many items as there are spaces. Not palette rows: the Spaces section
+    /// lists them.
+    private static func showSpace(_ number: Int) -> AppCommand {
+        let index = number - 1
+        var command = AppCommand(
+            id: spaceCommandID(number),
+            title: { $0.spaceNames.indices.contains(index) ? text("Show “\($0.spaceNames[index])”") : text("Show Space \(number)") },
+            shortcut: CommandShortcut(Character("\(number)"), .control), menu: MenuPlacement(.view, group: 1), inPalette: false,
+            isEnabled: { $0.spaceNames.indices.contains(index) }, run: { $0.switchToSpace(at: index) })
+        command.hidesWhenUnavailable = true
+        return command
     }
 
     /// ⌘1–9: the nth session the sidebar shows, named after it. Not palette rows: the Sessions section lists sessions.

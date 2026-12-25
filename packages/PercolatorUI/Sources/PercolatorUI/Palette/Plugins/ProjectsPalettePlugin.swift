@@ -22,7 +22,10 @@ import PercolatorProtocol
     public static func itemID(_ project: ProjectID, on host: HostRef) -> String { "project:\(host.rawValue):\(project)" }
 
     public func items(in context: PaletteContext) -> [PaletteItem] {
-        (actions.capabilities.contains(.addProject) ? [addProjectItem(in: context)] : []) + context.targetHosts.flatMap { host in source.projects(on: host).map { item($0, host: host) } }
+        (actions.capabilities.contains(.addProject) ? [addProjectItem(in: context)] : []) + context.targetHosts.flatMap { host in
+            let spaces = source.spaces(on: host)
+            return source.projects(on: host).map { item($0, space: spaces?.name(of: $0.id), host: host) }
+        }
     }
 
     /// One row, never per project: the scoped host (the window's for All hosts) browses its folders (#916).
@@ -38,14 +41,17 @@ import PercolatorProtocol
             })])
     }
 
-    private func item(_ project: Project, host: HostRef) -> PaletteItem {
+    /// `space`: the name of its space, on a host with several (#1581).
+    private func item(_ project: Project, space: String?, host: HostRef) -> PaletteItem {
         PaletteItem(
-            id: Self.itemID(project.id, on: host), title: project.name, subtitle: Self.shortPath(project.path), symbol: "folder",
-            section: Self.section.id, keywords: ["project"], host: host, actions: actions(for: project, host: host),
+            id: Self.itemID(project.id, on: host), title: project.name,
+            subtitle: [space, Self.shortPath(project.path)].compactMap(\.self).joined(separator: " · "), symbol: "folder",
+            section: Self.section.id, keywords: ["project"] + [space].compactMap(\.self), host: host,
+            actions: actions(for: project, movesToSpace: space != nil, host: host),
             projectMark: PaletteProjectMark(project, host: host))
     }
 
-    private func actions(for project: Project, host: HostRef) -> [PaletteAction] {
+    private func actions(for project: Project, movesToSpace: Bool, host: HostRef) -> [PaletteAction] {
         let actions = actions, id = project.id, path = project.path
         let newSession = PaletteAction(id: "new-session", title: paletteText("New Session…"), symbol: "plus.bubble", effect: .pushPage {
             actions.newSession(in: id, on: host)
@@ -55,6 +61,7 @@ import PercolatorProtocol
             actions.openProjectSettings(of: id, on: host)
         }
         var list = actions.capabilities.contains(.newSession) ? [newSession, settings] : [settings]
+        if movesToSpace { list.append(SpacesPalettePlugin.moveAction(of: id, on: host, source: source, actions: actions)) }
         if host == .local, actions.capabilities.contains(.revealInFinder) {
             list.append(PaletteAction(id: "reveal", title: paletteText("Reveal in Finder"), symbol: "folder") { actions.revealInFinder(path) })
         }

@@ -20,7 +20,7 @@ struct SpaceStrip: View {
     var body: some View {
         let store = host.store, layout = store.sidebar
         if store.supportsSpaces, let model = SpaceStripModel(
-            spaces: layout.spaces, shown: scene.shownSpace(in: layout), activity: host.connection.spaceActivity) {
+            spaces: layout.spaces, shown: scene.landingSpace ?? scene.shownSpace(in: layout), activity: host.connection.spaceActivity) {
             HStack(spacing: Spacing.xs) {
                 icons(model)
                 Button("New Space", systemImage: "plus") { scene.spaceForm = SpaceFormRequest(mode: .create) }

@@ -1,0 +1,1 @@
+FIXED mac: The first swipe to another space no longer stutters. (#1614)

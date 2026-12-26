@@ -38,6 +38,9 @@ import SwiftUI
         measureSoon()
     }
 
+    /// Whether `page`'s List has made rows.
+    func hasRows(_ page: SpaceID?) -> Bool { tables[page]?.table != nil }
+
     /// Called by every row's probe. Rows arriving in a List shorter than its view move no bounds and no frame, so each
     /// call measures again.
     func attach(_ table: NSTableView, page: SpaceID? = nil) {

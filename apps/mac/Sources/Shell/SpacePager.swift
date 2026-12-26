@@ -11,10 +11,15 @@ struct SpacePager<Page: View>: View {
     let order: [SpaceID]
     /// The space a swipe is landing on (`SceneModel.landingSpace`): the track goes there before it is `space`.
     var landing: () -> SpaceID? = { nil }
+    /// Whether a space's list has made its rows: only then is it parked.
+    var isBuilt: (SpaceID?) -> Bool = { _ in true }
     @ViewBuilder let page: (SpaceID?) -> Page
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        // Unobserved: asked between two pauses, never while drawing.
+        // swiftlint:disable:next redundant_discardable_let
+        let _ = model.isBuilt = isBuilt
         ZStack {
             ForEach(model.drawn(space, in: order)) { drawn in
                 page(drawn.id)
@@ -73,8 +78,11 @@ private struct SpaceTrackTarget: View {
     @ObservationIgnored private var latestSlide = 0
     @ObservationIgnored private var preparing: Task<Void, Never>?
     @ObservationIgnored private let clock: any Clock<Duration>
+    @ObservationIgnored var isBuilt: (SpaceID?) -> Bool = { _ in true }
     /// At rest this long before each list is built.
     static let pause: Duration = .milliseconds(100)
+    /// How many more pauses a list gets to make its rows (a window that isn't drawn makes none).
+    static let maxWaits = 20
 
     init(clock: any Clock<Duration> = ContinuousClock()) { self.clock = clock }
 
@@ -127,13 +135,20 @@ private struct SpaceTrackTarget: View {
     /// Something is on its way, or fingers hold it.
     private var isMoving: Bool { state.pages.count { $0.slot != nil } > 1 }
 
-    /// Builds the lists near the shown one, one per pause, until something moves.
+    /// Builds the lists near the shown one, one per pause, until something moves. One without its rows yet stays in place:
+    /// a late frame may take longer than a pause, and parked it would never make them (#1614).
     private func prepare() {
         preparing?.cancel()
         preparing = Task { [weak self, clock] in
+            var waits = 0
             while true {
                 do { try await clock.sleep(for: Self.pause) } catch { return }
                 guard let self, !Task.isCancelled else { return }
+                if let fresh, waits < Self.maxWaits, !isBuilt(fresh.id) {
+                    waits += 1
+                    continue
+                }
+                waits = 0
                 fresh = nil
                 guard state.prepare() else { return }
                 pages = state.pages

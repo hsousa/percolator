@@ -109,6 +109,41 @@ import Testing
         #expect(await waitFor { resting.drawn(Self.main, in: Self.order).map(\.id) == Self.order })
     }
 
+    /// #1614: parked before its rows are there a list never makes them, so a late frame holds the next one back, not for good.
+    @Test func aListWithoutItsRowsIsWaitedFor() async throws {
+        let clock = ManualClock(), order = Self.order + [SpaceID(host: Self.host, local: "home")]
+        let model = SpacePagerModel(clock: clock)
+        func pause() async {
+            await clock.waitForSleepers()
+            clock.advance(by: SpacePagerModel.pause)
+        }
+        var asked = 0, hasRows = false
+        model.isBuilt = { _ in
+            asked += 1
+            return hasRows
+        }
+        model.show(Self.main, in: order, reduceMotion: false)
+        await pause()
+        #expect(await waitFor { model.drawn(Self.main, in: order).count == 2 })
+        await pause()
+        #expect(await waitFor { asked == 1 })
+        #expect(model.drawn(Self.main, in: order).count == 2)
+        hasRows = true
+        await pause()
+        #expect(await waitFor { model.drawn(Self.main, in: order).count == 3 })
+
+        // A window that isn't drawn makes no rows: it doesn't wait for ever.
+        let hiddenClock = ManualClock()
+        let hidden = SpacePagerModel(clock: hiddenClock)
+        hidden.isBuilt = { _ in false }
+        hidden.show(Self.main, in: order, reduceMotion: false)
+        for _ in 0..<SpacePagerModel.maxWaits + 2 {
+            await hiddenClock.waitForSleepers()
+            hiddenClock.advance(by: SpacePagerModel.pause)
+        }
+        #expect(await waitFor { hidden.drawn(Self.main, in: order).count == 3 })
+    }
+
     /// Reduce Motion: nothing moves, the pages fade.
     @Test func withReduceMotionThePagesStayInPlace() async throws {
         let model = SpacePagerModel(), shown = Shown()

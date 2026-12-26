@@ -362,7 +362,9 @@ struct SidebarView: View {
         let shown = spaceRows(space)
         let updates = SidebarHiddenUpdates.updates(for: shown.listRows.map { $0.rows(in: shown.rows) }, in: shown.model)
         scroll.show(space)
-        return SpacePager(model: pager, space: space, order: layout.spaces.map(\.id), landing: { scene.landingSpace }, page: { page in
+        return SpacePager(model: pager, space: space, order: layout.spaces.map(\.id), landing: { scene.landingSpace }, isBuilt: { page in
+            scroll.hasRows(page) || spaceRows(page).listRows.isEmpty
+        }, page: { page in
             list(page == space ? shown : spaceRows(page))
         })
         // From here on it is the sidebar's, not one space's List: a switch neither closes a sheet nor slides these.

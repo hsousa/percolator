@@ -157,6 +157,8 @@ Agents in one session can send each other messages. The one that added an agent 
 
 An agent can start side-quest sessions of its own. A child gets its own worktree and runs its own agent. It reports back to the session that started it.
 
+In the sidebar a child sits under its parent. When the parent is in another project, the child shows an arrow (↗) instead: click it to go to the parent. On the Mac, point at the arrow to see the parent's name, project and state.
+
 Before a child starts, the agent declares a plan of what it wants to start. Project Settings… has an Agent Sessions section, "Agents start sessions", with two choices:
 
 - After you approve their plan. This is the default. The session asks you to allow the plan.

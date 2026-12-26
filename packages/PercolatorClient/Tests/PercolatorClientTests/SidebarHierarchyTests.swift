@@ -100,9 +100,22 @@ import PercolatorProtocol
         let model = Self.model([Self.session("p", created: 1), Self.session("c", in: Self.beta, parent: "p", created: 2)])
         let child = model.sections[1].rows[0]
         #expect(!child.isNested)
-        #expect(child.crossProjectParent == "p")
+        #expect(child.crossProjectParent == .init(id: Self.id("p"), name: "p", projectName: "alpha"))
         #expect(child.parentName == "p")
         #expect(model.sections[0].rows[0].children == nil)
+    }
+
+    @Test func aCrossProjectParentsStateReachesTheChildsMarker() {
+        let child = Self.session("c", in: Self.beta, parent: "p", created: 2)
+        func marker(_ parent: Session) -> SidebarModel.CrossProjectParent? {
+            Self.model([parent, child]).sections[1].rows[0].crossProjectParent
+        }
+        #expect(marker(Self.session("p", status: .running))?.glyph == .working)
+        let failed = marker(Self.session("p", outcome: .failed))
+        #expect(failed?.glyph == .failed)
+        #expect(failed?.outcome?.summary == "s")
+        // An archived parent can't be opened from the sidebar: no marker.
+        #expect(marker(Self.session("p", status: .archived)) == nil)
     }
 
     @Test func childOrderFollowsTheManualOrder() {

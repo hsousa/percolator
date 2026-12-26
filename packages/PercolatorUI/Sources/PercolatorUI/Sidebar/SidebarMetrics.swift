@@ -65,6 +65,9 @@ public enum SidebarMetrics {
     public static let headerVerticalPadding: CGFloat = Spacing.s
     /// The state glyph's square; the unread dot inside it.
     public static let glyph: CGFloat = 14
+    /// The circle behind a row's control under the pointer, a tab's close button's size. Wider than its slot (`glyph`): it
+    /// moves nothing.
+    static let hoverCircle: CGFloat = 18
     public static let spinnerLineWidth: CGFloat = 2
     /// Gap between a row's title line and its subtitle.
     public static let lineSpacing: CGFloat = 2
@@ -73,17 +76,14 @@ public enum SidebarMetrics {
     /// The selected row's fill (`SidebarSelectionBackground`): corner radius and side inset, as the native highlight.
     public static let selectionCornerRadius: CGFloat = 10
     public static let selectionInset: CGFloat = 8
-    /// Accent wash behind the selected row (active window), the ring on an attention row, and the grey wash of an
-    /// inactive window.
+    /// Accent wash behind the selected row (active window) and the grey wash of an inactive window.
     public static let selectionFillOpacity: Double = 0.16
-    public static let selectionRingOpacity: Double = 0.45
-    public static let selectionRing: CGFloat = 1
     public static let inactiveSelectionOpacity: Double = 0.2
 }
 
 /// The parts of a sidebar row whose frames the layout tests read (anchors only: nothing is measured at run time).
 enum SidebarLayoutPart: Hashable, Sendable {
-    case title, tile, glyph, approvalTool, approvalButtons, collapse, childrenToggle
+    case title, tile, glyph, approvalTool, approvalButtons, collapse, childrenToggle, parentMarker
 }
 
 struct SidebarLayoutAnchors: PreferenceKey {

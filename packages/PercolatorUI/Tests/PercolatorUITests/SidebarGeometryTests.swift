@@ -42,14 +42,14 @@ import Testing
         #expect(touch.childTrunkX(projectLeading: 16) == 58)
     }
 
-    /// #977: touch has no hover, so its chevron trails the header whether collapsed or not; the Mac's stays on the tile
+    /// #977: touch has no hover, so its chevron trails the header whether collapsed or not; the Mac's follows the name
     /// while hovered or collapsed. Neither shows one for a project that can't collapse.
     @Test(arguments: [false, true], [false, true])
     func whereAProjectsCollapseChevronShows(hovering: Bool, collapsed: Bool) {
         let touch = SidebarGeometry.touch(scale: 1).collapsePlacement
         let mac = SidebarGeometry.mac.collapsePlacement
         #expect(touch.shown(canToggle: true, hovering: hovering, collapsed: collapsed) == .trailing)
-        #expect(mac.shown(canToggle: true, hovering: hovering, collapsed: collapsed) == (hovering || collapsed ? .tile : nil))
+        #expect(mac.shown(canToggle: true, hovering: hovering, collapsed: collapsed) == (hovering || collapsed ? .name : nil))
         #expect(touch.shown(canToggle: false, hovering: hovering, collapsed: collapsed) == nil)
         #expect(mac.shown(canToggle: false, hovering: hovering, collapsed: collapsed) == nil)
     }

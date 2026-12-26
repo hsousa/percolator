@@ -11,17 +11,6 @@ public struct SidebarRowStyle: Equatable {
         titleWeight = content.glyph == .unread ? .bold : .regular
     }
 
-    /// Waiting (approval/question), unread, blocked, failed and hand-off rows need the person: a selected one is ringed.
-    public static func needsAttention(_ glyph: SidebarModel.GlyphState) -> Bool {
-        switch glyph {
-        case .waitingApproval, .waitingQuestion, .unread, .blocked, .failed, .handoff: true
-        case .idle, .working, .limited, .stopped, .missing, .creating, .background, .building, .queued, .mergeQueued, .merging, .done: false
-        }
-    }
-
-    /// The selection ring: only an attention row, only while the window is active.
-    public static func showsSelectionRing(needsAttention: Bool, appearsActive: Bool) -> Bool { needsAttention && appearsActive }
-
     /// What a row's title line shows after the title, in order.
     enum TrailingItem: Equatable { case parentMarker, childrenRollup, childrenToggle }
 

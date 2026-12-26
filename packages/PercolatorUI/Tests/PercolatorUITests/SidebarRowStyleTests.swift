@@ -10,32 +10,8 @@ import Testing
 @Suite(.timeLimit(.minutes(1))) struct SidebarRowStyleTests {
     // MARK: Selection
 
-    @Test(arguments: [
-        (SidebarModel.GlyphState.waitingApproval, true), (.waitingQuestion, true), (.unread, true),
-        (.idle, false), (.working, false), (.limited, false), (.stopped, false), (.missing, false), (.creating, false),
-        (.background, false), (.done, false), (.blocked, true), (.failed, true), (.handoff, true), (.building, false), (.queued, false),
-        (.mergeQueued, false), (.merging, false),
-    ])
-    func onlyWaitingUnreadBlockedFailedAndHandoffNeedAttention(glyph: SidebarModel.GlyphState, expected: Bool) {
-        #expect(SidebarRowStyle.needsAttention(glyph) == expected)
-    }
-
-    @Test func everyGlyphStateIsClassified() {
-        let attention = SidebarModel.GlyphState.allCases.filter { SidebarRowStyle.needsAttention($0) }
-        #expect(Set(attention) == [.waitingApproval, .waitingQuestion, .unread, .blocked, .failed, .handoff])
-    }
-
-    @Test func theRingNeedsAttentionAndAnActiveWindow() {
-        #expect(SidebarRowStyle.showsSelectionRing(needsAttention: true, appearsActive: true))
-        #expect(!SidebarRowStyle.showsSelectionRing(needsAttention: true, appearsActive: false))
-        #expect(!SidebarRowStyle.showsSelectionRing(needsAttention: false, appearsActive: true))
-        #expect(!SidebarRowStyle.showsSelectionRing(needsAttention: false, appearsActive: false))
-    }
-
     @Test func selectionMetricsAreTheDesignValues() {
         #expect(SidebarMetrics.selectionFillOpacity == 0.16)
-        #expect(SidebarMetrics.selectionRingOpacity == 0.45)
-        #expect(SidebarMetrics.selectionRing == 1)
         #expect(SidebarMetrics.inactiveSelectionOpacity == 0.2)
     }
 
@@ -178,7 +154,7 @@ import Testing
         let parent = SidebarRowContent(
             name: "a", glyph: .idle, runningTasks: 1, slot: try Self.runningSlot(),
             childrenRollup: SidebarModel.Rollup(count: 2, needYou: 0, worst: nil), childrenCollapsed: true,
-            crossProjectParent: "other"
+            crossProjectParent: .init(id: SessionID(host: HostID(rawValue: "mac"), local: "s-other"), name: "other")
         )
         #expect(SidebarRowStyle.trailingItems(parent) == [.parentMarker, .childrenRollup, .childrenToggle])
     }
@@ -211,7 +187,6 @@ import Testing
 
     @Test func buildingAndQueuedAreQuietGlyphs() {
         for glyph in [SidebarModel.GlyphState.building, .queued] {
-            #expect(!SidebarRowStyle.needsAttention(glyph))
             #expect(SidebarRowStyle(content: SidebarRowContent(name: "a", glyph: glyph)).titleWeight == .regular)
         }
         let building = StatusGlyphStyle(state: .building)

@@ -21,6 +21,12 @@ import Testing
         )
     }
 
+    private static func parent(
+        _ name: String, project: String? = nil, glyph: SidebarModel.GlyphState = .idle, outcome: SessionOutcome? = nil
+    ) -> SidebarModel.CrossProjectParent {
+        .init(id: SessionID(host: host, local: "s-\(name)"), name: name, projectName: project, glyph: glyph, outcome: outcome)
+    }
+
     // MARK: Wording
 
     @Test func aCollapsedParentsTooltipAndLabelCarryTheFullRollup() {
@@ -36,9 +42,19 @@ import Testing
     }
 
     @Test func aCrossProjectChildNamesItsParent() {
-        let content = SidebarRowContent(name: "fix", glyph: .idle, crossProjectParent: "epic")
+        let content = SidebarRowContent(name: "fix", glyph: .idle, crossProjectParent: Self.parent("epic"))
         #expect(SidebarRowText.help(content, now: Self.now) == "From epic")
         #expect(SidebarRowText.accessibilityLabel(content, provider: nil, now: Self.now) == "fix, from epic")
+    }
+
+    @Test func theParentMarkersTooltipDescribesTheParent() {
+        #expect(SidebarRowText.parentAction(Self.parent("epic")) == "Go to “epic”")
+        #expect(SidebarRowText.parentHelp(Self.parent("epic", project: "alpha", glyph: .working))
+            == "Go to “epic”\nIt started this session\nProject: alpha\nWorking")
+        let outcome = SessionOutcome(state: .failed, summary: "build broke", at: .distantPast)
+        #expect(SidebarRowText.parentHelp(Self.parent("epic", glyph: .failed, outcome: outcome))
+            == "Go to “epic”\nIt started this session\nFailed\nbuild broke")
+        #expect(SidebarRowText.parentHelp(Self.parent("epic")).hasSuffix("Idle"))
     }
 
     @Test func aParentsTooltipHasItsPlanLine() {
@@ -91,7 +107,7 @@ import Testing
     }
 
     @Test func aCrossProjectChildShowsTheMarkerAlone() {
-        let content = SidebarRowContent(name: "c", glyph: .working, runningTasks: 1, crossProjectParent: "p")
+        let content = SidebarRowContent(name: "c", glyph: .working, runningTasks: 1, crossProjectParent: Self.parent("p"))
         #expect(SidebarRowStyle.trailingItems(content) == [.parentMarker])
     }
 

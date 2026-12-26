@@ -1,7 +1,7 @@
 import PercolatorProtocol
 import XCTest
 
-/// The sidebar's full tree (#894): a hover chevron on a project's tile collapses it (count and worst-state wording on the
+/// The sidebar's full tree (#894): a hover chevron after a project's name collapses it (count and worst-state wording on the
 /// header, no session rows), the name opens the project page, an empty project is its header alone, and a session row
 /// keeps its title one line with its details in the label.
 final class SidebarTreeUITests: PercolatorUITestCase {

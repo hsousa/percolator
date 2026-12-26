@@ -29,8 +29,8 @@ public struct SidebarRowContent: Equatable, Sendable {
     /// the children are collapsed.
     public var childrenRollup: SidebarModel.Rollup?
     public var childrenCollapsed: Bool
-    /// The parent's name when it lives in another project: the row is top-level here with a ↗ marker.
-    public var crossProjectParent: String?
+    /// The parent when it lives in another project: the row is top-level here with a ↗ marker that opens it.
+    public var crossProjectParent: SidebarModel.CrossProjectParent?
     /// The sessions this session's agent planned to start (#1069); its line is in the tooltip.
     public var plan: SpawnPlan?
     /// The session's work in the merge queue (#1592); nil when it has none there.
@@ -53,8 +53,8 @@ public struct SidebarRowContent: Equatable, Sendable {
         pending: PendingRequestSummary? = nil, git: GitSummary? = nil, hasAgent: Bool = true,
         fallbackBranch: String? = nil, account: SidebarAccountBadge? = nil,
         sharedWorkspace: Bool = false, slot: SlotStatus? = nil, kind: SidebarModel.Kind? = nil, outcomeSummary: String? = nil,
-        childrenRollup: SidebarModel.Rollup? = nil, childrenCollapsed: Bool = false, crossProjectParent: String? = nil,
-        plan: SpawnPlan? = nil, landing: SessionLanding? = nil
+        childrenRollup: SidebarModel.Rollup? = nil, childrenCollapsed: Bool = false,
+        crossProjectParent: SidebarModel.CrossProjectParent? = nil, plan: SpawnPlan? = nil, landing: SessionLanding? = nil
     ) {
         self.name = name
         self.glyph = glyph
@@ -179,7 +179,7 @@ enum SidebarRowText {
         if let landing = content.landing { lines.append(MergeQueueWords.row(landing, now: now)) }
         if let slot = content.slot { lines.append(SlotChipPresentation(status: slot, now: now).label) }
         if let tasks = RunningTasksPresentation(count: content.runningTasks) { lines.append(tasks.label) }
-        if let parent = content.crossProjectParent { lines.append(String(localized: "From \(parent)", bundle: #bundle)) }
+        if let parent = content.crossProjectParent { lines.append(String(localized: "From \(parent.name)", bundle: #bundle)) }
         if let children = childrenWords(content) { lines.append(children) }
         if let plan = content.plan { lines.append(plan.menuLabel) }
         if let provider { lines.append(String(localized: "Provider: \(provider)", bundle: #bundle)) }
@@ -188,6 +188,20 @@ enum SidebarRowText {
         if let branch = content.branch { lines.append(String(localized: "Branch \(branch)", bundle: #bundle)) }
         if content.sharedWorkspace { lines.append(sharedFolderText) }
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
+    /// The ↗ marker's label: what a click does.
+    static func parentAction(_ parent: SidebarModel.CrossProjectParent) -> String {
+        String(localized: "Go to “\(parent.name)”", bundle: #bundle)
+    }
+
+    /// The ↗ marker's tooltip: what a click does, then the parent's project, state and reported outcome.
+    static func parentHelp(_ parent: SidebarModel.CrossProjectParent) -> String {
+        var lines = [parentAction(parent), String(localized: "It started this session", bundle: #bundle)]
+        if let project = parent.projectName { lines.append(String(localized: "Project: \(project)", bundle: #bundle)) }
+        lines.append(String(localized: StatusGlyphStyle(state: parent.glyph).label))
+        if parent.glyph != .idle, let outcome = parent.outcome { lines.append(outcomeWords(outcome)) }
+        return lines.joined(separator: "\n")
     }
 
     /// "Children: 3 · 1 needs you" while the parent's children are collapsed: the full rollup the row's badge abbreviates.
@@ -224,7 +238,7 @@ enum SidebarRowText {
         }
         if let slot = content.slot { parts.append(SlotChipPresentation(status: slot, now: now).label) }
         if let tasks = RunningTasksPresentation(count: content.runningTasks) { parts.append(tasks.label) }
-        if let parent = content.crossProjectParent { parts.append(String(localized: "from \(parent)", bundle: #bundle)) }
+        if let parent = content.crossProjectParent { parts.append(String(localized: "from \(parent.name)", bundle: #bundle)) }
         if let children = childrenWords(content) { parts.append(children) }
         if let provider { parts.append(String(localized: "Provider: \(provider)", bundle: #bundle)) }
         if let account = content.account { parts.append(accountLabel(account)) }

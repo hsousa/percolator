@@ -205,6 +205,12 @@ struct SessionsList: View {
             toggleChildren: { id, collapsed in
                 withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { scene.setParent(id, collapsed: collapsed) }
             },
+            openSession: { id in
+                if let session = host.store.session(id) {
+                    scene.expandGroup(containing: session, in: host.store.sidebar, projects: host.store.projects)
+                }
+                scene.selectedSession = id
+            },
             requestDetach: { detaching = $0 },
             newSession: newSession,
             revokePlan: { id in
@@ -478,6 +484,8 @@ private struct ProjectHeaderRow: View {
 private struct SessionRowActions {
     let toggleProject: (ProjectID, Bool) -> Void
     let toggleChildren: (SessionID, Bool) -> Void
+    /// A row's ↗: its parent in another project.
+    let openSession: (SessionID) -> Void
     let requestDetach: (DetachConfirmation) -> Void
     let newSession: (ProjectID) -> Void
     let revokePlan: (SessionID) -> Void
@@ -527,7 +535,8 @@ private struct SessionRow: View {
                 projectLeading: leading, isLast: section.isLast(row), nesting: SidebarTreeNesting(row: row, in: section)
             ),
             rowID: "session-row-\(row.name)",
-            toggleChildren: { actions.toggleChildren(row.id, !row.childrenCollapsed) }
+            toggleChildren: { actions.toggleChildren(row.id, !row.childrenCollapsed) },
+            openParent: actions.openSession
         )
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .contextMenu {

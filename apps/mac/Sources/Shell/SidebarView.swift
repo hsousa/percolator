@@ -21,6 +21,8 @@ private struct SidebarSessionRow: View {
     /// What the row is in the hierarchy (#704): a child steps in, a parent draws a line to its children.
     let nesting: SidebarTreeNesting
     let toggleChildren: () -> Void
+    /// Shows the parent in another project (the row's ↗).
+    let openParent: (SessionID) -> Void
     @AppStorage(ProviderBadgeMode.storageKey) private var providerBadgeMode = ProviderBadgeMode.default.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.textMotion) private var textMotion
@@ -41,7 +43,8 @@ private struct SidebarSessionRow: View {
                 ? SidebarMetrics.childTextInset(projectLeading: projectLeading)
                 : SidebarMetrics.sessionTextInset(projectLeading: projectLeading),
             tree: SidebarTreePosition(projectLeading: projectLeading, isLast: isLast, nesting: nesting),
-            rowID: "session-row-\(row.name)", respond: respond, toggleChildren: toggleChildren
+            rowID: "session-row-\(row.name)", respond: respond, toggleChildren: toggleChildren,
+            openParent: openParent
         )
     }
 }
@@ -161,7 +164,6 @@ private struct SidebarRowFrameReader: View {
 private struct SidebarSelectionFill: View {
     let scene: SceneModel
     let selection: SceneSelection
-    var needsAttention = false
     /// Row height above the fill: air the row carries that a selection must not cover.
     var topInset: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -171,7 +173,7 @@ private struct SidebarSelectionFill: View {
         case .session(let id): scene.isSelected(id)
         case .project(let id): scene.isSelected(project: id)
         }
-        SidebarSelectionBackground(selected: selected, needsAttention: needsAttention)
+        SidebarSelectionBackground(selected: selected)
             .padding(.top, topInset)
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: topInset)
     }
@@ -550,14 +552,13 @@ struct SidebarView: View {
                 row: sessionRow, store: store, slots: host.slots, titles: host.titleReveals,
                 respond: respond(to: sessionRow, store: store),
                 projectLeading: Self.projectLeading(grouped: group != nil), isLast: isLast, nesting: nesting,
-                toggleChildren: { setParent(sessionRow.id, collapsed: !sessionRow.childrenCollapsed) }
+                toggleChildren: { setParent(sessionRow.id, collapsed: !sessionRow.childrenCollapsed) },
+                openParent: { select(.session($0)) }
             )
                 .listRowInsets(Self.rowInsets)
                 .background(NativeSelectionSuppressor().accessibilityHidden(true))
                 .background(SidebarScrollProbe(scroll: scroll).accessibilityHidden(true))
-                .listRowBackground(SidebarSelectionFill(
-                    scene: scene, selection: .session(sessionRow.id), needsAttention: SidebarRowStyle.needsAttention(sessionRow.glyph)
-                ))
+                .listRowBackground(SidebarSelectionFill(scene: scene, selection: .session(sessionRow.id)))
                 .tag(SceneSelection.session(sessionRow.id))
                 .contextMenu { rowMenu(sessionRow, store: store, section: sections[project], layout: layout) }
                 .opacity(dims(row.slot) ? 0.45 : 1)

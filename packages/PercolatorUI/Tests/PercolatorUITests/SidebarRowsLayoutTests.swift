@@ -70,7 +70,7 @@ import Testing
             (SidebarRowContent(name: "epic", glyph: .idle, childrenRollup: rollup, childrenCollapsed: true), .top, false, false),
             (SidebarRowContent(name: "epic", glyph: .idle, childrenRollup: rollup), .parent, true, false),
             (SidebarRowContent(name: "fix", glyph: .done), .child(trunkContinues: true), false, true),
-            (SidebarRowContent(name: "fix", glyph: .failed, crossProjectParent: "epic"), .child(trunkContinues: false), true, true),
+            (SidebarRowContent(name: "fix", glyph: .failed, crossProjectParent: Self.epic), .child(trunkContinues: false), true, true),
         ]
         for (content, nesting, isLast, nested) in variants {
             let leading = SidebarMetrics.topLevelProjectLeading
@@ -85,6 +85,25 @@ import Testing
             #expect(abs(glyph.midX - SidebarMetrics.gutterCentre(textInset: inset)) < 0.5, "\(content.name) glyph \(glyph)")
             #expect(abs(title.midY - SidebarMetrics.sessionElbowY) < 1, "\(content.name) title \(title)")
         }
+    }
+
+    private static let epic = SidebarModel.CrossProjectParent(id: SessionID(host: HostID(rawValue: "h"), local: "epic"), name: "epic")
+
+    /// The ↗ to a parent in another project sits where a parent's disclosure does, and leaves the row's height alone.
+    @Test(arguments: [SidebarGeometry.mac, .touch(scale: 1)])
+    func theParentMarkerTakesTheDisclosuresPlace(geometry: SidebarGeometry) throws {
+        let child = SidebarRowContent(name: "fix", glyph: .idle, crossProjectParent: Self.epic)
+        let parent = SidebarRowContent(name: "fix", glyph: .idle, childrenRollup: SidebarModel.Rollup(count: 1, needYou: 0, worst: nil))
+        let marker = try #require(
+            try frames(SidebarSessionRowView(content: child).environment(\.sidebarGeometry, geometry), width: 300)[.parentMarker])
+        let toggle = try #require(
+            try frames(SidebarSessionRowView(content: parent).environment(\.sidebarGeometry, geometry), width: 300)[.childrenToggle])
+        #expect(marker == toggle)
+        if let target = geometry.toggleTarget { #expect(marker.width >= target && marker.height >= target) }
+        func height(_ content: SidebarRowContent) -> CGFloat {
+            fittingSize(SidebarSessionRowView(content: content).environment(\.sidebarGeometry, geometry).frame(width: 300)).height
+        }
+        #expect(height(child) == height(SidebarRowContent(name: "fix", glyph: .idle)))
     }
 
     /// The elbow shape draws every nesting (a child's rounded └ included) without changing the row's bounds.
@@ -150,13 +169,15 @@ import Testing
     }
 
     /// The header's `+` keeps its room whether hovered or not; the collapsed rollup trails the name.
-    @Test func aCollapsedHeaderKeepsTheNameInPlaceAndTheChevronSitsOnTheTile() throws {
+    @Test func aCollapsedHeaderKeepsTheNameInPlaceAndTheChevronFollowsIt() throws {
         let rollup = SidebarModel.Rollup(count: 3, needYou: 1, worst: .failed)
         let open = try frames(header(hovering: true), width: 300)
         let closed = try frames(header(collapsed: true, rollup: rollup, hovering: true), width: 300)
         #expect(open[.title]?.minX == closed[.title]?.minX)
-        let chevron = try #require(closed[.collapse]), tile = try #require(closed[.tile])
-        #expect(abs(chevron.midX - tile.midX) < 1 && abs(chevron.midY - tile.midY) < 1, "chevron \(chevron) tile \(tile)")
+        for parts in [open, closed] {
+            let chevron = try #require(parts[.collapse]), name = try #require(parts[.title])
+            #expect(abs(chevron.minX - name.maxX - Spacing.xs) < 1 && abs(chevron.midY - name.midY) < 1, "chevron \(chevron) name \(name)")
+        }
         #expect(try frames(header(hovering: false), width: 300)[.collapse] == nil, "an open header's chevron shows on hover only")
         let resting = try frames(header(collapsed: true, rollup: rollup, hovering: false), width: 300)
         #expect(resting[.collapse] != nil, "a collapsed header always offers its chevron")

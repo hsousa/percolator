@@ -56,8 +56,8 @@ public struct SidebarModel: Equatable, Sendable {
         /// The row sits one step in under its parent (`parentID`): the parent is live in the same project and is itself a
         /// top-level row (depth 1, ADR 0012).
         public fileprivate(set) var isNested = false
-        /// The parent's name when it lives in another project: the row is top-level in its own project with a ↗ marker.
-        public fileprivate(set) var crossProjectParent: String?
+        /// The parent when it lives in another project: the row is top-level in its own project with a ↗ marker.
+        public fileprivate(set) var crossProjectParent: CrossProjectParent?
         /// Count and worst state of the nested children; nil without any.
         public fileprivate(set) var children: Rollup?
         /// The window collapsed this parent's children (`ClientSceneState.collapsedParentIDs`); only set with `children`.
@@ -85,6 +85,23 @@ public struct SidebarModel: Equatable, Sendable {
                 && lhs.isNested == rhs.isNested && lhs.crossProjectParent == rhs.crossProjectParent
                 && lhs.children == rhs.children && lhs.childrenCollapsed == rhs.childrenCollapsed
                 && lhs.awaitsLandingApproval == rhs.awaitsLandingApproval
+        }
+    }
+
+    /// The live parent of a row in another project: what the row's ↗ marker opens and says about it.
+    public struct CrossProjectParent: Equatable, Sendable {
+        public let id: SessionID
+        public let name: String
+        public let projectName: String?
+        public let glyph: GlyphState
+        public let outcome: SessionOutcome?
+
+        public init(id: SessionID, name: String, projectName: String? = nil, glyph: GlyphState = .idle, outcome: SessionOutcome? = nil) {
+            self.id = id
+            self.name = name
+            self.projectName = projectName
+            self.glyph = glyph
+            self.outcome = outcome
         }
     }
 
@@ -312,7 +329,13 @@ public struct SidebarModel: Equatable, Sendable {
                     awaitsLandingApproval: landingApprovals.contains(session.id), now: now)
             }
             let ordered = (effective.sessionOrder[id] ?? []).compactMap { inProjectByID[$0] }.map(row)
-            let rows = Self.nested(ordered, project: id, live: liveByID, collapsedParents: collapsedParents)
+            let rows = Self.nested(ordered, project: id, live: liveByID, collapsedParents: collapsedParents) { parent in
+                CrossProjectParent(
+                    id: parent.id, name: parent.name, projectName: projectsByID[parent.projectID]?.name,
+                    glyph: Self.glyph(of: parent, awaitsLandingApproval: landingApprovals.contains(parent.id), now: now),
+                    outcome: parent.outcome
+                )
+            }
             return ProjectSection(id: id, name: project.name, rows: rows, group: group, isCollapsed: collapsedProjects.contains(id))
         }
 
@@ -431,7 +454,10 @@ public struct SidebarModel: Equatable, Sendable {
     /// `ordered` (a project's live rows in sidebar order) with each child moved under its parent (#704): the parent is
     /// live, in `project` and top-level itself. Children keep their relative order; a row without such a parent stays
     /// top-level (a cross-project child gets its marker). Parents learn their children's rollup and collapse.
-    static func nested(_ ordered: [Row], project: ProjectID, live: [SessionID: Session], collapsedParents: Set<SessionID>) -> [Row] {
+    static func nested(
+        _ ordered: [Row], project: ProjectID, live: [SessionID: Session], collapsedParents: Set<SessionID>,
+        crossProjectParent: (Session) -> CrossProjectParent
+    ) -> [Row] {
         func parent(of row: Row) -> Session? {
             guard let id = row.parentID, id != row.id else { return nil }
             return live[id]
@@ -443,7 +469,7 @@ public struct SidebarModel: Equatable, Sendable {
             if let parent = parent(of: row) {
                 row.parentName = parent.name
                 if parent.projectID != project {
-                    row.crossProjectParent = parent.name
+                    row.crossProjectParent = crossProjectParent(parent)
                 } else if parent.parentID == nil, inProject.contains(parent.id) {
                     row.isNested = true
                     childrenByParent[parent.id, default: []].append(row)

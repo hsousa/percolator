@@ -35,7 +35,7 @@ public struct SidebarGeometry: Equatable, Sendable {
     public var selectionCornerRadius: CGFloat
     public var selectionInset: CGFloat
     /// Where a project header's collapse chevron sits.
-    public var collapsePlacement: SidebarCollapsePlacement = .tile
+    public var collapsePlacement: SidebarCollapsePlacement = .name
     /// A project header's `+` shows at rest, not only on hover or selection (touch has no hover, #1083).
     public var alwaysShowsNewSession = false
 
@@ -101,10 +101,10 @@ public struct SidebarGeometry: Equatable, Sendable {
     }
 }
 
-/// A project header's collapse chevron: on its tile while hovered or collapsed (a pointer host), or trailing, always
+/// A project header's collapse chevron: after its name while hovered or collapsed (a pointer host), or trailing, always
 /// there, with a full-size target (touch).
 public enum SidebarCollapsePlacement: Equatable, Sendable {
-    case tile, trailing
+    case name, trailing
 
     /// Where the chevron shows now, nil for none. `canToggle`: the header was given a toggle (iOS: only with sessions).
     public func shown(canToggle: Bool, hovering: Bool, collapsed: Bool) -> SidebarCollapsePlacement? {

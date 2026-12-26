@@ -78,12 +78,13 @@ struct SidebarGroupHeader<MenuContent: View, DragSource: ViewModifier>: View {
         .onDisappear { endTargeting() }
     }
 
-    /// The hover chevron after the label: right while collapsed, down while open.
+    /// The hover chevron after the label: right while collapsed, down while open. Part of the name's button, so without
+    /// a project chevron's own hover circle.
     @ViewBuilder
     private var chevron: some View {
         if hovering {
             Image(systemName: "chevron.right")
-                .font(.system(size: 9, weight: .bold))
+                .font(.caption.weight(.semibold))
                 .rotationEffect(.degrees(header.isCollapsed ? 0 : 90))
                 .transition(.opacity)
         }
@@ -101,6 +102,7 @@ struct SidebarGroupHeader<MenuContent: View, DragSource: ViewModifier>: View {
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
+            .sidebarHoverCircle()
             .help("Add a project or group, rename or delete this group")
             .accessibilityIdentifier("group-add-\(header.name)")
         } else if header.isCollapsed, header.attentionCount > 0 {

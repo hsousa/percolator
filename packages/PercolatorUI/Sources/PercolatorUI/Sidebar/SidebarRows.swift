@@ -46,7 +46,7 @@ public enum SidebarTreeNesting: Equatable, Sendable {
 /// vertical inset: the row pads itself so its tree line is continuous from one row to the next.
 ///
 /// Accessibility: the title is the one leaf element with the combined label and `rowID` (given here, so the host never
-/// puts it on a wrapper); Allow / Deny are separate elements.
+/// puts it on a wrapper); Allow / Deny, the children's disclosure and the ↗ to the parent are separate elements.
 public struct SidebarSessionRowView: View {
     private let content: SidebarRowContent
     /// The title as drawn (an auto-rename typing in, #233); the accessibility label keeps `content.name`, whole.
@@ -57,12 +57,14 @@ public struct SidebarSessionRowView: View {
     private let rowID: String?
     private let respond: ((PermissionDecision) -> Void)?
     private let toggleChildren: (() -> Void)?
+    private let openParent: ((SessionID) -> Void)?
     @Environment(\.sidebarGeometry) private var geometry
 
     public init(
         content: SidebarRowContent, title: String? = nil, providerBadge: ProviderBadge.Label? = nil,
         leadingInset: CGFloat = SidebarMetrics.sessionTextInset, tree: SidebarTreePosition? = nil, rowID: String? = nil,
-        respond: ((PermissionDecision) -> Void)? = nil, toggleChildren: (() -> Void)? = nil
+        respond: ((PermissionDecision) -> Void)? = nil, toggleChildren: (() -> Void)? = nil,
+        openParent: ((SessionID) -> Void)? = nil
     ) {
         self.content = content
         self.title = title
@@ -72,6 +74,7 @@ public struct SidebarSessionRowView: View {
         self.rowID = rowID
         self.respond = respond
         self.toggleChildren = toggleChildren
+        self.openParent = openParent
     }
 
     public init(
@@ -98,7 +101,8 @@ public struct SidebarSessionRowView: View {
                     .sidebarAnchor(.glyph)
                     .padding(.leading, glyphLeading)
                 SessionTitleLine(
-                    content: content, title: title ?? content.name, weight: style.titleWeight, leaf: leaf, toggleChildren: toggleChildren
+                    content: content, title: title ?? content.name, weight: style.titleWeight, leaf: leaf, toggleChildren: toggleChildren,
+                    openParent: openParent
                 )
                     .padding(.leading, max(0, leadingInset - glyphLeading - geometry.glyph))
             }
@@ -138,7 +142,7 @@ public struct SidebarSessionRowView: View {
 }
 
 /// A project's header (#894): the tile and the name. The collapse chevron (`onToggleCollapse`, nil for none) sits where
-/// the geometry says (`SidebarCollapsePlacement`: on the tile while hovered or collapsed, or trailing, #977). Hovered,
+/// the geometry says (`SidebarCollapsePlacement`: after the name while hovered or collapsed, or trailing, #977). Hovered,
 /// `+` (new session) shows, also while selected; collapsed, the count and worst-state dot (`rollup`) trail the name,
 /// the full wording in the tooltip and label ("7 · 2 need you"). `showsTrunk`: the tree's trunk leaves the tile's
 /// bottom (the project has session rows below). The tile is the same size in every state, so the name never moves. The
@@ -201,22 +205,24 @@ public struct SidebarProjectHeaderView: View {
         HStack(spacing: geometry.nameGap) {
             ProjectTile(icon: icon, tint: tint, image: iconImage, accessibilityID: "project-tile-\(projectName)")
                 .sidebarAnchor(.tile)
-                .overlay { if collapsePlacement == .tile { tileCollapseControl } }
             HStack(spacing: Spacing.xs) {
                 HeaderTitleLine(
                     title: projectName, leaf: leaf, rollup: collapsedRollup, showsAccessory: showsNewSession,
-                    newSession: onNewSession != nil, showsEmptyMark: collapsed && collapsePlacement == .tile
+                    newSession: onNewSession != nil, showsEmptyMark: collapsed && collapsePlacement == .name
                 ) {
+                    nameCollapseControl
+                } accessory: {
                     Button { onNewSession?() } label: {
                         Label { Text("New Session", bundle: #bundle) } icon: { SidebarAddIcon() }
                     }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.plain)
                     .fixedSize()
+                    .sidebarHoverCircle()
                     .help(Text("New session in \(projectName)", bundle: #bundle))
                     .accessibilityIdentifier("new-session-\(projectName)")
                 }
-                if collapsePlacement == .trailing { trailingCollapseControl }
+                if collapsePlacement == .trailing { collapseControl }
             }
         }
         .padding(.leading, leadingPadding)
@@ -244,33 +250,18 @@ public struct SidebarProjectHeaderView: View {
         geometry.collapsePlacement.shown(canToggle: onToggleCollapse != nil, hovering: hovering, collapsed: collapsed)
     }
 
-    /// The chevron on the tile, drawn only while hovered. Collapsed, it stays in the tree unseen so a collapsed
-    /// project can be opened by keyboard or VoiceOver.
-    @ViewBuilder private var tileCollapseControl: some View {
-        if let onToggleCollapse {
-            Button(action: onToggleCollapse) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: geometry.tileCornerRadius, style: .continuous).fill(.black.opacity(0.35))
-                    Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.white)
-                }
-                .frame(width: geometry.tile, height: geometry.tile)
-                .contentShape(Rectangle())
-                // Collapsed but not hovered: no dimmed tile; the control stays for keyboard and VoiceOver.
+    /// The chevron after the name, drawn only while hovered, as a group header's. Collapsed, it stays in the tree unseen so
+    /// a collapsed project can be opened by keyboard or VoiceOver.
+    @ViewBuilder private var nameCollapseControl: some View {
+        if collapsePlacement == .name {
+            collapseControl
+                .padding(.leading, Spacing.xs)
                 .opacity(hovering ? 1 : 0)
-            }
-            .buttonStyle(.plain)
-            .sidebarAnchor(.collapse)
-            .help(collapsed ? Text("Expand \(projectName)", bundle: #bundle) : Text("Collapse \(projectName)", bundle: #bundle))
-            .accessibilityLabel(collapsed ? Text("Expand", bundle: #bundle) : Text("Collapse", bundle: #bundle))
-            .accessibilityValue(Text(verbatim: collapsed ? "collapsed" : "expanded"))
-            .accessibilityIdentifier("project-collapse-\(projectName)")
-            .transition(.opacity)
+                .transition(.opacity)
         }
     }
 
-    private var trailingCollapseControl: some View {
+    private var collapseControl: some View {
         DisclosureToggle(
             collapsed: collapsed, besideRollup: collapsedRollup != nil,
             label: collapsed ? Text("Expand \(projectName)", bundle: #bundle) : Text("Collapse \(projectName)", bundle: #bundle),
@@ -285,15 +276,51 @@ public struct SidebarProjectHeaderView: View {
 /// its own metrics).
 public struct SidebarAddIcon: View {
     @Environment(\.sidebarGeometry) private var geometry
+    @Environment(\.sidebarControlHovered) private var hovered
 
     public init() {}
 
     public var body: some View {
         Image(systemName: "plus")
             .font(.body)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(hovered ? .primary : .secondary)
             .frame(width: geometry.glyph, height: geometry.glyph)
-            .contentShape(Rectangle())
+            .contentShape(Rectangle().inset(by: geometry.hoverCircleInset))
+    }
+}
+
+extension EnvironmentValues {
+    /// The pointer is over the sidebar control this symbol is in (`sidebarHoverCircle`).
+    @Entry fileprivate var sidebarControlHovered = false
+}
+
+extension SidebarGeometry {
+    /// How far the hover circle reaches past a control's `glyph` slot (negative: outside it); 0 on touch, which has none.
+    fileprivate var hoverCircleInset: CGFloat { toggleTarget == nil ? min(0, (glyph - SidebarMetrics.hoverCircle) / 2) : 0 }
+}
+
+extension View {
+    /// The ONE hover look of a control in a sidebar row (chevron, `+`, ↗): a circle behind it, as a tab's close button.
+    /// Rows themselves draw nothing on hover but the controls they reveal. Pointer geometry only; takes no room.
+    public func sidebarHoverCircle() -> some View { modifier(SidebarHoverCircle()) }
+}
+
+private struct SidebarHoverCircle: ViewModifier {
+    @State private var isHovered = false
+    @Environment(\.sidebarGeometry) private var geometry
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let lit = isHovered && geometry.toggleTarget == nil
+        content
+            .environment(\.sidebarControlHovered, lit)
+            .background {
+                Circle().fill(.quaternary)
+                    .frame(width: SidebarMetrics.hoverCircle, height: SidebarMetrics.hoverCircle)
+                    .opacity(lit ? 1 : 0)
+            }
+            .onHover { isHovered = $0 }
+            .animation(Motion.toggle(reduceMotion: reduceMotion), value: lit)
     }
 }
 
@@ -310,6 +337,7 @@ private struct SessionTitleLine: View {
     let weight: Font.Weight
     let leaf: SidebarRowLeaf
     var toggleChildren: (() -> Void)?
+    var openParent: ((SessionID) -> Void)?
 
     var body: some View {
         HStack(spacing: 0) {
@@ -321,13 +349,14 @@ private struct SessionTitleLine: View {
                 .modifier(leaf)
             Spacer(minLength: 0)
             let items = SidebarRowStyle.trailingItems(content)
-            if items.contains(.parentMarker) {
-                // From another project's session (#704): the parent's name is in the tooltip and label.
-                Image(systemName: "arrow.up.right")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, Spacing.s)
-                    .accessibilityHidden(true)
+            if items.contains(.parentMarker), let parent = content.crossProjectParent {
+                // From another project's session (#704): opens it, the tooltip says which.
+                TrailingRowButton(
+                    symbol: "arrow.up.right", weight: .regular, label: Text(verbatim: SidebarRowText.parentAction(parent)),
+                    help: Text(verbatim: SidebarRowText.parentHelp(parent)), identifier: "session-parent-\(content.name)",
+                    anchor: .parentMarker, action: { openParent?(parent.id) }
+                )
+                    .padding(.leading, Spacing.xs)
             }
             let rollup = items.contains(.childrenRollup) ? content.childrenRollup.flatMap(SidebarRollupStyle.init) : nil
             if let style = rollup {
@@ -359,6 +388,27 @@ private struct DisclosureToggle: View {
     let value: String?
     let anchor: SidebarLayoutPart
     let action: (() -> Void)?
+
+    var body: some View {
+        TrailingRowButton(
+            symbol: collapsed ? "chevron.right" : "chevron.down", weight: .semibold, label: label, help: label,
+            identifier: identifier, value: value, anchor: anchor, narrowSlot: besideRollup, action: action
+        )
+    }
+}
+
+/// A small symbol button at a row's trailing edge: the disclosure chevron, or the ↗ to a parent (`session-parent-<name>`).
+private struct TrailingRowButton: View {
+    let symbol: String
+    let weight: Font.Weight
+    let label: Text
+    let help: Text
+    let identifier: String
+    var value: String?
+    let anchor: SidebarLayoutPart
+    /// On touch: the slot is the glyph's own width, the target reaches back over what precedes it.
+    var narrowSlot = false
+    let action: (() -> Void)?
     @Environment(\.sidebarGeometry) private var geometry
 
     var body: some View {
@@ -366,7 +416,7 @@ private struct DisclosureToggle: View {
             // A full-size target over a flat slot, so it adds no height to the row. Beside a count the slot is narrow
             // and the target reaches back over it (the count takes no taps).
             Color.clear
-                .frame(width: besideRollup ? geometry.glyph : target, height: 0)
+                .frame(width: narrowSlot ? geometry.glyph : target, height: 0)
                 .overlay(alignment: .trailing) {
                     button(width: target, height: target, alignment: .trailing).frame(width: target, height: target)
                 }
@@ -377,24 +427,34 @@ private struct DisclosureToggle: View {
 
     private func button(width: CGFloat, height: CGFloat?, alignment: Alignment) -> some View {
         Button { action?() } label: {
-            Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+            TrailingRowSymbol(symbol: symbol, weight: weight)
                 .frame(width: width, height: height, alignment: alignment)
-                .contentShape(Rectangle())
+                // The whole circle takes the pointer, also where it is wider than the slot.
+                .contentShape(Rectangle().inset(by: geometry.hoverCircleInset))
         }
         .buttonStyle(.plain)
+        .sidebarHoverCircle()
         .sidebarAnchor(anchor)
-        .help(label)
+        .help(help)
         .accessibilityLabel(label)
         .accessibilityValue(Text(verbatim: value ?? ""), isEnabled: value != nil)
         .accessibilityIdentifier(identifier)
     }
 }
 
-/// A header's title line: the name (the leaf), room for `+` (only while hovered or selected, drawn in an overlay of the
+private struct TrailingRowSymbol: View {
+    let symbol: String
+    let weight: Font.Weight
+    @Environment(\.sidebarControlHovered) private var hovered
+
+    var body: some View {
+        Image(systemName: symbol).font(.caption.weight(weight)).foregroundStyle(hovered ? .primary : .secondary)
+    }
+}
+
+/// A header's title line: the name (the leaf), the collapse chevron where it follows the name, room for `+` (only while hovered or selected, drawn in an overlay of the
 /// line so it is never inside the leaf), then the collapsed rollup.
-private struct HeaderTitleLine<Accessory: View>: View {
+private struct HeaderTitleLine<Collapse: View, Accessory: View>: View {
     let title: String
     let leaf: SidebarRowLeaf
     let rollup: SidebarRollupStyle?
@@ -402,6 +462,7 @@ private struct HeaderTitleLine<Accessory: View>: View {
     let newSession: Bool
     /// A collapsed header without a rollup still has something trailing: a dash.
     let showsEmptyMark: Bool
+    @ViewBuilder var collapse: () -> Collapse
     @ViewBuilder var accessory: () -> Accessory
 
     var body: some View {
@@ -412,6 +473,7 @@ private struct HeaderTitleLine<Accessory: View>: View {
                 .truncationMode(.tail)
                 .sidebarAnchor(.title)
                 .modifier(leaf)
+            collapse()
             Spacer(minLength: 0)
             if newSession, showsAccessory {
                 accessory()

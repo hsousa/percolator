@@ -1,0 +1,126 @@
+import AppKit
+import PercolatorClient
+import PercolatorProtocol
+import PercolatorUI
+import SwiftUI
+
+/// What a browser tab does with the issue on its page or behind a link (#1617, ADR 0066): the ONE home of the toolbar's
+/// button, the ⋯ menu, the app commands and the link menu. `session` = the tab's; everything resolves on its host.
+@MainActor struct WorkItemActions {
+    let store: DaemonStore
+    let previews: LinkPreviewCache?
+    let scene: SceneModel
+    let session: SessionID
+
+    init(host: HostScope, scene: SceneModel, session: SessionID) {
+        self.init(store: host.store, previews: host.linkPreviews, scene: scene, session: session)
+    }
+
+    init(store: DaemonStore, previews: LinkPreviewCache?, scene: SceneModel, session: SessionID) {
+        self.store = store
+        self.previews = previews
+        self.scene = scene
+        self.session = session
+    }
+
+    static func item(of tab: BrowserTab?) -> WorkItem? { tab.flatMap { WorkItemRecognizer.item(for: $0.url) } }
+
+    /// Reads the host's sessions only for an issue: other pages never wake on them.
+    func offer(for item: WorkItem?) -> WorkItemOffer? {
+        guard let item, let own = store.session(session) else { return nil }
+        return WorkItemOffer(item, in: own, among: store.sessions)
+    }
+
+    /// Shows the issue's session, or opens New Session on it once its title is known (`WorkItemStarter`).
+    func open(_ item: WorkItem) {
+        switch offer(for: item) {
+        case .show(_, let id): scene.selectedSessionID = id
+        case .start(let item): start(item)
+        case nil: return
+        }
+    }
+
+    private func start(_ item: WorkItem) {
+        guard let previews, let own = store.session(session) else { return }
+        let tab = own.id, project = own.projectID
+        scene.workItemStarter.start(item, pageTitle: WorkItemStarter.pageTitle(of: item, in: own), previews: previews) { [weak scene] title in
+            // The person moved on while the title was looked up: nothing opens over what they do now.
+            guard let scene, scene.selectedSessionID == tab, !scene.hasOtherPresentation else { return }
+            scene.requestNewSession(on: item, title: title, tabProject: project)
+        }
+    }
+
+    /// The agent whose message field takes a reference; nil: the session has none open.
+    var referenceAgent: AgentID? { store.session(session)?.defaultAgent?.id }
+
+    /// Adds the issue's reference to the end of the session's message field, unsent, and shows that agent.
+    func insertReference(to item: WorkItem) async {
+        guard let agent = referenceAgent else { return }
+        scene.seedDraft(WorkItemReference.appended(item, to: scene.composerText(for: agent)), for: agent)
+        await WorkspaceActions(store: store, scene: scene).revealAgent(agent, in: session)
+    }
+
+    /// The link menu's rows for `link`: none for a link that is no issue's.
+    func linkItems(for link: String) -> [BrowserLinkMenuItem] {
+        guard let item = WorkItemRecognizer.item(for: link) else { return [] }
+        var items: [BrowserLinkMenuItem] = []
+        if let offer = offer(for: item) {
+            items.append(BrowserLinkMenuItem(id: "browser-link-start-session", title: offer.menuTitle) { open(item) })
+        }
+        if referenceAgent != nil {
+            items.append(BrowserLinkMenuItem(id: "browser-link-insert-reference", title: WorkItemReference.menuTitle(for: item)) {
+                Task { await insertReference(to: item) }
+            })
+        }
+        return items
+    }
+}
+
+/// A row this app adds to a page's link menu; the page never hears of it.
+struct BrowserLinkMenuItem {
+    let id: String
+    let title: String
+    let perform: @MainActor () -> Void
+}
+
+/// Start Session / Show Session beside the address of a recognised issue. A leaf view: only it reads the host's sessions.
+struct WorkItemButton: View {
+    let tab: BrowserTab?
+    let session: SessionID
+    let scene: SceneModel
+    let host: HostScope
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The offer on screen: follows the live one in an animated update, so the address field moves with it.
+    @State private var shown: WorkItemOffer?
+
+    private var actions: WorkItemActions { WorkItemActions(host: host, scene: scene, session: session) }
+
+    var body: some View {
+        let offer = actions.offer(for: WorkItemActions.item(of: tab))
+        HStack(spacing: 0) {
+            if let shown { button(shown).transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.9))) }
+        }
+        .onAppear { shown = offer }
+        .onChange(of: offer) { _, offer in withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { shown = offer } }
+    }
+
+    private func button(_ offer: WorkItemOffer) -> some View {
+        let loading = scene.workItemStarter.pending?.isSameItem(as: offer.item) == true
+        return Button { actions.open(offer.item) } label: {
+            Label {
+                Text(verbatim: offer.title)
+            } icon: {
+                if loading { ProgressView().controlSize(.mini) } else { Image(systemName: offer.symbol) }
+            }
+            .labelStyle(.titleAndIcon)
+            .lineLimit(1)
+            .fixedSize()
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .disabled(loading)
+        .help(offer.menuTitle)
+        .accessibilityLabel(offer.title)
+        .accessibilityIdentifier("browser-work-item")
+    }
+}

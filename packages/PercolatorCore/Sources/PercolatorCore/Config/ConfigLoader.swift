@@ -315,6 +315,7 @@ public struct ConfigLoader: Sendable {
     /// The global config names a port `remote.configure` would refuse (#780); the default port is used.
     static let remotePortOutOfRange = #""remote.port" isn't a port (1-65535); ignored"#
 
+    static let issuePromptInvalid = #""sessions.issuePrompt" is text of at most \#(IssuePrompt.maxTemplateBytes) bytes; ignored"#
     static let muteDuringTestsInvalid = #""simulators.muteDuringTests" is true or false; ignored"#
 
     /// What `SimulatorsConfig` drops from a raw `simulators.services` value: one issue per unknown id or non-bool value, or
@@ -462,6 +463,10 @@ public struct ConfigLoader: Sendable {
                 }
                 if config.simulators?.muteDuringTests == nil, let raw = (object["simulators"] as? [String: Any])?["muteDuringTests"], !(raw is NSNull) {
                     issues.append(ConfigIssue(file: url.path, message: Self.muteDuringTestsInvalid))
+                }
+                if config.sessions?.issuePrompt == nil, let raw = (object["sessions"] as? [String: Any])?["issuePrompt"], !(raw is NSNull),
+                   (raw as? String).map({ $0.utf8.count > IssuePrompt.maxTemplateBytes }) ?? true {
+                    issues.append(ConfigIssue(file: url.path, message: Self.issuePromptInvalid))
                 }
                 // `DiskConfig` reads a `lowSpace` that isn't a number >= 0 as none (#803); say so.
                 let rawLowSpace = (object["disk"] as? [String: Any])?["lowSpace"]

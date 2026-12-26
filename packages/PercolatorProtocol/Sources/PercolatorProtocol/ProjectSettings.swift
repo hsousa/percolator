@@ -47,6 +47,9 @@ public enum ProjectSettingKey: String, Codable, Sendable, CaseIterable, Hashable
     /// `.bool`: the project's simulators are silent while a test run holds them. Git projects only (only their sessions have
     /// simulators of their own). Added in 243 (#1612).
     case muteSimulatorsDuringTests = "simulators.muteDuringTests"
+    /// `.string`: what New Session on an issue starts with (`IssuePrompt`). Not trusted-only: it fills a field the person
+    /// reads before sending. Git projects only. Added in 248 (#1617).
+    case issuePrompt = "sessions.issuePrompt"
 
     /// The worktree pool's keys (#750).
     public var isWorktreePoolKey: Bool {
@@ -78,10 +81,10 @@ public enum ProjectSettingKey: String, Codable, Sendable, CaseIterable, Hashable
     public var isLandingKey: Bool { isMergeQueueCommand || self == .mergeQueueUpdatesFolder || isLandingChoice }
 
     /// Keys that exist only in git projects: the pool's, the setup's, the landing ones, `defaultWorkspace`, the compaction pair and
-    /// `autoResumeOnLimit`, `muteSimulatorsDuringTests`. Never in `ProjectUserSettings`.
+    /// `autoResumeOnLimit`, `muteSimulatorsDuringTests`, `issuePrompt`. Never in `ProjectUserSettings`.
     public var isGitOnly: Bool {
         isWorktreePoolKey || isWorktreeSetupKey || isLandingKey || self == .defaultWorkspace || self == .autoCompactAfter || self == .idleCompaction
-            || self == .autoResumeOnLimit || self == .muteSimulatorsDuringTests
+            || self == .autoResumeOnLimit || self == .muteSimulatorsDuringTests || self == .issuePrompt
     }
 }
 
@@ -540,7 +543,8 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
             case .imageSize: imageSize.map { .string($0) }
             case .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace, .autoCompactAfter, .idleCompaction, .autoResumeOnLimit,
                  .setupCommand, .setupWait, .setupCopy, .setupLink, .teardownCommand,
-                 .mergeQueueVerify, .mergeQueueLanded, .mergeQueueUpdatesFolder, .landingMethod, .landingWhen, .muteSimulatorsDuringTests: nil
+                 .mergeQueueVerify, .mergeQueueLanded, .mergeQueueUpdatesFolder, .landingMethod, .landingWhen, .muteSimulatorsDuringTests,
+                 .issuePrompt: nil
             }
         }
         set {
@@ -559,7 +563,8 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
             case .imageSize: imageSize = string
             case .icon, .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace, .autoCompactAfter, .idleCompaction, .autoResumeOnLimit,
                  .setupCommand, .setupWait, .setupCopy, .setupLink, .teardownCommand,
-                 .mergeQueueVerify, .mergeQueueLanded, .mergeQueueUpdatesFolder, .landingMethod, .landingWhen, .muteSimulatorsDuringTests: break
+                 .mergeQueueVerify, .mergeQueueLanded, .mergeQueueUpdatesFolder, .landingMethod, .landingWhen, .muteSimulatorsDuringTests,
+                 .issuePrompt: break
             }
         }
     }

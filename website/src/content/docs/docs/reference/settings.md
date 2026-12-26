@@ -76,6 +76,7 @@ A project's `.claude/settings.json` and `.mcp.json` are approved on their own. P
 | `autoName.retitleTurns` | number, 0 to 10 | Rename the session once, after this many agent turns, with more context. Default 3. 0 turns it off. |
 | `autoName.references` | list | Patterns in a prompt that name something outside, such as an issue. Each has `pattern` (with a named group `id`), `label` and `resolve` (a command that fetches the text, needs trust). Unset uses the built-in issue reference. A list, even an empty one, replaces it. |
 | `autoName.instructions` | string | Extra naming instructions. Global only. |
+| `issuePrompt` | string, up to 8 KB | What New Session starts with when you [open it from an issue](/percolator/docs/guides/sessions-and-worktrees/#sessions-from-an-issue). `{n}`, `{ref}`, `{repo}`, `{title}` and `{url}` are filled in. Empty uses the default. |
 | `planApproval` | `"ask"` or `"allow"` | Whether a plan an agent makes needs your answer. `ask` by default. Global only. |
 | `maxLiveChildren` | number, 1 to 50 | How many unfinished child sessions and agents added by agents one session may have. Default 8. Global only. |
 

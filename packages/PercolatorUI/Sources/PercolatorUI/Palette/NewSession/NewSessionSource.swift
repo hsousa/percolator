@@ -23,7 +23,7 @@ import PercolatorProtocol
     func createSession(
         projectID: ProjectID, name: String, prompt: String?, workspace: WorkspaceRequest?, accountID: AccountID?, autoName: Bool?,
         provider: ProviderID?, settings: AgentSettings?, agentID: AgentID?, attachments: [PromptAttachment]?,
-        sessionID: SessionID?, onListed: (@MainActor (Session) -> Void)?
+        sessionID: SessionID?, workItem: WorkItem?, onListed: (@MainActor (Session) -> Void)?
     ) async throws -> CreatedSession
     func createAgent(_ params: AgentCreateParams, onListed: (@MainActor (Session) -> Void)?) async throws -> CreatedSession
     /// The connection staged attachments go over (#908): uploads, `attachment.movePending`, `attachment.discardPending`; nil = none.

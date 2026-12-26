@@ -69,6 +69,14 @@ enum BrowserNativeMenuPlan {
         guard item.enabled, !item.separator else { return nil }
         return item.copy
     }
+
+    /// The link a context menu was opened on, with its Copy Link item's index: the app's own rows go right after it (#1617).
+    static func link(_ menu: BrowserMenu) -> (index: Int, url: String)? {
+        for index in menu.items.prefix(maxItems).indices {
+            if let url = copyText(menu, chosen: index) { return (index, url) }
+        }
+        return nil
+    }
 }
 
 /// An `NSOpenPanel` / `NSSavePanel` for a file chooser (pure parts).
@@ -184,7 +192,21 @@ enum BrowserPermissionPrompt {
 /// The chosen item of a popped-up menu.
 @MainActor private final class BrowserMenuTarget: NSObject {
     var chosen: Int?
+    /// The app's own rows (`BrowserLinkMenuItem`), and the one chosen: never an index the page hears.
+    var added: [BrowserLinkMenuItem] = []
+    var chosenAdded: BrowserLinkMenuItem?
     @objc func choose(_ sender: NSMenuItem) { chosen = sender.tag }
+    @objc func chooseAdded(_ sender: NSMenuItem) { if added.indices.contains(sender.tag) { chosenAdded = added[sender.tag] } }
+
+    func menuItems() -> [NSMenuItem] {
+        added.enumerated().map { index, row in
+            let item = NSMenuItem(title: row.title, action: #selector(chooseAdded(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = index
+            item.setAccessibilityIdentifier(row.id)
+            return item
+        }
+    }
 }
 
 /// One local event monitor, removed at most once (a sheet's completion and its take-down may both end it).
@@ -239,6 +261,8 @@ final class BrowserNativePresenter {
     private static let surfaces = NSMapTable<BrowserTabModel, NSHashTable<BrowserNativePresenter>>.weakToStrongObjects()
 
     var seams = Seams()
+    /// The app's own rows for the link a context menu was opened on (#1617).
+    var linkItems: (@MainActor (String) -> [BrowserLinkMenuItem])?
     /// The request on screen (nil: none).
     private(set) var shownID: Int?
     private let model: BrowserTabModel
@@ -325,6 +349,8 @@ final class BrowserNativePresenter {
         let target = BrowserMenuTarget()
         let positioningIndex = BrowserNativeMenuPlan.positioningIndex(request)
         var positioning: NSMenuItem?
+        let link = BrowserNativeMenuPlan.link(request)
+        if let link { target.added = linkItems?(link.url) ?? [] }
         for entry in BrowserNativeMenuPlan.entries(request) {
             switch entry {
             case .separator:
@@ -338,6 +364,7 @@ final class BrowserNativePresenter {
                 item.setAccessibilityIdentifier(BrowserNativeMenuPlan.itemID(index))
                 menu.addItem(item)
                 if index == positioningIndex { positioning = item }
+                if index == link?.index { for added in target.menuItems() { menu.addItem(added) } }
             }
         }
         let id = request.id
@@ -353,7 +380,10 @@ final class BrowserNativePresenter {
             if self.shownID == id { self.seams.popUp(menu, positioning, location, view) }
             self.tracking = false
             if self.shownID == id, let text = BrowserNativeMenuPlan.copyText(request, chosen: target.chosen) { self.seams.copy(text) }
+            let added = self.shownID == id ? target.chosenAdded : nil
             self.answer(id, .index(target.chosen ?? -1))
+            // After the answer: the page's own menu is dismissed whatever the row does.
+            added?.perform()
             // A request that replaced this menu while it tracked shows now.
             if let viewID = self.viewID { self.update(self.model.pendingNativeUI, owns: self.model.nativeOwner == viewID) }
         }

@@ -156,7 +156,7 @@ extension UITestsConfig: ConfigTable {
 extension SessionsConfig: ConfigTable {
     static func schema(of key: CodingKeys) -> ConfigSchema {
         switch key {
-        case .defaultWorkspace, .spawnBudget, .planApproval, .maxLiveChildren: .value
+        case .defaultWorkspace, .spawnBudget, .planApproval, .maxLiveChildren, .issuePrompt: .value
         case .autoName: AutoNameConfig.schema
         }
     }

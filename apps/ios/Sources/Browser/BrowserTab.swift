@@ -263,6 +263,8 @@ private struct BrowserTabCapsule: View {
             Button("Open in Safari", systemImage: "safari") { if let externalURL { openURL(externalURL) } }
                 .disabled(externalURL == nil)
                 .accessibilityIdentifier("browser-menu-open")
+            IssueMenuRows(tab: tab, session: session, store: store)
+            Divider()
             Picker(selection: Binding(
                 get: { BrowserAppearanceChoice(tab?.appearance) },
                 set: { choice in perform { [tabID] store in try await store.setBrowserAppearance(tab: tabID, appearance: choice.stored) } }

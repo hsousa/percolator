@@ -56,6 +56,15 @@ import Testing
         #expect(window.state.draftAttachments(for: Self.agent).items.map(\.info) == [Self.info])
     }
 
+    /// Insert Reference (#1617) adds to what the field holds, typed since the last flush or stored.
+    @Test func theFieldsTextIsReadBeforeAFlushAndWithoutItsTab() throws {
+        let window = Window(), scope = try Self.scope(), drafts = ComposerDrafts()
+        window.state.setDraft("stored", for: Self.other)
+        #expect(drafts.text(for: Self.other, on: scope.ref, scene: window.state) == "stored")
+        drafts.draft(for: Self.agent, scope: scope, scene: window.binding).setText("typed")
+        #expect(drafts.text(for: Self.agent, on: scope.ref, scene: window.state) == "typed")
+    }
+
     /// New Agent's first prompt that couldn't start (#1454): its tab may be on screen already, with an empty composer.
     @Test func aSeededPromptReachesTheComposerShownAndOneMadeLater() throws {
         let window = Window(), drafts = ComposerDrafts()

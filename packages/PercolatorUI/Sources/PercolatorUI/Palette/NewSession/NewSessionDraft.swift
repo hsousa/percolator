@@ -16,6 +16,12 @@ import PercolatorProtocol
     public let host: HostRef
     /// The session the agent joins; nil = New Session.
     public let sessionID: SessionID?
+    /// The issue the session is started on (#1617): sent with the create, shown above the message; nil = plain New Session.
+    public let workItem: WorkItem?
+    /// The issue's title, once known.
+    public private(set) var workItemTitle: String?
+    /// The issue prompt this draft last filled in: while the composer still holds it, nobody edited it.
+    @ObservationIgnored private var filledPrompt: String?
     /// Where a new agent's tab goes (Open…'s chip); nil = main.
     @ObservationIgnored public var region: LayoutRegion?
     public private(set) var projectID: ProjectID
@@ -62,11 +68,12 @@ import PercolatorProtocol
     @ObservationIgnored private var attachmentsWork: Task<Void, Never>?
 
     public init(
-        host: HostRef, project: ProjectID, session: SessionID? = nil, source: any NewSessionSource,
+        host: HostRef, project: ProjectID, session: SessionID? = nil, workItem: WorkItem? = nil, source: any NewSessionSource,
         clock: any Clock<Duration> = ContinuousClock()
     ) {
         self.host = host
         sessionID = session
+        self.workItem = workItem
         self.projectID = project
         self.source = source
         composer = ComposerModel(clock: clock)
@@ -276,13 +283,38 @@ import PercolatorProtocol
         composer.flushDraftWrite()
     }
 
+    /// Start Session on this draft's issue was asked (#1617): the project's issue prompt goes in the composer, unless the
+    /// person wrote something there.
+    public func startWorkItem(title: String?) {
+        guard workItem != nil else { return }
+        if let title { workItemTitle = title }
+        if NewSessionRules.promptToSend(prompt) == nil || prompt == filledPrompt { fillIssuePrompt() }
+    }
+
+    /// Nothing of the person's in an issue's draft: another issue's may take its place.
+    public var holdsOnlyFilledPrompt: Bool {
+        workItem != nil && composerDraft.attachments.items.isEmpty && (NewSessionRules.promptToSend(prompt) == nil || prompt == filledPrompt)
+    }
+
+    private func fillIssuePrompt() {
+        guard let workItem else { return }
+        let template = IssuePromptSetting.template(project: project, host: source.hostSettings)
+        let filled = IssuePrompt.fill(template, item: workItem, title: workItemTitle)
+        filledPrompt = filled
+        // Not `seed`: a template may fill to nothing, and the last project's prompt goes all the same.
+        composer.setText(filled, in: composerTarget)
+        composer.flushDraftWrite()
+    }
+
     /// Another project: the workspace starts over (its branches differ) and so does provider + account (the project's).
-    /// Picks are kept while the provider stays the same.
+    /// Picks are kept while the provider stays the same. An issue's prompt nobody edited is filled again (each project may
+    /// have its own).
     public func setProject(_ id: ProjectID) {
         guard sessionID == nil, id != projectID, source.projects.contains(where: { $0.id == id }) else { return }
         let provider = target.provider
         projectID = id
         moveStaged(to: id)
+        if let filledPrompt, prompt == filledPrompt { fillIssuePrompt() }
         workspace = .projectDefault
         pickedTarget = nil
         if target.provider != provider { picks = AgentSettings() }
@@ -396,7 +428,7 @@ import PercolatorProtocol
         return try await source.createSession(
             projectID: projectID, name: "", prompt: prompt, workspace: workspace.request, accountID: accountToSend, autoName: nil,
             provider: provider, settings: settings, agentID: agent, attachments: attachments,
-            sessionID: SessionID(host: projectID.host), onListed: onListed)
+            sessionID: SessionID(host: projectID.host), workItem: workItem, onListed: onListed)
     }
 
     /// After a create: the next ⌘N starts over on this project (the composer emptied as the send started).
@@ -407,6 +439,7 @@ import PercolatorProtocol
         error = nil
         // The staged files belong to the session now: a fresh id for the next one (the old composer draft empties itself).
         storedPrompt = ""
+        filledPrompt = nil
         composerDraft = makeComposerDraft(text: "")
     }
 }

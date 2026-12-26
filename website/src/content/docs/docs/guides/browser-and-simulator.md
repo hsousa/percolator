@@ -9,6 +9,9 @@ covers:
   - packages/PercolatorCore/Sources/PercolatorCore/Browser/BrowserHostTransport.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Simulator/SimulatorPointerInput.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Browser/BrowserStillSender.swift
+  - packages/PercolatorClient/Sources/PercolatorClient/WorkItemOffer.swift
+  - apps/mac/Sources/Browser/WorkItemActions.swift
+  - apps/ios/Sources/Palette/IssueSessions.swift
 ---
 
 Every session has tabs. Besides the conversation, a session can show a browser, an iOS simulator, files, a diff and terminals. You and your agents share the browser and the simulator. What the agent sees is what you see, and either of you can drive.
@@ -18,6 +21,20 @@ Every session has tabs. Besides the conversation, a session can show a browser, 
 Percolator has its own browser, a Chromium-based one, built into the app. Open a browser tab in a session and use it like any browser: type an address, go back and forward, reload. Right-click a link to open it in a new tab or copy it. Command-click or middle-click opens a background tab.
 
 Web Inspector docks below the page in the same tab, so you can debug without leaving the session.
+
+### Start a session from an issue
+
+Open a GitHub issue in a browser tab, or an issue in the side panel of a GitHub project, and the toolbar shows **Start Session**. It opens New Session on the project whose git remote is the issue's repository, with the message filled in. If none of your projects match, or several do, you pick one first. If the project the tab belongs to matches, Percolator uses that one. Nothing starts until you send the message.
+
+Once a session was started on the issue, the button reads **Show Session** on all your devices and takes you there. After you archive that session, it reads **Start Session** again. In the issue's own session there is no button.
+
+You can also right-click a link to an issue and choose **Start Session on #42…**. In a project's table, the rows' titles are such links. The link menu works on the Mac you are using, not in the tabs of another Mac.
+
+**Insert Reference to #42**, in the link menu and in the toolbar's **⋯** menu, adds the issue's repository, number and link to the end of the session's message without sending it.
+
+Both are in the Session menu and in the command palette too. On iPhone and iPad, find them in the browser's **⋯** menu.
+
+You can change [what the message says](/percolator/docs/guides/sessions-and-worktrees/#sessions-from-an-issue).
 
 ### Dev servers
 

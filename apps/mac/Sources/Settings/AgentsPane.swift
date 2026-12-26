@@ -42,6 +42,7 @@ struct AgentsPane: View {
                     }
                     ForEach(model.rows) { row in providerSection(row).id(row.id) }
                     CompactionHostSection(host: host, editor: editor, readOnly: readOnly)
+                    IssuePromptHostSection(host: host, editor: editor, readOnly: readOnly)
                     SpawnPlanHostSection(host: host, editor: editor, readOnly: readOnly)
                     KeepAwakeHostSection(host: host, editor: editor, readOnly: readOnly)
                 }

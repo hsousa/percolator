@@ -578,7 +578,14 @@ private struct SceneSideEffects: View {
             // Every way into New Session (#866) opens this window's palette on its draft.
             .onChange(of: scene.newSessionRequest) { _, request in
                 guard request != nil, let request = scene.takeNewSessionRequest() else { return }
-                PaletteLauncher.openNewSession(request, app: app, scene: scene, window: nil) { openSettings() }
+                var window: NSWindow?
+                if request.issue != nil {
+                    // An issue's title took a moment (#1617): this window's palette, whichever is key by now, and never in
+                    // place of one the person opened since.
+                    window = scene.regionFocus?.window
+                    guard let window, PalettePresenter.shared.model(over: window) == nil else { return }
+                }
+                PaletteLauncher.openNewSession(request, app: app, scene: scene, window: window) { openSettings() }
             }
             // Rename Session (#867): the same palette, on the step.
             .onChange(of: scene.renameRequest) { _, request in

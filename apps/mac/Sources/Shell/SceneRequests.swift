@@ -9,4 +9,11 @@ struct AddProjectRequest: Equatable {
 struct NewSessionRequest: Equatable {
     var project: ProjectID?
     var prompt: String
+    /// The issue the session is to work on (#1617): its own draft, `project` the browser tab's (used when it matches).
+    var issue: Issue?
+
+    struct Issue: Equatable {
+        var item: WorkItem
+        var title: String?
+    }
 }

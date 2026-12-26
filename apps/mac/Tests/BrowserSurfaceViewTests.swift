@@ -720,6 +720,33 @@ func otherMouseEvent(_ type: CGEventType, button: UInt32) throws -> NSEvent {
         await model.stop()
     }
 
+    /// #1617: the app's rows sit under Copy Link; the page hears its menu was dismissed, before the row runs.
+    @Test func theAppsLinkRowsDismissThePagesMenu() async throws {
+        let (source, model, view, _) = try await focusedSurface()
+        var asked: [String] = [], ran = 0, titles: [String] = []
+        view.linkItems = { link in
+            asked.append(link)
+            return [BrowserLinkMenuItem(id: "row", title: "Start Session on #1…") { ran += 1 }]
+        }
+        view.nativeSeams.copy = { _ in Issue.record("nothing is copied") }
+        view.nativeSeams.popUp = { menu, _, _, _ in
+            titles = menu.items.map(\.title)
+            menu.performActionForItem(at: 2)
+        }
+        source.viewer?.yield(.menu(BrowserMenu(id: 7, kind: .context, x: 1, y: 1, items: [
+            BrowserMenuItem(title: "Open"), BrowserMenuItem(title: "Copy Link", copy: "https://a.test/x"), BrowserMenuItem(title: "Reload"),
+        ])))
+        try await waitUntil { source.answers.count == 1 }
+        #expect(asked == ["https://a.test/x"] && titles == ["Open", "Copy Link", "Start Session on #1…", "Reload"])
+        #expect(source.answers.map(\.answer) == [.index(-1)] && ran == 1)
+        // A menu with no link, and a page's <select>, get none.
+        view.nativeSeams.popUp = { menu, _, _, _ in titles = menu.items.map(\.title) }
+        source.viewer?.yield(.menu(Self.menu))
+        try await waitUntil { source.answers.count == 2 }
+        #expect(asked.count == 1 && titles == ["Back", "Reload"])
+        await model.stop()
+    }
+
     @Test func aSelectShowsDisabledItemsSeparatorsAndItsSelectionOnTheElement() async throws {
         let (source, model, view, _) = try await focusedSurface()
         let select = BrowserMenu(id: 9, kind: .select, x: 20, y: 30, w: 160, h: 22, fontSize: 13, selected: 2, items: [

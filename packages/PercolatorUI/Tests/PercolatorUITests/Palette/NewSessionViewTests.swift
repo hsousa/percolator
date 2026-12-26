@@ -30,6 +30,25 @@ import Testing
         window.contentView = nil
     }
 
+    /// The issue's line above the message (#1617) takes room of its own.
+    @Test func anIssuesDraftDrawsItsLine() async throws {
+        let source = FakeNewSessionSource()
+        let project = PaletteFixtures.project("p1", name: "App")
+        source.projects = [project]
+        source.providers = [NewSessionDraftTests.claude]
+        let item = try WorkItemDraftsTests.item()
+        let draft = try #require(WorkItemDrafts().draft(for: item, title: "Crash", on: .local, source: source, project: project.id))
+        let plain = NewSessionDraft(host: .local, project: project.id, source: source)
+        plain.seed(draft.prompt)
+        func height(_ draft: NewSessionDraft) -> CGFloat {
+            let model = PaletteModel(plugins: [], context: PaletteContext(windowHost: .local, hosts: []), page: draft.page)
+            let hosting = NSHostingView(rootView: NewSessionView(model: model, draft: draft))
+            hosting.layoutSubtreeIfNeeded()
+            return hosting.fittingSize.height
+        }
+        #expect(height(draft) > height(plain))
+    }
+
     @Test func theComposerTakesFocusBackWhenTheOptionsListCloses() async {
         let source = FakeNewSessionSource()
         let project = PaletteFixtures.project("p1", name: "App")

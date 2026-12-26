@@ -123,6 +123,8 @@ import UIKit
     func copyPageURL() {}
     func openPageInDefaultBrowser() {}
     func toggleWebInspector() {}
+    func openWorkItemSession() {}
+    func insertWorkItemReference() {}
     func toggleSidebar() {}
     func toggleBottom() {}
     func toggleSide() {}

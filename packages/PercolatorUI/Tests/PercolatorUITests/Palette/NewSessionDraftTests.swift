@@ -39,14 +39,15 @@ import Testing
         return list
     }
 
+    // swiftlint:disable:next function_parameter_count - the protocol's: one value per create field
     func createSession(
         projectID: ProjectID, name: String, prompt: String?, workspace: WorkspaceRequest?, accountID: AccountID?, autoName: Bool?,
         provider: ProviderID?, settings: AgentSettings?, agentID: AgentID?, attachments: [PromptAttachment]?,
-        sessionID: SessionID?, onListed: (@MainActor (Session) -> Void)?
+        sessionID: SessionID?, workItem: WorkItem?, onListed: (@MainActor (Session) -> Void)?
     ) async throws -> CreatedSession {
         created.append(SessionCreateParams(
             projectID: projectID, name: name, workspace: workspace, accountID: accountID, prompt: prompt, autoName: autoName, provider: provider,
-            settings: settings, agentID: agentID, attachments: attachments, sessionID: sessionID))
+            settings: settings, agentID: agentID, attachments: attachments, sessionID: sessionID, workItem: workItem))
         if holdsCreate { await withCheckedContinuation { held = $0 } }
         if let refusal {
             self.refusal = nil

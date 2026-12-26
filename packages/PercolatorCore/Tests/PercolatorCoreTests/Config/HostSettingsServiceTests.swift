@@ -197,6 +197,24 @@ final class HostSettingsPublished: Sendable {
         #expect(configText()?.contains("muteDuringTests") != true)
     }
 
+    /// #1617: published resolved, so a client can tell a daemon that knows the setting.
+    @Test func issuePromptWritesPublishesAndABlankOneIsRemoved() async throws {
+        let key = HostSettingKey.issuePrompt
+        #expect(await service.current().issuePrompt == IssuePrompt.defaultTemplate)
+        try await set(key, .string("Fix {ref}\n{url}"))
+        #expect(published.last?.issuePrompt == "Fix {ref}\n{url}")
+        for value: HostSettingValue in [.int(1), .bool(true), .string(String(repeating: "x", count: IssuePrompt.maxTemplateBytes + 1))] {
+            await expectInvalid(key, value)
+        }
+        #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.issuePrompt == "Fix {ref}\n{url}")
+        try await set(key, .string(" \n"))
+        #expect(published.last?.issuePrompt == IssuePrompt.defaultTemplate)
+        #expect(configText()?.contains("issuePrompt") != true)
+        try await set(key, .string("x"))
+        try await set(key, .unset)
+        #expect(published.last?.issuePrompt == IssuePrompt.defaultTemplate)
+    }
+
     @Test func keepAwakeWritesPublishesAndRefusesNonBools() async throws {
         #expect(await service.current().keepAwake == true)
         try await set(HostSettingKey.keepAwake, .bool(false))

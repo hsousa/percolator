@@ -97,6 +97,9 @@ final class TestDaemon: @unchecked Sendable {
     /// The scripted `simctl` and worker (`FakeSimulator`) the daemon runs instead of the real ones (DEBUG
     /// `PERCOLATOR_SIMCTL` / `PERCOLATOR_SIM_WORKER`); nil unless `simulators: true`.
     let fakeSimulator: (simctl: URL, worker: URL)?
+    /// Every page the browser host asks for off this Mac fails (`PERCOLATOR_BROWSER_HOST_EXTRA_ARGS`, DEBUG): its proxy is
+    /// a port nothing listens on. A tab `openBrowser` made on a real site's address keeps it (one typed never commits).
+    private(set) var browserOffline = false
     private let binary: URL
     private let shell: URL
     private let log: URL
@@ -119,7 +122,8 @@ final class TestDaemon: @unchecked Sendable {
     init(
         remote access: RemoteAccess = .none, hostID: String? = nil, protocolVersion: Int? = nil,
         autoName: Bool = false, extraProviders: [String] = [], systemStatus: Bool = false,
-        gitStatus: Bool = false, fullDiskAccess: Bool = true, simulators: Bool = false, demoSidebar: Bool = false
+        gitStatus: Bool = false, fullDiskAccess: Bool = true, simulators: Bool = false, demoSidebar: Bool = false,
+        browserOffline: Bool = false
     ) throws {
         guard let path = ProcessInfo.processInfo.environment["PERCOLATORD_BINARY"],
               FileManager.default.isExecutableFile(atPath: path) else { throw HarnessError.missingDaemonBinary }
@@ -128,6 +132,7 @@ final class TestDaemon: @unchecked Sendable {
         self.systemStatus = systemStatus
         self.gitStatus = gitStatus
         self.demoSidebar = demoSidebar
+        self.browserOffline = browserOffline
         self.extraProviders = extraProviders
         binary = URL(fileURLWithPath: path)
         home = URL(fileURLWithPath: "/tmp/pct-\(UUID().uuidString.prefix(6).lowercased())", isDirectory: true)
@@ -321,6 +326,7 @@ final class TestDaemon: @unchecked Sendable {
         if !extraProviders.isEmpty { process.environment?["PERCOLATOR_TEST_PROVIDERS"] = extraProviders.joined(separator: ",") }
         if let protocolVersion { process.environment?["PERCOLATOR_PROTOCOL_VERSION_OVERRIDE"] = String(protocolVersion) }
         if demoSidebar { process.environment?["PERCOLATOR_DEMO_SIDEBAR"] = "1" }
+        if browserOffline { process.environment?["PERCOLATOR_BROWSER_HOST_EXTRA_ARGS"] = "--proxy-server=127.0.0.1:1" }
         if personGate { process.environment?["PERCOLATOR_PERSON_GATE"] = "1" }
         if let fakeSimulator {
             process.environment?["PERCOLATOR_SIMCTL"] = fakeSimulator.simctl.path
@@ -655,6 +661,15 @@ final class TestDaemon: @unchecked Sendable {
             if case let .failure(error) = try await client.request(.layoutApply(LayoutApplyParams(sessionID: session, op: .setFraction(.side, fraction)))) {
                 throw error
             }
+        }
+    }
+
+    /// Opens a browser tab on `url` in `session`, as a clicked link does.
+    func openBrowser(_ url: String, in session: SessionID) async throws -> BrowserTabID {
+        try await withConnection { client, _ in
+            let answer = try await client.request(.browserOpen(BrowserOpenParams(sessionID: session, url: url)))
+            guard case let .browserTab(id) = answer else { throw ClientError.unexpectedResponse }
+            return id
         }
     }
 

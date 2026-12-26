@@ -31,9 +31,14 @@ struct BrowserHostTabView: View {
             BrowserInspectorSplitView(tabID: tabID, showsInspector: showsInspector, splits: host.browserInspectorSplits) {
                 ZStack {
                     if let model = lease?.session {
-                        BrowserSurfaceHost(model: model, onFocus: focusHandler()) { [tabID, session, host, scene] step in
-                            BrowserHostToolbar.mouseStep(step, tabID, session: session.id, host: host, scene: scene)
-                        }
+                        BrowserSurfaceHost(
+                            model: model, onFocus: focusHandler(),
+                            onHistory: { [tabID, session, host, scene] step in
+                                BrowserHostToolbar.mouseStep(step, tabID, session: session.id, host: host, scene: scene)
+                            },
+                            linkItems: { [id = session.id, host, scene] link in
+                                WorkItemActions(host: host, scene: scene, session: id).linkItems(for: link)
+                            })
                         BrowserHostOverlay(model: model) { BrowserHostToolbar.reload(tabID, host: host, scene: scene) }
                         BrowserStatusBar(model: model)
                     } else {
@@ -176,6 +181,7 @@ struct BrowserHostToolbar: View {
                 }
                 .onSubmit { submitAddress() }
                 .accessibilityIdentifier("browser-url-field")
+            WorkItemButton(tab: tab, session: session.id, scene: scene, host: host)
             Button("Dev Servers", systemImage: "server.rack") { showsServers = true }
                 .font(BarSymbol.font)
                 .help("Dev servers")
@@ -197,6 +203,13 @@ struct BrowserHostToolbar: View {
                 Button("Open in Default Browser") { openExternally() }
                     .disabled(externalURL == nil)
                     .accessibilityIdentifier("browser-menu-open")
+                if let item = WorkItemActions.item(of: tab) {
+                    let actions = WorkItemActions(host: host, scene: scene, session: session.id)
+                    Divider()
+                    Button(WorkItemReference.menuTitle(for: item)) { Task { await actions.insertReference(to: item) } }
+                        .disabled(session.defaultAgent == nil)
+                        .accessibilityIdentifier("browser-menu-insert-reference")
+                }
                 Divider()
                 Button("Reload") { Self.reload(tabID, host: host, scene: scene) }
                     .accessibilityIdentifier("browser-menu-reload")

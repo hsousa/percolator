@@ -129,7 +129,7 @@ actor HostSettingsService {
             keepAwake: config.keepAwake, panelRefresh: config.panelRefresh.isEmpty ? nil : config.panelRefresh,
             panelEvery: config.panelEvery.isEmpty ? nil : config.panelEvery,
             panelProps: config.panelProps.isEmpty ? nil : config.panelProps,
-            simulatorsMuteDuringTests: config.simulatorsMuteDuringTests
+            simulatorsMuteDuringTests: config.simulatorsMuteDuringTests, issuePrompt: config.issuePrompt
         )
     }
 
@@ -469,6 +469,11 @@ actor HostSettingsService {
             return .config(["agent", "autoResumeOnLimit"], .bool(value))
         case (HostSettingKey.autoResumeOnLimit, .unset):
             return .config(["agent", "autoResumeOnLimit"], nil)
+        case (HostSettingKey.issuePrompt, .string(let text)):
+            guard text.utf8.count <= IssuePrompt.maxTemplateBytes else { throw invalid("\(key) is over \(IssuePrompt.maxTemplateBytes) bytes") }
+            return .config(["sessions", "issuePrompt"], IssuePrompt.template(text).map { .string($0) })
+        case (HostSettingKey.issuePrompt, .unset):
+            return .config(["sessions", "issuePrompt"], nil)
         case (HostSettingKey.simulatorsMuteDuringTests, .bool(let value)):
             return .config(["simulators", "muteDuringTests"], .bool(value))
         case (HostSettingKey.simulatorsMuteDuringTests, .unset):
@@ -594,7 +599,7 @@ actor HostSettingsService {
         HostSettingKey.autoNameEnabled, HostSettingKey.autoNameModel, HostSettingKey.autoNameInstructions,
         HostSettingKey.autoNameReferences, HostSettingKey.xcslotShims, HostSettingKey.xcslotCoresPerBuild, HostSettingKey.autoCompactAfter,
         HostSettingKey.idleCompaction, HostSettingKey.autoResumeOnLimit, HostSettingKey.planApproval, HostSettingKey.maxLiveChildren, HostSettingKey.agentModel,
-        HostSettingKey.historyAccess, HostSettingKey.simulatorsMuteDuringTests,
+        HostSettingKey.historyAccess, HostSettingKey.simulatorsMuteDuringTests, HostSettingKey.issuePrompt,
         HostSettingKey.browserPublicSites, HostSettingKey.hostName, HostSettingKey.keepAwake, HostSettingKey.xcslotSimIsolation,
         HostSettingKey.xcslotSimIdleShutdownMinutes, HostSettingKey.pushAwayAfterMinutes, HostSettingKey.pushLockCountsAsAway,
     ]).union(HostSettingKey.binaryPathProviders.map(HostSettingKey.binaryPath))

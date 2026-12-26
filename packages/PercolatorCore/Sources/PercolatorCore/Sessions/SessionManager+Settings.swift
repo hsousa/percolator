@@ -287,6 +287,8 @@ extension SessionManager {
             "\(name) isn't a git repository, so its work doesn't land anywhere"
         case .muteSimulatorsDuringTests:
             "\(name) isn't a git repository, so its sessions have no simulators of their own to mute"
+        case .issuePrompt:
+            "\(name) isn't a git repository, so it has no project config to hold its issue prompt"
         case .tint, .icon, .model, .effort, .permissionMode, .imageSize:
             nil
         }
@@ -343,6 +345,12 @@ extension SessionManager {
             guard let command = value.stringValue else { throw wrongKind() }
             // A blank command is no command: removed, as `ResolvedWorktreeSetup` would ignore it.
             return ResolvedWorktreeSetup.command(command) == nil ? .remove : change
+        case .issuePrompt:
+            guard let text = value.stringValue else { throw wrongKind() }
+            guard text.utf8.count <= IssuePrompt.maxTemplateBytes else {
+                throw ProtocolError(code: .invalidRequest, message: "\(key.rawValue) is over \(IssuePrompt.maxTemplateBytes) bytes")
+            }
+            return IssuePrompt.template(text) == nil ? .remove : change
         case .setupWait:
             guard value.boolValue != nil else { throw wrongKind() }
             return change

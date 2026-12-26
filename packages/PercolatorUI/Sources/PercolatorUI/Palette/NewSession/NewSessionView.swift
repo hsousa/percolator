@@ -24,6 +24,11 @@ public struct NewSessionView: View {
                     .padding(.horizontal, Spacing.xl)
                     .padding(.top, Spacing.l)
             }
+            if let item = draft.workItem {
+                WorkItemLine(item: item, title: draft.workItemTitle)
+                    .padding(.horizontal, Spacing.xl)
+                    .padding(.top, Spacing.m)
+            }
             Spacer(minLength: Spacing.m)
             if let error = draft.error {
                 Text(error)
@@ -111,6 +116,24 @@ public struct NewSessionView: View {
         ComposerAccountRow(
             id: "palette-new-session-account", groups: draft.accountGroups, selection: draft.target,
             onSelect: { [draft] in draft.setTarget($0) }, onSetUp: draft.onSetUp)
+    }
+}
+
+/// The issue a new session is started on, above its message.
+private struct WorkItemLine: View {
+    let item: WorkItem
+    let title: String?
+
+    var body: some View {
+        HStack(spacing: Spacing.xs) {
+            Image(systemName: "smallcircle.filled.circle").accessibilityHidden(true)
+            Text(verbatim: "\(item.repository ?? "")\(item.reference)").foregroundStyle(.secondary)
+            if let title { Text(verbatim: title).lineLimit(1).truncationMode(.tail) }
+        }
+        .font(.callout)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("palette-new-session-item")
     }
 }
 

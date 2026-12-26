@@ -4,7 +4,7 @@ Thin shell (ADR 0002): platform-free logic in Client/UI with package tests; here
 
 `Percolator.xcodeproj` (ADR 0011): synced folders (new files: no edit), settings in `Config/*.xcconfig`. Read `docs/internals/mac-app.md` Project before editing project, xcconfigs or phases.
 
-Read `docs/internals/mac-app.md` (Configurations, Launch, Gotchas, Sidebar, Palette, Features sections, plus the per-feature ones: Browser tab, Preview tab, Open in Default App, Quarantine, Palette forms, Add Project, Unavailable provider, Image size setting, Simulator full-resolution screenshot) before changing: bundle ids/URL scheme/embed scripts/daemon replace, launch + `-UITesting`, tab bars/region cards, drag-drop, sidebar, settings window sizing, palette, New Session, commands, menu bar helper, drain notice, daemon start/repair, browser, preview, simulator tabs, screenshots, quarantine.
+Read the matching section of `docs/internals/mac-app.md` before changing: bundle ids/URL scheme/embed scripts/daemon replace, launch + `-UITesting`, tab bars/region cards, drag-drop, sidebar, settings window sizing, palette, New Session, commands, menu bar helper, drain notice, daemon start/repair, browser, preview, simulator tabs, screenshots, quarantine.
 
 ## Invariants
 - Debug and Release share no state (ids, scheme `PERCOLATOR_URL_SCHEME`, LaunchAgent, menu bar helper, homes).
@@ -46,6 +46,7 @@ Read `docs/internals/mac-app.md` (Configurations, Launch, Gotchas, Sidebar, Pale
 - `AgentTab` always passes `onFork`; New Session always sends explicit provider+account. Every "Set up X…" goes through `AppModel.openAgentsSettings`.
 - Link clicks: `HostScope.linkOpener` → `LinkOpening.decide`; other `file:` links `LocalFileLink`.
 - Browser: no WKWebView; `BrowserBackend.kind(isLocal:)`; both tabs share `BrowserHostToolbar`. Web Inspector: `BrowserInspectorCommand` is the ONE title/enablement rule; pane follows `BrowserTab.inspector` only. Remote media never sends `browser.geometry`; copy → THIS Mac's pasteboard.
+- Issue on a page or link (#1617): `WorkItemActions` = the ONE action behind button, ⋯, commands and link menu; item drafts `SceneModel.workItemDrafts`, never `newSessionDrafts`.
 - `PreviewTab` opened only by `WorkspaceActions.openPreview`; Open in Default App only via `DefaultAppPolicy`.
 - Simulator tabs: Protocol's `SimulatorTab` is shadowed (qualify). No warm capacity; stream stopped synchronously. Attach takes a FRESH screenshot.
 - Screenshot full resolution: local file read only through `LocalFullScreenshotReader`. Quarantine: file from remote bytes needs `FileQuarantine.for(host.connection).apply` (never leave one unmarked: a failed mark removes the file); the switch is this Mac's, never a host setting.

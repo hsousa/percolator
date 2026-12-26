@@ -22,6 +22,9 @@ struct SceneActions {
     /// The host's panel tab models (#1419); nil: Search Panel is off.
     var panelTabs: PanelTabModelRegistry?
 
+    /// The host's link cards (#1617: an issue's title); nil: no session starts from an issue.
+    var linkPreviews: LinkPreviewCache?
+
     /// The sidebar lists the host's spaces (#1581): not while a disconnected host's state is in their place.
     var listsSpaces = true
 
@@ -187,6 +190,22 @@ struct SceneActions {
         BrowserInspectorCommand.toggle(tab, store: store, scene: scene)
     }
 
+    /// The focused tab's page as an issue (#1617), with what the toolbar's button does for it.
+    private var focusedIssue: (item: WorkItem, actions: WorkItemActions)? {
+        guard let id = current?.id, let item = WorkItemActions.item(of: focusedTab) else { return nil }
+        return (item, WorkItemActions(store: store, previews: linkPreviews, scene: scene, session: id))
+    }
+
+    func openWorkItemSession() {
+        guard let (item, actions) = focusedIssue else { return }
+        actions.open(item)
+    }
+
+    func insertWorkItemReference() {
+        guard let (item, actions) = focusedIssue else { return }
+        Task { await actions.insertReference(to: item) }
+    }
+
     func newBrowserTab() {
         guard let session = current else { return }
         let region = BrowserOpening.region(beside: scene.focusedSurface(in: session), in: session.effectiveLayout)
@@ -243,6 +262,10 @@ struct SceneActions {
         context.canRunSetup = canRunSetup
         context.canReopenTab = canReopenTab
         context.sidebarCollapsed = scene.sidebarCollapsed
+        if let (item, actions) = focusedIssue {
+            context.workItemOffer = actions.offer(for: item)
+            context.insertableWorkItem = actions.referenceAgent == nil ? nil : item
+        }
         context.panelSearchFocused = focusedPanel?.hasSearch ?? false
         return context
     }
@@ -380,6 +403,8 @@ struct SceneActions {
     func copyPageURL() { actions?.copyPageURL() }
     func openPageInDefaultBrowser() { actions?.openPageInDefaultBrowser() }
     func toggleWebInspector() { actions?.toggleWebInspector() }
+    func openWorkItemSession() { actions?.openWorkItemSession() }
+    func insertWorkItemReference() { actions?.insertWorkItemReference() }
     func toggleSidebar() { actions?.toggleSidebar() }
     func toggleBottom() { actions?.toggleBottom() }
     func toggleSide() { actions?.toggleSide() }

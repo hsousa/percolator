@@ -170,6 +170,9 @@ final class SceneModel {
     /// New Session's drafts, one per host this window showed (#866): kept while the window lives, so ⌘N reopens one;
     /// emptied by a create, dropped with their project.
     @ObservationIgnored var newSessionDrafts: [HostRef: NewSessionDraft] = [:]
+    /// New Session's on issues (#1617), apart from ⌘N's, and the title lookup one waits for.
+    @ObservationIgnored let workItemDrafts = WorkItemDrafts()
+    @ObservationIgnored var workItemStarter = WorkItemStarter()
     /// New Agent's, one per session (#1454).
     @ObservationIgnored let newAgentDrafts = NewAgentDrafts()
     /// New Agent was asked for in a session, or "Rename…" on an agent's tab (#1454): the window opens its palette on that
@@ -181,6 +184,11 @@ final class SceneModel {
     /// keeps its own), with `prompt` in its composer (the unavailable-provider banner's last prompt, #235; "" keeps what it holds).
     func requestNewSession(in project: ProjectID? = nil, prompt: String = "") {
         newSessionRequest = NewSessionRequest(project: project, prompt: prompt)
+    }
+
+    /// New Session on an issue's page or link (#1617), its title looked up; `tabProject`: the browser tab's session's.
+    func requestNewSession(on item: WorkItem, title: String?, tabProject: ProjectID?) {
+        newSessionRequest = NewSessionRequest(project: tabProject, prompt: "", issue: .init(item: item, title: title))
     }
 
     /// The request was taken (the palette opened, or nothing could).
@@ -405,6 +413,9 @@ final class SceneModel {
         for stored in pendingStored.removeValue(forKey: agent) ?? [] { draft.attachStored(stored) }
         return draft
     }
+
+    /// What `agent`'s message field holds in this window, its composer up or not.
+    func composerText(for agent: AgentID) -> String { composerDrafts[agent]?.text ?? draft(for: agent) }
 
     /// This window's per-agent surface state (ADR 0016): what an agent's surface has in flight or shows again when it
     /// comes back. Memory only; dropped with the agent or a host switch, like the drafts.
@@ -677,6 +688,7 @@ final class SceneModel {
         landingSpace = nil
         personApprovalID = nil
         newSessionRequest = nil
+        workItemStarter.cancel()
         renameRequest = nil
         newAgentRequest = nil
         agentRenameRequest = nil
@@ -721,6 +733,7 @@ final class SceneModel {
         // A removed host's New Session draft goes with it (it holds that host's store).
         dropNewSessionDrafts(keeping: { hosts.contains($0.key) })
         newAgentDrafts.prune(hosts: hosts)
+        workItemDrafts.prune(hosts: hosts)
         state = state.reconciled(withHosts: hosts)
         if selectedHost != before { clearHostState() }
     }
@@ -826,36 +839,6 @@ final class SceneModel {
     /// Sessions opened when first listed, their create not yet answered.
     @ObservationIgnored var openedWhenListed: Set<SessionID> = []
 
-    enum Detail: Equatable {
-        case session, none, notFound, connecting
-        /// A selected project's page (#892).
-        case project
-        /// The selected remote host isn't connected: `HostStateView` instead of any session.
-        case hostUnavailable
-    }
-
-    /// What the detail column shows. A remote host that isn't connected shows its state whatever is selected (no stale
-    /// sessions). "Not found" only once connected: before that (or while reconnecting, or against a mismatched
-    /// daemon) the store simply has no sessions yet. D1 (#259): a reconnecting host keeps showing the selected session
-    /// while one of its browser pages is on screen (`keepsBrowserPage`, `holdsShownBrowserPage`): the page shows the reconnecting state itself.
-    static func detail(
-        selected: SessionID?, found: Bool, connection: DaemonStore.Connection, hostState: HostStateModel = .none,
-        keepsBrowserPage: Bool = false, project: ProjectID? = nil, projectFound: Bool = false
-    ) -> Detail {
-        if hostState.isReconnecting, keepsBrowserPage, found, selected != nil { return .session }
-        if hostState.replacesContent { return .hostUnavailable }
-        // A project page needs the project listed; a gone one is dropped by `reconcile(withProjects:)` once connected.
-        if project != nil {
-            if projectFound { return .project }
-            if case .connected = connection { return .none }
-            return .connecting
-        }
-        guard selected != nil else { return .none }
-        if found { return .session }
-        if case .connected = connection { return .notFound }
-        return .connecting
-    }
-
     /// A selected project that is gone (removed) leaves nothing selected (#892).
     func reconcile(withProjects projects: [Project]) {
         state = state.reconciled(withProjects: projects)
@@ -893,6 +876,7 @@ final class SceneModel {
         if let request = newSessionRequest, let id = request.project, !projectIDs.contains(id) { newSessionRequest = nil }
         if let id = renameRequest, !sessionIDs.contains(id) { renameRequest = nil }
         dropNewSessionDrafts(keeping: { $0.key != selectedHost || projectIDs.contains($0.value.projectID) })
+        workItemDrafts.prune(on: selectedHost, projects: projectIDs)
         if let id = editingProject, !projectIDs.contains(id) { editingProject = nil }
         if let review = trustReview, !projectIDs.contains(review.id) { trustReview = nil }
         if let reclaim = diskReclaim, !projectIDs.contains(reclaim.projectID) { diskReclaim = nil }

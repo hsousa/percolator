@@ -16,6 +16,10 @@ covers:
   - apps/mac/Sources/Shell/WorktreePoolSection.swift
   - apps/mac/Sources/Shell/WorktreeSetupSection.swift
   - apps/mac/Sources/Shell/DefaultWorkspaceSection.swift
+  - apps/mac/Sources/Settings/IssuePromptHostSection.swift
+  - apps/ios/Sources/Shell/IssuePromptSections.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/Palette/NewSession/WorkItemDrafts.swift
+  - packages/PercolatorProtocol/Sources/PercolatorProtocol/IssuePrompt.swift
   - apps/mac/Sources/Settings/SessionNamingPane.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Sidebar/Spaces/*
   - apps/mac/Sources/Shell/SpaceStrip.swift
@@ -39,6 +43,31 @@ A session uses one of two workspaces.
 Choose the workspace in the New Session sheet. The default is a new worktree for git projects. Change it per project in Project Settings… under New Sessions › Workspace. You can also start a session on an existing branch that is not checked out anywhere else.
 
 A new worktree starts from your project's default branch. Percolator fetches the remote's copy first when it can, and uses your local branch instead if it holds commits the remote does not. You can pick another base branch in the workspace menu.
+
+## Sessions from an issue
+
+When you [start a session from an issue](/percolator/docs/guides/browser-and-simulator/#start-a-session-from-an-issue) in the browser, New Session shows the issue above the message and fills the message in. By default it says:
+
+```text
+Work on #42: The issue's title
+https://github.com/acme/widgets/issues/42
+```
+
+The title comes from the `gh` command. If `gh` isn't installed or takes more than two seconds, New Session opens without the title.
+
+Each issue has its own draft, so what you were typing in New Session stays as it was. If you edit the message, it is kept when you change the project or open the issue again.
+
+To change the text for every project, edit **Issue prompt** in Settings > Agents. To change it for one project, edit it in Project Settings… under New Sessions, for only you or shared with everyone who uses the project. These placeholders are filled in:
+
+| Placeholder | Becomes |
+| --- | --- |
+| `{n}` | `42` |
+| `{ref}` | `#42` |
+| `{repo}` | `acme/widgets` |
+| `{title}` | The issue's title |
+| `{url}` | The issue's address |
+
+For example, `/fix {n}` runs your own `/fix` command on the issue. An empty text goes back to the default.
 
 ## The worktree pool
 

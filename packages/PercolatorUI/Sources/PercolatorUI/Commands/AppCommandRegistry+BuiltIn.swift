@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorClient
 
 extension AppCommandRegistry {
     /// The app's commands, in menu order (File's new-item group, then the Session menu).
@@ -117,6 +118,15 @@ extension AppCommandRegistry {
                 keywords: ["devtools", "web inspector"], symbol: "hammer", shortcut: CommandShortcut("i", [.command, .option]),
                 menu: menu(2), accessibilityID: "menu-web-inspector", isEnabled: { $0.canToggleWebInspector },
                 run: { $0.toggleWebInspector() }),
+            AppCommand(
+                id: "start-issue-session", title: { $0.workItemOffer?.menuTitle ?? text("Start Session on Issue…") },
+                keywords: ["issue", "ticket", "show session"], symbol: "plus.bubble", menu: menu(2),
+                isEnabled: { $0.workItemOffer != nil }, run: { $0.openWorkItemSession() }),
+            AppCommand(
+                id: "insert-issue-reference",
+                title: { $0.insertableWorkItem.map(WorkItemReference.menuTitle) ?? text("Insert Reference to Issue") },
+                keywords: ["issue", "ticket", "link"], symbol: "text.insert", menu: menu(2),
+                isEnabled: { $0.insertableWorkItem != nil }, run: { $0.insertWorkItemReference() }),
             AppCommand(
                 id: "toggle-bottom-region", title: text("Toggle Bottom Region"), symbol: "rectangle.bottomhalf.inset.filled",
                 shortcut: CommandShortcut("j"), menu: menu(3), isEnabled: session) { $0.toggleBottom() },

@@ -20,6 +20,21 @@ import PercolatorUI
         }
     }
 
+    /// New Session on an issue (#1617): its own draft, in the project whose remote is the issue's repository, or the project
+    /// step first when none or several are (`WorkItemProject`). A draft the person wrote in reopens where it was.
+    static func issuePage(shell: PaletteShell, item: WorkItem, title: String?, tabProject: ProjectID, on host: HostRef) -> PalettePage? {
+        guard let store = shell.connection(host)?.store, case .connected = store.connection else { return nil }
+        let drafts = shell.workItemDrafts
+        let open: @MainActor @Sendable (ProjectID) -> PalettePage? = { project in
+            drafts.draft(for: item, title: title, on: host, source: store, project: project).map { wire($0, shell: shell) }
+        }
+        if let kept = drafts.project(of: item, on: host, source: store) { return open(kept) }
+        switch WorkItemProject.resolve(item, tabProject: tabProject, projects: store.projects) {
+        case .project(let project): return open(project)
+        case .choose(let projects): return NewSessionDrafts.projectStep(projects, on: host, open: open)
+        }
+    }
+
     /// New Agent's page for `session` (#1454), pushed by Open… or opened from the workspace: the scene's draft for it. The
     /// agent's tab shows (in `region`, nil: main) once listed, while the scene still shows that session.
     static func agentPage(shell: PaletteShell, in session: SessionID, region: LayoutRegion?, on host: HostRef) -> PalettePage? {

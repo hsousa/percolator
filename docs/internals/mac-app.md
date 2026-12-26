@@ -70,6 +70,12 @@ How parts of `apps/mac` work, per feature. Read on demand; rules for every chang
 - Entry points: sidebar `+` and group header call `scene.requestAddProject(group:)` → `RootView` → `PaletteLauncher.openAddProject` (palette opened on the step; Esc closes it). The Projects section's "Add Project…" row pushes the same page (`MacPaletteActions.addProject`) on the scoped host (the window's for All hosts).
 - `draft.onAdded` (set in `PaletteLauncher.addProjectPage`) runs `scene.projectAdded(_:into:store:)`: selects the project, and for a group opens it and sends `moveProject` at its end (skipped when the group is gone or already holds the project), then closes the palette.
 
+## Issue sessions (#1617)
+- `WorkItemButton` (`browser-work-item`) is a leaf: only it reads `store.sessions`, and only for a recognised address. Offer rule: Client `WorkItemOffer`; project rule: `WorkItemProject` (the tab's host only).
+- Start: `WorkItemStarter` looks the title up (at most 2 s, `HostScope.linkPreviews`), then `SceneModel.requestNewSession(on:)` → `PaletteLauncher.issuePage` over the scene's own window (`regionFocus.window`: another window may be key by then). A host switch cancels the lookup; another session, a sheet or a palette by then: nothing opens.
+- Link menu: the app's rows (`BrowserLinkMenuItem`) go right after the page menu's item with `copy`, outside its indices: choosing one answers `-1` (the page's menu is dismissed), then runs. The inspector's surface sets no `linkItems`.
+- UI test (`IssueSessionUITests`): `TestDaemon(browserOffline: true)` points the browser host's proxy at a dead port; the failed page keeps its address.
+
 ## Palette forms (#867, #917)
 
 - `PaletteForm`: `validate`/`submit` take `PaletteFormValues` (typed values by field id + `placeholders`); `validate` re-runs on every edit (inline problem per field, `canSubmit` gates ↵ and the button), `submit` returns the refusal text. A field is `.text` or `.choice` (segments, ids `palette-form-choice-<field>-<option>`, never focused) and may be `shownWhen` another field's value (`visibleFormFields`; ⇥ skips hidden and choice fields). `suggest` (optional) runs debounced on the model's clock after each edit, cancelled by the next edit/back/close; every edit clears `formPlaceholders` first, so a stale placeholder is never read or sent.

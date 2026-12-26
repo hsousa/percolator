@@ -21,10 +21,32 @@ struct DefaultWorkspaceSection: View {
                 }
                 .accessibilityIdentifier("settings-new-session-workspace")
             }
+            let issuePrompt = IssuePromptSetting(project: project)
+            if let template = issuePrompt.template {
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    ScopedSettingRow(title: "Issue prompt", key: .issuePrompt, project: project, scene: scene, host: host, fixedSize: false) {
+                        SetupCommitField(
+                            project: project.id, save: save, title: "Issue prompt", prompt: IssuePrompt.defaultTemplate, current: template,
+                            multiline: true, id: "settings-issue-prompt"
+                        ) { text, _ in issuePrompt.write(text) }
+                    }
+                }
+                .settingDetail { Text(verbatim: IssuePromptSetting.detail) }
+            }
         } header: {
             Text("New Sessions")
         } footer: {
             Text("What New Session's Project default makes: a new worktree, or a session in the project folder.")
+        }
+    }
+
+    private func save(_ write: SettingWrite) async -> Bool {
+        do {
+            try await host.store.updateProjectSetting(project.id, write)
+            return true
+        } catch {
+            scene.errorMessage = ErrorMessage.text(for: error)
+            return false
         }
     }
 

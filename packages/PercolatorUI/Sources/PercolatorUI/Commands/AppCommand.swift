@@ -1,4 +1,5 @@
 import PercolatorClient
+import PercolatorProtocol
 import SwiftUI
 
 /// A key chord: a key and its modifiers, platform-free. The one shortcut form menus, the palette and (later) user
@@ -108,6 +109,10 @@ public struct CommandContext: Hashable, Sendable {
     public var sidebarCollapsed = false
     /// "Show/Hide Web Inspector" for the focused tab; nil = the default title.
     public var webInspectorTitle: String?
+    /// What the focused browser tab's issue page offers (#1617), and the issue itself; nil = no issue page, or (the offer)
+    /// its own session's.
+    public var workItemOffer: WorkItemOffer?
+    public var insertableWorkItem: WorkItem?
     /// Back / Forward have a visited selection to go to (#367).
     public var canGoBack: Bool
     public var canGoForward: Bool
@@ -185,6 +190,9 @@ public struct CommandContext: Hashable, Sendable {
     func copyPageURL()
     func openPageInDefaultBrowser()
     func toggleWebInspector()
+    /// Start or Show Session for the focused browser tab's issue, and its reference into the message field (#1617).
+    func openWorkItemSession()
+    func insertWorkItemReference()
     /// Shows or hides the window's sidebar (#1560).
     func toggleSidebar()
     func toggleBottom()

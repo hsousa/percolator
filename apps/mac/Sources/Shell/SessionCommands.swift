@@ -89,6 +89,7 @@ extension SceneActions {
         }
         actions.previewTextOptions = app.previewTextOptions
         actions.panelTabs = scope.panelTabs
+        actions.linkPreviews = scope.linkPreviews
         actions.listsSpaces = !HostStateModel(scope.connection).replacesContent
         return actions
     }

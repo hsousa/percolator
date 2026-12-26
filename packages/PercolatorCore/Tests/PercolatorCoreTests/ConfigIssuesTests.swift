@@ -147,6 +147,19 @@ import Testing
         #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: nil).issues.isEmpty)
     }
 
+    /// #1617: a bad one is an issue, a blank one is just unset; the rest of the layer applies.
+    @Test(arguments: [("4", 1), (#""\#(String(repeating: "x", count: IssuePrompt.maxTemplateBytes + 1))""#, 1), (#"" ""#, 0), ("null", 0)])
+    func anUnusableIssuePromptIsTheDefault(_ value: String, issueCount: Int) throws {
+        let config = try JSONDecoder().decode(SessionsConfig.self, from: Data(#"{"issuePrompt": \#(value), "defaultWorkspace": "root"}"#.utf8))
+        #expect(config.issuePrompt == nil && config.defaultWorkspace == .root)
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"sessions": {"issuePrompt": \#(value)}}"#, to: f.repoFile)
+        let (resolved, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(resolved.issuePrompt == IssuePrompt.defaultTemplate)
+        #expect(issues.map(\.message) == Array(repeating: ConfigLoader.issuePromptInvalid, count: issueCount))
+    }
+
     // MARK: Drift guard
 
     /// Every field set, every map and list non-empty (`populatedConfigSetsEveryField` checks).
@@ -159,7 +172,8 @@ import Testing
                 enabled: true, model: "haiku", instructions: "short",
                 references: [ReferenceConfig(pattern: "#(?<id>\\d+)", label: "issue", resolve: ["gh", "issue", "view", "{id}"])],
                 retitleTurns: 5
-            )
+            ),
+            issuePrompt: "Fix {ref}"
         ),
         worktrees: WorktreesConfig(
             directory: "~/w", baseRef: "main", branchPrefix: "p/",

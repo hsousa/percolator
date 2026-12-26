@@ -53,6 +53,10 @@ final class BrowserSurfaceView: NSView {
     var characterPalette: @MainActor () -> Void = { NSApp.orderFrontCharacterPalette(nil) }
     /// The page's native requests for this surface (#344), when it owns the tab's (`model.nativeOwner`).
     private lazy var native = BrowserNativePresenter(model: model, view: self)
+    var linkItems: (@MainActor (String) -> [BrowserLinkMenuItem])? {
+        get { native.linkItems }
+        set { native.linkItems = newValue }
+    }
     /// Test seam: how the native UI is shown.
     var nativeSeams: BrowserNativePresenter.Seams {
         get { native.seams }
@@ -490,16 +494,20 @@ struct BrowserSurfaceHost: NSViewRepresentable {
     let onFocus: @MainActor () -> Void
     /// A mouse's back/forward button (#374); nil (the inspector) ignores them.
     var onHistory: (@MainActor (BrowserHistoryStep) -> Void)?
+    /// The app's own rows for a link's menu (#1617); nil (the inspector) adds none.
+    var linkItems: (@MainActor (String) -> [BrowserLinkMenuItem])?
 
     func makeNSView(context: Context) -> BrowserSurfaceView {
         let view = BrowserSurfaceView(model: model)
         view.onFocus = onFocus
         view.onHistory = onHistory
+        view.linkItems = linkItems
         return view
     }
 
     func updateNSView(_ view: BrowserSurfaceView, context: Context) {
         view.onFocus = onFocus
         view.onHistory = onHistory
+        view.linkItems = linkItems
     }
 }

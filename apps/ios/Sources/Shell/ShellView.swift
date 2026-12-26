@@ -52,6 +52,9 @@ struct ShellView: View {
     @State private var newWindowTarget: HostSession?
     /// New Session's drafts, one per host (#1083): kept while the scene lives (✎ / ⌘N reopens one), dropped with it.
     @State private var newSessionDrafts = NewSessionDrafts()
+    /// New Session's on issues (#1617), kept and dropped alike, and the title lookup one waits for.
+    @State private var workItemDrafts = WorkItemDrafts()
+    @State private var workItemStarter = WorkItemStarter()
     /// New Agent's drafts, one per session (#1454), kept and dropped alike.
     @State private var newAgentDrafts = NewAgentDrafts()
     /// The agents' tabs the workspace last said it shows (`SessionWorkspace.reportShown`).
@@ -195,6 +198,7 @@ struct ShellView: View {
         .onChange(of: liveSessionIDs, initial: true) { reconcileLive() }
         .onChange(of: shown?.ref, initial: true) { _, ref in
             memory.show(host: ref)
+            workItemStarter.cancel()
             spaces.clear()
         }
         .onChange(of: liveSessions, initial: true) { _, live in
@@ -220,10 +224,14 @@ struct ShellView: View {
         }
         .onChange(of: draftHostsKey) {
             newSessionDrafts.prune(draftHosts)
+            workItemDrafts.prune(draftHosts)
             newAgentDrafts.prune(hosts: Set(hosts.hosts.map(\.ref)))
         }
         // Before any New Session can open: its drafts' Files then attach the UI test's file (#909).
-        .onAppear { newSessionDrafts.testAttachFile = app.testAttachFile }
+        .onAppear {
+            newSessionDrafts.testAttachFile = app.testAttachFile
+            workItemDrafts.testAttachFile = app.testAttachFile
+        }
         // A tapped notification (#438): shown once its host is linked and has the session, by the active scene.
         .onChange(of: routeKey, initial: true) { takeRoute() }
         #if DEBUG
@@ -237,6 +245,8 @@ struct ShellView: View {
         .onDisappear {
             app.setShown(sceneID, nil, hosts: hosts)
             newSessionDrafts.removeAll()
+            workItemDrafts.removeAll()
+            workItemStarter.cancel()
             newAgentDrafts.prune(hosts: [])
         }
     }
@@ -447,6 +457,8 @@ struct ShellView: View {
                     .environment(\.openTabPalette, OpenTabPalette { _ in openTabPalette() })
                     // Fork from Here on a reply (#1084): the palette's Fork page at it.
                     .environment(\.forkFromHere, ForkFromHere { [ref = host.ref] request in openFork(request, on: ref) })
+                    // Start Session and Insert Reference on an issue's page (#1617).
+                    .environment(\.issueSessions, issueSessions(on: host.ref))
                     // A panel click's own effects (#1424): copy here, open its session, Add Project on its host.
                     .environment(\.panelHostActions, PanelHostActions(
                         show: { id in scene.selectedSession = id },
@@ -678,7 +690,7 @@ struct ShellView: View {
             openSettingsPage: { route in showSettings(.settings(nil, route)) },
             pair: showPairing, openPalette: openPalette(on:), closePalette: { palette?.model.close() },
             showError: { actionError = $0 }, isUITesting: app.isUITesting,
-            newSessionDrafts: newSessionDrafts, newAgentDrafts: newAgentDrafts, drafts: drafts, currentPalette: { palette?.model }, prompts: prompts,
+            newSessionDrafts: newSessionDrafts, newAgentDrafts: newAgentDrafts, workItemDrafts: workItemDrafts, drafts: drafts, currentPalette: { palette?.model }, prompts: prompts,
             presentPrompt: { present in if !presentAfterPalette(present) { present() } })
     }
 
@@ -699,6 +711,32 @@ struct ShellView: View {
     /// Settings on `target`, once the palette's sheet is gone (two sheets can't show at once).
     private func showSettings(_ target: Sheet) {
         if !presentAfterPalette({ sheet = target }) { sheet = target }
+    }
+
+    /// The browser menu's issue rows (#1617). A title that comes once the scene shows another session, or a sheet or palette
+    /// is up, opens nothing.
+    private func issueSessions(on ref: HostRef) -> IssueSessions {
+        IssueSessions(
+            open: { offer, session in
+                switch offer {
+                case .show(_, let id): paletteShell.show(id, on: ref)
+                case .start(let item):
+                    guard let previews = app.scopes?.scope(for: ref)?.linkPreviews else { return }
+                    workItemStarter.start(item, pageTitle: WorkItemStarter.pageTitle(of: item, in: session), previews: previews) { title in
+                        let busy = sheet != nil || palette != nil || spaces.sheet != nil || panelSettings != nil
+                        guard !busy, shown?.ref == ref, scene.selectedSession == session.id, let page = IOSNewSession.issuePage(
+                            shell: paletteShell, item: item, title: title, tabProject: session.projectID, on: ref) else { return }
+                        openPalette(on: page)
+                    }
+                }
+            },
+            insertReference: { item, session in
+                guard let agent = session.defaultAgent?.id else { return }
+                let text = WorkItemReference.appended(item, to: drafts.text(for: agent, on: ref, scene: scene))
+                drafts.seed(text, for: agent, on: ref, scene: $scene)
+                let shell = paletteShell
+                if let host = shell.connection(ref) { shell.workspace(session, on: host).showAgent(agent) }
+            })
     }
 
     private func openFork(_ request: ForkRequest, on host: HostRef) {

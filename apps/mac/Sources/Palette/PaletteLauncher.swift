@@ -181,10 +181,39 @@ import SwiftUI
     ) -> PalettePage? {
         guard let window = paletteParent(window) else { return nil }
         let host = app.shownScope(for: scene.selectedHost)
+        if let issue = request.issue {
+            return issuePage(issue, tabProject: request.project, host: host, app: app, scene: scene, window: window, openSettings: openSettings)
+        }
         let fallback = scene.selectedSession(in: host.store)?.projectID ?? scene.selectedProjectID
         guard case .connected = host.store.connection,
               let draft = scene.newSessionDraft(on: host.ref, source: host.store, for: request, fallback: fallback) else { return nil }
-        let ref = host.ref
+        return page(of: draft, app: app, scene: scene, window: window, openSettings: openSettings)
+    }
+
+    /// New Session on an issue (#1617): its own draft, in the project whose remote is the issue's repository, or the project
+    /// step first when none or several are (`WorkItemProject`). A draft the person wrote in reopens where it was.
+    private static func issuePage(
+        _ issue: NewSessionRequest.Issue, tabProject: ProjectID?, host: HostScope, app: AppModel, scene: SceneModel, window: NSWindow,
+        openSettings: @escaping @MainActor () -> Void
+    ) -> PalettePage? {
+        guard case .connected = host.store.connection else { return nil }
+        let open: @MainActor @Sendable (ProjectID) -> PalettePage? = { [weak app, weak scene, weak host, weak window] project in
+            guard let app, let scene, let host, let window, let draft = scene.workItemDrafts.draft(
+                for: issue.item, title: issue.title, on: host.ref, source: host.store, project: project) else { return nil }
+            return page(of: draft, app: app, scene: scene, window: window, openSettings: openSettings)
+        }
+        if let kept = scene.workItemDrafts.project(of: issue.item, on: host.ref, source: host.store) { return open(kept) }
+        switch WorkItemProject.resolve(issue.item, tabProject: tabProject, projects: host.store.projects) {
+        case .project(let project): return open(project)
+        case .choose(let projects): return NewSessionDrafts.projectStep(projects, on: host.ref, open: open)
+        }
+    }
+
+    /// `draft`'s page, wired to this window: what it creates opens here.
+    private static func page(
+        of draft: NewSessionDraft, app: AppModel, scene: SceneModel, window: NSWindow, openSettings: @escaping @MainActor () -> Void
+    ) -> PalettePage {
+        let ref = draft.host
         let (showing, committed) = wire(draft, app: app, scene: scene, window: window, openSettings: openSettings)
         // The session's row is in the sidebar: open it now, not after the answer (the prompt start and naming follow).
         draft.onListed = { [weak scene] session in

@@ -133,6 +133,7 @@ struct SettingScopeTests {
             .autoCompactAfter: "settings-scope-agent-autoCompactAfter", .idleCompaction: "settings-scope-agent-idleCompaction",
             .autoResumeOnLimit: "settings-scope-agent-autoResumeOnLimit",
             .muteSimulatorsDuringTests: "settings-scope-simulators-muteDuringTests",
+            .issuePrompt: "settings-scope-sessions-issuePrompt",
             .setupCommand: "settings-scope-worktrees-setup-command", .setupWait: "settings-scope-worktrees-setup-wait",
             .setupCopy: "settings-scope-worktrees-setup-copy", .setupLink: "settings-scope-worktrees-setup-link",
             .teardownCommand: "settings-scope-worktrees-teardown-command",

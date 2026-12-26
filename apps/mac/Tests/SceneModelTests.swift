@@ -1405,10 +1405,11 @@ import Testing
     func slashCommandDetails(for id: ProviderID?) -> [String: SlashCommandDetail] { [:] }
     func recordSlashCommandUse(_ name: String, provider: ProviderID?) async throws {}
     func projectBranches(_ projectID: ProjectID) async throws -> ProjectBranches { ProjectBranches(branches: [], defaultBase: "main") }
+    // swiftlint:disable:next function_parameter_count - the protocol's: one value per create field
     func createSession(
         projectID: ProjectID, name: String, prompt: String?, workspace: WorkspaceRequest?, accountID: AccountID?, autoName: Bool?,
         provider: ProviderID?, settings: AgentSettings?, agentID: AgentID?, attachments: [PromptAttachment]?,
-        sessionID: SessionID?, onListed: (@MainActor (Session) -> Void)?
+        sessionID: SessionID?, workItem: WorkItem?, onListed: (@MainActor (Session) -> Void)?
     ) async throws -> CreatedSession {
         await createGate?()
         throw ProtocolError(code: .internalError, message: "not in these tests")

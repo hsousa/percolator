@@ -68,21 +68,25 @@ public struct SessionsConfig: Codable, Sendable, Equatable {
     /// Global only (#1069): attached, unfinished children one session may have; nil is `LiveChildrenCap.defaultValue`
     /// (or `spawnBudget`), clamped to `LiveChildrenCap.range` on resolve.
     public var maxLiveChildren: Int?
+    /// What New Session on an issue starts with (#1617, `IssuePrompt`), every layer, not trust-gated. Nil when blank, too long
+    /// or not text (`ConfigLoader` reports the last two).
+    public var issuePrompt: String?
     public var autoName: AutoNameConfig?
     /// `planApproval` held something else (reported by `ConfigLoader`); never encoded.
     private(set) var invalidPlanApproval = false
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case defaultWorkspace, autoName, spawnBudget, planApproval, maxLiveChildren }
+    enum CodingKeys: String, CodingKey, CaseIterable { case defaultWorkspace, autoName, spawnBudget, planApproval, maxLiveChildren, issuePrompt }
 
     public init(
         defaultWorkspace: DefaultWorkspace? = nil, spawnBudget: Int? = nil, planApproval: PlanApproval? = nil, maxLiveChildren: Int? = nil,
-        autoName: AutoNameConfig? = nil
+        autoName: AutoNameConfig? = nil, issuePrompt: String? = nil
     ) {
         self.defaultWorkspace = defaultWorkspace
         self.spawnBudget = spawnBudget
         self.planApproval = planApproval
         self.maxLiveChildren = maxLiveChildren
         self.autoName = autoName
+        self.issuePrompt = issuePrompt
     }
 
     /// A mistaken `planApproval` never fails the layer and never reads as `allow`.
@@ -92,6 +96,7 @@ public struct SessionsConfig: Codable, Sendable, Equatable {
         spawnBudget = try container.decodeIfPresent(Int.self, forKey: .spawnBudget)
         maxLiveChildren = try container.decodeIfPresent(Int.self, forKey: .maxLiveChildren)
         autoName = try container.decodeIfPresent(AutoNameConfig.self, forKey: .autoName)
+        issuePrompt = ((try? container.decodeIfPresent(String.self, forKey: .issuePrompt)) ?? nil).flatMap(IssuePrompt.template)
         if container.contains(.planApproval), (try? container.decodeNil(forKey: .planApproval)) != true {
             if let value = try? container.decode(PlanApproval.self, forKey: .planApproval) {
                 planApproval = value
@@ -109,11 +114,13 @@ public struct SessionsConfig: Codable, Sendable, Equatable {
         try container.encodeIfPresent(planApproval, forKey: .planApproval)
         try container.encodeIfPresent(maxLiveChildren, forKey: .maxLiveChildren)
         try container.encodeIfPresent(autoName, forKey: .autoName)
+        try container.encodeIfPresent(issuePrompt, forKey: .issuePrompt)
     }
 
     public static func == (lhs: SessionsConfig, rhs: SessionsConfig) -> Bool {
         lhs.defaultWorkspace == rhs.defaultWorkspace && lhs.spawnBudget == rhs.spawnBudget && lhs.planApproval == rhs.planApproval
             && lhs.maxLiveChildren == rhs.maxLiveChildren && lhs.autoName == rhs.autoName
+            && lhs.issuePrompt == rhs.issuePrompt
     }
 }
 
@@ -771,7 +778,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
                     instructions: overlay.sessions?.autoName?.instructions ?? sessions?.autoName?.instructions,
                     references: overlay.sessions?.autoName?.references ?? sessions?.autoName?.references,
                     retitleTurns: overlay.sessions?.autoName?.retitleTurns ?? sessions?.autoName?.retitleTurns
-                )
+                ),
+                issuePrompt: overlay.sessions?.issuePrompt ?? sessions?.issuePrompt
             ),
             worktrees: WorktreesConfig(
                 directory: overlay.worktrees?.directory ?? worktrees?.directory,

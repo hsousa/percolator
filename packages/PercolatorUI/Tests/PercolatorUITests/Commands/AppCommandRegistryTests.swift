@@ -1,4 +1,5 @@
 import PercolatorClient
+import PercolatorProtocol
 import SwiftUI
 import Testing
 @testable import PercolatorUI
@@ -37,6 +38,8 @@ import Testing
     func copyPageURL() { entries.append("copyPageURL") }
     func openPageInDefaultBrowser() { entries.append("openPageInDefaultBrowser") }
     func toggleWebInspector() { entries.append("toggleWebInspector") }
+    func openWorkItemSession() { entries.append("openWorkItemSession") }
+    func insertWorkItemReference() { entries.append("insertWorkItemReference") }
     func toggleSidebar() { entries.append("toggleSidebar") }
     func toggleBottom() { entries.append("toggleBottom") }
     func toggleSide() { entries.append("toggleSide") }
@@ -87,7 +90,7 @@ extension CommandContext {
             ["Rename Session… -", "Run Setup Again -", "Open… ⌘T", "New Terminal -", "New Browser Tab -", "New Simulator Tab -", "Show Diff ⌘D",
              "Show Files ⇧⌘E", "Show Tasks -"],
             ["Open Location ⌘L", "Reload Page ⌘R", "Copy Page URL ⇧⌘C", "Open Page in Default Browser ⌥⌘O",
-             "Show Web Inspector ⌥⌘I"],
+             "Show Web Inspector ⌥⌘I", "Start Session on Issue… -", "Insert Reference to Issue -"],
             ["Toggle Bottom Region ⌘J", "Toggle Side Region ⌥⌘S", "Focus Region to the Left ⌃⌘←", "Focus Region to the Right ⌃⌘→",
              "Focus Region Above ⌃⌘↑", "Focus Region Below ⌃⌘↓"],
             ["Next Tab ⌥⌘]", "Previous Tab ⌥⌘[", "Reopen Closed Tab ⇧⌘T"],
@@ -271,6 +274,26 @@ extension CommandContext {
         context.canRenameSession = true
         #expect(enabled(in: context).subtracting(enabled(in: .browser))
             == ["open-page-in-default-browser", "toggle-web-inspector", "show-tasks", "rename-session"])
+    }
+
+    /// #1617: the focused page's issue, by the same action as the toolbar's button; ⌘K finds it, no shortcut takes a key.
+    @Test func theIssueCommandsFollowTheFocusedPage() throws {
+        let start = try command("start-issue-session"), insert = try command("insert-issue-reference")
+        let item = try WorkItemDraftsTests.item()
+        var context = CommandContext.browser
+        #expect(!start.isEnabled(context) && !insert.isEnabled(context))
+        context.workItemOffer = .start(item)
+        #expect(start.isEnabled(context) && !insert.isEnabled(context) && start.title(context) == "Start Session on #42…")
+        context.workItemOffer = .show(item, SessionID(host: HostID(rawValue: "h"), local: "s"))
+        #expect(start.title(context) == "Show Session on #42")
+        context.workItemOffer = nil
+        context.insertableWorkItem = item
+        #expect(!start.isEnabled(context) && insert.isEnabled(context) && insert.title(context) == "Insert Reference to #42")
+        #expect(start.inPalette && insert.inPalette && start.shortcut == nil && insert.shortcut == nil)
+        let log = CommandLog()
+        start.run(log)
+        insert.run(log)
+        #expect(log.entries == ["openWorkItemSession", "insertWorkItemReference"])
     }
 
     @Test func theWebInspectorTitleFollowsTheFocusedTab() throws {

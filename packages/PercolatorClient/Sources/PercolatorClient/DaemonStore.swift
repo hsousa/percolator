@@ -929,16 +929,17 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     /// arrived, so a newer event is never overwritten. `provider` nil is the project's default (else Claude); one the host
     /// can't run is refused (`providerUnavailable`, thrown). `settings` = the core agent's own model/effort/mode (#866).
     /// `agentID` + `attachments` (#908): the pending core agent id files were uploaded under, and the first prompt's attachments.
+    /// `workItem`: the issue the session is started on (245).
     /// `sessionID` (128): the client-minted id; `onListed` runs once when that session first appears, before the answer.
     @discardableResult
     public func createSession(
         projectID: ProjectID, name: String, prompt: String? = nil, workspace: WorkspaceRequest?, accountID: AccountID? = nil, autoName: Bool? = nil,
         provider: ProviderID? = nil, settings: AgentSettings? = nil, agentID: AgentID? = nil, attachments: [PromptAttachment]? = nil,
-        sessionID: SessionID? = nil, onListed: (@MainActor (Session) -> Void)? = nil
+        sessionID: SessionID? = nil, workItem: WorkItem? = nil, onListed: (@MainActor (Session) -> Void)? = nil
     ) async throws -> CreatedSession {
         let params = SessionCreateParams(
             projectID: projectID, name: name, workspace: workspace, accountID: accountID, prompt: prompt, autoName: autoName, provider: provider,
-            settings: settings, agentID: agentID, attachments: attachments, sessionID: sessionID)
+            settings: settings, agentID: agentID, attachments: attachments, sessionID: sessionID, workItem: workItem)
         // The first prompt shows (faded) in the core agent's transcript from the listing on, until the conversation has it.
         let first = StartingPrompts.message(text: prompt, attachments: attachments)
         var startingAgent: AgentID?

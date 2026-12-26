@@ -229,7 +229,10 @@ final class MarketingCaptureUITests: XCTestCase {
         app.typeKey("n", modifierFlags: .command)
         let composer = element("palette-new-session").descendants(matching: .any).matching(identifier: "composer-field").firstMatch
         XCTAssertTrue(composer.waitForExistence(timeout: 10), "New Session didn't open in the palette")
-        app.typeText("Let the snooze button pick a different honk every morning")
+        // Pasted, not typed: 57 key events time out on a loaded VM (#1584).
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("Let the snooze button pick a different honk every morning", forType: .string)
+        app.typeKey("v", modifierFlags: .command)
         parkPointer(window)
         settle(2)
         capture(window, "palette", appearance)
@@ -240,18 +243,22 @@ final class MarketingCaptureUITests: XCTestCase {
         let diff = tab(prefix: "tab-diff")
         XCTAssertTrue(diff.waitForExistence(timeout: 10), "no Diff tab")
         diff.click()
+        XCTAssertTrue(element("diff-cards").waitForExistence(timeout: 30), "the Diff tab never showed the diff")
         parkPointer(window)
         settle(2)
         capture(window, "diff", appearance, screen: true)
 
-        // Build queue: the sidebar footer card's popover.
+        // Build queue: the sidebar footer card's popover, cut out by its own frame as the host switcher's below.
         let queue = element("footer-queue")
         XCTAssertTrue(queue.waitForExistence(timeout: 10), "no build queue card")
         queue.click()
         XCTAssertTrue(element("build-queue-popover").waitForExistence(timeout: 10), "the card didn't open the queue")
+        let queuePopover = app.popovers.firstMatch
+        XCTAssertTrue(queuePopover.waitForExistence(timeout: 5), "the queue popover has no popover element")
         parkPointer(window)
         settle(1)
-        capture(window, "queue", appearance)
+        capture(window, "queue", appearance, screen: true, windowToo: false)
+        attachFrame(queuePopover.frame, anchorY: queue.frame.midY, name: "mac-queue-popover-\(appearance)")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(element("build-queue-popover").waitForNonExistence(timeout: 5), "Esc didn't close the queue")
 
@@ -343,9 +350,11 @@ final class MarketingCaptureUITests: XCTestCase {
     }
 
     /// An element's screen frame in points (top-left origin, as the screen capture) as `<name>.json`:
-    /// `{"x":…,"y":…,"width":…,"height":…}` (`capture-marketing.sh` reads it for a `frame` crop).
-    private func attachFrame(_ frame: CGRect, name: String) {
-        let json = "{\"x\":\(frame.minX),\"y\":\(frame.minY),\"width\":\(frame.width),\"height\":\(frame.height)}"
+    /// `{"x":…,"y":…,"width":…,"height":…}` (`capture-marketing.sh` reads it for a `popover` crop), plus `anchorY`, the
+    /// middle of the row a left arrow points at.
+    private func attachFrame(_ frame: CGRect, anchorY: CGFloat? = nil, name: String) {
+        let anchor = anchorY.map { ",\"anchorY\":\($0)" } ?? ""
+        let json = "{\"x\":\(frame.minX),\"y\":\(frame.minY),\"width\":\(frame.width),\"height\":\(frame.height)\(anchor)}"
         let attachment = XCTAttachment(data: Data(json.utf8), uniformTypeIdentifier: "public.json")
         attachment.name = "\(name).json"
         attachment.lifetime = .keepAlways

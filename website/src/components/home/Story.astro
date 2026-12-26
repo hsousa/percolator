@@ -73,12 +73,12 @@ const chapters: Chapter[] = [
 
 // The six sidebar rows that turn done in the last chapter (capture points of each row's status glyph centre).
 const checks = [
-  [47, 138],
-  [47, 170],
-  [70, 201],
-  [47, 358],
-  [70, 421],
-  [47, 555],
+  [47, 180],
+  [47, 212],
+  [70, 244],
+  [47, 400],
+  [70, 464],
+  [47, 598],
 ];
 ---
 
@@ -96,7 +96,7 @@ const checks = [
           />
         </div>
         <div class="overlays" aria-hidden="true">
-          <span class="ov live timer" data-on="1 2 3 4 5" data-timer>2m 57s</span>
+          <span class="ov live timer" data-on="1 2 3 4 5" data-timer>5m 57s</span>
 
           <div class="ov dim" data-on="1 2 3 4"></div>
 
@@ -122,7 +122,7 @@ const checks = [
             </IPhoneFrame>          </div>
 
           <div class="ov queue" data-on="3">
-            <Capture name="mac-queue" alt="" width={252} sizes="min(252px, 20vw)" />
+            <Capture name="mac-queue" alt="" width={346} sizes="min(346px, 27vw)" />
             <span class="bar"></span>
           </div>
           <div class="ov ring queue" data-on="3"></div>
@@ -134,8 +134,8 @@ const checks = [
             <div class="tag"><Icon name="ports" />localhost:3000 <span>· forwarded from Studio Mac</span></div>
           </div>
 
-          <div class="ov card-ov browser" data-on="5"><Capture name="mac-browser" alt="" width={510} sizes="min(510px, 34vw)" /></div>
-          <div class="ov card-ov diff" data-on="5"><Capture name="mac-diff" alt="" width={510} sizes="min(510px, 40vw)" /></div>
+          <div class="ov card-ov browser" data-on="5"><Capture name="mac-browser" alt="" width={505} sizes="min(505px, 34vw)" /></div>
+          <div class="ov card-ov diff" data-on="5"><Capture name="mac-diff" alt="" width={505} sizes="min(505px, 40vw)" /></div>
 
           {
             checks.map(([x, y], i) => (
@@ -212,7 +212,7 @@ const checks = [
                   </IPhoneFrame>
                 </div>
               )}
-              {c.id === 'queue' && <Capture name="mac-queue" alt="The build queue: one job running, two waiting for a slot" width={210} />}
+              {c.id === 'queue' && <Capture name="mac-queue" alt="The build queue: one job running, two waiting for a slot" width={300} />}
               {c.id === 'burners' && <Capture name="mac-hosts" alt="Host switcher: This Mac, Studio Mac and mini-under-the-desk, all connected" width={240} />}
               {c.id === 'taste' && <Capture name="mac-diff" alt="Diff tab: goose.png before and after, and maxHonk raised from 10 to 11" width={240} />}
               {c.id === 'pour' && (
@@ -253,7 +253,7 @@ const checks = [
     --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
     /* The window capture's own colours (sampled), for patches drawn over it. */
     --cap-transcript: #fff;
-    --cap-sidebar: #eeedec;
+    --cap-sidebar: #e8e4d9;
     --cap-dim: #bdbdbd;
     /* The caption strip's height: the window gets the rest of the viewport. */
     --caption: 176px;
@@ -267,8 +267,8 @@ const checks = [
     .story {
       --tube: #10282b;
       --shadow-float: 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 18px 40px -12px rgba(0, 0, 0, 0.7), 0 4px 10px rgba(0, 0, 0, 0.3);
-      --cap-transcript: #232222;
-      --cap-sidebar: #292726;
+      --cap-transcript: #282726;
+      --cap-sidebar: #3f3428;
       --cap-dim: #595959;
     }
   }
@@ -558,7 +558,7 @@ const checks = [
 
   /* Live: the running turn's timer, over the transcript's own colour. */
   .timer {
-    left: calc(681 * var(--pt));
+    left: calc(673.5 * var(--pt));
     top: calc(366.5 * var(--pt));
     width: calc(64 * var(--pt));
     height: calc(20 * var(--pt));
@@ -624,21 +624,21 @@ const checks = [
   }
 
   .t1 {
-    top: 9.7cqw;
+    top: 13cqw;
   }
 
   .t2 {
-    top: 12.2cqw;
+    top: 15.5cqw;
     transition-delay: 0.08s;
   }
 
   .t3 {
-    top: 14.8cqw;
+    top: 18.1cqw;
     transition-delay: 0.16s;
   }
 
   .t4 {
-    top: 26.9cqw;
+    top: 30.2cqw;
     transition-delay: 0.24s;
   }
 
@@ -676,27 +676,28 @@ const checks = [
 
   .allow {
     left: 10.8cqw;
-    top: 16.5cqw;
+    top: 19.8cqw;
     width: 7.9cqw;
     height: 2cqw;
   }
 
   .ring.queue {
     --ring: var(--accent);
-    left: calc(10 * var(--pt));
-    top: calc(496 * var(--pt));
-    width: calc(240 * var(--pt));
-    height: calc(254 * var(--pt));
-    border-radius: calc(14 * var(--pt));
+    left: calc(14 * var(--pt));
+    top: calc(700 * var(--pt));
+    width: calc(232 * var(--pt));
+    height: calc(46 * var(--pt));
+    border-radius: calc(8 * var(--pt));
+    filter: none;
     --ping: 1.05 1.05;
   }
 
   .ring.host {
     --ring: var(--accent);
-    left: 0.7cqw;
-    top: 49.6cqw;
-    width: 18.8cqw;
-    height: 3cqw;
+    left: calc(8 * var(--pt));
+    top: calc(52 * var(--pt));
+    width: calc(244 * var(--pt));
+    height: calc(32 * var(--pt));
   }
 
   /* 2: a macOS banner on this Mac, and the same question on the iPhone */
@@ -764,7 +765,7 @@ const checks = [
     height: auto;
   }
 
-  /* 3: the queue card rises, its Xcode slot bar shimmers */
+  /* Cards over the right pane (step 5) */
   .card-ov {
     border-radius: 1.4cqw;
     box-shadow: var(--shadow-float);
@@ -778,12 +779,14 @@ const checks = [
     height: auto;
   }
 
-  /* Where the app draws it: the footer card expanded in place (its crop rect in captures.json, 4,490 pt), at the
-     window's own scale, so never past its native points (#1223). A fade only: a transform would resample it. */
+  /* 3: the queue popover (a cutout, as the host switcher), where the app opens it: its captured frame (screen 326,541 pt)
+     less the window's origin (80,40), arrow at the footer's card, its Xcode slot bar shimmering. At the window's own
+     scale, so never past its native points (#1223). A fade only: a transform would resample it. */
   .queue {
-    left: calc(4 * var(--pt));
-    top: calc(490 * var(--pt));
-    width: calc(252 * var(--pt));
+    left: calc(246 * var(--pt));
+    top: calc(501 * var(--pt));
+    width: calc(346 * var(--pt));
+    filter: drop-shadow(0 1.2cqw 1.8cqw rgba(8, 40, 42, 0.3));
   }
 
   .queue :global(img) {
@@ -794,11 +797,11 @@ const checks = [
 
   .bar {
     position: absolute;
-    /* The Xcode slot bar, measured off the capture (504x532 px: x 102-412, y 233-244). */
-    left: 20.2%;
-    top: 43.8%;
-    height: 2.1%;
-    width: 61.5%;
+    /* The Xcode slot bar, measured off the capture (692x560 px: x 174-509, y 58-68). */
+    left: 25.1%;
+    top: 10.4%;
+    height: 1.8%;
+    width: 48.4%;
     border-radius: 99px;
     overflow: hidden;
   }
@@ -823,10 +826,10 @@ const checks = [
   }
 
   /* 4: the host switcher (a cutout: the drop shadow follows its shape), where the app opens it: its captured frame
-     (screen 56,503 pt) less the window's origin (80,40), arrow over This Mac. A fade only, at the window's scale. */
+     (screen 77,125 pt) less the window's origin (80,40), arrow under This Mac. A fade only, at the window's scale. */
   .hosts {
-    left: calc(-24 * var(--pt));
-    top: calc(463 * var(--pt));
+    left: calc(-3 * var(--pt));
+    top: calc(85 * var(--pt));
     width: calc(266 * var(--pt));
     filter: drop-shadow(0 1.2cqw 1.8cqw rgba(8, 40, 42, 0.3));
   }
@@ -861,7 +864,7 @@ const checks = [
   .browser {
     left: 27cqw;
     top: 9cqw;
-    width: min(34cqw, 510px);
+    width: min(34cqw, 505px);
     transform: translateX(3cqw) rotate(-1.5deg);
   }
 
@@ -872,7 +875,7 @@ const checks = [
   .diff {
     left: 56cqw;
     top: 5cqw;
-    width: min(40cqw, 510px);
+    width: min(40cqw, 505px);
     transform: translateX(4cqw);
   }
 
@@ -912,7 +915,7 @@ const checks = [
 
   .patch {
     left: 6.3cqw;
-    top: 16.55cqw;
+    top: 19.85cqw;
     width: 13.6cqw;
     height: 1.95cqw;
     background: var(--cap-sidebar);
@@ -1070,6 +1073,7 @@ const checks = [
     box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 10px 24px -12px rgba(8, 40, 42, 0.4);
   }
 
+  .fig-queue :global(img),
   .fig-burners :global(img) {
     box-shadow: none;
     border-radius: 0;

@@ -32,13 +32,14 @@ struct DemoSimulator: Sendable {
         return app
     }
 
-    /// A new iPhone (the newest Pro type this Xcode has), booted, its status bar at 9:41, `app` installed and launched.
+    /// A new iPhone (the newest Pro an installed iOS runtime runs), booted, its status bar at 9:41, `app` installed and launched.
     static func create(name: String, app: URL, bundleID: String) async throws -> DemoSimulator {
-        let types = try await run(["/usr/bin/xcrun", "simctl", "list", "devicetypes", "-j"])
-        guard let type = phoneType(inDeviceTypesJSON: Data(types.utf8)) else {
-            throw FixtureError.unexpectedResponse("simctl: no iPhone device type")
+        let runtimes = try await run(["/usr/bin/xcrun", "simctl", "list", "runtimes", "-j"])
+        guard let phone = phone(inRuntimesJSON: Data(runtimes.utf8)) else {
+            let installed = try await run(["/usr/bin/xcrun", "simctl", "list", "runtimes"])
+            throw FixtureError.unexpectedResponse("simctl: no installed iOS runtime runs an iPhone:\n\(installed)")
         }
-        let udid = try await run(["/usr/bin/xcrun", "simctl", "create", name, type]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let udid = try await run(["/usr/bin/xcrun", "simctl", "create", name, phone.type, phone.runtime]).trimmingCharacters(in: .whitespacesAndNewlines)
         let device = DemoSimulator(udid: udid)
         do {
             _ = try await run(["/usr/bin/xcrun", "simctl", "boot", udid])
@@ -66,15 +67,46 @@ struct DemoSimulator: Sendable {
         return "\(major.isEmpty ? "27" : major).0"
     }
 
-    /// The last available iPhone "Pro" type (not Max) in `simctl list devicetypes -j`, else the last iPhone.
-    static func phoneType(inDeviceTypesJSON data: Data) -> String? {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let types = root["devicetypes"] as? [[String: Any]] else { return nil }
-        let phones = types.compactMap { type -> (name: String, id: String)? in
-            guard let name = type["name"] as? String, let id = type["identifier"] as? String, name.hasPrefix("iPhone") else { return nil }
-            return (name, id)
+    struct Phone: Equatable {
+        var type: String
+        var runtime: String
+    }
+
+    private struct RuntimeList: Decodable {
+        struct Runtime: Decodable {
+            var platform: String?
+            var version: String
+            var identifier: String
+            var isAvailable: Bool
+            var supportedDeviceTypes: [DeviceType]?
         }
-        return (phones.last { $0.name.hasSuffix(" Pro") } ?? phones.last)?.id
+
+        struct DeviceType: Decodable {
+            var name: String
+            var identifier: String
+        }
+
+        var runtimes: [Runtime]
+    }
+
+    /// The highest-numbered iPhone "Pro" (not Max) in `simctl list runtimes -j`, else the highest-numbered iPhone, on the
+    /// newest runtime that runs it. By number, never by place: Xcode 27.3 turned simctl's lists around (#1584).
+    static func phone(inRuntimesJSON data: Data) -> Phone? {
+        guard let list = try? JSONDecoder().decode(RuntimeList.self, from: data) else { return nil }
+        let runtimes = list.runtimes.filter { $0.isAvailable && $0.platform == "iOS" }
+            .sorted { $0.version.compare($1.version, options: .numeric) == .orderedDescending }
+        let phones = runtimes.flatMap { runtime in
+            (runtime.supportedDeviceTypes ?? []).filter { $0.name.hasPrefix("iPhone") }.map { (type: $0, runtime: runtime.identifier) }
+        }
+        let pros = phones.filter { $0.type.name.hasSuffix(" Pro") }
+        let candidates = pros.isEmpty ? phones : pros
+        let newest = candidates.map { modelNumber($0.type.name) }.max()
+        return candidates.first { modelNumber($0.type.name) == newest }.map { Phone(type: $0.type.identifier, runtime: $0.runtime) }
+    }
+
+    /// 17 in "iPhone 17 Pro" and "iPhone 17e"; 0 for a name without one ("iPhone Air").
+    private static func modelNumber(_ name: String) -> Int {
+        Int(name.dropFirst("iPhone ".count).prefix { $0.isNumber }) ?? 0
     }
 
     /// Runs `arguments` (absolute executable first) and returns its standard output (`simctl` warns on standard error);

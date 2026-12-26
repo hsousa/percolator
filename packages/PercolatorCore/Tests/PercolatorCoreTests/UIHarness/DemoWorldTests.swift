@@ -271,15 +271,32 @@ import Testing
         #expect(data == Data("<p>fern</p>".utf8))
     }
 
-    @Test func theSimulatorTypeIsTheNewestProIPhone() {
-        let json = #"""
-        {"devicetypes":[{"name":"iPhone 16 Pro","identifier":"a"},{"name":"iPhone 17 Pro","identifier":"b"},
-        {"name":"iPhone 17 Pro Max","identifier":"c"},{"name":"iPad Air","identifier":"d"}]}
-        """#
-        #expect(DemoSimulator.phoneType(inDeviceTypesJSON: Data(json.utf8)) == "b")
-        let noPro = #"{"devicetypes":[{"name":"iPhone 17","identifier":"e"},{"name":"iPad","identifier":"f"}]}"#
-        #expect(DemoSimulator.phoneType(inDeviceTypesJSON: Data(noPro.utf8)) == "e")
-        #expect(DemoSimulator.phoneType(inDeviceTypesJSON: Data("{}".utf8)) == nil)
+    private func runtime(_ version: String, _ phones: [String], platform: String = "iOS", available: Bool = true) -> String {
+        let types = phones.map { #"{"name":"\#($0)","identifier":"\#($0)"}"# }.joined(separator: ",")
+        return #"{"platform":"\#(platform)","version":"\#(version)","identifier":"\#(version)","isAvailable":\#(available),"#
+            + #""supportedDeviceTypes":[\#(types)]}"#
+    }
+
+    private func phone(_ runtimes: String...) -> DemoSimulator.Phone? {
+        DemoSimulator.phone(inRuntimesJSON: Data(#"{"runtimes":[\#(runtimes.joined(separator: ","))]}"#.utf8))
+    }
+
+    @Test func theSimulatorIsTheNewestProIPhoneWhateverTheListsOrder() {
+        let newest = DemoSimulator.Phone(type: "iPhone 18 Pro", runtime: "27.3")
+        #expect(phone(runtime("27.3", ["iPhone 11 Pro", "iPhone 18 Pro", "iPhone 18 Pro Max", "iPad Air"])) == newest)
+        // Xcode 27.3 lists the newest first.
+        #expect(phone(runtime("27.3", ["iPhone 18 Pro", "iPhone 18 Pro Max", "iPhone 11 Pro", "iPhone 9 Pro"])) == newest)
+        #expect(phone(runtime("27.3", ["iPhone Air", "iPhone 16e", "iPhone 17"]))?.type == "iPhone 17")
+    }
+
+    @Test func theSimulatorUsesTheNewestInstalledRuntimeThatRunsIt() {
+        let pro = ["iPhone 18 Pro"]
+        #expect(phone(runtime("27.3", pro), runtime("27.10", pro), runtime("27.0", pro))?.runtime == "27.10")
+        #expect(phone(runtime("27.0", pro), runtime("27.1", ["iPhone Duo"]))?.runtime == "27.0")
+        #expect(phone(runtime("27.0", pro), runtime("27.3", pro, available: false))?.runtime == "27.0")
+        #expect(phone(runtime("27.0", pro, platform: "tvOS")) == nil)
+        #expect(phone() == nil)
+        #expect(DemoSimulator.phone(inRuntimesJSON: Data("{}".utf8)) == nil)
     }
 
     @Test func theAppTargetsTheSDKsMajorVersion() {

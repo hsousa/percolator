@@ -20,7 +20,7 @@ xcslot vm image status     # tart, images, whether this Xcode has one (--json fo
 xcslot vm image delete     # this Xcode's image, or `delete <build>`
 ```
 
-`--source <ref>` overrides Cirrus Labs' `macos-golden-gate-xcode:<Xcode version>` (a beta without a tag), `--cpu`/`--memory` the VM's 4 / 8192 MB. The base image already carries the Accessibility and Automation grants; only if a UI test stalls on a prompt, allow it in the VM window (`tart run xcslot-golden-<build>`): those grants cannot be scripted. Rebuild (`update`) whenever this Mac's Xcode changes: a guest whose Xcode differs fails the run. The old hand-built `percolator-golden` image is unused: `tart delete percolator-golden`.
+`--source <ref>` overrides Cirrus Labs' `macos-golden-gate-xcode:<Xcode version>` (a beta without a tag), `--cpu`/`--memory` the VM's 4 / 8192 MB. The base image already carries the Accessibility and Automation grants; only if a UI test stalls on a prompt, allow it in the VM window (`tart run xcslot-golden-<build>`): those grants cannot be scripted. `scripts/capture-marketing.sh` also needs an iOS simulator runtime in the image, which the base image may lack (27.3 has only visionOS, #1584): in the guest, `xcodebuild -downloadPlatform iOS -architectureVariant arm64`; a rebuilt image needs it again. Rebuild (`update`) whenever this Mac's Xcode changes: a guest whose Xcode differs fails the run. The old hand-built `percolator-golden` image is unused: `tart delete percolator-golden`.
 
 ## Acceptance checks
 

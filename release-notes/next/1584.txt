@@ -1,0 +1,1 @@
+INTERNAL: Docs explain spaces, and the website's Mac captures show the new sidebar. (#1584)

@@ -181,23 +181,37 @@ Archived sessions are listed in the project page under Archived Sessions. Choose
 
 ## Spaces
 
-A space is a named part of a host's sidebar, such as Work or Home. The Mac sidebar and the sessions list on iPhone and iPad show one space at a time. Every host starts with one space, Main, which holds all its projects.
+Spaces keep the parts of your work apart, such as Work, Home and a side project. The Mac sidebar and the sessions list on iPhone and iPad show one space at a time, so you see only the projects you are busy with. Sessions in the other spaces keep running, and their space's icon shows when one needs you.
+
+Spaces are one of the levels that hold your work:
+
+- **Host.** The Mac that runs your projects. Each host has its own spaces, and a space can't hold projects from two hosts. Every Mac, iPhone and iPad connected to a host sees the same spaces.
+- **Space.** A set of projects you look at together. Every project is in exactly one space. A host starts with one, Main, which holds all its projects.
+- **Group.** An optional heading over some projects in a space. Use groups to sort projects you want to see at the same time, and spaces for projects you don't.
+
+### Add a space
 
 To add a space, click the host's name at the top of the Mac sidebar, or tap the host button on iPhone and iPad, and choose New Space…. Give it a name, a color and an icon. The color can be one of the presets or any color you pick. The icon is the first letter of the name, a symbol or an emoji. Search the lists, or type the name of any SF Symbol or any emoji.
+
+### Use spaces on the Mac
 
 With two or more spaces, a row of icons appears under the host's name on the Mac:
 
 - **Switch.** Click an icon to show that space. The session or project you last had open there comes back.
 - **Switch without the icons.** On the Mac, press Control-1 to Control-9 for a space by its position. Swipe sideways with two fingers over the sidebar to go to the space beside it: the list follows your fingers, and goes back if you let go early. A mouse's back and forward buttons do the same there. You can also type a space's name in the command palette (Command-K).
 - **See what needs you.** An orange number counts the space's sessions waiting for you. A blue dot means a session has something you haven't read.
-- **Move projects.** Drag a project or a group onto an icon, or choose Move to Space in its menu. The command palette has Move Project to Space… for the project you are in. New projects and groups go to the space you are in.
+- **Move projects.** Drag a project or a group onto an icon, or choose Move to Space in its menu. A group takes its projects along. The command palette has Move Project to Space… for the project you are in. New projects and groups go to the space you are in.
 - **Reorder.** Drag an icon along the row.
 - **Find anything.** The command palette searches every space and names the space in its results. Opening a session from there, a notification or a link shows its space.
 - **Edit or remove.** Right-click an icon and choose Edit Space… or Remove Space….
 
 macOS can use Control-1 to Control-9 to switch its own desktops. If a key switches desktops instead, turn it off in System Settings › Keyboard › Keyboard Shortcuts › Mission Control.
 
-On iPhone and iPad, a row of chips appears above the sessions list. The current chip shows the space's name, and the others show only their icon.
+Each window remembers which space it shows, so two windows can show different ones.
+
+### Use spaces on iPhone and iPad
+
+With two or more spaces, a row of chips appears above the sessions list. The current chip shows the space's name, and the others show only their icon.
 
 - **Switch.** Tap a chip, or swipe the list sideways to go to the space beside it: the list follows your finger, and goes back if you let go early. When the list is beside the session, the session or project you last had open there comes back. When the list fills the screen, it stays open.
 - **Move projects.** Touch and hold a project or a group and choose Move to Space.
@@ -205,9 +219,14 @@ On iPhone and iPad, a row of chips appears above the sessions list. The current 
 
 The search field above the list searches the current space. Opening a session from a notification or a link switches to its space. The command palette searches every space, switches to a space by name and moves projects between spaces.
 
-When you remove a space that has projects, Percolator asks what to do with them. You can move them to another space, or remove them from Percolator. Removing them stops the running work the question names and deletes their sessions and history from Percolator. Files and worktrees stay on disk. If a project can't be removed, the space stays with what is left. The last space can't be removed.
+### Remove a space
 
-Spaces belong to the host, so every Mac, iPhone and iPad connected to it sees the same ones. Each window remembers which space it shows.
+An empty space goes at once. When you remove a space that has projects, Percolator asks what to do with all of them:
+
+- **Move projects to another space.** Nothing stops, and the projects keep their sessions. Percolator suggests the space beside the one you remove.
+- **Remove projects from Percolator.** This stops the running work the question names and deletes the projects' sessions and history from Percolator. Files and worktrees stay on disk. If a project can't be removed, the space stays with what is left.
+
+The last space can't be removed.
 
 ## Layout: regions and tabs
 

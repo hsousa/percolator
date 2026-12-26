@@ -93,26 +93,32 @@ crop() {
   fi
 }
 
-# popover <src png> <frame json> <dst png> <scale>: the popover alone, cut out by its own shape (#1223). The crop is its
-# accessibility frame (attachFrame: points, top-left origin): the popover's window, whose glass body sits 13 pt in on
-# every side (the system's shadow room; the arrow hangs in the bottom 13). The alpha is that body (a rounded rect,
-# macOS 27's 19 pt corner) plus the arrow centred under it (10.5 pt tall, 1:1 sides from a 25 pt neck to a round tip,
-# filleted into the body; measured off the 2x capture), so the page draws the shadow and margin around the real shape.
-# Transparent outside; the glass inside keeps what it shows.
+# popover <src png> <frame json> <dst png> <scale> <top|left>: the popover alone, cut out by its own shape (#1223). The
+# crop is its accessibility frame (attachFrame: points, top-left origin): the popover's window, whose glass body sits
+# 13 pt in on every side (the system's shadow room). The arrow stands in the 13 of the named side (#1584): `top` centred,
+# `left` at the frame's `anchorY`, the row it points at. The alpha is that body (a rounded rect, macOS 27's 19 pt corner)
+# plus the arrow (10.5 pt tall, 1:1 sides from a 25 pt neck to a round tip, filleted into the body; measured off the 2x
+# capture), so the page draws the shadow and margin around the real shape. Transparent outside; the glass inside keeps
+# what it shows.
 popover() {
-  local src=$1 frame=$2 dst=$3 s=$4 x y w h geometry X Y W H body arrow
+  local src=$1 frame=$2 dst=$3 s=$4 side=$5 anchor=0 x y w h geometry X Y W H body arrow
   command -v magick > /dev/null || { echo "capture-marketing: a popover crop needs ImageMagick (brew install imagemagick)" >&2; exit 1; }
   read -r x y w h <<< "$(plutil -extract x raw -o - "$frame") $(plutil -extract y raw -o - "$frame") \
 $(plutil -extract width raw -o - "$frame") $(plutil -extract height raw -o - "$frame")"
+  if [[ "$side" == left ]]; then
+    anchor=$(plutil -extract anchorY raw -o - "$frame" 2> /dev/null) || { echo "capture-marketing: no anchorY in $frame (a left arrow's row)" >&2; exit 1; }
+  fi
   # Pixels, then the mask's two drawing commands (points x scale; pixel centres, so a shape's far edge is -1).
-  geometry=$(awk -v x="$x" -v y="$y" -v w="$w" -v h="$h" -v s="$s" 'BEGIN {
+  geometry=$(awk -v x="$x" -v y="$y" -v w="$w" -v h="$h" -v s="$s" -v side="$side" -v anchor="$anchor" '
+    # A point of the arrow: `along` its side from its middle, `out` from the body.
+    function at(along, out) { return side == "left" ? sprintf("%.2f,%.2f", m - out * s, c + along * s) : sprintf("%.2f,%.2f", c + along * s, m - out * s) }
+    BEGIN {
     X = int(x * s + 0.5); Y = int(y * s + 0.5); W = int(w * s + 0.5); H = int(h * s + 0.5)
-    m = 13 * s; r = 19 * s; b = H - m; c = W / 2
+    m = 13 * s; r = 19 * s; b = H - m; c = side == "left" ? (anchor - y) * s : W / 2
     printf "%d %d %d %d\n", X, Y, W, H
     printf "roundrectangle %.2f,%.2f %.2f,%.2f %.2f,%.2f\n", m, m, W - m - 1, b - 1, r, r
-    printf "path %cM %.2f,%.2f Q %.2f,%.2f %.2f,%.2f L %.2f,%.2f Q %.2f,%.2f %.2f,%.2f L %.2f,%.2f Q %.2f,%.2f %.2f,%.2f Z%c\n", 39,
-      c - 17 * s, b - 1, c - 13.5 * s, b - 1, c - 12.5 * s, b + 0.5 * s, c - 2.5 * s, b + 9.5 * s, c, b + 11.5 * s,
-      c + 2.5 * s, b + 9.5 * s, c + 12.5 * s, b + 0.5 * s, c + 13.5 * s, b - 1, c + 17 * s, b - 1, 39
+    printf "path %cM %s Q %s %s L %s Q %s %s L %s Q %s %s Z%c\n", 39, at(-17, 0), at(-13.5, 0), at(-12.5, 0.5),
+      at(-2.5, 9.5), at(0, 11.5), at(2.5, 9.5), at(12.5, 0.5), at(13.5, 0), at(17, 0), 39
   }')
   read -r X Y W H <<< "$(sed -n 1p <<< "$geometry")"
   body=$(sed -n 2p <<< "$geometry")
@@ -141,7 +147,7 @@ write_site() { # write_site <raw dir> <prefix mac|ios>
       elif plutil -extract "site.$prefix.$i.popover" raw -o - "$config" > /dev/null 2>&1; then
         frame="$raw/$prefix-$(value "site.$prefix.$i.popover")-$appearance.json"
         [[ -f "$frame" ]] || { echo "capture-marketing: missing frame $frame" >&2; exit 1; }
-        popover "$src" "$frame" "$tmp/crop.png" "$scale"
+        popover "$src" "$frame" "$tmp/crop.png" "$scale" "$(value "site.$prefix.$i.arrow" 2> /dev/null || echo top)"
         src="$tmp/crop.png"
       fi
       cwebp -quiet -lossless -z 9 "$src" -o "$site/$name-$appearance.webp"

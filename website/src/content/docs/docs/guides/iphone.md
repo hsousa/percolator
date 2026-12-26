@@ -27,7 +27,7 @@ The phone must be able to reach the Mac over one of those networks. On the same 
 ## Pair the iPhone
 
 1. On the Mac, in **Settings**, **Remote**, click **Pair a Device…**. A QR code and a link appear. They are valid for 5 minutes and pair one device.
-2. On the iPhone, open the app and choose **Pair a Host**. If you already have a host, open the host list at the top of the sidebar and choose **Pair a Host…**.
+2. On the iPhone, open the app and choose **Pair a Host**. If you already have a host, tap the host button at the top of the sessions list and choose **Pair a Host…**.
 3. Scan the QR code with the camera. You can also choose **Paste Link** and paste the link you copied with **Copy link**.
 4. Check the host name and the fingerprint, then tap **Pair**.
 
@@ -60,7 +60,7 @@ Some Mac features are not on the phone. The merge queue's commands are set on th
 
 ## Switch between Macs
 
-The phone shows one host at a time. Tap the host name at the top of the sidebar to switch between hosts, pair another one with **Pair a Host…**, or open **Manage Hosts…**.
+The phone shows one host at a time. Tap the host button at the top of the sessions list to switch between hosts, pair another one with **Pair a Host…**, or open **Manage Hosts…**.
 
 ## Notifications
 

@@ -46,7 +46,7 @@ if (stage && steps.length && 'IntersectionObserver' in window) {
       visible = entry.isIntersecting;
     }).observe(stage);
     const dark = matchMedia('(prefers-color-scheme: dark)');
-    const start = () => (dark.matches ? 148 : 177);
+    const start = () => (dark.matches ? 540 : 357);
     let seconds = start();
     const render = () => {
       timer.textContent = `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`;

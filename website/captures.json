@@ -3,11 +3,11 @@
     "mac": [
       { "name": "mac-window", "from": "hero" },
       { "name": "mac-palette", "from": "palette" },
-      { "name": "mac-sessions", "from": "hero", "rect": [0, 56, 260, 386] },
-      { "name": "mac-agents", "from": "hero", "rect": [4, 644, 252, 112] },
-      { "name": "mac-diff", "from": "diff", "rect": [770, 46, 510, 538] },
-      { "name": "mac-browser", "from": "browser", "rect": [770, 46, 510, 538] },
-      { "name": "mac-queue", "from": "queue", "rect": [4, 490, 252, 266] },
+      { "name": "mac-sessions", "from": "hero", "rect": [0, 48, 260, 438] },
+      { "name": "mac-agents", "from": "hero", "rect": [6, 639, 248, 115] },
+      { "name": "mac-diff", "from": "diff", "rect": [768, 54, 505, 538] },
+      { "name": "mac-browser", "from": "browser", "rect": [768, 54, 505, 538] },
+      { "name": "mac-queue", "from": "queue-screen", "popover": "queue-popover", "arrow": "left" },
       { "name": "mac-hosts", "from": "hosts-screen", "popover": "hosts-popover" }
     ],
     "ios": [

@@ -26,7 +26,7 @@ public struct MergeQueueActions {
     }
 }
 
-/// The merge queue as sections of a project's `Form` (#1592): why it stands still with Log and Resume, the entry being landed
+/// The merge queue as sections of a project's `Form` (#1592): why it stands still with Details and Resume, the entry being landed
 /// and the waiting ones, the project folder while it is behind, then what landed or came back lately. Ids:
 /// `merge-queue-pause|resume|paused|paused-log|empty`, `merge-queue-folder`, `merge-queue-folder-update`,
 /// `merge-queue-entry-<session>`, `merge-queue-entry-menu-<session>`, `merge-queue-landed-<commit>`, `merge-queue-landed-menu-<commit>`,
@@ -124,7 +124,7 @@ public struct MergeQueueSections: View {
     private func pauseButtons(_ pause: MergeQueueSectionModel.Pause) -> some View {
         Group {
             if let log = pause.log {
-                Button { actions.log(log) } label: { Text("Log", bundle: .module) }
+                Button { actions.log(log) } label: { Text("Details", bundle: .module) }
                     .accessibilityIdentifier("merge-queue-paused-log")
             } else if pause.output != nil {
                 Button { withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { showsOutput.toggle() } } label: {
@@ -166,7 +166,7 @@ public struct MergeQueueSections: View {
             if entry.landing.hasLog {
                 Button {
                     actions.log(MergeQueueLogRequest(project: model.projectID, entry: entry.id, title: entry.name))
-                } label: { Text("Show Log", bundle: .module) }
+                } label: { Text("Details", bundle: .module) }
             }
             if entry.landing.canRemove {
                 Button(role: .destructive) { actions.remove(entry.landing) } label: { Text("Remove from Queue", bundle: .module) }
@@ -192,7 +192,7 @@ public struct MergeQueueSections: View {
                             Button { actions.open(recent.sessionID) } label: { Text("Open Session", bundle: .module) }
                         }
                         if let log = recent.log {
-                            Button { actions.log(log) } label: { Text("Show Log", bundle: .module) }
+                            Button { actions.log(log) } label: { Text("Details", bundle: .module) }
                         }
                     } label: {
                         RowMenuLabel()

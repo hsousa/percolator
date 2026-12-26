@@ -119,7 +119,7 @@ final class MergeQueueUITests: PercolatorCompanionUITestCase {
         waitForLine("Landing on main · Checking")
         attach("mq-verifying")
         element("merge-queue-line-log").tap()
-        XCTAssertTrue(element("slot-job-output").waitForExistence(timeout: 10), "the log is empty: \(app.debugDescription)")
+        showChecks()
         attach("mq-log")
         pick("merge-queue-log-done")
         showList()
@@ -153,6 +153,31 @@ final class MergeQueueUITests: PercolatorCompanionUITestCase {
         let commit = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'merge-queue-landed-'")).firstMatch
         XCTAssertTrue(commit.waitForExistence(timeout: 10), app.debugDescription)
         attach("mq-landed")
+    }
+
+    /// The checks' output: beside the steps (iPad) or behind their row (iPhone).
+    private func showChecks(line: UInt = #line) {
+        let checks = element("landing-step-checks")
+        XCTAssertTrue(checks.waitForExistence(timeout: 10), app.debugDescription, line: line)
+        attach("mq-details")
+        if !element("slot-job-output").exists { checks.tap() }
+        XCTAssertTrue(element("slot-job-output").waitForExistence(timeout: 10), "the log is empty: \(app.debugDescription)", line: line)
+    }
+
+    /// #1607: landed work leaves a card in the conversation, whose Details list the steps and their output.
+    func testLandedWorkLeavesACardWithItsDetails() async throws {
+        try await launch()
+        openSession()
+        approve()
+        try await harness.mergeQueue(fixture, finish: true)
+        try await waitForQueue("the landing") { $0.finished == "landed" }
+        XCTAssertTrue(element("landing-card-landed").waitForExistence(timeout: 20), app.debugDescription)
+        attach("mq-landed-card")
+        // A drawn row's button isn't `isHittable` to XCUITest.
+        app.buttons["landing-details"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        showChecks()
+        attach("mq-landed-output")
+        pick("merge-queue-log-done")
     }
 
     /// The project page pauses, resumes and opens the session; removing the project names the queued work; Remove from Queue

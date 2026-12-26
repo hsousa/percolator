@@ -11,7 +11,8 @@ import SwiftUI
 struct SlotJobScreen: View {
     let jobID: String
     let scope: HostScope
-    let actions: SlotQueueActions
+    /// Nil: read-only.
+    let actions: SlotQueueActions?
     let openJob: (String) -> Void
     let showSession: (SessionID) -> Void
     @State private var model: SlotJobWindowModel?
@@ -56,7 +57,7 @@ struct SlotJobScreen: View {
 
     @ViewBuilder private var actionBar: some View {
         let (job, offered) = jobActions
-        if let job, !offered.isEmpty {
+        if let actions, let job, !offered.isEmpty {
             HStack(spacing: Spacing.m) {
                 if let session = offered.showSession {
                     // Re-checked at the tap: the session may have gone since the bar was drawn.

@@ -42,6 +42,7 @@ struct TranscriptCollection: UIViewRepresentable {
             rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: showsLoadEarlier,
             isLoadingOlder: isLoadingOlder, loadOlder: loadOlder, followRequest: followRequest, jumpRequest: jumpRequest,
             memory: memory, openTask: context.environment.openTask, taskKeys: context.environment.taskKeysByToolUse,
+            openLanding: context.environment.openLanding,
             diffOpener: context.environment.diffOpener, messageActionContext: context.environment.messageActionContext,
             linkPreviewer: context.environment.linkPreviewer, providerInfo: context.environment.providerInfo, transcriptAttachments: context.environment.transcriptAttachments,
             transcriptFiles: context.environment.transcriptFiles, transcriptLayouts: context.environment.transcriptLayouts,
@@ -140,6 +141,7 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         var memory: TranscriptMemory?
         var openTask: ((String) -> Void)?
         var taskKeys: [String: String]
+        var openLanding: ((LandingSummary) -> Void)?
         var diffOpener: DiffOpener?
         var messageActionContext: MessageActionContext
         var linkPreviewer: LinkPreviewer?
@@ -165,6 +167,7 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
     private var retry: (() -> Void)?
     private var loadOlder: (@MainActor @Sendable () async -> Bool)?
     private var openTask: ((String) -> Void)?
+    private var openLanding: ((LandingSummary) -> Void)?
     private var taskKeys: [String: String] = [:]
     private var diffOpener: DiffOpener?
     private var messageActionContext = MessageActionContext()
@@ -289,12 +292,13 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         if !input.rows.isEmpty { switchWatch.mark(.transcriptFill) }
         let endsSwitch = switchWatch.firstRows(!input.rows.isEmpty)
         let contextChanged = input.isLoadingOlder != isLoadingOlder || (input.retry == nil) != (retry == nil)
-            || (input.openTask == nil) != (openTask == nil) || input.taskKeys != taskKeys
+            || (input.openTask == nil) != (openTask == nil) || (input.openLanding == nil) != (openLanding == nil) || input.taskKeys != taskKeys
             || input.diffOpener?.root != diffOpener?.root || input.providerInfo != providerInfo
             || input.transcriptAttachments !== transcriptAttachments || input.transcriptFiles !== transcriptFiles
         retry = input.retry
         loadOlder = input.loadOlder
         openTask = input.openTask
+        openLanding = input.openLanding
         taskKeys = input.taskKeys
         diffOpener = input.diffOpener
         providerInfo = input.providerInfo
@@ -489,6 +493,7 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         cell.revealsStreaming = core.textMotion && !quiet
         cell.retry = retry == nil ? nil : { [weak self] in self?.retry?() }
         cell.openTask = openTask == nil ? nil : { [weak self] key in self?.openTask?(key) }
+        cell.openLanding = openLanding == nil ? nil : { [weak self] landing in self?.openLanding?(landing) }
         cell.taskKeys = taskKeys
         cell.openDiff = diffOpener == nil ? nil : { [weak self] path in self?.diffOpener?.open(path) }
         cell.pasteboard = messageActionContext.pasteboard

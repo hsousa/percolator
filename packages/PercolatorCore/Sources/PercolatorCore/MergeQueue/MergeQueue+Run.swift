@@ -16,6 +16,14 @@ extension MergeQueue {
         case passed
         case couldNotRun(String?)
         case failed(MergeQueueFailure)
+
+        var stepState: LandingSummary.Step.State {
+            switch self {
+            case .passed: .passed
+            case .couldNotRun: .stopped
+            case .failed: .failed
+            }
+        }
     }
 
     /// What one run works with.
@@ -66,6 +74,8 @@ extension MergeQueue {
             entry.state = .rebasing
             entry.startedAt = entry.startedAt ?? now
             entry.runStartedAt = now
+            entry.activity = MergeQueueActivity()
+            entry.activity?.begin(.rebase, at: now)
         }
         let base = try await readTarget(run)
         // What the branch says now decides, not what it said when this was picked.
@@ -73,6 +83,7 @@ extension MergeQueue {
             try update(entry.id, in: id) { _, entry in
                 entry.state = .waiting
                 entry.awaitsConsent = true
+                entry.activity = nil
             }
             return .done
         }
@@ -81,6 +92,9 @@ extension MergeQueue {
             try finish(entry, landed: landed)
             return .done
         }
+        // Verified with another command than the one that applies: not verified.
+        let isSameCheck = entry.verifiedCommand == run.approval.verify
+        await noteCommits(of: entry, base: base, verifiedBase: isSameCheck ? entry.verifiedBase : nil, repository: run.repository)
         let checkout = try await prepareCheckout(run.project, at: entry.commit)
         let head: String
         switch try await rebase(entry.commit, onto: base, in: checkout, run) {
@@ -96,17 +110,16 @@ extension MergeQueue {
             try finish(entry, landed: base)
             return .done
         }
-        try update(entry.id, in: id) { _, entry in
+        try update(entry.id, in: id) { [now = now()] _, entry in
             entry.base = base
             entry.head = head
             entry.state = .verifying
+            entry.activity?.end(.passed, at: now)
         }
         let elapsed = clock.stopwatch()
-        // Verified with another command than the one that applies: not verified.
-        let isSameCheck = entry.verifiedCommand == run.approval.verify
         let check = try await check(
             run, checkout: checkout, base: base, head: head, verifiedBase: isSameCheck ? entry.verifiedBase : nil,
-            isVerified: entry.verified && isSameCheck && head == entry.commit, logs: logs(entry.id, in: id))
+            isVerified: entry.verified && isSameCheck && head == entry.commit, subject: .entry(entry.id))
         try update(entry.id, in: id) { _, entry in entry.verifySeconds = (entry.verifySeconds ?? 0) + elapsed().inSeconds }
         switch check {
         case .couldNotRun(let output):
@@ -144,6 +157,7 @@ extension MergeQueue {
             entry.push = nil
             entry.finishedAt = now
             entry.unsettled = true
+            entry.activity?.end(.passed, at: now)
             record.failedSession = nil
         }
     }
@@ -155,6 +169,7 @@ extension MergeQueue {
             entry.push = nil
             entry.finishedAt = now
             entry.undelivered = true
+            entry.activity?.end(.failed, at: now)
             guard failure.mayBeTarget else { return }
             if let last = record.failedSession, last != entry.sessionID { record.checksTarget = true }
             record.failedSession = entry.sessionID
@@ -173,9 +188,12 @@ extension MergeQueue {
             // `refreshConsent` then drops the check: nothing is checked without an approval.
             guard let approval = try await approval(id, at: tip) else { throw CancellationError() }
             run.approval = approval
+            try change(id) { [branch = run.target.branch] record, _ in
+                record.target = MergeQueueActivity(commit: tip, branch: MergeQueueText.line(branch))
+            }
             let checkout = try await prepareCheckout(run.project, at: tip)
             let check = try await check(
-                run, checkout: checkout, base: tip, head: tip, verifiedBase: nil, isVerified: false, logs: logs(Self.targetLogs, in: id))
+                run, checkout: checkout, base: tip, head: tip, verifiedBase: nil, isVerified: false, subject: .target)
             if case .couldNotRun(let output) = check {
                 try await waitToRunAgain(&misses, output: output)
                 continue
@@ -281,12 +299,12 @@ extension MergeQueue {
     /// or the queue's own run of it passed before (`passKey`). `base == head`, the target alone: always runs, and gets no
     /// folder it could take results from.
     private func check(
-        _ run: Run, checkout: URL, base: String, head: String, verifiedBase: String?, isVerified: Bool, logs: URL
+        _ run: Run, checkout: URL, base: String, head: String, verifiedBase: String?, isVerified: Bool, subject: Subject
     ) async throws -> Check {
         var environment = ["PERCOLATOR_QUEUE_BASE": base, "PERCOLATOR_QUEUE_HEAD": head]
         // Empty, not missing: a daemon started inside a verify command passes its own on.
         environment["PERCOLATOR_QUEUE_VERIFIED_BASE"] = verifiedBase ?? ""
-        let project = run.project, id = project.id, isTargetAlone = base == head
+        let project = run.project, id = project.id, isTargetAlone = base == head, logs = logs(subject.logName, in: run.project.id)
         environment["PERCOLATOR_QUEUE_CACHE"] = isTargetAlone ? "" : await preparedCache(id)
         let command = isVerified ? nil : run.approval.verify
         let started = now()
@@ -300,11 +318,18 @@ extension MergeQueue {
         for notice in setup.notices { Self.logger.notice("Merge queue setup: \(notice, privacy: .public)") }
         if let command = setup.command {
             let log = logs.appending(path: "setup.log")
-            let end = try await runCommand(command, environment: environment, project, checkout: checkout, log: log)
+            note(subject, in: id) { $0.begin(.setup, command, at: $1) }
+            let end = try await followingBuilds(of: checkout, subject, in: id, step: .setup) {
+                try await runCommand(command, environment: environment, project, checkout: checkout, log: log)
+            }
             let result = await Self.check(end, kind: .setup, what: "The worktree setup", log: log)
+            note(subject, in: id) { $0.end(result.stepState, at: $1) }
             guard case .passed = result else { return result }
         }
-        guard let command else { return .passed }
+        guard let command else {
+            note(subject, in: id) { $0.skip(.checks, run.approval.verify, run.approval.verify == nil ? .noChecks : .verifiedByAgent, at: $1) }
+            return .passed
+        }
         let log = logs.appending(path: "verify.log")
         // The very environment the command gets.
         var launch = await manager.queueLaunch(command, environment: environment, checkout: checkout, project: project)
@@ -315,15 +340,20 @@ extension MergeQueue {
         }
         var key: String?
         if let early, await keyNow() == early { key = early }
-        if let key, queues[id]?.record.passes?.holds(key, claimedBase: verifiedBase, base: base, at: now()) == true {
+        if let key, let pass = queues[id]?.record.passes?.pass(for: key, claimedBase: verifiedBase, base: base, at: now()) {
+            note(subject, in: id) { $0.skip(.checks, command, .passedBefore, passedAt: pass.at, at: $1) }
             await Self.append("Percolator: this work passed before with nothing changed since, so the checks didn't run again.\n", to: log)
             return .passed
         }
         // "It passed on this very base" is what no pass vouches for any more: told so, a command would find nothing to check.
         let claimedBase = verifiedBase == base ? nil : verifiedBase
         launch.environment["PERCOLATOR_QUEUE_VERIFIED_BASE"] = claimedBase ?? ""
-        let end = try await runCommand(launch, checkout: checkout, log: log)
+        note(subject, in: id) { $0.begin(.checks, command, at: $1) }
+        let end = try await followingBuilds(of: checkout, subject, in: id, step: .checks) { [launch] in
+            try await runCommand(launch, checkout: checkout, log: log)
+        }
         let result = await Self.check(end, kind: .verify, what: "The checks", log: log)
+        note(subject, in: id) { $0.end(result.stepState, at: $1) }
         switch result {
         case .passed:
             // Only when nothing it depends on changed while it ran.
@@ -407,8 +437,18 @@ extension MergeQueue {
         let landed = entry.head ?? entry.commit
         let checkout = try await prepareCheckout(project, at: landed)
         let environment = ["PERCOLATOR_QUEUE_BASE": entry.base ?? "", "PERCOLATOR_QUEUE_HEAD": landed, "PERCOLATOR_QUEUE_VERIFIED_BASE": "", "PERCOLATOR_QUEUE_CACHE": ""]
-        let end = try await runCommand(
-            command, environment: environment, project, checkout: checkout, log: logs(entry.id, in: project.id).appending(path: "landed.log"))
+        let subject = Subject.entry(entry.id), log = logs(entry.id, in: project.id).appending(path: "landed.log")
+        note(subject, in: project.id) { $0.begin(.landed, command, at: $1) }
+        let end: StallWatch.End
+        do {
+            end = try await followingBuilds(of: checkout, subject, in: project.id, step: .landed) {
+                try await runCommand(command, environment: environment, project, checkout: checkout, log: log)
+            }
+        } catch {
+            note(subject, in: project.id) { $0.end(.failed, at: $1) }
+            throw error
+        }
+        note(subject, in: project.id) { $0.end(end == .exited(0) ? .passed : .failed, at: $1) }
         switch end {
         case .exited(0): return nil
         case .exited(let code): return "The After Landing command failed (exit \(code))"
@@ -432,8 +472,9 @@ extension MergeQueue {
             throw Halt(reason: .settings, message: "The merge queue's settings changed while this was verified")
         }
         try await requireApprovedRemote(run)
-        try update(entry.id, in: id) { _, entry in
+        try update(entry.id, in: id) { [now = now()] _, entry in
             entry.state = .pushing
+            entry.activity?.begin(.push, at: now)
             entry.verifiedBase = base
             entry.verifiedCommand = run.approval.verify
             entry.pushes += 1
@@ -441,11 +482,15 @@ extension MergeQueue {
             if !entry.attempted.contains(head) { entry.attempted.append(head) }
         }
         let elapsed = clock.stopwatch()
-        let process = try await startPush(command, entry, trace: trace)
-        let end = await StallWatch(clock: clock, isBuilding: { [host] in await host.isBuilding(checkout.path, []) }).wait(for: process)
-        // The daemon stops: the push goes on, the next start waits for it.
-        if end == .cancelled { throw CancellationError() }
-        await process.group.terminate(grace: .seconds(3))
+        let end = try await followingBuilds(of: checkout, .entry(entry.id), in: id, step: .push) {
+            let process = try await startPush(command, entry, trace: trace)
+            let end = await StallWatch(clock: clock, isBuilding: { [host] in await host.isBuilding(checkout.path, []) }).wait(for: process)
+            // The daemon stops: the push goes on, the next start waits for it.
+            if end == .cancelled { throw CancellationError() }
+            await process.group.terminate(grace: .seconds(3))
+            note(.entry(entry.id), in: id) { $0.stopClock(at: $1) }
+            return end
+        }
         try update(entry.id, in: id) { _, entry in
             entry.pushSeconds = (entry.pushSeconds ?? 0) + elapsed().inSeconds
             entry.push = nil

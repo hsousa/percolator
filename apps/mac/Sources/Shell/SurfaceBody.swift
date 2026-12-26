@@ -348,7 +348,8 @@ private struct AgentSurfaceHost: View, Equatable {
             },
             onRemove: { actions.removeFromMergeQueue($0) },
             onKeepSession: { landing in actions.mergeQueue { try await $0.setArchiveWhenLanded(landing.sessionID, false) } },
-            onShowQueue: { scene.showProjectPage($0.projectID) }
+            onShowQueue: { scene.showProjectPage($0.projectID) },
+            onLanding: { scene.mergeQueueLog = MergeQueueLogRequest($0, title: store.session(sessionID)?.name ?? "") }
         )
     }
 

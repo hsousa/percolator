@@ -35,7 +35,9 @@ extension WireSurfaceTests {
             "MergeQueueCommands": keys(Sample.queue.shared), "ProjectFolderStatus": keys(Sample.queue.folder),
             "MergeQueueConsentRequest": keys(Sample.queue.request), "MergeQueuePauseInfo": keys(Sample.pause),
             "QueuedLanding": keys(Sample.landing), "QueuedLanding.Failure": keys(Sample.landing.failure), "MergeQueueTicket": keys(Sample.ticket),
-            "MergeQueueLog.Part": keys(Sample.log.parts[0]),
+            "MergeQueueLog.Part": keys(Sample.log.parts[0]), "MergeQueueLog": keys(Sample.log), "LandingSummary": keys(Sample.summary),
+            "LandingSummary.Step": keys(Sample.summary.steps[0]), "LandingSummary.Build": keys(Sample.summary.builds[0]),
+            "LandingSummary.Commit": keys(Sample.summary.commits[0]),
             "SessionArchiveParams": keys(SessionArchiveParams(
                 sessionID: Sample.session, removeWorktree: false, force: false, ifIdle: true, stopWork: true, children: .archive,
                 forceChildren: true, removeFromQueue: true)),

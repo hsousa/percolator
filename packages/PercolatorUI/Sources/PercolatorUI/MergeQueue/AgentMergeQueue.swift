@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
+import SwiftUI
 
 /// What an agent's surface shows and does about its session's work in the merge queue (#1592). Empty by default: the host has
 /// no merge queue.
@@ -15,6 +16,8 @@ public struct AgentMergeQueue {
     public var onRemove: @MainActor (SessionLanding) -> Void
     /// Shows the project page with the queue, where it is resumed; nil: the host can't.
     public var onShowQueue: (@MainActor (SessionLanding) -> Void)?
+    /// Opens a transcript card's details (#1607): its log while kept, else what the card says; nil: the host can't.
+    public var onLanding: (@MainActor (LandingSummary) -> Void)?
     /// Takes Archive When Landed back.
     public var onKeepSession: @MainActor (SessionLanding) -> Void
 
@@ -22,7 +25,8 @@ public struct AgentMergeQueue {
         landing: SessionLanding? = nil, consent: PendingMergeConsent? = nil,
         onAnswer: (@MainActor (PendingMergeConsent, MergeConsentAnswer) async throws -> Void)? = nil, drafts: MergeConsentDrafts? = nil,
         onLog: @escaping @MainActor (SessionLanding) -> Void = { _ in }, onRemove: @escaping @MainActor (SessionLanding) -> Void = { _ in },
-        onKeepSession: @escaping @MainActor (SessionLanding) -> Void = { _ in }, onShowQueue: (@MainActor (SessionLanding) -> Void)? = nil
+        onKeepSession: @escaping @MainActor (SessionLanding) -> Void = { _ in }, onShowQueue: (@MainActor (SessionLanding) -> Void)? = nil,
+        onLanding: (@MainActor (LandingSummary) -> Void)? = nil
     ) {
         self.landing = landing
         self.consent = consent
@@ -32,19 +36,32 @@ public struct AgentMergeQueue {
         self.onRemove = onRemove
         self.onKeepSession = onKeepSession
         self.onShowQueue = onShowQueue
+        self.onLanding = onLanding
     }
 
     var shownConsent: PendingMergeConsent? { onAnswer == nil ? nil : consent }
 }
 
+/// Opens a landing's details from its card; nil where the host can't. A plain key as `OpenTaskKey`.
+private struct OpenLandingKey: EnvironmentKey {
+    static var defaultValue: ((LandingSummary) -> Void)? { nil }
+}
+
+extension EnvironmentValues {
+    var openLanding: ((LandingSummary) -> Void)? {
+        get { self[OpenLandingKey.self] }
+        set { self[OpenLandingKey.self] = newValue }
+    }
+}
+
 extension AgentNoticeCard {
-    /// The session's work in the merge queue: one line, one button (its log, or the way to a queue that stands still) and a
+    /// The session's work in the merge queue: one line, one button (its details, or the way to a queue that stands still) and a
     /// menu while something in it applies. Orange once the person must act.
     static func landing(_ landing: SessionLanding, offersQueue: Bool = true, now: Date) -> Notice {
         var actions: [Notice.Action] = []
         if landing.isPaused, landing.phase != .needsApproval, offersQueue {
             actions.append(.init(id: showQueue, title: String(localized: "Show Queue", bundle: #bundle)))
-        } else if landing.hasLog { actions.append(.init(id: landingLog, title: String(localized: "Log", bundle: #bundle))) }
+        } else if landing.hasLog { actions.append(.init(id: landingLog, title: String(localized: "Details", bundle: #bundle))) }
         var choices: [Notice.Action.Choice] = []
         if landing.archivesSession {
             choices.append(.init(id: keepSession, value: keepSession, title: String(localized: "Don't Archive When Landed", bundle: #bundle)))

@@ -45,6 +45,7 @@ struct TranscriptTable: NSViewRepresentable {
             rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: showsLoadEarlier,
             isLoadingOlder: isLoadingOlder, loadOlder: loadOlder, followRequest: followRequest, jumpRequest: jumpRequest,
             memory: memory, openTask: context.environment.openTask, taskKeys: context.environment.taskKeysByToolUse,
+            openLanding: context.environment.openLanding,
             diffOpener: context.environment.diffOpener,
             messageActionContext: context.environment.messageActionContext, providerInfo: context.environment.providerInfo,
             linkPreviewer: context.environment.linkPreviewer,
@@ -89,6 +90,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         var memory: TranscriptMemory?
         var openTask: ((String) -> Void)?
         var taskKeys: [String: String]
+        var openLanding: ((LandingSummary) -> Void)?
         /// Open in Diff Tab for a diff block (#851); nil: no button, and no root for the layout.
         var diffOpener: DiffOpener?
         var messageActionContext: MessageActionContext
@@ -123,6 +125,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private(set) var retry: (() -> Void)?
     private var loadOlder: (@MainActor @Sendable () async -> Bool)?
     private(set) var openTask: ((String) -> Void)?
+    private(set) var openLanding: ((LandingSummary) -> Void)?
     private(set) var taskKeys: [String: String] = [:]
     private(set) var diffOpener: DiffOpener?
     private(set) var messageActionContext = MessageActionContext()
@@ -272,7 +275,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         if endsSwitch, let scrollView { switchWatch.endWithCommit(of: scrollView) }
 
         let contextChanged = input.isLoadingOlder != isLoadingOlder || (input.retry == nil) != (retry == nil)
-            || (input.openTask == nil) != (openTask == nil) || input.taskKeys != taskKeys
+            || (input.openTask == nil) != (openTask == nil) || (input.openLanding == nil) != (openLanding == nil) || input.taskKeys != taskKeys
             || input.diffOpener?.root != diffOpener?.root
             || input.providerInfo != providerInfo
             || input.messageActionContext.reader !== messageActionContext.reader
@@ -283,6 +286,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         retry = input.retry
         loadOlder = input.loadOlder
         openTask = input.openTask
+        openLanding = input.openLanding
         taskKeys = input.taskKeys
         diffOpener = input.diffOpener
         providerInfo = input.providerInfo

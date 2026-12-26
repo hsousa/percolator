@@ -17,6 +17,8 @@ extension TranscriptDrawnCell {
         /// Retry (with `retry`) and Open in Tasks (its task key): native buttons that take no mouse (#765).
         case retry
         case openTask(String)
+        /// The merge queue card's Details (#1607).
+        case landing
         /// A diff block's Open in Diff Tab, by its index among the shown ones (#851).
         case openDiff(Int)
     }
@@ -65,7 +67,7 @@ extension TranscriptDrawnCell {
             guard index < copyButtons.count, !copyButtons[index].isHidden else { return false }
             copyButtons[index].press()
             return true
-        case .retry, .openTask, .openDiff:
+        case .retry, .openTask, .landing, .openDiff:
             // The button's own action: one implementation for a click, VoiceOver and the keyboard. Sent, never
             // `performClick` (#825): the press already highlighted it, and `performClick` waits out a second flash in a
             // nested event loop whose leftover HIToolbox block stops the main run loop's next outer run.
@@ -83,6 +85,7 @@ extension TranscriptDrawnCell {
         if let openTaskButton, !openTaskButton.isHidden, openTaskButton.frame.contains(point), let openTaskKey {
             return .openTask(openTaskKey)
         }
+        if let landingButton, !landingButton.isHidden, landingButton.frame.contains(point) { return .landing }
         let x = Self.contentX(width: Double(bounds.width))
         if let index = openDiffButtons.firstIndex(where: { !$0.isHidden && $0.frame.contains(point) }) { return .openDiff(index) }
         if let index = copyButtons.firstIndex(where: { !$0.isHidden && $0.frame.contains(point) }) { return .copy(index) }
@@ -108,6 +111,7 @@ extension TranscriptDrawnCell {
         switch press {
         case .retry: retryButton
         case .openTask: openTaskButton
+        case .landing: landingButton
         case .openDiff(let index): openDiffButtons.indices.contains(index) ? openDiffButtons[index] : nil
         default: nil
         }

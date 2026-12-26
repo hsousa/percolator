@@ -49,7 +49,9 @@ enum RemoteNames {
         case .remoteStatus(let status): .remoteStatus(clean(status))
         case .simulatorServices(let state): .simulatorServices(clean(state))
         case .mergeQueueLog(let log):
-            .mergeQueueLog(MergeQueueLog(parts: log.parts.map { .init(name: DeviceName.cleaned($0.name), text: plain($0.text), isCut: $0.isCut == true) }))
+            .mergeQueueLog(MergeQueueLog(
+                parts: log.parts.map { .init(name: DeviceName.cleaned($0.name), text: plain($0.text), isCut: $0.isCut == true) },
+                summary: log.summary.map(clean)))
         default: response
         }
     }
@@ -179,6 +181,23 @@ enum RemoteNames {
             landing.failure = failure
         }
         return landing
+    }
+
+    private static func clean(_ summary: LandingSummary) -> LandingSummary {
+        func commits(_ list: [LandingSummary.Commit]) -> [LandingSummary.Commit] {
+            list.map { .init(id: DeviceName.cleaned($0.id), title: plain($0.title)) }
+        }
+        var summary = summary
+        summary.branch = summary.branch.map(DeviceName.cleaned)
+        summary.commit = DeviceName.cleaned(summary.commit)
+        summary.base = summary.base.map(DeviceName.cleaned)
+        for index in summary.steps.indices { summary.steps[index].command = summary.steps[index].command.map(plain) }
+        for index in summary.builds.indices { summary.builds[index].label = plain(summary.builds[index].label) }
+        summary.commits = commits(summary.commits)
+        summary.newCommits = commits(summary.newCommits)
+        summary.failure = summary.failure.map { .init(kind: $0.kind, message: plain($0.message)) }
+        summary.notice = summary.notice.map(plain)
+        return summary
     }
 
     /// Without control and invisible characters, but for line breaks and tabs; not cut.

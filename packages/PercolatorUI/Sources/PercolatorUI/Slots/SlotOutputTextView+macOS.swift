@@ -2,15 +2,17 @@
 import AppKit
 import SwiftUI
 
-/// The output tail as ONE read-only text (`slot-job-output`): selection spans lines, lines never wrap and the view
-/// scrolls sideways. Follows the end while scrolled there (`SlotOutputFollow`), stays on its lines once scrolled up.
+/// The output tail as ONE read-only text (`slot-job-output`): selection spans lines; they never wrap and the
+/// view scrolls sideways, unless `wraps`. Follows the end while scrolled there (`SlotOutputFollow`), stays on its lines once scrolled up.
 /// iOS twin: `SlotOutputTextView+iOS.swift`.
 struct SlotOutputTextView: NSViewRepresentable {
     let lines: [String]
     /// `lines[0]`'s number (older lines drop off the front).
     let firstLineNumber: Int
+    /// Long lines wrap instead of scrolling sideways (a landing's details, #1607).
+    var wraps = false
 
-    func makeNSView(context: Context) -> SlotOutputScrollView { SlotOutputScrollView() }
+    func makeNSView(context: Context) -> SlotOutputScrollView { SlotOutputScrollView(wraps: wraps) }
 
     func updateNSView(_ view: SlotOutputScrollView, context: Context) {
         view.show(lines, firstLineNumber: firstLineNumber)
@@ -31,21 +33,24 @@ final class SlotOutputScrollView: NSScrollView {
         return [.font: NSFont.monospacedSystemFont(ofSize: size, weight: .regular), .foregroundColor: NSColor.textColor]
     }
 
-    init() {
+    private let wraps: Bool
+
+    init(wraps: Bool = false) {
+        self.wraps = wraps
         super.init(frame: .zero)
         textView.isEditable = false
         textView.isRichText = false
         textView.usesFontPanel = false
         textView.backgroundColor = .textBackgroundColor
         textView.textContainerInset = NSSize(width: Spacing.s, height: Spacing.m)
-        textView.textContainer?.widthTracksTextView = false
+        textView.textContainer?.widthTracksTextView = wraps
         textView.textContainer?.size = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.isVerticallyResizable = true
-        textView.isHorizontallyResizable = true
+        textView.isHorizontallyResizable = !wraps
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.setAccessibilityIdentifier("slot-job-output")
         hasVerticalScroller = true
-        hasHorizontalScroller = true
+        hasHorizontalScroller = !wraps
         autohidesScrollers = true
         borderType = .noBorder
         documentView = textView
@@ -101,6 +106,7 @@ final class SlotOutputScrollView: NSScrollView {
     /// The text view is never smaller than the pane (a drag right of a short line still selects), larger with its text.
     private func fit() {
         textView.minSize = contentSize
+        if wraps, textView.frame.width != contentSize.width { textView.setFrameSize(NSSize(width: contentSize.width, height: textView.frame.height)) }
         _ = textHeight()
         textView.sizeToFit()
     }

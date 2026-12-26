@@ -34,6 +34,12 @@ struct MergeQueueHost: Sendable {
     /// Whether a build of the checkout is queued or running.
     /// A build in `checkout`, but not in one of `others` inside it.
     var isBuilding: @Sendable (_ checkout: String, _ others: [String]) async -> Bool = { _, _ in false }
+    /// The builds of a checkout queued since a date, for the step they belong to; nil when they can't be read.
+    var builds: @Sendable (_ checkout: String, LandingSummary.Step.Kind, _ since: Date) async -> [LandingSummary.Build]? = { _, _, _ in nil }
+    /// The same, each time they change.
+    var buildChanges: @Sendable (_ checkout: String, LandingSummary.Step.Kind, _ since: Date) async -> AsyncStream<[LandingSummary.Build]> = { _, _, _ in
+        AsyncStream { $0.finish() }
+    }
 }
 
 extension MergeQueueHost {
@@ -42,6 +48,8 @@ extension MergeQueueHost {
         working = { [weak keepAwake] in await keepAwake?.setLanding($0, $1) }
         prioritize = { [weak slots] in await slots?.prioritize(checkout: $0, minutes: $1) }
         isBuilding = { [weak slots] in await slots?.hasBuild(in: $0, except: $1) ?? false }
+        builds = { [weak slots] in await slots?.landingBuilds(in: $0, step: $1, since: $2) }
+        buildChanges = { [weak slots] in slots?.landingBuildChanges(in: $0, step: $1, since: $2) ?? AsyncStream { $0.finish() } }
     }
 
     /// The session side (`SessionManager+MergeQueueEvents`) and the person's notifications.
@@ -88,7 +96,11 @@ actor MergeQueue {
     /// How long the queue's worktree is kept without use.
     static let idleLimit: TimeInterval = 7 * 86_400
     static let keptEntries = 100
-    static let keptLogs = 20
+    static let keptLogs = 100
+    /// Most of each log once its landing ended.
+    static let maxKeptLogBytes: Int64 = 1024 * 1024
+    /// Longest wait for how a step's builds ended.
+    static let lastBuildsTimeout = Duration.seconds(5)
 
     enum Job: Equatable {
         case entry(String)
@@ -770,12 +782,16 @@ actor MergeQueue {
         folder(id).appending(path: "logs/\(name)", directoryHint: .isDirectory)
     }
 
-    /// Keeps the newest `keptEntries` entries that left the queue, `keptLogs` of them with their logs.
+    /// Keeps the newest `keptEntries` entries that left the queue, `keptLogs` of them with the end of their logs.
     private func prune(_ id: ProjectID) async {
         let past = (queues[id]?.entries ?? []).filter { !$0.state.isLive && !$0.undelivered && !$0.unsettled }
             .sorted { ($0.finishedAt ?? .distantPast) > ($1.finishedAt ?? .distantPast) }
         let logs = past.dropFirst(Self.keptLogs).map { self.logs($0.id, in: id) }
-        if !logs.isEmpty { await BlockingIO.runToCompletion { for folder in logs { try? FileManager.default.removeItem(at: folder) } } }
+        let kept = past.prefix(Self.keptLogs).map { self.logs($0.id, in: id) } + [self.logs(Self.targetLogs, in: id)]
+        await BlockingIO.runToCompletion {
+            for folder in logs { try? FileManager.default.removeItem(at: folder) }
+            for folder in kept { for name in Self.logNames { QueueProcess.cut(folder.appending(path: "\(name).log"), to: Self.maxKeptLogBytes) } }
+        }
         let old = Set(past.dropFirst(Self.keptEntries).map(\.id))
         if !old.isEmpty { try? change(id) { _, entries in entries.removeAll { old.contains($0.id) } } }
     }

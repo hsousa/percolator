@@ -62,7 +62,7 @@ A one-line row: tool line, activity mark, task row, compact notice.
 
 ### Card
 
-Outlined: task, compaction, subagent cards.
+Outlined: task, compaction, subagent, merge queue cards.
 
 - Anatomy: frame (no fill, `card.hairlineOpacity` outline, `card.cornerRadius` 12); header band
   (`card.bandOpacity`) when the card has a header; rows inset by `card.padding`, each a Line (same slot, glyph, gap), so
@@ -77,6 +77,9 @@ Outlined: task, compaction, subagent cards.
   at glyph size), compaction (`StatusRowLayout.compacting` / `TurnActivityRow`; no header: one line, the bar and the
   detail hanging at its text), subagent (`ToolLayout.subagent` / `SubagentBlock`; the column wide, header line on the
   band, Open in Tasks at the header's text, nested rows inset by the padding).
+- Merge queue card (`LandingCardLayout` over the pure `LandingCard`, twin `LandingCardView`; `card.landing.landed`, `.returned`, `.after`):
+  always open, hugs its lines; mark, title and commit on the band; Details is the cell's native button (`.landingDetails`), on
+  touch the card's width and `requestCard.minHitTarget` tall. No steps: no Details. A state it doesn't know: the notice's line.
 - States: collapsed, expanded, live (rows updating), finished; the task card also all done (collapsed by default).
 
 ### Request card

@@ -5,7 +5,7 @@ import PercolatorProtocol
 extension MergeQueue {
     /// Most of each log a client gets.
     static let maxLogBytes = 256 * 1024
-    private static let logNames = ["setup", "verify", "push", "landed"]
+    static let logNames = ["setup", "verify", "push", "landed"]
     private static let maxPauseOutput = 2000
 
     // MARK: State
@@ -104,7 +104,7 @@ extension MergeQueue {
 
     // MARK: Logs
 
-    /// The kept output of an entry's commands, or of the last check of the target alone.
+    /// The kept output of an entry's commands, or of the last check of the target alone, and what it did.
     func log(_ params: MergeQueueLogParams) async throws -> MergeQueueLog {
         guard await manager.store.project(params.projectID) != nil else {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
@@ -114,14 +114,24 @@ extension MergeQueue {
         if let entry = params.entryID, !queue.entries.contains(where: { $0.id == entry }) {
             throw ProtocolError(code: .notFound, message: "The merge queue has no such entry")
         }
-        let folder = logs(params.entryID ?? Self.targetLogs, in: params.projectID)
-        return MergeQueueLog(parts: await BlockingIO.runToCompletion {
-            Self.logNames.compactMap { name in
+        let subject = params.entryID.map(Subject.entry) ?? .target
+        let folder = logs(subject.logName, in: params.projectID)
+        let noted = summary(subject, in: params.projectID)
+        return await BlockingIO.runToCompletion {
+            var summary = noted
+            for index in summary?.steps.indices ?? 0 ..< 0 {
+                guard let step = summary?.steps[index], step.state == .running, let name = Self.logName(step.kind) else { continue }
+                let file = folder.appending(path: "\(name).log")
+                // Made empty as the command starts. An earlier run's log until then.
+                guard QueueProcess.size(of: file) > 0 else { continue }
+                summary?.steps[index].lastOutputAt = QueueProcess.lastWrite(to: file).flatMap { $0 >= step.startedAt ? $0 : nil }
+            }
+            return MergeQueueLog(parts: Self.logNames.compactMap { name in
                 let file = folder.appending(path: "\(name).log")
                 guard let text = QueueProcess.tail(of: file, limit: Self.maxLogBytes) else { return nil }
                 return MergeQueueLog.Part(name: name, text: MergeQueueText.plain(text), isCut: QueueProcess.size(of: file) > Self.maxLogBytes)
-            }
-        })
+            }, summary: summary)
+        }
     }
 }
 

@@ -119,7 +119,10 @@ final class MergeQueueUITests: PercolatorUITestCase {
         waitForRow("Landing on main · Checking")
         attach("mq-verifying")
         element("merge-queue-line-log").click()
-        XCTAssertTrue(element("merge-queue-log").waitForExistence(timeout: 10), "Log opened nothing")
+        XCTAssertTrue(element("merge-queue-log").waitForExistence(timeout: 10), "Details opened nothing")
+        XCTAssertTrue(element("landing-step-checks").isSelected, "the running step isn't the one shown")
+        XCTAssertTrue(element("landing-step-push").exists, "the step to come isn't listed")
+        attach("mq-details")
         XCTAssertTrue(element("slot-job-output").waitForExistence(timeout: 10), "the log is empty")
         element("merge-queue-log-done").click()
         waitUntilGone("merge-queue-log")
@@ -159,7 +162,7 @@ final class MergeQueueUITests: PercolatorUITestCase {
                 .waitForExistence(timeout: 10), "the project page lists nothing landed")
         attach("mq-landed")
         app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'merge-queue-landed-menu-'")).firstMatch.click()
-        let log = app.menuItems["Show Log"].firstMatch
+        let log = app.menuItems["Details"].firstMatch
         XCTAssertTrue(log.waitForExistence(timeout: 5), "landed work has no log")
         log.click()
         XCTAssertTrue(element("slot-job-output").waitForExistence(timeout: 10), "the log of landed work is empty")
@@ -176,6 +179,29 @@ final class MergeQueueUITests: PercolatorUITestCase {
         turnOff.click()
         waitUntilGone("settings-merge-queue-turn-off")
         try await waitForQueue("the approval to be gone", scene) { $0.consent == nil }
+    }
+
+    /// #1607: landed work leaves a card in the conversation, whose Details list the steps and their output.
+    func testLandedWorkLeavesACardWithItsDetails() async throws {
+        let scene = try await scene()
+        try Data().write(to: gate)
+        try await submit(scene)
+        approve()
+        try await waitForQueue("the landing", scene) { $0.recent.first?.state == .landed }
+        let card = element("landing-card-landed")
+        XCTAssertTrue(card.waitForExistence(timeout: 20), "the conversation shows no card")
+        attach("mq-landed-card")
+        element("landing-details").click()
+        XCTAssertTrue(element("merge-queue-log").waitForExistence(timeout: 10), "Details opened nothing")
+        XCTAssertTrue(element("slot-job-output").waitForExistence(timeout: 10), "the checks' output is gone")
+        element("landing-step-rebase").click()
+        XCTAssertTrue(element("merge-queue-log-empty").waitForExistence(timeout: 5), "the rebase shows another step's output")
+        element("merge-queue-log-commits").click()
+        XCTAssertTrue(app.staticTexts["work"].firstMatch.waitForExistence(timeout: 5), "the commit isn't listed")
+        attach("mq-landed-details")
+        // Closes the commits and the sheet.
+        app.typeKey(.escape, modifierFlags: [])
+        waitUntilGone("merge-queue-log")
     }
 
     /// The project page pauses and resumes; Remove from Queue and Archive takes the work out: nothing is pushed.

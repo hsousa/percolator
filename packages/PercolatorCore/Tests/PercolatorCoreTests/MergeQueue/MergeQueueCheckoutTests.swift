@@ -387,7 +387,7 @@ import Testing
         let store = MergeQueueStore(database: try testDatabase(in: rig.f.paths.root))
         try store.save(rig.project.id, record: MergeQueueRecord(), entries: (0 ..< 105).map { entry(rig, "e\($0)", at: Double($0) - 200) })
         let queue = try await rig.queue()
-        let logs = await [queue.logs("e104", in: rig.project.id), queue.logs("e10", in: rig.project.id)]
+        let logs = await [queue.logs("e104", in: rig.project.id), queue.logs("e5", in: rig.project.id)]
         for folder in logs { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
         try await queue.land(try await rig.session("a"))
         let kept = try store.load(rig.project.id).entries

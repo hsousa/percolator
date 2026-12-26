@@ -200,6 +200,7 @@ public enum TranscriptGallerySamples {
             .notice(AgentNotice(level: .info, text: "Conversation compacted.")),
             .notice(AgentNotice(level: .warning, text: "Approaching the weekly usage limit.")),
             .notice(AgentNotice(level: .error, text: "The MCP server \"docs\" failed to connect.")),
+            .notice(landed(now)), .notice(landedAfter(now)), .notice(returned(now)),
             prompt("p2", "Now stop halfway.", now),
             use("m14", bash("j", "sleep 30", "Wait a while")), result("j", "Interrupted by user", isError: true),
             .turnCompleted(TurnResult(isError: true, subtype: "interrupted", text: nil, durationMs: 4_000, costUSD: nil)),
@@ -221,6 +222,43 @@ public enum TranscriptGallerySamples {
             .object(["label": .string("JSON files"), "description": .string("Easy to read by hand.")]),
         ]),
     ])])])
+
+    private static let landingProject = ProjectID(host: HostID(rawValue: "gallery"), local: "p")
+    private static let landingCommits = [
+        LandingSummary.Commit(id: "7e00b2ae5c1d", title: "feat: keep the project folder at the branch work lands on"),
+        LandingSummary.Commit(id: "5b3b34863d20", title: "fix: say why the folder stays behind"),
+        LandingSummary.Commit(id: "d9ed65b44e31", title: "docs: update the merge queue guide"),
+    ]
+
+    /// The merge queue's cards (#1607).
+    private static func landed(_ now: Date) -> AgentNotice {
+        AgentNotice(level: .info, text: "Landed on main as 7e00b2ae5.", landing: LandingSummary(
+            projectID: landingProject, entryID: "landed", state: .landed, branch: "main", commit: "7e00b2ae5c1d", base: "2eba89a38f42",
+            steps: [
+                .init(kind: .rebase, state: .passed, startedAt: now, seconds: 2),
+                .init(kind: .checks, state: .passed, command: "make test", startedAt: now, seconds: 1_150),
+                .init(kind: .push, state: .passed, startedAt: now, seconds: 6),
+            ],
+            buildCount: 7, commits: landingCommits, commitCount: 7, waitSeconds: 245))
+    }
+
+    private static func landedAfter(_ now: Date) -> AgentNotice {
+        AgentNotice(level: .warning, text: "The After Landing command failed (exit 1).", landing: LandingSummary(
+            projectID: landingProject, entryID: "landed", state: .landed, branch: "main", commit: "7e00b2ae5c1d",
+            steps: [.init(kind: .landed, state: .failed, command: "deploy", startedAt: now, seconds: 4)], commits: landingCommits, commitCount: 7,
+            notice: "The After Landing command failed (exit 1)."))
+    }
+
+    private static func returned(_ now: Date) -> AgentNotice {
+        AgentNotice(level: .warning, text: "Came back from the merge queue: The checks failed (exit 1)", landing: LandingSummary(
+            projectID: landingProject, entryID: "returned", state: .returned, branch: "main", commit: "5b3b34863d20", base: "d9ed65b44e31",
+            steps: [
+                .init(kind: .rebase, state: .passed, startedAt: now, seconds: 2),
+                .init(kind: .checks, state: .failed, command: "make test", startedAt: now, seconds: 420),
+            ],
+            builds: [.init(id: "swift:1", step: .checks, label: "swift test PercolatorUI", state: .failed, startedAt: now, seconds: 384)],
+            commits: Array(landingCommits.prefix(2)), failure: .init(kind: .verify, message: "The checks failed (exit 1)")))
+    }
 
     private static func prompt(_ id: String, _ text: String, _ now: Date) -> AgentEvent {
         .userMessage(UserMessage(id: id, text: text, parentToolUseID: nil, sentAt: now))

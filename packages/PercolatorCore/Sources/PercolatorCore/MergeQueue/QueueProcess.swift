@@ -62,6 +62,28 @@ final class QueueProcess: Sendable {
         return stat(log.path, &info) == 0 ? Int64(info.st_size) : 0
     }
 
+    /// Keeps the last `limit` bytes of a log nobody writes any more, from a line start.
+    static func cut(_ log: URL, to limit: Int64) {
+        guard size(of: log) > limit, let handle = try? FileHandle(forReadingFrom: log) else { return }
+        defer { try? handle.close() }
+        guard let end = try? handle.seekToEnd(), end > UInt64(limit), (try? handle.seek(toOffset: end - UInt64(limit))) != nil,
+              var data = try? handle.readToEnd() else { return }
+        if let newline = data.firstIndex(of: 0x0A), newline < data.endIndex - 1 { data = data[(newline + 1)...] }
+        do {
+            try data.write(to: log, options: .atomic)
+            chmod(log.path, 0o600)
+        } catch {
+            // As it was: the next landing tries again.
+        }
+    }
+
+    /// When something was last written to `log`; nil without one.
+    static func lastWrite(to log: URL) -> Date? {
+        var info = stat()
+        guard stat(log.path, &info) == 0 else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(info.st_mtimespec.tv_sec) + TimeInterval(info.st_mtimespec.tv_nsec) / 1e9)
+    }
+
     /// The log's last `limit` bytes, from a line start when cut.
     static func tail(of log: URL, limit: Int = 8 * 1024) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: log) else { return nil }

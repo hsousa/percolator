@@ -8,8 +8,10 @@ struct SlotOutputTextView: UIViewRepresentable {
     let lines: [String]
     /// `lines[0]`'s number (older lines drop off the front).
     let firstLineNumber: Int
+    /// Long lines wrap instead of scrolling sideways (a landing's details, #1607).
+    var wraps = false
 
-    func makeUIView(context: Context) -> SlotOutputUITextView { SlotOutputUITextView.make() }
+    func makeUIView(context: Context) -> SlotOutputUITextView { SlotOutputUITextView.make(wraps: wraps) }
 
     func updateUIView(_ view: SlotOutputUITextView, context: Context) {
         view.show(lines, firstLineNumber: firstLineNumber)
@@ -21,13 +23,14 @@ final class SlotOutputUITextView: UITextView, UITextViewDelegate {
     private var firstLineNumber = 0
     private var isFollowing = true
     private var lastSize = CGSize.zero
+    private var wraps = false
 
     private static var attributes: [NSAttributedString.Key: Any] {
         let size = UIFont.preferredFont(forTextStyle: .caption1).pointSize
         return [.font: UIFont.monospacedSystemFont(ofSize: size, weight: .regular), .foregroundColor: UIColor.label]
     }
 
-    static func make() -> SlotOutputUITextView {
+    static func make(wraps: Bool = false) -> SlotOutputUITextView {
         // TextKit 1: the used rect is the exact content width of unwrapped lines. Built by hand:
         // `init(usingTextLayoutManager:)` is an ObjC factory that leaves a subclass's Swift properties unset (a crash).
         let storage = NSTextStorage()
@@ -40,9 +43,10 @@ final class SlotOutputUITextView: UITextView, UITextViewDelegate {
         view.backgroundColor = .systemBackground
         view.dataDetectorTypes = []
         view.textContainerInset = UIEdgeInsets(top: Spacing.m, left: Spacing.s, bottom: Spacing.m, right: Spacing.s)
-        view.textContainer.widthTracksTextView = false
+        view.wraps = wraps
+        view.textContainer.widthTracksTextView = wraps
         view.textContainer.size = CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        view.showsHorizontalScrollIndicator = true
+        view.showsHorizontalScrollIndicator = !wraps
         view.accessibilityIdentifier = "slot-job-output"
         view.delegate = view
         return view
@@ -75,7 +79,7 @@ final class SlotOutputUITextView: UITextView, UITextViewDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         // `UITextView` keeps its content as wide as itself: widen it to the longest line.
-        let width = max(bounds.width, ceil(used().width) + textContainerInset.left + textContainerInset.right)
+        let width = wraps ? bounds.width : max(bounds.width, ceil(used().width) + textContainerInset.left + textContainerInset.right)
         if abs(contentSize.width - width) > 0.5 { contentSize.width = width }
         if bounds.size != lastSize {
             lastSize = bounds.size

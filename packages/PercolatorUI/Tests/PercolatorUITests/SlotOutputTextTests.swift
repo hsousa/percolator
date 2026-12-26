@@ -27,8 +27,8 @@ import AppKit
 
 #if os(macOS)
 @MainActor @Suite(.timeLimit(.minutes(1))) struct SlotOutputScrollViewTests {
-    private func view(_ lines: [String]) -> SlotOutputScrollView {
-        let view = SlotOutputScrollView()
+    private func view(_ lines: [String], wraps: Bool = false) -> SlotOutputScrollView {
+        let view = SlotOutputScrollView(wraps: wraps)
         view.frame = NSRect(x: 0, y: 0, width: 300, height: 100)
         view.tile()
         view.show(lines, firstLineNumber: 0)
@@ -41,6 +41,16 @@ import AppKit
         let view = view([String(repeating: "x", count: 500), "short"])
         #expect(view.textView.frame.width > view.contentSize.width)
         #expect(view.textView.frame.height <= view.contentSize.height)
+    }
+
+    /// #1607: a landing's details wrap, also after the sheet is resized.
+    @Test func longLinesWrapWhereAsked() {
+        let view = view([String(repeating: "x", count: 500), "short"], wraps: true)
+        let height = view.textView.frame.height
+        #expect(view.textView.frame.width == view.contentSize.width && height > view.contentSize.height)
+        view.frame.size.width = 600
+        view.tile()
+        #expect(view.textView.frame.width == view.contentSize.width && view.textView.frame.height < height)
     }
 
     @Test func oneSelectionSpansLines() {

@@ -186,15 +186,4 @@ public enum MergeQueueWords {
         settings.method.map(MergeQueueConsentModel.detail)
             ?? String(localized: "The first agent that wants to land its work asks you.", bundle: #bundle)
     }
-
-    /// A log's part as its heading.
-    static func logPart(_ name: String) -> String {
-        switch name {
-        case "setup": String(localized: "Setup", bundle: #bundle)
-        case "verify": String(localized: "Checks", bundle: #bundle)
-        case "push": String(localized: "Push", bundle: #bundle)
-        case "landed": String(localized: "After landing", bundle: #bundle)
-        default: name
-        }
-    }
 }

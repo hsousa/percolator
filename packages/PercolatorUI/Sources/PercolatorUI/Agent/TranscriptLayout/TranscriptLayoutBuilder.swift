@@ -139,7 +139,11 @@ enum TranscriptLayoutBuilder {
             StatusRowLayout.exit(id: row.id, title: ExitRowText.title(exit), message: exit.message, version: version,
                                  context: context)
         case .agentNotice(let id, let notice):
-            StatusRowLayout.notice(id: id, notice: notice, version: version, context: context)
+            if let landing = notice.landing, let card = LandingCard(landing) {
+                LandingCardLayout.make(id: id, landing: landing, card: card, version: version, context: context)
+            } else {
+                StatusRowLayout.notice(id: id, notice: notice, version: version, context: context)
+            }
         case .activity(let activity):
             StatusRowLayout.activity(activity, version: version, context: context)
         case .notice(let id, let value): CardRowLayout.notice(id: id, value: value, version: version, context: context)

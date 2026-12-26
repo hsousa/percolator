@@ -54,19 +54,21 @@ struct QueuedArchiveAlert: ViewModifier {
     }
 }
 
-/// A landing's output as the window's sheet (#1592).
+/// A landing's details as the window's sheet (#1592, #1607).
 struct MergeQueueLogSheet: View {
     let scene: SceneModel
+    let openBuild: @MainActor (String) -> Void
     @State private var model: MergeQueueLogModel
 
-    init(request: MergeQueueLogRequest, scene: SceneModel, store: DaemonStore) {
+    init(request: MergeQueueLogRequest, scene: SceneModel, store: DaemonStore, openBuild: @escaping @MainActor (String) -> Void) {
         self.scene = scene
+        self.openBuild = openBuild
         _model = State(initialValue: MergeQueueLogModel(request: request, store: store))
     }
 
     var body: some View {
         VStack(spacing: Spacing.l) {
-            MergeQueueLogView(model: model)
+            MergeQueueLogView(model: model, openBuild: openBuild)
             HStack {
                 Spacer()
                 Button("Done") { scene.mergeQueueLog = nil }
@@ -75,6 +77,7 @@ struct MergeQueueLogSheet: View {
             }
         }
         .padding(Spacing.xl)
-        .frame(minWidth: 560, idealWidth: 720, minHeight: 360, idealHeight: 480)
+        .frame(minWidth: 680, idealWidth: 840, minHeight: 400, idealHeight: 520)
+        .task { await model.follow() }
     }
 }

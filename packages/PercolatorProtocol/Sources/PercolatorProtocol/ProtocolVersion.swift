@@ -384,7 +384,9 @@ public enum ProtocolVersion {
     ///      `MergeQueueCommands` (all optional), the landing failure kind `method` (an older client reads `unknown`)
     /// 240: the merge queue's jobs in the build queue (#1609): `mergeQueue` (`SlotMergeQueueCheck`, optional, lossy) on
     ///      `SlotJob`, `SlotTimelineMeta` and `SlotTimelineSummary`
-    public static let current = 240
+    /// 241: what a landing does and did (#1607): `LandingSummary` on `MergeQueueLog.summary` and `AgentNotice.landing` (both
+    ///      optional, tolerant)
+    public static let current = 241
     /// The first version whose projects say how their work lands (#1598, ADR 0065).
     public static let landing = 239
     /// The first version whose daemon has a merge queue (#1591).

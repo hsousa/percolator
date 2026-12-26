@@ -32,7 +32,8 @@ extension EnvironmentValues {
             },
             onRemove: remove,
             onKeepSession: { landing in send { try await $0.setArchiveWhenLanded(landing.sessionID, false) } },
-            onShowQueue: { [scene] in scene.showProject($0.projectID) }
+            onShowQueue: { [scene] in scene.showProject($0.projectID) },
+            onLanding: { [weak store, scene] in scene.showLog(MergeQueueLogRequest($0, title: store?.session(session)?.name ?? "")) }
         )
     }
 
@@ -85,27 +86,47 @@ struct MergeQueueProjectSections: View {
     }
 }
 
-/// A landing's output as a sheet, read-only. Id `merge-queue-log-done`; the rest `MergeQueueLogView`'s.
+/// A landing's details as a sheet (#1607), read-only: a step, commits or a build push their own screen. Id
+/// `merge-queue-log-done`; the rest `MergeQueueLogView`'s.
 struct MergeQueueLogSheet: View {
+    let scope: HostScope?
+    /// Closes the sheet on a build's session.
+    let showSession: (SessionID) -> Void
     @State private var model: MergeQueueLogModel
+    @State private var path: [LandingRoute] = []
     @Environment(\.dismiss) private var dismiss
 
-    init(request: MergeQueueLogRequest, store: DaemonStore) {
+    init(request: MergeQueueLogRequest, store: DaemonStore, scope: HostScope?, showSession: @escaping (SessionID) -> Void) {
+        self.scope = scope
+        self.showSession = showSession
         _model = State(initialValue: MergeQueueLogModel(request: request, store: store))
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             MergeQueueLogView(model: model)
-                .padding(.horizontal, Spacing.xl)
-                .navigationTitle("Merge Queue Log")
+                .navigationTitle("Landing")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }.accessibilityIdentifier("merge-queue-log-done")
+                .toolbar { done }
+                .navigationDestination(for: LandingRoute.self) { route in
+                    if case .build(let job) = route {
+                        if let scope {
+                            SlotJobScreen(jobID: job, scope: scope, actions: nil, openJob: { path.append(.build($0)) }, showSession: showSession)
+                        }
+                    } else {
+                        LandingRouteView(route: route, model: model).navigationBarTitleDisplayMode(.inline).toolbar { done }
                     }
                 }
         }
+        // Here: a pushed screen ends the list's own tasks.
+        .task { await model.follow() }
+        .presentationSizing(.page)
         .presentationDetents([.medium, .large])
+    }
+
+    private var done: some ToolbarContent {
+        ToolbarItem(placement: .confirmationAction) {
+            Button("Done") { dismiss() }.accessibilityIdentifier("merge-queue-log-done")
+        }
     }
 }

@@ -316,8 +316,8 @@ import Testing
         let later = now + MergeQueuePasses.lifetime
         for index in 0 ..< MergeQueuePasses.limit + 5 { passes.add(MergeQueuePass(key: "k\(index)", at: later), now: later) }
         #expect(passes.list.count == MergeQueuePasses.limit)
-        #expect(!passes.holds("old", claimedBase: nil, base: "b", at: later) && !passes.holds("k4", claimedBase: nil, base: "b", at: later))
-        #expect(passes.holds("k5", claimedBase: nil, base: "b", at: later))
+        #expect(["old", "k4"].allSatisfy { passes.pass(for: $0, claimedBase: nil, base: "b", at: later) == nil })
+        #expect(passes.pass(for: "k5", claimedBase: nil, base: "b", at: later)?.at == later)
     }
 
     // MARK: The project's folder

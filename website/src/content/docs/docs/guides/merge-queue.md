@@ -51,7 +51,7 @@ For each submission, Percolator:
 
 If the rebase or a check fails, nothing is pushed. The work goes back to its session with the output, and the agent can fix it and submit again. The next submission carries on.
 
-Once the work has landed, the session's conversation says so with the commit, and the session shows as Done, or as Your turn when something is left for you.
+Once the work has landed, a card in the session's conversation says so, and the session shows as Done, or as Your turn when something is left for you.
 
 ## Approve it first
 
@@ -90,15 +90,28 @@ Above the message box, one line says where the work is going and how far it is:
 
 You can keep using the session meanwhile. New commits aren't included until the agent submits again.
 
-**Log** opens the output. While the queue is paused, **Show Queue** opens the project's page instead, where you resume it. The **…** menu removes the work from the queue, or takes back Archive When Landed.
+**Details** opens [what the landing is doing](#see-what-a-landing-does). While the queue is paused, **Show Queue** opens the project's page instead, where you resume it. The **…** menu removes the work from the queue, or takes back Archive When Landed.
 
 Select the project in the sidebar, or tap it on iPhone and iPad, to see its whole queue under **Merge Queue**. **Recent** lists the work that landed, and the work that came back with the reason.
 
 - **Pause** stops the current check and starts nothing new. A push that has started finishes.
 - **Resume** carries on.
-- A row's menu opens the session, shows its log or removes it from the queue. Work under Recent keeps its log too. For landed work it includes the output of the command that runs after landing. Work can't be removed once its push has started.
+- A row's menu opens the session, shows its details or removes it from the queue. Work under Recent keeps its details too. Work can't be removed once its push has started.
 
 Percolator pauses the queue itself when it can't go on, for example when the remote can't be reached or the target branch fails its own checks. The page says why. Fix it, then choose **Resume**.
+
+### See what a landing does
+
+**Details** lists the steps of a landing with their state and time: Rebase, Setup, Checks, Push, and After landing when the project has a command for it. Select a step to see its output. On iPhone the output opens on its own screen.
+
+- Under a step are the builds it runs through the [build queue](/percolator/docs/guides/build-queue/), including those that wait in line. Select one to see its progress and output. The build queue keeps only its newest runs, so an old one may be gone.
+- While a step runs, **Last output** says how long ago its command printed something. A command that prints little can still be working.
+- When the checks were [skipped](#when-a-check-is-skipped), the step says why.
+- The commits being landed are at the top. If the target branch moved since the work was last checked, its new commits are there too.
+
+When the work has landed or come back, a card in the session's conversation keeps the summary: the commits, how long it waited and was checked, or why it came back. If the command that runs after landing fails, a second card says so. **Details** on a card opens the same steps again.
+
+Percolator keeps the output of the project's newest 100 finished landings, up to the last 1 MB of each step. After that, Details still shows the steps and their times.
 
 ## Keep the project folder up to date
 
@@ -164,7 +177,7 @@ Percolator doesn't run the command again for work it has just checked, for examp
 - The project's worktree setup, the files it copies in, and the build output it wipes.
 - The simulator services set in the global config and in the project root's `.percolator.local.json`.
 
-The log then says that the checks didn't run again. The command also doesn't run if the agent says it ran it on exactly this commit and the target branch hasn't moved. A check of the target branch alone always runs. If that check fails, Percolator forgets every earlier pass and deletes the results your command kept.
+The landing's details then say that the checks were skipped, and why. The command also doesn't run if the agent says it ran it on exactly this commit and the target branch hasn't moved. A check of the target branch alone always runs. If that check fails, Percolator forgets every earlier pass and deletes the results your command kept.
 
 Percolator can't notice every change on your Mac, such as an update of another tool. That is why a pass counts for one day only.
 

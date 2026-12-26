@@ -104,12 +104,14 @@ Two different sessions whose failures may be the target's (`setup`, `verify`, `s
 - `post-merge` runs after it on its own (`git hook run`, environment of a terminal, log `logs/folder/post-merge.log`, 10 min, ended at shutdown). Its failure is `hookFailure`, shown until the next move.
 - Update skips `off`, and with `force` `inUse`; anything else is `invalidRequest` with the reason, `inUse` without `force` is `workRunning`.
 
-## Wire (235-239)
+## Wire (235-240)
 
 `Snapshot.mergeQueues` and `mergeQueue.updated` (whole project queue, coalesced, no output but a pause's); logs only by `mergeQueue.log` (last 256 KB each). Tools: `submit`, `status`, `remove` for their own session, answered with a `MergeQueueTicket`; the rest is denied to them. `answerConsent`, `forgetConsent`, `resume`, `setArchiveWhenLanded`, `updateFolder` and changing the two commands in the person's file are the person's (in a repository file it only counts once on the target and approved there); pausing and removing only hold back and are open to every client. A project removal without `force` is `sessionBusy` while entries are in the queue; clients warn from `entries`.
+
+What a landing did (#1607): `MergeQueueActivity` on the entry (`MergeQueueRecord.target` for the target alone) holds steps, builds and commits, written by `MergeQueue.note`. It is display only: a note never throws, never delays or fails a run, is dropped once the run is cancelled, and malformed JSON reads empty. Builds come from the build queue's timelines whose worktree is the queue's (`SlotMonitor.landingBuilds`), followed while a step runs and kept here because xcslot prunes its own. `LandingSummary` is what clients get: live in `mergeQueue.log`'s answer (with `lastOutputAt`, the log file's change), and a copy in the transcript's notice (`AgentNotice.landing`), which is never rewritten: a failed `landed` adds its own.
 
 `startedAt` on the wire is the current run's start (`runStartedAt`); the entry's own `startedAt` stays the first one.
 
 ## Upkeep
 
-The worktree has no pool slot and doesn't count towards the pool. Removed after a week without use (`pruneWorktreePools`), by disk reclaim when idle, by the low-space monitor after all free slots. Disk usage shows it as a slot, held while the queue works. The newest 100 finished entries are kept, the newest 20 with logs. Build priority is renewed every minute for 5 min and never replaces another checkout's. The Mac stays awake while a queue works, unless `host.keepAwake` is off.
+The worktree has no pool slot and doesn't count towards the pool. Removed after a week without use (`pruneWorktreePools`), by disk reclaim when idle, by the low-space monitor after all free slots. Disk usage shows it as a slot, held while the queue works. The newest 100 finished entries are kept with their logs, each cut to its last 1 MB once the landing ended (`keptLogs`, `maxKeptLogBytes`). Build priority is renewed every minute for 5 min and never replaces another checkout's. The Mac stays awake while a queue works, unless `host.keepAwake` is off.

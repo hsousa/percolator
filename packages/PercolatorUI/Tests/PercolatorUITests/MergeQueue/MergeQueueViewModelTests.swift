@@ -142,10 +142,6 @@ private typealias F = MergeQueueFixtures
         #expect(MergeQueueWords.returned(nil) == "Came back" && MergeQueueWords.returned(.init(kind: .verify, message: "It failed")) == "Came back: It failed")
     }
 
-    @Test func logPartsHaveHeadingsAndAnUnknownOneItsName() {
-        #expect(["setup", "verify", "push", "landed", "other"].map(MergeQueueWords.logPart) == ["Setup", "Checks", "Push", "After landing", "other"])
-    }
-
     /// Only a row without news, a wait or a turn shows the queue; there it goes before builds.
     @Test func theRowsGlyphYieldsToNewsAndWork() {
         let running = F.landing(.verifying), waiting = F.landing()
@@ -433,16 +429,15 @@ private typealias F = MergeQueueFixtures
         source.parts = [.init(name: "setup", text: "a\nb")]
         let model = model(source, clock: clock)
         let task = Task { await model.follow() }
-        #expect(await waitUntil { model.shown?.lines == ["a", "b"] && clock.sleeperCount == 1 })
+        #expect(await waitUntil { model.part(of: .setup)?.lines == ["a", "b"] && clock.sleeperCount == 1 })
         source.parts.append(.init(name: "verify", text: "c", isCut: true))
         source.running = false
         clock.advance(by: MergeQueueLogModel.interval)
         await task.value
-        #expect(source.reads == 2 && model.shown?.name == "verify" && model.shown?.isCut == true)
-        model.picked = "setup"
-        #expect(model.shown?.name == "setup")
-        model.picked = "gone"
-        #expect(model.shown?.name == "verify")
+        #expect(source.reads == 2 && model.part(of: .checks)?.isCut == true)
+        // An older daemon says no more than which logs there are.
+        #expect(model.steps(now: F.at).rows.map(\.kind) == [.setup, .checks] && model.steps(now: F.at).first == .checks)
+        #expect(model.part(of: .rebase) == nil && model.part(of: .push) == nil)
     }
 
     /// `mergeQueue.landed` runs after the entry left the queue.
@@ -450,8 +445,8 @@ private typealias F = MergeQueueFixtures
         func next(_ entries: [QueuedLanding], _ recent: [QueuedLanding] = []) -> Duration? {
             MergeQueueLogModel.next(request, in: F.queue(entries, recent: recent))
         }
-        #expect(next([F.entry("a", .verifying)]) == MergeQueueLogModel.interval && next([F.entry("a")]) == nil)
-        #expect(next([], [F.entry("a", .landed)]) == MergeQueueLogModel.landedInterval)
+        #expect(next([F.entry("a", .verifying)]) == MergeQueueLogModel.interval && next([F.entry("a")]) == MergeQueueLogModel.slowInterval)
+        #expect(next([], [F.entry("a", .landed)]) == MergeQueueLogModel.slowInterval)
         #expect(next([], [F.entry("a", .returned)]) == nil && MergeQueueLogModel.next(request, in: nil) == nil)
         #expect(MergeQueueLogModel.next(MergeQueueLogRequest(project: F.project, entry: nil, title: "main"), in: F.queue([])) == nil)
     }
@@ -486,7 +481,7 @@ private typealias F = MergeQueueFixtures
         #expect(model.error == nil)
         source.failure = ClientError.connectionClosed
         await model.follow()
-        #expect(model.error == nil && model.shown?.lines == ["x"])
+        #expect(model.error == nil && model.part(of: .checks)?.lines == ["x"])
     }
 
     @Test func aLogIsToldApartByWhatItShows() {

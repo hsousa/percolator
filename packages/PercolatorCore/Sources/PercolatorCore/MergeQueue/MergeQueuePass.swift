@@ -31,10 +31,10 @@ struct MergeQueuePasses: Codable, Sendable, Equatable {
         list = (try? decoder.container(keyedBy: CodingKeys.self).decode([MergeQueuePass].self, forKey: .list)) ?? []
     }
 
-    /// Whether a run that would be told `claimedBase` is covered. `base`: what the work sits on now; a claim of that very
+    /// The pass that covers a run that would be told `claimedBase`. `base`: what the work sits on now; a claim of that very
     /// base is the queue's own (stored with a push), and says no less than any other.
-    func holds(_ key: String, claimedBase: String?, base: String, at now: Date) -> Bool {
-        list.contains { pass in
+    func pass(for key: String, claimedBase: String?, base: String, at now: Date) -> MergeQueuePass? {
+        list.last { pass in
             pass.key == key && Self.isFresh(pass, at: now)
                 && (pass.claimedBase == nil || pass.claimedBase == claimedBase || claimedBase == base)
         }

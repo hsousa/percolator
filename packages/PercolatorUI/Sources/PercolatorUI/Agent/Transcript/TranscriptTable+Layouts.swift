@@ -83,6 +83,7 @@ extension TranscriptTableCoordinator {
         // Through the coordinator: the surface's current closures, whichever it hands over later.
         cell.retry = retry == nil ? nil : { [weak self] in self?.retry?() }
         cell.openTask = openTask == nil ? nil : { [weak self] key in self?.openTask?(key) }
+        cell.openLanding = openLanding == nil ? nil : { [weak self] landing in self?.openLanding?(landing) }
         cell.taskKeys = taskKeys
         cell.openDiff = diffOpener == nil ? nil : { [weak self] path in self?.diffOpener?.open(path) }
         cell.pasteboard = messageActionContext.pasteboard

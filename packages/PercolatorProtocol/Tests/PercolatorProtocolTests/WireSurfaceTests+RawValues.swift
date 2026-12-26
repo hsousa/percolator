@@ -2456,25 +2456,7 @@ extension WireSurfaceTests {
         220: simulatorRawValues219,
         221: simulatorRawValues219,
         222: simulatorRawValues219,
-        223: simulatorRawValues223,
-        224: simulatorRawValues223,
-        225: simulatorRawValues223,
-        226: simulatorRawValues223,
-        227: simulatorRawValues223,
-        228: simulatorRawValues223,
-        229: simulatorRawValues223,
-        230: simulatorRawValues223,
-        231: simulatorRawValues223,
-        232: simulatorRawValues223,
-        233: simulatorRawValues223,
-        234: simulatorRawValues223,
-        235: simulatorRawValues223,
-        236: simulatorRawValues223,
-        237: simulatorRawValues223,
-        238: simulatorRawValues223,
-        239: simulatorRawValues223,
-        240: simulatorRawValues223,
-    ]
+    ].merging(Dictionary(uniqueKeysWithValues: (223...241).map { ($0, simulatorRawValues223) })) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSimulatorRawValues() {
         let current = [

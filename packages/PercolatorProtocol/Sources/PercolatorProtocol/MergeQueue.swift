@@ -430,8 +430,21 @@ public struct MergeQueueLog: Codable, Hashable, Sendable {
     }
 
     public var parts: [Part]
+    /// What it does and did (241, #1607); nil: never run, or an older daemon.
+    public var summary: LandingSummary?
 
-    public init(parts: [Part]) { self.parts = parts }
+    public init(parts: [Part], summary: LandingSummary? = nil) {
+        self.parts = parts
+        self.summary = summary
+    }
+
+    private enum CodingKeys: String, CodingKey { case parts, summary }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        parts = try container.decode([Part].self, forKey: .parts)
+        summary = (try? container.decodeIfPresent(LandingSummary.self, forKey: .summary)) ?? nil
+    }
 }
 
 /// `mergeQueue.answerConsent` (person only): answers the request `requestID`. Allowed, the submissions it held back wait

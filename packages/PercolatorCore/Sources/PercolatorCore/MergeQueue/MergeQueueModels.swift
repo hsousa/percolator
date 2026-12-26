@@ -229,6 +229,8 @@ struct MergeQueueEntry: Codable, Sendable, Equatable, Identifiable {
     var notice: String?
     var verifySeconds: Double?
     var pushSeconds: Double?
+    /// What its last run did (#1607).
+    var activity: MergeQueueActivity?
 
     var waitSeconds: Double? { startedAt.map { $0.timeIntervalSince(submittedAt) } }
 
@@ -251,4 +253,6 @@ struct MergeQueueRecord: Codable, Sendable, Equatable {
     var notifiedRequest: String?
     /// Checks that passed here lately (#1603).
     var passes: MergeQueuePasses?
+    /// What the last check of the target alone did (#1607).
+    var target: MergeQueueActivity?
 }

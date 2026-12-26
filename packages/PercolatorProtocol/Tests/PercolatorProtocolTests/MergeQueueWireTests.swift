@@ -24,7 +24,13 @@ struct MergeQueueWireTests {
         shared: MergeQueueCommands(verify: "make", landed: "deploy", updatesProjectFolder: false, method: "queue", when: "asked"),
         folder: ProjectFolderStatus(behind: 3, reason: .inUse, detail: "A build", hookFailure: "h"))
     static let ticket = MergeQueueTicket(landing: landing, ahead: 2, pause: pause, destination: destination, verify: "make", output: "o")
-    static let log = MergeQueueLog(parts: [.init(name: "verify", text: "t", isCut: true)])
+    static let log = MergeQueueLog(parts: [.init(name: "verify", text: "t", isCut: true)], summary: summary)
+    static let summary = LandingSummary(
+        projectID: project, entryID: "e", state: .returned, branch: "main", commit: "c2", base: "b",
+        steps: [.init(kind: .checks, state: .failed, command: "make", startedAt: date, seconds: 2, skip: .passedBefore, passedAt: date, lastOutputAt: date)],
+        builds: [.init(id: "xcode:1", step: .checks, label: "swift test", state: .failed, startedAt: date, seconds: 1, position: 2)], buildCount: 3,
+        commits: [.init(id: "c1", title: "one")], commitCount: 4, newCommits: [.init(id: "n", title: "new")], newCommitCount: 5, waitSeconds: 6,
+        failure: landing.failure, notice: "n")
     static let requests: [Request] = [
         .mergeQueueSubmit(MergeQueueSubmitParams(sessionID: session, verify: "make", verified: true, outcome: .done, summary: "s")),
         .mergeQueueStatus(SessionTarget(sessionID: session)),
@@ -116,6 +122,36 @@ struct MergeQueueWireTests {
         for key in [ProjectSettingKey.landingMethod, .landingWhen] {
             #expect(key.isGitOnly && key.isLandingKey && key.isLandingChoice && !key.isCommand)
         }
+    }
+
+    /// 241 (#1607): a summary is optional, and what a newer daemon adds to one costs only itself.
+    @Test func aLandingsSummaryIsOptionalAndTolerant() throws {
+        #expect(try json(MergeQueueLog(parts: [])) == #"{"parts":[]}"#)
+        #expect(try json(AgentNotice(level: .info, text: "t")) == #"{"level":"info","text":"t"}"#)
+        #expect(try decode(MergeQueueLog.self, #"{"parts":[],"summary":{"commit":1}}"#) == MergeQueueLog(parts: []))
+        #expect(try decode(AgentNotice.self, #"{"level":"info","text":"t","landing":7}"#) == AgentNotice(level: .info, text: "t"))
+        let notice = AgentNotice(level: .info, text: "t", landing: Self.summary)
+        #expect(try decode(AgentNotice.self, json(notice)) == notice)
+        let date = "1970-01-01T00:00:00.000Z"
+        let newer = try decode(LandingSummary.self, #"""
+            {"projectID":"h:p","commit":"c","state":"parked","builds":[{"id":"a:1","step":"checks","label":"l","state":"melted"},{"id":3}],
+             "steps":[{"kind":"polish","state":"passed","startedAt":"\#(date)"},{"kind":"checks","state":"skipped","skip":"tide","startedAt":"\#(date)"},
+                      {"kind":"push","state":"floating","startedAt":"\#(date)"}]}
+            """#)
+        #expect(newer.state == nil && newer.steps.map(\.kind) == [.checks, .push] && newer.steps[0].skip == .unknown && newer.steps[1].state == .stopped)
+        #expect(newer.builds.map(\.state) == [.ended] && newer.buildCount == 1 && newer.commitCount == 0 && newer.newCommitCount == nil)
+    }
+
+    @Test func theBuildThatFailedLastInTheFailedStepIsTheOneNamed() {
+        func build(_ id: String, _ step: LandingSummary.Step.Kind, _ state: LandingSummary.Build.State) -> LandingSummary.Build {
+            .init(id: id, step: step, label: id, state: state)
+        }
+        var summary = LandingSummary(
+            projectID: Self.project, entryID: "e", commit: "c", steps: [.init(kind: .checks, state: .failed, startedAt: Self.date)],
+            builds: [build("a", .checks, .failed), build("b", .checks, .failed), build("c", .checks, .passed), build("d", .setup, .failed)])
+        #expect(summary.failedBuild?.id == "b" && summary.step(.checks)?.id == .checks && summary.step(.push) == nil)
+        summary.steps[0].state = .passed
+        #expect(summary.failedBuild == nil)
     }
 
     @Test func aWelcomeWithoutQueuesReadsNoneAndSendsNone() throws {

@@ -32,6 +32,7 @@ enum TranscriptGallery {
         "line.turnFold", "line.turnFold.live", "line.turnFold.failed", "line.turnFold.woken",
         "card.toolGroup", "card.toolGroup.live", "card.subagent", "card.questionRecord",
         "card.questionRecord.unanswered", "card.compaction",
+        "card.landing.landed", "card.landing.returned", "card.landing.after",
         "card.todos", "card.todos.live", "card.todos.done",
         "request.approval", "request.question", "request.spawn", "request.mergeQueue",
         "content.code", "content.table", "content.diff", "content.output", "content.raw", "content.imagePlaceholder",
@@ -70,7 +71,8 @@ enum TranscriptGallery {
                 + (gallery.images.contains { $0.picture == nil } ? ["content.gallery.generating"] : []))
         case .agentExit: ["line.agentExit"]
         case .notice: ["content.raw"]
-        case .agentNotice(_, let notice): ["line.notice.\(notice.level.rawValue)"]
+        case .agentNotice(_, let notice):
+            [notice.landing.flatMap(LandingCard.init).map { "card.landing.\($0.kind.rawValue)" } ?? "line.notice.\(notice.level.rawValue)"]
         case .activity(let activity):
             switch activity.status {
             case .working: ["line.activity.working"]

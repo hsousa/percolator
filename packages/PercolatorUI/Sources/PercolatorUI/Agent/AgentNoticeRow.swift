@@ -30,6 +30,14 @@ struct AgentNoticeRow: View {
     let notice: AgentNotice
 
     var body: some View {
+        if let landing = notice.landing, let card = LandingCard(landing) {
+            LandingCardView(card: card, landing: landing)
+        } else {
+            line
+        }
+    }
+
+    private var line: some View {
         LineStack(alignment: .top) {
             RowIcon(symbol: AgentNoticeStyle.symbol(for: notice.level), style: glyphStyle)
         } content: {

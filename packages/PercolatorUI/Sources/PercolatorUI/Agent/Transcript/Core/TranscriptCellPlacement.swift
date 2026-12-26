@@ -1,4 +1,5 @@
 import CoreGraphics
+import PercolatorProtocol
 
 /// Where a drawn row's native views go (#984), in the cell's coordinates: what both cells (Mac `TranscriptDrawnCell`,
 /// iOS `TranscriptDrawnUICell`) place over the painted row. Only decorations of pieces shown in the drawn state count; a
@@ -30,6 +31,14 @@ struct TranscriptCellPlacement: Equatable {
     var tiles: Tiles?
     /// Open in Tasks with the task key it opens.
     var openTask: Keyed?
+    /// The merge queue card's Details with the landing it opens.
+    var landing: Landing?
+
+    struct Landing: Equatable {
+        var rect: CGRect
+        var summary: LandingSummary
+    }
+
     var clips: [ClipSlot] = []
     var clipRects: [CGRect] = []
     /// Copy buttons with the code they copy.
@@ -46,6 +55,7 @@ struct TranscriptCellPlacement: Equatable {
     struct Actions {
         var retry = false
         var openTask = false
+        var openLanding = false
         var taskKeys: [String: String] = [:]
         var openDiff = false
     }
@@ -68,6 +78,8 @@ struct TranscriptCellPlacement: Equatable {
             case .attachments(let slot): placement.tiles = Tiles(slot: slot, rect: moved(slot.rect), opacity: decoration.opacity)
             case .openInTasks(let rect, let tool):
                 if actions.openTask, let key = actions.taskKeys[tool] { placement.openTask = Keyed(rect: moved(rect), value: key) }
+            case .landingDetails(let rect, let summary):
+                if actions.openLanding { placement.landing = Landing(rect: moved(rect), summary: summary) }
             case .clip(let slot):
                 placement.clips.append(slot)
                 placement.clipRects.append(moved(slot.rect))

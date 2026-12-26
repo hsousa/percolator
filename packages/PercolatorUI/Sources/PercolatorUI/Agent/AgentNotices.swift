@@ -104,12 +104,13 @@ struct ProviderRecoveryState: Equatable {
 /// Re-reads the clock every 30 s while a limit shows, so one that passes its reset goes without the daemon; never otherwise.
 struct LimitSchedule: TimelineSchedule, Equatable {
     let isLimited: Bool
+    var interval: TimeInterval = 30
 
     func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
         var next: Date? = startDate
-        return AnyIterator { [isLimited] in
+        return AnyIterator { [isLimited, interval] in
             guard let current = next else { return nil }
-            next = isLimited ? current.addingTimeInterval(30) : nil
+            next = isLimited ? current.addingTimeInterval(interval) : nil
             return current
         }
     }

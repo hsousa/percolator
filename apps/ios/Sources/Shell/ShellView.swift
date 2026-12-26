@@ -101,7 +101,12 @@ struct ShellView: View {
             case .mergeQueueLog(let ref, let request):
                 if let store = hosts.connection(for: ref)?.store {
                     // A host's new store (another route, a new invitation) needs a new model.
-                    MergeQueueLogSheet(request: request, store: store).id(ObjectIdentifier(store))
+                    MergeQueueLogSheet(request: request, store: store, scope: app.scopes?.scope(for: ref)) { session in
+                        self.sheet = nil
+                        guard shown?.ref == ref else { return }
+                        pickingScene.wrappedValue.selectedSession = session
+                    }
+                    .id(ObjectIdentifier(store))
                 } else {
                     hostUnavailable
                 }

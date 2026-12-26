@@ -1,5 +1,6 @@
 #if os(iOS)
 import CoreText
+import PercolatorProtocol
 import SwiftUI
 import UIKit
 
@@ -31,6 +32,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
     /// A tap on a link (#985): the host's `LinkOpener`; nil leaves links inert.
     var openLink: ((URL) -> Void)?
     var openTask: ((String) -> Void)?
+    var openLanding: ((LandingSummary) -> Void)?
     var openDiff: ((String) -> Void)?
     var taskKeys: [String: String] = [:]
     var retry: (() -> Void)?
@@ -81,6 +83,8 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
     private(set) var drawnActivityWord: String?
     private(set) var progressBars: [CompactionBarUIView] = []
     private(set) var openTaskButton: UIButton?
+    private(set) var landingButton: UIButton?
+    private var landing: LandingSummary?
     private var openTaskKey: String?
     private(set) var openDiffButtons: [UIButton] = []
     private var openDiffPaths: [String] = []
@@ -209,7 +213,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
     var placement: TranscriptCellPlacement {
         guard let rowLayout else { return TranscriptCellPlacement() }
         return TranscriptCellPlacement.make(rowLayout, expansion: shownExpansion, width: Double(bounds.width), actions: .init(
-            retry: retry != nil, openTask: openTask != nil, taskKeys: taskKeys, openDiff: openDiff != nil))
+            retry: retry != nil, openTask: openTask != nil, openLanding: openLanding != nil, taskKeys: taskKeys, openDiff: openDiff != nil))
     }
 
     /// Places the native views the row's shown state reserves (hidden when it has none).
@@ -217,6 +221,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         let placement = self.placement
         placeRetry(placement.retry)
         placeOpenTask(placement.openTask)
+        placeLanding(placement.landing)
         placeOpenDiffs(placement.openDiffs)
         place(&spinners, at: placement.spinners, make: GlyphSpinnerUIView.init) { [traitCollection, reduceMotion] view in
             view.arc.update(color: UIColor.secondaryLabel.resolvedColor(with: traitCollection).cgColor, reduceMotion: reduceMotion)
@@ -290,6 +295,28 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         button.isHidden = false
         let size = button.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: placement.rect.height))
         button.frame = CGRect(x: placement.rect.minX, y: placement.rect.midY - size.height / 2, width: size.width, height: size.height)
+    }
+
+    /// The merge queue card's Details (#1607): as wide as the card, a finger tall.
+    private func placeLanding(_ placement: TranscriptCellPlacement.Landing?) {
+        landing = placement?.summary
+        guard let placement else {
+            landingButton?.isHidden = true
+            return
+        }
+        let button = landingButton ?? {
+            var configuration = UIButton.Configuration.bordered()
+            configuration.title = String(localized: "Details", bundle: .module)
+            let button = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in
+                if let landing = self?.landing { self?.openLanding?(landing) }
+            })
+            button.accessibilityIdentifier = "landing-details"
+            contentView.addSubview(button)
+            landingButton = button
+            return button
+        }()
+        button.isHidden = false
+        button.frame = placement.rect
     }
 
     private func placeOpenDiffs(_ opens: [TranscriptCellPlacement.Keyed]) {
@@ -636,6 +663,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         var views: [UIView] = []
         if let retryButton, !retryButton.isHidden { views.append(retryButton) }
         if let openTaskButton, !openTaskButton.isHidden { views.append(openTaskButton) }
+        if let landingButton, !landingButton.isHidden { views.append(landingButton) }
         if let host = attachmentHost, !host.view.isHidden { views.append(host.view) }
         views += openDiffButtons.filter { !$0.isHidden } as [UIView]
         views += copyButtons.filter { !$0.isHidden } as [UIView]

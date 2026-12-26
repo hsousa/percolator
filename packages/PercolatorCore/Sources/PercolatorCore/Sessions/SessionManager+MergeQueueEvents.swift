@@ -82,7 +82,8 @@ extension SessionManager {
             returnTurns[agentID] = (entry.projectID, entry.id, await agents.turnsStarted(agentID) + 1)
             do {
                 try await agents.startTurn(
-                    prompt, agent: agentID, in: current, project: project, kind: .mergeQueue(notice: MergeQueueText.returnedNotice(entry)))
+                    prompt, agent: agentID, in: current, project: project,
+                    kind: .mergeQueue(notice: MergeQueueText.returnedNotice(entry), landing: entry.summary()))
                 result = .taken
             } catch {
                 returnTurns[agentID] = nil
@@ -183,12 +184,12 @@ extension SessionManager {
 
     /// The row that says the work landed, whatever became of the session's outcome.
     func announceLanded(_ entry: MergeQueueEntry) async {
-        await post(AgentNotice(level: .info, text: MergeQueueText.landedNotice(entry), sentAt: now()), for: entry)
+        await post(AgentNotice(level: .info, text: MergeQueueText.landedNotice(entry), sentAt: now(), landing: entry.summary()), for: entry)
     }
 
     /// `text` as a warning row in the transcript of the agent that submitted `entry`.
     func noteMergeQueue(_ text: String, for entry: MergeQueueEntry) async {
-        await post(AgentNotice(level: .warning, text: "Merge queue: \(text)", sentAt: now()), for: entry)
+        await post(AgentNotice(level: .warning, text: "Merge queue: \(text)", sentAt: now(), landing: entry.summary(notice: text)), for: entry)
     }
 
     /// Archived too: Archive When Landed runs before the last notice.

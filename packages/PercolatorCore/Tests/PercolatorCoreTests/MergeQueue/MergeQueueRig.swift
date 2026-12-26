@@ -17,6 +17,12 @@ final class FakeMergeQueueHost: Sendable {
         var prioritized: [String] = []
         var isBuilding = false
         var buildChecks = 0
+        /// What the build queue has, by the step asked for; nil: it can't be read.
+        var builds: [LandingSummary.Step.Kind: [LandingSummary.Build]]? = [:]
+        /// The build queue never answers.
+        var hangsBuilds = false
+        /// Followers of the builds now.
+        var followers: [(step: LandingSummary.Step.Kind, sink: AsyncStream<[LandingSummary.Build]>.Continuation)] = []
     }
 
     let state = Mutex(State())
@@ -27,6 +33,15 @@ final class FakeMergeQueueHost: Sendable {
     var landed: [MergeQueueEntry] { state.withLock(\.landed) }
     var paused: [MergeQueuePause] { state.withLock(\.paused) }
     var buildChecks: Int { state.withLock(\.buildChecks) }
+
+    /// The build queue changed for `step`.
+    func build(_ step: LandingSummary.Step.Kind, _ builds: [LandingSummary.Build]) {
+        let sinks = state.withLock { state in
+            state.builds?[step] = builds
+            return state.followers.filter { $0.step == step }.map(\.sink)
+        }
+        for sink in sinks { sink.yield(builds) }
+    }
 
     var host: MergeQueueHost {
         MergeQueueHost(
@@ -48,6 +63,14 @@ final class FakeMergeQueueHost: Sendable {
                     $0.buildChecks += 1
                     return $0.isBuilding
                 }
+            },
+            builds: { _, step, _ in
+                if self.state.withLock({ $0.hangsBuilds }) { try? await Task.sleep(for: .seconds(3_600)) }
+                return self.state.withLock { state in state.builds.map { $0[step] ?? [] } } },
+            buildChanges: { _, step, _ in
+                let (stream, sink) = AsyncStream.makeStream(of: [LandingSummary.Build].self)
+                self.state.withLock { $0.followers.append((step, sink)) }
+                return stream
             })
     }
 }

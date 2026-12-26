@@ -32,17 +32,21 @@ public struct AgentNotice: Codable, Hashable, Sendable {
     /// The tool call this notice is about (108, #812: Claude's auto mode denying it); clients show it on that tool's row,
     /// or as a notice row when no tool matches. Nil = about no tool, or an older daemon; malformed or empty decodes nil.
     public var toolUseID: String?
+    /// Work that landed or came back from the merge queue (241, #1607): clients draw a card instead of `text`, which says the
+    /// same in a line for older ones. Malformed decodes nil.
+    public var landing: LandingSummary?
 
-    public init(id: String? = nil, level: AgentNoticeLevel, text: String, sentAt: Date? = nil, toolUseID: String? = nil) {
+    public init(id: String? = nil, level: AgentNoticeLevel, text: String, sentAt: Date? = nil, toolUseID: String? = nil, landing: LandingSummary? = nil) {
         self.id = id
         self.level = level
         self.text = text
         self.sentAt = sentAt
         self.toolUseID = toolUseID
+        self.landing = landing
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, level, text, sentAt, toolUseID
+        case id, level, text, sentAt, toolUseID, landing
     }
 
     public init(from decoder: any Decoder) throws {
@@ -52,5 +56,6 @@ public struct AgentNotice: Codable, Hashable, Sendable {
         text = try container.decode(String.self, forKey: .text)
         sentAt = try container.decodeIfPresent(Date.self, forKey: .sentAt)
         toolUseID = (try? container.decodeIfPresent(String.self, forKey: .toolUseID)).flatMap { $0.isEmpty ? nil : $0 }
+        landing = (try? container.decodeIfPresent(LandingSummary.self, forKey: .landing)) ?? nil
     }
 }

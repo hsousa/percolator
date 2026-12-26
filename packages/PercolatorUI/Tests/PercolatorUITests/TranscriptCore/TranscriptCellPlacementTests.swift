@@ -22,7 +22,7 @@ import Testing
         return placed
     }
 
-    static let all = TranscriptCellPlacement.Actions(retry: true, openTask: true, taskKeys: ["tool-1": "task-a"], openDiff: true)
+    static let all = TranscriptCellPlacement.Actions(retry: true, openTask: true, openLanding: true, taskKeys: ["tool-1": "task-a"], openDiff: true)
 
     /// Every native-view decoration lands at its rect moved by the column and its piece's origin.
     @Test func slotsSitInTheColumnAtTheirPieces() {
@@ -31,6 +31,7 @@ import Testing
             .indeterminateBar(CGRect(x: 0, y: 1, width: 50, height: 3)), .copyCode(CGRect(x: 5, y: 0, width: 10, height: 10), code: "ls"),
             .openDiff(CGRect(x: 20, y: 0, width: 10, height: 10), path: "a.swift"),
             .openInTasks(CGRect(x: 0, y: 5, width: 40, height: 10), toolID: "tool-1"),
+            .landingDetails(CGRect(x: 3, y: 5, width: 40, height: 10), LandingFixtures.landed),
             .spinner(CGRect(x: 2, y: 2, width: 8, height: 8)),
             .bubbles(CGRect(x: 0, y: 3, width: 14, height: 14)),
             .activityWords(ActivityWordsSlot(x: 20, height: 18, baseline: 12, fontSize: 15, timeEnd: 200, timeSize: 12, start: nil)),
@@ -48,6 +49,7 @@ import Testing
         #expect(placement.copies == [.init(rect: CGRect(x: x + 5, y: 20, width: 10, height: 10), value: "ls")])
         #expect(placement.openDiffs == [.init(rect: CGRect(x: x + 20, y: 20, width: 10, height: 10), value: "a.swift")])
         #expect(placement.openTask == .init(rect: CGRect(x: x, y: 25, width: 40, height: 10), value: "task-a"))
+        #expect(placement.landing == .init(rect: CGRect(x: x + 3, y: 25, width: 40, height: 10), summary: LandingFixtures.landed))
     }
 
     /// No action, no button: Retry without a retry, Open in Tasks without an opener or a task for the call, Open in Diff
@@ -56,12 +58,13 @@ import Testing
         let piece = Self.piece([
             .retry(CGRect(x: 0, y: 0, width: 30, height: 10)), .openDiff(CGRect(x: 0, y: 0, width: 10, height: 10), path: "a"),
             .openInTasks(CGRect(x: 0, y: 0, width: 40, height: 10), toolID: "tool-2"),
+            .landingDetails(CGRect(x: 0, y: 0, width: 40, height: 10), LandingFixtures.landed),
         ])
         let layout = RowLayout(id: "r", version: 1, context: Self.context, pieces: [Self.placed(piece, y: 0)], height: 20)
         let none = TranscriptCellPlacement.make(layout, expansion: [:], width: Self.width, actions: .init())
         #expect(none.retry == nil)
         #expect(none.openDiffs.isEmpty)
-        #expect(none.openTask == nil)
+        #expect(none.openTask == nil && none.landing == nil)
         let noTaskForCall = TranscriptCellPlacement.make(layout, expansion: [:], width: Self.width, actions: Self.all)
         #expect(noTaskForCall.openTask == nil, "no task key for tool-2")
         #expect(noTaskForCall.retry != nil)

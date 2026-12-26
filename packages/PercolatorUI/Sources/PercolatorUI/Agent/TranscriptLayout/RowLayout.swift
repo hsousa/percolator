@@ -83,6 +83,9 @@ struct PieceLayout: Sendable {
         /// A subagent's Open in Tasks: the cell places a native button here when the surface opens tasks and has one for
         /// the call (`TranscriptTable.Input.taskKeys`). Always reserved: neither is a layout input.
         case openInTasks(CGRect, toolID: String)
+        /// The merge queue card's Details (#1607): the cell places a native button filling the rect on touch, as wide as its
+        /// title on the Mac, when the surface opens them.
+        case landingDetails(CGRect, LandingSummary)
         /// A 1 pt border inside `rect` (`strokeBorder`): a code block's, a table's.
         case border(CGRect, radius: Double, FillStyle)
         /// Content wider than its frame (#737): the cell places a horizontal clip view there drawing it at its offset.

@@ -95,8 +95,8 @@ enum TurnKind: Sendable, Equatable {
     case childEvent(notice: String)
     /// The daemon relaying another session's message (#701): like `childEvent`, an info notice naming the sender.
     case sessionMessage(notice: String)
-    /// The merge queue giving work back (#1591): like `childEvent`.
-    case mergeQueue(notice: String)
+    /// The merge queue giving work back (#1591): like `childEvent`, with what the landing did (#1607).
+    case mergeQueue(notice: String, landing: LandingSummary)
 }
 
 extension PendingRequestSummary {
@@ -600,8 +600,8 @@ actor AgentRunner {
             hub.publish(.notice(AgentNotice(level: .info, text: notice, sentAt: now())), for: agentID)
         } else if case let .sessionMessage(notice) = kind {
             hub.publish(.notice(AgentNotice(level: .info, text: notice, sentAt: now())), for: agentID)
-        } else if case let .mergeQueue(notice) = kind {
-            hub.publish(.notice(AgentNotice(level: .info, text: notice, sentAt: now())), for: agentID)
+        } else if case let .mergeQueue(notice, landing) = kind {
+            hub.publish(.notice(AgentNotice(level: .info, text: notice, sentAt: now(), landing: landing)), for: agentID)
         } else if !silentTurn, origin == nil {
             let placed = PromptSegments.placed(text, attachments: attachments)
             hub.publish(.userMessage(UserMessage(

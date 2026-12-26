@@ -227,5 +227,15 @@ import PercolatorProtocol
         #expect(RemoteNames.clean(Event.mergeQueueUpdated(dirty)) == .mergeQueueUpdated(clean))
         let log = MergeQueueLog(parts: [.init(name: "verify\u{202E}", text: "a\u{1B}\nb", isCut: true)])
         #expect(RemoteNames.clean(Response.mergeQueueLog(log)) == .mergeQueueLog(MergeQueueLog(parts: [.init(name: "verify", text: "a\nb", isCut: true)])))
+        func summary(_ bad: String) -> LandingSummary {
+            LandingSummary(
+                projectID: Self.project.id, entryID: "a", state: .returned, branch: "m\(bad)", commit: "c\(bad)", base: "b\(bad)",
+                steps: [.init(kind: .checks, state: .failed, command: "make\(bad)\ntest", startedAt: Self.at)],
+                builds: [.init(id: "j", step: .checks, label: "swift\(bad)", state: .failed)], buildCount: 3,
+                commits: [.init(id: "1\(bad)", title: "t\(bad)")], newCommits: [.init(id: "2\(bad)", title: "n\(bad)")], newCommitCount: 1,
+                waitSeconds: 3, failure: .init(kind: .verify, message: "f\(bad)"), notice: "o\(bad)")
+        }
+        #expect(RemoteNames.clean(Response.mergeQueueLog(MergeQueueLog(parts: [], summary: summary("\u{202E}\u{1B}"))))
+            == .mergeQueueLog(MergeQueueLog(parts: [], summary: summary(""))))
     }
 }

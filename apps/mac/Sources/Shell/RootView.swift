@@ -62,7 +62,9 @@ struct RootView: View {
             case .removeSpace(let space):
                 RemoveSpaceSheet(space: space, scene: scene, host: host)
             case .mergeQueueLog(let request):
-                MergeQueueLogSheet(request: request, scene: scene, store: host.store)
+                MergeQueueLogSheet(request: request, scene: scene, store: host.store) { [app, ref = host.ref] job in
+                    app.openSlotJob(SlotJobWindowID(host: ref, jobID: job))
+                }
             case .personApproval(let model):
                 PersonApprovalSheet(model: model)
             }

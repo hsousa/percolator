@@ -79,7 +79,9 @@ Outlined: task, compaction, subagent, merge queue cards.
   band, Open in Tasks at the header's text, nested rows inset by the padding).
 - Merge queue card (`LandingCardLayout` over the pure `LandingCard`, twin `LandingCardView`; `card.landing.landed`, `.returned`, `.after`):
   always open, hugs its lines; mark, title and commit on the band; Details is the cell's native button (`.landingDetails`), on
-  touch the card's width and `requestCard.minHitTarget` tall. No steps: no Details. A state it doesn't know: the notice's line.
+  touch the card's width and `requestCard.minHitTarget` tall. Archive Session (`landing-archive`, #1632) trails it on
+  the latest landing's card only (`TranscriptHostCore.archivableLanding`; none once work came back), drawn cells only, prominent but after a
+  failed After Landing command, never with a key equivalent. No steps: no buttons. A state it doesn't know: the notice's line.
 - States: collapsed, expanded, live (rows updating), finished; the task card also all done (collapsed by default).
 
 ### Request card

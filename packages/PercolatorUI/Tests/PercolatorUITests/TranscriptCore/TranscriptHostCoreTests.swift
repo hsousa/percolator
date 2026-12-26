@@ -152,6 +152,33 @@ import Testing
         await waitFor { core.layouts.pendingLandings.count >= count }
     }
 
+    // MARK: Archive Session
+
+    /// #1632: only the latest landing's card offers it, and the card that loses it is told.
+    @Test func theLatestLandedCardOffersArchive() {
+        typealias F = LandingFixtures
+        func card(_ id: String, _ summary: LandingSummary) -> TranscriptRow { .agentNotice(id: id, AgentNotice(level: .info, text: "t", landing: summary)) }
+        let (core, viewport) = Self.make()
+        var rows = [Self.text("a"), card("first", F.landed)]
+        Self.update(core, rows)
+        #expect(core.archivableLanding == "first")
+        rows += [Self.text("b"), card("waits", F.summary(.waiting))]
+        Self.update(core, rows)
+        #expect(core.archivableLanding == "first", "a notice without a card is no landing")
+        viewport.refreshed.removeAll()
+        rows.append(card("second", F.landed))
+        Self.update(core, rows)
+        #expect(core.archivableLanding == "second" && viewport.refreshed.contains(IndexSet([1, 4])))
+        rows.append(card("after", F.summary(.landed, notice: "The command failed")))
+        Self.update(core, rows)
+        #expect(core.archivableLanding == "after")
+        rows.append(card("back", F.summary(.returned)))
+        Self.update(core, rows)
+        #expect(core.archivableLanding == nil, "that work isn't done")
+        Self.update(core, [Self.text("other")], replacing: true)
+        #expect(core.archivableLanding == nil)
+    }
+
     // MARK: Landings
 
     /// Pinned at the end, rows above the view land much shorter, shrinking the document by more than the viewport: the

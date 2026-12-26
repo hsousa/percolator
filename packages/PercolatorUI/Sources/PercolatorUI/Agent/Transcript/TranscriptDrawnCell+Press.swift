@@ -19,6 +19,8 @@ extension TranscriptDrawnCell {
         case openTask(String)
         /// The merge queue card's Details (#1607).
         case landing
+        /// Its Archive Session (#1632).
+        case archiveLanding
         /// A diff block's Open in Diff Tab, by its index among the shown ones (#851).
         case openDiff(Int)
     }
@@ -67,7 +69,7 @@ extension TranscriptDrawnCell {
             guard index < copyButtons.count, !copyButtons[index].isHidden else { return false }
             copyButtons[index].press()
             return true
-        case .retry, .openTask, .landing, .openDiff:
+        case .retry, .openTask, .landing, .archiveLanding, .openDiff:
             // The button's own action: one implementation for a click, VoiceOver and the keyboard. Sent, never
             // `performClick` (#825): the press already highlighted it, and `performClick` waits out a second flash in a
             // nested event loop whose leftover HIToolbox block stops the main run loop's next outer run.
@@ -86,6 +88,7 @@ extension TranscriptDrawnCell {
             return .openTask(openTaskKey)
         }
         if let landingButton, !landingButton.isHidden, landingButton.frame.contains(point) { return .landing }
+        if let archiveButton, !archiveButton.isHidden, archiveButton.frame.contains(point) { return .archiveLanding }
         let x = Self.contentX(width: Double(bounds.width))
         if let index = openDiffButtons.firstIndex(where: { !$0.isHidden && $0.frame.contains(point) }) { return .openDiff(index) }
         if let index = copyButtons.firstIndex(where: { !$0.isHidden && $0.frame.contains(point) }) { return .copy(index) }
@@ -112,6 +115,7 @@ extension TranscriptDrawnCell {
         case .retry: retryButton
         case .openTask: openTaskButton
         case .landing: landingButton
+        case .archiveLanding: archiveButton
         case .openDiff(let index): openDiffButtons.indices.contains(index) ? openDiffButtons[index] : nil
         default: nil
         }

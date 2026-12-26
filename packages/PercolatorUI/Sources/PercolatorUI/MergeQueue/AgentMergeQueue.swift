@@ -18,6 +18,8 @@ public struct AgentMergeQueue {
     public var onShowQueue: (@MainActor (SessionLanding) -> Void)?
     /// Opens a transcript card's details (#1607): its log while kept, else what the card says; nil: the host can't.
     public var onLanding: (@MainActor (LandingSummary) -> Void)?
+    /// Archives the session from its latest landed card (#1632); nil: the host can't, or the session is archived.
+    public var onArchive: (@MainActor () -> Void)?
     /// Takes Archive When Landed back.
     public var onKeepSession: @MainActor (SessionLanding) -> Void
 
@@ -26,7 +28,7 @@ public struct AgentMergeQueue {
         onAnswer: (@MainActor (PendingMergeConsent, MergeConsentAnswer) async throws -> Void)? = nil, drafts: MergeConsentDrafts? = nil,
         onLog: @escaping @MainActor (SessionLanding) -> Void = { _ in }, onRemove: @escaping @MainActor (SessionLanding) -> Void = { _ in },
         onKeepSession: @escaping @MainActor (SessionLanding) -> Void = { _ in }, onShowQueue: (@MainActor (SessionLanding) -> Void)? = nil,
-        onLanding: (@MainActor (LandingSummary) -> Void)? = nil
+        onLanding: (@MainActor (LandingSummary) -> Void)? = nil, onArchive: (@MainActor () -> Void)? = nil
     ) {
         self.landing = landing
         self.consent = consent
@@ -37,7 +39,11 @@ public struct AgentMergeQueue {
         self.onKeepSession = onKeepSession
         self.onShowQueue = onShowQueue
         self.onLanding = onLanding
+        self.onArchive = onArchive
     }
+
+    /// What the latest landed card's Archive Session does: none while other work of the session is in the queue.
+    var archiveLanded: (@MainActor () -> Void)? { landing == nil ? onArchive : nil }
 
     var shownConsent: PendingMergeConsent? { onAnswer == nil ? nil : consent }
 }
@@ -47,7 +53,23 @@ private struct OpenLandingKey: EnvironmentKey {
     static var defaultValue: ((LandingSummary) -> Void)? { nil }
 }
 
+/// Archives the session from its latest landed card; nil where it isn't offered.
+private struct ArchiveLandedKey: EnvironmentKey {
+    static var defaultValue: (@MainActor () -> Void)? { nil }
+}
+
+/// The card that offers Archive Session (#1632): the conversation's latest landing, by its row.
+struct LandingArchive {
+    let row: String
+    let perform: @MainActor () -> Void
+}
+
 extension EnvironmentValues {
+    var archiveLanded: (@MainActor () -> Void)? {
+        get { self[ArchiveLandedKey.self] }
+        set { self[ArchiveLandedKey.self] = newValue }
+    }
+
     var openLanding: ((LandingSummary) -> Void)? {
         get { self[OpenLandingKey.self] }
         set { self[OpenLandingKey.self] = newValue }

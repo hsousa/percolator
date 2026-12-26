@@ -40,6 +40,10 @@ final class TranscriptDrawnCell: NSView {
     var openLanding: ((LandingSummary) -> Void)? {
         didSet { placeSubviews() }
     }
+    /// Archive Session on the row it names (`TranscriptTableCoordinator.landingArchive`); nil: on none.
+    var archiveLanding: LandingArchive? {
+        didSet { if archiveLanding != nil || oldValue != nil { placeSubviews() } }
+    }
     /// Opens the Diff tab on a diff block's file (`TranscriptTable.Input.diffOpener`); nil: no Open in Diff Tab.
     var openDiff: ((String) -> Void)? {
         didSet { placeSubviews() }
@@ -125,6 +129,7 @@ final class TranscriptDrawnCell: NSView {
     var progressBar: CompactionBarNSView? { progressBars.first { !$0.isHidden } }
     private(set) var openTaskButton: NSButton?
     private(set) var landingButton: NSButton?
+    private(set) var archiveButton: NSButton?
     private(set) var attachmentRow: TranscriptAttachmentRowView?
     private var elapsedTimer: Timer?
     /// The shown row started a fade-in when it appeared.
@@ -336,13 +341,15 @@ final class TranscriptDrawnCell: NSView {
     func placeSubviews() {
         let placement = rowLayout.map {
             TranscriptCellPlacement.make($0, expansion: shownExpansion, width: Double(bounds.width), actions: .init(
-                retry: retry != nil, openTask: openTask != nil, openLanding: openLanding != nil, taskKeys: taskKeys, openDiff: openDiff != nil))
+                retry: retry != nil, openTask: openTask != nil, openLanding: openLanding != nil,
+                archivesLanding: archiveLanding?.row, taskKeys: taskKeys, openDiff: openDiff != nil))
         } ?? TranscriptCellPlacement()
         let spinnerRects = placement.spinners, barRects = placement.bars
         placeToolTips(placement.toolTips.map { ($0.rect, $0.value) })
         placeOpenDiffs(placement.openDiffs.map { ($0.rect, $0.value) })
         placeOpenTask(placement.openTask.map { ($0.rect, $0.value) })
         placeLanding(placement.landing)
+        placeArchive(placement.archive)
         if let retryRect = placement.retry {
             let button = retryButton ?? {
                 let button = TranscriptCellButton(title: String(localized: "Retry", bundle: .module), target: self,
@@ -584,8 +591,33 @@ final class TranscriptDrawnCell: NSView {
         if let landing { openLanding?(landing) }
     }
 
-    /// Retry's, Details' and Open in Tasks' button: drawn and pressed (VoiceOver, keyboard) natively, but its clicks are the
-    /// cell's (`Press.retry`, `.landing`, `.openTask`), as Copy's: one press path for every click in a drawn row (#765).
+    /// The card's Archive Session (#1632), at its trailing edge. No key equivalent: the card comes by itself, maybe mid-typing.
+    private func placeArchive(_ placement: TranscriptCellPlacement.Archive?) {
+        guard let placement else {
+            archiveButton?.isHidden = true
+            return
+        }
+        let button = archiveButton ?? {
+            let button = TranscriptCellButton(
+                title: String(localized: "Archive Session", bundle: .module), target: self, action: #selector(archivePressed))
+            button.bezelStyle = .push
+            button.setAccessibilityIdentifier("landing-archive")
+            addSubview(button)
+            archiveButton = button
+            return button
+        }()
+        button.isHidden = false
+        button.bezelColor = placement.isProminent ? .controlAccentColor : nil
+        button.tintProminence = placement.isProminent ? .primary : .automatic
+        button.sizeToFit()
+        button.frame = CGRect(x: placement.rect.maxX - button.frame.width, y: placement.rect.midY - button.frame.height / 2,
+                              width: button.frame.width, height: button.frame.height)
+    }
+
+    @objc private func archivePressed() { archiveLanding?.perform() }
+
+    /// Retry's, Details', Archive Session's and Open in Tasks' button: drawn and pressed (VoiceOver, keyboard) natively, but its clicks are the
+    /// cell's (`Press.retry`, `.landing`, `.archiveLanding`, `.openTask`), as Copy's: one press path for every click in a drawn row (#765).
     final class TranscriptCellButton: NSButton {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }

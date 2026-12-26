@@ -319,6 +319,7 @@ public struct AgentSurfaceView: View {
         .environment(\.transcriptAttachments, transcriptAttachmentsHolder.resolve(agent: session.agentID, input: attachments))
         .environment(\.openTask, TasksGating.gated(onOpenTasks.map { open in { key in open(key) } }, provider: provider))
         .environment(\.openLanding, mergeQueue.onLanding.map { open in { landing in open(landing) } })
+        .environment(\.archiveLanded, mergeQueue.archiveLanded)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agent-surface")
     }

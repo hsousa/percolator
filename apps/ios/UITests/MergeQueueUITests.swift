@@ -178,6 +178,11 @@ final class MergeQueueUITests: PercolatorCompanionUITestCase {
         showChecks()
         attach("mq-landed-output")
         pick("merge-queue-log-done")
+        // #1632: the card archives the session, asking nothing.
+        let archive = app.buttons["landing-archive"].firstMatch
+        XCTAssertTrue(archive.waitForExistence(timeout: 5), "the card has no Archive Session")
+        archive.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(element("landing-card-landed").waitForNonExistence(timeout: 20), "the card's Archive Session archived nothing")
     }
 
     /// The project page pauses, resumes and opens the session; removing the project names the queued work; Remove from Queue

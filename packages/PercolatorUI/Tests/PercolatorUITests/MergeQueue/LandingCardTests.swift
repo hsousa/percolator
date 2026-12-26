@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorClient
 import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
@@ -114,6 +115,29 @@ private typealias F = LandingFixtures
         if style.requestCard.minHitTarget > 0 { #expect(button.height == 44 && abs(button.width - (box.width - 2 * CardFrame(context: layout.context).padding)) < 0.01) }
     }
 
+    /// #1632: beside Details, trailing, inside the card; only on the row that offers it.
+    @Test(arguments: [TranscriptStyle.mac, .touch], [280.0, 700]) func archiveSitsBesideDetails(style: TranscriptStyle, width: Double) throws {
+        func placed(_ summary: LandingSummary, row: String? = "n", opens: Bool = true) -> TranscriptCellPlacement {
+            let layout = Self.layout(summary, width: width, style: style)
+            return TranscriptCellPlacement.make(layout, expansion: [:], width: width, actions: .init(openLanding: opens, archivesLanding: row))
+        }
+        let full = try #require(placed(F.landed, row: nil).landing?.rect)
+        let both = placed(F.landed)
+        let details = try #require(both.landing?.rect), archive = try #require(both.archive)
+        #expect(archive.isProminent && details.minX == full.minX && details.maxX < archive.rect.minX && abs(archive.rect.maxX - full.maxX) < 0.01)
+        #expect(archive.rect.height == full.height && archive.rect.width > details.width)
+        #expect(placed(F.landed, row: "other").archive == nil && placed(F.landed, row: "other").landing?.rect == full)
+        #expect(placed(F.landed, opens: false).archive?.rect == full)
+        #expect(placed(F.summary(.landed, steps: [F.step(.landed, .failed)], notice: "The command failed")).archive?.isProminent == false)
+    }
+
+    @MainActor @Test func workInTheQueueOffersNoArchive() {
+        #expect(AgentMergeQueue(onArchive: {}).archiveLanded != nil && AgentMergeQueue().archiveLanded == nil)
+        let entry = QueuedLanding(id: "e", sessionID: SessionID(host: MergeQueueFixtures.project.host, local: "s"), commit: "c", state: .verifying, submittedAt: F.at)
+        let landing = SessionLanding(entry, in: ProjectMergeQueue(projectID: MergeQueueFixtures.project, entries: [entry]))
+        #expect(landing != nil && AgentMergeQueue(landing: landing, onArchive: {}).archiveLanded == nil)
+    }
+
     @Test func aCardWithoutDetailsReservesNoRoom() {
         let bare = Self.layout(F.summary(.returned, failure: "Not now")), full = Self.layout(F.summary(.returned, steps: [F.step(.rebase)], failure: "Not now"))
         #expect(Self.details(bare) == nil && bare.height < full.height)
@@ -136,6 +160,23 @@ private typealias F = LandingFixtures
         let centre = CGPoint(x: button.frame.midX, y: button.frame.midY)
         #expect(cell.press(at: centre) == .landing && cell.click(at: centre) && opened == [F.landed])
         cell.show(Self.layout(F.summary(.waiting), version: 2), expansion: [:])
+        #expect(button.isHidden && !cell.click(at: centre))
+    }
+
+    @MainActor @Test func archiveArchivesFromItsRowOnly() throws {
+        let layout = Self.layout(F.landed)
+        let cell = TranscriptDrawnCell(frame: CGRect(x: 0, y: 0, width: 760, height: layout.height))
+        cell.openLanding = { _ in }
+        cell.show(layout, expansion: [:])
+        var archived = 0
+        cell.archiveLanding = LandingArchive(row: "other") { archived += 1 }
+        #expect(cell.archiveButton?.isHidden ?? true)
+        cell.archiveLanding = LandingArchive(row: "n") { archived += 1 }
+        let button = try #require(cell.archiveButton), details = try #require(cell.landingButton)
+        #expect(!button.isHidden && button.keyEquivalent.isEmpty && button.frame.minX > details.frame.maxX)
+        let centre = CGPoint(x: button.frame.midX, y: button.frame.midY)
+        #expect(cell.press(at: centre) == .archiveLanding && cell.click(at: centre) && archived == 1)
+        cell.archiveLanding = nil
         #expect(button.isHidden && !cell.click(at: centre))
     }
     #endif

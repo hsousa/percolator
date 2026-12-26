@@ -45,7 +45,7 @@ struct TranscriptTable: NSViewRepresentable {
             rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: showsLoadEarlier,
             isLoadingOlder: isLoadingOlder, loadOlder: loadOlder, followRequest: followRequest, jumpRequest: jumpRequest,
             memory: memory, openTask: context.environment.openTask, taskKeys: context.environment.taskKeysByToolUse,
-            openLanding: context.environment.openLanding,
+            openLanding: context.environment.openLanding, archiveLanded: context.environment.archiveLanded,
             diffOpener: context.environment.diffOpener,
             messageActionContext: context.environment.messageActionContext, providerInfo: context.environment.providerInfo,
             linkPreviewer: context.environment.linkPreviewer,
@@ -91,6 +91,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         var openTask: ((String) -> Void)?
         var taskKeys: [String: String]
         var openLanding: ((LandingSummary) -> Void)?
+        var archiveLanded: (@MainActor () -> Void)?
         /// Open in Diff Tab for a diff block (#851); nil: no button, and no root for the layout.
         var diffOpener: DiffOpener?
         var messageActionContext: MessageActionContext
@@ -128,6 +129,12 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private var loadOlder: (@MainActor @Sendable () async -> Bool)?
     private(set) var openTask: ((String) -> Void)?
     private(set) var openLanding: ((LandingSummary) -> Void)?
+    private var archiveLanded: (@MainActor () -> Void)?
+    /// The latest landed card's Archive Session (#1632), through the coordinator as every action.
+    var landingArchive: LandingArchive? {
+        guard archiveLanded != nil, let row = core.archivableLanding else { return nil }
+        return LandingArchive(row: row) { [weak self] in self?.archiveLanded?() }
+    }
     private(set) var taskKeys: [String: String] = [:]
     private(set) var diffOpener: DiffOpener?
     private(set) var messageActionContext = MessageActionContext()
@@ -278,6 +285,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
         let contextChanged = input.isLoadingOlder != isLoadingOlder || (input.retry == nil) != (retry == nil)
             || (input.openTask == nil) != (openTask == nil) || (input.openLanding == nil) != (openLanding == nil) || input.taskKeys != taskKeys
+            || (input.archiveLanded == nil) != (archiveLanded == nil)
             || input.diffOpener?.root != diffOpener?.root
             || input.providerInfo != providerInfo
             || input.messageActionContext.reader !== messageActionContext.reader
@@ -289,6 +297,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         loadOlder = input.loadOlder
         openTask = input.openTask
         openLanding = input.openLanding
+        archiveLanded = input.archiveLanded
         taskKeys = input.taskKeys
         diffOpener = input.diffOpener
         providerInfo = input.providerInfo

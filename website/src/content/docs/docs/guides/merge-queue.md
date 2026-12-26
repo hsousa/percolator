@@ -110,7 +110,7 @@ Percolator pauses the queue itself when it can't go on, for example when the rem
 - When the checks were [skipped](#when-a-check-is-skipped), the step says why.
 - The commits being landed are at the top. If the target branch moved since the work was last checked, its new commits are there too.
 
-When the work has landed or come back, a card in the session's conversation keeps the summary: the commits, how long it waited and was checked, or why it came back. If the command that runs after landing fails, a second card says so. **Details** on a card opens the same steps again.
+When the work has landed or come back, a card in the session's conversation keeps the summary: the commits, how long it waited and was checked, or why it came back. If the command that runs after landing fails, a second card says so. **Details** on a card opens the same steps again. **Archive Session** on the latest landed card archives the session when you're done with it.
 
 Percolator keeps the output of the project's newest 100 finished landings, up to the last 1 MB of each step. After that, Details still shows the steps and their times.
 

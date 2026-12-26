@@ -35,6 +35,7 @@ public struct AgentSurfaceInputs: Equatable, Sendable {
     /// The session's folder on its host (#851): a diff block's file under it offers Open in Diff Tab; nil while the
     /// project is unknown.
     public let workspaceRoot: String?
+    public let isArchived: Bool
 
     @MainActor
     public init(
@@ -47,6 +48,7 @@ public struct AgentSurfaceInputs: Equatable, Sendable {
         let providerBlock = ProviderAvailability.composerBlock(provider: provider, providers: store.providers)
         let project = store.projects.first { $0.id == session.projectID }
         self.activity = activity
+        isArchived = session.status == .archived
         self.wantsFocus = wantsFocus
         self.hasSurfaceFocus = hasSurfaceFocus
         limitAccountName = LimitBannerModel.accountName(for: activity.limit, in: store.accounts)

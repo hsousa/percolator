@@ -308,7 +308,7 @@ private struct AgentSurfaceHost: View, Equatable {
             spawnApprovals: store.pendingSpawnPlans.filter { $0.sessionID == sessionID },
             onAnswerSpawn: { [weak store] pending, answer in try await store?.answerSpawnPlan(pending, answer) },
             // The session's work in the merge queue (#1592): its line, and the first approval as a card, person-only.
-            mergeQueue: mergeQueue(store: store, scene: scene, sessionID: sessionID),
+            mergeQueue: mergeQueue(store: store, scene: scene, sessionID: sessionID, isArchived: inputs.isArchived),
             // A refused model (#814): the write goes to the layer it came from (`ModelProblemFix`), read when clicked.
             onFixModel: { action in
                 guard let current = store.session(sessionID), let agent = current.agents.first(where: { $0.id == agentID }),
@@ -335,9 +335,14 @@ private struct AgentSurfaceHost: View, Equatable {
         })
     }
 
-    private func mergeQueue(store: DaemonStore, scene: SceneModel, sessionID: SessionID) -> AgentMergeQueue {
+    private func mergeQueue(store: DaemonStore, scene: SceneModel, sessionID: SessionID, isArchived: Bool) -> AgentMergeQueue {
         guard store.supportsMergeQueue else { return AgentMergeQueue() }
         let actions = WorkspaceActions(store: store, scene: scene)
+        // The session as it is when clicked; asks only what the daemon refuses, as every Archive (#836).
+        let archive: @MainActor () -> Void = {
+            guard let current = store.session(sessionID) else { return }
+            Task { await actions.requestArchive(current) }
+        }
         return AgentMergeQueue(
             landing: store.queuedLanding(of: sessionID), consent: store.mergeConsent(for: sessionID),
             onAnswer: { [weak store] pending, answer in try await store?.answerMergeConsent(pending, answer) },
@@ -349,7 +354,8 @@ private struct AgentSurfaceHost: View, Equatable {
             onRemove: { actions.removeFromMergeQueue($0) },
             onKeepSession: { landing in actions.mergeQueue { try await $0.setArchiveWhenLanded(landing.sessionID, false) } },
             onShowQueue: { scene.showProjectPage($0.projectID) },
-            onLanding: { scene.mergeQueueLog = MergeQueueLogRequest($0, title: store.session(sessionID)?.name ?? "") }
+            onLanding: { scene.mergeQueueLog = MergeQueueLogRequest($0, title: store.session(sessionID)?.name ?? "") },
+            onArchive: isArchived ? nil : archive
         )
     }
 

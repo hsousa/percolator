@@ -8,6 +8,7 @@ struct MergeQueueScene: Sendable {
     let showProject: @MainActor @Sendable (ProjectID) -> Void
     let showLog: @MainActor @Sendable (MergeQueueLogRequest) -> Void
     let showError: @MainActor @Sendable (String) -> Void
+    let archive: @MainActor @Sendable (SessionID) -> Void
 }
 
 extension EnvironmentValues {
@@ -21,8 +22,9 @@ extension EnvironmentValues {
     let scene: MergeQueueScene
 
     /// What `session`'s agents show; empty on a host without merge queues.
-    func surface(of session: SessionID) -> AgentMergeQueue {
+    func surface(of session: SessionID, isArchived: Bool) -> AgentMergeQueue {
         guard store.supportsMergeQueue else { return AgentMergeQueue() }
+        let archive: @MainActor () -> Void = { [scene] in scene.archive(session) }
         return AgentMergeQueue(
             landing: store.queuedLanding(of: session), consent: store.mergeConsent(for: session),
             onAnswer: { [weak store] pending, answer in try await store?.answerMergeConsent(pending, answer) },
@@ -33,7 +35,8 @@ extension EnvironmentValues {
             onRemove: remove,
             onKeepSession: { landing in send { try await $0.setArchiveWhenLanded(landing.sessionID, false) } },
             onShowQueue: { [scene] in scene.showProject($0.projectID) },
-            onLanding: { [weak store, scene] in scene.showLog(MergeQueueLogRequest($0, title: store?.session(session)?.name ?? "")) }
+            onLanding: { [weak store, scene] in scene.showLog(MergeQueueLogRequest($0, title: store?.session(session)?.name ?? "")) },
+            onArchive: isArchived ? nil : archive
         )
     }
 

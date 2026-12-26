@@ -46,6 +46,17 @@ struct LandingCard: Equatable {
         }
     }
 
+    /// Whether `landing`'s card offers Archive Session while it is the conversation's latest (#1632): work that came back isn't
+    /// done. Nil: it has no card.
+    static func offersArchive(_ landing: LandingSummary) -> Bool? {
+        if landing.notice != nil { return true }
+        return switch landing.state {
+        case .landed: true
+        case .returned: false
+        case .waiting, .rebasing, .verifying, .pushing, .removed, nil: nil
+        }
+    }
+
     var symbol: String {
         switch kind {
         case .landed: LandingGlyph.symbol

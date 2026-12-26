@@ -39,6 +39,15 @@ struct TranscriptCellPlacement: Equatable {
         var summary: LandingSummary
     }
 
+    /// The merge queue card's Archive Session (#1632).
+    var archive: Archive?
+
+    struct Archive: Equatable {
+        var rect: CGRect
+        /// Not after a failed After Landing command: its details come first.
+        var isProminent: Bool
+    }
+
     var clips: [ClipSlot] = []
     var clipRects: [CGRect] = []
     /// Copy buttons with the code they copy.
@@ -56,6 +65,8 @@ struct TranscriptCellPlacement: Equatable {
         var retry = false
         var openTask = false
         var openLanding = false
+        /// The row whose landing card offers Archive Session (`TranscriptHostCore.archivableLanding`).
+        var archivesLanding: String?
         var taskKeys: [String: String] = [:]
         var openDiff = false
     }
@@ -79,7 +90,10 @@ struct TranscriptCellPlacement: Equatable {
             case .openInTasks(let rect, let tool):
                 if actions.openTask, let key = actions.taskKeys[tool] { placement.openTask = Keyed(rect: moved(rect), value: key) }
             case .landingDetails(let rect, let summary):
-                if actions.openLanding { placement.landing = Landing(rect: moved(rect), summary: summary) }
+                let archives = actions.archivesLanding == layout.id
+                let slots = landingSlots(moved(rect), archives: archives, opens: actions.openLanding)
+                if actions.openLanding { placement.landing = Landing(rect: slots.details, summary: summary) }
+                if archives { placement.archive = Archive(rect: slots.archive, isProminent: summary.notice == nil) }
             case .clip(let slot):
                 placement.clips.append(slot)
                 placement.clipRects.append(moved(slot.rect))
@@ -91,6 +105,16 @@ struct TranscriptCellPlacement: Equatable {
         }
         placement.chevrons = chevrons(layout, expansion: expansion, x: x)
         return placement
+    }
+
+    /// The card's button row: Details leading, Archive Session trailing with twice its width (its title is the longer); the
+    /// only one offered takes it all.
+    private static func landingSlots(_ rect: CGRect, archives: Bool, opens: Bool) -> (details: CGRect, archive: CGRect) {
+        guard archives, opens else { return (rect, rect) }
+        let gap = Double(Spacing.s)
+        let details = max((rect.width - gap) / 3, 0)
+        return (CGRect(x: rect.minX, y: rect.minY, width: details, height: rect.height),
+                CGRect(x: rect.minX + details + gap, y: rect.minY, width: max(rect.width - details - gap, 0), height: rect.height))
     }
 
     /// One rounded part of what a long-press lifts.

@@ -100,6 +100,8 @@ import SwiftUI
     /// The row a landed page left below the viewport top (#1610): the anchor until the person scrolls or toggles a row, so
     /// the page's rows above it grow upward, out of view, as their layouts land.
     var landedRowID: String?
+    /// The row of the latest landing's card when it offers Archive Session (#1632); nil: none, or that work came back.
+    private(set) var archivableLanding: String?
     /// `firstUnfoldedCall` when the load began.
     private var loadEarlierFirstCall: String?
     /// The turn the unfolded rows start inside (`foldTurns`).
@@ -348,6 +350,7 @@ import SwiftUI
         loadEarlierTask = nil  // its end is the other agent's (`agentEpoch`)
         loadEarlierFromBottom = false
         landedRowID = nil
+        archivableLanding = nil
         autoLoadPaused = false
         chainedLoads = 0
         checksNearTopOnLanding = false
@@ -434,6 +437,8 @@ import SwiftUI
         // Copy-on-write: what the change replaces, for the gaps it moves (`noteMovedGaps`).
         let before = (items: items, index: indexByID)
         let previous = change()
+        let archivable = archivableLanding
+        findArchivableLanding(diff)
         let anchor = loadEarlierAnchorIfPrepending(diff, from: current, top: loadTop) ?? resuming ?? current
         noteHoldableReply(diff)
         enteringLive.formIntersection(indexByID.keys)
@@ -475,9 +480,31 @@ import SwiftUI
         restore(anchor, eligible: previous.existed, slides: commitSlides && !diff.isFullReplace)
         reanchorLoadEarlier()
         isAdjusting = false
+        if archivable != archivableLanding {
+            // The card that loses the button is a row the change left alone.
+            let moved = IndexSet([archivable, archivableLanding].compactMap { $0.flatMap { indexByID[$0] } })
+            if !moved.isEmpty { viewport.refreshCells(moved, turning: false) }
+        }
         observeGeometry()
         if let slide {
             runFoldSlide(from: slide)
+        }
+    }
+
+    /// Looks for the latest landing only when the change could have moved it: a streamed row never scans the transcript.
+    private func findArchivableLanding(_ diff: TranscriptItemDiff) {
+        func offersArchive(_ item: TranscriptItem) -> Bool? {
+            guard case .row(.agentNotice(_, let notice)) = item else { return nil }
+            return notice.landing.flatMap(LandingCard.offersArchive)
+        }
+        let gone = archivableLanding.map { indexByID[$0] == nil } ?? false
+        guard diff.isFullReplace || gone
+            || diff.inserted.union(diff.reloaded).contains(where: { items.indices.contains($0) && offersArchive(items[$0]) != nil }) else { return }
+        archivableLanding = nil
+        for item in items.reversed() {
+            guard let offers = offersArchive(item) else { continue }
+            if offers { archivableLanding = item.id }
+            return
         }
     }
 

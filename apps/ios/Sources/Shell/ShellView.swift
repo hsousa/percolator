@@ -483,7 +483,9 @@ struct ShellView: View {
 
     /// Where the merge queue's line and page show logs and refusals.
     private func mergeQueueScene(on ref: HostRef) -> MergeQueueScene {
-        MergeQueueScene(showProject: { scene.selectedProject = $0 }, showLog: { sheet = .mergeQueueLog(ref, $0) }, showError: { actionError = $0 })
+        MergeQueueScene(
+            showProject: { scene.selectedProject = $0 }, showLog: { sheet = .mergeQueueLog(ref, $0) }, showError: { actionError = $0 },
+            archive: { IOSPaletteActions(shell: paletteShell).archive(session: $0, on: ref) })
     }
 
     /// Shows a panel tab's settings sheet (#1568); nil from a daemon too old for it.

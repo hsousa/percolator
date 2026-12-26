@@ -33,6 +33,8 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
     var openLink: ((URL) -> Void)?
     var openTask: ((String) -> Void)?
     var openLanding: ((LandingSummary) -> Void)?
+    /// Archive Session on the row it names; nil: on none.
+    var archiveLanding: LandingArchive?
     var openDiff: ((String) -> Void)?
     var taskKeys: [String: String] = [:]
     var retry: (() -> Void)?
@@ -84,6 +86,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
     private(set) var progressBars: [CompactionBarUIView] = []
     private(set) var openTaskButton: UIButton?
     private(set) var landingButton: UIButton?
+    private(set) var archiveButton: UIButton?
     private var landing: LandingSummary?
     private var openTaskKey: String?
     private(set) var openDiffButtons: [UIButton] = []
@@ -213,7 +216,8 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
     var placement: TranscriptCellPlacement {
         guard let rowLayout else { return TranscriptCellPlacement() }
         return TranscriptCellPlacement.make(rowLayout, expansion: shownExpansion, width: Double(bounds.width), actions: .init(
-            retry: retry != nil, openTask: openTask != nil, openLanding: openLanding != nil, taskKeys: taskKeys, openDiff: openDiff != nil))
+            retry: retry != nil, openTask: openTask != nil, openLanding: openLanding != nil,
+            archivesLanding: archiveLanding?.row, taskKeys: taskKeys, openDiff: openDiff != nil))
     }
 
     /// Places the native views the row's shown state reserves (hidden when it has none).
@@ -222,6 +226,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         placeRetry(placement.retry)
         placeOpenTask(placement.openTask)
         placeLanding(placement.landing)
+        placeArchive(placement.archive)
         placeOpenDiffs(placement.openDiffs)
         place(&spinners, at: placement.spinners, make: GlyphSpinnerUIView.init) { [traitCollection, reduceMotion] view in
             view.arc.update(color: UIColor.secondaryLabel.resolvedColor(with: traitCollection).cgColor, reduceMotion: reduceMotion)
@@ -297,7 +302,28 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         button.frame = CGRect(x: placement.rect.minX, y: placement.rect.midY - size.height / 2, width: size.width, height: size.height)
     }
 
-    /// The merge queue card's Details (#1607): as wide as the card, a finger tall.
+    /// The merge queue card's Archive Session (#1632), trailing, a finger tall.
+    private func placeArchive(_ placement: TranscriptCellPlacement.Archive?) {
+        guard let placement else {
+            archiveButton?.isHidden = true
+            return
+        }
+        let button = archiveButton ?? {
+            let button = UIButton(primaryAction: UIAction { [weak self] _ in self?.archiveLanding?.perform() })
+            button.accessibilityIdentifier = "landing-archive"
+            contentView.addSubview(button)
+            archiveButton = button
+            return button
+        }()
+        var configuration = placement.isProminent ? UIButton.Configuration.borderedProminent() : .bordered()
+        configuration.title = String(localized: "Archive Session", bundle: .module)
+        configuration.titleLineBreakMode = .byTruncatingTail
+        button.configuration = configuration
+        button.isHidden = false
+        button.frame = placement.rect
+    }
+
+    /// The merge queue card's Details (#1607): as wide as the card, or beside Archive Session; a finger tall.
     private func placeLanding(_ placement: TranscriptCellPlacement.Landing?) {
         landing = placement?.summary
         guard let placement else {
@@ -307,6 +333,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         let button = landingButton ?? {
             var configuration = UIButton.Configuration.bordered()
             configuration.title = String(localized: "Details", bundle: .module)
+            configuration.titleLineBreakMode = .byTruncatingTail
             let button = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in
                 if let landing = self?.landing { self?.openLanding?(landing) }
             })
@@ -664,6 +691,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         if let retryButton, !retryButton.isHidden { views.append(retryButton) }
         if let openTaskButton, !openTaskButton.isHidden { views.append(openTaskButton) }
         if let landingButton, !landingButton.isHidden { views.append(landingButton) }
+        if let archiveButton, !archiveButton.isHidden { views.append(archiveButton) }
         if let host = attachmentHost, !host.view.isHidden { views.append(host.view) }
         views += openDiffButtons.filter { !$0.isHidden } as [UIView]
         views += copyButtons.filter { !$0.isHidden } as [UIView]

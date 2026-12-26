@@ -202,6 +202,9 @@ final class MergeQueueUITests: PercolatorUITestCase {
         // Closes the commits and the sheet.
         app.typeKey(.escape, modifierFlags: [])
         waitUntilGone("merge-queue-log")
+        // #1632: the card archives the session, asking nothing.
+        element("landing-archive").click()
+        XCTAssertTrue(element("session-row-feature").waitForNonExistence(timeout: 20), "the card's Archive Session archived nothing")
     }
 
     /// The project page pauses and resumes; Remove from Queue and Archive takes the work out: nothing is pushed.

@@ -161,6 +161,67 @@ actor AttemptLog {
         return branch
     }
 
+    // MARK: Agents (#1621)
+
+    private static func agent(titled title: String?, in r: Rig) async throws -> (SessionID, AgentID) {
+        let session = try await r.f.manager.createSession(SessionCreateParams(projectID: r.project.id, name: "typed", workspace: .root)).session
+        try await r.f.store.updateSession(session.id) { $0.agents[0].title = title }
+        return (session.id, session.agents[0].id)
+    }
+
+    @Test func anAgentsExcerptIsReplacedByAGeneratedTitleAndTheSessionKeepsItsName() async throws {
+        let r = try await Rig()
+        defer { r.f.temp.remove() }
+        let prompt = "fix the flaky sync"
+        let (session, agent) = try await Self.agent(titled: SessionManager.agentTitle(from: prompt), in: r)
+        await r.namer.start(agent: agent, prompt: prompt)
+        await r.namer.waitForIdle()
+        let stored = try await r.stored(session)
+        #expect(stored.agents[0].title == "Fix It" && stored.agents[0].name == nil && stored.name == "typed")
+        #expect(await r.generator.calls.map(\.task) == [prompt])
+    }
+
+    @Test func aTitleThatChangedMeanwhileWins() async throws {
+        let r = try await Rig(gated: true)
+        defer { r.f.temp.remove() }
+        let prompt = "fix the flaky sync"
+        let (session, agent) = try await Self.agent(titled: SessionManager.agentTitle(from: prompt), in: r)
+        await r.namer.start(agent: agent, prompt: prompt)
+        await r.generator.waitForCalls()
+        try await r.f.store.updateSession(session) { $0.agents[0].title = "Another" }
+        await r.generator.release()
+        await r.namer.waitForIdle()
+        #expect(try await r.stored(session).agents[0].title == "Another")
+    }
+
+    @Test func noAnswerABareCommandOrNamingOffKeepsTheExcerpt() async throws {
+        for (prompt, reply, config) in [
+            ("fix the flaky sync", nil, nil), ("/ptr:issue 596", Self.fixIt, nil),
+            ("fix the flaky sync", Self.fixIt, #"{"sessions": {"autoName": {"enabled": false}}}"#),
+        ] as [(String, GeneratedName?, String?)] {
+            let r = try await Rig(reply: reply, localConfig: config)
+            let excerpt = SessionManager.agentTitle(from: prompt)
+            let (session, agent) = try await Self.agent(titled: excerpt, in: r)
+            await r.namer.start(agent: agent, prompt: prompt)
+            await r.namer.waitForIdle()
+            #expect(try await r.stored(session).agents[0].title == excerpt, "\(prompt)")
+            #expect(await r.generator.calls.isEmpty == (reply != nil))
+            r.f.temp.remove()
+        }
+    }
+
+    /// The session's first agent is about the same prompt: one naming names both.
+    @Test func aSessionsGeneratedNameNamesTheAgentStillCalledLikeIt() async throws {
+        let r = try await Rig()
+        defer { r.f.temp.remove() }
+        let session = try await r.pendingSession()
+        try await r.f.store.updateSession(session.id) { $0.agents[0].title = $0.name }
+        await r.namer.start(session: session.id, prompt: "fix the flaky sync", match: nil, renameBranch: false)
+        await r.namer.waitForIdle()
+        #expect(try await r.stored(session.id).agents[0].title == "Fix It")
+        #expect(await r.generator.calls.count == 1)
+    }
+
     // MARK: Applying the name
 
     @Test(.timeLimit(.minutes(1)))

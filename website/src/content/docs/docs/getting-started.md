@@ -62,7 +62,7 @@ To use another provider or account, pick it at the top of the settings chip's me
 A session window has three regions.
 
 - **Main.** The agent's transcript and the message box. This is where you read what the agent did, answer its questions and approve what it asks to run.
-- **Side.** Diff, Files, Tasks, browser, simulator and preview tabs open here. Toggle it with Toggle Side Region (`⌥⌘S`).
+- **Side.** Diff, Files, Tasks, browser, simulator and preview tabs open here, and so does an agent that another agent adds. Toggle it with Toggle Side Region (`⌥⌘S`).
 - **Bottom.** Terminals open here. Toggle it with Toggle Bottom Region (`⌘J`).
 
 The sidebar lists your projects and sessions, under the name of the Mac they are on. To keep many projects apart, put them in [spaces](/percolator/docs/guides/sessions-and-worktrees/#spaces). Hide or show it with Hide Sidebar in the View menu (`⌃⌘S`) or the button above it.

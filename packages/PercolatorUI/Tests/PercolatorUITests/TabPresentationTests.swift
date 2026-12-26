@@ -36,8 +36,8 @@ import Testing
         #expect(!tasks.isExited)
     }
 
-    /// #1454: the provider's mark at rest, the agent's own state otherwise; a neighbour's never shows.
-    @Test func anAgentsTabShowsItsMarkOrItsState() {
+    /// #1454, #1621: always the provider's mark, with the agent's own state beside it; a neighbour's never shows.
+    @Test func anAgentsTabShowsItsMarkAndItsState() {
         var session = Self.session()
         let agent = session.agents[0].id
         session.agents.append(Agent(id: AgentID(host: Self.host, local: "b"), conversationID: nil, previousConversationIDs: [], turn: .running))
@@ -47,6 +47,7 @@ import Testing
         #expect(tab(agent).state == nil && tab(agent).stateText == nil)
         #expect(tab(agent).providerIcon == ProviderIcon.icon(for: claude))
         #expect(tab(session.agents[1].id).state == .working && tab(session.agents[1].id).stateText == "Working")
+        #expect(tab(session.agents[1].id).providerIcon == ProviderIcon.icon(for: claude), "a state never hides the mark")
         session.agents[0].unread = true
         #expect(tab(agent).state == .unread)
         #expect(TabPresentation(surface: .agent(agent), session: session).providerIcon == nil, "not reported yet: the plain symbol")

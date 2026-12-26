@@ -55,7 +55,7 @@ struct UnavailableContext: ToolContext {
     func planSessions(summary: String, mode: SpawnPlanMode, items: [SpawnPlanDraftItem]) async throws -> SpawnPlan { throw ToolError(message) }
     func listSessions() async throws -> SessionDigests { throw ToolError(message) }
     func sendSession(to: String?, agent: String?, text: String) async throws -> SessionSent { throw ToolError(message) }
-    func addAgent(prompt: String, provider: String?, model: String?, effort: String?, completion: String?) async throws -> AddedAgent { throw ToolError(message) }
+    func addAgent(prompt: String, name: String?, provider: String?, model: String?, effort: String?, completion: String?) async throws -> AddedAgent { throw ToolError(message) }
     func closeAgent(_ id: String, stopWork: Bool) async throws { throw ToolError(message) }
     func stopSession(_ id: String) async throws { throw ToolError(message) }
     func archiveSession(_ id: String) async throws -> ArchivedSession { throw ToolError(message) }

@@ -272,7 +272,7 @@ extension ToolSummary {
             .map { oneLine(String($0), limit: PercolatorArguments.longLimit) }
         switch tool {
         case .agentCreate:
-            return prompt.map { String(localized: "Asked for an agent: \($0)", bundle: #bundle) } ?? String(localized: "Asked for an agent", bundle: #bundle)
+            return (arguments.long("name") ?? prompt).map { String(localized: "Asked for an agent: \($0)", bundle: #bundle) } ?? String(localized: "Asked for an agent", bundle: #bundle)
         case .agentClose:
             return agent.map { String(localized: "Closed agent \($0)", bundle: #bundle) } ?? String(localized: "Closed an agent", bundle: #bundle)
         case .sessionRename:

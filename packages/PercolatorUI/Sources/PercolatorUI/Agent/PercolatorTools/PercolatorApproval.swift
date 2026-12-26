@@ -283,7 +283,7 @@ struct PercolatorApproval {
         case .sessionSend: [session, agent, Field("text", String(localized: "Message", bundle: #bundle), .text)]
         case .sessionStop, .sessionArchive: [session]
         case .agentCreate:
-            [Field("provider", String(localized: "Provider", bundle: #bundle)), Field("model", String(localized: "Model", bundle: #bundle)),
+            [Field("name", String(localized: "Name", bundle: #bundle)), Field("provider", String(localized: "Provider", bundle: #bundle)), Field("model", String(localized: "Model", bundle: #bundle)),
              Field("effort", String(localized: "Effort", bundle: #bundle)),
              Field("completion", String(localized: "Report back", bundle: #bundle), .text),
              Field("prompt", String(localized: "Prompt", bundle: #bundle), .text)]

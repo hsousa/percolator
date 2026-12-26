@@ -1,0 +1,1 @@
+NEW: An agent added by another agent opens in the side region, next to it. (#1620)

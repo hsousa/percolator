@@ -12,6 +12,9 @@ protocol SessionNaming: Sendable {
     /// A turn of `agent` ended successfully while the session carries a re-title marker (#303): try to name it again from
     /// the conversation (#612). Returns at once; the attempt runs in a task of its own.
     func retitle(session: SessionID, agent: AgentID) async
+    /// `agent`'s conversation started with `prompt`, whose excerpt is its automatic name for now (#1621): generate a better
+    /// one. Returns at once.
+    func start(agent: AgentID, prompt: String) async
 }
 
 extension SessionNaming {
@@ -329,7 +332,8 @@ extension SessionManager {
         let timestamp = now()
         var agent = Agent(id: params.agentID ?? AgentID(host: hostID), conversationID: nil, previousConversationIDs: [], provider: provider, accountID: accountID)
         agent.settings = settings
-        agent.title = naming.prompt.flatMap(Self.agentTitle(from:))
+        // The session's placeholder, when a generated name will replace both (`rename`): one naming, not two.
+        agent.title = naming.prompt.flatMap(Self.agentTitle(from:)).map { naming.autoNaming ? naming.name : $0 }
         var session = Session(
             id: sessionID,
             projectID: project.id,
@@ -429,6 +433,8 @@ extension SessionManager {
             var generatedBranch = false
             if case .worktree(_, _, _?, true) = workspace { generatedBranch = !typedBranch }
             await namer?.start(session: session.id, prompt: prompt, match: naming.match, renameBranch: generatedBranch)
+        } else if let prompt = naming.prompt, params.autoName != false {
+            await namer?.start(agent: agent.id, prompt: prompt)
         }
         await agents.refreshProviders()
         return SessionCreated(session: await store.session(session.id) ?? session, promptError: promptError)

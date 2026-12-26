@@ -271,11 +271,16 @@ public struct SessionSpawnParams: Codable, Hashable, Sendable {
     /// Add an agent to the asking session, sharing its checkout, instead of starting a session (227, #1454, ADR 0056): `base`,
     /// `projectRoot` and `projectID` are refused with it.
     public var asAgent: Bool?
+    /// What the added agent is for, in a few words (246, #1621): its automatic name. Only with `asAgent`; malformed or
+    /// blank decodes nil.
+    public var name: String?
 
     public init(
         sessionID: SessionID, prompt: String, base: String? = nil, projectRoot: Bool? = nil, provider: ProviderID? = nil,
-        model: String? = nil, effort: String? = nil, completion: String? = nil, projectID: ProjectID? = nil, asAgent: Bool? = nil
+        model: String? = nil, effort: String? = nil, completion: String? = nil, projectID: ProjectID? = nil, asAgent: Bool? = nil,
+        name: String? = nil
     ) {
+        self.name = name
         self.asAgent = asAgent
         self.projectID = projectID
         self.sessionID = sessionID
@@ -288,7 +293,7 @@ public struct SessionSpawnParams: Codable, Hashable, Sendable {
         self.completion = completion
     }
 
-    private enum CodingKeys: String, CodingKey { case sessionID, prompt, base, projectRoot, provider, model, effort, completion, projectID, asAgent }
+    private enum CodingKeys: String, CodingKey { case sessionID, prompt, base, projectRoot, provider, model, effort, completion, projectID, asAgent, name }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -302,6 +307,7 @@ public struct SessionSpawnParams: Codable, Hashable, Sendable {
         completion = (try? container.decodeIfPresent(String.self, forKey: .completion)).flatMap { $0.isEmpty ? nil : $0 }
         projectID = try container.decodeIfPresent(ProjectID.self, forKey: .projectID)
         asAgent = try container.decodeIfPresent(Bool.self, forKey: .asAgent)
+        name = (try? container.decodeIfPresent(String.self, forKey: .name)).flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 

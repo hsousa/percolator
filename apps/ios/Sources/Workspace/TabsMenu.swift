@@ -148,12 +148,10 @@ private struct TitleLabel: View {
             .onGeometryChange(for: Double.self) { $0.frame(in: .global).midX } action: { midX = $0 }
     }
 
-    /// An agent's state, else its provider's mark (#1454), as its tab shows on the Mac; a terminal's program
+    /// An agent's provider's mark (its state follows the title, #1621), as its tab shows on the Mac; a terminal's program
     /// (#1394), any other tab its symbol.
     @ViewBuilder private func icon(of row: WorkspacePresentation.Row) -> some View {
-        if let state = row.state {
-            StatusGlyph(state)
-        } else if let icon = row.programIcon {
+        if let icon = row.programIcon {
             ProgramIconView(icon: icon, size: 16)
         } else if let icon = row.providerIcon {
             ProviderMark(icon: icon, tinted: true)
@@ -168,6 +166,7 @@ private struct TitleLabel: View {
                 if let row {
                     TabLoadingIcon(isLoading: isLoading, color: .primary) { icon(of: row) }
                     Text(verbatim: row.title).lineLimit(1)
+                    if let state = row.state { StatusGlyph(state) }
                 } else {
                     Text("Tabs")
                 }

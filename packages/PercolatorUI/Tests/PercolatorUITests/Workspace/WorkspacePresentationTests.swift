@@ -562,14 +562,14 @@ import Testing
             providers: [ProviderInfo(id: .claude, displayName: "Claude", available: true)], now: Date(timeIntervalSince1970: 0))
     }
 
-    /// Each agent's tab says its own state, under its name and to VoiceOver; at rest it shows its provider's mark.
-    @Test func anAgentsTabSaysItsOwnStateAndRestsOnItsProvidersMark() throws {
+    /// Each agent's tab says its own state, under its name and to VoiceOver, and always shows its provider's mark.
+    @Test func anAgentsTabSaysItsOwnStateBesideItsProvidersMark() throws {
         var working = Agent(id: Self.core, conversationID: nil, previousConversationIDs: [])
         working.turn = .running
         let idle = Agent(id: Self.second, conversationID: nil, previousConversationIDs: [])
         let p = Self.agents([working, idle], layout: SessionLayout(main: [.agent(Self.core), .agent(Self.second)]))
         let first = try #require(p.row(for: .agent(Self.core))), second = try #require(p.row(for: .agent(Self.second)))
-        #expect(first.state == .working)
+        #expect(first.state == .working && first.providerIcon != nil)
         #expect(first.detail == "Working")
         #expect(p.titleAccessibilityLabel(for: nil) == "Tabs, \(first.title), Working")
         #expect(second.state == nil && second.detail == nil)

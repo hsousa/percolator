@@ -1,0 +1,1 @@
+NEW: Agent tabs always show their provider's icon, with the agent's state after a short generated title. (#1621)

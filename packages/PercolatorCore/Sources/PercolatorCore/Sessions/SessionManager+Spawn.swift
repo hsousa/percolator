@@ -63,6 +63,8 @@ extension SessionManager {
         var project: ProjectID
         /// An agent in the parent itself, not a session (#1454).
         var asAgent = false
+        /// The added agent's automatic name (#1621), cleaned; nil: from its prompt.
+        var name: String?
 
         var workspace: SpawnWorkspaceKind { asAgent ? .session : root ? .root : .worktree }
         /// The project as a plan item stores it: nil for the parent's own.
@@ -94,6 +96,10 @@ extension SessionManager {
         guard !asAgent || (params.base == nil && params.projectRoot == nil && params.projectID == nil) else {
             throw ProtocolError(code: .invalidRequest, message: "An agent works in this session's checkout: it takes no project, base or project root")
         }
+        let name = params.name.map(DeviceName.cleaned).flatMap { $0.isEmpty ? nil : $0 }
+        guard asAgent || name == nil else {
+            throw ProtocolError(code: .invalidRequest, message: "Only an added agent takes a name: a session is named from its prompt")
+        }
         let parent = try await spawningParent(params.sessionID, asker: agentID, forAgents: asAgent)
         let starter = parent.starter(agentID)
         let target = params.projectID ?? parent.projectID
@@ -109,7 +115,7 @@ extension SessionManager {
         }
         return SpawnRequest(
             params: params, parent: parent, starter: starter, prompt: prompt, completion: completion, root: root, base: base,
-            provider: params.provider, settings: settings, project: target, asAgent: asAgent
+            provider: params.provider, settings: settings, project: target, asAgent: asAgent, name: name
         )
     }
 

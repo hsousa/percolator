@@ -52,7 +52,7 @@ actor FakeToolContext: ToolContext {
         case plan(summary: String, mode: SpawnPlanMode, items: [SpawnPlanDraftItem])
         case list
         case send(to: String?, agent: String? = nil, text: String)
-        case addAgent(prompt: String, provider: String? = nil, model: String? = nil, effort: String? = nil, completion: String? = nil)
+        case addAgent(prompt: String, name: String? = nil, provider: String? = nil, model: String? = nil, effort: String? = nil, completion: String? = nil)
         case closeAgent(String, stopWork: Bool)
         case stop(String)
         case archive(String)
@@ -251,8 +251,8 @@ actor FakeToolContext: ToolContext {
 
     func answerAdds(with answer: AddedAgent) { addAnswer = answer }
 
-    func addAgent(prompt: String, provider: String?, model: String?, effort: String?, completion: String?) async throws -> AddedAgent {
-        workspaceCalls.append(.addAgent(prompt: prompt, provider: provider, model: model, effort: effort, completion: completion))
+    func addAgent(prompt: String, name: String?, provider: String?, model: String?, effort: String?, completion: String?) async throws -> AddedAgent {
+        workspaceCalls.append(.addAgent(prompt: prompt, name: name, provider: provider, model: model, effort: effort, completion: completion))
         if let failure { throw failure }
         return addAnswer
     }

@@ -13,10 +13,14 @@ actor RecordingNamer: SessionNaming {
     }
 
     private(set) var calls: [Call] = []
+    /// The prompts agents were to be named from (#1621).
+    private(set) var agentPrompts: [String] = []
 
     func start(session: SessionID, prompt: String, match: ReferenceMatch?, renameBranch: Bool) async {
         calls.append(Call(session: session, prompt: prompt, match: match, renameBranch: renameBranch))
     }
+
+    func start(agent: AgentID, prompt: String) async { agentPrompts.append(prompt) }
 }
 
 @Suite(.timeLimit(.minutes(1))) struct SessionCreatePromptTests {

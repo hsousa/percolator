@@ -37,10 +37,26 @@ extension SessionLayout {
         return regions.contains(surface.defaultRegion) ? surface.defaultRegion : regions.first
     }
 
+    /// Where the tab of an agent added by another agent opens (#1620): beside the other added ones, where the person keeps
+    /// those (side if it holds some), else side. `added`: those agents.
+    func openingRegion(forAddedAgentBeside added: Set<AgentID>) -> LayoutRegion {
+        let regions = LayoutRegion.allCases.filter { region in added.contains { surfaces(in: region).contains(.agent($0)) } }
+        return regions.contains(.side) ? .side : regions.first ?? .side
+    }
+
     /// The region an agent's open of the new tab `surface` should name (#666): none while the session already shows tabs
     /// of its kind, so the new one joins them where the person put them (an agent naming main every call kept pulling
     /// pages out of the side region); else what it named.
     public func region(forAgentOpening surface: Surface, named: LayoutRegion?) -> LayoutRegion? {
         siblingRegion(for: surface) == nil ? named : nil
+    }
+}
+
+extension Session {
+    /// Where `agent`'s tab opens (#1620): the person's agents in main, one added by another agent beside the transcript.
+    public func openingRegion(forAgent agent: AgentID) -> LayoutRegion {
+        guard agents.first(where: { $0.id == agent })?.addedBy != nil else { return Surface.agent(agent).defaultRegion }
+        let added = agents.filter { $0.addedBy != nil && $0.id != agent }.map(\.id)
+        return effectiveLayout.openingRegion(forAddedAgentBeside: Set(added))
     }
 }

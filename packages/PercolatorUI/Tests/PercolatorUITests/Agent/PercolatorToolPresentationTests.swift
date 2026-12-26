@@ -107,9 +107,9 @@ import Testing
     }
 
     @Test func theAgentToolsShowWhatTheyAskFor() {
-        let create = Self.card("agent_create", ["prompt": .string("go"), "provider": .string("codex"), "completion": .string("findings")])
+        let create = Self.card("agent_create", ["prompt": .string("go"), "name": .string("Reviewer"), "provider": .string("codex"), "completion": .string("findings")])
         #expect(create.question == "Allow an agent to be added to this session?")
-        #expect(create.body == "Provider: codex\nReport back:\n  findings\nPrompt:\n  go")
+        #expect(create.body == "Name: Reviewer\nProvider: codex\nReport back:\n  findings\nPrompt:\n  go")
         #expect(Self.card("agent_close", ["agent": .string("mac:a"), "stop_work": .bool(true)]).body == "Agent: mac:a\nStop its work: yes")
         #expect(Self.card("session_send", ["agent": .string("mac:a"), "text": .string("hi")]).body == "Agent: mac:a\nMessage:\n  hi")
         let plan = Self.card("session_plan", ["sessions": .array([.object(["title": .string("t"), "purpose": .string("p"), "agent": .bool(true)])])])
@@ -360,6 +360,7 @@ import Testing
         ("session_plan", ["sessions": .array([.object(["agent": .bool(true)]), .object([:])])], "Planned 2 sessions and agents"),
         ("session_send", ["session": .string("mac:s2"), "agent": .string("mac:a2")], "Sent a message to mac:a2"),
         ("agent_create", ["prompt": .string("Review it\nmore")], "Asked for an agent: Review it"),
+        ("agent_create", ["prompt": .string("Review it"), "name": .string("Reviewer")], "Asked for an agent: Reviewer"),
         ("agent_create", [:], "Asked for an agent"),
         ("agent_close", ["agent": .string("mac:a2")], "Closed agent mac:a2"),
         ("agent_close", [:], "Closed an agent"),

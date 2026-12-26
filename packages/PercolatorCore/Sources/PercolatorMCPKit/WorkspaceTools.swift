@@ -455,7 +455,7 @@ public enum WorkspaceTools {
             The person decides: an agent your approved plan covers (session_plan with `agent: true`; same provider and model) \
             starts at once; otherwise the request waits for the person and the answer comes in a later turn of yours (the call \
             itself never waits). `prompt` is its whole task, written so it needs no other context: it knows nothing of your \
-            conversation. `provider` picks another agent (default: yours); `model` and `effort` default to the host's, not \
+            conversation. `name` says in 2 to 4 words what it is for ("Image generation"): the person tells the tabs apart by it. `provider` picks another agent (default: yours); `model` and `effort` default to the host's, not \
             yours; its permissions are never looser than yours. `completion` is what you want back when it is done: it puts it \
             in its `session_report`, which reaches you. You also hear when it needs the person or crashes; to tell it more use \
             `session_send` with its `agent` id, and `agent_close` when you are done with it. It can't add agents or create \
@@ -463,6 +463,7 @@ public enum WorkspaceTools {
             """,
         inputSchema: SimulatorTools.schema([
             "prompt": .object(["type": .string("string"), "description": .string("The task for the new agent.")]),
+            "name": .object(["type": .string("string"), "description": .string("What the agent is for, in 2 to 4 words, e.g. Image generation: its tab's name (default: made from the prompt).")]),
             "provider": .object(["type": .string("string"), "description": .string("Agent provider id, e.g. claude or codex (default: yours).")]),
             "model": .object(["type": .string("string"), "description": .string("Model for the new agent (default: the host default, not yours).")]),
             "effort": .object(["type": .string("string"), "description": .string("Effort level for the new agent, as the provider lists them, e.g. low, medium, high.")]),
@@ -472,10 +473,10 @@ public enum WorkspaceTools {
             ]),
         ], required: ["prompt"])
     ) { arguments, context in
-        let args = try Arguments(arguments, allowed: ["prompt", "provider", "model", "effort", "completion"])
+        let args = try Arguments(arguments, allowed: ["prompt", "name", "provider", "model", "effort", "completion"])
         let added = try await context.addAgent(
-            prompt: try spawnPrompt(args), provider: try oneLine("provider", args), model: try oneLine("model", args),
-            effort: try oneLine("effort", args), completion: try spawnCompletion(args))
+            prompt: try spawnPrompt(args), name: try oneLine("name", args), provider: try oneLine("provider", args),
+            model: try oneLine("model", args), effort: try oneLine("effort", args), completion: try spawnCompletion(args))
         switch added {
         case let .created(id, name, problem):
             let named = name.map { " \"\(SimulatorFormat.sanitized($0, max: 200))\"" } ?? ""

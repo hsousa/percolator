@@ -35,6 +35,8 @@ actor SessionNamer: SessionNaming {
     /// Test seam: sees every rename the namer tries, before it is tried.
     private let onAttempt: (@Sendable (SessionRenameParams) async -> Void)?
     private var tasks: [SessionID: (token: UUID, task: Task<Void, Never>)] = [:]
+    /// Agents being named (#1621), apart from their session's slot.
+    private var agentTasks: [AgentID: (token: UUID, task: Task<Void, Never>)] = [:]
     /// A turn end that found the session's slot taken (#582): its re-title runs once the slot frees.
     private var retitlesWanted: [SessionID: AgentID] = [:]
     private var stopped = false
@@ -77,14 +79,14 @@ actor SessionNamer: SessionNaming {
     /// start's `reconcile`.
     func shutdown() async {
         stopped = true
-        let running = tasks.values.map(\.task)
+        let running = tasks.values.map(\.task) + agentTasks.values.map(\.task)
         for task in running { task.cancel() }
         for task in running { await task.value }
     }
 
     /// Waits for every naming started so far (tests).
     func waitForIdle() async {
-        while let task = tasks.values.first?.task { await task.value }
+        while let task = tasks.values.first?.task ?? agentTasks.values.first?.task { await task.value }
     }
 
     /// The task's last step: a replaced task leaves `namePending` to its replacement; otherwise (shutdown included) it is
@@ -191,6 +193,34 @@ actor SessionNamer: SessionNaming {
         guard !Task.isCancelled, let title = await manager.branchFallbackTitle(for: session, prompt: prompt), !Task.isCancelled else { return }
         Self.logger.info("\(session, privacy: .public) named from its branch")
         await applyName(session, title: title, branch: nil, using: rename)
+    }
+
+    // MARK: Agents (#1621)
+
+    /// Names an agent from the prompt its conversation started with; a second start for it replaces the first. No answer
+    /// leaves the excerpt, silently.
+    func start(agent: AgentID, prompt: String) {
+        guard !stopped else { return }
+        agentTasks[agent]?.task.cancel()
+        let token = UUID()
+        agentTasks[agent] = (token, Task {
+            await self.name(agent, prompt: prompt)
+            if self.agentTasks[agent]?.token == token { self.agentTasks[agent] = nil }
+        })
+    }
+
+    private func name(_ agent: AgentID, prompt: String) async {
+        guard let context = await manager.agentNamingContext(for: agent, prompt: prompt) else { return }
+        let models = context.limited ? context.autoName.models.filter(OnDeviceNameGenerator.handles) : context.autoName.models
+        let text = NameNormalizer.withoutAttachmentTokens(prompt)
+        let task = NameNormalizer.withoutLeadingCommand(text)
+        // A command alone, or with only an issue number, says it better itself ("Issue 596") than a guess would.
+        guard !task.isEmpty, !(text.hasPrefix("/") && NameNormalizer.isBareReference(task)) else { return }
+        let generated = await generate(task: task, models: models, context: context) { answer in
+            NameNormalizer.isAcceptableName(answer.title, subject: task) ? answer : nil
+        }
+        guard let generated, !Task.isCancelled else { return }
+        await manager.applyGeneratedTitle(generated.title, to: agent, prompt: prompt)
     }
 
     // MARK: Re-title (#303)

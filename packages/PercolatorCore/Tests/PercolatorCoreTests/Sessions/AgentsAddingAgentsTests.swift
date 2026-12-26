@@ -15,14 +15,14 @@ import PercolatorProtocol
         func agent(_ id: AgentID) async throws -> Agent { try #require(try await now().ownedAgents.first { $0.id == id }) }
         func edit(_ change: @escaping @Sendable (inout Session) -> Void) async throws { try await f.store.updateSession(session.id, change) }
         func spawn(_ prompt: String = "review the diff", from asker: AgentID? = nil, in place: SessionID? = nil, provider: ProviderID? = nil,
-                   model: String? = nil, completion: String? = nil, asAgent: Bool? = true) async throws -> SpawnOutcome {
+                   model: String? = nil, completion: String? = nil, asAgent: Bool? = true, name: String? = nil) async throws -> SpawnOutcome {
             try await f.manager.spawnSession(SessionSpawnParams(
                 sessionID: place ?? session.id, prompt: prompt, projectRoot: asAgent == true ? nil : true, provider: provider, model: model,
-                completion: completion, asAgent: asAgent), agent: asker ?? adder)
+                completion: completion, asAgent: asAgent, name: name), agent: asker ?? adder)
         }
         /// An agent the first one added.
-        func add(_ prompt: String = "review the diff", from asker: AgentID? = nil, completion: String? = nil) async throws -> AgentID {
-            guard case .created(let created) = try await spawn(prompt, from: asker, completion: completion) else { throw CocoaError(.featureUnsupported) }
+        func add(_ prompt: String = "review the diff", from asker: AgentID? = nil, completion: String? = nil, name: String? = nil) async throws -> AgentID {
+            guard case .created(let created) = try await spawn(prompt, from: asker, completion: completion, name: name) else { throw CocoaError(.featureUnsupported) }
             return try #require(created.agentID)
         }
         func report(_ agent: AgentID, _ summary: String, _ state: SessionOutcomeState = .done) async throws {
@@ -65,12 +65,58 @@ import PercolatorProtocol
         let added = try await r.add(completion: "the findings")
         let agent = try await r.agent(added)
         #expect(agent.addedBy == r.adder && agent.promptedAt == nil && agent.title?.isEmpty == false)
-        #expect(try await r.now().effectiveLayout.main.contains(.agent(added)))
+        #expect(try await r.now().effectiveLayout.side == [.agent(added)])
         #expect(try await r.now().defaultAgent?.id == r.adder, "its turn never makes it the one that takes what names nobody")
         #expect(await r.f.allSessions().count == 1, "no new session")
         let line = try #require(try await r.f.fake.waitForStdinLine(containing: "review the diff"))
         #expect(line.contains("it reaches the agent that added you") && line.contains("the findings"))
         #expect(agent.title?.contains("Percolator") == false)
+        await r.finish()
+    }
+
+    /// #1620: beside the transcript, which stays where it is; the next ones follow where the person put the first.
+    @Test func addedAgentsOpenInTheSideRegionOrWhereThePersonKeepsThem() async throws {
+        let r = try await rig(launches: 3)
+        #expect(r.session.layout == nil)
+        let first = try await r.add()
+        var layout = try await r.now().effectiveLayout
+        #expect(layout.main == [.agent(r.adder)] && layout.side == [.agent(first)] && !layout.sideCollapsed)
+        try await r.f.store.applyLayout(.setCollapsed(.side, true), to: r.session.id)
+        let second = try await r.add()
+        layout = try await r.now().effectiveLayout
+        #expect(layout.side == [.agent(first), .agent(second)] && !layout.sideCollapsed)
+        for agent in [first, second] { try await r.f.store.applyLayout(.moveTab(.agent(agent), to: .bottom, at: nil), to: r.session.id) }
+        let third = try await r.add()
+        layout = try await r.now().effectiveLayout
+        #expect(layout.side.isEmpty && layout.bottom == [.agent(first), .agent(second), .agent(third)] && !layout.bottomCollapsed)
+        await r.finish()
+    }
+
+    @Test func closingTheOnlySideAgentCollapsesTheRegionAndReopeningShowsItThere() async throws {
+        let r = try await rig(launches: 1)
+        let added = try await r.add()
+        _ = try await r.f.manager.closeAgent(AgentCloseParams(agentID: added, force: true), by: r.adder)
+        let closed = try await r.now().effectiveLayout
+        #expect(closed.main == [.agent(r.adder)] && closed.side.isEmpty && closed.sideCollapsed)
+        _ = try await r.f.manager.reopenAgent(AgentTarget(agentID: added))
+        let back = try await r.now().effectiveLayout
+        #expect(back.side == [.agent(added)] && !back.sideCollapsed)
+        await r.finish()
+    }
+
+    /// #1621: the adder's word for what it is for is its automatic name, on the person's card too.
+    @Test func anAddedAgentTakesTheNameItsAdderGivesIt() async throws {
+        let r = try await rig(allow: false, launches: 2)
+        let namer = RecordingNamer()
+        await r.f.manager.setNamer(namer)
+        _ = try await r.spawn("You only generate images", name: " Image\ngeneration ")
+        let plan = try #require(try await r.now().plan)
+        #expect(plan.items.map(\.title) == [DeviceName.cleaned(" Image\ngeneration ")])
+        try await r.f.manager.answerPlan(SpawnPlanAnswerParams(sessionID: r.session.id, planID: plan.id, answer: .allow))
+        let added = try #require(try await r.now().agents.last)
+        #expect(added.title == DeviceName.cleaned(" Image\ngeneration ") && added.name == nil)
+        #expect(await namer.agentPrompts.isEmpty, "a given name needs no other")
+        #expect(await code { try await r.spawn("work", asAgent: nil, name: "x") } == .invalidRequest, "a session takes none")
         await r.finish()
     }
 

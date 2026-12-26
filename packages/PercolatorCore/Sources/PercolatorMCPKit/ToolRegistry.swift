@@ -52,7 +52,7 @@ public protocol ToolContext: Sendable {
     /// Never resent after a lost connection: the first request may have been delivered.
     func sendSession(to: String?, agent: String?, text: String) async throws -> SessionSent
     /// `session.spawn` `asAgent` (#1454): asks for an agent in this session. Never resent, as `spawnSession`.
-    func addAgent(prompt: String, provider: String?, model: String?, effort: String?, completion: String?) async throws -> AddedAgent
+    func addAgent(prompt: String, name: String?, provider: String?, model: String?, effort: String?, completion: String?) async throws -> AddedAgent
     /// `agent.close` (#1454) of an agent this one added; `stopWork` also while it works. Never resent.
     func closeAgent(_ id: String, stopWork: Bool) async throws
     /// `session.stop` (#702): interrupts the turn of a child session this one created. Resent after a lost connection

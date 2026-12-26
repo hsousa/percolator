@@ -34,6 +34,12 @@ How auto-naming, issue references, branch fallback and re-title work. Invariants
 - `turnSettled` also hands a turn to the namer while `namePending` (marker may be armed after an issue lookup); the namer queues it behind the naming. Slot busy -> remembered, run when the slot frees.
 - Cleared by request-origin rename and archive. `namePending` untouched (no flicker). Limited agent -> `apple` only.
 
+## Agent titles (#1621)
+
+- `Agent.title` = excerpt of the prompt its conversation started with (`agentTitle(from:)`), or `agent_create`'s `name` (then no naming). `SessionNamer.start(agent:prompt:)` (own task per agent, never the session's slot) replaces the excerpt through `applyGeneratedTitle`, only while the title still is that excerpt. `Agent.name` (the person's) is never touched.
+- Started by `createAgent` without a title, `titleAgent` (first prompt, also after a clear) and a session create that names no session (typed name). Under the agent's own provider, account and limit. Nothing for auto-naming off, a bare command or `/cmd <n>`.
+- A session create that auto-names gives its agent the session's placeholder as title: the namer's rename (`applyGeneratedName`, `applyRetitle`) then sets both, one one-shot.
+
 ## Transcript title (#835)
 
 - Claude resume list: the session name goes into each agent's current transcript as Claude's `/rename` line (`{"type":"custom-title","customTitle":…,"sessionId":…}`, last wins), `ClaudeTranscriptTitle.ensure` (tail 256 KiB read; appended only when the latest differs; `O_APPEND|O_NOFOLLOW`, never creates the file; workspace folder only). Via `AgentProvider.titleConversation` (default no-op) from `AgentSupervisor.titleConversations`: after every name-changing rename, and after each non-housekeeping `turnSettled` for that agent (a transcript appears only once the agent ran).

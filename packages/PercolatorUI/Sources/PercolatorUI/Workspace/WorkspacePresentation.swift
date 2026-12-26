@@ -26,7 +26,7 @@ public struct WorkspacePresentation: Equatable, Sendable {
         public let subtitle: String?
         /// A panel tab's badge as its tab draws it (#1422); nil elsewhere.
         public let badge: String?
-        /// An agent tab's icon in the title (#1454): its state, else its provider's mark, else `symbol`.
+        /// An agent tab in the title (#1454, #1621): its provider's mark (else `symbol`) before its name, its state after it.
         public let state: SidebarModel.GlyphState?
         public let providerIcon: ProviderIcon?
         /// `state` in words; nil at rest.

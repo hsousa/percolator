@@ -17,6 +17,15 @@ import Testing
         #expect(throws: DecodingError.self) { try decode(SessionSpawnParams.self, #"{"asAgent":"yes","prompt":"x","sessionID":"h:s"}"#) }
     }
 
+    /// #1621 (246).
+    @Test func aSpawnNamesTheAgentItAdds() throws {
+        let params = SessionSpawnParams(sessionID: Self.session, prompt: "x", asAgent: true, name: "Images")
+        #expect(try json(params) == #"{"asAgent":true,"name":"Images","prompt":"x","sessionID":"h:s"}"#)
+        #expect(try decode(SessionSpawnParams.self, try json(params)) == params)
+        #expect(try decode(SessionSpawnParams.self, #"{"name":4,"prompt":"x","sessionID":"h:s"}"#).name == nil)
+        #expect(try decode(SessionSpawnParams.self, #"{"name":"","prompt":"x","sessionID":"h:s"}"#).name == nil)
+    }
+
     @Test func aPlansAgentItemSaysWhereItWorks() throws {
         let item = SpawnPlanItem(id: "i", title: "t", purpose: "p", workspace: .session)
         #expect(item.isAgent && !SpawnPlanItem(id: "i", title: "t", purpose: "p").isAgent)

@@ -115,6 +115,10 @@ extension SessionManager {
         do {
             // Durable when git changed: a failed write must throw so the branch goes back (#646).
             let updated = try await store.updateSession(current.id, durable: renamedFrom != nil) { session in
+                // The agent still called what the session was made with is about the same prompt (#1621).
+                if let name, gate != .none, let index = session.agents.firstIndex(where: { $0.title == session.name }) {
+                    session.agents[index].title = name
+                }
                 if let name { session.name = name }
                 if let branchUpdate, case let .worktree(path, _, baseRef, owned) = session.workspace {
                     // A branch followed from HEAD is the person's (or none, detached): a nil baseRef says archive must

@@ -395,7 +395,8 @@ public enum ProtocolVersion {
     ///      `SlotTimelineSummary` (all optional, tolerant); its state stays `failed`
     /// 245: sessions remember their work item (#1616, ADR 0066): `Session.workItem` and `SessionCreateParams.workItem`
     ///      (`WorkItem`, optional, malformed reads nil)
-    public static let current = 245
+    /// 246: an added agent's name (#1621): `SessionSpawnParams.name` (optional, malformed reads nil)
+    public static let current = 246
     /// The first version whose projects say how their work lands (#1598, ADR 0065).
     public static let landing = 239
     /// The first version whose daemon has a merge queue (#1591).

@@ -14,10 +14,10 @@ public struct TabPresentation: Equatable, Sendable {
     /// A running terminal's program icon (#1393), in place of `symbol`; nil: a shell at its prompt, a program without an
     /// icon, an exited terminal, an older daemon.
     public private(set) var programIcon: ProgramIcon?
-    /// An agent tab's icon at rest (#1454): its provider's mark, in place of `symbol`; nil elsewhere and until the host's
+    /// An agent tab's icon (#1454): its provider's mark, in place of `symbol`; nil elsewhere and until the host's
     /// providers are known.
     public private(set) var providerIcon: ProviderIcon?
-    /// An agent tab's state (#1454), its own and never a neighbour's: `StatusGlyph` in place of the mark. Nil at rest.
+    /// An agent tab's state (#1454), its own and never a neighbour's: a `StatusGlyph` after the title, beside the mark (#1621). Nil at rest.
     public private(set) var state: SidebarModel.GlyphState?
     /// `state` in words, for the tooltip and VoiceOver.
     public var stateText: String? { state.map { String(localized: StatusGlyphStyle(state: $0).label) } }

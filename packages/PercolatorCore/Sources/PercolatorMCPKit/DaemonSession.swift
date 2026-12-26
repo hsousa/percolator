@@ -173,10 +173,10 @@ public actor DaemonSession: ToolContext {
     }
 
     /// `session.spawn` `asAgent` from this session (#1454). Never resent: a lost answer may hide an agent already added.
-    public func addAgent(prompt: String, provider: String?, model: String?, effort: String?, completion: String?) async throws -> AddedAgent {
+    public func addAgent(prompt: String, name: String?, provider: String?, model: String?, effort: String?, completion: String?) async throws -> AddedAgent {
         let params = SessionSpawnParams(
             sessionID: sessionID, prompt: prompt, provider: provider.map { ProviderID(rawValue: $0) }, model: model, effort: effort,
-            completion: completion, asAgent: true)
+            completion: completion, asAgent: true, name: name)
         let response = try await send(.sessionSpawn(params), resend: false, what: "agent_create", lost: .agent)
         switch response {
         case .sessionCreated(let created):

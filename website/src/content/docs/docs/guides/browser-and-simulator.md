@@ -98,8 +98,8 @@ A session's tabs sit in three regions: main, bottom and side.
 
 | Region | What opens there |
 | --- | --- |
-| Main | The conversation and the session's own pages. |
+| Main | The conversation, agents you add and the session's own pages. |
 | Bottom | Terminals. |
-| Side | Everything that goes along with the conversation: diff, files, browser, simulator and preview tabs. |
+| Side | Everything that goes along with the conversation: diff, files, browser, simulator and preview tabs, and agents that another agent adds. |
 
 Opening a tab that is already open leaves it where it is. A new browser, simulator or preview tab joins the others of its kind. Agents follow the same rules when they open a tab for you.

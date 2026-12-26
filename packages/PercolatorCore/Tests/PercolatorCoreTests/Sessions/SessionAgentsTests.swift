@@ -281,9 +281,12 @@ import PercolatorStore
 
     @Test func anAgentIsNamedFromItsFirstPromptUntilThePersonNamesIt() async throws {
         let r = try await rig()
+        let namer = RecordingNamer()
+        await r.f.manager.setNamer(namer)
         try r.f.fake.enqueue(FakeLine.textTurn(reply: "Hi"))
         let second = try #require(try await r.create("Review the diff").session.agents.last)
         #expect(second.title == "Review the diff" && second.name == nil)
+        #expect(await namer.agentPrompts == ["Review the diff"])
         #expect(try await r.now().name(of: second.id) == "Review the diff")
 
         let renamed = try await r.f.manager.renameAgent(AgentRenameParams(agentID: second.id, name: " Reviewer\n"))

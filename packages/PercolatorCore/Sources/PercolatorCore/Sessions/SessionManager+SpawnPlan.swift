@@ -89,7 +89,7 @@ extension SessionManager {
         let parentID = request.parent.id
         if await store.session(parentID)?.plan?.isPending != true { try await checkPendingPlanRoom(for: parentID) }
         let item = SpawnPlanItem(
-            id: UUID().uuidString, title: Self.displayText(PromptExcerpt.make(request.prompt), limit: SpawnPlanItem.maxTitleLength), purpose: "",
+            id: UUID().uuidString, title: Self.displayText(request.name ?? PromptExcerpt.make(request.prompt), limit: SpawnPlanItem.maxTitleLength), purpose: "",
             provider: request.params.provider, model: request.settings.model, workspace: request.workspace,
             projectID: request.itemProject, request: request.params, promptExcerpt: Self.displayText(request.prompt, limit: SpawnPlanItem.maxPurposeLength),
             agentID: request.starter?.id

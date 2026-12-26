@@ -5,7 +5,7 @@ import PercolatorProtocol
 /// for being the first or the last. Everything that changes the list holds the session's operation guard, waiting for it: a
 /// sibling's prompt starting is no reason to refuse.
 extension SessionManager {
-    /// `agent.create`: an agent with its first prompt, its tab last in the main region. Everything is checked before anything
+    /// `agent.create`: an agent with its first prompt, its tab last in its region (`Session.openingRegion(forAgent:)`). Everything is checked before anything
     /// changes (a refusal leaves no agent and keeps the uploaded files for a retry); a first prompt that can't start leaves
     /// the agent, reported as `promptError`, as `session.create` does.
     public func createAgent(_ params: AgentCreateParams) async throws -> SessionCreated {
@@ -14,7 +14,8 @@ extension SessionManager {
 
     /// `addedBy`: the agent of the session that adds it (`+SpawnAgent`); its permission mode is then never looser than that
     /// one's, and the prompt isn't the person's. `promptSuffix` is added to the prompt as sent, never to the title.
-    func createAgent(_ params: AgentCreateParams, addedBy adderID: AgentID?, promptSuffix: String = "") async throws -> SessionCreated {
+    /// `title`: its automatic name; nil: one generated from the prompt, whose excerpt shows until then.
+    func createAgent(_ params: AgentCreateParams, addedBy adderID: AgentID?, promptSuffix: String = "", title: String? = nil) async throws -> SessionCreated {
         let attachments = params.attachments ?? []
         try Self.validateAttachmentList(attachments)
         guard !attachments.isEmpty || !params.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -47,7 +48,7 @@ extension SessionManager {
         let timestamp = now()
         let agent = Agent(
             id: id, conversationID: nil, previousConversationIDs: [], settings: settings, provider: provider, accountID: account,
-            title: Self.agentTitle(from: params.prompt), promptedAt: adderID == nil ? timestamp : nil, addedBy: adderID)
+            title: title ?? Self.agentTitle(from: params.prompt), promptedAt: adderID == nil ? timestamp : nil, addedBy: adderID)
         let added = try await saveAgents(of: current.id) {
             $0.agents.append(agent)
             $0.lastActivityAt = timestamp
@@ -64,6 +65,7 @@ extension SessionManager {
         } catch {
             promptError = ProtocolError(code: .internalError, message: "\(error)")
         }
+        if title == nil { await namer?.start(agent: id, prompt: params.prompt) }
         return SessionCreated(session: await store.session(current.id) ?? added, promptError: promptError, agentID: id)
     }
 
@@ -117,7 +119,7 @@ extension SessionManager {
         return await store.session(current.id) ?? closed
     }
 
-    /// `agent.reopen`: a closed agent back in its session, its tab last in the main region and its queue still paused. An
+    /// `agent.reopen`: a closed agent back in its session, its tab last in its region and its queue still paused. An
     /// account removed since is cleared to the default one, as unarchiving a session does. It hears what waited for it: its
     /// children's news from while the session had no agents.
     public func reopenAgent(_ target: AgentTarget) async throws -> Session {
@@ -167,10 +169,40 @@ extension SessionManager {
     /// Names an agent from the prompt that just started its conversation, when it has no automatic name yet.
     func titleAgent(_ id: AgentID, from prompt: String, in session: Session) async {
         guard let agent = session.agents.first(where: { $0.id == id }), agent.conversationID == nil, agent.title == nil,
-              let title = Self.agentTitle(from: prompt) else { return }
+              let excerpt = Self.agentTitle(from: prompt) else { return }
+        // An agent alone in a session still to be named takes that name (`rename`): one naming, not two.
+        let sharesName = session.agents.count == 1 && (session.namePending == true || session.retitle != nil)
+        let title = sharesName ? session.name : excerpt
         // Best effort: without it the tab shows the provider's name.
         _ = try? await saveAgents(of: session.id) {
             guard let index = $0.agents.firstIndex(where: { $0.id == id }) else { return }
+            $0.agents[index].title = title
+        }
+        if !sharesName { await namer?.start(agent: id, prompt: prompt) }
+    }
+
+    /// What the namer needs to name `id` from `prompt` (#1621): nil when auto-naming is off, or the agent is gone or no longer
+    /// shows that prompt's excerpt.
+    func agentNamingContext(for id: AgentID, prompt: String) async -> NamingContext? {
+        guard let session = await store.session(containingAgent: id), session.status != .archived,
+              let agent = session.agents.first(where: { $0.id == id }), agent.title == Self.agentTitle(from: prompt),
+              let project = await store.project(session.projectID) else { return nil }
+        var context = await makeNamingContext(session: session, project: project)
+        guard context.autoName.enabled else { return nil }
+        context.account = agent.accountID
+        context.provider = agent.resolvedProvider
+        context.limited = agent.limit != nil
+        return context
+    }
+
+    /// A generated name in place of `prompt`'s excerpt; anything else there by now (a conversation started over) wins. The
+    /// person's own name is another field and always shows first.
+    func applyGeneratedTitle(_ title: String, to id: AgentID, prompt: String) async {
+        guard let session = await store.session(owningAgent: id) else { return }
+        let excerpt = Self.agentTitle(from: prompt)
+        // Best effort: without it the excerpt stays.
+        _ = try? await store.updateSession(session.id) {
+            guard let index = $0.agents.firstIndex(where: { $0.id == id }), $0.agents[index].title == excerpt else { return }
             $0.agents[index].title = title
         }
     }
@@ -216,10 +248,20 @@ extension SessionManager {
 }
 
 extension Session {
-    /// Shows `agent`'s tab: last in the main region of a stored layout; a default one already lists it.
+    /// Shows `agent`'s tab: last in its region (`openingRegion(forAgent:)`), which opens if it was collapsed. A default layout
+    /// already lists it in main.
     fileprivate mutating func showAgentTab(_ agent: AgentID) {
-        guard var layout, layout.region(of: .agent(agent)) == nil else { return }
-        layout.setSurfaces(layout.surfaces(in: .main) + [.agent(agent)], in: .main)
+        let region = openingRegion(forAgent: agent), tab = Surface.agent(agent)
+        if let layout, layout.region(of: tab) != nil { return }
+        if layout == nil, region == .main { return }
+        var layout = effectiveLayout
+        for other in LayoutRegion.allCases { layout.setSurfaces(layout.surfaces(in: other).filter { $0 != tab }, in: other) }
+        layout.setSurfaces(layout.surfaces(in: region) + [tab], in: region)
+        switch region {
+        case .main: break
+        case .bottom: layout.bottomCollapsed = false
+        case .side: layout.sideCollapsed = false
+        }
         self.layout = layout
     }
 
@@ -239,7 +281,15 @@ extension Session {
         closedAgents = (closedAgents ?? []) + [agent]
         if var layout {
             for region in LayoutRegion.allCases {
-                layout.setSurfaces(layout.surfaces(in: region).filter { $0 != .agent(id) && $0 != .tasks(id) }, in: region)
+                let tabs = layout.surfaces(in: region), left = tabs.filter { $0 != .agent(id) && $0 != .tasks(id) }
+                layout.setSurfaces(left, in: region)
+                // A region this empties collapses, back at its default size, as when its last tab closes (`TabClose.emptying`).
+                guard left.isEmpty, !tabs.isEmpty, !layout.isCollapsed(region) else { continue }
+                switch region {
+                case .main: break
+                case .bottom: (layout.bottomCollapsed, layout.bottomFraction) = (true, SessionLayout.defaultBottomFraction)
+                case .side: (layout.sideCollapsed, layout.sideFraction) = (true, SessionLayout.defaultSideFraction)
+                }
             }
             self.layout = layout
         }

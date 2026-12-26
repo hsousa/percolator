@@ -18,7 +18,7 @@ extension SessionManager {
                 sessionID: request.parent.id, prompt: request.prompt, provider: provider,
                 accountID: provider == starter.resolvedProvider ? starter.explicitAccountID : nil,
                 settings: request.settings.isEmpty ? nil : request.settings),
-            addedBy: starter.id, promptSuffix: request.completion.map { Self.completionInstruction($0, forAgent: true) } ?? "")
+            addedBy: starter.id, promptSuffix: request.completion.map { Self.completionInstruction($0, forAgent: true) } ?? "", title: request.name)
     }
 
     /// `settings` for an agent `adder` adds, its permission mode pinned when it would otherwise run looser than `adder` does:

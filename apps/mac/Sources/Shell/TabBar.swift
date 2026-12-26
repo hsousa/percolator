@@ -395,6 +395,11 @@ struct TabItem: View {
                 .hidden()
                 .overlay(alignment: .leading) { title(isSelected ? .semibold : .regular) }
                 .layoutPriority(-1)
+            if let state = presentation.state {
+                // After the title, never over the provider's mark (#1621). Its own colour in every region: state never dims
+                // with focus.
+                StatusGlyph(state)
+            }
             if let badge = presentation.badge {
                 PanelTabBadgeView(badge: badge)
             }
@@ -412,12 +417,9 @@ struct TabItem: View {
             TabLoadingIcon(isLoading: isLoading, color: symbolColor) {
                 // Over the glyph's room, so a program starting or ending never shifts the title.
                 Image(systemName: presentation.symbol)
-                    .opacity(presentation.programIcon == nil && presentation.providerIcon == nil && presentation.state == nil ? 1 : 0)
+                    .opacity(presentation.programIcon == nil && presentation.providerIcon == nil ? 1 : 0)
                     .overlay {
-                        if let state = presentation.state {
-                            // Its own colour in every region: state never dims with focus.
-                            StatusGlyph(state)
-                        } else if let icon = presentation.programIcon {
+                        if let icon = presentation.programIcon {
                             ProgramIconView(icon: icon, size: Self.programIconSide)
                         } else if let icon = presentation.providerIcon {
                             ProviderMark(icon: icon, size: Self.programIconSide, tinted: true)

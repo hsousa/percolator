@@ -23,15 +23,15 @@ import PercolatorProtocol
     @Test func anAddIsSentTrimmedAndTheAnswerNamesTheAgent() async throws {
         let context = FakeToolContext()
         let result = await Self.run(
-            context, "agent_create", #"{"prompt": " review it \n", "provider": " codex ", "model": "", "effort": "high", "completion": " the findings "}"#)
+            context, "agent_create", #"{"prompt": " review it \n", "name": " Reviewer ", "provider": " codex ", "model": "", "effort": "high", "completion": " the findings "}"#)
         #expect(result.isError == false)
         #expect(result.text?.contains("test:agent-2") == true && result.text?.contains("Review the diff") == true)
-        #expect(await context.workspaceCalls == [.addAgent(prompt: "review it", provider: "codex", effort: "high", completion: "the findings")])
+        #expect(await context.workspaceCalls == [.addAgent(prompt: "review it", name: "Reviewer", provider: "codex", effort: "high", completion: "the findings")])
     }
 
     @Test(arguments: [
         #"{}"#, #"{"prompt": " "}"#, #"{"prompt": 4}"#, #"{"prompt": "x", "project_root": true}"#, #"{"prompt": "x", "base": "main"}"#,
-        #"{"prompt": "x", "model": "a\nb"}"#, #"{"prompt": "x", "completion": 4}"#,
+        #"{"prompt": "x", "model": "a\nb"}"#, #"{"prompt": "x", "completion": 4}"#, #"{"prompt": "x", "name": "a\nb"}"#,
     ])
     func aBadAddSendsNothing(arguments: String) async throws {
         let context = FakeToolContext()
@@ -141,11 +141,11 @@ import PercolatorProtocol
         defer { Task { await rig.teardown() } }
         try rig.f.fake.enqueue(FakeLine.textTurn(reply: "ok"))
         let context = try await Self.session(rig)
-        #expect(try await context.addAgent(prompt: "wait for me", provider: nil, model: nil, effort: nil, completion: nil) == .pending(
+        #expect(try await context.addAgent(prompt: "wait for me", name: nil, provider: nil, model: nil, effort: nil, completion: nil) == .pending(
             planID: try #require(await rig.f.store.session(rig.mine.id)?.plan?.id)))
         _ = try await rig.f.manager.revokePlan(rig.mine.id)
         try await rig.f.store.updateSession(rig.mine.id) { $0.spawnGrant = .allow }
-        guard case let .created(id, name, problem) = try await context.addAgent(prompt: "review the diff", provider: nil, model: nil, effort: nil, completion: nil)
+        guard case let .created(id, name, problem) = try await context.addAgent(prompt: "review the diff", name: "Reviewer", provider: nil, model: nil, effort: nil, completion: nil)
         else { Issue.record("expected an agent"); return }
         #expect(name?.isEmpty == false && problem == nil)
         let list = try #require(await Self.run(context, "session_list", "{}").text)

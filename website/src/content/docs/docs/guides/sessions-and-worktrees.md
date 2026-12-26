@@ -139,17 +139,17 @@ A session starts with one agent. You can add more, on the Mac, iPhone and iPad, 
 2. Pick its provider, account, model and mode as you would for a new session.
 3. Type its first message and press Return, or tap Send.
 
-The agent opens in a tab of its own, with its own conversation, account and settings. No agent is the main one: you can close any of them, including the last. A session without agents keeps its files, terminals and other tabs, and New Agent adds one again.
+The agent opens in a tab of its own in the main region, with its own conversation, account and settings. No agent is the main one: you can close any of them, including the last. A session without agents keeps its files, terminals and other tabs, and New Agent adds one again.
 
-A tab shows its provider's name while the agent is alone. With several, each is named after its first message. To name one yourself, choose Rename… in its tab's menu (on iPhone and iPad, Rename Agent… in the title menu), or Rename Agent… in the command palette. Clear the name to go back to the automatic one.
+A tab shows its provider's name while the agent is alone. With several, each gets a short title made from its first message, by the same model and settings that name sessions. If automatic naming is off, the tab shows the start of that message. To name one yourself, choose Rename… in its tab's menu (on iPhone and iPad, Rename Agent… in the title menu), or Rename Agent… in the command palette. Clear the name to go back to the automatic one.
 
-An agent's tab shows its provider's icon while the agent rests. Otherwise the icon says what that agent is doing or needs: working, waiting for you, unread, stopped and so on. The session's row in the sidebar shows the most urgent of its agents: one that needs you comes first, then one that works.
+An agent's tab always shows its provider's icon. A second icon, after the title, says what that agent is doing or needs: working, waiting for you, unread, stopped and so on. There is none while the agent rests. The session's row in the sidebar shows the most urgent of its agents: one that needs you comes first, then one that works.
 
 Agents in one session share the same files, so two of them can edit the same file. To keep their work apart, use a session with its own worktree for each.
 
 ### Agents that add agents
 
-An agent can add another agent to its own session, for example to split up work on the same branch or to get a review from another provider. It asks first, on the same card and with the same project setting as [child sessions](#child-sessions). The added agent never gets a looser permission mode than the agent that added it, and it can't add agents or start sessions itself.
+An agent can add another agent to its own session, for example to split up work on the same branch or to get a review from another provider. It asks first, on the same card and with the same project setting as [child sessions](#child-sessions). The added agent opens in the side region, next to the agent that added it. If you moved earlier added agents to another region, new ones open there too. The agent that adds it can name it for what it does. The added agent never gets a looser permission mode than the agent that added it, and it can't add agents or start sessions itself.
 
 Agents in one session can send each other messages. The one that added an agent hears when it reports, needs you or crashes, and it can close only the agents it added. You can prompt or close any of them yourself.
 

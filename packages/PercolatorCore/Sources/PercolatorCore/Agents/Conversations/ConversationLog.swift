@@ -345,6 +345,24 @@ actor ConversationLog {
         return try? Self.window(of: id, before: before, maxCount: maxCount, maxBytes: maxBytes, in: store)
     }
 
+    /// The newest prompt that starts a turn among conversation `id`'s rows below ordinal `before`, and the ordinal of the
+    /// newest turn result after it (#1610); nil without one, without a database or on a read failure.
+    func lastTurn(_ id: String, before: Int) async -> CutTurn? {
+        guard let store else { return nil }
+        return try? Self.logged(id) {
+            let decoder = PercolatorJSON.decoder()
+            var prompt: UserMessage?
+            guard let start = try store.lastOrdinal(of: id, kind: "user", beforeOrdinal: before, where: { row in
+                guard case .user(let message) = try? decoder.decode(ConversationItem.self, from: row.payload), message.startsTurn,
+                      !message.isInterruptMarker else { return false }
+                prompt = message
+                return true
+            }), let prompt else { return nil }
+            let result = try store.lastOrdinal(of: id, kind: "turnResult", beforeOrdinal: before) { _ in true }
+            return CutTurn(prompt: prompt, resultIndex: result.flatMap { $0 > start ? $0 : nil })
+        }
+    }
+
     /// Up to `limit` assistant rows of conversation `id` below ordinal `before` and above position `after`, decoded, with
     /// the last row's position to continue from; nil without a database or on a read failure. The touched-paths scan
     /// reads the rows below the hub in chunks this way: only assistant items carry tool uses, and no tool result,

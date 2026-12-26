@@ -185,6 +185,13 @@ public struct UserMessage: Codable, Hashable, Sendable {
     /// everything that splits a conversation into turns.
     public var startsTurn: Bool { parentToolUseID == nil && midTurn != true }
 
+    /// Claude Code's own interrupt marker, written into the transcript as a user line. The turn's "Interrupted" row says
+    /// the same, so it draws no prompt bubble (it was not typed by the person).
+    public var isInterruptMarker: Bool {
+        guard attachments?.isEmpty ?? true else { return false }
+        return text == "[Request interrupted by user]" || text == "[Request interrupted by user for tool use]"
+    }
+
     public init(
         id: String, text: String, parentToolUseID: String?, sentAt: Date? = nil, attachments: [PromptAttachment]? = nil,
         midTurn: Bool? = nil, quickReply: String? = nil

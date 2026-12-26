@@ -29,7 +29,7 @@ enum TranscriptGallery {
         "line.turn.done", "line.turn.interrupted", "line.turn.error", "line.turn.limit",
         "line.notice.info", "line.notice.warning", "line.notice.error",
         "line.exit", "line.agentExit",
-        "line.turnFold", "line.turnFold.live", "line.turnFold.failed", "line.turnFold.woken",
+        "line.turnFold", "line.turnFold.live", "line.turnFold.failed", "line.turnFold.woken", "line.turnFold.partial",
         "card.toolGroup", "card.toolGroup.live", "card.subagent", "card.questionRecord",
         "card.questionRecord.unanswered", "card.compaction",
         "card.landing.landed", "card.landing.returned", "card.landing.after",
@@ -65,7 +65,7 @@ enum TranscriptGallery {
         case .exit: ["line.exit"]
         case .turnFold(let fold):
             Set([fold.isLive ? "line.turnFold.live" : "line.turnFold"] + (fold.failed > 0 ? ["line.turnFold.failed"] : [])
-                + (fold.isWoken ? ["line.turnFold.woken"] : []))
+                + (fold.isWoken ? ["line.turnFold.woken"] : []) + (fold.isPartial ? ["line.turnFold.partial"] : []))
         case .turnGallery(let gallery):
             Set([gallery.images.count > 1 ? "content.gallery" : "content.gallery.single"]
                 + (gallery.images.contains { $0.picture == nil } ? ["content.gallery.generating"] : []))
@@ -159,6 +159,12 @@ enum TranscriptGallery {
                 // The first settled turn as if it still ran: up to its footer.
                 Array(sample("every settled row").prefix { if case .turn = $0 { false } else { true } }),
                 isExpanded: { _ in false }, isTurnActive: true
+            )),
+            // #1610: a running turn whose first rows, its prompt's too, aren't loaded.
+            Entry(name: "client: cut running turn", rows: TurnFolding.rows(
+                Array(sample("every settled row").prefix { if case .turn = $0 { false } else { true } }.drop(while: TurnFolding.isPrompt)),
+                isExpanded: { _ in false }, isTurnActive: true,
+                cut: CutTurn(prompt: UserMessage(id: "cut-prompt", text: "Fix the flaky tests", parentToolUseID: nil, sentAt: now.addingTimeInterval(-11_000)))
             )),
             // A turn the agent was woken for after it answered: its own "Followed up" line under the prompt's answer.
             Entry(name: "client: followed up", rows: TurnFolding.rows(

@@ -1,0 +1,1 @@
+FIXED: A long turn stays folded, and loading older messages keeps your place. (#1610)

@@ -37,6 +37,10 @@ extension TranscriptHostCore {
         if let id = revealedRowID, let index = indexByID[id] {
             return TranscriptScroller.Anchor(id: id, offsetFromTop: 0, top: top(ofItem: index))
         }
+        if let id = landedRowID, let index = indexByID[id] {
+            let top = top(ofItem: index)
+            return TranscriptScroller.Anchor(id: id, offsetFromTop: top - visibleTop, top: top)
+        }
         let index: Int
         switch viewport.hit(atOffset: visibleTop) {
         case .above: index = 0
@@ -167,6 +171,9 @@ extension TranscriptHostCore {
     /// An expansion changed (`id` may be a nested row's or a derived key): the top-level row holding it takes its other
     /// height (both states are laid out).
     func rowStateChanged(_ id: String) {
+        // The toggled row is what stays now, and what the person reads.
+        landedRowID = nil
+        loadEarlierFromBottom = false
         // A turn fold's rows come and go: an update, not a height change; the view plays it (`TranscriptFoldSlide`).
         // Like any toggle it never keeps the bottom (#913): the rows above stay and the turn opens downward.
         if TurnFold.anchorID(ofKey: id) != nil {
@@ -277,11 +284,18 @@ extension TranscriptHostCore {
         if let anchor, anchor.id == revealedRowID, let index = indexByID[anchor.id] { return scrollToRevealed(index) }
         var tops: [(id: String, top: Double)] = []
         var members: [String: [String]] = [:]
-        if let anchor {
-            if let index = indexByID[anchor.id] {
-                tops = [(anchor.id, top(ofItem: index))]
+        var anchor = anchor
+        if let kept = anchor {
+            if let index = indexByID[kept.id] {
+                tops = [(kept.id, top(ofItem: index))]
+            } else if TranscriptScroller.groups(in: items, holdingCallOf: kept.id).isEmpty, let fold = closedFoldHiding(kept.id),
+                      let index = indexByID[fold] {
+                // Folded away (#1610: a page brought its turn's prompt; the turn ended): its fold's line takes its place,
+                // in view.
+                tops = [(kept.id, top(ofItem: index))]
+                anchor?.offsetFromTop = max(kept.offsetFromTop, 0)
             } else {
-                members = TranscriptScroller.groups(in: items, holdingCallOf: anchor.id)
+                members = TranscriptScroller.groups(in: items, holdingCallOf: kept.id)
                 for (index, item) in items.enumerated() where eligible?(item.id) ?? true || members[item.id] != nil { tops.append((item.id, top(ofItem: index))) }
             }
         }
@@ -357,6 +371,7 @@ extension TranscriptHostCore {
     /// The Jump to latest pill: follow again and scroll to the bottom, animated unless Reduce Motion is on.
     func jumpToLatest() {
         revealedRowID = nil
+        landedRowID = nil
         scroller.follow()
         loadEarlierAnchor = nil
         scrollToBottom(animated: true)
@@ -368,15 +383,18 @@ extension TranscriptHostCore {
     /// The key of the turn fold that hides `rowID` (a row of the unfolded rows, or a group's member); nil when none does.
     func foldHiding(_ rowID: String) -> String? {
         guard let unfoldedRows else { return nil }
+        // A group a page renamed (#846): the row holding the call it was named after.
+        let callID = rowID.hasPrefix(ToolGroup.idPrefix) ? String(rowID.dropFirst(ToolGroup.idPrefix.count)) : rowID
         // The prompt's id, then each footer's since (a woken turn's fold is anchored on the footer before it).
-        var anchors: [String] = []
+        // Rows starting inside a turn (#1610): that turn's first.
+        var anchors = cutTurn.map { [$0.resultIndex.map(TranscriptBuilder.itemRowID) ?? $0.prompt.id] } ?? []
         var found = false
         for row in unfoldedRows {
             if case .prompt(let message) = row {
                 if message.id == rowID { return nil }  // a prompt never folds
                 if row.startsTurn { anchors = [message.id] }
             }
-            if row.id == rowID || row.toolRows.contains(where: { $0.id == rowID }) {
+            if row.id == rowID || row.toolRows.contains(where: { $0.id == callID }) {
                 found = true
                 break
             }
@@ -391,6 +409,11 @@ extension TranscriptHostCore {
             if let key = folds[anchor] { return key }
         }
         return nil
+    }
+
+    /// `foldHiding` while that fold is closed.
+    func closedFoldHiding(_ rowID: String) -> String? {
+        foldHiding(rowID).flatMap { rowState.isExpanded($0, default: false) ? nil : $0 }
     }
 
     func show(_ reveal: TranscriptReveal) {
@@ -424,6 +447,8 @@ extension TranscriptHostCore {
         endScrollAnimation()
         stopFollow()
         loadEarlierAnchor = nil
+        loadEarlierFromBottom = false
+        landedRowID = nil
         scroller.release()
         let id = items[index].id
         revealedRowID = id
@@ -549,11 +574,13 @@ extension TranscriptHostCore {
     func scrolled() {
         guard !isAdjusting else { return }
         revealedRowID = nil
+        landedRowID = nil
         shrinkBottomPadding()
         let follow = scroller.observe(geometry())
         publishPin()
         // The person's scroll: a new run of pages may load (#1531).
         chainedLoads = 0
+        loadEarlierFromBottom = false
         loadEarlierIfNearTop()
         // The person scrolled away mid-slide: it stops where they took it.
         if !scroller.pin.isPinned { stopFollow() }

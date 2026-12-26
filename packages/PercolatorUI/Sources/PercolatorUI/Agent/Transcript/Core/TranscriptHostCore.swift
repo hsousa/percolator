@@ -95,6 +95,15 @@ import SwiftUI
     private(set) var memory: TranscriptMemory?
     /// Set by Load earlier: the row that was first keeps the top once older rows land above it.
     var loadEarlierAnchor: TranscriptScroller.Anchor?
+    /// Load earlier was pressed at the bottom: pages that show nothing new (their rows fold) leave the view there (#1610).
+    var loadEarlierFromBottom = false
+    /// The row a landed page left below the viewport top (#1610): the anchor until the person scrolls or toggles a row, so
+    /// the page's rows above it grow upward, out of view, as their layouts land.
+    var landedRowID: String?
+    /// `firstUnfoldedCall` when the load began.
+    private var loadEarlierFirstCall: String?
+    /// The turn the unfolded rows start inside (`foldTurns`).
+    private(set) var cutTurn: CutTurn?
     /// The load returned true: the next update is the last that may use `loadEarlierAnchor`.
     var loadEarlierFinished = false
     /// The older-page load the host offers (its Load earlier row's), and whether the session pages already (a jump).
@@ -229,10 +238,11 @@ import SwiftUI
 
     /// The surface's rows with each turn folded as `rowState` says (`TurnFolding`): what the host shows. Called before
     /// `begin` and again after it (a resumed agent's folds open only then).
-    func foldTurns(_ rows: TranscriptRows, isTurnActive: Bool, folds: Bool = true) -> TranscriptRows {
+    func foldTurns(_ rows: TranscriptRows, isTurnActive: Bool, folds: Bool = true, cut: CutTurn? = nil) -> TranscriptRows {
         unfoldedRows = folds ? rows : nil
+        cutTurn = folds ? TurnFolding.cut(cut, heading: rows) : nil
         guard folds else { return rows }
-        return turnFolds.rows(rows, isExpanded: { [rowState] in rowState.isExpanded($0, default: false) }, isTurnActive: isTurnActive)
+        return turnFolds.rows(rows, isExpanded: { [rowState] in rowState.isExpanded($0, default: false) }, isTurnActive: isTurnActive, cut: cut)
     }
 
     /// An update's decisions before its rows apply. A retarget (another agent) runs first (`retarget`).
@@ -265,6 +275,7 @@ import SwiftUI
         if begun.follow || begun.jump {
             scroller.follow()
             loadEarlierAnchor = nil
+            landedRowID = nil
             revealedRowID = nil
         }
         return begun
@@ -295,7 +306,7 @@ import SwiftUI
         }
         if checksNearTopOnLanding {
             checksNearTopOnLanding = false
-            onNextTurn { core in core.loadEarlierIfNearTop(chained: true) }
+            onNextTurn { core in core.earlierLanded() }
         }
     }
 
@@ -335,6 +346,8 @@ import SwiftUI
         loadEarlierAnchor = nil
         loadEarlierFinished = false
         loadEarlierTask = nil  // its end is the other agent's (`agentEpoch`)
+        loadEarlierFromBottom = false
+        landedRowID = nil
         autoLoadPaused = false
         chainedLoads = 0
         checksNearTopOnLanding = false
@@ -415,12 +428,13 @@ import SwiftUI
         guard let viewport, viewport.hasView else { return }
         let current = currentAnchor()
         let slide = beginFoldSlide(diff)
+        let loadTop = loadEarlierAnchor.flatMap { indexByID[$0.id] }.map { top(ofItem: $0) }
         isAdjusting = true
         let shownRow = diff.inserted.isEmpty ? nil : firstShownRowID()
         // Copy-on-write: what the change replaces, for the gaps it moves (`noteMovedGaps`).
         let before = (items: items, index: indexByID)
         let previous = change()
-        let anchor = loadEarlierAnchorIfPrepending(diff) ?? resuming ?? current
+        let anchor = loadEarlierAnchorIfPrepending(diff, from: current, top: loadTop) ?? resuming ?? current
         noteHoldableReply(diff)
         enteringLive.formIntersection(indexByID.keys)
         quietRows.formIntersection(indexByID.keys)
@@ -459,6 +473,7 @@ import SwiftUI
         if isTogglingFold, let anchor { padCollapse(keeping: anchor) }
         // Rows added or changed in place slide into view while pinned; a full replace (first fill, retarget) snaps.
         restore(anchor, eligible: previous.existed, slides: commitSlides && !diff.isFullReplace)
+        reanchorLoadEarlier()
         isAdjusting = false
         observeGeometry()
         if let slide {
@@ -509,11 +524,59 @@ import SwiftUI
         return nil
     }
 
-    /// Load earlier's anchor, once rows land above its row (an append while the page loads must not use it up).
-    private func loadEarlierAnchorIfPrepending(_ diff: TranscriptItemDiff) -> TranscriptScroller.Anchor? {
-        guard let anchor = loadEarlierAnchor, let row = indexByID[anchor.id], let first = diff.inserted.first, first < row else { return nil }
+    /// Load earlier's anchor, once rows land above its row (an append while the page loads must not use it up) or a page
+    /// folds it away or renames its group (#1610, `restore`). `top`: its row's before the change; it keeps that distance
+    /// from the viewport top. A view scrolled past it reads another row, which is the one to keep: nil.
+    private func loadEarlierAnchorIfPrepending(
+        _ diff: TranscriptItemDiff, from current: TranscriptScroller.Anchor?, top: Double?
+    ) -> TranscriptScroller.Anchor? {
+        guard var anchor = loadEarlierAnchor, !isTogglingFold else { return nil }
+        var landed: String? = anchor.id
+        if let row = indexByID[anchor.id] {
+            guard let first = diff.inserted.first, first < row else { return nil }
+        } else {
+            guard firstUnfoldedCall != loadEarlierFirstCall else { return nil }
+            landed = TranscriptScroller.groups(in: items, holdingCallOf: anchor.id).keys.first ?? closedFoldHiding(anchor.id)
+            guard landed != nil else { return nil }
+        }
         loadEarlierAnchor = nil
+        if let current {
+            if let top { anchor.top = top }
+            anchor.offsetFromTop = anchor.top - (current.top - current.offsetFromTop)
+            if anchor.offsetFromTop < 0 { return nil }
+        }
+        landedRowID = landed
+        loadEarlierFromBottom = false  // the page shows something: the view stays with the person's reading
         return anchor
+    }
+
+    /// While the page still loads, a fold toggled or a reply folding the anchor's row away: the row it lands above is
+    /// another one now.
+    private func reanchorLoadEarlier() {
+        guard let anchor = loadEarlierAnchor, isTogglingFold || indexByID[anchor.id] == nil, let index = firstLoadedRow else { return }
+        loadEarlierAnchor = TranscriptScroller.Anchor(id: items[index].id, offsetFromTop: 0, top: top(ofItem: index))
+    }
+
+    /// The first loaded row's call (else its id): another once an older page is in, the same when its group is made.
+    private var firstUnfoldedCall: String? { unfoldedRows?.first.map { $0.toolRows.first?.id ?? $0.id } }
+
+    /// A page is in: the next one while the view is still near the top; else a load begun at the bottom that showed
+    /// nothing new goes back to it.
+    private func earlierLanded() {
+        loadEarlierIfNearTop(chained: true)
+        guard loadEarlierTask == nil, loadEarlierFromBottom else { return }
+        loadEarlierFromBottom = false
+        scroller.follow()
+        scrollToBottom(animated: false)
+        publishPin()
+    }
+
+    /// The first row a page lands above: past a cut turn's prompt and fold line, which stay over what it brings (#1610).
+    private var firstLoadedRow: Int? {
+        guard let first = items.firstIndex(where: { if case .row = $0 { true } else { false } }) else { return nil }
+        guard let cutTurn, items[first].id == cutTurn.prompt.id, items.indices.contains(first + 2),
+              case .row(.turnFold) = items[first + 1], case .row = items[first + 2] else { return first }
+        return first + 2
     }
 
     // MARK: Load earlier
@@ -548,11 +611,13 @@ import SwiftUI
         guard let loadOlder else { return nil }
         counters.earlierLoads += 1
         revealedRowID = nil
+        if scroller.pin.isPinned { loadEarlierFromBottom = true }
         scroller.release()
         publishPin()
         loadEarlierFinished = false
         checksNearTopOnLanding = false
-        if let index = items.firstIndex(where: { if case .row = $0 { true } else { false } }) {
+        loadEarlierFirstCall = firstUnfoldedCall
+        if let index = firstLoadedRow {
             loadEarlierAnchor = TranscriptScroller.Anchor(id: items[index].id, offsetFromTop: 0, top: top(ofItem: index))
         }
         let task = Task { [weak self, epoch = agentEpoch] in
@@ -563,13 +628,14 @@ import SwiftUI
             self.loadEarlierTask = nil
             if !loaded {
                 self.loadEarlierAnchor = nil
+                self.loadEarlierFromBottom = false
                 self.autoLoadPaused = true
             } else if self.loadEarlierAnchor != nil {
                 self.loadEarlierFinished = true  // the page lands in the next update, which checks the top
                 self.checksNearTopOnLanding = true
             } else {
                 // The prepending update came before the load returned: its rows are in.
-                self.onNextTurn { core in core.loadEarlierIfNearTop(chained: true) }
+                self.onNextTurn { core in core.earlierLanded() }
             }
         }
         loadEarlierTask = task

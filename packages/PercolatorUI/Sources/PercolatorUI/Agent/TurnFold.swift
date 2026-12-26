@@ -29,6 +29,8 @@ public struct TurnFold: Equatable, Identifiable, Sendable {
     public let changes: ToolSummary.ChangeCounts?
     /// Calls that failed with no later success of the same kind (`TurnFolding.unrecovered`).
     public let failed: Int
+    /// The turn's first rows aren't loaded (#1610): `steps` counts the loaded ones, `changes` and `failed` say nothing.
+    public var isPartial = false
 
     public var id: String { Self.key(anchorID: anchorID, isLive: isLive) }
 
@@ -61,10 +63,11 @@ enum TurnFoldText {
     /// The line's mark: a woken turn's bell (a notification woke it), else a clock.
     static func symbol(_ fold: TurnFold) -> String { fold.isWoken ? "bell" : "clock" }
 
-    /// "12 steps"; nil for none (a turn that only thought).
+    /// "12 steps"; nil for none (a turn that only thought). "180+ steps" while older ones aren't loaded.
     static func steps(_ fold: TurnFold) -> String? {
         switch fold.steps {
         case 0: nil
+        case _ where fold.isPartial: String(localized: "\(fold.steps)+ steps", bundle: #bundle)
         case 1: String(localized: "1 step", bundle: #bundle)
         default: String(localized: "\(fold.steps) steps", bundle: #bundle)
         }
@@ -91,14 +94,19 @@ enum TurnFoldText {
 /// Folds each turn's work under its prompt (#1508): the reference pass `TurnFoldInsertion` keeps incremental.
 enum TurnFolding {
     /// The rows with each turn folded. A turn runs from a prompt to the next (rows before the first prompt, a page
-    /// starting mid-turn, stay as they are) or to the tail (the activity line, queued and sending prompts, the agent's
+    /// starting mid-turn, fold under `cut`'s, #1610; an older daemon names none: they stay as they are) or to the tail (the activity line, queued and sending prompts, the agent's
     /// exit, the task card, a pending question: never folded). Closed, a turn shows its prompt, the fold and the rows it
     /// keeps (`keeps`); open, every row in order. Images the turn generated show under its answer either way
     /// (`TurnGallery`, #1522). Its footer merges into the fold, but for one that reports something (an error, a limit).
     /// Turns the agent started on its own before the next prompt each fold their work on their own line (`parts`).
     /// A turn hiding nothing has no fold (and no quiet footer). The last turn is live while one runs.
-    static func rows(_ rows: [TranscriptRow], isExpanded: (String) -> Bool, isTurnActive: Bool) -> [TranscriptRow] {
+    static func rows(_ rows: [TranscriptRow], isExpanded: (String) -> Bool, isTurnActive: Bool, cut: CutTurn? = nil) -> [TranscriptRow] {
         let tailStart = Self.tailStart(rows)
+        if let cut = Self.cut(cut, heading: rows) {
+            let end = rows[..<tailStart].firstIndex(where: isPrompt) ?? tailStart
+            let head = turn(([.prompt(TranscriptBuilder.trimmed(cut.prompt))] + rows[..<end])[...], isLive: isTurnActive && end == tailStart, isExpanded: isExpanded, cut: cut)
+            return head + Self.rows(Array(rows[end...]), isExpanded: isExpanded, isTurnActive: isTurnActive)
+        }
         guard let first = rows[..<tailStart].firstIndex(where: isPrompt) else { return rows }
         // A page starting mid-turn: its rows as they are, but for a quiet footer (nothing to merge it into).
         var out = rows[..<first].filter { row in
@@ -115,6 +123,12 @@ enum TurnFolding {
     }
 
     static func isPrompt(_ row: TranscriptRow) -> Bool { row.startsTurn }
+
+    /// `cut` when `rows` start inside its turn: nil once they start with a prompt, or hold nothing.
+    static func cut(_ cut: CutTurn?, heading rows: some Collection<TranscriptRow>) -> CutTurn? {
+        guard let first = rows.first, !isPrompt(first) else { return nil }
+        return cut
+    }
 
     /// Where the rows that never fold start: the trailing run of the activity line, queued and sending prompts, the
     /// agent's exit, the task card and pending questions.
@@ -135,12 +149,17 @@ enum TurnFolding {
 
     /// One turn: its prompt first. `isLive`: the last turn while one runs; never one that already ended (its footer
     /// came: the next prompt is still on its way).
-    static func turn(_ rows: ArraySlice<TranscriptRow>, isLive: Bool, isExpanded: (String) -> Bool) -> [TranscriptRow] {
+    /// `cut`: the rows start inside the turn (its prompt put before them), in one the agent began after `resultIndex`'s footer.
+    static func turn(_ rows: ArraySlice<TranscriptRow>, isLive: Bool, isExpanded: (String) -> Bool, cut: CutTurn? = nil) -> [TranscriptRow] {
         guard case .prompt(let prompt) = rows.first else { return Array(rows) }
         let body = rows.dropFirst()
-        let parts = parts(body, promptID: prompt.id)
+        // Only once a reply or work follows the footer, as `parts` has it.
+        let ownEnd = body.firstIndex { if case .turn = $0 { true } else { false } } ?? body.endIndex
+        let began = body[..<ownEnd].contains { isReply($0) || isWork($0) }
+        let wokenAfter = began ? cut?.resultIndex.map(TranscriptBuilder.itemRowID) : nil
+        let parts = parts(body, promptID: wokenAfter ?? prompt.id)
         // The prompt's own turn's images, under its answer (#1522); without one yet, right after the last image's call.
-        let own = body[parts[0].range]
+        let own = wokenAfter == nil ? body[parts[0].range] : body[body.startIndex ..< body.startIndex]
         let answer = own.lastIndex(where: isReply)
         let gallery = TurnGallery.make(promptID: prompt.id, calls: own.flatMap(\.toolRows), reply: answer.flatMap { index in
             if case .text(_, let text, _, _, _) = own[index] { text } else { nil }
@@ -150,9 +169,9 @@ enum TurnFolding {
             let rows = body[part.range]
             // A later turn answering a message the person sent into the turn before (#1512) is theirs, not woken.
             let message = rows.lazy.compactMap { if case .prompt(let message) = $0 { message } else { nil } }.first
-            return self.part(rows, prompt: prompt, anchorID: part.anchorID, isWoken: index > 0 && message == nil,
-                             startedAt: index == 0 ? prompt.sentAt : message?.sentAt, isLive: isLive && index == parts.count - 1,
-                             gallery: index == 0 ? (gallery, galleryAfter) : (nil, nil), isExpanded: isExpanded)
+            return self.part(rows, prompt: prompt, anchorID: part.anchorID, isWoken: (index > 0 || wokenAfter != nil) && message == nil,
+                             startedAt: index == 0 && wokenAfter == nil ? prompt.sentAt : message?.sentAt, isLive: isLive && index == parts.count - 1,
+                             gallery: index == 0 ? (gallery, galleryAfter) : (nil, nil), isPartial: index == 0 && cut != nil, isExpanded: isExpanded)
         }
     }
 
@@ -180,9 +199,10 @@ enum TurnFolding {
     /// One turn's rows: its fold and what it keeps. `isLive`: the last turn while one runs; never one that already ended
     /// (its footer came: the next prompt is still on its way). A turn hiding no work has no fold, a woken one too: its
     /// reply reads on under the answer. A fold reads its first footer (a later one, with nothing between, adds no turn).
-    /// `gallery`: the prompt's images and the row they go under (the prompt's own turn only).
+    /// `gallery`: the prompt's images and the row they go under (the prompt's own turn only). `isPartial`: older rows of the
+    /// turn aren't loaded, so it has a fold whatever the loaded ones hide.
     static func part(_ body: ArraySlice<TranscriptRow>, prompt: UserMessage, anchorID: String, isWoken: Bool, startedAt: Date?,
-                     isLive: Bool, gallery images: (row: TranscriptRow?, after: Int?),
+                     isLive: Bool, gallery images: (row: TranscriptRow?, after: Int?), isPartial: Bool = false,
                      isExpanded: (String) -> Bool) -> [TranscriptRow] {
         let (gallery, galleryAfter) = images
         let isLive = isLive && !body.contains { if case .turn = $0 { true } else { false } }
@@ -212,7 +232,7 @@ enum TurnFolding {
             if galleryAfter != nil, case .tool(let tool) = row, ToolLayout.makesPicture(tool) { row = .tool(tool.inGallery()) }
             return [row] + (index == galleryAfter ? gallery.map { [$0] } ?? [] : [])
         }
-        guard hides else { return hidden.isEmpty ? shown : open }
+        guard hides || isPartial else { return hidden.isEmpty ? shown : open }
         let calls = body.flatMap { calls(in: $0) }
         let counts = calls.compactMap { ToolSummary($0).changes }
         let key = TurnFold.key(anchorID: anchorID, isLive: isLive)
@@ -220,9 +240,9 @@ enum TurnFolding {
             promptID: prompt.id, anchorID: anchorID, isWoken: isWoken, isLive: isLive, isExpanded: isExpanded(key),
             startedAt: isWoken ? nil : startedAt,
             result: isLive ? nil : footer?.result, at: isLive ? nil : footer?.at, steps: calls.count,
-            changes: counts.isEmpty ? nil : ToolSummary.ChangeCounts(added: counts.reduce(0) { $0 + $1.added },
+            changes: counts.isEmpty || isPartial ? nil : ToolSummary.ChangeCounts(added: counts.reduce(0) { $0 + $1.added },
                                                                     removed: counts.reduce(0) { $0 + $1.removed }),
-            failed: unrecovered(calls)
+            failed: isPartial ? 0 : unrecovered(calls), isPartial: isPartial
         )
         return [.turnFold(fold)] + (fold.isExpanded ? open : shown)
     }

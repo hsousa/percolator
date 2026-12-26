@@ -54,7 +54,7 @@ struct TranscriptTable: NSViewRepresentable {
             transcriptLayouts: context.environment.transcriptLayouts,
             catchesUp: context.environment.transcriptCatchesUp,
             pendingQuestionHost: context.environment.pendingQuestionHost, reveal: reveal,
-            foldsTurns: context.environment.transcriptFoldsTurns
+            foldsTurns: context.environment.transcriptFoldsTurns, cutTurn: context.environment.transcriptCutTurn
         ))
     }
 
@@ -106,6 +106,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         var reveal: TranscriptReveal?
         /// Each turn's work folds under its prompt (#1508, `transcriptFoldsTurns`).
         var foldsTurns = false
+        /// The turn the rows start inside (#1610, `transcriptCutTurn`).
+        var cutTurn: CutTurn?
     }
 
     typealias Counters = TranscriptHostCore.Counters
@@ -265,7 +267,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         if retargets { retarget() }
         let leading = input.showsLoadEarlier && input.loadOlder != nil ? 1 : 0
         let begun = core.begin(TranscriptHostCore.Update(
-            rows: core.foldTurns(input.rows, isTurnActive: input.isTurnActive, folds: input.foldsTurns),
+            rows: core.foldTurns(input.rows, isTurnActive: input.isTurnActive, folds: input.foldsTurns, cut: input.cutTurn),
             isTurnActive: input.isTurnActive, followRequest: input.followRequest,
             jumpRequest: input.jumpRequest, memory: input.memory, catchesUp: input.catchesUp, showsLoadEarlier: leading == 1,
             reveal: input.reveal))
@@ -304,7 +306,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         core.diffRoot = diffOpener?.root
         pendingQuestions.host = input.pendingQuestionHost  // before the rows: a cell made for them shows it
         // Folded again: a resumed agent's open folds are restored in `begin`.
-        let rows = core.foldTurns(input.rows, isTurnActive: input.isTurnActive, folds: input.foldsTurns)
+        let rows = core.foldTurns(input.rows, isTurnActive: input.isTurnActive, folds: input.foldsTurns, cut: input.cutTurn)
         let diff = core.applyRows(rows, leading: leading, replacing: retargets, resuming: begun.resumed)
         updatePendingQuestions()
         core.rowsApplied()

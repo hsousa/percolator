@@ -38,6 +38,8 @@ import Testing
         #expect(UserMessage(id: "u", text: "t", parentToolUseID: nil).startsTurn)
         #expect(!UserMessage(id: "u", text: "t", parentToolUseID: nil, midTurn: true).startsTurn)
         #expect(!UserMessage(id: "u", text: "t", parentToolUseID: "tool").startsTurn)
+        #expect(UserMessage(id: "u", text: "[Request interrupted by user]", parentToolUseID: nil).isInterruptMarker)
+        #expect(!UserMessage(id: "u", text: "[Request] go", parentToolUseID: nil).isInterruptMarker)
     }
 
     @Test func aLongReplyIsCutOnACharacter() {

@@ -89,7 +89,7 @@ import Testing
     }
 
     /// Scrolling to the top loads the last page by itself (#1531: no press; no more after it) and the row that was first
-    /// ends up on top, with rows drawn. The button's own action is `TranscriptTableBehaviourTests`'.
+    /// stays where it was, under Load earlier (#1610), with rows drawn. The button's own action is `TranscriptTableBehaviourTests`'.
     @Test func scrollingToTheTopLoadsTheLastEarlierPageKeepingTheReadingPosition() async throws {
         let model = Model(Self.appShapedRows(from: 60), hasMore: true)
         model.loadOlder = { [model] in
@@ -107,7 +107,8 @@ import Testing
         #expect(coordinator.items.first?.id != TranscriptItem.loadEarlierID, "Load earlier stays after the last page")
         let anchor = try #require(probe.coordinator?.tableRow(forID: "row-60"))
         let top = table.rect(ofRow: anchor).minY - table.visibleRect.minY
-        #expect(abs(top) <= Spacing.m, "the row that was on top is \(top) points from the top")
+        let below = coordinator.core.topInset + (coordinator.core.viewport?.loadEarlierHeight ?? 0)
+        #expect(top >= 0 && top <= below + Spacing.m, "the first row was at most \(below) below the top, now \(top)")
         let ink = probe.ink()
         #expect(ink > 1000, "the transcript drew \(ink) sampled pixels: blank after loading")
         #expect(probe.coordinator?.scroller.pin.isPinned == false, "loading earlier rows must not follow the bottom")

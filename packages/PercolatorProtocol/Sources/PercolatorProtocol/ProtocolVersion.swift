@@ -386,7 +386,9 @@ public enum ProtocolVersion {
     ///      `SlotJob`, `SlotTimelineMeta` and `SlotTimelineSummary`
     /// 241: what a landing does and did (#1607): `LandingSummary` on `MergeQueueLog.summary` and `AgentNotice.landing` (both
     ///      optional, tolerant)
-    public static let current = 241
+    /// 242: the turn a window starts inside (#1610): `ConversationSnapshot.cutTurn` and `AgentHistoryPage.cutTurn`
+    ///      (`CutTurn`, optional, malformed reads nil)
+    public static let current = 242
     /// The first version whose projects say how their work lands (#1598, ADR 0065).
     public static let landing = 239
     /// The first version whose daemon has a merge queue (#1591).

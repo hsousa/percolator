@@ -65,6 +65,49 @@ import Testing
         #expect(!page.hasMore)
     }
 
+    // MARK: The turn a window starts inside (#1610)
+
+    static let cut = CutTurn(prompt: UserMessage(id: "u3", text: "go", parentToolUseID: nil), resultIndex: 5)
+
+    @Test func aWindowCarriesTheTurnItStartsInside() throws {
+        let snapshot = ConversationSnapshot(
+            agentID: Self.agent, conversation: Conversation(items: [Self.user("u7")], baseIndex: 7, cutTurn: Self.cut), seq: 3, hasMore: true
+        )
+        #expect(try json(snapshot).contains(#""cutTurn":{"prompt":{"id":"u3","text":"go"},"resultIndex":5}"#))
+        #expect(try roundTrip(snapshot) == snapshot)
+        #expect(try !json(snapshot.conversation).contains("cutTurn"), "beside the conversation, like its base index")
+        let page = AgentHistoryPage(agentID: Self.agent, firstIndex: 7, items: [], toolResults: [:], hasMore: true, cutTurn: Self.cut)
+        #expect(try roundTrip(page) == page)
+    }
+
+    @Test func aMissingOrMalformedCutTurnReadsNil() throws {
+        for value in ["", #","cutTurn":7"#, #","cutTurn":{"resultIndex":5}"#] {
+            let snapshot = #"{"agentID":"studio:a1","conversation":{"items":[]},"seq":3\#(value)}"#
+            #expect(try PercolatorJSON.decoder().decode(ConversationSnapshot.self, from: Data(snapshot.utf8)).cutTurn == nil)
+            let page = #"{"agentID":"studio:a1","firstIndex":0,"items":[]\#(value)}"#
+            #expect(try PercolatorJSON.decoder().decode(AgentHistoryPage.self, from: Data(page.utf8)).cutTurn == nil)
+        }
+    }
+
+    @Test func aLongPromptIsCutOnACharacter() {
+        let text = "a" + String(repeating: "é", count: CutTurn.maxPromptBytes)
+        let cut = CutTurn(prompt: UserMessage(id: "u", text: text, parentToolUseID: nil)).prompt.text
+        #expect(cut.utf8.count == CutTurn.maxPromptBytes - 1)
+        #expect(text.hasPrefix(cut))
+    }
+
+    @Test func aPageReplacesTheCutTurnAndAClearDropsIt() {
+        var conversation = Conversation(items: [Self.user("m")], baseIndex: 9, cutTurn: Self.cut)
+        let older = CutTurn(prompt: UserMessage(id: "u0", text: "first", parentToolUseID: nil))
+        conversation.prepend([Self.user("u3")], toolResults: [:], cutTurn: older)
+        #expect(conversation.cutTurn == older)
+        conversation.prepend([Self.user("u0")], toolResults: [:])
+        #expect(conversation.cutTurn == nil)
+        conversation.cutTurn = older
+        conversation.apply(.conversationCleared)
+        #expect(conversation.cutTurn == nil)
+    }
+
     @Test func streamOnlyEventsHaveGoldenForms() throws {
         let truncated = AgentEvent.truncated(TruncatedEvent(kind: "blockDelta", size: 17_000_000))
         #expect(try json(truncated) == #"{"type":"truncated","value":{"kind":"blockDelta","size":17000000}}"#)

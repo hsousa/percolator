@@ -269,6 +269,23 @@ public struct ConversationStore: Sendable {
         }
     }
 
+    /// The ordinal of the newest `kind` row below ordinal `before` that `matches`, read newest first; nil when none does.
+    public func lastOrdinal(of id: String, kind: String, beforeOrdinal before: Int, where matches: (StoredItem) -> Bool) throws -> Int? {
+        try pool.read { db in
+            let cutoff = try Self.position(atOrdinal: max(before, 0), of: id, in: db) ?? Int.max
+            let cursor = try Row.fetchCursor(db, sql: """
+                SELECT * FROM item WHERE conversationID = ? AND kind = ? AND position < ? ORDER BY position DESC
+                """, arguments: [id, kind, cutoff])
+            while let row = try cursor.next() {
+                let item = Self.item(row)
+                guard matches(item) else { continue }
+                return try Int.fetchOne(db, sql: "SELECT count(*) FROM item WHERE conversationID = ? AND position < ?",
+                                        arguments: [id, item.position])
+            }
+            return nil
+        }
+    }
+
     /// How many rows the conversation has (its ordinals run `0..<count`).
     public func itemCount(of id: String) throws -> Int {
         try pool.read { try Self.itemCount(of: id, in: $0) }

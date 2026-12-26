@@ -97,6 +97,7 @@ struct AgentTranscriptSection: View {
         }
         .environment(\.pendingQuestionHost, pendingQuestionHost)
         .environment(\.transcriptFoldsTurns, true)
+        .environment(\.transcriptCutTurn, session.conversation.cutTurn)
         .environment(\.transcriptCatchesUp, session.isCatchingUp)
         .environment(\.taskKeysByToolUse, Dictionary(
             session.tasks.compactMap { task in task.toolUseID.map { ($0, task.key) } }, uniquingKeysWith: { _, newer in newer }

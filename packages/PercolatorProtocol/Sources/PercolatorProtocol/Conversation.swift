@@ -12,6 +12,9 @@ public struct Conversation: Codable, Hashable, Sendable {
     /// window) has a positive base, and prepending an older page lowers it. Not encoded: the wire carries it as
     /// `ConversationSnapshot.firstIndex` and `AgentHistoryPage.firstIndex`.
     public var baseIndex: Int
+    /// The turn `items` starts inside, when its prompt is older (#1610). Not encoded, like `baseIndex`: the wire carries
+    /// it as `ConversationSnapshot.cutTurn` and `AgentHistoryPage.cutTurn`.
+    public var cutTurn: CutTurn?
     /// Subagents and background commands, ordered by start. Added in 24.
     public var tasks: [AgentTask]
     public static let maxTasks = 200
@@ -29,7 +32,8 @@ public struct Conversation: Codable, Hashable, Sendable {
     public init(
         info: AgentSessionInfo? = nil, items: [ConversationItem] = [], toolResults: [String: ToolResult] = [:],
         pendingRequests: [PermissionRequest] = [], tasks: [AgentTask] = [], queue: PromptQueue? = nil,
-        toolActivity: [String: ToolActivity] = [:], compaction: CompactionActivity? = nil, baseIndex: Int = 0
+        toolActivity: [String: ToolActivity] = [:], compaction: CompactionActivity? = nil, baseIndex: Int = 0,
+        cutTurn: CutTurn? = nil
     ) {
         self.info = info
         self.items = items
@@ -40,6 +44,7 @@ public struct Conversation: Codable, Hashable, Sendable {
         self.toolActivity = toolActivity
         self.compaction = compaction
         self.baseIndex = baseIndex
+        self.cutTurn = cutTurn
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -76,7 +81,9 @@ public struct Conversation: Codable, Hashable, Sendable {
     /// Puts an older page in front of the items. `toolResults` only fills in results this conversation doesn't have.
     /// `baseIndex` may go below 0: a daemon that loaded a transcript's recent part first numbers it from 0 and the older
     /// part below (#648). The caller checks that the page joins (`AgentSession.loadOlder`).
-    public mutating func prepend(_ older: [ConversationItem], toolResults olderResults: [String: ToolResult]) {
+    /// `cutTurn`: the turn the page itself starts inside.
+    public mutating func prepend(_ older: [ConversationItem], toolResults olderResults: [String: ToolResult], cutTurn: CutTurn? = nil) {
+        self.cutTurn = cutTurn
         items.insert(contentsOf: older, at: 0)
         baseIndex -= older.count
         toolResults.merge(olderResults) { current, _ in current }

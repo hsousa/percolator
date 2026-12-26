@@ -47,7 +47,7 @@ struct TranscriptCollection: UIViewRepresentable {
             linkPreviewer: context.environment.linkPreviewer, providerInfo: context.environment.providerInfo, transcriptAttachments: context.environment.transcriptAttachments,
             transcriptFiles: context.environment.transcriptFiles, transcriptLayouts: context.environment.transcriptLayouts,
             catchesUp: context.environment.transcriptCatchesUp, pendingQuestionHost: context.environment.pendingQuestionHost,
-            reveal: reveal, foldsTurns: context.environment.transcriptFoldsTurns))
+            reveal: reveal, foldsTurns: context.environment.transcriptFoldsTurns, cutTurn: context.environment.transcriptCutTurn))
     }
 
     static func dismantleUIView(_ view: TranscriptCollectionView, coordinator: TranscriptCollectionCoordinator) {
@@ -154,6 +154,8 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         var reveal: TranscriptReveal?
         /// Each turn's work folds under its prompt (#1508, `transcriptFoldsTurns`).
         var foldsTurns = false
+        /// The turn the rows start inside (#1610, `transcriptCutTurn`).
+        var cutTurn: CutTurn?
     }
 
     let core: TranscriptHostCore
@@ -285,7 +287,7 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         if retargets { retarget() }
         let leading = input.showsLoadEarlier && input.loadOlder != nil ? 1 : 0
         let begun = core.begin(TranscriptHostCore.Update(
-            rows: core.foldTurns(input.rows, isTurnActive: input.isTurnActive, folds: input.foldsTurns),
+            rows: core.foldTurns(input.rows, isTurnActive: input.isTurnActive, folds: input.foldsTurns, cut: input.cutTurn),
             isTurnActive: input.isTurnActive, followRequest: input.followRequest,
             jumpRequest: input.jumpRequest, memory: input.memory, catchesUp: input.catchesUp, showsLoadEarlier: leading == 1,
             reveal: input.reveal))
@@ -315,7 +317,7 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         core.diffRoot = diffOpener?.root
         pendingHost = input.pendingQuestionHost  // before the rows: a cell made for them shows it
         // Folded again: a resumed agent's open folds are restored in `begin`.
-        let rows = core.foldTurns(input.rows, isTurnActive: input.isTurnActive, folds: input.foldsTurns)
+        let rows = core.foldTurns(input.rows, isTurnActive: input.isTurnActive, folds: input.foldsTurns, cut: input.cutTurn)
         let diff = core.applyRows(rows, leading: leading, replacing: retargets, resuming: begun.resumed)
         updatePendingCards()
         core.rowsApplied()

@@ -332,6 +332,30 @@ import Testing
         await session.stop()
     }
 
+    /// The turn the loaded rows start inside (#1610) comes with the snapshot; each page says it anew.
+    @Test(.timeLimit(.minutes(1)))
+    func theCutTurnFollowsTheOldestLoadedRow() async {
+        let cut = CutTurn(prompt: UserMessage(id: "u0", text: "go", parentToolUseID: nil))
+        let source = FakeAgentSource()
+        let (stream, _) = FakeAgentSource.makeStream()
+        var window = Self.window(["m2"], from: 2, hasMore: true)
+        window.conversation.cutTurn = cut
+        source.enqueue(.stream(window, stream))
+        var inside = Self.page(["m1"], from: 1, hasMore: true)
+        inside.cutTurn = cut
+        source.enqueuePage(inside)
+        source.enqueuePage(Self.page(["u0"], from: 0, hasMore: false))
+        let session = makeSession(source)
+        session.start()
+        await waitUntil { session.phase == .live }
+        #expect(session.conversation.cutTurn == cut)
+        #expect(await session.loadOlder())
+        #expect(session.conversation.cutTurn == cut)
+        #expect(await session.loadOlder())
+        #expect(session.conversation.cutTurn == nil)
+        await session.stop()
+    }
+
     /// A jump (#871) asks for big pages; Load earlier leaves the size to the daemon.
     @Test(.timeLimit(.minutes(1)))
     func loadOlderPassesItsPageLimit() async {

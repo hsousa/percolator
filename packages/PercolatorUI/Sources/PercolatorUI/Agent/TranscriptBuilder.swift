@@ -118,7 +118,7 @@ public enum TranscriptBuilder {
         return rows
     }
 
-    private static func trimmed(_ message: UserMessage) -> UserMessage {
+    static func trimmed(_ message: UserMessage) -> UserMessage {
         var message = message
         message.text = message.text.trimmingBlankLines
         return message
@@ -375,6 +375,9 @@ public enum TranscriptBuilder {
         return nil
     }
 
+    /// The row id of the conversation item at absolute `index` that has none of its own (a turn's footer, an exit, a notice).
+    static func itemRowID(_ index: Int) -> String { "item-\(index)" }
+
     /// `visited` holds the tool calls already expanded, so a tool id nested under itself (malformed output) can't recurse.
     static func build(_ offsets: some Sequence<Int>, _ context: Context, visited: inout Set<String>) -> [TranscriptRow] {
         var rows: [TranscriptRow] = []
@@ -421,13 +424,13 @@ public enum TranscriptBuilder {
                 let repeatsLimit = result.hitLimit == true && previousLimitResult(before: offset, in: context.items) != nil
                 // Every turn ends in its footer: the turn fold (#1508) merges a quiet one in, or drops it with nothing to fold.
                 if context.limitTurn != offset, !repeatsLimit {
-                    rows.append(.turn(id: "item-\(context.base + offset)", result, at: lastReplyTime(before: offset, context)))
+                    rows.append(.turn(id: itemRowID(context.base + offset), result, at: lastReplyTime(before: offset, context)))
                 }
-            case .processExit(let exit): rows.append(.exit(id: "item-\(context.base + offset)", exit))
-            case .unrecognized(let value): rows.append(.notice(id: "item-\(context.base + offset)", value))
+            case .processExit(let exit): rows.append(.exit(id: itemRowID(context.base + offset), exit))
+            case .unrecognized(let value): rows.append(.notice(id: itemRowID(context.base + offset), value))
             case .notice(let notice):
                 if let id = notice.toolUseID, context.denials[id] != nil { continue }
-                rows.append(.agentNotice(id: "item-\(context.base + offset)", notice))
+                rows.append(.agentNotice(id: itemRowID(context.base + offset), notice))
             }
         }
         return rows

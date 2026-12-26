@@ -603,23 +603,47 @@ actor AgentSupervisor {
     /// agents' prompts and responses.
     nonisolated func subscribe(_ agentID: AgentID) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>) {
         let attachment = try await attach(agentID)
-        return (attachment.snapshot(), attachment.events)
+        var snapshot = attachment.snapshot()
+        snapshot.conversation.cutTurn = await cutTurn(of: attachment.conversation, from: snapshot.firstIndex, older: attachment.older)
+        return (snapshot, attachment.events)
+    }
+
+    /// The turn a window from absolute index `start` begins inside (#1610): from the rows in memory, else the stored ones
+    /// below them. Nil on a failed read: the window shows without it.
+    nonisolated private func cutTurn(of conversation: Conversation, from start: Int, older: ConversationHub.Older?) async -> CutTurn? {
+        switch ConversationWindow.cutTurn(of: conversation, from: start, hasOlder: older != nil) {
+        case .none: return nil
+        case .found(let turn): return turn
+        case .below(let resultIndex):
+            guard let older, let stored = await conversations.lastTurn(older.conversationID, before: conversation.baseIndex) else { return nil }
+            return CutTurn(prompt: stored.prompt, resultIndex: resultIndex ?? stored.resultIndex)
+        }
     }
 
     /// The page of the agent's conversation just before absolute index `before`; cut off the actor like `subscribe`. A page
     /// below the rows the hub was seeded with (#869) reads the store (a row's ordinal is its absolute index).
     nonisolated func history(_ agentID: AgentID, before: Int, limit: Int?) async throws -> AgentHistoryPage {
         let pending = try await pendingHistory(agentID, before: before, limit: limit)
-        guard let older = pending.older, before <= pending.conversation.baseIndex else { return pending.page() }
+        guard let older = pending.older, before <= pending.conversation.baseIndex else {
+            var page = pending.page()
+            if !page.items.isEmpty {
+                page.cutTurn = await cutTurn(of: pending.conversation, from: page.firstIndex, older: pending.older)
+            }
+            return page
+        }
         let count = min(max(limit ?? ConversationWindow.defaultPageLimit, 1), ConversationWindow.maxPageLimit)
         guard let stored = await conversations.page(
             older.conversationID, before: before, maxCount: count, maxBytes: ConversationWindow.byteBudget
         ) else {
             return AgentHistoryPage(agentID: agentID, firstIndex: max(before, 0), items: [], toolResults: [:], hasMore: false)
         }
-        return ConversationWindow.page(
+        var page = ConversationWindow.page(
             of: stored.conversation, agent: agentID, before: before, limit: count, context: ConversationWindow.Context(hasOlder: stored.hasOlder)
         )
+        if !page.items.isEmpty {
+            page.cutTurn = await cutTurn(of: stored.conversation, from: page.firstIndex, older: stored.hasOlder ? older : nil)
+        }
+        return page
     }
 
     /// `history.search` (#870): reads the conversation store only, off the actor.

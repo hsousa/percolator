@@ -453,8 +453,8 @@ import Testing
 
     // MARK: Load earlier
 
-    /// New output landing while the older page loads doesn't use up Load earlier's anchor: once the page lands, the row
-    /// that was first is on top.
+    /// New output landing while the older page loads doesn't use up Load earlier's anchor: once the page lands, the rows
+    /// in view are where they were (#1610: the first loaded row used to jump to the top).
     @Test func anAppendWhileLoadingEarlierKeepsTheLoadAnchor() async throws {
         let appended = TranscriptRow.text(id: "appended", text: "Arrived while loading.", isStreaming: false)
         let model = Model(TranscriptRenderTests.appShapedRows(from: 60), hasMore: true)
@@ -470,8 +470,7 @@ import Testing
         let table = try #require(probe.table)
         watch.table = table
         watch.coordinator = probe.coordinator
-        // Scrolled a little past the top, so the append (which must keep the reading position) and the page landing
-        // (which puts row-60 on top) leave row-60 in different places.
+        // Scrolled a little past the top: neither the append nor the page landing may move row-60.
         await probe.scroll(to: 150)
         let before = watch.firstRowTop()
         // Only now: the scroll above, this near the top, loads by itself (#1531). That load was the model's default, which
@@ -485,7 +484,7 @@ import Testing
         let afterAppend = try #require(watch.afterAppend)
         #expect(abs(afterAppend - (before ?? 0)) < 1, "the append moved row-60 from \(String(describing: before)) to \(afterAppend)")
         let top = try #require(watch.firstRowTop())
-        #expect(abs(top) <= Spacing.m, "the row that was first is \(top) points from the top")
+        #expect(abs(top - afterAppend) < 1, "the page moved row-60 from \(afterAppend) to \(top)")
     }
 
     /// A load that prepends nothing (it returned false) leaves the scroll position alone and drops its anchor: a later

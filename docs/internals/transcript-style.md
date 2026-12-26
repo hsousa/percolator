@@ -57,8 +57,8 @@ A one-line row: tool line, activity mark, task row, compact notice.
 - Messages into the turn (#1512): the prompt bubble. States: delivered (dimmed as a queued one, caption "Delivered", its actions on hover; `prompt.queued.delivered`), read (a plain bubble inside its turn; `prompt.midTurn`).
   Quick reply = prose in the secondary colour under a small "Quick reply" caption, never a card (`prose.quickReply`).
 - Turn fold (#1508): a line. States: finished (`clock` mark, "Worked for …"), running (`clock`, "Working" + the turn's time ticking after it, `ElapsedSlot` from the prompt's send),
-  with failures (trailing "N failed" + triangle in `statusError`), open and closed (its chevron), woken (`bell` mark, "Followed up for …", "Following up" running, no time ticking; only when it hides work, a reply alone has no line). Words secondary;
-  trailing steps, `+N −M`, failures; hover = started/finished time and cost; gap = `TranscriptGap.message` to whatever is next to it. Opening/closing plays `TranscriptFoldSlide`. Keys `line.turnFold`, `.live`, `.failed`, `.woken`.
+  with failures (trailing "N failed" + triangle in `statusError`), open and closed (its chevron), woken (`bell` mark, "Followed up for …", "Following up" running, no time ticking; only when it hides work, a reply alone has no line), partial (its first rows not loaded, #1610: "180+ steps", no edits or failures). Words secondary;
+  trailing steps, `+N −M`, failures; hover = started/finished time and cost; gap = `TranscriptGap.message` to whatever is next to it. Opening/closing plays `TranscriptFoldSlide`. Keys `line.turnFold`, `.live`, `.failed`, `.woken`, `.partial`.
 
 ### Card
 

@@ -340,15 +340,19 @@ import Testing
         await probe.expectPinnedAndDrawn()
 
         await probe.scroll(to: 150)
+        func firstTop() throws -> Double {
+            let table = try #require(probe.table)
+            return table.rect(ofRow: try #require(coordinator.tableRow(forID: "b-60"))).minY - table.visibleRect.minY
+        }
+        let before = try firstTop()
         let loadB = try #require(coordinator.loadEarlier())
         gateA.isOpen = true
         await loadA.value
         gateB.isOpen = true
         await loadB.value
         await opened.settle()
-        let table = try #require(probe.table)
-        let first = table.rect(ofRow: try #require(coordinator.tableRow(forID: "b-60"))).minY - table.visibleRect.minY
-        #expect(abs(first) <= Spacing.m, "the row that was first is \(first) points from the top")
+        let first = try firstTop()
+        #expect(abs(first - before) < 1, "the page moved the first row from \(before) to \(first)")
     }
 
     @Test func aRetargetDuringAHeightAnimationLeavesNoneRunning() async throws {

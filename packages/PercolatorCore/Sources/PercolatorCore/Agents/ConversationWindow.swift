@@ -76,6 +76,32 @@ enum ConversationWindow {
         )
     }
 
+    /// What a conversation says of the turn that a window from absolute index `start` begins inside (#1610).
+    enum CutTurnScan: Equatable {
+        /// The window starts on a prompt, holds nothing, or no prompt is before it.
+        case none
+        case found(CutTurn)
+        /// No prompt between the conversation's own start and the window: rows below it may hold it. The newest turn
+        /// result passed on the way, by absolute index.
+        case below(resultIndex: Int?)
+    }
+
+    /// Walks back from the window to the prompt of the turn it starts inside (an interrupt marker shows no prompt: skipped).
+    static func cutTurn(of conversation: Conversation, from start: Int, hasOlder: Bool) -> CutTurnScan {
+        let offset = start - conversation.baseIndex
+        guard conversation.items.indices.contains(offset) else { return .none }
+        if case .user(let first) = conversation.items[offset], first.startsTurn, !first.isInterruptMarker { return .none }
+        var resultIndex: Int?
+        for index in conversation.items[..<offset].indices.reversed() {
+            switch conversation.items[index] {
+            case .user(let message) where message.startsTurn && !message.isInterruptMarker: return .found(CutTurn(prompt: message, resultIndex: resultIndex))
+            case .turnResult: resultIndex = resultIndex ?? conversation.baseIndex + index
+            default: break
+            }
+        }
+        return hasOlder ? .below(resultIndex: resultIndex) : .none
+    }
+
     /// The tool calls an item makes (their results travel with it).
     static func toolUseIDs(in item: ConversationItem) -> [String] {
         guard case let .assistant(message) = item else { return [] }

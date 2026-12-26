@@ -91,6 +91,8 @@ final class ConversationHub: Sendable {
         let conversation: Conversation
         let seq: UInt64
         let events: AsyncStream<AgentStreamEvent>
+        /// The stored rows below `conversation`, when the channel was seeded with only the newest ones.
+        let older: Older?
         fileprivate let context: ConversationWindow.Context
         fileprivate let cut: WindowCut
 
@@ -205,14 +207,14 @@ final class ConversationHub: Sendable {
     func attach(_ agent: AgentID, capacity: Int = ConversationHub.defaultCapacity) -> Attachment {
         precondition(capacity > 0, "capacity must be positive")
         let (subscriber, stream) = HubSubscriber<AgentStreamEvent>.make(capacity: capacity, merge: Self.mergeDelta)
-        let (conversation, seq, context) = channels.withLock { channels in
+        let (conversation, seq, context, older) = channels.withLock { channels in
             channels[agent, default: makeChannel()].pruneEnded()
             channels[agent, default: makeChannel()].subscribers[UUID()] = subscriber
             channels[agent, default: makeChannel()].lastUsed = .now
             let channel = channels[agent, default: makeChannel()]
-            return (channel.conversation, channel.seq, channel.context)
+            return (channel.conversation, channel.seq, channel.context, channel.older)
         }
-        return Attachment(agentID: agent, conversation: conversation, seq: seq, events: stream, context: context, cut: cut)
+        return Attachment(agentID: agent, conversation: conversation, seq: seq, events: stream, older: older, context: context, cut: cut)
     }
 
     /// UTF-8 bytes of text a merged delta may reach; past it the next delta is queued apart, so a slow consumer's frames

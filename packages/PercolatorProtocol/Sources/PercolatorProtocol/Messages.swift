@@ -803,6 +803,8 @@ public struct ConversationSnapshot: Codable, Hashable, Sendable {
 
     /// Absolute index of `conversation.items[0]`; on the wire as `firstIndex`, in memory as `conversation.baseIndex`.
     public var firstIndex: Int { conversation.baseIndex }
+    /// The turn the window starts inside; in memory as `conversation.cutTurn`. Added in 242 (#1610).
+    public var cutTurn: CutTurn? { conversation.cutTurn }
 
     public init(agentID: AgentID, conversation: Conversation, seq: UInt64, hasMore: Bool = false) {
         self.agentID = agentID
@@ -811,7 +813,7 @@ public struct ConversationSnapshot: Codable, Hashable, Sendable {
         self.hasMore = hasMore
     }
 
-    private enum CodingKeys: String, CodingKey { case agentID, conversation, seq, firstIndex, hasMore }
+    private enum CodingKeys: String, CodingKey { case agentID, conversation, seq, firstIndex, hasMore, cutTurn }
 
     /// Tolerant: a snapshot without `firstIndex`/`hasMore` is the whole conversation.
     public init(from decoder: any Decoder) throws {
@@ -820,6 +822,7 @@ public struct ConversationSnapshot: Codable, Hashable, Sendable {
         conversation = try container.decode(Conversation.self, forKey: .conversation)
         seq = try container.decode(UInt64.self, forKey: .seq)
         conversation.baseIndex = try container.decodeIfPresent(Int.self, forKey: .firstIndex) ?? 0
+        conversation.cutTurn = (try? container.decodeIfPresent(CutTurn.self, forKey: .cutTurn)) ?? nil
         hasMore = try container.decodeIfPresent(Bool.self, forKey: .hasMore) ?? false
     }
 
@@ -830,6 +833,7 @@ public struct ConversationSnapshot: Codable, Hashable, Sendable {
         try container.encode(seq, forKey: .seq)
         try container.encode(firstIndex, forKey: .firstIndex)
         try container.encode(hasMore, forKey: .hasMore)
+        try container.encodeIfPresent(cutTurn, forKey: .cutTurn)
     }
 }
 
@@ -857,16 +861,22 @@ public struct AgentHistoryPage: Codable, Hashable, Sendable {
     public var toolResults: [String: ToolResult]
     /// Items older than `firstIndex` exist.
     public var hasMore: Bool
+    /// The turn the page starts inside, when its prompt is older. Added in 242 (#1610).
+    public var cutTurn: CutTurn?
 
-    public init(agentID: AgentID, firstIndex: Int, items: [ConversationItem], toolResults: [String: ToolResult], hasMore: Bool) {
+    public init(
+        agentID: AgentID, firstIndex: Int, items: [ConversationItem], toolResults: [String: ToolResult], hasMore: Bool,
+        cutTurn: CutTurn? = nil
+    ) {
         self.agentID = agentID
         self.firstIndex = firstIndex
         self.items = items
         self.toolResults = toolResults
         self.hasMore = hasMore
+        self.cutTurn = cutTurn
     }
 
-    private enum CodingKeys: String, CodingKey { case agentID, firstIndex, items, toolResults, hasMore }
+    private enum CodingKeys: String, CodingKey { case agentID, firstIndex, items, toolResults, hasMore, cutTurn }
 
     /// Tolerant: missing results or `hasMore` decode as none and false.
     public init(from decoder: any Decoder) throws {
@@ -876,6 +886,7 @@ public struct AgentHistoryPage: Codable, Hashable, Sendable {
         items = try container.decodeIfPresent([ConversationItem].self, forKey: .items) ?? []
         toolResults = try container.decodeIfPresent([String: ToolResult].self, forKey: .toolResults) ?? [:]
         hasMore = try container.decodeIfPresent(Bool.self, forKey: .hasMore) ?? false
+        cutTurn = (try? container.decodeIfPresent(CutTurn.self, forKey: .cutTurn)) ?? nil
     }
 }
 

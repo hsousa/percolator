@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorProtocol
 import SwiftUI
 
 /// Folds the turns of an `IncrementalTranscript` output (#1508, `TurnFolding`) keeping its change hint true (#628): only
@@ -21,20 +22,25 @@ final class TurnFoldInsertion {
     private var output = TranscriptRows()
     private var turns: [Turn] = []
     private var isTurnActive = false
+    /// The turn the base starts inside (#1610): its record's `base` is `cutBase`, its prompt no row of the base.
+    private var cut: CutTurn?
+    private static let cutBase = -1
 
     /// `TurnFolding.rows` over an incremental output: the turns from the first that may differ folded again, the hint
     /// mapped onto them.
-    func rows(_ base: TranscriptRows, isExpanded: (String) -> Bool, isTurnActive: Bool) -> TranscriptRows {
-        let refold = firstTurn(base, isExpanded: isExpanded, isTurnActive: isTurnActive)
-        defer { (baseGeneration, self.isTurnActive) = (base.generation, isTurnActive) }
+    func rows(_ base: TranscriptRows, isExpanded: (String) -> Bool, isTurnActive: Bool, cut: CutTurn? = nil) -> TranscriptRows {
+        let cut = TurnFolding.cut(cut, heading: base)
+        let refold = cut == self.cut ? firstTurn(base, isExpanded: isExpanded, isTurnActive: isTurnActive) : Self.all
+        defer { (baseGeneration, self.isTurnActive, self.cut) = (base.generation, isTurnActive, cut) }
         guard let refold else { return output }
-        let (baseStart, outputStart) = refold == Self.all ? (0, 0) : (turns[refold].base, turns[refold].output)
-        let suffix = TurnFolding.rows(Array(base[baseStart...]), isExpanded: isExpanded, isTurnActive: isTurnActive)
+        let (baseStart, outputStart) = refold == Self.all ? (cut == nil ? 0 : Self.cutBase, 0) : (turns[refold].base, turns[refold].output)
+        let suffix = TurnFolding.rows(Array(base[max(baseStart, 0)...]), isExpanded: isExpanded, isTurnActive: isTurnActive,
+                                      cut: baseStart == Self.cutBase ? cut : nil)
         var rows = output
         rows.truncate(to: outputStart)
         rows.append(contentsOf: suffix)
         turns.removeSubrange(max(refold, 0)...)
-        record(base: base, from: baseStart, output: rows, outputFrom: outputStart)
+        record(base: base, cut: cut, from: baseStart, output: rows, outputFrom: outputStart)
         rows.changes = refold == Self.all ? nil
             : TranscriptRowChanges(previous: outputGeneration, stablePrefix: outputStart, changed: [])
         rows.generation = IncrementalTranscript.nextGeneration()
@@ -68,12 +74,13 @@ final class TurnFoldInsertion {
         return first
     }
 
-    /// Where each prompt from `from` on is, in the base and in the output.
-    private func record(base: TranscriptRows, from: Int, output: TranscriptRows, outputFrom: Int) {
+    /// Where each prompt from `from` on is, in the base and in the output (`cut`'s first, from `cutBase`).
+    private func record(base: TranscriptRows, cut: CutTurn?, from: Int, output: TranscriptRows, outputFrom: Int) {
         let tail = TurnFolding.tailStart(base)
         var outputIndex = outputFrom
-        for index in from ..< max(tail, from) where TurnFolding.isPrompt(base[index]) {
-            while outputIndex < output.count, output[outputIndex].id != base[index].id { outputIndex += 1 }
+        for index in from ..< max(tail, from) where index == Self.cutBase || TurnFolding.isPrompt(base[index]) {
+            let id = index == Self.cutBase ? cut?.prompt.id : base[index].id
+            while outputIndex < output.count, output[outputIndex].id != id { outputIndex += 1 }
             var folds: [(String, Bool)] = []
             var gallery: TurnGallery?
             for row in output[min(outputIndex + 1, output.count)...] {
@@ -92,4 +99,6 @@ final class TurnFoldInsertion {
 extension EnvironmentValues {
     /// The transcript folds each turn's work under its prompt (#1508): the agent surface's, not every host's.
     @Entry var transcriptFoldsTurns = false
+    /// The turn the loaded rows start inside (`Conversation.cutTurn`, #1610).
+    @Entry var transcriptCutTurn: CutTurn?
 }

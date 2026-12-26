@@ -26,11 +26,14 @@ extension WireSurfaceTests {
         session.xcode = "27C5050"
         session.closedAgents = [agent]
         session.parentAgentID = agent.id
+        let item = WorkItem(tracker: .github, key: "o/r#1", reference: "#1", repository: "o/r", url: "https://github.com/o/r/issues/1")
+        session.workItem = item
         let current = try [
             "Session": keys(session),
+            "WorkItem": keys(item),
             "SessionCreateParams": keys(SessionCreateParams(
                 projectID: project, name: "n", workspace: .root, accountID: AccountID("acc"), prompt: "p", autoName: true, provider: .claude,
-                settings: AgentSettings(model: "m"), agentID: AgentID(host: HostID(rawValue: "h"), local: "a"), attachments: []
+                settings: AgentSettings(model: "m"), agentID: AgentID(host: HostID(rawValue: "h"), local: "a"), attachments: [], workItem: item
             )),
             "SessionPreviewParams": keys(SessionPreviewParams(projectID: project, name: "n", workspace: .root, prompt: "p")),
             "WorkspacePreview": keys(WorkspacePreview(kind: .worktree, branch: "b", directoryName: "d", name: "n", autoNamed: true)),

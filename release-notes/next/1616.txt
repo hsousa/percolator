@@ -1,0 +1,1 @@
+INTERNAL: Sessions remember the GitHub issue they were started on. (#1616)

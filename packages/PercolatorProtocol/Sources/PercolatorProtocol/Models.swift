@@ -564,6 +564,9 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
     /// worktree session (its base ref's merge-base), a repository without commits, or a session made before 166. Set only
     /// by the daemon; anything but a full commit id (`DiffCommit.isValidSHA`) decodes nil. Added in 166.
     public var startHead: String?
+    /// The issue the session was started on (ADR 0066); nil for none. Set once, at creation, by the daemon. Malformed decodes
+    /// nil. Added in 245 (#1616).
+    public var workItem: WorkItem?
 
     public init(
         id: SessionID,
@@ -589,7 +592,8 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         spawnGrant: PlanApproval? = nil,
         startHead: String? = nil,
         closedAgents: [Agent]? = nil,
-        parentAgentID: AgentID? = nil
+        parentAgentID: AgentID? = nil,
+        workItem: WorkItem? = nil
     ) {
         self.id = id
         self.projectID = projectID
@@ -615,11 +619,12 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         self.startHead = startHead
         self.closedAgents = closedAgents
         self.parentAgentID = parentAgentID
+        self.workItem = workItem
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt, layout, unread, accountID, namePending, retitle, git, browserTabs,
-            simulatorTabs, previewTabs, panelTabs, outcome, parentID, xcode, plan, spawnGrant, startHead, closedAgents, parentAgentID
+            simulatorTabs, previewTabs, panelTabs, outcome, parentID, xcode, plan, spawnGrant, startHead, closedAgents, parentAgentID, workItem
     }
 
     /// Tolerant: state files and peers that predate `terminals` decode it as empty.
@@ -650,6 +655,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         startHead = ((try? container.decodeIfPresent(String.self, forKey: .startHead)) ?? nil).flatMap { DiffCommit.isValidSHA($0) ? $0 : nil }
         closedAgents = (try? container.decodeIfPresent([Agent].self, forKey: .closedAgents)) ?? nil
         parentAgentID = (try? container.decodeIfPresent(AgentID.self, forKey: .parentAgentID)) ?? nil
+        workItem = (try? container.decodeIfPresent(WorkItem.self, forKey: .workItem)) ?? nil
         try adoptSessionWideState(from: container)
     }
 
@@ -700,6 +706,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         try container.encodeIfPresent(startHead, forKey: .startHead)
         try container.encodeIfPresent(closedAgents, forKey: .closedAgents)
         try container.encodeIfPresent(parentAgentID, forKey: .parentAgentID)
+        try container.encodeIfPresent(workItem, forKey: .workItem)
     }
 }
 

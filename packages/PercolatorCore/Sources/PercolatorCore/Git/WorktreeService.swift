@@ -70,6 +70,16 @@ public struct WorktreeService: Sendable {
         return Array(remotes.prefix(GitRemote.maxPerProject))
     }
 
+    /// What `gh repo set-default` wrote, by remote name: `base` (that remote's repository) or another `owner/repo` (#1616).
+    /// Empty when unset or unreadable.
+    func ghDefaults(repository: URL) async -> [String: String] {
+        guard let output = try? await read(["config", "-z", "--get-regexp", #"^remote\..*\.gh-resolved$"#], in: repository) else { return [:] }
+        return output.split(separator: "\0").reduce(into: [:]) { result, entry in
+            guard let newline = entry.firstIndex(of: "\n") else { return }
+            result[String(entry[..<newline].dropFirst("remote.".count).dropLast(".gh-resolved".count))] = String(entry[entry.index(after: newline)...])
+        }
+    }
+
     /// `url` as git dials it: the longest matching `url.<base>.insteadOf` prefix replaced by its base.
     static func rewritten(_ url: String, by rewrites: [(prefix: String, base: String)]) -> String {
         guard let rule = rewrites.filter({ url.hasPrefix($0.prefix) }).max(by: { $0.prefix.count < $1.prefix.count }) else {

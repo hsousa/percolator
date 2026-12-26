@@ -50,7 +50,7 @@ public struct GitRemote: Codable, Hashable, Sendable {
 /// THE remote normalisation rule (#1411): `host/path`, the host lowercased with no scheme, user or port, the path with
 /// slashes and a trailing `.git` trimmed, compared case-insensitively (both stored lowercased). ssh, `ssh://` with a port,
 /// https, scp-style `user@host:path`, a bare `host/owner/repo`, a bare `owner/repo` (github.com) and a web page of a repo
-/// (`github.com/o/r/issues/12`, `gitlab.com/g/s/r/-/merge_requests/3`) all read as one key. github.com and bitbucket.org
+/// (`github.com/o/r/issues/12`, `gitlab.com/g/s/r/-/merge_requests/3`) all read as one key, and `ssh.github.com` as github.com. github.com and bitbucket.org
 /// keep two segments; other hosts keep every segment, so GitLab subgroups work. The port is dropped because one repo's ssh and https ports differ. Refused (nil): local paths,
 /// `file:`, fewer than two path segments, `.`/`..` or empty segments, whitespace, control or format characters, a host
 /// with anything but letters, digits, `.` and `-` (so no IPv6 literal), past `GitRemote.maxURLLength`. An ssh alias from
@@ -70,6 +70,7 @@ public struct RemoteKey: Hashable, Sendable, CustomStringConvertible {
     public init?(host: String, path: String) {
         var host = host.lowercased()
         if host.hasSuffix(".") { host.removeLast() }
+        if host == "ssh.github.com" { host = Self.defaultHost } // GitHub's ssh over port 443
         guard Self.isHost(host) else { return nil }
         var segments = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         while segments.first == "" { segments.removeFirst() }

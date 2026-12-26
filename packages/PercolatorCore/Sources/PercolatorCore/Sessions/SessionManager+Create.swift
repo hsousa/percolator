@@ -320,6 +320,12 @@ extension SessionManager {
 
         // Where a root session's Diff tab Session scope starts (#1154); nil outside git or without commits.
         let startHead = plan.isRoot && project.isGitRepository ? await startHead(of: projectURL) : nil
+        var workItem = params.workItem
+        if workItem == nil, let prompt = naming.prompt {
+            workItem = await PromptWorkItem.item(in: prompt, references: config.autoName.matchReferences, remotes: project.remotes ?? []) { [worktrees] in
+                await worktrees.ghDefaults(repository: projectURL)
+            }
+        }
         let timestamp = now()
         var agent = Agent(id: params.agentID ?? AgentID(host: hostID), conversationID: nil, previousConversationIDs: [], provider: provider, accountID: accountID)
         agent.settings = settings
@@ -337,7 +343,8 @@ extension SessionManager {
             namePending: naming.autoNaming && namer != nil ? true : nil,
             parentID: parentID,
             startHead: startHead,
-            parentAgentID: startedBy
+            parentAgentID: startedBy,
+            workItem: workItem
         )
         // A fresh id: never busy. Held until the session is ready, so an archive, prompt or terminal is refused meanwhile.
         try await beginOperation(on: session.id)

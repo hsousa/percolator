@@ -22,7 +22,7 @@ Recipe, new wire message/field: bump `ProtocolVersion.current`; add the new vers
 
 ## THE-rule types (one home each, never re-implement)
 
-`DeviceName` (every name/title from elsewhere; `isClean` for refusing validators), `ImageResizer`, `PushAwayRules`, `AutoCompactRules`, `AgentSettings.isDangerous(mode:for:)`, `TextOT` (daemon + clients), `SlashCommandUse.recorded/score(at:)`, `BrowserFavicon.isValid`, `DiffCommit.isValidSHA`, `Session.firstPendingRequest`/`activeLimit(at:)`, `RemoteKey` (remote normalisation) + `ProjectResolver` (remote -> projects, #1411).
+`DeviceName` (every name/title from elsewhere; `isClean` for refusing validators), `ImageResizer`, `PushAwayRules`, `AutoCompactRules`, `AgentSettings.isDangerous(mode:for:)`, `TextOT` (daemon + clients), `SlashCommandUse.recorded/score(at:)`, `BrowserFavicon.isValid`, `DiffCommit.isValidSHA`, `Session.firstPendingRequest`/`activeLimit(at:)`, `RemoteKey` (remote normalisation) + `ProjectResolver` (remote -> projects, #1411), `GitHubAddress` (what a github.com address may name: its parts reach `gh`), `WorkItemRecognizer` (issue address -> `WorkItem`, ADR 0066: a new tracker = an entry in its table + address tests; `WorkItem.key` is persisted, so changing how one is made orphans stored sessions; compare with `isSameItem`).
 
 ## Invariants by area (full notes: `docs/internals/protocol.md` Feature wire notes; read before changing the feature)
 

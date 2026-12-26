@@ -2,34 +2,26 @@ import Foundation
 import os
 import PercolatorProtocol
 
-/// What a github.com URL points at. Everything is validated here because the pieces become `gh api` arguments.
+/// What a github.com URL points at. The pieces become `gh api` arguments: every one is validated (`GitHubAddress`).
 enum GitHubTarget: Equatable {
     case repo(owner: String, repo: String)
     /// `/issues/n` and `/pull/n` alike: the issues endpoint answers both.
     case issue(owner: String, repo: String, number: Int)
     case commit(owner: String, repo: String, sha: String)
 
-    /// First path segments that are site sections, not accounts (`/orgs/x` is an organisation page, not a repo).
-    private static let reservedOwners: Set<String> = [
-        "orgs", "users", "settings", "marketplace", "topics", "sponsors", "features", "apps", "notifications", "login",
-        "explore", "collections", "trending", "search", "pulls", "issues", "codespaces", "organizations", "enterprise", "about",
-    ]
-
     static func parse(_ url: URL) -> GitHubTarget? {
-        guard url.scheme == "https", let host = url.host()?.lowercased(), host == "github.com" || host == "www.github.com",
-              url.port == nil || url.port == 443 else { return nil }
-        let parts = url.path(percentEncoded: true).split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-        guard parts.count >= 2, !parts.contains(where: { $0.contains("%") }) else { return nil }
-        let owner = parts[0]
-        var repo = parts[1]
-        if repo.hasSuffix(".git") { repo.removeLast(4) } // `.git` alone leaves "" and fails the regex below
-        guard !reservedOwners.contains(owner.lowercased()), owner.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9-]{0,38}/) != nil,
-              repo.wholeMatch(of: /[A-Za-z0-9._-]{1,100}/) != nil, repo != ".", repo != ".." else { return nil }
+        // A Project's side panel shows an issue (#1616).
+        if let panel = GitHubAddress.projectPanelIssue(of: url) {
+            return .issue(owner: panel.repository.owner, repo: panel.repository.name, number: panel.number)
+        }
+        guard let parts = GitHubAddress.segments(of: url), parts.count >= 2,
+              let repository = GitHubAddress.Repository(owner: parts[0], name: parts[1]) else { return nil }
+        let owner = repository.owner, repo = repository.name
         if parts.count == 2 { return .repo(owner: owner, repo: repo) }
         guard parts.count >= 4 else { return nil }
         switch parts[2] {
         case "issues", "pull":
-            guard parts[3].wholeMatch(of: /[1-9][0-9]{0,9}/) != nil, let number = Int(parts[3]) else { return nil }
+            guard let number = GitHubAddress.number(parts[3]) else { return nil }
             return .issue(owner: owner, repo: repo, number: number)
         case "commit":
             guard parts.count == 4, parts[3].wholeMatch(of: /[0-9a-fA-F]{7,40}/) != nil else { return nil }

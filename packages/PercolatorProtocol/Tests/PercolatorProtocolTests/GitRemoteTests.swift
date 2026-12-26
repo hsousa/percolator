@@ -16,6 +16,8 @@ import Testing
             "ssh://git@github.com:22/hsousa/percolator.git", "git://github.com/hsousa/percolator.git",
             "git+ssh://git@github.com/hsousa/percolator", "github.com:hsousa/percolator.git", "github.com/hsousa/percolator",
             "hsousa/percolator", "  hsousa/percolator  ", "https://github.com./hsousa/percolator", "https://GITHUB.COM/hsousa/percolator.GIT",
+            // GitHub's ssh over the https port.
+            "ssh://git@ssh.github.com:443/hsousa/percolator.git", "git@ssh.github.com:hsousa/percolator.git",
         ]
         for spelling in spellings {
             #expect(key(spelling) == "github.com/hsousa/percolator", "\(spelling)")

@@ -21,6 +21,17 @@ import Testing
         #expect(GitHubTarget.parse(URL(string: raw)!) == expected)
     }
 
+    /// A Project's side panel is its issue (#1616), however the `|` is written.
+    @Test(arguments: [
+        "https://github.com/orgs/acme/projects/3/views/1?pane=issue&itemId=9&issue=acme%7Cwidgets%7C42",
+        "https://github.com/users/ada/projects/3?pane=issue&itemId=9&issue=acme|widgets|42",
+        "https://github.com/orgs/acme/projects/3?filterQuery=a|b&pane=issue&issue=acme%7Cwidgets%7C42",
+    ])
+    func aProjectsSidePanelIsItsIssue(_ raw: String) throws {
+        #expect(GitHubTarget.parse(try LinkPreviewURL.normalized(raw)) == .issue(owner: "acme", repo: "widgets", number: 42))
+        #expect(GitHubTarget.parse(URL(string: "https://github.com/orgs/acme/projects/3?pane=issue&itemId=9")!) == nil)
+    }
+
     @Test func acceptsExplicitPort443Only() {
         #expect(GitHubTarget.parse(URL(string: "https://github.com:443/a/b/issues/1")!) == .issue(owner: "a", repo: "b", number: 1))
         #expect(GitHubTarget.parse(URL(string: "https://github.com:444/a/b/issues/1")!) == nil)
@@ -96,6 +107,12 @@ import Testing
         #expect(call.arguments == ["api", "--hostname", "github.com", "--method", "GET", "repos/acme/widgets/issues/42"])
         #expect(call.timeout == .seconds(5))
         #expect(call.environment == Self.env)
+    }
+
+    @Test func aProjectsSidePanelShowsTheIssuesCard() async throws {
+        let (p, runner) = try await preview("issue", url: "https://github.com/orgs/acme/projects/3?pane=issue&itemId=9&issue=acme%7Cwidgets%7C42")
+        #expect(p.kind == .githubIssue && p.number == 42 && p.title == "Crash when saving" && p.subtitle == "acme/widgets")
+        #expect(runner.calls.first?.arguments.last == "repos/acme/widgets/issues/42")
     }
 
     @Test(arguments: [("pull-open", LinkPreviewState.open), ("pull-merged", .merged), ("pull-draft", .draft)])

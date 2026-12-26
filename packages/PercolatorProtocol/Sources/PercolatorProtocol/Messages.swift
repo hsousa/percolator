@@ -336,12 +336,16 @@ public struct SessionCreateParams: Codable, Hashable, Sendable {
     /// The new session's id, minted by the client (this host's, unused): the client shows and selects the session the moment
     /// its `.creating` event lists it, before the answer. Nil = the daemon mints one. Added in 128.
     public var sessionID: SessionID?
+    /// The issue to start on (ADR 0066): wins over the one the daemon reads from `prompt`. Malformed reads as none, never a
+    /// failed request. Added in 245 (#1616).
+    public var workItem: WorkItem?
 
     public init(
         projectID: ProjectID, name: String, workspace: WorkspaceRequest?, accountID: AccountID? = nil, prompt: String? = nil, autoName: Bool? = nil,
         provider: ProviderID? = nil, settings: AgentSettings? = nil, agentID: AgentID? = nil, attachments: [PromptAttachment]? = nil,
-        sessionID: SessionID? = nil
+        sessionID: SessionID? = nil, workItem: WorkItem? = nil
     ) {
+        self.workItem = workItem
         self.sessionID = sessionID
         self.projectID = projectID
         self.name = name
@@ -355,7 +359,9 @@ public struct SessionCreateParams: Codable, Hashable, Sendable {
         self.attachments = attachments
     }
 
-    private enum CodingKeys: String, CodingKey { case projectID, name, workspace, accountID, prompt, autoName, provider, settings, agentID, attachments, sessionID }
+    private enum CodingKeys: String, CodingKey {
+        case projectID, name, workspace, accountID, prompt, autoName, provider, settings, agentID, attachments, sessionID, workItem
+    }
 
     /// Tolerant: an older client's request has no `accountID`, `prompt`, `autoName`, `provider` or `settings`.
     public init(from decoder: any Decoder) throws {
@@ -371,6 +377,7 @@ public struct SessionCreateParams: Codable, Hashable, Sendable {
         agentID = try container.decodeIfPresent(AgentID.self, forKey: .agentID)
         attachments = try container.decodeIfPresent([PromptAttachment].self, forKey: .attachments)
         sessionID = try container.decodeIfPresent(SessionID.self, forKey: .sessionID)
+        workItem = (try? container.decodeIfPresent(WorkItem.self, forKey: .workItem)) ?? nil
     }
 }
 

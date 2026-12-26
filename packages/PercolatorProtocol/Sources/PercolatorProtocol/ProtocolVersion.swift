@@ -393,7 +393,9 @@ public enum ProtocolVersion {
     ///      `HostSettingKey` and `HostSettings.simulatorsMuteDuringTests` (optional)
     /// 244: a failed build whose failed tests run again (#1615): `rerun` (`SlotRerun`) and `rerunOf` on `LandingSummary.Build` and
     ///      `SlotTimelineSummary` (all optional, tolerant); its state stays `failed`
-    public static let current = 244
+    /// 245: sessions remember their work item (#1616, ADR 0066): `Session.workItem` and `SessionCreateParams.workItem`
+    ///      (`WorkItem`, optional, malformed reads nil)
+    public static let current = 245
     /// The first version whose projects say how their work lands (#1598, ADR 0065).
     public static let landing = 239
     /// The first version whose daemon has a merge queue (#1591).

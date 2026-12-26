@@ -530,15 +530,21 @@ public struct UITestsConfig: Codable, Sendable, Equatable {
 /// `simulators` (ADR 0045, #1322): `services` maps a service group or subgroup id (`SlotsSimServices`) to `true` (keep
 /// running) or `false` (turn off) on the checkout's private simulators; unset = the built-in default. Merged per id over
 /// every layer; not trust-gated. An unknown id or a value that isn't a bool is dropped (`ConfigLoader` reports it).
+/// `muteDuringTests` (#1612, default on): the project's simulators are silent while a test run holds them.
 public struct SimulatorsConfig: Codable, Sendable, Equatable {
     public var services: [String: Bool]?
+    public var muteDuringTests: Bool?
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case services }
+    enum CodingKeys: String, CodingKey, CaseIterable { case services, muteDuringTests }
 
-    public init(services: [String: Bool]? = nil) { self.services = services }
+    public init(services: [String: Bool]? = nil, muteDuringTests: Bool? = nil) {
+        self.services = services
+        self.muteDuringTests = muteDuringTests
+    }
 
     public init(from decoder: any Decoder) throws {
         let container = try? decoder.container(keyedBy: CodingKeys.self)
+        muteDuringTests = (try? container?.decodeIfPresent(Bool.self, forKey: .muteDuringTests)) ?? nil
         guard let entries = try? container?.decodeIfPresent([String: LenientBool].self, forKey: .services) else {
             services = nil
             return
@@ -833,7 +839,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
                 lockCountsAsAway: overlay.push?.lockCountsAsAway ?? push?.lockCountsAsAway
             ),
             simulators: simulators == nil && overlay.simulators == nil ? nil : SimulatorsConfig(
-                services: (simulators?.services ?? [:]).merging(overlay.simulators?.services ?? [:]) { _, new in new }),
+                services: (simulators?.services ?? [:]).merging(overlay.simulators?.services ?? [:]) { _, new in new },
+                muteDuringTests: overlay.simulators?.muteDuringTests ?? simulators?.muteDuringTests),
             panels: panels == nil && overlay.panels == nil ? nil : (panels ?? PanelsConfig([:])).merging(overlay.panels),
             mergeQueue: MergeQueueConfig(
                 verify: overlay.mergeQueue?.verify.flatMap(ResolvedWorktreeSetup.command) ?? mergeQueue?.verify,

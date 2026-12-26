@@ -26,6 +26,7 @@ struct SimulatorToolbar: View {
     /// Zoom (#292): its own capsule, four buttons when `inlineZoom` else one menu.
     let zoom: SimulatorZoomActions
     let inlineZoom: Bool
+    let showsZoom: Bool
     /// The pin button was pressed in the popover: the popover's coming close means "pinned", not "dismissed".
     @State private var pinRequested = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -33,7 +34,7 @@ struct SimulatorToolbar: View {
     init(label: SimulatorDeviceLabel, state: SimulatorToolbarState, layout: SimulatorToolbarLayout, sections: SimulatorPickerSections,
          current: String?, controls: Binding<SimulatorControlsState>, controlsModel: SimulatorControlsModel,
          values: SimulatorSettingValues, showsFrame: Bool = true, actions: SimulatorSurfaceActions,
-         onConfirmErase: @escaping @MainActor () -> Void, onShowPicker: @escaping @MainActor () -> Void = {}, zoom: SimulatorZoomActions = .none, inlineZoom: Bool = false) {
+         onConfirmErase: @escaping @MainActor () -> Void, onShowPicker: @escaping @MainActor () -> Void = {}, zoom: SimulatorZoomActions = .none, inlineZoom: Bool = false, showsZoom: Bool = true) {
         self.label = label
         self.state = state
         self.layout = layout
@@ -48,6 +49,7 @@ struct SimulatorToolbar: View {
         self.onShowPicker = onShowPicker
         self.zoom = zoom
         self.inlineZoom = inlineZoom
+        self.showsZoom = showsZoom
     }
 
     private var compact: Bool { layout == .compact }
@@ -57,12 +59,20 @@ struct SimulatorToolbar: View {
             HStack(spacing: compact ? Spacing.s : Spacing.m) {
                 deviceButton
                 Spacer(minLength: compact ? Spacing.s : Spacing.m)
-                SimulatorZoomGroup(zoom: zoom, inline: inlineZoom)
-                    .padding(.horizontal, Spacing.s)
-                    .padding(.vertical, Spacing.xs)
-                    .glassEffect(in: .capsule)
-                    .fixedSize()
+                if showsZoom {
+                    SimulatorZoomGroup(zoom: zoom, inline: inlineZoom)
+                        .padding(.horizontal, Spacing.s)
+                        .padding(.vertical, Spacing.xs)
+                        .glassEffect(in: .capsule)
+                        .fixedSize()
+                }
                 HStack(spacing: Spacing.xs) {
+                    if let sound = state.sound.map(SimulatorSoundButton.init) {
+                        SimulatorIconButton(systemImage: sound.systemImage, title: Text(verbatim: sound.title), id: SimulatorSoundButton.id,
+                                            enabled: true, help: Text(verbatim: sound.help)) {
+                            actions.setSound(sound.turnsOn)
+                        }
+                    }
                     SimulatorIconButton(systemImage: "camera", title: Text("Screenshot", bundle: #bundle), id: "simulator-screenshot",
                                         enabled: state.screenshot,
                                         help: Text("Screenshot (Option-click to save to a file)", bundle: #bundle)) {

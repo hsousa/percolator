@@ -17,6 +17,33 @@ final class SimulatorServicesSettingsUITests: PercolatorUITestCase {
         XCTAssertEqual(found, .completed, "\(identifier) doesn't say \(text): \(target.label)")
     }
 
+    /// #1612: both rows write `simulators.muteDuringTests`: the host's to `config.json`, the project's to the User layer.
+    func testMuteDuringTestRunsWritesForTheHostAndTheProject() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        func mutes(_ file: URL) -> Bool? {
+            guard let data = try? Data(contentsOf: file),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            return (json["simulators"] as? [String: Any])?["muteDuringTests"] as? Bool
+        }
+        let global = daemon.home.appending(path: "config.json")
+        launchApp()
+        XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
+        openSettings(tab: "Simulators", pane: "simulators-pane")
+        waitForOn("simulators-mute-tests", true)
+        clickScrolling("simulators-mute-tests", in: "simulators-pane", deltaY: -300)
+        _ = try await daemon.poll("muteDuringTests false in config.json", timeout: .seconds(10)) { mutes(global) == false ? true : nil }
+        waitForOn("simulators-mute-tests", false)
+        app.typeKey("w", modifierFlags: .command)
+
+        // The project inherits the host's off, and its own on wins.
+        openProjectSettings()
+        clickScrolling("settings-sim-mute", in: "settings-surface", deltaY: -500)
+        let mine = seed.repo.appending(path: ".percolator.local.json")
+        _ = try await daemon.poll("muteDuringTests true in .percolator.local.json", timeout: .seconds(10)) { mutes(mine) == true ? true : nil }
+        waitForOn("settings-sim-mute", true)
+        XCTAssertEqual(mutes(global), false)
+    }
+
     func testHostDefaultsWriteAndResetAndAProjectOverrideWins() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         let global = daemon.home.appending(path: "config.json")
@@ -62,7 +89,7 @@ final class SimulatorServicesSettingsUITests: PercolatorUITestCase {
 
         // The project's own value lands in its shared file and shows over the inherited one.
         openProjectSettings()
-        clickScrolling("settings-sim-services-link", in: "settings-surface", deltaY: -300)
+        clickScrolling("settings-sim-services-link", in: "settings-surface", deltaY: -500)
         let projectWidgets = element("sim-service-widgets")
         XCTAssertTrue(projectWidgets.waitForExistence(timeout: 15), "no project simulator services")
         clickScrolling("sim-service-widgets", in: "settings-sim-services-page", deltaY: -300)

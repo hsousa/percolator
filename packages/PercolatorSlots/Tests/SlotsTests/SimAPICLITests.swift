@@ -168,6 +168,7 @@ import Testing
         #expect(byUDID["OLD-OFF"]?.expired == true && byUDID["OLD-OFF"]?.leased == false && byUDID["OLD-OFF"]?.gone == false)
         #expect(byUDID["OLD-ON"]?.expired == false, "booted: in use")
         #expect(byUDID["OLD-ON"]?.leased == true)
+        #expect(byUDID["OLD-ON"]?.leaseID == nil, "held, by a holder that wrote no claim")
         #expect(byUDID["SCRIPT"]?.expired == false, "not private: a project script's lifecycle")
         #expect(byUDID["UNLISTED"]?.state == nil && byUDID["UNLISTED"]?.expired == true && byUDID["UNLISTED"]?.gone == true)
         #expect(byUDID["FRESH"]?.expired == false)

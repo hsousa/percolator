@@ -105,11 +105,14 @@ public struct SimulatorToolbarState: Equatable, Sendable {
     public var pose: Bool
     /// The hinge the daemon reports (nil = unknown).
     public var hinge: Double?
+    /// Set while a test run that mutes holds the device (#1612): the speaker button shows.
+    public var sound: SimulatorSound?
 
     public init(home: Bool, lock: Bool, rotate: Bool, screenshot: Bool, controls: Bool,
-                foldable: Bool = false, pose: Bool = false, hinge: Double? = nil, pointer: Bool = false) {
+                foldable: Bool = false, pose: Bool = false, hinge: Double? = nil, pointer: Bool = false, sound: SimulatorSound? = nil) {
         self.home = home; self.lock = lock; self.rotate = rotate; self.screenshot = screenshot; self.controls = controls
         self.foldable = foldable; self.pose = pose; self.hinge = hinge; self.pointer = pointer
+        self.sound = sound
     }
 
     /// Booted + attached + worker running: home/lock need "hid", rotate needs "rotation", pose needs "fold" on a foldable.
@@ -124,7 +127,24 @@ public struct SimulatorToolbarState: Equatable, Sendable {
             home: capabilities.contains("hid"), lock: capabilities.contains("hid"), rotate: capabilities.contains("rotation"),
             screenshot: booted, controls: booted,
             foldable: foldable, pose: foldable && capabilities.contains("fold"), hinge: foldable ? state?.hinge : nil,
-            pointer: capabilities.contains("hid") && capabilities.contains("pointer"))
+            pointer: capabilities.contains("hid") && capabilities.contains("pointer"), sound: booted ? state?.sound : nil)
+    }
+}
+
+/// The speaker button (#1612; Mac toolbar, iOS ⋯): its symbol says how the device sounds now, its title what a press does.
+struct SimulatorSoundButton: Equatable {
+    static let id = "simulator-sound"
+    let sound: SimulatorSound
+
+    var systemImage: String { sound == .muted ? "speaker.slash" : "speaker.wave.2" }
+    /// What a press asks for.
+    var turnsOn: Bool { sound == .muted }
+    var title: String {
+        turnsOn ? String(localized: "Turn Sound On", bundle: #bundle) : String(localized: "Mute", bundle: #bundle)
+    }
+    var help: String {
+        turnsOn ? String(localized: "Muted while a test run uses this simulator. Click to hear this run.", bundle: #bundle)
+            : String(localized: "Sound is on until this test run ends. Click to mute it.", bundle: #bundle)
     }
 }
 

@@ -130,6 +130,16 @@ import Testing
         #expect(issues.map(\.message) == [#""simulators.services" isn't a map of service ids to true or false; ignored"#])
     }
 
+    /// #1612.
+    @Test func aMuteDuringTestsThatIsntABoolIsAnIssueAndTheRestApplies() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"simulators": {"muteDuringTests": "no", "services": {"siri": true}}}"#, to: f.repoFile)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(config.simulatorsMuteDuringTests && config.simulatorServices == ["siri": true])
+        #expect(issues.map(\.message) == [ConfigLoader.muteDuringTestsInvalid] && issues.first?.file == f.repoFile.path)
+    }
+
     @Test func anUnknownKeyUnderSimulatorsIsReported() throws {
         let f = try Fixture()
         defer { f.temp.remove() }

@@ -138,6 +138,6 @@ extension WireSurfaceTests {
             appearance: "dark", contentSize: "large", increaseContrast: "on", reduceMotion: "on", reduceTransparency: "off",
             buttonShapes: "off", voiceOver: "off", colorFilter: "none", location: "1,2"
         ),
-        axReason: "r", foldable: true, hinge: 90, frames: [simulatorFrame], litScreen: .inner
+        axReason: "r", foldable: true, hinge: 90, frames: [simulatorFrame], litScreen: .inner, sound: .muted
     )
 }

@@ -157,6 +157,7 @@ struct RunCommand {
             timeline?.finish([TimelineEvent(at: Date(), kind: .unqueued, message: "queue unavailable (\(error.reason)), running unqueued")])
             return failOpen(error, lease: lease)
         }
+        lease?.started()
         let waited = ContinuousClock.now - start
         if waited >= .seconds(1) { Console.error(WaitMessage.running(after: Double(waited.components.seconds))) }
 
@@ -323,7 +324,8 @@ struct RunCommand {
         // Holding any pool (nested run): a top-level holder waiting for a slot yields to us (`slotHoldingWaiter`).
         let holdsSlot = environment["XCSLOT_TICKET"] != nil || !(environment["XCSLOT_HELD"] ?? "").isEmpty
         let claim = DeviceClaim(
-            udid: "", pid: getpid(), label: label, project: identity.project, worktree: identity.worktree, since: Date(), holdsSlot: holdsSlot
+            udid: "", pid: getpid(), label: label, project: identity.project, worktree: identity.worktree, since: Date(), holdsSlot: holdsSlot,
+            queued: true
         )
         do {
             switch try await store.devices.acquire(udids: udids, claim: claim, deadline: deadline, report: Console.error) {
@@ -349,6 +351,7 @@ struct RunCommand {
         child[RunReport.variable] = nil
         child[TestReport.variable] = nil
         if let lease {
+            lease.started()
             child["XCSLOT_DEVICES"] = DevicePlan.environmentValue(inherited: environment["XCSLOT_DEVICES"], adding: lease.udids)
         }
         let terminal = Terminal.open()

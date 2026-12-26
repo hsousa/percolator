@@ -230,6 +230,7 @@ actor ProjectSettingsService {
         case .autoResumeOnLimit: .bool(ResolvedConfig.defaultAutoResumeOnLimit)
         case .setupWait: .bool(false)
         case .mergeQueueUpdatesFolder: .bool(true)
+        case .muteSimulatorsDuringTests: .bool(ResolvedConfig.defaultSimulatorsMuteDuringTests)
         case .landingWhen: .string(LandingMoment.asked.rawValue)
         case .setupCopy, .setupLink: .strings([])
         default: nil
@@ -285,6 +286,7 @@ extension PercolatorConfig {
         case .mergeQueueUpdatesFolder: mergeQueue?.updateProjectFolder.map { .bool($0) }
         case .landingMethod: landing?.method.map { .string($0) }
         case .landingWhen: landing?.when.map { .string($0) }
+        case .muteSimulatorsDuringTests: simulators?.muteDuringTests.map { .bool($0) }
         }
     }
 }

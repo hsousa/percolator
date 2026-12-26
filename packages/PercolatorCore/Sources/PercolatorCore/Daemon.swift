@@ -131,6 +131,9 @@ public final class Daemon: Sendable {
     /// Slimmed services (#1322): the registry push, looked at with the inventory.
     let simulatorServices: SimulatorServicesSync
     private let simulatorServicesMonitor = Mutex<Task<Void, Never>?>(nil)
+    /// Mutes simulators a test run holds (#1612); nil = this daemon has no audio (test daemons, scripted simulators).
+    let simulatorMuter: SimulatorMuter?
+    private let simulatorMuterMonitor = Mutex<Task<Void, Never>?>(nil)
     /// Internal for tests. The browser service (#319); the drain stops it.
     let browser: BrowserService
     /// Lands sessions' branches (#1590); the manager holds it weakly.
@@ -244,7 +247,8 @@ public final class Daemon: Sendable {
             fullDiskAccess: fullDiskAccess, simctl: simulators.simctl, simWorkerFactory: simulators.workerFactory,
             deviceChrome: simulators.deviceChrome(cacheRoot: paths.deviceChromeCacheRoot), lowSpaceMonitor: lowSpaceMonitor,
             trackBootedSimulators: trackBootedSimulators, powerAssertion: keepAwake ? IdleSleepAssertion() : nil,
-            conversationMoveHome: conversationMoveHome
+            conversationMoveHome: conversationMoveHome,
+            simulatorAudio: trackBootedSimulators && simulators.simctl == nil ? CoreAudioSimulators() : nil
         )
     }
 
@@ -286,7 +290,9 @@ public final class Daemon: Sendable {
         /// Keeps the Mac awake while agents work (#714, `KeepAwake`); nil = never (test daemons, fixture fleets).
         powerAssertion: (any PowerAssertion)? = nil, keepAwakeClock: any Clock<Duration> = ContinuousClock(),
         /// The person's own home for the startup conversation move (ADR 0054); nil = no move (test daemons).
-        conversationMoveHome: URL? = nil
+        conversationMoveHome: URL? = nil,
+        /// Core Audio, to mute simulators during test runs (#1612); nil = never.
+        simulatorAudio: (any SimulatorAudio)? = nil
     ) async throws {
         let (instanceLock, hostID) = try Self.claimHome(paths)
         let hub = EventHub()
@@ -439,6 +445,7 @@ public final class Daemon: Sendable {
         let pieces = await Self.makeBootedSimulators(BootedSimulatorParts(
             simctl: simulators.simctl, registry: simRegistry, service: simulators, uses: simulatorUses, store: store, slots: slots,
             states: simulatorStates, loader: loader, clock: simulatorIdleClock, ownership: simulatorOwnership, notifier: notifier, manager: manager))
+        let muter = await Self.makeMuter(audio: simulatorAudio, registry: simRegistry, clock: simulatorIdleClock, store: store, loader: loader, states: simulatorStates)
         let keepAwake = powerAssertion.map { Self.makeKeepAwake(assertion: $0, clock: keepAwakeClock, hub: hub, store: store, slots: slots) }
         let mergeQueue = await Self.makeMergeQueue(
             manager: manager, database: database, paths: paths, registry: registry, slots: slots, keepAwake: keepAwake, notifier: notifier, panels: panels)
@@ -454,7 +461,7 @@ public final class Daemon: Sendable {
             },
             simulatorSamples: { [booted = pieces.booted] in await booted.samples(udid: $0) },
             simulatorShutdown: { [simulators] in try await simulators.personShutdown(udid: $0) }, simulatorKeeper: pieces.keeper,
-            simulatorServices: pieces.services, panels: panels, attachments: attachmentService, mergeQueue: mergeQueue
+            simulatorServices: pieces.services, simulatorMuter: muter, panels: panels, attachments: attachmentService, mergeQueue: mergeQueue
         )
         (self.hostSettings, self.vmImages, self.browser, self.panels) = (hostSettings, vmImages, browser, panels)
         self.simulators = simulators
@@ -462,7 +469,7 @@ public final class Daemon: Sendable {
         self.simulatorStates = simulatorStates
         self.simulatorUses = simulatorUses
         self.bootedSimulators = pieces.booted
-        self.trackBootedSimulators = trackBootedSimulators
+        (self.trackBootedSimulators, simulatorMuter) = (trackBootedSimulators, muter)
         importSimulators = Self.makeSimulatorImport(
             from: ownEnvironment, registry: simRegistry, marker: xcslotHome.appending(path: XcslotSimImport.markerName),
             store: store, home: paths.root)
@@ -480,8 +487,7 @@ public final class Daemon: Sendable {
         self.systemAccountStatus = systemAccountStatus
         self.fullDiskAccess = fullDiskAccess
         (self.probers, self.namer) = (probers, namer)
-        self.diffs = diffs
-        self.files = files
+        (self.diffs, self.files) = (diffs, files)
         self.gitStatusEnabled = gitStatus
         self.lowSpaceMonitorEnabled = lowSpaceMonitor
         self.conversationMoveHome = conversationMoveHome
@@ -1232,6 +1238,11 @@ public final class Daemon: Sendable {
         let services = simulatorServices
         let look = Task(priority: .utility) { await services.run() }
         simulatorServicesMonitor.withLock { $0?.cancel(); $0 = look }
+        // A process is muted before it plays: not at `.utility`.
+        if let muter = simulatorMuter {
+            let task = Task { await muter.run() }
+            simulatorMuterMonitor.withLock { $0?.cancel(); $0 = task }
+        }
     }
 
     /// The checkouts of `project`: its root, its unarchived sessions' and its merge queue's (canonical).
@@ -1317,6 +1328,8 @@ public final class Daemon: Sendable {
         await simulatorEviction.stop()
         simulatorServicesMonitor.withLock { $0?.cancel(); $0 = nil }
         await simulatorServices.stop()
+        simulatorMuterMonitor.withLock { $0?.cancel(); $0 = nil }
+        await simulatorMuter?.stop()
         await simulatorAbandonment.stop()
         // Never writes after the home's lock goes.
         let importing = simulatorImport.withLock { task in defer { task = nil }; task?.cancel(); return task }

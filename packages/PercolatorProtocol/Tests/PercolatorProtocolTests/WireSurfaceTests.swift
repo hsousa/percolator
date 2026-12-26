@@ -227,6 +227,7 @@ import Testing
         case .simulatorSetTabDevice: "simulator.setTabDevice"
         case .simulatorKeep: "simulator.keep"
         case .simulatorServices: "simulator.services"
+        case .simulatorSetSound: "simulator.setSound"
         case .projectSimulatorServices: "project.simulatorServices"
         case .projectSettings: "project.settings"
         case .simulatorUITree: "simulator.uiTree"
@@ -693,6 +694,7 @@ import Testing
         240: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         241: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         242: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        243: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -936,6 +938,7 @@ import Testing
             .browserInspectorClose(BrowserTabTarget(tabID: browserTab)),
             .personApprovalAnswer(PersonApprovalAnswerParams(id: "r", allow: true)),
             .simulatorKeep(SimulatorKeepParams(sessionID: session.id, udid: "U", minutes: 30)),
+            .simulatorSetSound(SimulatorSoundParams(sessionID: session.id, udid: "U", on: true)),
             .simulatorServices(SimulatorServicesParams(sessionID: session.id, set: ["x": true], unset: ["y"])),
             .projectSimulatorServices(ProjectSimulatorServicesParams(projectID: project.id, set: ["x": true], unset: ["y"])),
             .projectSettings(ProjectSettingsParams(sessionID: session.id, changes: [.setupWait: .set(.bool(true))], shared: true)),
@@ -1359,6 +1362,7 @@ import Testing
         240: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         241: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         242: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        243: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1627,6 +1631,7 @@ extension WireSurfaceTests {
         240: [64, 96, 96],
         241: [64, 96, 96],
         242: [64, 96, 96],
+        243: [64, 96, 96],
     ]
 }
 

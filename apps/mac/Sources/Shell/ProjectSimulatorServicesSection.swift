@@ -3,14 +3,29 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// Project settings > Simulator services (#1323, ADR 0045): the one row (`settings-sim-services-link`) pushing the
-/// project's overrides. Hidden before protocol 186; git projects only.
+/// Project settings > Simulators, git projects only: whether test runs mute them (#1612; hidden before protocol 243) and
+/// the row (`settings-sim-services-link`) pushing the project's service overrides (#1323, ADR 0045; before 186).
 struct ProjectSimulatorServicesSection: View {
     let project: Project
     let scene: SceneModel
     let host: HostScope
 
     var body: some View {
+        let mute = SimulatorMuteSetting(project: project)
+        if let mutes = mute.isOn {
+            Section {
+                ScopedSettingRow(title: "Mute During Test Runs", key: .muteSimulatorsDuringTests, project: project, scene: scene, host: host) {
+                    Toggle("Mute During Test Runs", isOn: Binding(
+                        get: { mutes }, set: { sendSetting(mute.write($0), project: project.id, scene: scene, store: host.store) }))
+                        .toggleStyle(.switch)
+                        .accessibilityIdentifier("settings-sim-mute")
+                }
+            } header: {
+                Text("Simulators")
+            } footer: {
+                Text(verbatim: SimulatorMuteSetting.projectDetail)
+            }
+        }
         if host.store.supports(method: "project.simulatorServices") {
             Section {
                 NavigationLink {

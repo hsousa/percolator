@@ -33,6 +33,28 @@ import Testing
         again.release()
     }
 
+    /// #1612: the id is the same for as long as one lease lasts, its slot wait included, and another for the next.
+    @Test func eachLeaseHasItsOwnIDAndSaysWhetherItsRunStarted() async throws {
+        #expect(store.holder(udid: "A") == nil)
+        var ids: [String] = []
+        for pid: Int32 in [7, 8] {
+            var queued = claim(pid: pid)
+            queued.queued = true
+            guard case .acquired(let lease) = try await store.acquire(udids: ["A", "B"], claim: queued, deadline: .now + .seconds(5), report: { _ in })
+            else { Issue.record("not acquired"); return }
+            let waiting = try #require(store.holder(udid: "A"))
+            #expect(waiting.queued == true)
+            lease.started()
+            let running = try #require(store.holder(udid: "A"))
+            #expect(running.queued == nil && store.holder(udid: "B")?.queued == nil)
+            #expect(DeviceStore.leaseID(running) == DeviceStore.leaseID(waiting))
+            ids.append(DeviceStore.leaseID(running))
+            lease.release()
+            lease.started()
+        }
+        #expect(ids[0].hasPrefix("7-") && ids[1].hasPrefix("8-"))
+    }
+
     @Test func waiterProceedsWhenTheHolderGoes() async throws {
         let lockFile = root.url.appending(path: "devices/A.lock")
         try FileManager.default.createDirectory(at: lockFile.deletingLastPathComponent(), withIntermediateDirectories: true)

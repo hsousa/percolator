@@ -1499,7 +1499,7 @@ import Testing
             "SlotCancelParams": ["jobID"],
         ],
     ].merging(Dictionary(uniqueKeysWithValues: (184...239).map { ($0, SlotsWireTests.fields184) })) { $1 }
-        .merging([240: SlotsWireTests.fields240, 241: SlotsWireTests.fields240, 242: SlotsWireTests.fields240]) { $1 }
+        .merging(Dictionary(uniqueKeysWithValues: (240...243).map { ($0, SlotsWireTests.fields240) })) { $1 }
 
     private func keys(_ value: some Encodable) throws -> [String] {
         let object = try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(value)) as? [String: Any]

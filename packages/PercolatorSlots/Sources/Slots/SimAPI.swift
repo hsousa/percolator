@@ -170,14 +170,17 @@ public enum SimAPI {
         return SlotsSimList(
             sims: entries.map { entry in
                 let listed = listing?[entry.udid]
+                let leased = devices.isHeld(udid: entry.udid)
+                let holder = leased == true ? devices.holder(udid: entry.udid) : nil
                 return SlotsSimList.Sim(
                     udid: entry.udid, worktree: entry.worktree, registeredAt: entry.registeredAt, name: entry.name, lastUsed: entry.lastUsed,
                     runtimeMissing: entry.runtimeMissing, state: listed?.state, directory: listed?.directory,
-                    leased: devices.isHeld(udid: entry.udid),
+                    leased: leased,
                     gone: SimRegistry.worktreeIsGone(entry.worktree, isDirectory: context.mayBeDirectory),
                     expired: listing.map { isExpired(entry, listed: $0[entry.udid], prefix: prefix, retention: retention, now: now) } ?? false,
                     // The writer's rule (`prepareServices`): the context's prefix, not `--prefix`.
-                    servicesOff: isPrivate(entry, prefix: context.defaultPrefix) ? SimServices.off(entry) : nil)
+                    servicesOff: isPrivate(entry, prefix: context.defaultPrefix) ? SimServices.off(entry) : nil,
+                    leaseID: holder.map(DeviceStore.leaseID), leaseQueued: holder?.queued)
             },
             listed: listing != nil)
     }

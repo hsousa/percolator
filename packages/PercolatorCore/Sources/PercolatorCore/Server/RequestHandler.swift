@@ -84,6 +84,8 @@ public struct RequestHandler: RequestHandling {
     let simulatorOwnership: SimulatorOwnership?
     /// Slimmed simulator services (#1322): `simulator.services`, the push at `simulator.ensure` and after host settings.
     let simulatorServices: SimulatorServicesSync?
+    /// `simulator.setSound` (#1612); nil = nothing here mutes simulators.
+    let simulatorMuter: SimulatorMuter?
     /// Video lane stream id for a `simulator.attach` from (connection, udid, session): `Daemon` passes
     /// `SimulatorLanes.allocateStreamID`; the default (bare test handlers) is a fixed video stream id.
     let simulatorStreamID: @Sendable (UUID, String, SessionID) async -> UInt32
@@ -125,7 +127,7 @@ public struct RequestHandler: RequestHandling {
         pushTest: (@Sendable (PushTestParams) async -> Response)? = nil,
         simulatorSamples: @escaping @Sendable (String) async -> [SlotTimelineSample] = { _ in [] },
         simulatorShutdown: (@Sendable (String) async throws -> Void)? = nil,
-        simulatorKeeper: SimulatorKeeper? = nil, simulatorServices: SimulatorServicesSync? = nil, panels: PanelService? = nil,
+        simulatorKeeper: SimulatorKeeper? = nil, simulatorServices: SimulatorServicesSync? = nil, simulatorMuter: SimulatorMuter? = nil, panels: PanelService? = nil,
         attachments: AttachmentService? = nil, mergeQueue: MergeQueue? = nil
     ) {
         self.mergeQueue = mergeQueue
@@ -156,6 +158,7 @@ public struct RequestHandler: RequestHandling {
         self.simulators = simulators
         self.simulatorOwnership = simulatorOwnership
         self.simulatorServices = simulatorServices
+        self.simulatorMuter = simulatorMuter
         self.simulatorStreamID = simulatorStreamID
         self.hostSettings = hostSettings
         self.browser = browser
@@ -311,7 +314,7 @@ public struct RequestHandler: RequestHandling {
             case .simulatorList, .simulatorBoot, .simulatorShutdown, .simulatorAttach, .simulatorDetach, .simulatorControl,
                 .simulatorInput, .simulatorPointer, .simulatorScreenshot, .simulatorScreenshotRead, .simulatorRecover, .simulatorButton, .simulatorRotate,
                 .simulatorErase, .simulatorUITree, .simulatorApp, .simulatorText, .simulatorFold, .simulatorFrameImage, .simulatorEnsure,
-                .simulatorKeep, .simulatorServices:
+                .simulatorKeep, .simulatorServices, .simulatorSetSound:
                 return try await handleSimulator(request, connection: connection, isRemote: isRemote, isTool: tool != nil)
             case .simulatorOpenTab, .simulatorSetTabDevice: return try await handleSimulatorTab(request)
             case .previewOpen(let params):
@@ -679,7 +682,7 @@ public struct RequestHandler: RequestHandling {
     /// Erase only a device the session's checkout owns (#1286: it wipes the device). Keep (#1306): none named passes (the
     /// session's own devices); a named one only when its checkout owns it or its tools used it in the last 30 min. Subscribe/unsubscribe (server
     /// streams) and `screenshot.read` (full-resolution bytes are for UI clients; a tool gets the inline copy
-    /// and the attachment) stay denied.
+    /// and the attachment) and `setSound` (#1612: the person's speakers) stay denied.
     private func allowsSimulator(_ request: Request, for scope: ToolScope) async -> Bool {
         guard request.simulatorSessionID == scope.sessionID else { return false }
         switch request {
@@ -755,6 +758,12 @@ public struct RequestHandler: RequestHandling {
         case .simulatorList(let target): return .simulators(await markingOwned(try await simulators.list(), session: target.sessionID))
         case .simulatorEnsure(let params): return try await ensureSimulator(params, in: simulators)
         case .simulatorServices(let params): return .simulatorServices(try await simulatorServicesState(params))
+        case .simulatorSetSound(let params):
+            guard let simulatorMuter else {
+                return .failure(ProtocolError(code: .simulatorUnavailable, message: "This host doesn't mute simulators"))
+            }
+            try simulators.validator(params.udid)
+            try await simulatorMuter.setSound(udid: params.udid, on: params.on)
         case .simulatorBoot(let params): try await simulators.boot(params)
         case .simulatorShutdown(let params): try await simulators.shutdown(params)
         case .simulatorAttach(let params):

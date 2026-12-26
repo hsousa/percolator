@@ -301,6 +301,9 @@ import Testing
             == #"{"api":1,"isDefault":false,"kind":"simCheckoutServices","off":["icloud"],"worktree":"/w"}"#)
         let slimmed = SlotsSimList.Sim(udid: "W", worktree: "/w", registeredAt: Self.at, servicesOff: ["pim"])
         #expect(try SlotsAPI.line(SlotsSimList(sims: [slimmed], listed: false)).contains(#""servicesOff":["pim"]"#))
+        // #1612: the lease a run holds it by.
+        let held = SlotsSimList.Sim(udid: "W", worktree: "/w", registeredAt: Self.at, leased: true, leaseID: "7-1000", leaseQueued: true)
+        #expect(try SlotsAPI.line(SlotsSimList(sims: [held], listed: false)).contains(#""leaseID":"7-1000","leaseQueued":true,"leased":true"#))
         #expect(try SlotsAPI.line(SlotsSimError(code: .ownedElsewhere, message: "m", udid: "U", owner: "/o"))
             == #"{"api":1,"code":"ownedElsewhere","kind":"error","message":"m","owner":"/o","udid":"U"}"#)
         let decoded = SlotsSimReply<SlotsSimList>.decode(Data(try SlotsAPI.line(list).utf8), kind: SlotsSimList.kind)
@@ -328,8 +331,8 @@ import Testing
             Data(#"{"api":1,"kind":"simCheckoutServices","worktree":"/w","off":["pim",2],"isDefault":"no","new":1}"#.utf8),
             kind: SlotsSimCheckoutServices.kind)
         #expect(checkout == .value(SlotsSimCheckoutServices(worktree: "/w", off: ["pim"], isDefault: false)))
-        guard case .value(let older) = list(#"{"api":1,"kind":"sims","sims":[{"udid":"U","servicesOff":"x"}]}"#) else { Issue.record("expected a list"); return }
-        #expect(older.sims.first?.servicesOff == nil)
+        guard case .value(let older) = list(#"{"api":1,"kind":"sims","sims":[{"udid":"U","servicesOff":"x","leaseID":7,"leaseQueued":"y"}]}"#) else { Issue.record("expected a list"); return }
+        #expect(older.sims.first?.servicesOff == nil && older.sims.first?.leaseID == nil && older.sims.first?.leaseQueued == nil)
     }
 
     @Test func theSimVerbsParse() throws {

@@ -126,21 +126,61 @@ extension Daemon {
         let mergeQueues = loader.paths.mergeQueueRoot
         return { worktree, look in
             let snapshot = await store.snapshot
-            let projects = Dictionary(snapshot.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             // Off the cooperative pool: canonical paths and file reads.
             return await BlockingIO.runToCompletion {
-                let owner: Project? = snapshot.projects.first { URL(fileURLWithPath: $0.path, isDirectory: true).canonicalized.path == worktree }
-                    ?? snapshot.sessions.lazy.filter { $0.status != .archived }.compactMap { session -> Project? in
-                        guard let project = projects[session.projectID],
-                              CheckoutEnvironment.checkout(session: session, project: project).worktree == worktree else { return nil }
-                        return project
-                    }.first
-                    ?? snapshot.projects.first { $0.isGitRepository && MergeQueue.checkouts(in: mergeQueues, of: $0.id).contains(worktree) }
+                let owner = project(of: worktree, in: snapshot, mergeQueues: mergeQueues)
                 guard let owner, isFolder(worktree) else { return nil }
                 let checkout = URL(fileURLWithPath: worktree, isDirectory: true)
                 return SimulatorServiceSettings(
                     checkout: checkout, of: owner, loader: loader,
                     entitlements: entitlements.found(in: checkout, look: look).turnedOn)
+            }
+        }
+    }
+
+    /// The project whose root, unarchived session or merge queue has `worktree` as its checkout. Blocking.
+    private static func project(of worktree: String, in snapshot: Snapshot, mergeQueues: URL) -> Project? {
+        let projects = Dictionary(snapshot.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return snapshot.projects.first { URL(fileURLWithPath: $0.path, isDirectory: true).canonicalized.path == worktree }
+            ?? snapshot.sessions.lazy.filter { $0.status != .archived }.compactMap { session -> Project? in
+                guard let project = projects[session.projectID],
+                      CheckoutEnvironment.checkout(session: session, project: project).worktree == worktree else { return nil }
+                return project
+            }.first
+            ?? snapshot.projects.first { $0.isGitRepository && MergeQueue.checkouts(in: mergeQueues, of: $0.id).contains(worktree) }
+    }
+
+    /// Mutes simulators a test run holds (#1612) and names their sound to the state hub; nil without `audio`.
+    static func makeMuter(
+        audio: (any SimulatorAudio)?, registry: any SimulatorRegistry, clock: any Clock<Duration>, store: StateStore, loader: ConfigLoader,
+        states: SimulatorStateHub
+    ) async -> SimulatorMuter? {
+        guard let audio else { return nil }
+        let muter = SimulatorMuter(
+            audio: audio, registry: registry, clock: clock, settings: muteSettings(store: store, loader: loader),
+            changed: { [weak states] in Task { await states?.nudge() } })
+        await states.setSounds { [weak muter] in await muter?.sounds() ?? [:] }
+        return muter
+    }
+
+    /// `simulators.muteDuringTests` of each checkout (#1612), read now: its own shared file and the project root's local one,
+    /// like its services (`serviceSettings`); the global config alone for a checkout of no project here.
+    static func muteSettings(store: StateStore, loader: ConfigLoader) -> @Sendable (Set<String>) async -> [String: Bool] {
+        let mergeQueues = loader.paths.mergeQueueRoot
+        return { worktrees in
+            guard !worktrees.isEmpty else { return [:] }
+            let snapshot = await store.snapshot
+            return await BlockingIO.runToCompletion {
+                worktrees.reduce(into: [:]) { settings, worktree in
+                    let owner = project(of: worktree, in: snapshot, mergeQueues: mergeQueues)
+                    let layers = if let owner, owner.isGitRepository {
+                        loader.readLayers(checkout: URL(fileURLWithPath: worktree, isDirectory: true), projectRoot: URL(fileURLWithPath: owner.path, isDirectory: true))
+                    } else {
+                        loader.readLayers(repositoryRoot: nil)
+                    }
+                    settings[worktree] = layers.local?.simulators?.muteDuringTests ?? layers.shared?.simulators?.muteDuringTests
+                        ?? layers.global?.simulators?.muteDuringTests ?? ResolvedConfig.defaultSimulatorsMuteDuringTests
+                }
             }
         }
     }

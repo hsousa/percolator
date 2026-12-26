@@ -27,6 +27,8 @@ public struct SimulatorSurfaceActions {
     public var toastFullResolution: @MainActor (Bool) -> Void
     /// The client-local "Show device frame" toggle (#351; the host persists it, `ClientSceneState.simulatorShowsFrame`).
     public var setShowsFrame: @MainActor (Bool) -> Void
+    /// The speaker button: the sound of the test run that holds the device (#1612).
+    public var setSound: @MainActor (_ on: Bool) -> Void
 
     public init(
         pick: @escaping @MainActor (SimulatorPickerSections.Pick) -> Void,
@@ -44,14 +46,15 @@ public struct SimulatorSurfaceActions {
         toastReveal: @escaping @MainActor () -> Void,
         toastFullResolution: @escaping @MainActor (Bool) -> Void,
         fold: @escaping @MainActor (Double) -> Void,
-        setShowsFrame: @escaping @MainActor (Bool) -> Void = { _ in }
+        setShowsFrame: @escaping @MainActor (Bool) -> Void = { _ in },
+        setSound: @escaping @MainActor (_ on: Bool) -> Void = { _ in }
     ) {
         self.pick = pick; self.shutDown = shutDown; self.erase = erase; self.press = press; self.rotate = rotate
         self.screenshot = screenshot; self.control = control; self.recover = recover
         self.retryAccessibility = retryAccessibility; self.retryDecode = retryDecode
         self.toastAttach = toastAttach; self.toastSave = toastSave; self.toastReveal = toastReveal
         self.toastFullResolution = toastFullResolution; self.fold = fold
-        self.setShowsFrame = setShowsFrame
+        self.setShowsFrame = setShowsFrame; self.setSound = setSound
     }
 }
 
@@ -464,7 +467,8 @@ public struct SimulatorSurface: View {
                                              onConfirmErase: { confirmErase = true },
                                              onShowPicker: { Task { await session.refreshOwnership() } },
                                              zoom: zoomActions(enabled: zoomEnabled(model.overlay)),
-                                             inlineZoom: SimulatorToolbarLayout.showsInlineZoom(width: barWidth))
+                                             inlineZoom: SimulatorToolbarLayout.showsInlineZoom(width: barWidth),
+                                             showsZoom: SimulatorToolbarLayout.showsZoom(width: barWidth, besideSound: model.toolbar.sound != nil))
                             .padding(Spacing.m)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { toolbarHeight = $0 }
                         }

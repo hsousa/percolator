@@ -183,6 +183,20 @@ final class HostSettingsPublished: Sendable {
     }
 
     /// #714: on by default; global only, so a cloned repo can't turn it off (or on).
+    /// #1612.
+    @Test func muteDuringTestsWritesPublishesAndRefusesNonBools() async throws {
+        let key = HostSettingKey.simulatorsMuteDuringTests
+        #expect(await service.current().simulatorsMuteDuringTests == true)
+        try await set(key, .bool(false))
+        #expect(published.last?.simulatorsMuteDuringTests == false)
+        #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.simulatorsMuteDuringTests == false)
+        try await set(key, .unset)
+        #expect(published.last?.simulatorsMuteDuringTests == true)
+        #expect(configText()?.contains("muteDuringTests") != true)
+        for value: HostSettingValue in [.int(1), .string("true"), .strings(["1"])] { await expectInvalid(key, value) }
+        #expect(configText()?.contains("muteDuringTests") != true)
+    }
+
     @Test func keepAwakeWritesPublishesAndRefusesNonBools() async throws {
         #expect(await service.current().keepAwake == true)
         try await set(HostSettingKey.keepAwake, .bool(false))

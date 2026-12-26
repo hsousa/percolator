@@ -285,6 +285,8 @@ extension SessionManager {
             "\(name) isn't a git repository, so it has no merge queue"
         case .landingMethod, .landingWhen:
             "\(name) isn't a git repository, so its work doesn't land anywhere"
+        case .muteSimulatorsDuringTests:
+            "\(name) isn't a git repository, so its sessions have no simulators of their own to mute"
         case .tint, .icon, .model, .effort, .permissionMode, .imageSize:
             nil
         }
@@ -334,7 +336,7 @@ extension SessionManager {
                     message: "\(key.rawValue) is 0 (off) or \(AutoCompactRules.range.lowerBound)...\(AutoCompactRules.range.upperBound), not \(tokens)")
             }
             return change
-        case .idleCompaction, .autoResumeOnLimit, .mergeQueueUpdatesFolder:
+        case .idleCompaction, .autoResumeOnLimit, .mergeQueueUpdatesFolder, .muteSimulatorsDuringTests:
             guard value.boolValue != nil else { throw wrongKind() }
             return change
         case .setupCommand, .teardownCommand, .mergeQueueVerify, .mergeQueueLanded:

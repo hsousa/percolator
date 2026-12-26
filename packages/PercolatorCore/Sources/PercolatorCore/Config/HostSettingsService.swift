@@ -128,7 +128,8 @@ actor HostSettingsService {
             simulatorServices: SimulatorServiceSettings(global: config.simulatorServices).services(drift: nil),
             keepAwake: config.keepAwake, panelRefresh: config.panelRefresh.isEmpty ? nil : config.panelRefresh,
             panelEvery: config.panelEvery.isEmpty ? nil : config.panelEvery,
-            panelProps: config.panelProps.isEmpty ? nil : config.panelProps
+            panelProps: config.panelProps.isEmpty ? nil : config.panelProps,
+            simulatorsMuteDuringTests: config.simulatorsMuteDuringTests
         )
     }
 
@@ -468,6 +469,10 @@ actor HostSettingsService {
             return .config(["agent", "autoResumeOnLimit"], .bool(value))
         case (HostSettingKey.autoResumeOnLimit, .unset):
             return .config(["agent", "autoResumeOnLimit"], nil)
+        case (HostSettingKey.simulatorsMuteDuringTests, .bool(let value)):
+            return .config(["simulators", "muteDuringTests"], .bool(value))
+        case (HostSettingKey.simulatorsMuteDuringTests, .unset):
+            return .config(["simulators", "muteDuringTests"], nil)
         case (HostSettingKey.planApproval, .string(let mode)):
             guard PlanApproval(rawValue: mode) != nil else { throw invalid("\(key) is ask or allow") }
             return .config(["sessions", "planApproval"], .string(mode))
@@ -589,7 +594,7 @@ actor HostSettingsService {
         HostSettingKey.autoNameEnabled, HostSettingKey.autoNameModel, HostSettingKey.autoNameInstructions,
         HostSettingKey.autoNameReferences, HostSettingKey.xcslotShims, HostSettingKey.xcslotCoresPerBuild, HostSettingKey.autoCompactAfter,
         HostSettingKey.idleCompaction, HostSettingKey.autoResumeOnLimit, HostSettingKey.planApproval, HostSettingKey.maxLiveChildren, HostSettingKey.agentModel,
-        HostSettingKey.historyAccess,
+        HostSettingKey.historyAccess, HostSettingKey.simulatorsMuteDuringTests,
         HostSettingKey.browserPublicSites, HostSettingKey.hostName, HostSettingKey.keepAwake, HostSettingKey.xcslotSimIsolation,
         HostSettingKey.xcslotSimIdleShutdownMinutes, HostSettingKey.pushAwayAfterMinutes, HostSettingKey.pushLockCountsAsAway,
     ]).union(HostSettingKey.binaryPathProviders.map(HostSettingKey.binaryPath))

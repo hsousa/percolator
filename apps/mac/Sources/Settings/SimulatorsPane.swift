@@ -54,6 +54,18 @@ struct SimulatorsPane: View {
             if model.simIsolation != nil || model.simIdleMinutes != nil || model.simBootCap != nil {
                 simulators(model, editable: editable)
             }
+            if let mutes = SimulatorMuteSetting(host: host.store.hostSettings).isOn {
+                Section {
+                    Toggle(isOn: Binding(
+                        get: { mutes }, set: { set(HostSettingKey.simulatorsMuteDuringTests, .bool($0), readOnly: !editable) }
+                    )) {
+                        Text(verbatim: SimulatorMuteSetting.title)
+                    }
+                    .disabled(!editable)
+                    .accessibilityIdentifier("simulators-mute-tests")
+                    .settingDetail { Text(verbatim: SimulatorMuteSetting.hostDetail) }
+                }
+            }
             if SimulatorServicesPresentation.hostGroups(host.store.hostSettings?.simulatorServices) != nil {
                 Section {
                     NavigationLink(value: SettingsPage.simulatorServices) {

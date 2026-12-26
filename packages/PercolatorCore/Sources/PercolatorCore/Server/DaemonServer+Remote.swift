@@ -465,6 +465,7 @@ extension Request {
         case .simulatorSetTabDevice(let params): params.sessionID
         case .simulatorKeep(let params): params.sessionID
         case .simulatorServices(let params): params.sessionID
+        case .simulatorSetSound(let params): params.sessionID
         default: nil
         }
     }

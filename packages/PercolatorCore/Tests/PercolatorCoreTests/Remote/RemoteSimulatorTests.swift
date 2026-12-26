@@ -66,6 +66,7 @@ import PercolatorProtocol
                 .simulatorRecover(device), .simulatorButton(SimulatorButtonParams(sessionID: session, udid: "B2", button: .home)),
                 .simulatorRotate(SimulatorRotateParams(sessionID: device.sessionID, udid: device.udid)), .simulatorErase(device), .simulatorOpenTab(SimulatorOpenTabParams(sessionID: session, udid: "B2")),
                 .simulatorSetTabDevice(SimulatorTabDeviceParams(sessionID: session, tabID: SimulatorTabID(host: Self.host, local: "tab"), udid: "B2")),
+                .simulatorSetSound(SimulatorSoundParams(sessionID: session, udid: "B2", on: true)),
             ]
         }
     }
@@ -95,7 +96,7 @@ import PercolatorProtocol
             for request in rig.requests(for: rig.session) {
                 #expect(try await peer.request(request) == .accepted, "\(request.method)")
             }
-            #expect(await simulatorMethods(rig).count == 16)
+            #expect(await simulatorMethods(rig).count == 17)
         }
     }
 

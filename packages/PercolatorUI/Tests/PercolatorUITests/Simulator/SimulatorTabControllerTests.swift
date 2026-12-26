@@ -80,6 +80,7 @@ private actor Gate {
     func boot(udid: String) async throws { try record("boot \(udid)") }
     func shutdown() async throws { try record("shutdown") }
     func erase() async throws { try record("erase") }
+    func setSound(on: Bool) async throws { try record("sound \(on)") }
     func rotate() async throws { try record("rotate") }
     func fold(angle: Double) async throws { try record("fold \(angle)") }
     func press(_ button: SimulatorButton) async throws { try record("press \(button.rawValue)") }

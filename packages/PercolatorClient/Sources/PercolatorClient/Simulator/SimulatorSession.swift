@@ -217,6 +217,12 @@ public final class SimulatorSession {
     public func boot() async throws { try await accept(.simulatorBoot(params)) }
     public func shutdown() async throws { try await accept(.simulatorShutdown(params)) }
     public func erase() async throws { try await accept(.simulatorErase(params)) }
+    /// `simulator.setSound` (#1612): for the test run that holds the device now.
+    public func setSound(on: Bool) async throws {
+        let params = try params
+        try await accept(.simulatorSetSound(SimulatorSoundParams(sessionID: params.sessionID, udid: params.udid, on: on)))
+    }
+
     public func rotate() async throws {
         let params = try params
         try await accept(.simulatorRotate(SimulatorRotateParams(sessionID: params.sessionID, udid: params.udid)))

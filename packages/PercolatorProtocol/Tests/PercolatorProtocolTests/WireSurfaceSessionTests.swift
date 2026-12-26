@@ -2487,5 +2487,5 @@ extension WireSurfaceTests {
             "BranchInfo": ["checkedOutIn", "name"],
             "SetAccountParams": ["accountID", "agentID", "restart", "sessionID"],
         ],
-    ].merging(Dictionary(uniqueKeysWithValues: (228...242).map { ($0, promptFirstFields228) })) { $1 }
+    ].merging(Dictionary(uniqueKeysWithValues: (228...243).map { ($0, promptFirstFields228) })) { $1 }
 }

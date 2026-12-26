@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SlotsClient
 import Synchronization
 
 /// Parallel-testing clones (#1361): `xcodebuild -parallel-testing-*` runs its workers on `Clone N of <device>`, created in
@@ -57,19 +58,6 @@ public enum SimClones {
             }
         }
         return enabled ?? counted
-    }
-
-    /// `Clone <n> of <name>` -> `<name>`.
-    public static func sourceName(cloneName: String) -> String? {
-        guard cloneName.hasPrefix("Clone ") else { return nil }
-        let rest = cloneName.dropFirst("Clone ".count)
-        guard let space = rest.firstIndex(of: " ") else { return nil }
-        let number = rest[..<space]
-        guard !number.isEmpty, number.allSatisfy(\.isASCII), number.allSatisfy(\.isNumber) else { return nil }
-        let tail = rest[space...]
-        guard tail.hasPrefix(" of ") else { return nil }
-        let name = tail.dropFirst(" of ".count)
-        return name.isEmpty ? nil : String(name)
     }
 
     /// The clones one run has seen. Blocking I/O: off the cooperative pool.
@@ -134,7 +122,7 @@ public enum SimClones {
             return removed
         }
 
-        private static func sourceName(of name: String) -> String? { SimClones.sourceName(cloneName: name) }
+        private static func sourceName(of name: String) -> String? { SlotsSimClones.sourceName(cloneName: name) }
 
         private static func device(_ url: URL) -> (name: String, state: Int)? {
             guard let data = StoreFiles.read(url, limit: SimServices.maxPlistBytes),

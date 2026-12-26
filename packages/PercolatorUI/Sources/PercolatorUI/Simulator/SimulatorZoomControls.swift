@@ -25,6 +25,14 @@ extension SimulatorToolbarLayout {
     static let inlineZoomMinWidth: Double = 540
 
     static func showsInlineZoom(width: Double) -> Bool { width.isFinite && width >= inlineZoomMinWidth }
+
+    /// The toolbar width from which the zoom menu fits beside the speaker button (#1612). Narrower, it gives way for as
+    /// long as the speaker shows: zoom keeps its shortcuts and the pinch.
+    static let zoomBesideSoundMinWidth: Double = 268
+
+    static func showsZoom(width: Double, besideSound: Bool) -> Bool {
+        !besideSound || (width.isFinite && width >= zoomBesideSoundMinWidth)
+    }
 }
 
 /// A zoom keyboard shortcut while the picture has keyboard focus (#292): ⌘= / ⌘+ in, ⌘- out, ⌘0 fit. Only these with

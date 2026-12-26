@@ -34,6 +34,22 @@ import Testing
         await hub.stop()
     }
 
+    /// #1612: an attached device a run holds says whether it is muted, whatever the udid's case.
+    @Test func anAttachedDeviceCarriesItsSound() async {
+        let source = Source()
+        let hub = SimulatorStateHub(read: source.read, interval: .seconds(3600), clock: ManualClock())
+        let sounds = Mutex<[String: SimulatorSound]>([:])
+        await hub.setSounds { sounds.withLock { $0 } }
+        source.value.withLock { $0.attached = [SimulatorDeviceState(udid: "u1", status: .running), SimulatorDeviceState(udid: "U2", status: .running)] }
+        let sub = await hub.subscribe(Self.a)
+        #expect(sub.state.attached.map(\.sound) == [nil, nil])
+        sounds.withLock { $0 = ["U1": .muted] }
+        await hub.nudge()
+        var events = sub.events.makeAsyncIterator()
+        #expect(await events.next()?.attached.map(\.sound) == [.muted, nil])
+        await hub.stop()
+    }
+
     @Test func eachSessionGetsItsOwnIDAndAFailedListKeepsTheLastDevices() async {
         let source = Source()
         let hub = SimulatorStateHub(read: source.read, interval: .seconds(3600), clock: ManualClock())

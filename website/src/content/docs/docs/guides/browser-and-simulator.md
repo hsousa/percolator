@@ -53,6 +53,14 @@ Each checkout gets its own simulators, so two sessions never boot, install on or
 
 Private simulators run slimmed down. Background services such as iCloud, Siri and HealthKit stay off to save memory. A service your app declares an entitlement for, such as iCloud, HealthKit or Siri, turns on by itself for that project; push notifications are the exception. To turn on another one, or to turn one off, use Settings > Simulators > **Simulator services** for every project, or a single project's settings. Your own setting always wins over an entitlement. Agents can also ask whether a project's simulators support a feature, such as push notifications or HealthKit, and which service to keep on.
 
+### Sound during test runs
+
+While a test run uses a checkout's private simulator, the simulator makes no sound on the Mac it runs on. The copies Xcode makes of it for parallel testing are silent too. Simulators you open yourself, and simulators outside a test run, keep their sound.
+
+To hear a run, click the speaker button in the simulator tab. The sound stays on until that run ends. On iPhone and iPad, it is in the tab's **⋯** menu. The copies for parallel testing have no tab, so they always follow the setting. When a run starts or ends, the sound can take a few seconds to change.
+
+To keep the sound on, turn off **Mute simulators during test runs** in Settings > Simulators, or in a project's settings for that project only.
+
 ### Agents and the simulator
 
 Agents can open a simulator of a specific device, like an iPhone Duo or an iPad, tap, type, swipe, press the hardware buttons, rotate it, take screenshots and read the screen's elements. They can run a whole flow in one step and find elements by label or accessibility identifier. They can also erase the session's own simulators.

@@ -71,12 +71,12 @@ import Testing
     }
 
     @Test func aCloneNamesItsSource() {
-        #expect(SimClones.sourceName(cloneName: "Clone 1 of ptr-percolator-ptr-08-iPhone 17 Pro") == "ptr-percolator-ptr-08-iPhone 17 Pro")
-        #expect(SimClones.sourceName(cloneName: "Clone 12 of A of B") == "A of B")
-        #expect(SimClones.sourceName(cloneName: "Clone of A") == nil)
-        #expect(SimClones.sourceName(cloneName: "Clone x of A") == nil)
-        #expect(SimClones.sourceName(cloneName: "Clone 1 of ") == nil)
-        #expect(SimClones.sourceName(cloneName: "iPhone 17 Pro") == nil)
+        #expect(SlotsSimClones.sourceName(cloneName: "Clone 1 of ptr-percolator-ptr-08-iPhone 17 Pro") == "ptr-percolator-ptr-08-iPhone 17 Pro")
+        #expect(SlotsSimClones.sourceName(cloneName: "Clone 12 of A of B") == "A of B")
+        #expect(SlotsSimClones.sourceName(cloneName: "Clone of A") == nil)
+        #expect(SlotsSimClones.sourceName(cloneName: "Clone x of A") == nil)
+        #expect(SlotsSimClones.sourceName(cloneName: "Clone 1 of ") == nil)
+        #expect(SlotsSimClones.sourceName(cloneName: "iPhone 17 Pro") == nil)
     }
 
     @Test func theCloneRootIsXcodesTestDeviceSetUnlessOverridden() {

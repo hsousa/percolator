@@ -51,6 +51,22 @@ struct DeviceLeaseCLITests {
         #expect(await a.wait() == 0)
     }
 
+    /// #1612: a run holds its device from before its slot wait; its claim says when it really started.
+    @Test func theClaimSaysWhetherTheRunStillWaitsForItsSlot() async throws {
+        let box = try CLISandbox(budget: 1)
+        let first = try box.launch(["run", "--"] + box.blocker("slot"))
+        #expect(await eventually { box.orderLines() == ["slot-start"] })
+        let run = try box.launch(["run", "--"] + box.deviceRun("A", box.blocker("test")))
+        let devices = box.store.devices
+        #expect(await eventually { devices.holder(udid: "A")?.queued == true })
+        box.go("slot")
+        #expect(await eventually { box.orderLines().contains("test-start") })
+        #expect(devices.holder(udid: "A")?.pid == run.pid && devices.holder(udid: "A")?.queued == nil)
+        box.go("test")
+        #expect(await first.wait() == 0)
+        #expect(await run.wait() == 0)
+    }
+
     @Test func killedHolderLetsTheWaiterProceed() async throws {
         let box = try CLISandbox(budget: 2)
         let holder = try box.launch(["run", "--"] + box.deviceRun("A", box.blocker("h")))

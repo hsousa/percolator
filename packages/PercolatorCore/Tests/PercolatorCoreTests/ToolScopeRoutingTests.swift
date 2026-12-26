@@ -267,7 +267,7 @@ import PercolatorProtocol
         let rig = try await Self.rig()
         defer { rig.f.temp.remove() }
         let simulatorSamples = Self.simulatorSamples(rig.mine.id, agent: nil)
-        #expect(simulatorSamples.count == 26)
+        #expect(simulatorSamples.count == 27)
         // Every simulator kind of `samples` is among them (none missed).
         let kinds = Set(Self.samples(rig).filter { $0.method.hasPrefix("simulator.") }.map(Self.kind(of:)))
         #expect(kinds == Set(simulatorSamples.map(Self.kind(of:))))
@@ -600,6 +600,7 @@ import PercolatorProtocol
             .simulatorEnsure(SimulatorEnsureParams(sessionID: session, type: "iPhone 17")),
             .simulatorKeep(SimulatorKeepParams(sessionID: session)),
             .simulatorServices(SimulatorServicesParams(sessionID: session, set: ["icloud": true])),
+            .simulatorSetSound(SimulatorSoundParams(sessionID: session, udid: "UDID", on: true)),
         ]
     }
 
@@ -612,7 +613,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 224
+    static let kindCount = 225
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -877,6 +878,7 @@ import PercolatorProtocol
         case .mergeQueueSetArchiveWhenLanded: 221
         case .mergeQueueUpdateFolder: 222
         case .panelChoices: 223
+        case .simulatorSetSound: 224
         }
     }
 }

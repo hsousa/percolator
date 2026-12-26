@@ -39,6 +39,7 @@ struct SimulatorZoomControlsTests {
 
     @Test func theZoomButtonsSitInlineOnlyWhenTheBarIsWideEnough() {
         #expect(!SimulatorToolbarLayout.showsInlineZoom(width: SimulatorToolbarLayout.inlineZoomMinWidth - 1))
+        #expect(SimulatorToolbarLayout.showsZoom(width: 0, besideSound: false) && !SimulatorToolbarLayout.showsZoom(width: .nan, besideSound: true))
         #expect(SimulatorToolbarLayout.showsInlineZoom(width: SimulatorToolbarLayout.inlineZoomMinWidth))
         #expect(!SimulatorToolbarLayout.showsInlineZoom(width: .nan))
         #expect(SimulatorToolbarLayout.inlineZoomMinWidth > SimulatorToolbarLayout.wideMinWidth)

@@ -56,6 +56,8 @@ actor SimulatorStateHub: SimulatorStateSubscribing {
     private var listFailed = false
     private var poll: Task<Void, Never>?
     private var stopped = false
+    /// The sound of each device a test run holds, by uppercased udid (#1612).
+    private var sounds: (@Sendable () async -> [String: SimulatorSound])?
     /// Reads are numbered when they start; one that completes after a later-started read was applied is dropped, so a
     /// slow read never overwrites newer state.
     private var readsStarted = 0
@@ -74,6 +76,8 @@ actor SimulatorStateHub: SimulatorStateSubscribing {
         self.waitLimit = waitLimit
         self.waitClock = waitClock
     }
+
+    func setSounds(_ sounds: @escaping @Sendable () async -> [String: SimulatorSound]) { self.sounds = sounds }
 
     var subscriberCount: Int { subscribers.count }
     /// A poll task runs iff `subscriberCount > 0`.
@@ -181,7 +185,11 @@ actor SimulatorStateHub: SimulatorStateSubscribing {
     private func load() async {
         readsStarted += 1
         let ticket = readsStarted
-        let result = await read()
+        var result = await read()
+        if let sounds, !result.attached.isEmpty {
+            let sounds = await sounds()
+            for index in result.attached.indices { result.attached[index].sound = sounds[result.attached[index].udid.uppercased()] }
+        }
         defer { resumeWaiters(upTo: ticket) }
         guard ticket > readApplied, !stopped else { return }
         readApplied = ticket

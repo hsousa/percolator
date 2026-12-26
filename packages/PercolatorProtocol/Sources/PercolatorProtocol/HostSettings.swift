@@ -118,6 +118,9 @@ public struct HostSettings: Codable, Hashable, Sendable {
     /// (#1486, ADR 0055), as saved: one that no longer fits its prop is ignored (`PanelProp.value(saved:)`). Nil from an
     /// older daemon or when none is set; lossy. Added in 218.
     public var panelProps: [String: [String: JSONValue]]?
+    /// The global config's `simulators.muteDuringTests` as resolved (default on): a session's simulators are silent while a
+    /// test run holds them. Nil from an older daemon or when malformed. Added in 243 (#1612).
+    public var simulatorsMuteDuringTests: Bool?
 
     public init(
         autoName: AutoName, xcslotShims: Bool, userShimsInstalled: Bool? = nil, appleModelAvailable: Bool? = nil,
@@ -130,7 +133,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         xcslotSimBootCap: Int? = nil, xcslotSimBootCapAuto: Int? = nil,
         simulatorServices: [SimulatorServicesState.Service]? = nil, keepAwake: Bool? = nil,
         panelRefresh: [String: PanelRefreshMode]? = nil, panelEvery: [String: Int]? = nil, projectPanels: [String: PanelOverrides]? = nil,
-        panelProps: [String: [String: JSONValue]]? = nil
+        panelProps: [String: [String: JSONValue]]? = nil, simulatorsMuteDuringTests: Bool? = nil
     ) {
         self.autoName = autoName
         self.xcslotShims = xcslotShims
@@ -160,13 +163,14 @@ public struct HostSettings: Codable, Hashable, Sendable {
         self.panelEvery = panelEvery
         self.projectPanels = projectPanels
         self.panelProps = panelProps
+        self.simulatorsMuteDuringTests = simulatorsMuteDuringTests
     }
 
     private enum CodingKeys: String, CodingKey {
         case autoName, xcslotShims, xcslotSimIsolation, xcslotSimIdleShutdownMinutes, userShimsInstalled, appleModelAvailable, binaryPaths, agentDefaults, cliDefaults, legacyAgentDefaults
         case autoCompactAfter, idleCompaction, autoResumeOnLimit, planApproval, maxLiveChildren, unavailableModels, browserPublicSites, name
         case pushAwayAfterMinutes, pushLockCountsAsAway, xcslotSimBootCap, xcslotSimBootCapAuto, simulatorServices, keepAwake, panelRefresh
-        case panelEvery, projectPanels, panelProps
+        case panelEvery, projectPanels, panelProps, simulatorsMuteDuringTests
     }
 
     public init(from decoder: any Decoder) throws {
@@ -201,6 +205,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         projectPanels = (try? container.decodeIfPresent([String: PanelOverrides.LossyEntry].self, forKey: .projectPanels))?
             .map { $0.compactMapValues(\.value) }
         panelProps = (try? container.decodeIfPresent([String: PanelOverrides.LossyProps].self, forKey: .panelProps))?.map { $0.compactMapValues(\.value) }
+        simulatorsMuteDuringTests = (try? container.decodeIfPresent(Bool.self, forKey: .simulatorsMuteDuringTests)) ?? nil
     }
 
     /// A `panelRefresh` value that may be a mode this build doesn't know (nil then).
@@ -239,6 +244,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         try container.encodeIfPresent(panelEvery, forKey: .panelEvery)
         try container.encodeIfPresent(projectPanels, forKey: .projectPanels)
         try container.encodeIfPresent(panelProps, forKey: .panelProps)
+        try container.encodeIfPresent(simulatorsMuteDuringTests, forKey: .simulatorsMuteDuringTests)
     }
 }
 
@@ -324,6 +330,8 @@ public enum HostSettingKey {
     public static let idleCompaction = "agent.idleCompaction"
     /// `agent.autoResumeOnLimit`: a bool, or unset (off). Added in 125 (#912).
     public static let autoResumeOnLimit = "agent.autoResumeOnLimit"
+    /// `simulators.muteDuringTests`: a bool, or unset (on). Added in 243 (#1612).
+    public static let simulatorsMuteDuringTests = "simulators.muteDuringTests"
     /// `sessions.planApproval`: a `PlanApproval` raw value, or unset (`ask`). Added in 152 (#1069).
     public static let planApproval = "sessions.planApproval"
     /// `sessions.maxLiveChildren`: an int in `LiveChildrenCap.range`, or unset (8). Added in 152 (#1069).

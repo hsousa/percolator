@@ -9,6 +9,7 @@ public protocol SimulatorDeviceControl: AnyObject {
     func boot(udid: String) async throws
     func shutdown() async throws
     func erase() async throws
+    func setSound(on: Bool) async throws
     func rotate() async throws
     func fold(angle: Double) async throws
     func press(_ button: SimulatorButton) async throws
@@ -200,7 +201,8 @@ public final class SimulatorTabController {
             toastReveal: { [weak self] in self?.reveal() },
             toastFullResolution: { [weak self] on in self?.setFullResolution(on) },
             fold: { [weak self] angle in self?.run { try await $0.fold(angle: angle) } },
-            setShowsFrame: { [weak self] shows in self?.hooks.setShowsFrame(shows) }
+            setShowsFrame: { [weak self] shows in self?.hooks.setShowsFrame(shows) },
+            setSound: { [weak self] on in self?.run { try await $0.setSound(on: on) } }
         )
     }
 

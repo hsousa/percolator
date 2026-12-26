@@ -62,11 +62,11 @@ final class FakeSimRegistry: SimulatorRegistry, Sendable {
     static func sim(
         _ udid: String, worktree: String = "/w", name: String? = "ptr-a", state: String? = "Shutdown", leased: Bool? = false,
         expired: Bool = false, gone: Bool = false, lastUsed: Date? = nil, registeredAt: Date = Date(timeIntervalSince1970: 1_800_000_000),
-        servicesOff: [String]? = nil
+        servicesOff: [String]? = nil, leaseID: String? = nil, leaseQueued: Bool? = nil
     ) -> SlotsSimList.Sim {
         SlotsSimList.Sim(
             udid: udid, worktree: worktree, registeredAt: registeredAt, name: name, lastUsed: lastUsed, state: state,
-            directory: state == nil ? nil : "/devices/\(udid)", leased: leased, gone: gone, expired: expired, servicesOff: servicesOff)
+            directory: state == nil ? nil : "/devices/\(udid)", leased: leased, gone: gone, expired: expired, servicesOff: servicesOff, leaseID: leaseID, leaseQueued: leaseQueued)
     }
 
     /// `sim services`, as xcslot answers it: a private entry (`servicesOff` set) takes `overrides` (`[:]` = the defaults).

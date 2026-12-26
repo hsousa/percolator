@@ -372,6 +372,9 @@ public enum Request: Sendable, Equatable {
     /// `simulator.services`: the session checkout's slimmed simulator services, after writing `set`/`unset` into its
     /// `.percolator.json`; answers `.simulatorServices`. Added in 185 (#1322, ADR 0045).
     case simulatorServices(SimulatorServicesParams)
+    /// `simulator.setSound`: whether a simulator a test run holds plays its sound until that run ends; answered `.accepted`.
+    /// Person-only (tools denied). Added in 243 (#1612).
+    case simulatorSetSound(SimulatorSoundParams)
     /// `project.simulatorServices`: the project root checkout's slimmed simulator services, after writing `set`/`unset`
     /// into the project's `.percolator.json`; answers `.simulatorServices`. Person only. Added in 186 (#1323).
     case projectSimulatorServices(ProjectSimulatorServicesParams)
@@ -623,6 +626,7 @@ public enum Request: Sendable, Equatable {
         case .simulatorScreenshotRead: "simulator.screenshot.read"
         case .simulatorSetTabDevice: "simulator.setTabDevice"
         case .simulatorKeep: "simulator.keep"
+        case .simulatorSetSound: "simulator.setSound"
         case .simulatorServices: "simulator.services"
         case .projectSimulatorServices: "project.simulatorServices"
         case .projectSettings: "project.settings"
@@ -812,6 +816,7 @@ public enum Request: Sendable, Equatable {
             try container.encode(params, forKey: key)
         case .slotsSimulatorKeep(let params): try container.encode(params, forKey: key)
         case .simulatorKeep(let params): try container.encode(params, forKey: key)
+        case .simulatorSetSound(let params): try container.encode(params, forKey: key)
         case .simulatorServices(let params): try container.encode(params, forKey: key)
         case .projectSimulatorServices(let params): try container.encode(params, forKey: key)
         case .projectSettings(let params): try container.encode(params, forKey: key)
@@ -1073,6 +1078,7 @@ public enum Request: Sendable, Equatable {
         case "slots.simulatorKeep": .slotsSimulatorKeep(try container.decode(SlotSimulatorKeepParams.self, forKey: key))
         case "slots.simulatorScreenshot": .slotsSimulatorScreenshot(try container.decode(SlotSimulatorParams.self, forKey: key))
         case "simulator.keep": .simulatorKeep(try container.decode(SimulatorKeepParams.self, forKey: key))
+        case "simulator.setSound": .simulatorSetSound(try container.decode(SimulatorSoundParams.self, forKey: key))
         case "simulator.services": .simulatorServices(try container.decode(SimulatorServicesParams.self, forKey: key))
         case "project.simulatorServices": .projectSimulatorServices(try container.decode(ProjectSimulatorServicesParams.self, forKey: key))
         case "project.settings": .projectSettings(try container.decode(ProjectSettingsParams.self, forKey: key))

@@ -50,6 +50,11 @@ public struct SlotsSimList: Codable, Sendable, Equatable {
         public var directory: String?
         /// An xcslot run holds its device lease; nil = couldn't tell (callers treat it as held).
         public var leased: Bool?
+        /// Tells one lease from the next while `leased` (#1612); opaque. nil = not leased, its claim couldn't be read, or
+        /// an older xcslot.
+        public var leaseID: String?
+        /// The run that holds it still waits for its pool slot, so nothing runs on the device; nil = it runs, or unknown.
+        public var leaseQueued: Bool?
         /// Its worktree is gone (`--gone`'s rule: not a directory, not on an unmounted volume, unreadable = present).
         public var gone: Bool
         /// Private (name starts with the `--prefix`), shut down or unlisted, untouched past the retention.
@@ -61,7 +66,7 @@ public struct SlotsSimList: Codable, Sendable, Equatable {
         public init(
             udid: String, worktree: String, registeredAt: Date, name: String? = nil, lastUsed: Date? = nil,
             runtimeMissing: Bool? = nil, state: String? = nil, directory: String? = nil, leased: Bool? = nil, gone: Bool = false,
-            expired: Bool = false, servicesOff: [String]? = nil
+            expired: Bool = false, servicesOff: [String]? = nil, leaseID: String? = nil, leaseQueued: Bool? = nil
         ) {
             self.udid = udid
             self.worktree = worktree
@@ -75,10 +80,13 @@ public struct SlotsSimList: Codable, Sendable, Equatable {
             self.gone = gone
             self.expired = expired
             self.servicesOff = servicesOff
+            self.leaseID = leaseID
+            self.leaseQueued = leaseQueued
         }
 
         enum CodingKeys: String, CodingKey {
-            case udid, worktree, registeredAt, name, lastUsed, runtimeMissing, state, directory, leased, gone, expired, servicesOff
+            case udid, worktree, registeredAt, name, lastUsed, runtimeMissing, state, directory, leased, gone, expired, servicesOff, leaseID,
+                 leaseQueued
         }
 
         public init(from decoder: any Decoder) throws {
@@ -95,6 +103,8 @@ public struct SlotsSimList: Codable, Sendable, Equatable {
             gone = (try? c.decodeIfPresent(Bool.self, forKey: .gone)) ?? false
             expired = (try? c.decodeIfPresent(Bool.self, forKey: .expired)) ?? false
             servicesOff = (try? c.decodeIfPresent(Lossy<String>.self, forKey: .servicesOff))?.values
+            leaseID = try? c.decodeIfPresent(String.self, forKey: .leaseID)
+            leaseQueued = try? c.decodeIfPresent(Bool.self, forKey: .leaseQueued)
         }
     }
 }

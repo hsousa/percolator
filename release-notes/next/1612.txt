@@ -1,0 +1,1 @@
+NEW: Simulators are silent while a test run uses them. (#1612)

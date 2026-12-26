@@ -204,6 +204,24 @@ public struct SimulatorSettingValues: Codable, Hashable, Sendable {
     }
 }
 
+/// Whether a simulator a test run holds plays its sound on the host. Added in 243 (#1612).
+public enum SimulatorSound: String, Codable, Hashable, Sendable, CaseIterable {
+    /// Muted until the run ends.
+    case muted
+    /// The person turned it on until the run ends.
+    case on
+}
+
+/// `simulator.setSound`'s params: `on` false mutes it again. Added in 243 (#1612).
+public struct SimulatorSoundParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var udid: String
+    public var on: Bool
+    public init(sessionID: SessionID, udid: String, on: Bool) {
+        self.sessionID = sessionID; self.udid = udid; self.on = on
+    }
+}
+
 /// One attached device's live state. Added in 67 (#290).
 public struct SimulatorDeviceState: Codable, Hashable, Sendable, Identifiable {
     public var udid: String
@@ -224,24 +242,28 @@ public struct SimulatorDeviceState: Codable, Hashable, Sendable, Identifiable {
     /// The foldable's lit screen (`cover` or `inner`) as the worker last reported it; nil = unknown / not foldable
     /// (the UI then picks by `hinge`). Added in 74 (#351).
     public var litScreen: SimulatorFrameScreen?
+    /// Its sound while a test run holds it; nil = nothing mutes it (no run, the setting is off, an older daemon, or a value
+    /// this build doesn't know). Added in 243 (#1612).
+    public var sound: SimulatorSound?
     public var id: String { udid }
 
     public init(
         udid: String, status: SimulatorWorkerStatus, capabilities: [String] = [], orientationDegrees: Int = 0,
         settings: SimulatorSettingValues = .init(), axReason: String? = nil, foldable: Bool? = nil, hinge: Double? = nil,
-        frames: [SimulatorFrame]? = nil, litScreen: SimulatorFrameScreen? = nil
+        frames: [SimulatorFrame]? = nil, litScreen: SimulatorFrameScreen? = nil, sound: SimulatorSound? = nil
     ) {
         self.udid = udid; self.status = status; self.capabilities = capabilities
         self.orientationDegrees = orientationDegrees; self.settings = settings; self.axReason = axReason
         self.foldable = foldable; self.hinge = hinge; self.frames = frames; self.litScreen = litScreen
+        self.sound = sound
     }
 
     private enum CodingKeys: String, CodingKey {
-        case udid, status, capabilities, orientationDegrees, settings, axReason, foldable, hinge, frames, litScreen
+        case udid, status, capabilities, orientationDegrees, settings, axReason, foldable, hinge, frames, litScreen, sound
     }
 
     /// Tolerant: `udid` and `status` are required; the rest default when missing (a malformed `settings` too;
-    /// `foldable`, `hinge`, `frames` and `litScreen` nil when malformed: one bad frame drops the whole `frames` list).
+    /// `foldable`, `hinge`, `frames`, `litScreen` and `sound` nil when malformed: one bad frame drops the whole `frames` list).
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         udid = try container.decode(String.self, forKey: .udid)
@@ -254,6 +276,7 @@ public struct SimulatorDeviceState: Codable, Hashable, Sendable, Identifiable {
         hinge = (try? container.decodeIfPresent(Double.self, forKey: .hinge)) ?? nil
         frames = (try? container.decodeIfPresent([SimulatorFrame].self, forKey: .frames)) ?? nil
         litScreen = (try? container.decodeIfPresent(SimulatorFrameScreen.self, forKey: .litScreen)) ?? nil
+        sound = (try? container.decodeIfPresent(SimulatorSound.self, forKey: .sound)) ?? nil
     }
 }
 

@@ -227,6 +227,9 @@ public struct ResolvedConfig: Sendable, Equatable {
     /// What `.percolator.local.json` alone sets of them: it reaches every checkout of the project (#1608), so a change
     /// counts also where the merge above hides it.
     public var localSimulatorServices: [String: Bool] = [:]
+    /// `simulators.muteDuringTests` (#1612): a session's simulators are silent while a test run holds them. Default on.
+    public var simulatorsMuteDuringTests: Bool
+    public static let defaultSimulatorsMuteDuringTests = true
     /// `panels` (ADR 0058) merged over the layers read, by panel name. A project's own layers are `ProjectSettings.panels`:
     /// only the global read's is used (`HostSettings.panelRefresh|panelEvery|panelProps`).
     public var panels: [String: PanelSettings]
@@ -237,6 +240,7 @@ public struct ResolvedConfig: Sendable, Equatable {
     init(_ config: PercolatorConfig) {
         disposable = config.disk?.disposable ?? []
         simulatorServices = config.simulators?.services ?? [:]
+        simulatorsMuteDuringTests = config.simulators?.muteDuringTests ?? Self.defaultSimulatorsMuteDuringTests
         panels = config.panels?.byName ?? [:]
         lowSpaceGB = config.disk?.lowSpace
         let auto = config.sessions?.autoName

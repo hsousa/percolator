@@ -14,8 +14,12 @@ public struct DeviceClaim: Codable, Sendable, Equatable {
     /// A waiter that already holds a pool slot (nested run). A top-level holder waiting for a slot yields its lease to
     /// it (`slotHoldingWaiter`), else the two deadlock: slot -> device vs device -> slot. Optional (older records).
     public var holdsSlot: Bool?
+    /// A holder still waiting for its pool slot: nothing runs on the device yet (`DeviceLease.started()` clears it, #1612).
+    public var queued: Bool?
 
-    public init(udid: String, pid: Int32, label: String, project: String, worktree: String, since: Date, holdsSlot: Bool? = nil) {
+    public init(
+        udid: String, pid: Int32, label: String, project: String, worktree: String, since: Date, holdsSlot: Bool? = nil, queued: Bool? = nil
+    ) {
         self.udid = udid
         self.pid = pid
         self.label = label
@@ -23,6 +27,15 @@ public struct DeviceClaim: Codable, Sendable, Equatable {
         self.worktree = worktree
         self.since = since
         self.holdsSlot = holdsSlot
+        self.queued = queued
+    }
+}
+
+extension DeviceClaim {
+    /// Cosmetic (who holds it): a failed write leaves the claim unreadable ("unknown"), never the lease.
+    func write(to fd: Int32) {
+        guard let data = try? StoreCoding.encoder().encode(self), ftruncate(fd, 0) == 0, lseek(fd, 0, SEEK_SET) == 0 else { return }
+        try? FileLock.writeAll(fd, data)
     }
 }
 
@@ -45,10 +58,24 @@ public struct DeviceStatus: Codable, Sendable, Equatable {
 public final class DeviceLease: Sendable {
     public let udids: [String]
     private let fds: Mutex<[Int32]>
+    /// As written into each lock file, in `fds` order.
+    private let claims: [DeviceClaim]
 
-    init(udids: [String], fds: [Int32]) {
-        self.udids = udids
+    init(claims: [DeviceClaim], fds: [Int32]) {
+        udids = claims.map(\.udid)
+        self.claims = claims
         self.fds = Mutex(fds)
+    }
+
+    /// The run got its slot: each claim says so. Only for who reads them (`DeviceClaim.queued`); a failed write changes
+    /// nothing for the lease.
+    public func started() {
+        fds.withLock { fds in
+            for (fd, var claim) in zip(fds, claims) where claim.queued == true {
+                claim.queued = nil
+                claim.write(to: fd)
+            }
+        }
     }
 
     deinit { release() }
@@ -87,6 +114,7 @@ public struct DeviceStore: Sendable {
         report: (String) -> Void
     ) async throws -> DeviceAcquisition {
         var fds: [Int32] = []
+        var claims: [DeviceClaim] = []
         func releaseAll() { fds.forEach(FileLock.close) }
         do {
             try StoreFiles.createDirectory(devicesDir)
@@ -102,6 +130,7 @@ public struct DeviceStore: Sendable {
                     let deferred = claim.holdsSlot != true && (try? slotHoldingWaiter(for: [udid])) == true
                     if !deferred, let fd = try tryAcquire(udid: udid, claim: mine) {
                         fds.append(fd)
+                        claims.append(mine)
                         break
                     }
                     let holder = holder(udid: udid)
@@ -122,7 +151,7 @@ public struct DeviceStore: Sendable {
             releaseAll()
             throw error
         }
-        return .acquired(DeviceLease(udids: udids, fds: fds))
+        return .acquired(DeviceLease(claims: claims, fds: fds))
     }
 
     /// The lock fd when `udid` was free (claim written into it), nil when someone else holds it.
@@ -137,10 +166,7 @@ public struct DeviceStore: Sendable {
             FileLock.close(fd)
             throw error
         }
-        // Cosmetic (who holds it): a failed write leaves the claim unreadable ("unknown"), never the lease.
-        if let data = try? StoreCoding.encoder().encode(claim), ftruncate(fd, 0) == 0, lseek(fd, 0, SEEK_SET) == 0 {
-            try? FileLock.writeAll(fd, data)
-        }
+        claim.write(to: fd)
         return fd
     }
 
@@ -195,6 +221,12 @@ public struct DeviceStore: Sendable {
         guard !udid.isEmpty, !udid.contains("/") else { return nil }
         // Asking as a reader: only an exclusive lock conflicts.
         return FileLock.isLocked(lockPath(udid), against: F_RDLCK)
+    }
+
+    /// Tells a device's lease from the next one: its holder's pid and when it acquired. For a held device only: a free
+    /// one's file still says its last holder.
+    public static func leaseID(_ claim: DeviceClaim) -> String {
+        "\(claim.pid)-\(Int64((claim.since.timeIntervalSince1970 * 1000).rounded()))"
     }
 
     /// Held and awaited devices, by UDID. Read-only: creates nothing; lock files nobody holds are skipped. Probing a

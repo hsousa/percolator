@@ -140,6 +140,7 @@ extension SimulatorsConfig: ConfigTable {
         switch key {
         // Service ids, checked by `ConfigLoader` (an unknown one is reported as such, not as an unknown key).
         case .services: .userKeyed
+        case .muteDuringTests: .value
         }
     }
 }

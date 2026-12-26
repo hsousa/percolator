@@ -539,23 +539,27 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
         NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: width, height: 2000)).width
     }
 
-    private func toolbar(_ layout: SimulatorToolbarLayout, title: String, foldable: Bool = false) -> some View {
+    private func toolbar(_ layout: SimulatorToolbarLayout, title: String, foldable: Bool = false, sound: SimulatorSound? = nil, showsZoom: Bool = true) -> some View {
         let devices = [Self.device(.booted)]
         return SimulatorToolbar(
             label: .init(title: title, subtitle: "iOS 27.0"),
             state: .init(home: true, lock: true, rotate: true, screenshot: true, controls: true,
-                         foldable: foldable, pose: foldable, hinge: foldable ? 90 : nil), layout: layout,
+                         foldable: foldable, pose: foldable, hinge: foldable ? 90 : nil, sound: sound), layout: layout,
             sections: .make(devices: devices, current: Self.udid), current: Self.udid, controls: .constant(.hidden),
-            controlsModel: .make(state: nil), values: SimulatorSettingValues(), actions: Self.inert, onConfirmErase: {})
+            controlsModel: .make(state: nil), values: SimulatorSettingValues(), actions: Self.inert, onConfirmErase: {}, showsZoom: showsZoom)
     }
 
     /// Down to a 200 pt pane (toolbar padding 8 each side) the compact toolbar fits, even with a long device name; the wide
     /// one fits from its threshold. The ~229 pt side region on a 1024 pt window is the case that overflowed.
-    @Test(arguments: [CGFloat(184), 213, 252])
+    @Test(arguments: [CGFloat(184), 213, 251, 252])
     func theCompactToolbarFitsNarrowPanes(_ width: CGFloat) {
         for title in ["iPhone 17 Pro", "iPad Pro 13-inch (M5) with a very long name"] {
             for foldable in [false, true] {
                 #expect(settledWidth(toolbar(.compact, title: title, foldable: foldable), offered: width) <= width)
+                // With the speaker (#1612) the zoom menu gives way where it wouldn't fit.
+                let zoom = SimulatorToolbarLayout.showsZoom(width: Double(width) + 16, besideSound: true)
+                #expect(zoom == (width >= 252))
+                #expect(settledWidth(toolbar(.compact, title: title, foldable: foldable, sound: .muted, showsZoom: zoom), offered: width) <= width)
             }
         }
     }

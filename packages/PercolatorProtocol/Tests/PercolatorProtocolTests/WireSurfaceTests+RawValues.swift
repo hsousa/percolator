@@ -2457,6 +2457,7 @@ extension WireSurfaceTests {
         221: simulatorRawValues219,
         222: simulatorRawValues219,
     ].merging(Dictionary(uniqueKeysWithValues: (223...242).map { ($0, simulatorRawValues223) })) { $1 }
+        .merging([243: simulatorRawValues243]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSimulatorRawValues() {
         let current = [
@@ -2472,6 +2473,7 @@ extension WireSurfaceTests {
             "SimulatorFrameScreen": SimulatorFrameScreen.allCases.map(\.rawValue),
             "SimulatorWorkerStatus": SimulatorWorkerStatus.allCases.map(\.rawValue),
             "SimulatorAppAction": SimulatorAppAction.allCases.map(\.rawValue),
+            "SimulatorSound": SimulatorSound.allCases.map(\.rawValue),
             "BrowserMenuKind": BrowserMenuKind.allCases.map(\.rawValue),
             "BrowserFileMode": BrowserFileMode.allCases.map(\.rawValue),
             "BrowserMediaEndReason": BrowserMediaEndReason.allCases.map(\.rawValue),

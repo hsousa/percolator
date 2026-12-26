@@ -394,6 +394,8 @@ import PercolatorProtocol
         await waitUntil { session.attachment != nil }
         try await session.press(.home)
         try await session.rotate()
+        try await session.setSound(on: true)
+        #expect(source.requests.contains(.simulatorSetSound(SimulatorSoundParams(sessionID: Self.session, udid: Self.udid, on: true))))
         try await session.set(.appearance, value: "dark")
         source.answer("simulator.erase", with: .failure(ProtocolError(code: .invalidRequest, message: "Shut down the simulator before erasing it")))
         await #expect(throws: ProtocolError.self) { try await session.erase() }

@@ -165,6 +165,20 @@ import Testing
                 == SimulatorToolbarState(home: false, lock: false, rotate: false, screenshot: false, controls: false))
     }
 
+    /// #1612: the speaker shows only while a test run that mutes holds the booted device, whatever the worker does.
+    @Test func theSpeakerFollowsTheReportedSound() {
+        func shown(_ sound: SimulatorSound?, boot: SimulatorBootState = .booted, status: SimulatorWorkerStatus = .running) -> SimulatorSound? {
+            var state = SimulatorDeviceState(udid: "A", status: status)
+            state.sound = sound
+            return SimulatorToolbarState.make(device: Self.device("A", boot), state: state, attached: true).sound
+        }
+        #expect(shown(.muted) == .muted && shown(.on, status: .fused) == .on)
+        #expect(shown(nil) == nil && shown(.muted, boot: .shutdown) == nil)
+        let muted = SimulatorSoundButton(sound: .muted), on = SimulatorSoundButton(sound: .on)
+        #expect(muted.turnsOn && !on.turnsOn)
+        #expect(muted.systemImage != on.systemImage && muted.title != on.title && muted.help != on.help)
+    }
+
     /// Only an iPad's worker offers `pointer` (#1544); it needs the running, attached worker like every input.
     @Test func thePointerButtonFollowsItsCapability() {
         func offered(_ capabilities: [String], status: SimulatorWorkerStatus = .running, attached: Bool = true) -> Bool {

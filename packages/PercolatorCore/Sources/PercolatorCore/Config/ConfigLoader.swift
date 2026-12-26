@@ -311,6 +311,8 @@ public struct ConfigLoader: Sendable {
     /// The global config names a port `remote.configure` would refuse (#780); the default port is used.
     static let remotePortOutOfRange = #""remote.port" isn't a port (1-65535); ignored"#
 
+    static let muteDuringTestsInvalid = #""simulators.muteDuringTests" is true or false; ignored"#
+
     /// What `SimulatorsConfig` drops from a raw `simulators.services` value: one issue per unknown id or non-bool value, or
     /// one for a value that isn't a map at all (#1322, ADR 0045).
     static func simulatorServicesIssues(_ services: Any, file: String) -> [ConfigIssue] {
@@ -453,6 +455,9 @@ public struct ConfigLoader: Sendable {
                 // `SimulatorsConfig` drops an unknown service id or a value that isn't a bool (#1322); say so.
                 if let services = (object["simulators"] as? [String: Any])?["services"] {
                     issues += Self.simulatorServicesIssues(services, file: url.path)
+                }
+                if config.simulators?.muteDuringTests == nil, let raw = (object["simulators"] as? [String: Any])?["muteDuringTests"], !(raw is NSNull) {
+                    issues.append(ConfigIssue(file: url.path, message: Self.muteDuringTestsInvalid))
                 }
                 // `DiskConfig` reads a `lowSpace` that isn't a number >= 0 as none (#803); say so.
                 let rawLowSpace = (object["disk"] as? [String: Any])?["lowSpace"]

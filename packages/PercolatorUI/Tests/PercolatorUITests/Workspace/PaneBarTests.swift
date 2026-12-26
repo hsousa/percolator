@@ -28,6 +28,15 @@ import Testing
         #expect(bar.groupCount <= PaneBarMetrics.maxGroups)
     }
 
+    /// #1612.
+    @Test func theSpeakerIsUnderMoreWhileATestRunHoldsTheDevice() {
+        var state = Self.allOn
+        state.sound = .muted
+        let bar = SimulatorPaneBarModel.make(state: state, zoom: Self.fitZoom, paneWidth: 800)
+        #expect(Array(bar.more.prefix(3)) == [.controls(enabled: true), .lock(enabled: true), .sound(.muted)])
+        #expect(bar.actions.count == 3 && SimulatorPaneBarModel.MoreItem.sound(.on).enabled)
+    }
+
     @Test func aFoldableAddsItsPosesAndHingeUnderMore() {
         var state = Self.allOn
         state.foldable = true

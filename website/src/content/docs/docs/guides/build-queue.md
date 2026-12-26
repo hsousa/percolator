@@ -151,6 +151,7 @@ Settings > Simulators has these controls:
 | Give each session its own simulators | Turns isolation on or off. On by default. |
 | Keep at most | The number of booted simulators Percolator keeps. Over it, the least recently used idle ones shut down. Auto is one per 8 GB of memory, at least 4. Off removes the cap. Simulators started outside Percolator count toward it but are never shut down. |
 | Shut down idle session simulators after | Minutes a booted simulator sits unused before it is shut down. The default is 20. Enter 0 to never shut them down. |
+| Mute simulators during test runs | Private simulators make [no sound while a test run uses them](/percolator/docs/guides/browser-and-simulator/#sound-during-test-runs). On by default. |
 
 Under memory pressure, idle simulators shut down first so builds can run. Booted simulators also show in the queue the card opens, where you can shut one down or keep it.
 

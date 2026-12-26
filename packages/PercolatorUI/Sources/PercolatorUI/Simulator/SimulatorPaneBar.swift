@@ -26,6 +26,8 @@ struct SimulatorPaneBarModel: Equatable, Sendable {
         case screenshot(enabled: Bool), home(enabled: Bool), rotate(enabled: Bool)
         case controls(enabled: Bool)
         case lock(enabled: Bool)
+        /// Only while a test run that mutes holds the device (#1612).
+        case sound(SimulatorSound)
         case pose(SimulatorPose, enabled: Bool, active: Bool)
         case hinge(enabled: Bool)
         case zoomIn(enabled: Bool), zoomOut(enabled: Bool), fit(enabled: Bool), actualSize(enabled: Bool)
@@ -34,6 +36,7 @@ struct SimulatorPaneBarModel: Equatable, Sendable {
             switch self {
             case .screenshot(let on), .home(let on), .rotate(let on), .controls(let on), .lock(let on), .pose(_, let on, _), .hinge(let on), .zoomIn(let on), .zoomOut(let on),
                  .fit(let on), .actualSize(let on): on
+            case .sound: true
             }
         }
     }
@@ -70,6 +73,7 @@ struct SimulatorPaneBarModel: Equatable, Sendable {
         var more: [MoreItem] = tight ? [.screenshot(enabled: state.screenshot)] : []
         if !wide { more += [.home(enabled: state.home), .rotate(enabled: state.rotate)] }
         more += [.controls(enabled: state.controls), .lock(enabled: state.lock)]
+        if let sound = state.sound { more.append(.sound(sound)) }
         if state.foldable {
             let nearest = SimulatorPose.nearest(hinge: state.hinge)
             more += SimulatorPose.allCases.map { .pose($0, enabled: state.pose, active: $0 == nearest) }
@@ -194,6 +198,11 @@ struct SimulatorPaneBar: View {
                 Label { SimulatorBottomBarModel.Control.lock.title } icon: { Image(systemName: "lock") }
             }
             .disabled(!enabled)
+        case .sound(let sound):
+            let button = SimulatorSoundButton(sound: sound)
+            Button { actions.setSound(button.turnsOn) } label: {
+                Label { Text(verbatim: button.title) } icon: { Image(systemName: button.systemImage) }
+            }
         case .pose(let pose, let enabled, let active):
             Button { hinge.pick(pose, fold: actions.fold) } label: {
                 Label { pose.title } icon: { Image(systemName: active ? "checkmark" : pose.systemImage) }

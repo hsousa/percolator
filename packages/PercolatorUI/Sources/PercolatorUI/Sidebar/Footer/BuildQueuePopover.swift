@@ -15,11 +15,13 @@ public enum BuildQueuePopoverMetrics {
 }
 
 /// The footer card's popover (`build-queue-popover`, #1378): the whole queue (`list`), and beside it the `detail` of the
-/// selected row, which widens it.
+/// selected row, which widens it. Opens with the focus on itself, not on the first row's Cancel (#1624): Space and Return
+/// press nothing until Tab moves on to a button.
 public struct BuildQueuePopover<QueueList: View, Detail: View>: View {
     private let selection: BuildQueuePresentation.Selection?
     private let list: QueueList
     private let detail: (BuildQueuePresentation.Selection) -> Detail
+    @FocusState private var restsFocus: Bool
 
     public init(
         selection: BuildQueuePresentation.Selection?, @ViewBuilder list: () -> QueueList,
@@ -42,7 +44,20 @@ public struct BuildQueuePopover<QueueList: View, Detail: View>: View {
             }
         }
         .fixedSize()
+        .background(alignment: .topLeading) { focusRest }
+        .defaultFocus($restsFocus, true)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("build-queue-popover")
+    }
+
+    /// Holds the opening focus. A sibling of the content, never a modifier on it: `focusEffectDisabled` reaches descendants
+    /// and would take the buttons' rings. `.activate`: focusable whenever the buttons are.
+    private var focusRest: some View {
+        Color.clear
+            .frame(width: 1, height: 1)
+            .focusable(interactions: .activate)
+            .focusEffectDisabled()
+            .focused($restsFocus)
+            .accessibilityHidden(true)
     }
 }

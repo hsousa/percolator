@@ -20,6 +20,8 @@ final class BuildQueueSimulatorUITests: PercolatorUITestCase {
         let meter = element("build-queue-sim-meter")
         XCTAssertTrue(meter.label.hasPrefix("Simulators, 2 booted"), "meter label: \(meter.label)")
 
+        // From inside the popover: a single jump into it can miss the row's enter event.
+        meter.hover()
         row.hover()
         let shutDown = element("build-queue-sim-shutdown-\(FakeSimulator.booted)")
         XCTAssertTrue(shutDown.waitForExistence(timeout: 5), "hover didn't reveal Shut Down")

@@ -109,6 +109,54 @@ final class SlotQueueUITests: PercolatorUITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [nothingAhead], timeout: 10), .completed, "row label is \"\(row.label)\"")
     }
 
+    /// #1624: the popover opens with no row button focused (a focused one shows itself, with a ring), so Space and Return
+    /// cancel nothing; with keyboard navigation Tab still reaches Cancel and Space presses it.
+    func testThePopoverOpensWithNoButtonFocusedAndTabReachesCancel() async throws {
+        let (running, waiting) = try await openQueueOfTwo(extraArguments: ["-AppleKeyboardUIMode", "2"])
+        assertOpeningKeysCancelNothing(running: running, waiting: waiting)
+
+        app.typeKey(.tab, modifierFlags: [])
+        XCTAssertTrue(element("slots-cancel-\(running.id)").waitForExistence(timeout: 5), "Tab didn't reach the first Cancel")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "queue-cancel-focused"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(element("slots-stop-confirm").waitForExistence(timeout: 5), "Space didn't press the focused Cancel")
+        element("slots-stop-cancel").click()
+        waitUntilGone("slots-stop-confirm", timeout: 5)
+    }
+
+    /// #1624, with the system's own keyboard navigation setting.
+    func testSpaceAndReturnRightAfterOpeningCancelNothing() async throws {
+        let (running, waiting) = try await openQueueOfTwo()
+        assertOpeningKeysCancelNothing(running: running, waiting: waiting)
+    }
+
+    private func openQueueOfTwo(
+        extraArguments: [String] = []
+    ) async throws -> (running: TestDaemon.SlotTicket, waiting: TestDaemon.SlotTicket) {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "feature", "other"])
+        let running = try daemon.enqueueSlot(worktree: try worktreePath(seed.sessions[2]), label: "test --ui", admitted: true)
+        let waiting = try daemon.enqueueSlot(worktree: try worktreePath(seed.sessions[1]), label: "build", admitted: false)
+        launchApp(extraArguments: extraArguments)
+        openBuildQueue()
+        XCTAssertTrue(element("slots-row-\(running.id)").waitForExistence(timeout: 5))
+        XCTAssertTrue(element("slots-row-\(waiting.id)").waitForExistence(timeout: 5))
+        return (running, waiting)
+    }
+
+    private func assertOpeningKeysCancelNothing(running: TestDaemon.SlotTicket, waiting: TestDaemon.SlotTicket) {
+        XCTAssertFalse(element("slots-cancel-\(running.id)").waitForExistence(timeout: 2), "the queue opened with a Cancel focused")
+        XCTAssertFalse(element("slots-cancel-\(waiting.id)").exists, "the queue opened with a Cancel focused")
+        app.typeKey(.space, modifierFlags: [])
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertFalse(element("slots-stop-confirm").waitForExistence(timeout: 2), "a key right after opening pressed Cancel")
+        XCTAssertTrue(element("build-queue-popover").exists, "a key right after opening closed the queue")
+        XCTAssertTrue(element("slots-row-\(running.id)").exists)
+        XCTAssertTrue(element("slots-row-\(waiting.id)").exists)
+    }
+
     /// A full queue (1 running, 6 waiting) is one list (#746): every job has its row in the popover, none folded away;
     /// the rows keep their hover actions; the list scrolls inside the popover and the session list is inset by the footer, so
     /// its last row scrolls clear above it (#597).
@@ -134,7 +182,7 @@ final class SlotQueueUITests: PercolatorUITestCase {
         let firstRow = element("slots-row-\(first.id)")
         for _ in 0..<3 where !element("slots-run-next-\(first.id)").exists {
             queue.hover()
-            firstRow.hover()
+            hoverInQueue(firstRow)
             _ = element("slots-run-next-\(first.id)").waitForExistence(timeout: 3)
         }
         XCTAssertTrue(element("slots-run-next-\(first.id)").exists, "hover didn't reveal Run Next")

@@ -372,7 +372,7 @@ public enum WorkspaceTools {
             work that stands on its own: it can be finished, checked and landed by itself (its own issue or fix), like an \
             unrelated bug you found or an independent part of a bigger job. Its result comes back as its own branch or commit, \
             never as edits to your files. To spread work on your current branch (parallel edits, research, review), use your own \
-            sub-agents, which share your checkout, or agent_create for an agent the person can follow in a tab of its own. Starting several? Declare them first with session_plan. The person decides: a \
+            sub-agents, which share your checkout, or agent_create for another provider's agent or one the person can follow in a tab of its own. Starting several? Declare them first with session_plan. The person decides: a \
             session your approved plan covers (same project, provider, model and workspace) starts at once; otherwise the request waits \
             for the person and the answer comes in a later turn of yours (the call itself never waits). Don't use it for work \
             that belongs in this session. `prompt` is the new agent's whole task, written so it needs no other context. A session \
@@ -449,17 +449,21 @@ public enum WorkspaceTools {
         name: "agent_create",
         description: """
             Add an agent to this session: it works beside you in this same checkout, in a tab of its own where the person can \
-            follow and prompt it. Use it for work on what is here that deserves its own conversation (a review by another \
-            provider, a long investigation while you go on); for short helpers use your own sub-agents, and for work that \
+            follow and prompt it. Use it whenever you need another provider's agent (a review, or something only it can do, such as \
+            Codex generating images), never that provider's CLI (`codex exec`, `claude -p`) from the shell, where the person can't \
+            follow, steer or approve it; and for work on what is here that deserves its own conversation (a long investigation \
+            while you go on). For short helpers of your own provider use your own sub-agents, and for work that \
             lands by itself session_create. You both edit the same files: split the work so you don't touch the same ones. \
             The person decides: an agent your approved plan covers (session_plan with `agent: true`; same provider and model) \
             starts at once; otherwise the request waits for the person and the answer comes in a later turn of yours (the call \
             itself never waits). `prompt` is its whole task, written so it needs no other context: it knows nothing of your \
-            conversation. `name` says in 2 to 4 words what it is for ("Image generation"): the person tells the tabs apart by it. `provider` picks another agent (default: yours); `model` and `effort` default to the host's, not \
+            conversation. Nothing can be attached: give files and pictures as paths in `prompt`, and say where in the checkout to save \
+            results. `name` says in 2 to 4 words what it is for ("Image generation"): the person tells the tabs apart by it. `provider` picks another agent (default: yours); `model` and `effort` default to the host's, not \
             yours; its permissions are never looser than yours. `completion` is what you want back when it is done: it puts it \
             in its `session_report`, which reaches you. You also hear when it needs the person or crashes; to tell it more use \
             `session_send` with its `agent` id, and `agent_close` when you are done with it. It can't add agents or create \
-            sessions itself, and only a limited number may be unfinished at once.
+            sessions itself. Added agents and child sessions share one limit on how many may be unfinished at once \
+            (\(LiveChildrenCap.defaultValue) unless the person changed it).
             """,
         inputSchema: SimulatorTools.schema([
             "prompt": .object(["type": .string("string"), "description": .string("The task for the new agent.")]),

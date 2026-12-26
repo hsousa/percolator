@@ -57,6 +57,17 @@ import PercolatorProtocol
         #expect(McpServerLaunch.workspaceHint.contains("never revert, stash or discard changes you didn't make"))
     }
 
+    /// #1622: an agent ran `codex exec` from its shell 13 times: the hint named `agent_create` without saying when to use it.
+    /// Codex gets no hint, so the description says it too.
+    @Test func theHintAndTheDescriptionSendAnotherProvidersWorkHereNotToItsCLI() throws {
+        let create = try #require(WorkspaceTools.all.first { $0.name == "agent_create" })
+        for text in [McpServerLaunch.workspaceHint, create.description] {
+            #expect(text.contains("you need another provider's agent") && text.contains("never that provider's CLI (`codex exec`, `claude -p`)"))
+        }
+        #expect(create.description.contains("paths in `prompt`"))
+        #expect(create.description.contains("(8 unless the person changed it)"))
+    }
+
     // MARK: agent_close
 
     @Test func aCloseIsSentAndAWorkingAgentsRefusalSaysHowToStopIt() async throws {

@@ -69,7 +69,9 @@ struct McpServerLaunch: Sendable, Hashable {
         `session_stop` and `session_archive` stop and archive a session you created (never another one). \
         Other agents may work beside you in this session, in the same checkout: `session_list` shows them and `session_send` with \
         `agent` messages one; never revert, stash or discard changes you didn't make. `agent_create` adds one (same consent as \
-        `session_create`) and `agent_close` closes one you added.
+        `session_create`), of any provider: when you need another provider's agent (Codex to generate images, a second opinion), use it and \
+        never that provider's CLI (`codex exec`, `claude -p`) from the shell, where the person can't follow, steer or approve it. \
+        `agent_close` closes one you added.
         """
     /// The built-in hint for the disk tools (#810, ADR 0018); when to prune is in `MCPServer.instructions`.
     static let diskHint = """

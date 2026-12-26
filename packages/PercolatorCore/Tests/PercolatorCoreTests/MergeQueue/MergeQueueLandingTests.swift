@@ -140,7 +140,7 @@ import Testing
         let queue = try await rig.queue()
         for name in ["a", "b"] { #expect(try await queue.land(try await rig.session(name)).state == .landed) }
         #expect(try await rig.log() == ["b", "a", "init"])
-        #expect(try await queue.snapshot(rig.project.id).record.checkout?.hasSuffix("/queue") == true)
+        #expect(try await queue.snapshot(rig.project.id).record.checkout?.hasSuffix("/ptr-queue") == true)
     }
 
     @Test func workAlreadyOnTheTargetUnderOtherIdsLandsWithoutAPush() async throws {

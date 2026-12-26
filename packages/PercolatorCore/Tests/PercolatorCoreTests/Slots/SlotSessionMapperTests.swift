@@ -74,8 +74,8 @@ import Testing
         // #1609: by the queue's worktree; the job stays no session's.
         let root = FileManager.default.temporaryDirectory.appending(path: "slot-merge-queue-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: root) }
-        try FileManager.default.createDirectory(at: root.appending(path: "p/queue-2"), withIntermediateDirectories: true)
-        let path = root.canonicalized.appending(path: "p/queue-2").path
+        try FileManager.default.createDirectory(at: root.appending(path: "p/ptr-queue-2"), withIntermediateDirectories: true)
+        let path = root.canonicalized.appending(path: "p/ptr-queue-2").path
         let session = Self.session("s", Self.worktree("\(Self.root)/.worktrees/a"))
         func landing(_ id: String, _ local: String, _ state: QueuedLanding.State) -> QueuedLanding {
             QueuedLanding(
@@ -112,12 +112,13 @@ import Testing
             SlotSessionMapper.mergeQueueCheck(path, startedAt: seconds.map(at), landings: landings, queues: [queue], root: root)
         }
         let folder = root.canonicalized.appending(path: "p").path
-        #expect([120, 210, 230, 300].map { check("\(folder)/queue", $0)?.sessionID?.local } == ["a", "paused", "b", "paused"])
-        #expect(check("\(folder)/queue-2", 120)?.sessionID?.local == "a", "a worktree since removed")
+        #expect([120, 210, 230, 300].map { check("\(folder)/queue", $0)?.sessionID?.local } == ["a", "paused", "b", "paused"], "the name before `ptr-queue`")
+        #expect(check("\(folder)/ptr-queue", 120)?.sessionID?.local == "a")
+        #expect(check("\(folder)/ptr-queue-2", 120)?.sessionID?.local == "a", "a worktree since removed")
         let target = SlotMergeQueueCheck(projectID: Self.project.id)
         #expect(check("\(folder)/queue", 170) == target, "the target branch alone")
         #expect(check("\(folder)/queue", nil) == target)
-        #expect(check("\(folder)/logs", 120) == nil)
+        #expect(check("\(folder)/logs", 120) == nil && check("\(folder)/ptr-01", 120) == nil)
         #expect(check("/elsewhere/p/queue", 120) == nil)
     }
 

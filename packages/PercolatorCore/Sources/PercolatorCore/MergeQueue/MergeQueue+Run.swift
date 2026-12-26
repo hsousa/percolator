@@ -274,7 +274,7 @@ extension MergeQueue {
             if await manager.removeQueueCheckout(URL(fileURLWithPath: path, isDirectory: true), project: project) { retiredCheckouts.insert(path) }
         }
         var number = 1
-        func candidate() -> URL { parent.appending(path: number == 1 ? "queue" : "queue-\(number)", directoryHint: .isDirectory) }
+        func candidate() -> URL { parent.appending(path: Self.checkoutName(number), directoryHint: .isDirectory) }
         while FileManager.default.fileExists(atPath: candidate().path) || retiredCheckouts.contains(candidate().path) { number += 1 }
         let checkout = candidate()
         // Known before it exists, so one a crash leaves half made is found again.

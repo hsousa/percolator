@@ -768,7 +768,13 @@ actor MergeQueue {
         }
     }
 
-    private static func isCheckoutName(_ name: String) -> Bool { name == "queue" || name.hasPrefix("queue-") }
+    /// The `number`th folder name for the queue's worktree; `ptr-` like the pool's slots, so it reads as Percolator's anywhere.
+    static func checkoutName(_ number: Int) -> String { number == 1 ? "ptr-queue" : "ptr-queue-\(number)" }
+
+    /// `queue`, `queue-2`…: made before the `ptr-` names, kept until replaced.
+    private static func isCheckoutName(_ name: String) -> Bool {
+        ["ptr-queue", "queue"].contains { name == $0 || name.hasPrefix("\($0)-") }
+    }
 
     /// Whether a canonical path is (or was, before its removal) one of a project's worktrees under `root`. Blocking.
     static func isCheckout(_ path: String, in root: URL, of id: ProjectID) -> Bool {

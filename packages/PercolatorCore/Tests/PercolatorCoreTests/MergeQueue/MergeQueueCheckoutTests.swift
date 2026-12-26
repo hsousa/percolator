@@ -288,6 +288,23 @@ import Testing
         #expect(MergeQueue.checkouts(in: rig.f.paths.mergeQueueRoot, of: rig.project.id).count == 1)
     }
 
+    /// Its build caches stay warm; without its row it is still known as the queue's.
+    @Test(arguments: [true, false]) func aWorktreeFromBeforeThePtrNameIsKeptUntilReplaced(hasRow: Bool) async throws {
+        let rig = try await MergeQueueRig.make()
+        defer { rig.f.temp.remove() }
+        let (first, path) = try await landed(rig)
+        await first.stop()
+        let old = URL(fileURLWithPath: path).deletingLastPathComponent().appending(path: "queue").path
+        try await GitFixture.git(["worktree", "move", path, old], in: rig.f.repo)
+        var record = MergeQueueRecord()
+        record.checkout = hasRow ? old : nil
+        try MergeQueueStore(database: try testDatabase(in: rig.f.paths.root)).save(rig.project.id, record: record, entries: [])
+        let queue = try await rig.queue()
+        #expect(try await queue.land(try await rig.session("b")).state == .landed)
+        #expect(try await queue.snapshot(rig.project.id).record.checkout == (hasRow ? old : path))
+        #expect(exists(old) == hasRow && exists(path) != hasRow)
+    }
+
     @Test func nobodyCanWorkInTheQueuesWorktree() async throws {
         let rig = try await MergeQueueRig.make()
         defer { rig.f.temp.remove() }

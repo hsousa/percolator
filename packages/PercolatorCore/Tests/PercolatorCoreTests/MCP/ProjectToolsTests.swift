@@ -178,7 +178,7 @@ import PercolatorProtocol
         (#"{"set": {"worktrees.setup.wait": true}, "unset": ["worktrees.setup.wait"]}"#, "worktrees.setup.wait is both set and unset: name it once"),
         (#"{"set": {"worktrees.reuse.maxFree": 1.5}}"#, "worktrees.reuse.maxFree takes a whole number"),
         (#"{"set": {"worktrees.setup.copy": [1]}}"#, "worktrees.setup.copy takes a list of strings"),
-        (#"{"set": {"appearance.icon": {"symbol": "a", "image": "b"}}}"#, "appearance.icon: an icon is {\"symbol\": name} or {\"image\": repo path}"),
+        (#"{"set": {"appearance.icon": {"symbol": "a", "image": "b"}}}"#, "appearance.icon: an icon is {\"symbol\": name}, {\"emoji\": one emoji} or {\"image\": repo path}"),
         (#"{"set": {"appearance.tint": null}, "unset": ["appearance.tint"]}"#, "appearance.tint is both set and unset: name it once"),
         (#"{"set": "x"}"#, "set must be an object"),
         (#"{"scope": "team"}"#, "scope is user or shared"),

@@ -66,6 +66,48 @@ final class HostProjectSettingsUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(element(app, "project-settings").waitForExistence(timeout: 5), app.debugDescription)
     }
 
+    /// #1583: a project's name, colour and icon, from its settings page; each choice is sent at once.
+    func testTheProjectEditorChangesTheNameColorAndIcon() async throws {
+        let app = try await launch()
+        let header = element(app, "project-header-demo")
+        XCTAssertTrue(header.waitForExistence(timeout: 10))
+        header.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["project-menu-settings"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["project-menu-settings"].tap()
+        let edit = element(app, "project-settings-edit")
+        XCTAssertTrue(edit.waitForExistence(timeout: 5), app.debugDescription)
+        edit.tap()
+        XCTAssertTrue(element(app, "project-editor").waitForExistence(timeout: 5), app.debugDescription)
+
+        let blue = app.buttons["color-#1C7ED6"]
+        blue.tap()
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: blue)], timeout: 10), .completed)
+
+        app.segmentedControls["icon-picker-tabs"].buttons["Emoji"].tap()
+        let search = app.textFields["icon-picker-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("rocket")
+        let rocket = app.buttons["icon-picker-emoji-🚀"]
+        XCTAssertTrue(rocket.waitForExistence(timeout: 5), app.debugDescription)
+        rocket.tap()
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: rocket)], timeout: 10), .completed)
+        // The search scrolled the first row away: a lazy form has it only once scrolled to.
+        let name = app.textFields["project-name-field"]
+        for _ in 0 ..< 6 where !(name.exists && name.isHittable) { app.swipeDown() }
+        let tile = NSPredicate(format: "value == %@", "emoji:🚀")
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: tile, object: element(app, "project-editor-tile"))], timeout: 10), .completed)
+
+        name.tap()
+        name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4) + "renamed\n")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "project-editor"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["settings.done"].tap()
+        XCTAssertTrue(element(app, "project-header-renamed").waitForExistence(timeout: 10), app.debugDescription)
+    }
+
     func testUnpairAsksThenForgetsTheHost() async throws {
         let app = try await launch()
         app.buttons["shell.settings"].tap()

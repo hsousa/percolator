@@ -42,6 +42,15 @@ final class SidebarSpacesUITests: PercolatorUITestCase {
         center(source).click(forDuration: 0.6, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.6)
     }
 
+    /// Segments are found by title: per-segment ids don't surface on macOS.
+    private func chooseIconTab(_ title: String) {
+        let tabs = element("icon-picker-tabs")
+        var segment = tabs.radioButtons[title]
+        if !segment.exists { segment = tabs.buttons[title] }
+        XCTAssertTrue(segment.waitForExistence(timeout: 5), "no \(title) tab")
+        segment.click()
+    }
+
     private func openRemoveSpace(_ name: String) {
         icon(name).rightClick()
         XCTAssertTrue(element("space-menu-remove").waitForExistence(timeout: 5), "no Remove Space… in the menu")
@@ -64,7 +73,7 @@ final class SidebarSpacesUITests: PercolatorUITestCase {
         field.typeKey("a", modifierFlags: .command)
         field.typeText("Side")
         element("icon-picker-symbol-folder").click()
-        element("space-color-purple").click()
+        element("color-#7048E8").click()
         element("space-form-save").click()
         waitUntilGone("space-name-field")
         try await waitForLayout("Side with its look") {
@@ -93,7 +102,15 @@ final class SidebarSpacesUITests: PercolatorUITestCase {
         field.click()
         field.typeKey("a", modifierFlags: .command)
         field.typeText("Play")
+        chooseIconTab("Emoji")
+        let search = element("icon-picker-search")
+        XCTAssertTrue(search.waitForExistence(timeout: 5), "no emoji search")
+        search.click()
+        search.typeText("rocket")
+        XCTAssertTrue(element("icon-picker-emoji-🚀").waitForExistence(timeout: 10), "no rocket in the results")
+        element("icon-picker-emoji-🚀").click()
         element("space-form-save").click()
+        try await waitForLayout("Play with its emoji") { $0.spaces.last?.icon == .emoji("🚀") }
         XCTAssertTrue(icon("Play").waitForExistence(timeout: 10), "the space wasn't renamed")
     }
 

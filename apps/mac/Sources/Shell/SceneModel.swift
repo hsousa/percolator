@@ -77,7 +77,7 @@ final class SceneModel {
         if storedSpace != space {
             storedSpace = space
             // Its header is only out of sight (`SpacePager`): the popover would stay without it.
-            tintProject = nil
+            editingProject = nil
         }
         if simulatorShowsFrame != stored.simulatorShowsFrame { simulatorShowsFrame = stored.simulatorShowsFrame }
         if sidebarCollapsed != stored.sidebarCollapsed { sidebarCollapsed = stored.sidebarCollapsed }
@@ -267,8 +267,8 @@ final class SceneModel {
     /// A removal that kept owned worktrees: the alert listing them.
     var removeProjectKept: RemoveProjectKept?
 
-    /// The project whose tint popover is open.
-    var tintProject: ProjectID?
+    /// The project whose editor is open at its header (Edit Project…, #1583).
+    var editingProject: ProjectID?
     /// The New Space or Edit Space form that is open (#1580).
     var spaceForm: SpaceFormRequest?
     /// The space Remove Space… asks about.
@@ -682,7 +682,7 @@ final class SceneModel {
         agentRenameRequest = nil
         addProjectRequest = nil
         forkRequest = nil
-        tintProject = nil
+        editingProject = nil
         closeConfirmation = nil
         endTabDrag()
     }
@@ -893,7 +893,7 @@ final class SceneModel {
         if let request = newSessionRequest, let id = request.project, !projectIDs.contains(id) { newSessionRequest = nil }
         if let id = renameRequest, !sessionIDs.contains(id) { renameRequest = nil }
         dropNewSessionDrafts(keeping: { $0.key != selectedHost || projectIDs.contains($0.value.projectID) })
-        if let id = tintProject, !projectIDs.contains(id) { tintProject = nil }
+        if let id = editingProject, !projectIDs.contains(id) { editingProject = nil }
         if let review = trustReview, !projectIDs.contains(review.id) { trustReview = nil }
         if let reclaim = diskReclaim, !projectIDs.contains(reclaim.projectID) { diskReclaim = nil }
         if let request = saveCopy, !sessionIDs.contains(request.session) { saveCopy = nil }

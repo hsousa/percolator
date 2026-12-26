@@ -106,6 +106,27 @@ import Testing
         #expect(String(decoding: try encoder.encode(layout), as: UTF8.self) == golden)
     }
 
+    /// 247 (#1583)
+    @Test func anEmojiAndAnyColourAreKept() throws {
+        let custom = try #require(SpaceColor(hex: "#a1b2c3"))
+        let space = SidebarSpace(id: spid("w"), name: "W", icon: .emoji("🏡"), color: custom)
+        let encoder = PercolatorJSON.encoder()
+        encoder.outputFormatting.insert(.sortedKeys)
+        #expect(String(decoding: try encoder.encode(space), as: UTF8.self) == ##"{"color":"#A1B2C3","icon":{"emoji":"🏡"},"id":"h:w","name":"W"}"##)
+        #expect(try roundTrip(space) == space)
+    }
+
+    /// The six colours of 231 keep their names: layouts saved then load, and an older app shows them.
+    @Test func theFirstSixColoursKeepTheirNames() throws {
+        for (name, color) in zip(["blue", "teal", "green", "purple", "pink", "gray"], SpaceColor.named) {
+            #expect(try PercolatorJSON.decoder().decode([SpaceColor].self, from: Data(#"["\#(name)"]"#.utf8)) == [color])
+            #expect(String(decoding: try PercolatorJSON.encoder().encode([color]), as: UTF8.self) == #"["\#(name)"]"#)
+            #expect(SpaceColor(hex: color.hex.lowercased()) == color)
+        }
+        #expect(try PercolatorJSON.decoder().decode([SpaceColor].self, from: Data(##"["plaid","#12","#GGGGGG",""]"##.utf8)) == [.gray, .gray, .gray, .gray])
+        #expect(SpaceColor(hex: "blue") == nil)
+    }
+
     /// What an app before 231 decodes: its entry reader takes the project and leaves `space`.
     @Test func anOlderAppStillReadsEveryEntry() throws {
         struct Old: Decodable { var entries: [SidebarEntry] }
@@ -117,7 +138,7 @@ import Testing
     @Test func malformedSpacesDropAlone() throws {
         let layout = try decode(#"""
         {"entries":[{"kind":"project","id":"h:a","space":7},{"kind":"project","id":"h:b","space":"h:w"},{"kind":"project","id":"h:b","space":"h:x"}],
-        "spaces":[{"id":"h:w","name":"W","icon":{"emoji":"x"},"color":"plaid"},{"id":"bad","name":"X"},{"id":"h:n"},"junk",
+        "spaces":[{"id":"h:w","name":"W","icon":{"photo":"x"},"color":"plaid"},{"id":"bad","name":"X"},{"id":"h:n"},"junk",
         {"id":"h:h","name":"H","icon":3,"color":4}]}
         """#)
         #expect(layout.projectSpaces == [pid("b"): spid("w")])

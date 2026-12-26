@@ -14,6 +14,7 @@ public enum ProjectTint {
         public let hex: String
     }
 
+    /// The palette of projects and spaces (`SpaceColor.named` are among them: a test).
     public static let presets: [Preset] = [
         Preset(name: LocalizedStringResource("Crimson", bundle: #bundle), hex: "#B3122E"),
         Preset(name: LocalizedStringResource("Orange", bundle: #bundle), hex: "#E8590C"),
@@ -26,6 +27,12 @@ public enum ProjectTint {
         Preset(name: LocalizedStringResource("Pink", bundle: #bundle), hex: "#D6336C"),
         Preset(name: LocalizedStringResource("Graphite", bundle: #bundle), hex: "#495057"),
     ]
+
+    /// The colour in words: a preset's name, Default for none, Custom color for any other.
+    public static func name(of hex: String?) -> String {
+        guard let hex = hex.flatMap(TintHex.normalized) else { return String(localized: "Default", bundle: #bundle) }
+        return presets.first { $0.hex == hex }.map { String(localized: $0.name) } ?? String(localized: "Custom color", bundle: #bundle)
+    }
 
     /// Each component moved a quarter of the way to full intensity.
     public static func darkVariant(red: Double, green: Double, blue: Double) -> (red: Double, green: Double, blue: Double) {

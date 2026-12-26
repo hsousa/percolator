@@ -378,6 +378,8 @@ extension SessionManager {
             guard IconSymbolRule.isValid(name) else {
                 throw ProtocolError(code: .invalidRequest, message: "An icon symbol is a non-empty SF Symbol name of at most \(IconSymbolRule.maxBytes) bytes")
             }
+        case .emoji(let emoji):
+            guard EmojiRule.isValid(emoji) else { throw ProtocolError(code: .invalidRequest, message: "An emoji icon is exactly one emoji") }
         case .image:
             var issues: [ConfigIssue] = []
             let root = URL(fileURLWithPath: project.path, isDirectory: true)
@@ -579,6 +581,7 @@ extension SessionManager {
         let json: ConfigFileEditor.JSONValue? = switch value(of: change) {
         case .string(let string)?: .string(string)
         case .icon(.symbol(let name))?: .object([("symbol", .string(name))])
+        case .icon(.emoji(let emoji))?: .object([("emoji", .string(emoji))])
         case .icon(.image(let path))?: .object([("image", .string(path))])
         case .bool(let flag)?: .bool(flag)
         case .int(let number)?: .int(number)

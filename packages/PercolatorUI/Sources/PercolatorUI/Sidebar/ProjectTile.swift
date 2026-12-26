@@ -11,6 +11,7 @@ import SwiftUI
 /// it once the host passes its bytes (`ProjectTile(image:)`), else it is the default tile.
 public enum ProjectIcon: Equatable, Sendable {
     case symbol(String)
+    case emoji(String)
     /// A token naming the project's image (#133).
     case image(String)
     case `default`
@@ -19,15 +20,17 @@ public enum ProjectIcon: Equatable, Sendable {
     public init(resolved: ResolvedProjectIcon?) {
         switch resolved {
         case .symbol(let name): self = .symbol(name)
+        case .emoji(let emoji): self = EmojiRule.isValid(emoji) ? .emoji(emoji) : .default
         case .image(_, let token): self = .image(token)
         case nil: self = .default
         }
     }
 
-    /// What the tile shows, for the sidebar tile's accessibility value: `symbol:<name>`, `image` or `default`.
+    /// What the tile shows, for the sidebar tile's accessibility value: `symbol:<name>`, `emoji:<emoji>`, `image` or `default`.
     public var accessibilityValue: String {
         switch self {
         case .symbol(let name): "symbol:\(name)"
+        case .emoji(let emoji): "emoji:\(emoji)"
         case .image: "image"
         case .default: "default"
         }
@@ -42,10 +45,12 @@ struct ProjectTileStyle: Equatable, Sendable {
         /// The project's tint (`#RRGGBB`, drawn with `ProjectTint.color(hex:)`).
         case tint(String)
         case gray
+        /// A light wash of the tint (nil: neutral) behind an emoji, which keeps its own colours.
+        case wash(String?)
         /// The image's own colours.
         case image
     }
-    enum Glyph: Equatable, Sendable { case symbol(String), image(String) }
+    enum Glyph: Equatable, Sendable { case symbol(String), emoji(String), image(String) }
 
     let fill: Fill
     let glyph: Glyph
@@ -56,6 +61,10 @@ struct ProjectTileStyle: Equatable, Sendable {
         case .image(let token) where hasImage:
             fill = .image
             glyph = .image(token)
+            glyphIsWhite = false
+        case .emoji(let emoji):
+            fill = .wash(tint.flatMap { ProjectTint.isDefault($0) ? nil : $0 })
+            glyph = .emoji(emoji)
             glyphIsWhite = false
         case .symbol, .default, .image:
             if case .symbol(let name) = icon { glyph = .symbol(name) } else { glyph = .symbol(Self.defaultSymbol) }
@@ -137,7 +146,7 @@ enum ProjectIconImages {
     }
 }
 
-/// The project's tile (`sidebarGeometry.tile`): tinted (or gray) with a white glyph; an image keeps its colours
+/// The project's tile (`sidebarGeometry.tile`): tinted (or gray) with a white glyph; an emoji keeps its colours on a wash of the tint; an image keeps its colours
 /// (aspect fill, clipped to the tile, hairline edge). Without image bytes (loading, removed,
 /// failed) an `.image` icon is the default tile. Decorative.
 public struct ProjectTile: View {
@@ -184,6 +193,8 @@ public struct ProjectTile: View {
             Image(systemName: name)
                 .font((geometry.tileSymbolSize.map { Font.system(size: $0) } ?? .body).weight(.semibold))
                 .foregroundStyle(style.glyphIsWhite ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+        } else if case .emoji(let emoji) = style.glyph {
+            Text(verbatim: emoji).font(.system(size: geometry.tile * 0.6)).fixedSize()
         }
     }
 
@@ -191,6 +202,8 @@ public struct ProjectTile: View {
         switch style.fill {
         case .tint(let hex): AnyShapeStyle(ProjectTint.color(hex: hex))
         case .gray: AnyShapeStyle(Color.gray)
+        case .wash(let hex?): AnyShapeStyle(ProjectTint.color(hex: hex).opacity(0.25))
+        case .wash(nil): AnyShapeStyle(.quaternary)
         case .image: AnyShapeStyle(.quaternary)
         }
     }

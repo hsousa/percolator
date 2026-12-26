@@ -122,56 +122,20 @@ private struct ProjectSettingsSection: View {
     let project: Project
     let scene: SceneModel
     let host: HostScope
-    /// The name field's text: the project's name until edited, committed on Return or when the field loses focus.
-    @State private var name = ""
-    /// The name the field was last seeded or committed with: text still equal to it was not edited, so it never
-    /// overwrites a rename made elsewhere.
-    @State private var baseline = ""
-    @FocusState private var nameFocused: Bool
-
     var body: some View {
-        let tint = SettingScope(settings: project.settings, key: .tint)
-        let icon = SettingScope(settings: project.settings, key: .icon)
-        let tintAction = scopeAction(tint, project: project.id, scene: scene, store: host.store)
-        let iconAction = scopeAction(icon, project: project.id, scene: scene, store: host.store)
         Section {
-            LabeledContent("Name") {
-                HStack(spacing: Spacing.m) {
-                    nameField
-                    HostScopeCell(id: "settings-scope-name")
-                }
-            }
+            ProjectIdentityRow(project: project, scene: scene, host: host).id(project.id)
             LabeledContent("Path") {
                 HStack(spacing: Spacing.m) {
                     PathValue(path: project.path, canReveal: host.ref == .local, revealID: "settings-project-reveal")
                     EmptyScopeCell()
                 }
             }
-            LabeledContent("Tint") {
-                HStack(alignment: .top, spacing: Spacing.m) {
-                    TintPicker(project: project, scene: scene, host: host, alignment: .trailing)
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier("settings-tint")
-                    ScopeAccessory(scope: tint, perform: tintAction)
-                }
-            }
-            OverrideLine(scope: tint, perform: tintAction)
-            LabeledContent("Icon") {
-                HStack(spacing: Spacing.m) {
-                    IconTileButton(project: project, host: host, scope: icon) {
-                        // Inline in the picker (a failure shows as `icon-picker-error`), never the window alert.
-                        guard let write = icon.write(for: .resetToDefault) else { return }
-                        try await host.store.updateProjectSetting(project.id, write)
-                    }
-                    ScopeAccessory(scope: icon, perform: iconAction)
-                }
-            }
-            OverrideLine(scope: icon, perform: iconAction)
         } header: {
             Text("Project")
         } footer: {
             VStack(alignment: .leading, spacing: Spacing.xs) {
-                Text("The name, tint and icon apply to the whole project.")
+                Text("The name, color and icon apply to the whole project.")
                 if let note = SettingsModel.localFileNote(project.settings) {
                     Text(verbatim: note).accessibilityIdentifier("settings-local-file-tracked")
                 }
@@ -196,43 +160,6 @@ private struct ProjectSettingsSection: View {
         ProjectPanelsSection(project: project, scene: scene, host: host)
         CommandsSection(project: project, scene: scene, host: host)
         RemoveProjectSection(project: project, scene: scene, host: host)
-    }
-
-    private var nameField: some View {
-        TextField("Name", text: $name)
-            .labelsHidden()
-            .focused($nameFocused)
-            .onSubmit(commitName)
-            .onChange(of: nameFocused) { _, focused in if !focused { commitName() } }
-            // A tab closed (or the session switched) while the field is focused never blurs it; the baseline keeps a
-            // blur after this from sending the name twice.
-            .onDisappear(perform: commitName)
-            .onChange(of: project.name, initial: true) { _, current in
-                guard !nameFocused else { return }
-                name = current
-                baseline = current
-            }
-            .accessibilityIdentifier("settings-project-name")
-    }
-
-    /// Sends an edited, non-empty name; anything else (empty, untouched) shows the project's current name.
-    private func commitName() {
-        switch SettingsModel.projectNameCommit(name, baseline: baseline) {
-        case .revert:
-            name = project.name
-            baseline = project.name
-        case .send(let committed):
-            let previous = baseline
-            name = committed
-            baseline = committed // a blur right after Return doesn't send it again
-            Task { [scene, store = host.store, id = project.id] in
-                do { _ = try await store.renameProject(id, name: committed) } catch {
-                    scene.errorMessage = ErrorMessage.text(for: error)
-                    baseline = previous
-                    if name == committed { name = previous } // not over text typed since
-                }
-            }
-        }
     }
 }
 

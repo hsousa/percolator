@@ -8,6 +8,9 @@ covers:
   - packages/PercolatorCore/Sources/PercolatorCore/Config/ConfigSchema.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Config/ConfigLoader.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Config/ResolvedConfig.swift
+  - apps/mac/Sources/Shell/ProjectEditor.swift
+  - apps/ios/Sources/Shell/ProjectEditorPage.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/IconEditor/*
   - apps/mac/Sources/Settings/PanelsPane.swift
   - apps/mac/Sources/Shell/ProjectPanelsSection.swift
   - apps/ios/Sources/Shell/PanelsSettingsPage.swift
@@ -154,8 +157,11 @@ A project's `.claude/settings.json` and `.mcp.json` are approved on their own. P
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `tint` | string | The project's colour, a hex value. |
-| `icon.symbol` | string | The name of an SF Symbol to use as the project's icon. Set `icon.symbol` or `icon.image`, not both. |
+| `icon.symbol` | string | The name of an SF Symbol to use as the project's icon. Set only one of `icon.symbol`, `icon.emoji` and `icon.image`. |
+| `icon.emoji` | string | One emoji to use as the project's icon. |
 | `icon.image` | string | A path to an image in the repo to use as the icon. |
+
+To change these in the app, choose Edit Project… in the project's menu in the Mac sidebar, or click Edit… in Project Settings…. On iPhone and iPad, open the project's settings and tap its name. You can change the project's name, color and icon there, and each choice applies at once. The Image tab shows the images it finds in the project. On the Mac you can also choose a file or drop one there.
 
 ## Claude
 

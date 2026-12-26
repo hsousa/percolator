@@ -133,7 +133,7 @@ import Testing
         defer { f.temp.remove() }
         try f.write(#"{"appearance": {"icon": {"automatic": true}}}"#, to: f.global)
         let (_, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: nil)
-        #expect(issues.map(\.message) == [#""appearance.icon" isn't a symbol or image icon; ignored"#])
+        #expect(issues.map(\.message) == [#""appearance.icon" isn't a symbol, emoji or image icon; ignored"#])
     }
 
     /// #271: an image size that isn't a preset name is reported and dropped from its layer; a valid one is silent.
@@ -247,8 +247,8 @@ import Testing
         let json = try Self.json(Self.populated)
         #expect(Self.mismatches(PercolatorConfig.schema, json, path: "config").isEmpty)
         #expect(PercolatorConfig.schema.unknownKeys(in: json).isEmpty)
-        // Both icon kinds (one key each).
-        for icon in [ProjectIcon.symbol("star"), .image("icon.png")] {
+        // Every icon kind (one key each).
+        for icon in [ProjectIcon.symbol("star"), .emoji("🚀"), .image("icon.png")] {
             #expect(ConfigSchema.icon.unknownKeys(in: try Self.json(icon)).isEmpty)
         }
     }

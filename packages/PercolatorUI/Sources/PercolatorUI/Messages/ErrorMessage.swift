@@ -4,6 +4,9 @@ import PercolatorProtocol
 
 /// Human-readable text for an error shown in an alert (never the `Error` debug dump).
 public enum ErrorMessage {
+    /// The project editor's state, its failures in these words (#1583).
+    @MainActor public static func editorFlow() -> IconPickerFlow { IconPickerFlow { text(for: $0) } }
+
     /// What the demo host's refusal reads as (#485), localized; the alert that offers pairing matches on it.
     public static var demoRefusalText: String { String(localized: "Pair a host to do this.", bundle: #bundle) }
 

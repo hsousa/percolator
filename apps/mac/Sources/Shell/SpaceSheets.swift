@@ -3,8 +3,8 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// New Space / Edit Space (#1580): name, symbol and colour. Without a symbol the icon is the name's first letter. A
-/// refusal shows inline and the sheet stays.
+/// New Space / Edit Space (#1580): name, colour and icon (#1583, the project editor's parts). A refusal shows inline and the
+/// sheet stays.
 struct SpaceFormSheet: View {
     let request: SpaceFormRequest
     let scene: SceneModel
@@ -12,7 +12,7 @@ struct SpaceFormSheet: View {
     @State private var name: String
     @State private var icon: SpaceIcon
     @State private var color: SpaceColor
-    @State private var edited = false
+    @State private var tab: IconPickerModel.Tab
     @State private var isSaving = false
     @State private var errorMessage: String?
     @FocusState private var nameFocused: Bool
@@ -25,9 +25,8 @@ struct SpaceFormSheet: View {
         _name = State(initialValue: request.space?.name ?? "")
         _icon = State(initialValue: request.space?.icon ?? .letter)
         _color = State(initialValue: request.space?.color ?? SpaceForm.suggestedColor(in: host.store.sidebar))
+        _tab = State(initialValue: IconPickerModel(space: request.space?.icon ?? .symbol("folder")).tab)
     }
-
-    private var symbol: String? { if case .symbol(let name) = icon { name } else { nil } }
 
     var body: some View {
         let problem = SpaceForm.problem(name, for: request, in: host.store.sidebar)
@@ -36,8 +35,9 @@ struct SpaceFormSheet: View {
             HStack(spacing: Spacing.m) {
                 SpaceMarkView(mark: SpaceMark(icon: icon, name: name))
                     .foregroundStyle(color.color)
-                    .frame(width: 32, height: 28)
-                    .background(color.color.opacity(0.18), in: .rect(cornerRadius: 8))
+                    .scaleEffect(1.4)
+                    .frame(width: 40, height: 40)
+                    .background(color.color.opacity(0.18), in: .rect(cornerRadius: 10))
                     .accessibilityHidden(true)
                 TextField("Name", text: $name, prompt: Text("Space name"))
                     .textFieldStyle(.roundedBorder)
@@ -45,22 +45,20 @@ struct SpaceFormSheet: View {
                     .onSubmit(save)
                     .accessibilityIdentifier("space-name-field")
             }
-            if let message = SpaceForm.message(for: problem, edited: edited) ?? errorMessage {
+            if let message = SpaceForm.message(for: problem) ?? errorMessage {
                 Text(message)
                     .font(.caption)
                     .foregroundStyle(.statusError)
                     .transition(.opacity)
                     .accessibilityIdentifier("space-form-problem")
             }
-            SymbolGrid(current: symbol) { icon = .symbol($0) }
-            Button("Use First Letter") { icon = .letter }
-                .disabled(icon == .letter)
-                .accessibilityIdentifier("space-icon-letter")
-            HStack(spacing: Spacing.m) {
-                ForEach(SpaceColor.allCases, id: \.self) { swatch($0) }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Color")
+            ColorSwatchGrid(
+                current: color.hex, palette: SpaceForm.palette(custom: host.store.supportsEmojiIcons), offersDefault: false,
+                allowsCustom: host.store.supportsEmojiIcons
+            ) { if let picked = $0.flatMap(SpaceColor.init(hex:)) { color = picked } }
+            IconChooser(
+                tabs: IconPickerModel.spaceTabs(emoji: host.store.supportsEmojiIcons), tab: $tab, current: IconChoice(icon), tint: color.color
+            ) { icon = $0.spaceIcon }
             HStack {
                 Spacer()
                 Button("Cancel") { scene.spaceForm = nil }
@@ -73,31 +71,13 @@ struct SpaceFormSheet: View {
             }
         }
         .padding(Spacing.xl)
-        .frame(width: 270)
+        .frame(width: 300)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: problem)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: errorMessage)
-        .onChange(of: name) {
-            edited = true
-            errorMessage = nil
-        }
+        .onChange(of: name) { errorMessage = nil }
         .defaultFocus($nameFocused, true)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("space-form")
-    }
-
-    private func swatch(_ value: SpaceColor) -> some View {
-        Button { color = value } label: {
-            Circle().fill(value.color)
-                .frame(width: 22, height: 22)
-                .padding(3)
-                .overlay { if value == color { Circle().strokeBorder(value.color, lineWidth: 2) } }
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .help(value.name)
-        .accessibilityLabel(Text(verbatim: value.name))
-        .accessibilityValue(value == color ? "selected" : "")
-        .accessibilityIdentifier("space-color-\(value.rawValue)")
     }
 
     private func save() {

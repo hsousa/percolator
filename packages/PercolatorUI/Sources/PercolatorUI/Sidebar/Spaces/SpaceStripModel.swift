@@ -3,15 +3,19 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// What a space's icon draws (#1580): its SF Symbol, else (none, an unknown kind, a name this system doesn't have) the
-/// first letter of its name.
+/// What a space's icon draws (#1580): its SF Symbol or emoji, else (none, an unknown kind, a name this system doesn't
+/// have) the first letter of its name.
 public enum SpaceMark: Hashable, Sendable {
     case symbol(String)
+    /// Keeps its own colours (#1583): the space's colour is only behind it.
+    case emoji(String)
     case letter(String)
 
     public init(icon: SpaceIcon, name: String, isValid: (String) -> Bool = SymbolCatalog.isSystemSymbol) {
         if case .symbol(let symbol) = icon, isValid(symbol) {
             self = .symbol(symbol)
+        } else if case .emoji(let emoji) = icon, EmojiRule.isValid(emoji) {
+            self = .emoji(emoji)
         } else {
             self = .letter(name.trimmingCharacters(in: .whitespacesAndNewlines).first.map { String($0).uppercased() } ?? "?")
         }
@@ -20,26 +24,13 @@ public enum SpaceMark: Hashable, Sendable {
 
 extension SpaceColor {
     /// The current space's icon; the strip's other icons are neutral.
-    public var color: Color {
-        switch self {
-        case .blue: .blue
-        case .teal: .teal
-        case .green: .green
-        case .purple: .purple
-        case .pink: .pink
-        case .gray: .gray
-        }
-    }
+    public var color: Color { ProjectTint.color(hex: hex) }
+}
 
-    public var name: String {
-        switch self {
-        case .blue: String(localized: "Blue", bundle: #bundle)
-        case .teal: String(localized: "Teal", bundle: #bundle)
-        case .green: String(localized: "Green", bundle: #bundle)
-        case .purple: String(localized: "Purple", bundle: #bundle)
-        case .pink: String(localized: "Pink", bundle: #bundle)
-        case .gray: String(localized: "Gray", bundle: #bundle)
-        }
+extension SpaceMark {
+    /// How strongly a space's icon draws: colour can't tell the current emoji from the others, so those are dimmed.
+    public func opacity(isCurrent: Bool) -> Double {
+        if case .emoji = self, !isCurrent { 0.55 } else { 1 }
     }
 }
 

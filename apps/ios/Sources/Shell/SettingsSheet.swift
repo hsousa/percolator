@@ -12,6 +12,10 @@ struct SettingsSheet: View {
     var section: IOSSettingsSection?
     /// The page to open on (#1099: a host's, or a project's on its host's); nil = the top.
     var route: IOSSettingsRoute?
+    /// A host's project icon images (#1583).
+    var icons: @MainActor (HostRef) -> ProjectIconCache? = { _ in nil }
+    /// A change that failed after its page was closed (#1583); the shell shows it once Settings is closed too.
+    var lateError: Binding<String?> = .constant(nil)
     /// Pair a Host…: the shell closes Settings and shows the pairing sheet.
     var pair: () -> Void = {}
     /// `-UITesting`: no system notification state (the UI-test simulator's centre never answers, #105): shown as
@@ -50,6 +54,11 @@ struct SettingsSheet: View {
             opening.disablesAnimations = true
             withTransaction(opening) { path = route.path }
         }
+        .alert("Couldn’t do that", isPresented: Binding(get: { lateError.wrappedValue != nil }, set: { if !$0 { lateError.wrappedValue = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(verbatim: lateError.wrappedValue ?? "")
+        }
         .onChange(of: hosts.hosts.map(\.ref)) { _, refs in path = IOSSettingsRoute.kept(path, hosts: Set(refs)) }
     }
 
@@ -64,7 +73,8 @@ struct SettingsSheet: View {
         if let host = hosts.hosts.first(where: { $0.ref == route.host }) {
             switch route {
             case .host: HostSettingsPage(host: host, hosts: hosts)
-            case .project(_, let project): ProjectSettingsPage(host: host, project: project)
+            case .project(_, let project): ProjectSettingsPage(host: host, project: project, icons: icons(host.ref))
+            case .projectEditor(_, let project): ProjectEditorPage(host: host, project: project, icons: icons(host.ref)) { lateError.wrappedValue = $0 }
             case .hostSimulatorServices: HostSimulatorServicesPage(host: host)
             case .projectSimulatorServices(_, let project): ProjectSimulatorServicesPage(host: host, project: project)
             case .hostPanels: PanelsSettingsPage(host: host, project: nil)

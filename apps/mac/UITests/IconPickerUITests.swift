@@ -1,8 +1,8 @@
 import XCTest
 
-/// The project icon picker (#133): Settings > Project > icon tile opens the popover; a symbol, a searched project image and Reset
-/// change what the sidebar's tile shows (its accessibility value: `symbol:<name>`, `image` or `default`). The Image
-/// tab's `NSOpenPanel` is not driven here.
+/// Icons in the project editor (#133, #1583): Settings > Edit… opens it; a symbol, an emoji, an image found in the project and
+/// Reset change what the sidebar's tile shows (its accessibility value: `symbol:<name>`, `emoji:<e>`, `image` or `default`).
+/// The Image tab's `NSOpenPanel` is not driven here.
 final class IconPickerUITests: PercolatorUITestCase {
     /// A 1x1 PNG: the project search needs a real image file.
     private static let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
@@ -16,11 +16,11 @@ final class IconPickerUITests: PercolatorUITestCase {
                        "the sidebar tile is \(String(describing: element(tile).value)), not \(value)", file: file, line: line)
     }
 
-    private func openPicker() {
-        let button = element("settings-icon")
-        XCTAssertTrue(button.waitForExistence(timeout: 10), "no icon tile in Settings")
+    private func openEditor() {
+        let button = element("settings-project-edit")
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "no Edit… in Settings")
         button.click()
-        XCTAssertTrue(element("icon-picker-tabs").waitForExistence(timeout: 10), "the icon popover didn't open")
+        XCTAssertTrue(element("icon-picker-tabs").waitForExistence(timeout: 10), "the project editor didn't open")
     }
 
     /// Segments are found by title: per-segment ids don't surface on macOS.
@@ -32,14 +32,14 @@ final class IconPickerUITests: PercolatorUITestCase {
         segment.click()
     }
 
-    func testSymbolSearchedImageAndResetChangeTheSidebarTile() async throws {
+    func testSymbolEmojiFoundImageAndResetChangeTheSidebarTile() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         try Self.png.write(to: seed.repo.appending(path: "logo.png"))
         launchApp()
         openProjectSettings()
+        openEditor()
 
-        // 1. A symbol from the Symbol tab.
-        openPicker()
+        // 1. A symbol; the editor stays open after each choice.
         chooseTab("Symbol")
         let search = element("icon-picker-search")
         XCTAssertTrue(search.waitForExistence(timeout: 5), "no symbol search")
@@ -48,40 +48,45 @@ final class IconPickerUITests: PercolatorUITestCase {
         let star = element("icon-picker-symbol-star.fill")
         XCTAssertTrue(star.waitForExistence(timeout: 10), "no star.fill in the results")
         star.click()
-        waitUntilGone("icon-picker-tabs")
         expectTile("symbol:star.fill")
+        XCTAssertTrue(element("project-editor").exists, "a choice closed the editor")
 
-        // 2. Search finds the seeded logo.png; picking it makes the tile an image.
-        openPicker()
-        chooseTab("Search")
-        let searchProject = element("icon-picker-search-project")
-        XCTAssertTrue(searchProject.waitForExistence(timeout: 5), "no Search project button")
-        searchProject.click()
+        // 2. An emoji, found by its Unicode name.
+        chooseTab("Emoji")
+        XCTAssertTrue(search.waitForExistence(timeout: 5), "no emoji search")
+        search.click()
+        search.typeKey("a", modifierFlags: .command)
+        search.typeText("rocket")
+        let rocket = element("icon-picker-emoji-🚀")
+        XCTAssertTrue(rocket.waitForExistence(timeout: 10), "no rocket in the results")
+        rocket.click()
+        expectTile("emoji:🚀")
+
+        // 3. The Image tab looks by itself; picking the seeded logo.png makes the tile an image.
+        chooseTab("Image")
+        XCTAssertTrue(element("icon-picker-choose-image").waitForExistence(timeout: 5), "no Choose File…")
         let candidate = element("icon-picker-candidate-0")
-        XCTAssertTrue(candidate.waitForExistence(timeout: 15), "no icon candidate")
-        XCTAssertTrue(candidate.label.contains("logo.png"), "the candidate isn't logo.png: \(candidate.label)")
+        XCTAssertTrue(candidate.waitForExistence(timeout: 15), "no found image")
+        XCTAssertTrue(candidate.label.contains("logo.png"), "the found image isn't logo.png: \(candidate.label)")
+        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        shot.name = "project-editor"
+        shot.lifetime = .keepAlways
+        add(shot)
         candidate.click()
-        waitUntilGone("icon-picker-tabs")
         expectTile("image")
 
-        // 3. Reset goes back to the default tile.
-        openPicker()
-        let reset = element("icon-picker-reset")
-        XCTAssertTrue(reset.waitForExistence(timeout: 5), "no Reset")
-        reset.click()
-        waitUntilGone("icon-picker-tabs")
+        // 4. Reset goes back to the default tile.
+        element("icon-picker-reset").click()
         expectTile("default")
     }
 
-    func testSearchWithoutIconFilesShowsNothingFound() async throws {
+    func testTheImageTabWithoutImageFilesShowsNothingFound() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
         openProjectSettings()
-        openPicker()
-        chooseTab("Search")
-        let searchProject = element("icon-picker-search-project")
-        XCTAssertTrue(searchProject.waitForExistence(timeout: 5), "no Search project button")
-        searchProject.click()
+        openEditor()
+        chooseTab("Image")
         XCTAssertTrue(element("icon-picker-nothing-found").waitForExistence(timeout: 15), "no Nothing found")
+        XCTAssertTrue(element("icon-picker-choose-image").exists, "nothing found hides Choose File…")
     }
 }

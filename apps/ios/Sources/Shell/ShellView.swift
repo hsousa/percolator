@@ -89,6 +89,8 @@ struct ShellView: View {
         HostButtonModel.shownHost(in: hosts, selected: scene.selectedHost ?? .local)
     }
 
+    private var showsSettings: Bool { if case .settings = sheet { true } else { false } }
+
     var body: some View {
         NavigationSplitView(columnVisibility: columns) {
             sidebar
@@ -101,7 +103,8 @@ struct ShellView: View {
             switch sheet {
             case .settings(let section, let route):
                 SettingsSheet(
-                    hosts: hosts, flavor: flavor, push: app.push, section: section, route: route, pair: showPairing,
+                    hosts: hosts, flavor: flavor, push: app.push, section: section, route: route,
+                    icons: { app.scopes?.scope(for: $0)?.projectIcons }, lateError: $actionError, pair: showPairing,
                     isUITesting: app.isUITesting)
             case .buildQueue(let ref): buildQueue(on: ref)
             case .mergeQueueLog(let ref, let request):
@@ -143,7 +146,8 @@ struct ShellView: View {
             }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: palette?.id)
-        .alert("Couldn’t do that", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
+        // Settings shows it itself while it is up.
+        .alert("Couldn’t do that", isPresented: Binding(get: { actionError != nil && !showsSettings }, set: { if !$0 { actionError = nil } })) {
             // What the demo can't do offers the way out (#485).
             if actionError == ErrorMessage.demoRefusalText {
                 Button("Pair a Host") { showPairing() }

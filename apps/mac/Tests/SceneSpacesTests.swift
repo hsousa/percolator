@@ -82,10 +82,10 @@ import Testing
         scene.selection = .project(Self.a)
         scene.showSpaceOfSelection(in: store)
         #expect(scene.shownSpace(in: store.sidebar) == Self.home)
-        scene.tintProject = Self.a
+        scene.editingProject = Self.a
         scene.showSpace(Self.work, in: store)
         #expect(scene.selection == .session(Self.sb.id))
-        #expect(scene.tintProject == nil, "its header is out of sight, not gone: the popover would stay")
+        #expect(scene.editingProject == nil, "its header is out of sight, not gone: the popover would stay")
         scene.showSpace(Self.play, in: store)
         #expect(scene.selection == nil)
         scene.showSpace(Self.home, in: store)

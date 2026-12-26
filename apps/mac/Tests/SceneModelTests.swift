@@ -967,7 +967,7 @@ import Testing
         session.agents = [Agent(id: agent, conversationID: nil, previousConversationIDs: [])]
         model.trustReview = Self.review
         model.requestNewSession(in: session.projectID)
-        model.tintProject = session.projectID
+        model.editingProject = session.projectID
         model.closeConfirmation = TabCloseConfirmation(stopping: agent, in: session)
         model.confirmingArchive = SceneModel.ArchiveAsk(session: session)
         model.dirtyArchive = SceneModel.PendingArchive(session: session, refusal: ArchiveRefusal(.uncommittedChanges, session: session))
@@ -986,7 +986,7 @@ import Testing
 
     static func holdsHostState(_ model: SceneModel) -> [Bool] {
         [
-            model.trustReview != nil, model.newSessionRequest != nil, model.tintProject != nil,
+            model.trustReview != nil, model.newSessionRequest != nil, model.editingProject != nil,
             model.closeConfirmation != nil,
             model.confirmingArchive != nil, model.dirtyArchive != nil, model.confirmingAccountSwitch != nil,
             model.forkRequest != nil, model.childArchive != nil, model.queuedArchive != nil, model.mergeQueueLog != nil,

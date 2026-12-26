@@ -3,8 +3,7 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// New Space / Edit Space (#1582, the Mac's form): name, colour and symbol. Without a symbol the icon is the name's
-/// first letter. A refusal shows inline and the sheet stays.
+/// New Space / Edit Space (#1582, the Mac's form): name, colour and icon (#1583, the project editor's parts). A refusal shows inline and the sheet stays.
 struct SpaceFormSheet: View {
     let request: SpaceFormRequest
     let store: DaemonStore
@@ -13,11 +12,10 @@ struct SpaceFormSheet: View {
     @State private var name: String
     @State private var icon: SpaceIcon
     @State private var color: SpaceColor
-    @State private var edited = false
+    @State private var tab: IconPickerModel.Tab
     @State private var isSaving = false
     @State private var errorMessage: String?
     @FocusState private var nameFocused: Bool
-    @ScaledMetric(relativeTo: .body) private var swatchSize: CGFloat = 28
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -28,9 +26,8 @@ struct SpaceFormSheet: View {
         _name = State(initialValue: request.space?.name ?? "")
         _icon = State(initialValue: request.space?.icon ?? .letter)
         _color = State(initialValue: request.space?.color ?? SpaceForm.suggestedColor(in: store.sidebar))
+        _tab = State(initialValue: IconPickerModel(space: request.space?.icon ?? .symbol("folder")).tab)
     }
-
-    private var symbol: String? { if case .symbol(let name) = icon { name } else { nil } }
 
     var body: some View {
         let problem = SpaceForm.problem(name, for: request, in: store.sidebar)
@@ -50,7 +47,7 @@ struct SpaceFormSheet: View {
                             .onSubmit(save)
                             .accessibilityIdentifier("space-name-field")
                     }
-                    if let message = SpaceForm.message(for: problem, edited: edited) ?? errorMessage {
+                    if let message = SpaceForm.message(for: problem) ?? errorMessage {
                         Text(message)
                             .font(.footnote)
                             .foregroundStyle(.statusError)
@@ -59,15 +56,15 @@ struct SpaceFormSheet: View {
                     }
                 }
                 Section("Color") {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: max(44, swatchSize + 12)))]) {
-                        ForEach(SpaceColor.allCases, id: \.self) { swatch($0) }
-                    }
+                    ColorSwatchGrid(
+                        current: color.hex, palette: SpaceForm.palette(custom: store.supportsEmojiIcons), offersDefault: false,
+                        allowsCustom: store.supportsEmojiIcons
+                    ) { if let picked = $0.flatMap(SpaceColor.init(hex:)) { color = picked } }
                 }
                 Section("Icon") {
-                    Button("Use First Letter") { icon = .letter }
-                        .disabled(icon == .letter)
-                        .accessibilityIdentifier("space-icon-letter")
-                    SymbolGrid(current: symbol) { icon = .symbol($0) }
+                    IconChooser(
+                        tabs: IconPickerModel.spaceTabs(emoji: store.supportsEmojiIcons), tab: $tab, current: IconChoice(icon), tint: color.color
+                    ) { icon = $0.spaceIcon }
                 }
             }
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: problem)
@@ -87,27 +84,9 @@ struct SpaceFormSheet: View {
                 }
             }
         }
-        .onChange(of: name) {
-            edited = true
-            errorMessage = nil
-        }
+        .onChange(of: name) { errorMessage = nil }
         // A new space needs a name first; an edit may be about the look.
         .onAppear { nameFocused = request.space == nil }
-    }
-
-    private func swatch(_ value: SpaceColor) -> some View {
-        Button { color = value } label: {
-            Circle().fill(value.color)
-                .frame(width: swatchSize, height: swatchSize)
-                .padding(Spacing.xs)
-                .overlay { if value == color { Circle().strokeBorder(value.color, lineWidth: 2) } }
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: value.name))
-        .accessibilityAddTraits(value == color ? .isSelected : [])
-        .accessibilityIdentifier("space-color-\(value.rawValue)")
     }
 
     private func save() {

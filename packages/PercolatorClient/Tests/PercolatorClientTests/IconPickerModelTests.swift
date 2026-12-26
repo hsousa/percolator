@@ -7,7 +7,25 @@ import Testing
     @Test func initialTabFollowsValue() {
         #expect(IconPickerModel(display: .symbol("star")).tab == .symbol)
         #expect(IconPickerModel(display: .image("icon.png")).tab == .image)
+        #expect(IconPickerModel(display: .emoji("🚀")).tab == .emoji)
         #expect(IconPickerModel(display: .none).tab == .symbol)
+        #expect([SpaceIcon.letter, .unknown, .symbol("star"), .emoji("🏡")].map { IconPickerModel(space: $0).tab } == [.letter, .letter, .symbol, .emoji])
+    }
+
+    @Test func anOlderDaemonIsOfferedNoEmoji() {
+        #expect(IconPickerModel.spaceTabs(emoji: true) == [.letter, .symbol, .emoji])
+        #expect(IconPickerModel.spaceTabs(emoji: false) == [.letter, .symbol])
+        #expect(IconPickerModel.projectTabs(emoji: true) == [.symbol, .emoji, .image])
+        #expect(IconPickerModel.projectTabs(emoji: false) == [.symbol, .image])
+    }
+
+    @Test func anImageTheSearchDidntFindIsShownFirst() {
+        let own = ProjectSettings(resolvedIcon: .image(path: ".percolator/icon.png", token: "t"))
+        let found = IconCandidate(path: "logo.png", kind: .web, token: "l")
+        #expect(IconPickerModel.ownImage(own, found: [found]) == IconCandidate(path: ".percolator/icon.png", kind: .file, token: "t"))
+        #expect(IconPickerModel.ownImage(ProjectSettings(resolvedIcon: .image(path: "logo.png", token: "l")), found: [found]) == nil)
+        #expect(IconPickerModel.ownImage(ProjectSettings(resolvedIcon: .emoji("🚀")), found: [found]) == nil)
+        #expect(IconPickerModel.ownImage(nil, found: []) == nil)
     }
 
     @Test func importErrorMessages() {
@@ -43,7 +61,7 @@ import Testing
 @Suite(.timeLimit(.minutes(1))) struct IconPickerFlowTests {
     struct Boom: Error {}
 
-    @Test func successDismissesAndClearsError() async {
+    @Test func successKeepsTheEditorOpenAndClearsTheError() async {
         let flow = IconPickerFlow()
         flow.isPresented = true
         flow.chosenTab = .image
@@ -51,32 +69,103 @@ import Testing
         #expect(flow.errorText != nil)
         let outcome = await flow.run {}
         #expect(outcome == .succeeded)
-        #expect(!flow.isPresented)
+        #expect(flow.isPresented)
         #expect(flow.errorText == nil)
-        #expect(flow.chosenTab == nil)
+        #expect(flow.chosenTab == .image)
         #expect(!flow.isWorking)
     }
 
-    @Test func failureKeepsErrorReopensAndKeepsTab() async {
+    @Test func failureKeepsTheErrorAndTab() async {
         let flow = IconPickerFlow()
         flow.chosenTab = .image
         let outcome = await flow.run { throw SettingsModel.IconImportError.tooLarge }
         #expect(outcome == .failed)
-        #expect(flow.isPresented)
+        #expect(!flow.isPresented, "closed meanwhile: it isn't opened again")
         #expect(flow.chosenTab == .image)
         #expect(flow.errorText == IconPickerModel.message(for: SettingsModel.IconImportError.tooLarge))
         #expect(!flow.isWorking)
     }
 
-    @Test func secondRunWhileWorkingIsIgnored() async {
+    /// #1583: the editor stays open, so choices come faster than answers: each is sent, in order.
+    @Test func choicesMadeWhileOneRunsAreSentInOrder() async {
         let flow = IconPickerFlow()
-        let first = Task { @MainActor in
-            await flow.run { try await Task.sleep(for: .milliseconds(200)) }
-        }
-        while !flow.isWorking { await Task.yield() }
-        let second = await flow.run {}
-        #expect(second == .ignored)
+        let gate = AsyncStream<Void>.makeStream()
+        var sent: [String] = []
+        let first = Task { await flow.run { for await _ in gate.stream { break }; sent.append("blue") } }
+        await waitUntil { flow.isWorking }
+        let second = Task { await flow.run { sent.append("green") } }
+        await Task.yield()
+        #expect(sent.isEmpty)
+        gate.continuation.yield()
         #expect(await first.value == .succeeded)
+        #expect(await second.value == .succeeded)
+        #expect(sent == ["blue", "green"])
+        #expect(!flow.isWorking)
+    }
+
+    @Test func aChoiceOutlivesTheTaskThatAskedForIt() async {
+        let flow = IconPickerFlow()
+        let gate = AsyncStream<Void>.makeStream()
+        var cancelled: Bool?
+        let asking = Task { await flow.run { for await _ in gate.stream { break }; cancelled = Task.isCancelled } }
+        await waitUntil { flow.isWorking }
+        asking.cancel()
+        gate.continuation.yield()
+        #expect(await asking.value == .succeeded)
+        #expect(cancelled == false)
+    }
+
+    @Test func failuresUseTheGivenWords() async {
+        let flow = IconPickerFlow { _ in "Pair a host to do this." }
+        _ = await flow.run { throw Boom() }
+        #expect(flow.errorText == "Pair a host to do this.")
+        _ = await flow.run { throw SettingsModel.IconImportError.tooLarge }
+        #expect(flow.errorText == IconPickerModel.message(for: SettingsModel.IconImportError.tooLarge))
+    }
+
+    @Test func aCustomColorIsSentOnceAndClearedByItsAnswer() async {
+        let flow = IconPickerFlow()
+        #expect(await flow.sendCustomTint { _ in } == .ignored)
+        let gate = AsyncStream<Void>.makeStream()
+        var sent: [String] = []
+        flow.customTint = "#123456"
+        let first = Task { await flow.sendCustomTint { sent.append($0); for await _ in gate.stream { break } } }
+        await waitUntil { !sent.isEmpty }
+        // The editor closing meanwhile sends nothing twice.
+        #expect(await flow.sendCustomTint { sent.append($0) } == .ignored)
+        #expect(flow.customTint == "#123456")
+        gate.continuation.yield()
+        #expect(await first.value == .succeeded)
+        #expect(sent == ["#123456"])
+        #expect(flow.customTint == nil)
+    }
+
+    @Test func aRefusedCustomColorIsNoLongerShown() async {
+        let flow = IconPickerFlow()
+        flow.customTint = "#123456"
+        #expect(await flow.sendCustomTint { _ in throw Boom() } == .failed)
+        #expect(flow.customTint == nil)
+        #expect(flow.errorText != nil)
+    }
+
+    @Test func aNewerCustomColorSurvivesTheOlderOnesAnswer() async {
+        let flow = IconPickerFlow()
+        flow.customTint = "#111111"
+        #expect(await flow.sendCustomTint { _ in flow.customTint = "#222222" } == .succeeded)
+        #expect(flow.customTint == "#222222")
+        var sent: [String] = []
+        #expect(await flow.sendCustomTint { sent.append($0) } == .succeeded)
+        #expect(sent == ["#222222"])
+    }
+
+    @Test func closingForgetsTheTabAndTheError() async {
+        let flow = IconPickerFlow()
+        flow.isPresented = true
+        flow.chosenTab = .image
+        _ = await flow.run { throw Boom() }
+        flow.isPresented = false
+        #expect(flow.chosenTab == nil)
+        #expect(flow.errorText == nil)
     }
 
     @Test func clearErrorResets() async {
@@ -87,7 +176,7 @@ import Testing
     }
 }
 
-/// The Search tab (#133 amendment): candidate search state, pick routing per kind and scope.
+/// The Image tab's search (#133, #1583): candidate search state, pick routing per kind and scope.
 @MainActor
 @Suite(.timeLimit(.minutes(1))) struct IconPickerSearchTests {
     struct Boom: LocalizedError { var errorDescription: String? { "boom" } }
@@ -177,7 +266,7 @@ import Testing
             let candidate = IconCandidate(path: "a/icon.png", kind: kind, token: "t")
             #expect(await flow.pick(candidate, project: project, scope: .useShared, store: store) == .succeeded)
             #expect(store.calls == [.setIcon(.image("a/icon.png"), .useShared)])
-            #expect(!flow.isPresented)
+            #expect(flow.isPresented)
         }
     }
 
@@ -195,7 +284,6 @@ import Testing
         #expect(await flow.pick(Self.bundle, project: project, scope: .useUser, store: store) == .failed)
         #expect(store.calls == [.importBundle("resources/App.icon")])
         #expect(flow.errorText == "boom")
-        #expect(flow.isPresented)
     }
 
     @Test func aFailedSetShowsTheErrorAndKeepsTheResults() async {
@@ -209,13 +297,13 @@ import Testing
         #expect(flow.searchState == .results([Self.logo]))
     }
 
-    @Test func aSuccessfulPickResetsTheSearch() async {
+    @Test func aSuccessfulPickKeepsTheFoundImages() async {
         let flow = IconPickerFlow()
         let store = FakeStore()
         store.candidates = .success([Self.logo])
         await flow.search(project, store: store)
         #expect(await flow.pick(Self.logo, project: project, scope: .useUser, store: store) == .succeeded)
-        #expect(flow.searchState == .idle)
+        #expect(flow.searchState == .results([Self.logo]))
     }
 
     @Test func dismissingResetsTheSearch() async {
@@ -263,9 +351,5 @@ import Testing
         let kinds = [IconCandidateKind.xcodeAppIcon, .iconComposer, .android, .web, .file].map(IconPickerModel.kindText)
         #expect(Set(kinds).count == kinds.count)
         #expect(!kinds.contains(""))
-    }
-
-    @Test func searchHasItsOwnTab() {
-        #expect(IconPickerModel.Tab.allCases == [.symbol, .image, .search])
     }
 }

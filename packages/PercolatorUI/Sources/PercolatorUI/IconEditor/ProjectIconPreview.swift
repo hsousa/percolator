@@ -1,16 +1,14 @@
-#if os(macOS)
-import AppKit
 import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// A project icon candidate's preview (the icon picker's Search grid, #133): the decoded image, aspect fit inside a
+/// A project icon candidate's preview (`ProjectImageGrid`, #133): the decoded image, aspect fit inside a
 /// rounded rect; a spinner while the bytes load, a photo glyph when they don't decode or the fetch failed. Decoded once
 /// per (project, path, token, pixels) through `ProjectIconImages`. `pixels` = the thumbnail size the bytes were asked at
 /// (`ProjectIconCache.previewPixels`). Decorative: the host's button carries the label.
 public struct ProjectIconPreview: View {
     public static let side: CGFloat = 56
-    private let image: NSImage?
+    private let image: PlatformImage?
     private let isLoading: Bool
 
     @MainActor
@@ -35,7 +33,7 @@ public struct ProjectIconPreview: View {
 
     /// The decoded image: from `data` on first use, else one already decoded for the key; nil when neither.
     @MainActor
-    static func image(project: ProjectID, path: String, token: String, pixels: Int = ProjectIconCache.previewPixels, data: Data?) -> NSImage? {
+    static func image(project: ProjectID, path: String, token: String, pixels: Int = ProjectIconCache.previewPixels, data: Data?) -> PlatformImage? {
         let key = imageToken(path: path, token: token, pixels: pixels)
         if let data { return ProjectIconImages.image(project: project, token: key, pixels: pixels, data: data) }
         return ProjectIconImages.cached(project: project, token: key, pixels: pixels)
@@ -46,7 +44,7 @@ public struct ProjectIconPreview: View {
         ZStack {
             shape.fill(.quaternary)
             if let image {
-                Image(nsImage: image)
+                Image(platformImage: image)
                     .resizable()
                     .interpolation(.high)
                     .scaledToFit()
@@ -61,4 +59,3 @@ public struct ProjectIconPreview: View {
         .accessibilityHidden(true)
     }
 }
-#endif

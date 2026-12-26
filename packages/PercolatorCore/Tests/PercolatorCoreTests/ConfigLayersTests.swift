@@ -217,6 +217,19 @@ import Testing
         #expect(result.icon == .symbol("hammer") && result.issues.isEmpty)
     }
 
+    /// #1583
+    @Test func anEmojiIconIsKeptAndAnythingButOneEmojiIsReported() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        let kept = try f.sharedIcon(#"{"emoji": "🚀"}"#)
+        #expect(kept.icon == .emoji("🚀") && kept.issues.isEmpty)
+        for text in ["", "a", "🚀🏡"] {
+            let refused = try f.sharedIcon(#"{"emoji": "\#(text)"}"#)
+            #expect(refused.icon == nil)
+            #expect(refused.issues.map(\.message) == [#""appearance.icon" emoji isn't exactly one emoji; ignored"#])
+        }
+    }
+
     /// An icon kind this daemon doesn't know (a newer daemon's) drops only the icon, with an issue: the rest of the
     /// layer still applies (#133).
     @Test func unknownIconKindDropsOnlyTheIcon() throws {

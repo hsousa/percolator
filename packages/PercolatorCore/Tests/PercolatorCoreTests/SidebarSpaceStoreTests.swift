@@ -233,6 +233,8 @@ import PercolatorProtocol
         #expect(await code(f.store, .editSpace(spid("w"), name: "main")) == .invalidRequest)
         #expect(await code(f.store, .editSpace(spid("w"), icon: .unknown)) == .invalidRequest)
         #expect(await code(f.store, .editSpace(spid("w"), icon: .symbol(""))) == .invalidRequest)
+        #expect(await code(f.store, .editSpace(spid("w"), icon: .emoji("🚀🏡"))) == .invalidRequest)
+        #expect(await code(f.store, .createSpace(spid("x"), name: "X", icon: .emoji("x"), color: .blue, index: 0)) == .invalidRequest)
         #expect(await code(f.store, .createSpace(spid("x"), name: "X", icon: .symbol("a\u{7}"), color: .blue, index: 0)) == .invalidRequest)
         #expect(await code(f.store, .deleteSpace(main, into: main)) == .invalidRequest)
         #expect(await code(f.store, .editSpace(ghost, name: "G")) == .notFound)
@@ -304,6 +306,16 @@ import PercolatorProtocol
         #expect(await f.store.project(named.id) == nil)
         try StateRows.allowWrites(f.paths, of: "sidebar")
         #expect(shape(await (try f.reloaded()).sidebar) == ["Main: a", "Work: "])
+    }
+
+    /// #1583
+    @Test func anEmojiAndACustomColourSurviveARestart() async throws {
+        let f = try await make()
+        defer { f.temp.remove() }
+        let custom = try #require(SpaceColor(hex: "#E8590C"))
+        try await f.store.applySidebar([create("w", "Work"), .editSpace(spid("w"), icon: .emoji("🏡"), color: custom)])
+        let saved = await (try f.reloaded()).sidebar.spaces.last
+        #expect(saved == SidebarSpace(id: spid("w"), name: "Work", icon: .emoji("🏡"), color: custom))
     }
 
     @Test func removingAProjectForgetsItsSpace() async throws {

@@ -95,6 +95,7 @@ private struct SpaceChip<Options: View>: View {
                 SpaceMarkView(mark: item.mark)
                     // The colour marks the current space's icon only: the name stays readable on any of them.
                     .foregroundStyle(item.isCurrent ? AnyShapeStyle(item.space.color.color) : AnyShapeStyle(.secondary))
+                    .opacity(item.mark.opacity(isCurrent: item.isCurrent))
                 if item.isCurrent { Text(verbatim: item.space.name).lineLimit(1) }
                 badge
             }
@@ -103,6 +104,8 @@ private struct SpaceChip<Options: View>: View {
             .padding(.vertical, Spacing.s)
             .frame(minWidth: 44, minHeight: 44)
             .background(item.isCurrent ? item.space.color.color.opacity(0.17) : Color.primary.opacity(0.055), in: .capsule)
+            // An emoji doesn't take the colour, so the wash alone would be a weak mark (#1583).
+            .overlay { if item.isCurrent { Capsule().strokeBorder(item.space.color.color, lineWidth: 1.5) } }
             .contentShape(.capsule)
         } primaryAction: {
             show()
@@ -132,13 +135,14 @@ private struct SpaceChip<Options: View>: View {
     }
 }
 
-/// A space's symbol or letter in the font around it, uncoloured.
+/// A space's symbol or letter in the font around it, uncoloured, or its emoji.
 struct SpaceMarkView: View {
     let mark: SpaceMark
 
     var body: some View {
         switch mark {
         case .symbol(let name): Image(systemName: name)
+        case .emoji(let emoji): Text(verbatim: emoji)
         case .letter(let letter): Text(verbatim: letter).fontWeight(.semibold)
         }
     }

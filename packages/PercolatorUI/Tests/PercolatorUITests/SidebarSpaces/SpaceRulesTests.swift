@@ -44,9 +44,8 @@ import Testing
         #expect(SpaceForm.problem("home", for: edit, in: F.layout) == .duplicate)
         // A group may share a space's name.
         #expect(SpaceForm.problem("G", for: create, in: F.layout) == nil)
-        #expect(SpaceForm.message(for: .empty, edited: false) == nil)
-        #expect(SpaceForm.message(for: .empty, edited: true) == "Enter a name for the space.")
-        #expect(SpaceForm.message(for: .duplicate, edited: false) == "A space with this name already exists.")
+        #expect(SpaceForm.message(for: .empty) == nil, "the disabled button is enough")
+        #expect(SpaceForm.message(for: .duplicate) == "A space with this name already exists.")
     }
 
     @Test func anEditIsStaleOnceItsSpaceIsGone() {
@@ -59,7 +58,7 @@ import Testing
     @Test func aNewSpaceSuggestsAColourNoOtherHas() {
         let spaces = [F.space(F.home, "Home", color: .blue), F.space(F.work, "Work", color: .green)]
         #expect(SpaceForm.suggestedColor(in: SidebarLayout(spaces: spaces)) == .teal)
-        let all = SpaceColor.allCases.enumerated().map { F.space(SpaceID(host: F.host, local: "\($0.offset)"), "\($0.offset)", color: $0.element) }
+        let all = SpaceColor.named.enumerated().map { F.space(SpaceID(host: F.host, local: "\($0.offset)"), "\($0.offset)", color: $0.element) }
         #expect(SpaceForm.suggestedColor(in: SidebarLayout(spaces: all)) == .blue)
     }
 
@@ -149,8 +148,18 @@ import Testing
         #expect(throws: (any Error).self) { try JSONDecoder().decode(SidebarDragPayload.self, from: icon) }
     }
 
-    @Test func everyColorHasItsOwnNameAndTint() {
-        #expect(Set(SpaceColor.allCases.map(\.name)).count == SpaceColor.allCases.count)
-        #expect(Set(SpaceColor.allCases.map(\.color)).count == SpaceColor.allCases.count)
+    /// #1583: one palette with projects; an older daemon keeps only the first six colours.
+    @Test func spacesShareTheProjectsPalette() {
+        #expect(SpaceForm.palette(custom: true) == ProjectTint.presets.map(\.hex))
+        #expect(Set(SpaceForm.palette(custom: false)) == Set(SpaceColor.named.map(\.hex)))
+        #expect(Set(SpaceColor.named.map { ProjectTint.name(of: $0.hex) }) == ["Blue", "Teal", "Green", "Violet", "Pink", "Graphite"])
+    }
+
+    @Test func anEmojiIsTheMarkAndOnlyTheCurrentOneIsAtFullStrength() {
+        #expect(SpaceMark(icon: .emoji("🏡"), name: "Home") == .emoji("🏡"))
+        #expect(SpaceMark(icon: .emoji("home"), name: "Home") == .letter("H"))
+        #expect(SpaceMark.emoji("🏡").opacity(isCurrent: true) == 1)
+        #expect(SpaceMark.emoji("🏡").opacity(isCurrent: false) < 1)
+        #expect(SpaceMark.letter("H").opacity(isCurrent: false) == 1)
     }
 }

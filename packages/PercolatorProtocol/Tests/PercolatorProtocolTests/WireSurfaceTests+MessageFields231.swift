@@ -29,7 +29,7 @@ extension WireSurfaceTests {
             "ProjectAddParams": keys(ProjectAddParams(path: "/", space: space.id)),
             "SidebarGroup": keys(SidebarGroup(id: GroupID(host: HostID(rawValue: "h"), local: "g"), name: "g", space: space.id)),
             "SidebarLayout": keys(layout), "SidebarLayoutProjectEntry": entry.keys.sorted(), "SidebarSpace": keys(space),
-            "SpaceColor": SpaceColor.allCases.map(\.rawValue).sorted(),
+            "SpaceColor": SpaceColor.named.map(\.wireValue).sorted(),
             "SpaceIcon": (keys(SpaceIcon.letter) + keys(SpaceIcon.symbol("s"))).sorted(),
         ]
     }

@@ -3,10 +3,12 @@ import PercolatorProtocol
 
 /// A page of the Settings sheet's stack (#1099): a host's, or a project's (scoped to its host). New settings (#808,
 /// #1068) add a `Section` to `HostSettingsPage`/`ProjectSettingsPage`; a route only for one too long for its page
-/// (simulator services; panels and a panel's page, #1429).
+/// (simulator services; a project's icon and colour; panels and a panel's page, #1429).
 enum IOSSettingsRoute: Hashable {
     case host(HostRef)
     case project(HostRef, ProjectID)
+    /// A project's name, colour and icon (#1583).
+    case projectEditor(HostRef, ProjectID)
     case hostSimulatorServices(HostRef)
     case hostPanels(HostRef)
     case projectPanels(HostRef, ProjectID)
@@ -19,7 +21,7 @@ enum IOSSettingsRoute: Hashable {
         switch self {
         case .host: [self]
         case .project(let host, _), .hostSimulatorServices(let host): [.host(host), self]
-        case .projectSimulatorServices(let host, let project), .projectPanels(let host, let project):
+        case .projectSimulatorServices(let host, let project), .projectPanels(let host, let project), .projectEditor(let host, let project):
             [.host(host), .project(host, project), self]
         case .hostPanels(let host): [.host(host), self]
         case .panel(let host, .project(let project), _), .panel(let host, .hostPanel(let project), _):
@@ -31,7 +33,7 @@ enum IOSSettingsRoute: Hashable {
     var host: HostRef {
         switch self {
         case .host(let host), .project(let host, _), .hostSimulatorServices(let host), .projectSimulatorServices(let host, _),
-             .hostPanels(let host), .projectPanels(let host, _), .panel(let host, _, _): host
+             .hostPanels(let host), .projectPanels(let host, _), .projectEditor(let host, _), .panel(let host, _, _): host
         }
     }
 

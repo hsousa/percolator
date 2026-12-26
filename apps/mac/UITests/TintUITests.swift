@@ -10,9 +10,9 @@ final class TintUITests: PercolatorUITestCase {
         XCTAssertEqual(header.value as? String, "default")
 
         header.rightClick()
-        app.menuItems["Tint…"].click()
-        XCTAssertTrue(element("tint-popover").waitForExistence(timeout: 10))
-        element("tint-preset-#1C7ED6").click()
+        element("project-menu-edit").click()
+        XCTAssertTrue(element("project-editor").waitForExistence(timeout: 10))
+        element("color-#1C7ED6").click()
 
         let tinted = NSPredicate(format: "value == '#1C7ED6'")
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: tinted, object: header)], timeout: 10), .completed)
@@ -21,7 +21,7 @@ final class TintUITests: PercolatorUITestCase {
         await client.close()
         XCTAssertEqual(welcome.snapshot.projects.first?.settings?.effectiveTint, "#1C7ED6")
 
-        element("tint-reset").click()
+        element("color-default").click()
         let reset = NSPredicate(format: "value == 'default'")
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: reset, object: header)], timeout: 10), .completed)
     }

@@ -34,6 +34,24 @@ import Testing
         #expect(ProjectTint.shown(settings(ProjectSettingEntry(shared: .string("#1C7ED6"), inherited: .string("#2F9E44")))) == "#1C7ED6")
     }
 
+    /// #1583
+    @Test func anEmojiKeepsItsColoursOnAWashOfTheTint() {
+        let tinted = ProjectTileStyle(icon: .emoji("🚀"), tint: "#7048E8")
+        #expect(tinted.fill == .wash("#7048E8"))
+        #expect(tinted.glyph == .emoji("🚀"))
+        #expect(!tinted.glyphIsWhite)
+        #expect(ProjectTileStyle(icon: .emoji("🚀"), tint: nil).fill == .wash(nil))
+        #expect(ProjectIcon(resolved: .emoji("🚀")) == .emoji("🚀"))
+        #expect(ProjectIcon(resolved: .emoji("rocket")) == .default)
+        #expect(ProjectIcon.emoji("🚀").accessibilityValue == "emoji:🚀")
+    }
+
+    @Test func colourNames() {
+        #expect(ProjectTint.name(of: nil) == "Default")
+        #expect(ProjectTint.name(of: "#7048e8") == "Violet")
+        #expect(ProjectTint.name(of: "#123456") == "Custom color")
+    }
+
     @Test func aDefaultIconStillTakesTheProjectsTint() {
         #expect(ProjectTileStyle(icon: .default, tint: "#2F9E44").fill == .tint("#2F9E44"))
     }

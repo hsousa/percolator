@@ -62,58 +62,20 @@ public enum SymbolCatalog {
 /// `icon-picker-symbol-<name>`.
 public struct SymbolGrid: View {
     private let current: String?
+    private let tint: Color
     private let onPick: (String) -> Void
     @State private var query = ""
-    #if os(iOS)
-    /// A finger-sized cell that grows with the text size.
-    @ScaledMetric(relativeTo: .body) private var cell: CGFloat = 44
-    #endif
 
-    public init(current: String?, onPick: @escaping (String) -> Void) {
+    public init(current: String?, tint: Color = .accentColor, onPick: @escaping (String) -> Void) {
         self.current = current
+        self.tint = tint
         self.onPick = onPick
     }
 
     public var body: some View {
-        let shown = (SymbolCatalog.exactEntry(query).map { [$0] } ?? []) + SymbolCatalog.filter(query)
-        VStack(spacing: Spacing.m) {
-            TextField("Search or type a symbol name", text: $query)
-                .textFieldStyle(.roundedBorder)
-                // Symbol names are lowercase, and no words.
-                .autocorrectionDisabled()
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
-                .accessibilityIdentifier("icon-picker-search")
-            #if os(iOS)
-            // No scroll view of its own: the form around it scrolls.
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: cell), spacing: Spacing.xs)], spacing: Spacing.xs) {
-                symbols(shown, size: cell)
-            }
-            #else
-            ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(32), spacing: Spacing.s), count: 6), spacing: Spacing.s) {
-                    symbols(shown, size: 30)
-                }
-            }
-            .frame(height: 170)
-            #endif
-        }
-    }
-
-    private func symbols(_ names: [String], size: CGFloat) -> some View {
-        ForEach(names, id: \.self) { name in
-            Button { onPick(name) } label: {
-                Image(systemName: name)
-                    .frame(width: size, height: size)
-                    .background(name == current ? AnyShapeStyle(.tint.opacity(0.25)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(name)
-            .accessibilityLabel(Text(verbatim: name))
-            .accessibilityAddTraits(name == current ? .isSelected : [])
-            .accessibilityIdentifier("icon-picker-symbol-\(name)")
-        }
+        IconGrid(
+            items: (SymbolCatalog.exactEntry(query).map { [$0] } ?? []) + SymbolCatalog.filter(query), current: current, tint: tint,
+            prompt: Text("Search or type a symbol name", bundle: #bundle), idPrefix: "icon-picker-symbol-", label: { $0 },
+            query: $query, onPick: onPick, cell: { Image(systemName: $0) })
     }
 }

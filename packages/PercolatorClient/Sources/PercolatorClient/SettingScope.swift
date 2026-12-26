@@ -130,11 +130,12 @@ public struct SettingScope: Equatable, Sendable {
 }
 
 extension ProjectSettingValue {
-    /// A value as text: a string as is, an icon's symbol name or image path.
+    /// A value as text: a string as is, an icon's symbol name, emoji or image path.
     public var scopeDisplay: String {
         switch self {
         case .string(let value): value
         case .icon(.symbol(let name)): name
+        case .icon(.emoji(let emoji)): emoji
         case .icon(.image(let path)): path
         case .bool(true): String(localized: "On")
         case .bool(false): String(localized: "Off")

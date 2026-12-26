@@ -13,6 +13,12 @@ import Testing
         #expect(resolver.resolve(.symbol("star"), root: nil).resolved == .symbol("star"))
     }
 
+    @Test func anEmojiResolvesOnlyWhenItIsOne() {
+        #expect(IconResolver().resolve(.emoji("🚀"), root: nil).resolved == .emoji("🚀"))
+        let refused = IconResolver().resolve(.emoji("no"), root: nil)
+        #expect(refused.resolved == nil && refused.issues.count == 1)
+    }
+
     /// A symbol from a config file follows `project.updateSetting`'s rule: non-empty, ≤128 UTF-8 bytes, no controls.
     @Test(arguments: ["", String(repeating: "a", count: 129), "star\u{0007}", "line\nbreak"])
     func anInvalidSymbolIsNilWithAnIssue(name: String) {

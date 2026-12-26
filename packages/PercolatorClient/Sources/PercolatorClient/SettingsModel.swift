@@ -40,20 +40,22 @@ public struct SettingsModel: Equatable, Sendable {
         return trimmed.isEmpty || trimmed == baseline ? .revert : .send(trimmed)
     }
 
-    /// The Settings page's read-only Icon row (#249; the picker is #133).
+    /// A project's icon as its editor shows it (#133, #1583).
     public enum IconDisplay: Equatable, Sendable {
         /// An SF Symbol name.
         case symbol(String)
+        case emoji(String)
         /// An image in the repo: its file name.
         case image(String)
         /// No icon set anywhere.
         case none
     }
 
-    /// The icon in effect (applied User, else applied Shared, else the global one) as the Icon row shows it.
+    /// The icon in effect (applied User, else applied Shared, else the global one) as the editor shows it.
     public static func iconDisplay(_ settings: ProjectSettings?) -> IconDisplay {
         switch (settings ?? ProjectSettings())[.icon].effective?.iconValue {
         case .symbol(let name)?: .symbol(name)
+        case .emoji(let emoji)?: .emoji(emoji)
         case .image(let path)?: .image((path as NSString).lastPathComponent)
         case nil: .none
         }

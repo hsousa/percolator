@@ -77,6 +77,8 @@ import PercolatorProtocol
         #expect(SettingsModel.iconDisplay(ProjectSettings()) == .none)
         let symbol = ProjectSettings(entries: [.icon: ProjectSettingEntry(user: .icon(.symbol("hammer")), shared: .icon(.symbol("leaf")))])
         #expect(SettingsModel.iconDisplay(symbol) == .symbol("hammer"))
+        let emoji = ProjectSettings(entries: [.icon: ProjectSettingEntry(user: .icon(.emoji("🚀")))])
+        #expect(SettingsModel.iconDisplay(emoji) == .emoji("🚀"))
         let image = ProjectSettings(entries: [.icon: ProjectSettingEntry(shared: .icon(.image("assets/logo.png")))])
         #expect(SettingsModel.iconDisplay(image) == .image("logo.png"))
         let inherited = ProjectSettings(entries: [.icon: ProjectSettingEntry(inherited: .icon(.symbol("star")))])

@@ -186,6 +186,9 @@ enum SidebarStore {
                 throw invalid("An icon symbol is a non-empty SF Symbol name of at most \(IconSymbolRule.maxBytes) bytes")
             }
             return icon
+        case .emoji(let emoji):
+            guard EmojiRule.isValid(emoji) else { throw invalid("An emoji icon is exactly one emoji") }
+            return icon
         case .unknown: throw invalid("This version doesn't know that kind of icon")
         }
     }

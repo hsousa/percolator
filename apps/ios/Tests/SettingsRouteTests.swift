@@ -21,6 +21,8 @@ import Testing
 
     @Test func simulatorServicesSitOnTheirSettingsPage() {
         #expect(IOSSettingsRoute.hostSimulatorServices(Self.studio).path == [.host(Self.studio), .hostSimulatorServices(Self.studio)])
+        #expect(IOSSettingsRoute.projectEditor(Self.studio, Self.site).path
+            == [.host(Self.studio), .project(Self.studio, Self.site), .projectEditor(Self.studio, Self.site)])
         #expect(IOSSettingsRoute.projectSimulatorServices(Self.studio, Self.site).path
             == [.host(Self.studio), .project(Self.studio, Self.site), .projectSimulatorServices(Self.studio, Self.site)])
     }

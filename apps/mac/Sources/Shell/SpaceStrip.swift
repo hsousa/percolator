@@ -162,8 +162,11 @@ private struct SpaceIconButton: View {
         Button(action: show) {
             SpaceMarkView(mark: item.mark)
                 .foregroundStyle(item.isCurrent ? AnyShapeStyle(item.space.color.color) : AnyShapeStyle(.secondary))
+                .opacity(item.mark.opacity(isCurrent: item.isCurrent))
                 .frame(width: Self.size.width, height: Self.size.height)
                 .background(wash, in: .rect(cornerRadius: 8))
+                // The colour also around it: an emoji doesn't take the colour, so the wash alone would be a weak mark (#1583).
+                .overlay { if item.isCurrent, !isTarget { RoundedRectangle(cornerRadius: 8).strokeBorder(item.space.color.color, lineWidth: 1.5) } }
                 .overlay { if isTarget { RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 2) } }
                 .overlay(alignment: .topTrailing) { badge }
                 .overlay(alignment: dropEdge == .trailing ? .trailing : .leading) {
@@ -213,13 +216,14 @@ private struct SpaceIconButton: View {
     }
 }
 
-/// A space's symbol or letter, uncoloured.
+/// A space's symbol or letter, uncoloured, or its emoji.
 struct SpaceMarkView: View {
     let mark: SpaceMark
 
     var body: some View {
         switch mark {
         case .symbol(let name): Image(systemName: name).font(.system(size: 15))
+        case .emoji(let emoji): Text(verbatim: emoji).font(.system(size: 15))
         case .letter(let letter): Text(verbatim: letter).font(.system(size: 14, weight: .semibold))
         }
     }

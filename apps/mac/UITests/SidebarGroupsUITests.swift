@@ -4,7 +4,7 @@ import AppKit
 import XCTest
 
 /// Sidebar order, custom groups and project names (#304): default creation order, New Group from a project's menu,
-/// drags into and out of a group, Delete Group, a daemon restart, Rename Project, the sort menu and a session reorder.
+/// drags into and out of a group, Delete Group, a daemon restart, renaming in Edit Project, the sort menu and a session reorder.
 /// The layout lives in the daemon, so each step is checked there too (`TestDaemon.sidebar()`).
 final class SidebarGroupsUITests: PercolatorUITestCase {
     private let names = ["zeta", "alpha", "mid"]
@@ -290,17 +290,27 @@ final class SidebarGroupsUITests: PercolatorUITestCase {
         launchApp()
         waitForHeaders(names)
 
-        contextMenu(on: element("project-header-alpha"), item: "project-menu-rename")
-        let field = element("rename-project-name")
-        XCTAssertTrue(field.waitForExistence(timeout: 10), "no Rename Project sheet")
+        contextMenu(on: element("project-header-alpha"), item: "project-menu-edit")
+        let field = element("project-name-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "no project editor")
         field.click()
         field.typeKey("a", modifierFlags: .command)
-        field.typeText("Alpha App")
-        element("rename-project-save").click()
-        waitUntilGone("rename-project-name")
+        // Esc keeps the name.
+        field.typeText("Half typed")
+        field.typeKey(.escape, modifierFlags: [])
+        waitUntilGone("project-name-field")
+        XCTAssertTrue(element("project-header-alpha").exists, "Esc renamed the project")
+        contextMenu(on: element("project-header-alpha"), item: "project-menu-edit")
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "no project editor")
+        XCTAssertEqual(field.value as? String, "alpha")
+        field.click()
+        field.typeKey("a", modifierFlags: .command)
+        field.typeText("Alpha App\r")
 
         XCTAssertTrue(element("project-header-Alpha App").waitForExistence(timeout: 10), "header not renamed")
         waitUntilGone("project-header-alpha")
+        app.typeKey(.escape, modifierFlags: [])
+        waitUntilGone("project-name-field")
         // #893: `project.rename` leaves the project's sessions' names alone.
         let sessions = try await daemon.sessions()
         XCTAssertFalse(sessions.contains { $0.name == "Alpha App" }, "a session was renamed with the project")

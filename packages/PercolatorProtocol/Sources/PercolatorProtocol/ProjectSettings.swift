@@ -115,25 +115,28 @@ extension ProjectSettingKey: CodingKeyRepresentable {
     }
 }
 
-/// A project's icon: an SF Symbol name or an image path relative to the repo root. JSON `{"symbol": …}` or
-/// `{"image": …}`; exactly one key. Any other shape (e.g. the withdrawn `{"automatic": true}`) fails to decode; the
+/// A project's icon: an SF Symbol name, one emoji (`EmojiRule`; added in 247, #1583) or an image path relative to the repo
+/// root. JSON `{"symbol": …}`, `{"emoji": …}` or `{"image": …}`; exactly one key. Any other shape (e.g. the withdrawn `{"automatic": true}`) fails to decode; the
 /// containers that hold an icon (`ProjectSettingEntry`, `ProjectUserSettings`) read that as no icon.
 public enum ProjectIcon: Codable, Hashable, Sendable {
     case symbol(String)
+    case emoji(String)
     case image(String)
 
-    private enum CodingKeys: String, CodingKey { case symbol, image }
+    private enum CodingKeys: String, CodingKey { case symbol, emoji, image }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let symbol = try container.decodeIfPresent(String.self, forKey: .symbol)
         let image = try container.decodeIfPresent(String.self, forKey: .image)
-        switch (symbol, image) {
-        case (let symbol?, nil): self = .symbol(symbol)
-        case (nil, let image?): self = .image(image)
+        let emoji = try container.decodeIfPresent(String.self, forKey: .emoji)
+        switch (symbol, emoji, image) {
+        case (let symbol?, nil, nil): self = .symbol(symbol)
+        case (nil, let emoji?, nil): self = .emoji(emoji)
+        case (nil, nil, let image?): self = .image(image)
         default:
             throw DecodingError.dataCorrupted(
-                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "an icon has exactly one of symbol or image"))
+                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "an icon has exactly one of symbol, emoji or image"))
         }
     }
 
@@ -141,6 +144,7 @@ public enum ProjectIcon: Codable, Hashable, Sendable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         switch self {
         case .symbol(let name): try container.encode(name, forKey: .symbol)
+        case .emoji(let emoji): try container.encode(emoji, forKey: .emoji)
         case .image(let path): try container.encode(path, forKey: .image)
         }
     }
@@ -149,15 +153,19 @@ public enum ProjectIcon: Codable, Hashable, Sendable {
 /// What the daemon resolved `appearance.icon` to for display. Added in 52 (#133).
 public enum ResolvedProjectIcon: Codable, Hashable, Sendable {
     case symbol(String)
+    /// Added in 247 (#1583); an older app shows its default icon.
+    case emoji(String)
     case image(path: String, token: String)
 
-    private enum CodingKeys: String, CodingKey { case symbol, image, token }
+    private enum CodingKeys: String, CodingKey { case symbol, emoji, image, token }
 
-    /// JSON `{"symbol": name}` or `{"image": path, "token": t}`. Anything else throws (`ProjectSettings` then reads nil).
+    /// JSON `{"symbol": name}`, `{"emoji": character}` or `{"image": path, "token": t}`. Anything else throws (`ProjectSettings` then reads nil).
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         if let symbol = try container.decodeIfPresent(String.self, forKey: .symbol) {
             self = .symbol(symbol)
+        } else if let emoji = try container.decodeIfPresent(String.self, forKey: .emoji) {
+            self = .emoji(emoji)
         } else if let path = try container.decodeIfPresent(String.self, forKey: .image) {
             self = .image(path: path, token: try container.decode(String.self, forKey: .token))
         } else {
@@ -170,6 +178,7 @@ public enum ResolvedProjectIcon: Codable, Hashable, Sendable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         switch self {
         case .symbol(let name): try container.encode(name, forKey: .symbol)
+        case .emoji(let emoji): try container.encode(emoji, forKey: .emoji)
         case .image(let path, let token):
             try container.encode(path, forKey: .image)
             try container.encode(token, forKey: .token)
@@ -279,7 +288,7 @@ public struct ImportProjectIconResult: Codable, Hashable, Sendable {
 }
 
 /// One setting's value. JSON: a string, a bool, an integer, a list of strings (bool/int/strings added in 103, #750), or
-/// the icon `{"symbol"|"image": …}`.
+/// the icon `{"symbol"|"emoji"|"image": …}`.
 public enum ProjectSettingValue: Codable, Hashable, Sendable {
     case string(String)
     case icon(ProjectIcon)

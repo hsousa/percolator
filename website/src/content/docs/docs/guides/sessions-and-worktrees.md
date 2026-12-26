@@ -183,7 +183,7 @@ Archived sessions are listed in the project page under Archived Sessions. Choose
 
 A space is a named part of a host's sidebar, such as Work or Home. The Mac sidebar and the sessions list on iPhone and iPad show one space at a time. Every host starts with one space, Main, which holds all its projects.
 
-To add a space, click the host's name at the top of the Mac sidebar, or tap the host button on iPhone and iPad, and choose New Space…. Give it a name, a color and a symbol from the list, or type the name of any SF Symbol. Without a symbol, the icon is the first letter of the name.
+To add a space, click the host's name at the top of the Mac sidebar, or tap the host button on iPhone and iPad, and choose New Space…. Give it a name, a color and an icon. The color can be one of the presets or any color you pick. The icon is the first letter of the name, a symbol or an emoji. Search the lists, or type the name of any SF Symbol or any emoji.
 
 With two or more spaces, a row of icons appears under the host's name on the Mac:
 

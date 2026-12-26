@@ -7,7 +7,7 @@ import Testing
 @testable import Percolator_Dev
 
 /// The Mac sidebar's own drag pieces (#304): the frame bookkeeping, the group ring against the header outline, the List
-/// rows (spacers, header runs) and Rename Project. The shared drop rules are PercolatorUI's `SidebarDropTests`.
+/// rows (spacers, header runs). The shared drop rules are PercolatorUI's `SidebarDropTests`.
 @Suite(.timeLimit(.minutes(1))) struct SidebarListRowTests {
     static let host = HostID(rawValue: "h")
     static let d = ProjectID(host: host, local: "d")
@@ -154,12 +154,5 @@ import Testing
             }
         }
         #expect(flattened == SidebarRow.rows(of: SidebarModel(projects: projects, sessions: [], layout: layout, collapsedGroups: [Self.play])).map(\.id))
-    }
-
-    @Test func renameProjectNeedsANewNonEmptyName() {
-        #expect(!RenameProjectSheet.canSave("", current: "demo"))
-        #expect(!RenameProjectSheet.canSave("  ", current: "demo"))
-        #expect(!RenameProjectSheet.canSave(" demo ", current: "demo"))
-        #expect(RenameProjectSheet.canSave("Demo App", current: "demo"))
     }
 }

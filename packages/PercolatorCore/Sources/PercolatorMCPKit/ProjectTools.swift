@@ -16,7 +16,7 @@ public enum ProjectTools {
             prompt until it ends, .copy / .link name root-relative files and folders copied or symlinked from the project \
             folder, worktrees.teardown.command runs before a worktree is removed). Without arguments it lists every key with \
             its effective value and where it comes from. set takes {config key: value} (a string, true/false, an integer, \
-            a list of strings, or an icon {"symbol": name} / {"image": repo path}, or null to unset); unset takes config keys. \
+            a list of strings, or an icon {"symbol": name} / {"emoji": one emoji} / {"image": repo path}, or null to unset); unset takes config keys. \
             Changes go to the User scope (.percolator.local.json, this person's own, usually not committed) unless scope is \
             "shared" (.percolator.json, meant to be committed so everyone gets them). Both files are in the project folder \
             (its main checkout), which may not be the checkout you work in. All changes are checked \
@@ -87,10 +87,11 @@ public enum ProjectTools {
                 return text
             })
         case .object(let fields):
-            switch (fields["symbol"], fields["image"], fields.count) {
-            case (.string(let symbol)?, nil, 1): return .icon(.symbol(symbol))
-            case (nil, .string(let path)?, 1): return .icon(.image(path))
-            default: throw ToolError("\(name): an icon is {\"symbol\": name} or {\"image\": repo path}")
+            switch fields.count == 1 ? fields.first.map({ ($0.key, $0.value) }) : nil {
+            case ("symbol", .string(let symbol))?: return .icon(.symbol(symbol))
+            case ("emoji", .string(let emoji))?: return .icon(.emoji(emoji))
+            case ("image", .string(let path))?: return .icon(.image(path))
+            default: throw ToolError("\(name): an icon is {\"symbol\": name}, {\"emoji\": one emoji} or {\"image\": repo path}")
             }
         default:
             throw ToolError("\(name) takes a string, true/false, an integer, a list of strings or an icon")
@@ -175,6 +176,7 @@ public enum ProjectTools {
         case .int(let int): String(int)
         case .strings(let list): "[" + list.prefix(50).map(quoted).joined(separator: ", ") + (list.count > 50 ? ", …" : "") + "]"
         case .icon(.symbol(let name)): "{symbol: \(quoted(name))}"
+        case .icon(.emoji(let emoji)): "{emoji: \(quoted(emoji))}"
         case .icon(.image(let path)): "{image: \(quoted(path))}"
         }
     }

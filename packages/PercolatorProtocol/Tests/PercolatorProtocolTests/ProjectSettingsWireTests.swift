@@ -36,6 +36,10 @@ import Testing
 
     @Test func iconShapesAndHostileInput() throws {
         #expect(try json(ProjectIcon.symbol("star")) == #"{"symbol":"star"}"#)
+        #expect(try json(ProjectIcon.emoji("🚀")) == #"{"emoji":"🚀"}"#)
+        #expect(try decode(ProjectIcon.self, #"{"emoji":"🚀"}"#) == .emoji("🚀"))
+        #expect(throws: DecodingError.self) { try decode(ProjectIcon.self, #"{"symbol":"a","emoji":"🚀"}"#) }
+        #expect(throws: DecodingError.self) { try decode(ProjectIcon.self, #"{"emoji":"🚀","image":"b"}"#) }
         #expect(try json(ProjectIcon.image("a/b.png")) == #"{"image":"a/b.png"}"#)
         #expect(try decode(ProjectIcon.self, #"{"image":"i.svg"}"#) == .image("i.svg"))
         #expect(throws: DecodingError.self) { try decode(ProjectIcon.self, #"{"symbol":"a","image":"b"}"#) }
@@ -46,17 +50,18 @@ import Testing
     @Test func resolvedIconOnSettings() throws {
         let older = try decode(ProjectSettings.self, #"{"entries":{},"sharedAvailable":true,"localFileTracked":false}"#)
         #expect(older.resolvedIcon == nil)
-        for resolved in [ResolvedProjectIcon.symbol("star"), .image(path: "a/b.png", token: "t1")] {
+        for resolved in [ResolvedProjectIcon.symbol("star"), .emoji("🚀"), .image(path: "a/b.png", token: "t1")] {
             let settings = ProjectSettings(sharedAvailable: true, resolvedIcon: resolved)
             #expect(try roundTrip(settings) == settings)
             #expect(try roundTrip(settings).resolvedIcon == resolved)
         }
         #expect(try json(ResolvedProjectIcon.symbol("s")) == #"{"symbol":"s"}"#)
+        #expect(try json(ResolvedProjectIcon.emoji("🚀")) == #"{"emoji":"🚀"}"#)
         #expect(try json(ResolvedProjectIcon.image(path: "p.png", token: "t")) == #"{"image":"p.png","token":"t"}"#)
     }
 
     @Test func unknownResolvedIconKindDecodesToNil() throws {
-        let text = ##"{"entries":{"appearance.tint":{"user":"#112233"}},"sharedAvailable":true,"resolvedIcon":{"emoji":"x"}}"##
+        let text = ##"{"entries":{"appearance.tint":{"user":"#112233"}},"sharedAvailable":true,"resolvedIcon":{"glyph":"x"}}"##
         let settings = try decode(ProjectSettings.self, text)
         #expect(settings.resolvedIcon == nil)
         #expect(settings.sharedAvailable)
@@ -292,12 +297,12 @@ import Testing
     }
 
     @Test func unknownUserIconShapeDecodesToNilKeepingTheRest() throws {
-        let settings = try decode(ProjectUserSettings.self, ##"{"tint":"#112233","icon":{"emoji":"x"},"model":"m"}"##)
+        let settings = try decode(ProjectUserSettings.self, ##"{"tint":"#112233","icon":{"glyph":"x"},"model":"m"}"##)
         #expect(settings.icon == nil)
         #expect(settings.tint == "#112233")
         #expect(settings.model == "m")
         #expect(try decode(ProjectUserSettings.self, #"{"icon":"junk"}"#).isEmpty)
-        let text = #"{"id":"h:p","name":"p","path":"/p","isGitRepository":false,"userSettings":{"icon":{"emoji":"x"},"model":"m"}}"#
+        let text = #"{"id":"h:p","name":"p","path":"/p","isGitRepository":false,"userSettings":{"icon":{"glyph":"x"},"model":"m"}}"#
         #expect(try decode(Project.self, text).userSettings?.model == "m")
     }
 }

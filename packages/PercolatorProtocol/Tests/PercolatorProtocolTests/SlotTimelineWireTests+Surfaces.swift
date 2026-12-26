@@ -2083,5 +2083,20 @@ extension SlotTimelineWireTests {
                 "rerunOf", "sessionID", "startedAt", "worktree",
             ],
         ],
+        247: [
+            "SlotFollowParams": ["jobID"],
+            "SlotTimelineMeta": [
+                "command", "enqueuedAt", "label", "maxIdle", "maxRun", "mergeQueue", "parent", "pid", "pool", "project", "seq", "startedAt", "weight",
+                "worktree",
+            ],
+            "SlotTimelineEvent": ["at", "exit", "kind", "message", "name", "output", "path", "result", "seconds", "suite"],
+            "SlotTimelineSample": ["at", "cpuPercent", "footprintBytes", "processes"],
+            "SlotTimelineSnapshot": ["ended", "events", "exit", "followID", "jobID", "lines", "meta", "samples", "trimmed"],
+            "SlotTimelineDelta": ["ended", "events", "exit", "followID", "jobID", "lines", "samples", "skipped"],
+            "SlotTimelineSummary": [
+                "command", "ended", "endedAt", "enqueuedAt", "exit", "jobID", "label", "mergeQueue", "parent", "pool", "project", "rerun",
+                "rerunOf", "sessionID", "startedAt", "worktree",
+            ],
+        ],
     ]
 }

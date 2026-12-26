@@ -8,11 +8,23 @@ import SwiftUI
 struct ProjectSettingsPage: View {
     let host: HostConnection
     let project: ProjectID
+    let icons: ProjectIconCache?
+
     var body: some View {
         if let found = host.store.projects.first(where: { $0.id == project }) {
             let page = ProjectSettingsPageModel(project: found, hostName: host.name)
             Form {
                 Section("Project") {
+                    NavigationLink(value: IOSSettingsRoute.projectEditor(host.ref, project)) {
+                        HStack(spacing: Spacing.m) {
+                            ProjectEditorTile(project: found, icons: icons, side: 30)
+                            VStack(alignment: .leading, spacing: Spacing.xxs) {
+                                Text(verbatim: found.name)
+                                Text("Name, color and icon").font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("project-settings-edit")
                     LabeledContent("Host") { Text(verbatim: page.hostName) }
                     LabeledContent("Location") {
                         Text(verbatim: page.location).lineLimit(2).truncationMode(.middle).textSelection(.enabled)

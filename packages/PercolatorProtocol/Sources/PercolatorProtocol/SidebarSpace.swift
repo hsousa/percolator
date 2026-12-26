@@ -1,21 +1,25 @@
 import Foundation
 
 /// What a space draws in the sidebar's strip. Wire: an object whose one key names the kind (`{"symbol": name}`,
-/// `{"letter": true}`), so a later version can add kinds. Added in 231 (#1579, ADR 0060).
+/// `{"emoji": character}`, `{"letter": true}`), so a later version can add kinds. Added in 231 (#1579, ADR 0060).
 public enum SpaceIcon: Codable, Hashable, Sendable {
     /// The first letter of the space's name.
     case letter
     /// An SF Symbol name.
     case symbol(String)
+    /// Exactly one emoji (`EmojiRule`, checked by the daemon in an op). Added in 247 (#1583); an older app draws the letter.
+    case emoji(String)
     /// A kind this version doesn't know: drawn as `letter`, refused by the daemon in an op.
     case unknown
 
-    private enum CodingKeys: String, CodingKey { case letter, symbol }
+    private enum CodingKeys: String, CodingKey { case letter, symbol, emoji }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         if let name = try? container.decode(String.self, forKey: .symbol) {
             self = .symbol(name)
+        } else if let emoji = try? container.decode(String.self, forKey: .emoji) {
+            self = .emoji(emoji)
         } else {
             self = container.contains(.letter) ? .letter : .unknown
         }
@@ -26,18 +30,9 @@ public enum SpaceIcon: Codable, Hashable, Sendable {
         switch self {
         case .letter: try container.encode(true, forKey: .letter)
         case .symbol(let name): try container.encode(name, forKey: .symbol)
+        case .emoji(let emoji): try container.encode(emoji, forKey: .emoji)
         case .unknown: break
         }
-    }
-}
-
-/// A space's colour. Never orange or red: those are the sidebar's waiting and error colours. An unknown raw value reads
-/// as `gray`. Added in 231 (#1579, ADR 0060).
-public enum SpaceColor: String, Codable, Hashable, Sendable, CaseIterable {
-    case blue, teal, green, purple, pink, gray
-
-    public init(from decoder: any Decoder) throws {
-        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .gray
     }
 }
 

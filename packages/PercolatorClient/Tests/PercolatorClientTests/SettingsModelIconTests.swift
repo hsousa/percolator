@@ -24,6 +24,54 @@ import PercolatorProtocol
 
     private static func isUpdate(_ request: Request) -> Bool { if case .projectUpdateSetting = request { true } else { false } }
 
+    /// #1583: Reset to Default clears the colour and the icon in every layer that sets them, and asks nothing for the rest.
+    @Test(.timeLimit(.minutes(1)))
+    func resetClearsOnlyWhatIsSet() async throws {
+        var project = Fixtures.project()
+        project.settings = ProjectSettings(
+            entries: [.icon: ProjectSettingEntry(user: .icon(.emoji("🚀"))), .tint: ProjectSettingEntry(inherited: .string("#B3122E"))], sharedAvailable: true)
+        let shown = project
+        let (store, link) = await connected(project) { _ in .project(shown) }
+        #expect(store.supportsEmojiIcons)
+        try await store.resetAppearance(of: project.id)
+        let writes = link.intents.compactMap { if case .projectUpdateSetting(let params) = $0 { params } else { nil } }
+        #expect(writes.map(\.key) == [.icon])
+        #expect(writes.first?.user == .remove && writes.first?.shared == .remove)
+        await store.stop()
+        #expect(!store.supportsEmojiIcons, "not connected: nothing is known of its daemon")
+    }
+
+    /// #1583: the iPhone shows no scopes, so its reset never touches what the repo shares.
+    @Test(.timeLimit(.minutes(1)))
+    func resetOfOwnValuesLeavesSharedOnesAlone() async throws {
+        var project = Fixtures.project()
+        project.settings = ProjectSettings(entries: [
+            .icon: ProjectSettingEntry(user: .icon(.emoji("🚀")), shared: .icon(.symbol("star"))),
+            .tint: ProjectSettingEntry(shared: .string("#B3122E")),
+        ], sharedAvailable: true)
+        let shown = project
+        let (store, link) = await connected(project) { _ in .project(shown) }
+        try await store.resetAppearance(of: project.id, ownOnly: true)
+        let writes = link.intents.compactMap { if case .projectUpdateSetting(let params) = $0 { params } else { nil } }
+        #expect(writes.map(\.key) == [.icon])
+        #expect(writes.first?.user == .remove && writes.first?.shared == nil)
+        await store.stop()
+    }
+
+    /// #1583: a colour is the person's own; Default takes it away again.
+    @Test(.timeLimit(.minutes(1)))
+    func setTintWritesThePersonsColorAndDefaultRemovesIt() async throws {
+        let project = Fixtures.project()
+        let (store, link) = await connected(project) { _ in .project(Fixtures.project()) }
+        try await store.setTint("#1C7ED6", project: project)
+        try await store.setTint(nil, project: project)
+        let writes = link.intents.compactMap { if case .projectUpdateSetting(let params) = $0 { params } else { nil } }
+        #expect(writes.map(\.key) == [.tint, .tint])
+        #expect(writes.map(\.user) == [.set(.string("#1C7ED6")), .remove])
+        #expect(writes.allSatisfy { $0.shared == nil })
+        await store.stop()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func anOversizeFileFailsBeforeAnyRequest() async throws {
         let project = Fixtures.project()

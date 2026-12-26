@@ -164,14 +164,14 @@ import Testing
         store.onProjectRemoved { _ in link.removalApplied() }
         let model = SceneModel()
         model.selectedSessionID = Self.session.id
-        model.tintProject = Self.project.id
+        model.editingProject = Self.project.id
         let confirmation = RemoveProjectConfirmation(project: Self.project, sessions: store.sessions)
         model.confirmingRemoveProject = confirmation
         await WorkspaceActions(store: store, scene: model).removeProject(confirmation, removeWorktrees: false)
         #expect(link.sent.count == 1)
         #expect(store.projects.isEmpty)
         #expect(model.confirmingRemoveProject == nil)
-        #expect(model.tintProject == nil)
+        #expect(model.editingProject == nil)
         #expect(model.selectedSessionID == nil)
         #expect(model.errorMessage == nil)
         await store.stop()
@@ -181,14 +181,14 @@ import Testing
         let link = RemoveLink(host: Self.host, projects: [], sessions: [], answers: [])
         let store = await connectedStore(link)
         let model = SceneModel()
-        model.tintProject = Self.project.id
+        model.editingProject = Self.project.id
         let confirmation = RemoveProjectConfirmation(project: Self.project, sessions: [])
         model.confirmingRemoveProject = confirmation
         await WorkspaceActions(store: store, scene: model).removeProject(confirmation, removeWorktrees: false)
         #expect(link.sent.isEmpty)
         #expect(model.errorMessage == nil)
         #expect(model.confirmingRemoveProject == nil)
-        #expect(model.tintProject == nil)
+        #expect(model.editingProject == nil)
         await store.stop()
     }
 
@@ -243,7 +243,7 @@ import Testing
         model.setDraft("wip", for: agent)
         model.startErrors[agent] = "failed"
         model.requestNewSession(in: Self.project.id)
-        model.tintProject = Self.project.id
+        model.editingProject = Self.project.id
         model.trustReview = SceneModel.TrustReview(
             status: ProjectTrustStatus(projectID: Self.project.id, state: .untrusted, hash: "h", items: [])
         )
@@ -261,7 +261,7 @@ import Testing
         #expect(model.state.draft(for: agent) == "")
         #expect(model.startErrors.isEmpty)
         #expect(model.newSessionRequest == nil)
-        #expect(model.tintProject == nil)
+        #expect(model.editingProject == nil)
         #expect(model.trustReview == nil)
         #expect(model.confirmingArchive == nil)
         #expect(model.dirtyArchive == nil)
@@ -276,13 +276,13 @@ import Testing
         let model = SceneModel()
         model.selectedSessionID = Self.session.id
         model.requestNewSession(in: Self.project.id)
-        model.tintProject = Self.project.id
+        model.editingProject = Self.project.id
         model.confirmingArchive = SceneModel.ArchiveAsk(session: Self.session)
         model.confirmingRemoveProject = RemoveProjectConfirmation(project: Self.project, sessions: [Self.session])
         model.projectsChanged([Self.project], sessions: [Self.session])
         #expect(model.selectedSessionID == Self.session.id)
         #expect(model.newSessionRequest?.project == Self.project.id)
-        #expect(model.tintProject == Self.project.id)
+        #expect(model.editingProject == Self.project.id)
         #expect(model.confirmingArchive?.session == Self.session)
         #expect(model.confirmingRemoveProject != nil)
     }

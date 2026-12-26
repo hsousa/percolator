@@ -75,8 +75,8 @@ final class SpacesUITests: PercolatorCompanionUITestCase {
         field.typeText("main")
         XCTAssertTrue(element("space-form-problem").waitForExistence(timeout: 5), "no duplicate-name message")
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4) + "Side")
-        app.buttons["space-color-purple"].tap()
-        XCTAssertTrue(app.buttons["space-color-purple"].isSelected)
+        app.buttons["color-#7048E8"].tap()
+        XCTAssertTrue(app.buttons["color-#7048E8"].isSelected)
         // Typed as is: no capital, or an exact name finds nothing.
         let search = app.textFields["icon-picker-search"]
         search.tap()

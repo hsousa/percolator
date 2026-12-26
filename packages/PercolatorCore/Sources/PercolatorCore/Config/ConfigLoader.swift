@@ -233,9 +233,13 @@ public struct ConfigLoader: Sendable {
     static let iconImageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "pdf", "svg"]
     static let maxIconImageBytes = 1_048_576
 
-    /// `icon`, or nil (with an issue) when it's an image that isn't a regular image file of at most 1 MiB inside
+    /// `icon`, or nil (with an issue) when it's an emoji icon that isn't one emoji (`EmojiRule`), or an image that isn't a regular image file of at most 1 MiB inside
     /// `repositoryRoot` after symlinks are resolved. Without a root (the global config) an image is never valid.
     static func validatedIcon(_ icon: ProjectIcon?, repositoryRoot: URL?, file: String, issues: inout [ConfigIssue]) -> ProjectIcon? {
+        if case .emoji(let emoji) = icon, !EmojiRule.isValid(emoji) {
+            issues.append(ConfigIssue(file: file, message: #""appearance.icon" emoji isn't exactly one emoji; ignored"#))
+            return nil
+        }
         guard case .image(let path) = icon else { return icon }
         func rejected(_ reason: String) -> ProjectIcon? {
             issues.append(ConfigIssue(file: file, message: #""appearance.icon" image "\#(path)" \#(reason); ignored"#))
@@ -438,7 +442,7 @@ public struct ConfigLoader: Sendable {
                     issues.append(ConfigIssue(file: url.path, message: #"Unknown key "\#(keyPath)""#))
                 }
                 if undecodedIcon {
-                    issues.append(ConfigIssue(file: url.path, message: #""appearance.icon" isn't a symbol or image icon; ignored"#))
+                    issues.append(ConfigIssue(file: url.path, message: #""appearance.icon" isn't a symbol, emoji or image icon; ignored"#))
                 }
                 // `RemoteConfig` reads a port outside 1-65535 as none (#780); say so, where `remote` applies at all.
                 if isGlobal, config.remote?.port == nil, (object["remote"] as? [String: Any])?["port"] is NSNumber {

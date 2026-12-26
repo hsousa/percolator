@@ -79,9 +79,18 @@ How-it-works and id lists for shared UI. Invariants: `packages/PercolatorUI/AGEN
 
 ## Spaces (#1580, ADR 0060)
 
-- Shared rules (`Sidebar/Spaces/`): `SpaceStripModel` (nil = no strip; badge: waiting count, else unread dot), `SpaceMark` (symbol, else the name's first letter), `SpaceForm` (name rules, what an edit sends), `MoveToSpaceMenu`, `SpaceOrder` (Move Left/Right), `SpaceStripDrop`, `RemoveSpaceConfirmation` (wording, neighbour) and `RemoveSpaceFlow`, `SpaceSwipe` (which scroll events, how far, how fast), `SpacePages` (which lists are built, which of them are on the track and where it is; a swipe lands past the middle or by a flick, one space at most, the ends give a little) and `SpaceTravel` (which side a switch comes from) (#1581). `SpacePager` + `SpacePagerModel` draw them in both apps; the app feeds it `SpaceSwipe.Pan` and keeps the landing space (`mac-app.md` Switching, `ios-app.md` Spaces).
+- Shared rules (`Sidebar/Spaces/`): `SpaceStripModel` (nil = no strip; badge: waiting count, else unread dot), `SpaceMark` (symbol, emoji, else the name's first letter; `opacity(isCurrent:)` dims other spaces' emoji), `SpaceForm` (name rules, what an edit sends), `MoveToSpaceMenu`, `SpaceOrder` (Move Left/Right), `SpaceStripDrop`, `RemoveSpaceConfirmation` (wording, neighbour) and `RemoveSpaceFlow`, `SpaceSwipe` (which scroll events, how far, how fast), `SpacePages` (which lists are built, which of them are on the track and where it is; a swipe lands past the middle or by a flick, one space at most, the ends give a little) and `SpaceTravel` (which side a switch comes from) (#1581). `SpacePager` + `SpacePagerModel` draw them in both apps; the app feeds it `SpaceSwipe.Pan` and keeps the landing space (`mac-app.md` Switching, `ios-app.md` Spaces).
 - Palette (#1581): `PaletteSource.spaces(on:)` nil = fewer than two spaces or an older daemon: no Spaces section, no Move to Space…, no space names in results.
 - `RemoveSpaceFlow.removeProjects`: the named projects one by one, only while still in the space, forcing only work the question named; then `deleteGroup` for its groups and `deleteSpace` last. The first refusal, new work, or a project that came in meanwhile stops it: the space stays with what remains.
+
+## Icon and colour editor (#1583, `IconEditor/`)
+
+- One set of parts for the space form (saved with Save) and the project editor (each choice sent at once, stays open), in both apps: `ColorSwatchGrid` (`ProjectTint` presets + custom; `ProjectColorGrid` adds Default and debounces the colour panel 250 ms), `IconChooser` (tabs from `IconPickerModel.spaceTabs|projectTabs`), `SymbolGrid`, `EmojiGrid`, `ProjectImageGrid`, `ProjectNameField`.
+- `EmojiGrid`: `EmojiCatalog` common set, searched by Unicode name (English); any single typed emoji is offered (`EmojiRule`). Emoji keep their colours: never tinted, drawn on a light wash of the project's or space's colour.
+- `IconPickerFlow` (Client) = the project editor's state, one per edited project: choices are sent one at a time in the order made, none dropped; the waiting custom colour is `customTint` (Reset clears it first). A failure shows inline while the editor is open, else in the window's alert (iPhone: `SettingsSheet`'s or the shell's, `onLateError`).
+- `ProjectImageGrid` searches when it appears. Cells in order (`ProjectImageCell`): Choose File… (Mac only, usable while searching), the own image, the found ones best first.
+- Older daemon (`supportsEmojiIcons` false): no Emoji tab, and a space's palette is the six named colours only.
+- Ids: `color-<#HEX>`, `color-default`, `color-custom`, `icon-picker-{tabs,search,symbol-<name>,emoji-<e>,no-emoji,choose-image,own,candidate-<n>,nothing-found,retry,error,reset}`, `project-editor`, `project-name-field`, `project-editor-tile`.
 
 ## Palette renderer (#1081)
 

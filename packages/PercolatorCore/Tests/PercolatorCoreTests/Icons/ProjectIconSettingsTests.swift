@@ -35,6 +35,20 @@ import Testing
         #expect(updated.settings?.resolvedIcon == .symbol("star"))
     }
 
+    /// #1583: written to the config file, resolved, and refused when it isn't one emoji.
+    @Test func anEmojiIconIsWrittenResolvedAndChecked() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let updated = try await f.update(project, .icon, shared: .set(.icon(.emoji("👩🏽‍💻"))))
+        #expect(updated.settings?.resolvedIcon == .emoji("👩🏽‍💻"))
+        let data = try Data(contentsOf: f.repo.appending(path: ".percolator.json"))
+        #expect(try JSONDecoder().decode(PercolatorConfig.self, from: data).appearance?.icon == .emoji("👩🏽‍💻"))
+        let error = await #expect(throws: ProtocolError.self) { try await f.update(project, .icon, user: .set(.icon(.emoji("🚀🏡")))) }
+        #expect(error?.code == .invalidRequest)
+        #expect(await f.store.projects.first?.settings?.resolvedIcon == .emoji("👩🏽‍💻"))
+    }
+
     @Test func sharedImageResolvesAndUserOverrides() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

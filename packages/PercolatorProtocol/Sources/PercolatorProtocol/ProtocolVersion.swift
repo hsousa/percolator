@@ -396,7 +396,11 @@ public enum ProtocolVersion {
     /// 245: sessions remember their work item (#1616, ADR 0066): `Session.workItem` and `SessionCreateParams.workItem`
     ///      (`WorkItem`, optional, malformed reads nil)
     /// 246: an added agent's name (#1621): `SessionSpawnParams.name` (optional, malformed reads nil)
-    public static let current = 246
+    /// 247: emoji icons and one palette (#1583): the kind `emoji` on `SpaceIcon`, `ProjectIcon` and `ResolvedProjectIcon` (an
+    ///      older app draws the letter or its default icon), `SpaceColor` also `#RRGGBB` (an older app reads gray)
+    public static let current = 247
+    /// The first version whose daemon keeps an emoji icon and any space colour (#1583).
+    public static let emojiIcons = 247
     /// The first version whose projects say how their work lands (#1598, ADR 0065).
     public static let landing = 239
     /// The first version whose daemon has a merge queue (#1591).

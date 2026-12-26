@@ -3,7 +3,7 @@ import PercolatorProtocol
 
 /// Turns the configured `appearance.icon` into what clients display (`ProjectSettings.resolvedIcon`, #133).
 struct IconResolver {
-    /// A symbol passing `IconSymbolRule` stays (else nil + issue); an image goes through the image rules (invalid: nil +
+    /// A symbol passing `IconSymbolRule` and an emoji passing `EmojiRule` stay (else nil + issue); an image goes through the image rules (invalid: nil +
     /// issue); nil stays nil (clients show their default). The image token is `<path>:<mtime epoch ms>:<size>`, so a client refetches when the file changed.
     func resolve(_ icon: ProjectIcon?, root: URL?) -> (resolved: ResolvedProjectIcon?, issues: [ConfigIssue]) {
         switch icon {
@@ -15,6 +15,10 @@ struct IconResolver {
                 return (nil, [ConfigIssue(file: ConfigLoader.userSettingsSource, message: message)])
             }
             return (.symbol(name), [])
+        case .emoji(let emoji)?:
+            var issues: [ConfigIssue] = []
+            let valid = ConfigLoader.validatedIcon(icon, repositoryRoot: root, file: ConfigLoader.userSettingsSource, issues: &issues) != nil
+            return (valid ? .emoji(emoji) : nil, issues)
         case .image(let path)?:
             var issues: [ConfigIssue] = []
             guard ConfigLoader.validatedIcon(icon, repositoryRoot: root, file: ConfigLoader.userSettingsSource, issues: &issues) != nil,

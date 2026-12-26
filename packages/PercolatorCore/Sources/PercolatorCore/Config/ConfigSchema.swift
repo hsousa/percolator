@@ -13,7 +13,7 @@ indirect enum ConfigSchema: Sendable {
     case list(ConfigSchema)
 
     /// `appearance.icon` (`ProjectIcon`, Protocol, private `CodingKeys`); pinned by `ConfigIssuesTests.everyEncodedKeyIsKnownPerTable`.
-    static let icon = ConfigSchema.table(["symbol": .value, "image": .value])
+    static let icon = ConfigSchema.table(["symbol": .value, "emoji": .value, "image": .value])
 
     /// Key paths in `json` (a `JSONSerialization` value) this shape doesn't know, depth-first, keys sorted per table:
     /// `sessions.colour`, `terminals[0].cmd`. `skipping` = key paths not checked (already reported another way).

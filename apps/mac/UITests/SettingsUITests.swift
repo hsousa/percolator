@@ -28,7 +28,7 @@ final class SettingsUITests: PercolatorUITestCase {
         openProjectSettings()
         XCTAssertFalse(element("tab-settings").exists, "the settings opened as a session tab")
         XCTAssertTrue(element("settings-project-name").waitForExistence(timeout: 10))
-        XCTAssertTrue(element("settings-tint").exists)
+        XCTAssertTrue(element("settings-project-edit").exists)
         XCTAssertTrue(element("settings-default-model").exists)
         // Project only: no scope to switch, no session page.
         XCTAssertFalse(element("settings-scope").exists, "Settings still offers a Session/Project scope")
@@ -62,8 +62,11 @@ final class SettingsUITests: PercolatorUITestCase {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
         openProjectSettings()
-        let name = element("settings-project-name")
-        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        let edit = element("settings-project-edit")
+        XCTAssertTrue(edit.waitForExistence(timeout: 10))
+        edit.click()
+        let name = element("project-name-field")
+        XCTAssertTrue(name.waitForExistence(timeout: 10), "no name field in the editor")
         name.click()
         name.typeKey("a", modifierFlags: .command)
         name.typeText("renamed\r")
@@ -151,16 +154,16 @@ final class SettingsUITests: PercolatorUITestCase {
         openNewSession { plus.click() }
     }
 
-    func testTheHeadersContextMenuStillOpensTheTintPopover() async throws {
+    func testTheHeadersContextMenuOpensTheProjectEditor() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
         selectRoot()
         waitForRootTitle()
         projectHeader().rightClick()
-        let tint = app.menuItems["Tint…"]
-        XCTAssertTrue(tint.waitForExistence(timeout: 5))
-        tint.click()
-        XCTAssertTrue(element("tint-popover").waitForExistence(timeout: 10), "Tint… didn't open the popover")
+        let edit = app.menuItems["Edit Project…"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.click()
+        XCTAssertTrue(element("project-editor").waitForExistence(timeout: 10), "Edit Project… didn't open the editor")
     }
 
     func testTheHeadersProjectSettingsItemOpensThePagesSettings() async throws {

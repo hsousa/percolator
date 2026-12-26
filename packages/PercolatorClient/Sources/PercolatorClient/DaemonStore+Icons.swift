@@ -13,7 +13,7 @@ extension SettingsModel {
     }
 }
 
-/// What the icon picker's Search tab asks of a daemon (`DaemonStore`; tests fake it).
+/// What the icon picker's Image tab asks of a daemon (`DaemonStore`; tests fake it).
 @MainActor
 public protocol IconPickerStore: AnyObject {
     func projectIconCandidates(_ id: ProjectID) async throws -> [IconCandidate]
@@ -24,6 +24,27 @@ public protocol IconPickerStore: AnyObject {
 extension DaemonStore: IconPickerStore {}
 
 extension DaemonStore {
+    /// The daemon keeps emoji icons and any space colour (#1583); an older one refuses the icon and reads the colour as gray.
+    public var supportsEmojiIcons: Bool { (peerProtocol ?? 0) >= ProtocolVersion.emojiIcons }
+
+    /// A project's colour, for the person only (`SettingWrite.pick`): nil (Default), or the colour Shared already holds, removes
+    /// their own.
+    public func setTint(_ hex: String?, project: Project) async throws {
+        let settings = projects.first { $0.id == project.id }?.settings ?? project.settings
+        _ = try await updateProjectSetting(project.id, SettingWrite.pick(hex.map { .string($0) }, key: .tint, in: settings))
+    }
+
+    /// Clears the project's tint and icon in every layer that sets them, or with `ownOnly` the person's own values, never the
+    /// repo's shared ones; what is unset is left alone.
+    public func resetAppearance(of project: ProjectID, ownOnly: Bool = false) async throws {
+        for key in [ProjectSettingKey.tint, .icon] {
+            let settings = projects.first { $0.id == project }?.settings
+            let own = settings?[key].user == nil ? nil : SettingWrite(key: key, user: .remove)
+            guard let write = ownOnly ? own : SettingScope(settings: settings, key: key).write(for: .resetToDefault) else { continue }
+            _ = try await updateProjectSetting(project, write)
+        }
+    }
+
     /// `project.iconImage`: the bytes of the project's resolved icon image, or with `path` (a candidate's repo-relative
     /// path; an Icon Composer bundle answers its rendered PNG) that file's. `pixels` asks for a daemon-rendered PNG
     /// thumbnail (clamped to 64/128/256; the original when the daemon can't do better); nil = the original bytes. Plain

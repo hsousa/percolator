@@ -1,0 +1,2 @@
+NEW: Use an emoji as a project's or a space's icon. (#1583)
+NEW: Edit a project's name, color and icon in one place. (#1583)

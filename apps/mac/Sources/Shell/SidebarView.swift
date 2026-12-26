@@ -203,7 +203,10 @@ private struct SidebarPresentationTargets: Equatable {
 struct SidebarView: View {
     @Bindable var scene: SceneModel
     let host: HostScope
-    @State private var renamingProject: Project?
+    /// The project editor's state (`scene.editingProject`): held here, a header's row can go and come back while it is open.
+    @State private var editorFlow = ErrorMessage.editorFlow()
+    /// The project `editorFlow` belongs to.
+    @State private var editorProject: ProjectID?
     @State private var groupName: GroupNameRequest?
     @State private var sidebarHeight: CGFloat = 0
     /// The footer scroll area's height; a change re-reveals the selected row (the List shrinks from the bottom).
@@ -374,8 +377,14 @@ struct SidebarView: View {
         // Hidden, its rows and buttons are out of the keyboard's reach; its sheets (outside this) stay live.
         .disabled(isCollapsed)
         .background { SidebarSelectionReveal(scene: scene, scroll: scroll, rows: shown.listRows.map(\.id)).id(space).id(host.ref) }
-        .sheet(item: $renamingProject) { project in
-            RenameProjectSheet(project: project, host: host)
+        .onChange(of: scene.editingProject, initial: true) { _, editing in
+            // Another project's editor starts over: a choice still running for the first one neither blocks it nor fails in it.
+            if let editing, editing != editorProject {
+                editorFlow.isPresented = false
+                editorFlow = ErrorMessage.editorFlow()
+                editorProject = editing
+            }
+            editorFlow.isPresented = editing != nil
         }
         .sheet(item: $groupName) { request in
             GroupNameSheet(request: request, host: host, space: scene.shownSpace(in: host.store.sidebar))
@@ -654,9 +663,8 @@ struct SidebarView: View {
             .accessibilityIdentifier("group-menu-delete")
     }
 
-    /// Closes Rename Project / New Group / Rename Group once the project or group it names is gone.
+    /// Closes New Group / Rename Group once the project or group it names is gone.
     private func dropStalePresentations(_ targets: SidebarPresentationTargets) {
-        if let project = renamingProject, !targets.projects.contains(project.id) { renamingProject = nil }
         if let request = groupName, request.isStale(groups: targets.groups, projects: targets.projects) { groupName = nil }
     }
 
@@ -754,7 +762,7 @@ struct SidebarView: View {
             section: section, store: host.store, icons: host.projectIcons, scene: scene,
             onNewSession: { scene.requestNewSession(in: section.id) },
             onToggleCollapse: { setProject(section.id, collapsed: !section.isCollapsed) },
-            showsPopover: tintBinding(section.id),
+            showsPopover: editorBinding(section.id),
             menu: { headerMenu(section) },
             popover: { headerPopover(section) }
         )
@@ -805,15 +813,14 @@ struct SidebarView: View {
         Button("New Session…") { scene.requestNewSession(in: section.id) }
             .accessibilityIdentifier("project-menu-new-session")
         if let project {
-            Button("Rename Project…") { renamingProject = project }
-                .accessibilityIdentifier("project-menu-rename")
+            Button("Edit Project…") { scene.editingProject = project.id }
+                .accessibilityIdentifier("project-menu-edit")
         }
         Divider()
         moveToGroupMenu(section.id, layout: store.sidebar)
         moveToSpaceMenu(.project(section.id))
         Button("Project Settings…") { scene.showProjectPage(section.id, tab: .settings) }
             .accessibilityIdentifier("project-settings-\(section.name)")
-        Button("Tint…") { scene.tintProject = section.id }
         if let project, AccountPickerModel.offersChoice(
             accounts: ProviderAccounts.accounts(for: ProviderAccounts.provider(of: project), in: store.accounts),
             projectDefault: project.defaultAccountID,
@@ -845,7 +852,7 @@ struct SidebarView: View {
     @ViewBuilder
     private func headerPopover(_ section: SidebarModel.ProjectSection) -> some View {
         if let project = host.store.projects.first(where: { $0.id == section.id }) {
-            TintPopover(project: project, scene: scene, host: host)
+            ProjectEditor(project: project, scene: scene, host: host, flow: editorFlow) { scene.editingProject = project.id }
         }
     }
 
@@ -968,8 +975,8 @@ struct SidebarView: View {
         }
     }
 
-    private func tintBinding(_ id: ProjectID) -> Binding<Bool> {
-        Binding(get: { scene.tintProject == id }, set: { if !$0 { scene.tintProject = nil } })
+    private func editorBinding(_ id: ProjectID) -> Binding<Bool> {
+        Binding(get: { scene.editingProject == id }, set: { if !$0 { scene.editingProject = nil } })
     }
 }
 

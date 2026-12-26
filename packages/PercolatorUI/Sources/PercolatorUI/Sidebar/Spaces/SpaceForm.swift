@@ -30,18 +30,22 @@ public enum SpaceForm {
         GroupNameRules.problem(name, existing: layout.spaces.filter { $0.id != request.space?.id }.map(\.name))
     }
 
-    /// The inline message; an empty name says nothing until the field was edited.
-    public static func message(for problem: GroupNameRules.Problem?, edited: Bool) -> String? {
+    /// The inline message; an empty name says nothing, the disabled button is enough.
+    public static func message(for problem: GroupNameRules.Problem?) -> String? {
         switch problem {
-        case .empty: edited ? String(localized: "Enter a name for the space.", bundle: #bundle) : nil
         case .duplicate: String(localized: "A space with this name already exists.", bundle: #bundle)
-        case nil: nil
+        case .empty, nil: nil
         }
     }
 
-    /// A new space's colour: the first one no other space has, else blue.
+    /// The colours offered: a daemon before 247 keeps only the named ones (`custom` = any colour, #1583).
+    public static func palette(custom: Bool) -> [String] {
+        ProjectTint.presets.map(\.hex).filter { hex in custom || SpaceColor.named.contains { $0.hex == hex } }
+    }
+
+    /// A new space's colour: the first named one no other space has, else blue.
     public static func suggestedColor(in layout: SidebarLayout) -> SpaceColor {
-        SpaceColor.allCases.first { color in !layout.spaces.contains { $0.color == color } } ?? .blue
+        SpaceColor.named.first { color in !layout.spaces.contains { $0.color == color } } ?? .blue
     }
 
     /// Creates the space or sends what changed of it (nothing changed: nothing is sent). The new space's id, nil for an

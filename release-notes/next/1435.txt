@@ -1,0 +1,1 @@
+INTERNAL: ADR 0066: sessions remember the work item they were started on. (#1435)

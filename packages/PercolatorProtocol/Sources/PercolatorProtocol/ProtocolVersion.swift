@@ -382,7 +382,9 @@ public enum ProtocolVersion {
     /// 239: how work lands (#1598, ADR 0065): `ProjectSettingKey.landingMethod|landingWhen` (`.string`), `LandingMethod`,
     ///      `MergeQueueConsentRequest.asksMethod`, `method` and `shares` on `MergeQueueConsentAnswerParams`, `method` and `when` on
     ///      `MergeQueueCommands` (all optional), the landing failure kind `method` (an older client reads `unknown`)
-    public static let current = 239
+    /// 240: the merge queue's jobs in the build queue (#1609): `mergeQueue` (`SlotMergeQueueCheck`, optional, lossy) on
+    ///      `SlotJob`, `SlotTimelineMeta` and `SlotTimelineSummary`
+    public static let current = 240
     /// The first version whose projects say how their work lands (#1598, ADR 0065).
     public static let landing = 239
     /// The first version whose daemon has a merge queue (#1591).

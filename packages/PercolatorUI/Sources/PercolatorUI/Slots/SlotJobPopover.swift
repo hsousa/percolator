@@ -15,19 +15,22 @@ public struct SlotJobPopover: View {
     private let onOpenJob: (String) -> Void
     private let onOpenReport: ((String) -> Void)?
     private let waitReason: @MainActor () -> SlotWaitReason?
+    private let sessionName: (SessionID) -> String?
     private let width: CGFloat
     @State private var model: SlotJobWindowModel?
 
     /// `registry` nil: the host is gone (the unavailable state). `onOpenJob` opens a parent or child run's window;
-    /// `onOpenReport` and `waitReason` as `SlotJobDetailView`'s.
+    /// `onOpenReport`, `sessionName` and `waitReason` as `SlotJobDetailView`'s.
     public init(
         id: SlotJobWindowID, registry: SlotTimelineRegistry?, source: @escaping @MainActor () -> (any SlotTimelineSource)?,
         onOpenWindow: @escaping () -> Void, onShowSession: (() -> Void)?, onOpenJob: @escaping (String) -> Void,
-        onOpenReport: ((String) -> Void)?, waitReason: @escaping @MainActor () -> SlotWaitReason? = { nil },
+        onOpenReport: ((String) -> Void)?, sessionName: @escaping (SessionID) -> String?,
+        waitReason: @escaping @MainActor () -> SlotWaitReason? = { nil },
         width: CGFloat = ContentWidth.slotJobPopover
     ) {
         self.width = width
         self.waitReason = waitReason
+        self.sessionName = sessionName
         self.id = id
         self.registry = registry
         self.source = source
@@ -58,7 +61,8 @@ public struct SlotJobPopover: View {
     @ViewBuilder private var content: some View {
         if let timeline = model?.timeline {
             SlotJobDetailView(
-                timeline: timeline, children: model?.children ?? [], onOpenJob: onOpenJob, onOpenReport: onOpenReport, waitReason: waitReason)
+                timeline: timeline, children: model?.children ?? [], onOpenJob: onOpenJob, onOpenReport: onOpenReport,
+                sessionName: sessionName, waitReason: waitReason)
         } else if model?.isHostMissing == true {
             ContentUnavailableView {
                 Label(String(localized: "Host Unavailable", bundle: #bundle), systemImage: "network.slash")

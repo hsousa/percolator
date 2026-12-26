@@ -120,7 +120,7 @@ public struct SlotQueueList: View {
     }
 
     private func row(_ entry: SlotQueueEntry, now: Date) -> some View {
-        let presentation = SlotJobPresentation(entry: entry, sessionName: entry.job.sessionID.flatMap(sessionName), now: now)
+        let presentation = SlotJobPresentation(entry: entry, sessionName: entry.job.namingSessionID.flatMap(sessionName), now: now)
         let finished = entry.finish != nil
         return SlotQueueRow(
             job: entry.job, presentation: presentation, tile: projectTile(entry.job),

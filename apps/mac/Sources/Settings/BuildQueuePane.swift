@@ -51,7 +51,7 @@ struct BuildQueuePane: View {
             }
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 ForEach(recent.runs) { run in
-                    SlotRecentRunRow(SlotRecentRunPresentation(run: run, now: context.date)) {
+                    SlotRecentRunRow(SlotRecentRunPresentation(run: run, sessionName: { host.store.session($0)?.name }, now: context.date)) {
                         app.openSlotJob(SlotJobWindowID(host: host.ref, jobID: run.jobID))
                     }
                     .id(run.jobID)

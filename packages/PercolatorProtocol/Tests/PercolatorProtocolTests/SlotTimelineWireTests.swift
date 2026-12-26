@@ -116,11 +116,19 @@ import Testing
             at: Self.at, kind: "k", message: "m", output: "captured", name: "n", result: "r", suite: true, path: "/x", exit: 1, seconds: 1
         )
         #expect(try keys(SlotFollowParams(jobID: "a:1")) == pinned["SlotFollowParams"])
-        #expect(try keys(Self.meta) == pinned["SlotTimelineMeta"])
+        let check = SlotMergeQueueCheck(projectID: ProjectID(host: HostID(rawValue: "h"), local: "p"))
+        var meta = Self.meta
+        meta.mergeQueue = check
+        #expect(try keys(meta) == pinned["SlotTimelineMeta"])
+        #expect(try decode(SlotTimelineMeta.self, String(decoding: PercolatorJSON.encoder().encode(meta), as: UTF8.self)) == meta)
         #expect(try keys(event) == pinned["SlotTimelineEvent"])
         #expect(try keys(Self.snapshot.samples[0]) == pinned["SlotTimelineSample"])
         #expect(try keys(Self.snapshot) == pinned["SlotTimelineSnapshot"])
         #expect(try keys(Self.delta) == pinned["SlotTimelineDelta"])
-        #expect(try keys(Self.summary) == pinned["SlotTimelineSummary"])
+        var summary = Self.summary
+        summary.mergeQueue = check
+        #expect(try keys(summary) == pinned["SlotTimelineSummary"])
+        #expect(try decode(SlotTimelineSummary.self, #"{"jobID":"a:1","mergeQueue":{"projectID":"h:p"}}"#).mergeQueue == check)
+        #expect(try decode(SlotTimelineSummary.self, #"{"jobID":"a:1","mergeQueue":7}"#).mergeQueue == nil)
     }
 }

@@ -236,6 +236,10 @@ import Testing
         let landed = try #require(await queue.entry(entry.id, in: rig.project.id))
         #expect(landed.state == .landed && landed.shown.startedAt == rig.date.value)
         #expect(landed.startedAt == rig.date.value.addingTimeInterval(-3600))
+        // Its builds before the pause are still its own (#1609).
+        let span = MergeQueueLandingSpan(
+            projectID: rig.project.id, sessionID: entry.sessionID, start: rig.date.value.addingTimeInterval(-3600), end: landed.finishedAt)
+        #expect(await queue.landingSpans() == [span])
     }
 
     // MARK: Time

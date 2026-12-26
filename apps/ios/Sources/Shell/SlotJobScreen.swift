@@ -21,6 +21,7 @@ struct SlotJobScreen: View {
             if let timeline = model?.timeline {
                 SlotJobDetailView(
                     timeline: timeline, children: model?.children ?? [], onOpenJob: openJob, onOpenReport: nil,
+                    sessionName: { [store = scope.store] in store.session($0)?.name },
                     waitReason: { [slots = scope.slots, jobID] in SlotWaitReason.of(jobID: jobID, in: slots.shown) })
             } else {
                 Color.clear

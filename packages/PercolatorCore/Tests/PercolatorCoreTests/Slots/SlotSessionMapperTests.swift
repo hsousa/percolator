@@ -70,6 +70,57 @@ import Testing
         #expect(snapshot.jobs.map(\.outsideAgents) == [nil, true])
     }
 
+    @Test func theMergeQueuesJobsNameTheSessionBeingLanded() throws {
+        // #1609: by the queue's worktree; the job stays no session's.
+        let root = FileManager.default.temporaryDirectory.appending(path: "slot-merge-queue-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root.appending(path: "p/queue-2"), withIntermediateDirectories: true)
+        let path = root.canonicalized.appending(path: "p/queue-2").path
+        let session = Self.session("s", Self.worktree("\(Self.root)/.worktrees/a"))
+        func landing(_ id: String, _ local: String, _ state: QueuedLanding.State) -> QueuedLanding {
+            QueuedLanding(
+                id: id, sessionID: SessionID(host: Self.host, local: local), commit: "c", state: state,
+                submittedAt: Date(timeIntervalSince1970: 1_000))
+        }
+        func jobs(_ entries: [QueuedLanding]) -> [SlotJob] {
+            let queue = ProjectMergeQueue(projectID: Self.project.id, entries: entries)
+            return SlotSessionMapper.map(
+                Self.store([Self.pool("xcode", budget: 1, running: [Self.ticket(1, worktree: path, admitted: true)],
+                                      waiting: [Self.ticket(2, worktree: path), Self.ticket(3, worktree: "\(Self.root)/.worktrees/a")])]),
+                sessions: [session], projects: [Self.project],
+                mergeQueue: { SlotSessionMapper.mergeQueueCheck($0, queues: [queue], root: root) }, caseInsensitive: { _ in false }
+            ).jobs
+        }
+        let checking = jobs([landing("1", "s", .verifying), landing("2", "other", .waiting)])
+        let mark = SlotMergeQueueCheck(projectID: Self.project.id, sessionID: session.id)
+        #expect(checking.map(\.mergeQueue) == [mark, mark, nil])
+        #expect(checking.map(\.sessionID) == [nil, nil, session.id])
+        let target = SlotMergeQueueCheck(projectID: Self.project.id)
+        #expect(jobs([landing("2", "other", .waiting)]).map(\.mergeQueue) == [target, target, nil], "the target branch alone")
+    }
+
+    @Test func aPastMergeQueueRunNamesTheSessionLandedThen() {
+        let root = URL(fileURLWithPath: "/nonexistent-percolator-merge-queue", isDirectory: true)
+        func at(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: seconds) }
+        func span(_ local: String, _ start: TimeInterval, _ end: TimeInterval?) -> MergeQueueLandingSpan {
+            MergeQueueLandingSpan(projectID: Self.project.id, sessionID: SessionID(host: Self.host, local: local), start: at(start), end: end.map(at))
+        }
+        let queue = ProjectMergeQueue(projectID: Self.project.id)
+        // "paused" began first, was paused while "b" landed, and runs again.
+        let landings = [span("a", 100, 150), span("paused", 200, nil), span("b", 220, 250)]
+        func check(_ path: String, _ seconds: TimeInterval?) -> SlotMergeQueueCheck? {
+            SlotSessionMapper.mergeQueueCheck(path, startedAt: seconds.map(at), landings: landings, queues: [queue], root: root)
+        }
+        let folder = root.canonicalized.appending(path: "p").path
+        #expect([120, 210, 230, 300].map { check("\(folder)/queue", $0)?.sessionID?.local } == ["a", "paused", "b", "paused"])
+        #expect(check("\(folder)/queue-2", 120)?.sessionID?.local == "a", "a worktree since removed")
+        let target = SlotMergeQueueCheck(projectID: Self.project.id)
+        #expect(check("\(folder)/queue", 170) == target, "the target branch alone")
+        #expect(check("\(folder)/queue", nil) == target)
+        #expect(check("\(folder)/logs", 120) == nil)
+        #expect(check("/elsewhere/p/queue", 120) == nil)
+    }
+
     @Test func eachJobCarriesTheToolCallMatchedToIt() {
         // #1101: the matcher's ids by job id; a job without one (a terminal's) carries none.
         let wt = Self.session("wt", Self.worktree("\(Self.root)/.worktrees/a"))

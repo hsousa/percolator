@@ -62,6 +62,24 @@ public struct SlotFolderWait: Codable, Hashable, Sendable {
     }
 }
 
+/// Marks a job as one of a project's merge queue: it runs in the queue's own worktree, which is no session's (240, #1609).
+public struct SlotMergeQueueCheck: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    /// The session whose work is being landed; nil: the target branch alone, or unknown.
+    public var sessionID: SessionID?
+
+    public init(projectID: ProjectID, sessionID: SessionID? = nil) {
+        self.projectID = projectID
+        self.sessionID = sessionID
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        projectID = try container.decode(ProjectID.self, forKey: .projectID)
+        sessionID = (try? container.decodeIfPresent(SessionID.self, forKey: .sessionID)) ?? nil
+    }
+}
+
 /// Added in 46 (#192).
 public struct SlotJob: Codable, Hashable, Sendable, Identifiable {
     /// `<pool>:<seq>`.
@@ -92,12 +110,16 @@ public struct SlotJob: Codable, Hashable, Sendable, Identifiable {
     /// another tool's job): clients never put it on an agent's call. Only `true` kept (anything else nil, omitted); nil
     /// from older daemons or when unknown (157, #1110).
     public var outsideAgents: Bool?
+    /// Set on the merge queue's own jobs, whose `sessionID` is nil: only names them, never a session's job (no chip, no Run
+    /// Next). nil from older daemons or when malformed (240, #1609).
+    public var mergeQueue: SlotMergeQueueCheck?
 
     public init(
         id: String, pool: String, weight: Int, state: SlotJobState, position: Int? = nil,
         project: String, worktree: String, sessionID: SessionID? = nil,
         label: String, command: String, enqueuedAt: Date, admittedAt: Date? = nil, memoryWait: SlotMemoryPressure? = nil,
-        folderWait: SlotFolderWait? = nil, toolUseID: String? = nil, outsideAgents: Bool? = nil
+        folderWait: SlotFolderWait? = nil, toolUseID: String? = nil, outsideAgents: Bool? = nil,
+        mergeQueue: SlotMergeQueueCheck? = nil
     ) {
         self.id = id
         self.pool = pool
@@ -115,6 +137,7 @@ public struct SlotJob: Codable, Hashable, Sendable, Identifiable {
         self.folderWait = folderWait
         self.toolUseID = toolUseID
         self.outsideAgents = outsideAgents == true ? true : nil
+        self.mergeQueue = mergeQueue
     }
 
     public init(from decoder: any Decoder) throws {
@@ -135,6 +158,7 @@ public struct SlotJob: Codable, Hashable, Sendable, Identifiable {
         folderWait = try? container.decodeIfPresent(SlotFolderWait.self, forKey: .folderWait)
         toolUseID = (try? container.decodeIfPresent(String.self, forKey: .toolUseID)).flatMap { $0.isEmpty ? nil : $0 }
         outsideAgents = (try? container.decodeIfPresent(Bool.self, forKey: .outsideAgents)) == true ? true : nil
+        mergeQueue = (try? container.decodeIfPresent(SlotMergeQueueCheck.self, forKey: .mergeQueue)) ?? nil
     }
 }
 

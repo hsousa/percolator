@@ -145,11 +145,12 @@ public struct SlotJobPresentation: Equatable, Sendable, Identifiable {
 
     public let id: String
     /// The session's name; without one (a CLI run in a checkout, a session this client doesn't know) the worktree's
-    /// folder name, else the project.
+    /// folder name, else the project. The merge queue's: the name of the session being landed, else "Merge queue" (#1609).
     public let title: String
     /// `11m`: running since admission, waiting since enqueue, finished: how long it ran (frozen).
     public let elapsed: String
-    /// The label (else the command) with the project's package prefix stripped (`test Core (scoped)`).
+    /// The label (else the command) with the project's package prefix stripped (`test Core (scoped)`); after `Merge queue ·`
+    /// when the title is the session being landed.
     public let lane: String
     public let state: State
     /// The row's glyph: `State.symbol`, a memory chip for a job only the memory gate holds (#696).
@@ -164,13 +165,14 @@ public struct SlotJobPresentation: Equatable, Sendable, Identifiable {
         self.init(entry: SlotQueueEntry(job: job), sessionName: sessionName, now: now)
     }
 
-    /// `sessionName`: the name of the job's session, nil when there is none or it is unknown.
+    /// `sessionName`: the name of the job's `namingSessionID`, nil when there is none or it is unknown.
     public init(entry: SlotQueueEntry, sessionName: String?, now: Date) {
         let job = entry.job
         id = job.id
         title = Self.title(job, sessionName: sessionName)
+        let mark = job.mergeQueue != nil && title != Self.mergeQueueTitle ? Self.mergeQueueTitle : nil
         let fullLane = job.lane
-        lane = SlotLaneText.short(fullLane, project: job.project)
+        lane = [mark, SlotLaneText.short(fullLane, project: job.project)].compactMap(\.self).joined(separator: " · ")
         canRunNext = entry.finish == nil && job.state == .waiting && job.sessionID != nil
         let admitted = job.admittedAt ?? job.enqueuedAt
         let phrase: String
@@ -203,14 +205,25 @@ public struct SlotJobPresentation: Equatable, Sendable, Identifiable {
         }
         symbol = state == .waiting ? SlotChipPresentation.waitSymbol(job) ?? state.symbol : state.symbol
         let multiplier = job.weight > 1 ? "×\(job.weight)" : nil
-        accessibilityLabel = [title, job.project, fullLane, SlotPoolPresentation.displayName(forPool: job.pool), multiplier, phrase]
+        accessibilityLabel = [title, mark, job.project, fullLane, SlotPoolPresentation.displayName(forPool: job.pool), multiplier, phrase]
             .compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
-    /// What names a job to people (its row, the stop confirmation): the session's name, else the folder's.
+    /// Where a run ran, for its details and Recent runs: `project · worktree folder`, or `project · Merge queue · session being
+    /// landed` (#1609).
+    static func place(project: String, worktree: String, mergeQueue: SlotMergeQueueCheck?, sessionName: String?) -> [String] {
+        let folder = mergeQueue == nil ? [(worktree as NSString).lastPathComponent] : [mergeQueueTitle, sessionName ?? ""]
+        return ([project] + folder).filter { !$0.isEmpty }
+    }
+
+    private static var mergeQueueTitle: String { String(localized: "Merge queue", bundle: #bundle) }
+
+    /// What names a job to people (its row, the stop confirmation): the session's name, else the folder's (the merge queue's
+    /// worktree has none worth showing). `sessionName` as `init`'s.
     public static func title(_ job: SlotJob, sessionName: String?) -> String {
         let name = sessionName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return name.isEmpty ? job.folderName : name
+        guard name.isEmpty else { return name }
+        return job.mergeQueue == nil ? job.folderName : mergeQueueTitle
     }
 }
 

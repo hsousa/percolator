@@ -73,7 +73,7 @@ public struct SlotJobDetail: Equatable, Sendable {
     public let poolTag: String?
     /// `×N` when the job takes more than one slot.
     public let multiplier: String?
-    /// `project · worktree folder`, nil without meta.
+    /// `project · worktree folder` (`SlotJobPresentation.place`), nil without meta.
     public let location: String?
     /// Time queued before admission (to now while waiting).
     public let waited: String?
@@ -95,13 +95,13 @@ public struct SlotJobDetail: Equatable, Sendable {
 
     public init(
         jobID: String, phase: SlotTimeline.Phase, meta: SlotTimelineMeta?, events: [SlotTimelineEvent], linesSkipped: Bool,
-        exit: Int32?, now: Date, waitReason: SlotWaitReason? = nil
+        exit: Int32?, now: Date, waitReason: SlotWaitReason? = nil, sessionName: (SessionID) -> String? = { _ in nil }
     ) {
         self.jobID = jobID
         title = Self.title(jobID: jobID, meta: meta)
         poolTag = meta.map { SlotPoolPresentation.displayName(forPool: $0.pool) }
         multiplier = meta.flatMap { $0.weight > 1 ? "×\($0.weight)" : nil }
-        location = meta.flatMap(Self.location)
+        location = meta.flatMap { Self.location($0, sessionName: sessionName) }
         parentJobID = meta?.parent.flatMap(SlotTimelineID.jobID(timelineID:))
 
         let admitted = events.first { $0.kind == "admitted" }
@@ -215,9 +215,10 @@ public struct SlotJobDetail: Equatable, Sendable {
         }
     }
 
-    private static func location(_ meta: SlotTimelineMeta) -> String? {
-        let folder = (meta.worktree as NSString).lastPathComponent
-        let parts = [meta.project, folder].filter { !$0.isEmpty }
+    private static func location(_ meta: SlotTimelineMeta, sessionName: (SessionID) -> String?) -> String? {
+        let parts = SlotJobPresentation.place(
+            project: meta.project, worktree: meta.worktree, mergeQueue: meta.mergeQueue,
+            sessionName: meta.mergeQueue?.sessionID.flatMap(sessionName))
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 

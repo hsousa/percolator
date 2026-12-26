@@ -33,8 +33,10 @@ final class SlotTimelineFollow: @unchecked Sendable {
     /// Starts the stream and reads its snapshot: `notFound` when xcslot has no timeline for the job, `internalError` when
     /// it can't be started or answers anything else.
     /// - Parameter jobID: the id the client asked for: every answer and push carries it, however xcslot spells it.
+    /// - Parameter mergeQueue: the mark of a merge queue's run (#1609).
     static func open(
-        jobID: String, clock: any Clock<Duration>, backoff: [Duration], start: @escaping Start, onStop: @escaping @Sendable () -> Void
+        jobID: String, clock: any Clock<Duration>, backoff: [Duration], start: @escaping Start, onStop: @escaping @Sendable () -> Void,
+        mergeQueue: @Sendable (SlotTimelineMeta) async -> SlotMergeQueueCheck? = { _ in nil }
     ) async throws -> SlotTimelineFollow {
         let child: SlotWatchChild
         do {
@@ -50,8 +52,11 @@ final class SlotTimelineFollow: @unchecked Sendable {
             }
             switch SlotsFollowLine.decode(line) {
             case .snapshot(let snapshot):
+                var wire = Self.wire(snapshot)
+                wire.jobID = jobID
+                if let meta = wire.meta { wire.meta?.mergeQueue = await mergeQueue(meta) }
                 return SlotTimelineFollow(
-                    jobID: jobID, snapshot: snapshot, child: child, lines: lines, start: start, clock: clock, backoff: backoff, onStop: onStop
+                    wire: wire, cursor: snapshot.cursor, child: child, lines: lines, start: start, clock: clock, backoff: backoff, onStop: onStop
                 )
             case .other:
                 continue
@@ -67,19 +72,17 @@ final class SlotTimelineFollow: @unchecked Sendable {
     }
 
     private init(
-        jobID: String, snapshot: SlotsTimelineSnapshot, child: SlotWatchChild, lines: AsyncStream<String>.Iterator, start: @escaping Start,
+        wire: SlotTimelineSnapshot, cursor: String, child: SlotWatchChild, lines: AsyncStream<String>.Iterator, start: @escaping Start,
         clock: any Clock<Duration>, backoff: [Duration], onStop: @escaping @Sendable () -> Void
     ) {
-        var wire = Self.wire(snapshot)
-        wire.jobID = jobID
-        self.snapshot = wire
+        snapshot = wire
         self.lines = lines
         self.start = start
         self.clock = clock
         self.backoff = backoff
         self.onStop = onStop
-        cursor = snapshot.cursor
-        ended = snapshot.ended
+        self.cursor = cursor
+        ended = wire.ended
         state.withLock { $0.child = child }
         if ended { stop() }
     }

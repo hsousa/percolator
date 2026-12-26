@@ -225,6 +225,39 @@ import Testing
         #expect(SlotJobPresentation.title(Self.job("xcode:1", state: .running), sessionName: nil) == "snt-1")
     }
 
+    @Test func aMergeQueueJobIsNamedAfterTheSessionBeingLandedAndMarked() {
+        // #1609: never by its worktree's folder, "queue".
+        var job = Self.job("xcode:1", state: .waiting, worktree: "/m/p/queue", session: nil)
+        let host = HostID(rawValue: "h")
+        job.mergeQueue = SlotMergeQueueCheck(projectID: ProjectID(host: host, local: "p"), sessionID: SessionID(host: host, local: "s"))
+        #expect(job.namingSessionID == job.mergeQueue?.sessionID)
+        let landing = SlotJobPresentation(job: job, sessionName: "Add Ambience", now: Self.now)
+        #expect(landing.title == "Add Ambience")
+        #expect(landing.lane == "Merge queue · build")
+        #expect(landing.accessibilityLabel.hasPrefix("Add Ambience, Merge queue, snout, build, "))
+        #expect(!landing.canRunNext)
+        // The target alone, or a session this client doesn't know.
+        let target = SlotJobPresentation(job: job, sessionName: nil, now: Self.now)
+        #expect(target.title == "Merge queue")
+        #expect(target.lane == "build")
+        #expect(SlotJobPresentation.title(job, sessionName: nil) == "Merge queue")
+    }
+
+    @Test func aMergeQueueRunsPlaceNamesTheLandingNotItsFolder() {
+        // #1609: job details and Recent runs.
+        let host = HostID(rawValue: "h")
+        let session = SessionID(host: host, local: "s")
+        let check = SlotMergeQueueCheck(projectID: ProjectID(host: host, local: "p"), sessionID: session)
+        let names = { (id: SessionID) in id == session ? "Add Ambience" : nil }
+        let run = SlotTimelineSummary(jobID: "xcode:1", pool: "xcode", project: "snout", worktree: "/m/p/queue", ended: true, exit: 0, mergeQueue: check)
+        #expect(SlotRecentRunPresentation(run: run, sessionName: names, now: Self.now).detail == "snout · Merge queue · Add Ambience · Xcode")
+        #expect(SlotRecentRunPresentation(run: run, sessionName: { _ in nil }, now: Self.now).detail == "snout · Merge queue · Xcode")
+        let meta = SlotTimelineMeta(pool: "xcode", seq: 1, pid: 1, project: "snout", worktree: "/m/p/queue", mergeQueue: check)
+        let detail = SlotJobDetail(
+            jobID: "xcode:1", phase: .live, meta: meta, events: [], linesSkipped: false, exit: nil, now: Self.now, sessionName: names)
+        #expect(detail.location == "snout · Merge queue · Add Ambience")
+    }
+
     // MARK: Lanes
 
     @Test func theLaneDropsTheProjectsPackagePrefixSoTheDistinguishingPartSurvives() {

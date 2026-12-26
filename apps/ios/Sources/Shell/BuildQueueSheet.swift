@@ -82,7 +82,7 @@ struct BuildQueueSheet: View {
             Button("Cancel", role: .cancel) {}
                 .accessibilityIdentifier("slots-stop-cancel")
         } message: { job in
-            let name = SlotJobPresentation.title(job, sessionName: job.sessionID.flatMap { scope.store.session($0)?.name })
+            let name = SlotJobPresentation.title(job, sessionName: job.namingSessionID.flatMap { scope.store.session($0)?.name })
             Text("\(name) · \(job.shortLabel). Its build or test run is stopped.")
         }
         .alert("Couldn’t do that", isPresented: Binding(get: { alert.message != nil }, set: { if !$0 { alert.message = nil } })) {
@@ -235,7 +235,8 @@ struct BuildQueueSheet: View {
             // The clock inside each row: a TimelineView around the ForEach would be ONE List cell holding every run.
             ForEach(recent.runs) { run in
                 TimelineView(.periodic(from: .now, by: 30)) { context in
-                    SlotRecentRunRow(SlotRecentRunPresentation(run: run, now: context.date)) { path.append(.job(run.jobID)) }
+                    let row = SlotRecentRunPresentation(run: run, sessionName: { scope.store.session($0)?.name }, now: context.date)
+                    SlotRecentRunRow(row) { path.append(.job(run.jobID)) }
                 }
             }
         } header: {

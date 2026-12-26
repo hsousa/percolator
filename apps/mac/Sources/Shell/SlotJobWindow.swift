@@ -55,6 +55,7 @@ struct SlotJobWindow: View {
                 timeline: timeline, children: model.children,
                 onOpenJob: { [app, host = id.host] job in app.openSlotJob(SlotJobWindowID(host: host, jobID: job)) },
                 onOpenReport: id.host == .local && !app.options.isUITesting ? { path in Self.reveal(path) } : nil,
+                sessionName: { [store = app.scope(for: id.host)?.store] in store?.session($0)?.name },
                 waitReason: { [slots = app.scope(for: id.host)?.slots, job = id.jobID] in
                     slots.flatMap { SlotWaitReason.of(jobID: job, in: $0.snapshot) }
                 }

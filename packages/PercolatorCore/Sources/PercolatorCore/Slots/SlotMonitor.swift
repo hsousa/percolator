@@ -41,6 +41,10 @@ actor SlotMonitor: SlotSubscribing {
     /// The live agents' command calls and the process tree (#1101, `SlotCallMatcher`); no live agent = no tree read.
     private let calls: (@Sendable () async -> [AgentCommandCalls])?
     private let processTree: @Sendable () -> ProcessTree
+    /// Where the merge queues keep their worktrees (#1609); nil: their jobs aren't marked.
+    let mergeQueueRoot: URL?
+    /// When each landing ran: names past runs (`MergeQueue.landingSpans`).
+    private(set) var landings: @Sendable () async -> [MergeQueueLandingSpan] = { [] }
     let io = DispatchQueue(label: "percolator.slots.io")
     /// Respawn backoffs (watch, follow); tests inject a `ManualClock`.
     let clock: any Clock<Duration>
@@ -93,16 +97,18 @@ actor SlotMonitor: SlotSubscribing {
     /// - Parameter control: on-demand status, actions and timelines (default: `xcslot` per call).
     /// - Parameter timelineStream: `slots.follow`'s streams (default: `xcslot follow`).
     /// - Parameter calls: the live agents' command calls, matched to jobs through `processTree` (#1101).
+    /// - Parameter mergeQueueRoot: `PercolatorPaths.mergeQueueRoot`.
     init(
         environment: @escaping @Sendable () async -> [String: String], sessions: StateStore, xcslot: URL? = XcslotHelper.url,
         pollInterval: Duration = .seconds(2), clock: any Clock<Duration> = ContinuousClock(),
         watch: (any SlotStatusWatching)? = nil, control: (any SlotQueueControl)? = nil, timelineStream: (any SlotTimelineStreaming)? = nil,
         calls: (@Sendable () async -> [AgentCommandCalls])? = nil,
-        processTree: @escaping @Sendable () -> ProcessTree = ProcessTree.live
+        processTree: @escaping @Sendable () -> ProcessTree = ProcessTree.live, mergeQueueRoot: URL? = nil
     ) {
         self.source = environment
         self.calls = calls
         self.processTree = processTree
+        self.mergeQueueRoot = mergeQueueRoot
         self.sessions = sessions
         self.pollInterval = pollInterval
         self.clock = clock
@@ -110,6 +116,8 @@ actor SlotMonitor: SlotSubscribing {
         self.control = control ?? XcslotQueueControl(binary: xcslot)
         self.timelineStream = timelineStream ?? XcslotTimelineStream(binary: xcslot)
     }
+
+    func setLandings(_ landings: @escaping @Sendable () async -> [MergeQueueLandingSpan]) { self.landings = landings }
 
     /// Single-flight: concurrent first calls share one resolution.
     func environment() async -> [String: String] {
@@ -429,13 +437,17 @@ actor SlotMonitor: SlotSubscribing {
         }
         let agents = jobs.isEmpty ? [] : await calls?() ?? []
         let processTree = processTree
+        let mergeQueueRoot = mergeQueueRoot
         return (try? await onIO {
             // No live agent: no call to match nor to keep a terminal's job off (#1110), so no tree read.
             let tree = agents.isEmpty ? nil : processTree()
             let toolUseIDs = tree.map { SlotCallMatcher.toolUseIDs(jobs: jobs, agents: agents, tree: $0) } ?? [:]
             let outside = tree.map { SlotCallMatcher.outsideAgents(jobs: jobs, agents: agents, tree: $0) } ?? []
             return SlotSessionMapper.map(
-                status, sessions: state.sessions, projects: state.projects, toolUseIDs: toolUseIDs, outsideAgents: outside)
+                status, sessions: state.sessions, projects: state.projects, toolUseIDs: toolUseIDs, outsideAgents: outside,
+                mergeQueue: { path in
+                    mergeQueueRoot.flatMap { SlotSessionMapper.mergeQueueCheck(path, queues: state.mergeQueues, root: $0) }
+                })
         }) ?? SlotSnapshot(revision: 0, pools: [], jobs: [])
     }
 

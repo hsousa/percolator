@@ -15,16 +15,19 @@ public struct SlotJobDetailView: View {
     private let onOpenJob: (String) -> Void
     private let onOpenReport: ((String) -> Void)?
     private let waitReason: @MainActor () -> SlotWaitReason?
+    private let sessionName: (SessionID) -> String?
     @State private var width: CGFloat = 0
     @State private var pane = SlotJobDetailLayout.Pane.output
 
     /// `onOpenJob` opens another job's window (parent, child); `onOpenReport` opens a hang/stall report path (nil: the
     /// path is only shown, selectable: the report is on another Mac). `waitReason` reads the job's live
     /// reason from the queue snapshot (`SlotWaitReason.of`: memory #696, build folder #815).
+    /// `sessionName` names the session a merge queue's run is landing (#1609).
     public init(
         timeline: SlotTimeline, children: [SlotTimelineSummary], onOpenJob: @escaping (String) -> Void, onOpenReport: ((String) -> Void)?,
-        waitReason: @escaping @MainActor () -> SlotWaitReason? = { nil }
+        sessionName: @escaping (SessionID) -> String?, waitReason: @escaping @MainActor () -> SlotWaitReason? = { nil }
     ) {
+        self.sessionName = sessionName
         self.waitReason = waitReason
         self.timeline = timeline
         self.children = children
@@ -33,23 +36,24 @@ public struct SlotJobDetailView: View {
     }
 
     public var body: some View {
-        content(Self.detail(timeline, now: .now, waitReason: waitReason()))
+        content(detail(now: .now, waitReason: waitReason()))
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("slot-job-window")
     }
 
-    private static func detail(_ timeline: SlotTimeline, now: Date, waitReason: SlotWaitReason?) -> SlotJobDetail {
+    private func detail(now: Date, waitReason: SlotWaitReason?) -> SlotJobDetail {
         SlotJobDetail(
             jobID: timeline.jobID, phase: timeline.phase, meta: timeline.meta, events: timeline.events,
-            linesSkipped: timeline.linesSkipped, exit: timeline.exit, now: now, waitReason: waitReason)
+            linesSkipped: timeline.linesSkipped, exit: timeline.exit, now: now, waitReason: waitReason,
+            sessionName: sessionName)
     }
 
     private func content(_ detail: SlotJobDetail) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             // Only the header's durations move with the clock, and not once the run ended.
             TimelineView(.animation(minimumInterval: 1, paused: detail.isEnded)) { context in
-                SlotJobHeader(detail: detail.isEnded ? detail : Self.detail(timeline, now: context.date, waitReason: detail.waitReason))
+                SlotJobHeader(detail: detail.isEnded ? detail : self.detail(now: context.date, waitReason: detail.waitReason))
             }
             .padding(Spacing.l)
             SlotJobNotices(notices: detail.notices)

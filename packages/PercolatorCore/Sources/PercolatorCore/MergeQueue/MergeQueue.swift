@@ -744,7 +744,24 @@ actor MergeQueue {
     static func checkouts(in root: URL, of id: ProjectID) -> [String] {
         let folder = folder(id, in: root).canonicalized
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        return names.filter { $0 == "queue" || $0.hasPrefix("queue-") }.sorted().map { folder.appending(path: $0).path }
+        return names.filter(isCheckoutName).sorted().map { folder.appending(path: $0).path }
+    }
+
+    /// Every landing kept that ever ran (#1609).
+    func landingSpans() -> [MergeQueueLandingSpan] {
+        queues.flatMap { id, queue in
+            queue.entries.compactMap { entry in
+                entry.startedAt.map { MergeQueueLandingSpan(projectID: id, sessionID: entry.sessionID, start: $0, end: entry.finishedAt) }
+            }
+        }
+    }
+
+    private static func isCheckoutName(_ name: String) -> Bool { name == "queue" || name.hasPrefix("queue-") }
+
+    /// Whether a canonical path is (or was, before its removal) one of a project's worktrees under `root`. Blocking.
+    static func isCheckout(_ path: String, in root: URL, of id: ProjectID) -> Bool {
+        let url = URL(fileURLWithPath: path)
+        return isCheckoutName(url.lastPathComponent) && url.deletingLastPathComponent().path == folder(id, in: root).canonicalized.path
     }
 
     /// Setup, verify and push logs of one entry (`target` for a check of the target branch).

@@ -21,13 +21,13 @@ public struct SlotProjectTile: Equatable, Sendable {
         self.image = image
     }
 
-    /// The job's session's project (`sessionProject`) when this client knows it, else the one project whose name matches
+    /// The job's session's project (`sessionProject`) or its merge queue's when this client knows it, else the one project whose name matches
     /// the job's (case ignored; a CLI run in a checkout has no session), else the default tile. `imageData` gives the
     /// host's bytes for an image icon's token.
     public static func resolve(
         job: SlotJob, sessionProject: ProjectID?, projects: [Project], imageData: (ProjectID, String) -> Data? = { _, _ in nil }
     ) -> SlotProjectTile {
-        let bySession = sessionProject.flatMap { id in projects.first { $0.id == id } }
+        let bySession = (sessionProject ?? job.mergeQueue?.projectID).flatMap { id in projects.first { $0.id == id } }
         let named = projects.filter { $0.name.caseInsensitiveCompare(job.project) == .orderedSame }
         guard let project = bySession ?? (named.count == 1 ? named[0] : nil) else {
             return SlotProjectTile(project: nil, name: job.project, icon: .default, tint: nil)

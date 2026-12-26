@@ -18,7 +18,7 @@ import Testing
     }
 
     @Test func aSucceededRun() {
-        let row = SlotRecentRunPresentation(run: Self.run(), now: Self.now)
+        let row = SlotRecentRunPresentation(run: Self.run(), sessionName: { _ in nil }, now: Self.now)
         #expect(row.title == "test")
         #expect(row.detail == "snout · snt-1 · Xcode")
         #expect(row.state == "Succeeded")
@@ -30,37 +30,37 @@ import Testing
     }
 
     @Test func aFailedRunSaysItsExit() {
-        let row = SlotRecentRunPresentation(run: Self.run(exit: 65), now: Self.now)
+        let row = SlotRecentRunPresentation(run: Self.run(exit: 65), sessionName: { _ in nil }, now: Self.now)
         #expect(row.state == "Failed · exit 65")
         #expect(row.isFailure)
         #expect(row.symbol == "xmark.circle")
     }
 
     @Test func aRunEndedWithoutAnExit() {
-        let row = SlotRecentRunPresentation(run: Self.run(exit: nil), now: Self.now)
+        let row = SlotRecentRunPresentation(run: Self.run(exit: nil), sessionName: { _ in nil }, now: Self.now)
         #expect(row.state == "Ended · no exit recorded")
         #expect(row.isFailure)
     }
 
     @Test func liveRunsAreRunningOrWaiting() {
-        let running = SlotRecentRunPresentation(run: Self.run(ended: false, exit: nil, endedAgo: nil), now: Self.now)
+        let running = SlotRecentRunPresentation(run: Self.run(ended: false, exit: nil, endedAgo: nil), sessionName: { _ in nil }, now: Self.now)
         #expect(running.state == "Running")
         #expect(running.when == "10m ago")
         #expect(running.symbol == "hammer")
-        let waiting = SlotRecentRunPresentation(run: Self.run(ended: false, exit: nil, started: nil, endedAgo: nil), now: Self.now)
+        let waiting = SlotRecentRunPresentation(run: Self.run(ended: false, exit: nil, started: nil, endedAgo: nil), sessionName: { _ in nil }, now: Self.now)
         #expect(waiting.state == "Waiting")
         #expect(waiting.when == "15m ago")
         #expect(waiting.symbol == "hourglass")
     }
 
     @Test func titlesFallBack() {
-        #expect(SlotRecentRunPresentation(run: Self.run(label: ""), now: Self.now).title == "xcodebuild test")
-        #expect(SlotRecentRunPresentation(run: Self.run(label: "", command: ""), now: Self.now).title == "xcode:7")
+        #expect(SlotRecentRunPresentation(run: Self.run(label: ""), sessionName: { _ in nil }, now: Self.now).title == "xcodebuild test")
+        #expect(SlotRecentRunPresentation(run: Self.run(label: "", command: ""), sessionName: { _ in nil }, now: Self.now).title == "xcode:7")
     }
 
     @Test func aRunWithoutDatesHasNoAge() {
         let bare = SlotTimelineSummary(jobID: "vm:1", pool: "vm", ended: true)
-        let row = SlotRecentRunPresentation(run: bare, now: Self.now)
+        let row = SlotRecentRunPresentation(run: bare, sessionName: { _ in nil }, now: Self.now)
         #expect(row.when == nil)
         #expect(row.detail == "VMs")
         #expect(row.accessibilityLabel == "vm:1, VMs, Ended · no exit recorded")

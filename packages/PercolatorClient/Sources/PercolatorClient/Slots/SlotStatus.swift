@@ -2,9 +2,14 @@ import Foundation
 import PercolatorProtocol
 
 extension SlotJob {
-    /// `project/<last path component of the worktree>`; the project alone when the worktree path has no component.
+    /// The session that names the job to people: its own, else the one the merge queue is landing (#1609).
+    public var namingSessionID: SessionID? { sessionID ?? mergeQueue?.sessionID }
+
+    /// `project/<last path component of the worktree>`; the project alone when the worktree path has no component, `project
+    /// merge queue` for one of the merge queue's.
     public var displayName: String {
-        hasFolder ? "\(project)/\(folderName)" : project
+        if mergeQueue != nil { return "\(project) merge queue" }
+        return hasFolder ? "\(project)/\(folderName)" : project
     }
 
     /// The worktree's last path component; the project when the path has none (`/`, empty).

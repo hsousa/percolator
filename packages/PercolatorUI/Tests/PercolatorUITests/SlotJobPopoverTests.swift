@@ -22,7 +22,7 @@ import Testing
     private func popover(registry: SlotTimelineRegistry?, source: FakeSlotTimelineSource) -> SlotJobPopover {
         SlotJobPopover(
             id: SlotJobWindowID(host: .local, jobID: M.job), registry: registry, source: { source }, onOpenWindow: {},
-            onShowSession: {}, onOpenJob: { _ in }, onOpenReport: nil)
+            onShowSession: {}, onOpenJob: { _ in }, onOpenReport: nil, sessionName: { _ in nil })
     }
 
     @Test func thePopoverFollowsItsJobWhileShownAndLetsGoWhenItCloses() async {

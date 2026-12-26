@@ -343,7 +343,7 @@ public final class Daemon: Sendable {
         let storeEnvironment: @Sendable () async -> [String: String] = {
             XcslotHome.applying(to: await ownEnvironment(), home: xcslotHome)
         }
-        let slots = await Self.makeSlots(environment: storeEnvironment, sessions: store, xcslot: xcslotBinary, agents: agents)
+        let slots = await Self.makeSlots(environment: storeEnvironment, sessions: store, xcslot: xcslotBinary, agents: agents, paths: paths)
         let simRegistry = simulatorRegistry ?? Self.makeSimRegistry(binary: xcslotBinary, environment: storeEnvironment, scripted: simctl != nil)
         let hostSettings = Self.makeHostSettings(
             paths: paths, loader: loader, slots: slots, store: store, agents: agents, probes: hostSettingsProbes,
@@ -526,6 +526,7 @@ public final class Daemon: Sendable {
         }
         let queue = MergeQueue(manager: manager, worktrees: WorktreeService(), database: database, paths: paths, host: host, registry: registry)
         await manager.setMergeQueue(queue.link)
+        await slots.setLandings { [weak queue] in await queue?.landingSpans() ?? [] }
         return queue
     }
 
@@ -876,9 +877,12 @@ public final class Daemon: Sendable {
     /// changes come from the bundled `xcslot watch` (none without one). Jobs are matched to the agents' calls (#1101).
     /// A turn's held `unread` waits on the session's queued or running build/test (#1366, `AgentSupervisor.liveSlotJob`).
     private static func makeSlots(
-        environment: @escaping @Sendable () async -> [String: String], sessions: StateStore, xcslot: URL?, agents: AgentSupervisor
+        environment: @escaping @Sendable () async -> [String: String], sessions: StateStore, xcslot: URL?, agents: AgentSupervisor,
+        paths: PercolatorPaths
     ) async -> SlotMonitor {
-        let slots = SlotMonitor(environment: environment, sessions: sessions, xcslot: xcslot, calls: { [weak agents] in await agents?.commandCalls() ?? [] })
+        let slots = SlotMonitor(
+            environment: environment, sessions: sessions, xcslot: xcslot, calls: { [weak agents] in await agents?.commandCalls() ?? [] },
+            mergeQueueRoot: paths.mergeQueueRoot)
         await agents.setLiveSlotJob { [weak slots] in await slots?.hasLiveJob(of: $0) ?? false }
         return slots
     }

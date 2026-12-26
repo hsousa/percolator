@@ -37,7 +37,8 @@ extension SlotMonitor {
         let follow = try await SlotTimelineFollow.open(
             jobID: jobID, clock: clock, backoff: Self.respawnBackoff,
             start: { after in try stream.follow(jobID: job, after: after, environment: environment) },
-            onStop: { follows.remove(id) }
+            onStop: { follows.remove(id) },
+            mergeQueue: { [weak self] meta in await self?.mergeQueueCheck(of: meta) }
         )
         if !follow.snapshot.ended { follows.add(id, follow) }
         // Stopped meanwhile (shutdown raced the start): end it now.
@@ -53,12 +54,27 @@ extension SlotMonitor {
             throw ProtocolError(code: .internalError, message: "Couldn't list timelines: xcslot's answer was unreadable")
         }
         let state = await sessions.snapshot
+        let root = mergeQueueRoot, landings = await landings()
         // Off `io`: the list never queues behind the queue's mapping.
         return await BlockingIO.runToCompletion {
             var list = document.timelines.map(SlotTimelineFollow.wire)
             let mapped = SlotSessionMapper.sessionIDs(for: Set(list.map(\.worktree)), sessions: state.sessions, projects: state.projects)
-            for index in list.indices { list[index].sessionID = mapped[list[index].worktree] }
+            for index in list.indices {
+                let run = list[index]
+                list[index].sessionID = mapped[run.worktree]
+                guard let root, mapped[run.worktree] == nil else { continue }
+                list[index].mergeQueue = SlotSessionMapper.mergeQueueCheck(
+                    run.worktree, startedAt: run.startedAt, landings: landings, queues: state.mergeQueues, root: root)
+            }
             return list
+        }
+    }
+
+    private func mergeQueueCheck(of meta: SlotTimelineMeta) async -> SlotMergeQueueCheck? {
+        guard let root = mergeQueueRoot else { return nil }
+        let queues = await sessions.snapshot.mergeQueues, landings = await landings()
+        return await BlockingIO.runToCompletion {
+            SlotSessionMapper.mergeQueueCheck(meta.worktree, startedAt: meta.startedAt, landings: landings, queues: queues, root: root)
         }
     }
 

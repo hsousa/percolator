@@ -20,10 +20,11 @@ enum SlotSessionMapper {
     /// (`memory`; `folder` -> the holder's job id, `outside` -> `outside:<pid>`; other kinds: none), never a client
     /// guess; `revision` 0 (the monitor numbers pushes). A VM run's test step (`testStepsOfVMRuns`) is no job of its own
     /// (#963); pool counts keep it. `toolUseIDs` (`SlotCallMatcher`, by job id) names each job's tool call (#1101);
-    /// `outsideAgents` the jobs no agent runs (#1110).
+    /// `outsideAgents` the jobs no agent runs (#1110); `mergeQueue` marks the jobs of the merge queue's worktrees, by
+    /// path (`mergeQueueCheck`, #1609): such a job has no session.
     static func map(
         _ status: SlotsStatus, sessions: [Session], projects: [Project], toolUseIDs: [String: String] = [:],
-        outsideAgents: Set<String> = [],
+        outsideAgents: Set<String> = [], mergeQueue: (String) -> SlotMergeQueueCheck? = { _ in nil },
         caseInsensitive: (String) -> Bool = { URL(fileURLWithPath: $0).isOnCaseInsensitiveVolume },
         isCheckoutRoot: (String) -> Bool = WorkspaceIdentity.isCheckoutRoot
     ) -> SlotSnapshot {
@@ -40,6 +41,7 @@ enum SlotSessionMapper {
                 var job = job(running, state: .running, position: nil, session: session)
                 job.toolUseID = toolUseIDs[job.id]
                 job.outsideAgents = outsideAgents.contains(job.id) ? true : nil
+                job.mergeQueue = session == nil ? mergeQueue(running.worktree) : nil
                 jobs.append(job)
             }
             for (index, queued) in pool.waiting.filter(isListed).enumerated() {
@@ -48,10 +50,33 @@ enum SlotSessionMapper {
                 (waiting.memoryWait, waiting.folderWait) = waits(queued.hold, pool: pool.name)
                 waiting.toolUseID = toolUseIDs[waiting.id]
                 waiting.outsideAgents = outsideAgents.contains(waiting.id) ? true : nil
+                waiting.mergeQueue = session == nil ? mergeQueue(queued.worktree) : nil
                 jobs.append(waiting)
             }
         }
         return SlotSnapshot(revision: 0, pools: pools, jobs: jobs)
+    }
+
+    /// The mark of a job in `worktree`, nil outside the merge queues' worktrees (under `root`). Its session is the one being
+    /// landed now, none for a check of the target branch alone. Blocking.
+    static func mergeQueueCheck(_ worktree: String, queues: [ProjectMergeQueue], root: URL) -> SlotMergeQueueCheck? {
+        guard let queue = queues.first(where: { MergeQueue.isCheckout(worktree, in: root, of: $0.projectID) }) else { return nil }
+        let landing = queue.entries.first { [.rebasing, .verifying, .pushing].contains($0.state) }
+        return SlotMergeQueueCheck(projectID: queue.projectID, sessionID: landing?.sessionID)
+    }
+
+    /// The mark of a run, over or not, that began at `date` (never its `enqueuedAt`, which a retry inherits from an abandoned
+    /// wait, maybe another session's): the landing under way then, the one that began last when a paused one encloses it.
+    /// Blocking.
+    static func mergeQueueCheck(
+        _ worktree: String, startedAt date: Date?, landings: [MergeQueueLandingSpan], queues: [ProjectMergeQueue], root: URL
+    ) -> SlotMergeQueueCheck? {
+        guard let queue = queues.first(where: { MergeQueue.isCheckout(worktree, in: root, of: $0.projectID) }) else { return nil }
+        let landing = date.flatMap { date in
+            landings.filter { $0.projectID == queue.projectID && $0.start <= date && date <= $0.end ?? .distantFuture }
+                .max { $0.start < $1.start }
+        }
+        return SlotMergeQueueCheck(projectID: queue.projectID, sessionID: landing?.sessionID)
     }
 
     /// The wire waits for xcslot's `hold`. An outside build (#1009) has no job: `outside:<pid>` matches none, so clients

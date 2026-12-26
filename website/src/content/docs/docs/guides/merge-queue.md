@@ -123,7 +123,7 @@ Archiving a session with work in the queue asks first. **Archive When Landed** k
 
 ## Write a verify command
 
-The verify command runs in your login shell, in the queue's worktree, with the rebased work checked out. How it exits decides what happens:
+The verify command runs in your login shell, in the queue's worktree, with the rebased work checked out. Builds and tests it puts in the [build queue](/percolator/docs/guides/build-queue/) show there under the name of the session being landed, marked **Merge queue**. How it exits decides what happens:
 
 | Exit code | What happens |
 | --- | --- |

@@ -39,7 +39,7 @@ A few details you may notice:
 
 The build queue card at the bottom of the sidebar counts what is running and waiting and the simulators that are booted, and names the first two running jobs. It appears while the queue has something to show.
 
-Click the card to open the whole queue. Point at a job to stop it or choose **Run next**. Click a job or a simulator to see its details beside the list, and click it again to hide them. Settings > Build queue > **Recent runs** lists finished runs.
+Click the card to open the whole queue. Point at a job to stop it or choose **Run next**. Click a job or a simulator to see its details beside the list, and click it again to hide them. Builds the merge queue runs to check work before landing it are marked **Merge queue** and named after the session being landed. Settings > Build queue > **Recent runs** lists finished runs.
 
 From a terminal that Percolator started, run:
 

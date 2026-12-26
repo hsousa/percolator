@@ -90,7 +90,7 @@ public struct BuildQueueCard<Popover: View>: View {
 
     /// A running job on one line: tile, name, age.
     private func row(_ job: SlotJob, now: Date) -> some View {
-        let presentation = SlotJobPresentation(job: job, sessionName: job.sessionID.flatMap(sessionName), now: now)
+        let presentation = SlotJobPresentation(job: job, sessionName: job.namingSessionID.flatMap(sessionName), now: now)
         let tile = projectTile(job)
         return HStack(spacing: Spacing.s) {
             ProjectTile(icon: tile.icon, tint: tile.tint, image: tile.image)

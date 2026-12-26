@@ -114,7 +114,7 @@ struct FooterBuildQueue: View {
                     .accessibilityIdentifier("slots-stop-cancel")
             } message: { job in
                 // Named as its row is (#596).
-                let name = SlotJobPresentation.title(job, sessionName: job.sessionID.flatMap(sessionName))
+                let name = SlotJobPresentation.title(job, sessionName: job.namingSessionID.flatMap(sessionName))
                 Text("\(name) · \(job.shortLabel). Its build or test run is stopped.")
             }
             .alert(
@@ -193,6 +193,7 @@ struct FooterBuildQueue: View {
             },
             onOpenJob: { [app] id in app.openSlotJob(SlotJobWindowID(host: ref, jobID: id)) },
             onOpenReport: ref == .local && !app.options.isUITesting ? { SlotJobWindow.reveal($0) } : nil,
+            sessionName: sessionName,
             waitReason: { [slots = model.slots] in SlotWaitReason.of(jobID: job.id, in: slots.shown) },
             width: BuildQueuePopoverMetrics.jobDetailWidth(room: room))
     }

@@ -7,7 +7,7 @@ public struct SlotRecentRunPresentation: Equatable, Sendable, Identifiable {
     public let id: String
     /// The label, else the command, else the job id.
     public let title: String
-    /// `project · worktree folder · pool`.
+    /// `project · worktree folder · pool` (`SlotJobPresentation.place`).
     public let detail: String
     /// Succeeded, Failed · exit N, Ended · no exit recorded, Running, Waiting.
     public let state: String
@@ -20,12 +20,14 @@ public struct SlotRecentRunPresentation: Equatable, Sendable, Identifiable {
     public var accessibilityID: String { "build-queue-run-\(id)" }
     public var accessibilityLabel: String { [title, detail, state, when].compactMap(\.self).joined(separator: ", ") }
 
-    public init(run: SlotTimelineSummary, now: Date) {
+    /// `sessionName`: the name of the session a merge queue's run was landing, nil when there is none or it is unknown.
+    public init(run: SlotTimelineSummary, sessionName: (SessionID) -> String?, now: Date) {
         id = run.jobID
         title = [run.label, run.command].first { !$0.isEmpty } ?? run.jobID
-        let folder = (run.worktree as NSString).lastPathComponent
-        detail = [run.project, folder, SlotPoolPresentation.displayName(forPool: run.pool)].filter { !$0.isEmpty }
-            .joined(separator: " · ")
+        let place = SlotJobPresentation.place(
+            project: run.project, worktree: run.worktree, mergeQueue: run.mergeQueue,
+            sessionName: run.mergeQueue?.sessionID.flatMap(sessionName))
+        detail = (place + [SlotPoolPresentation.displayName(forPool: run.pool)]).filter { !$0.isEmpty }.joined(separator: " · ")
         switch (run.ended, run.exit) {
         case (true, 0?):
             state = String(localized: "Succeeded", bundle: #bundle)

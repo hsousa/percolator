@@ -29,10 +29,13 @@ public struct SlotTimelineMeta: Codable, Hashable, Sendable {
     public var enqueuedAt: Date?
     /// The enclosing run's timeline id (`<pool>-<seq>-<pid>`), when nested.
     public var parent: String?
+    /// Set on a merge queue's run, whose worktree is no session's (240, #1609): names the session being landed when it began.
+    public var mergeQueue: SlotMergeQueueCheck?
 
     public init(
         pool: String, seq: UInt64, pid: Int32, label: String = "", command: String = "", project: String = "", worktree: String = "",
-        weight: Int = 1, maxRun: Int? = nil, maxIdle: Int? = nil, startedAt: Date? = nil, enqueuedAt: Date? = nil, parent: String? = nil
+        weight: Int = 1, maxRun: Int? = nil, maxIdle: Int? = nil, startedAt: Date? = nil, enqueuedAt: Date? = nil, parent: String? = nil,
+        mergeQueue: SlotMergeQueueCheck? = nil
     ) {
         self.pool = pool
         self.seq = seq
@@ -47,10 +50,11 @@ public struct SlotTimelineMeta: Codable, Hashable, Sendable {
         self.startedAt = startedAt
         self.enqueuedAt = enqueuedAt
         self.parent = parent
+        self.mergeQueue = mergeQueue
     }
 
     enum CodingKeys: String, CodingKey {
-        case pool, seq, pid, label, command, project, worktree, weight, maxRun, maxIdle, startedAt, enqueuedAt, parent
+        case pool, seq, pid, label, command, project, worktree, weight, maxRun, maxIdle, startedAt, enqueuedAt, parent, mergeQueue
     }
 
     public init(from decoder: any Decoder) throws {
@@ -68,6 +72,7 @@ public struct SlotTimelineMeta: Codable, Hashable, Sendable {
         startedAt = c.tolerant(.startedAt)
         enqueuedAt = c.tolerant(.enqueuedAt)
         parent = c.tolerant(.parent)
+        mergeQueue = c.tolerant(.mergeQueue)
     }
 }
 
@@ -263,11 +268,13 @@ public struct SlotTimelineSummary: Codable, Hashable, Sendable, Identifiable {
     public var endedAt: Date?
     public var ended: Bool
     public var exit: Int32?
+    /// Set on a merge queue's run, whose worktree is no session's (240, #1609): names the session being landed when it began.
+    public var mergeQueue: SlotMergeQueueCheck?
 
     public init(
         jobID: String, pool: String, label: String = "", command: String = "", project: String = "", worktree: String = "",
         sessionID: SessionID? = nil, parent: String? = nil, enqueuedAt: Date? = nil, startedAt: Date? = nil, endedAt: Date? = nil,
-        ended: Bool, exit: Int32? = nil
+        ended: Bool, exit: Int32? = nil, mergeQueue: SlotMergeQueueCheck? = nil
     ) {
         self.jobID = jobID
         self.pool = pool
@@ -282,10 +289,11 @@ public struct SlotTimelineSummary: Codable, Hashable, Sendable, Identifiable {
         self.endedAt = endedAt
         self.ended = ended
         self.exit = exit
+        self.mergeQueue = mergeQueue
     }
 
     enum CodingKeys: String, CodingKey {
-        case jobID, pool, label, command, project, worktree, sessionID, parent, enqueuedAt, startedAt, endedAt, ended, exit
+        case jobID, pool, label, command, project, worktree, sessionID, parent, enqueuedAt, startedAt, endedAt, ended, exit, mergeQueue
     }
 
     public init(from decoder: any Decoder) throws {
@@ -303,6 +311,7 @@ public struct SlotTimelineSummary: Codable, Hashable, Sendable, Identifiable {
         endedAt = c.tolerant(.endedAt)
         ended = c.tolerant(.ended) ?? false
         exit = c.tolerant(.exit)
+        mergeQueue = c.tolerant(.mergeQueue)
     }
 }
 

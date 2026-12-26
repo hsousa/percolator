@@ -159,6 +159,14 @@ struct MergeQueuePushProcess: Codable, Sendable, Equatable {
     var bootTime: Int
 }
 
+/// When a session's work was being landed, from its first run to the end: retries and pauses included.
+struct MergeQueueLandingSpan: Sendable, Equatable {
+    var projectID: ProjectID
+    var sessionID: SessionID
+    var start: Date
+    var end: Date?
+}
+
 /// One submission. Every field added later must be optional (rows are never rewritten).
 struct MergeQueueEntry: Codable, Sendable, Equatable, Identifiable {
     var id: String

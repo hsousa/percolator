@@ -144,6 +144,27 @@ import Testing
         #expect(try decode(#","outsideAgents":"yes""#) == nil, "wrong type")
     }
 
+    // MARK: - The merge queue's jobs (240, #1609)
+
+    @Test func mergeQueueGoldenAndTolerantDecode() throws {
+        let host = HostID(rawValue: "h")
+        let project = ProjectID(host: host, local: "p")
+        var job = Self.snapshot.jobs[0]
+        job.mergeQueue = SlotMergeQueueCheck(projectID: project, sessionID: SessionID(host: host, local: "s"))
+        let json = try String(decoding: PercolatorJSON.encoder().encode(job), as: UTF8.self)
+        #expect(json.contains(#""mergeQueue":{"projectID":"h:p","sessionID":"h:s"}"#))
+        #expect(try PercolatorJSON.decoder().decode(SlotJob.self, from: Data(json.utf8)) == job)
+        let plain = try String(decoding: PercolatorJSON.encoder().encode(Self.snapshot.jobs[0]), as: UTF8.self)
+        #expect(!plain.contains("mergeQueue"))
+        let base = #"{"id":"xcode:3","pool":"xcode","weight":1,"state":"running","project":"p","worktree":"w","label":"l","command":"c","enqueuedAt":"2026-11-02T10:00:00Z""#
+        let decode = { (field: String) in try PercolatorJSON.decoder().decode(SlotJob.self, from: Data((base + field + "}").utf8)).mergeQueue }
+        #expect(try decode("") == nil, "an older daemon's job")
+        #expect(try decode(#","mergeQueue":{"projectID":"h:p"}"#) == SlotMergeQueueCheck(projectID: project), "the target alone")
+        #expect(try decode(#","mergeQueue":{"projectID":"h:p","sessionID":7}"#) == SlotMergeQueueCheck(projectID: project))
+        #expect(try decode(#","mergeQueue":{"sessionID":"h:s"}"#) == nil, "project required")
+        #expect(try decode(#","mergeQueue":true"#) == nil, "wrong type")
+    }
+
     /// 179 (#1299): optional, tolerant.
     @Test func poolCoresPerBuild() throws {
         func decode(_ extra: String) throws -> SlotPool {
@@ -1478,6 +1499,7 @@ import Testing
             "SlotCancelParams": ["jobID"],
         ],
     ].merging(Dictionary(uniqueKeysWithValues: (184...239).map { ($0, SlotsWireTests.fields184) })) { $1 }
+        .merging([240: SlotsWireTests.fields240]) { $1 }
 
     private func keys(_ value: some Encodable) throws -> [String] {
         let object = try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(value)) as? [String: Any]
@@ -1492,6 +1514,9 @@ import Testing
         job.folderWait = SlotFolderWait(folder: "/dd/P-x", holderID: "xcode:1")
         job.toolUseID = "toolu_01"
         job.outsideAgents = true
+        let check = SlotMergeQueueCheck(projectID: ProjectID(host: HostID(rawValue: "h"), local: "p"), sessionID: SessionID(host: HostID(rawValue: "h"), local: "s"))
+        job.mergeQueue = check
+        #expect(try keys(check) == pinned["SlotMergeQueueCheck"])
         #expect(try keys(SlotPool(name: "xcode", budget: 3, used: 0, coresPerBuild: "fair", cores: 18)) == pinned["SlotPool"])
         #expect(try keys(SlotFolderWait(folder: "/f", holderID: "xcode:1")) == pinned["SlotFolderWait"])
         #expect(try keys(job) == pinned["SlotJob"])
@@ -1512,6 +1537,15 @@ import Testing
 
 /// 184's slot field pins, unchanged since (kept out of the struct body: length limit).
 extension SlotsWireTests {
+    /// 240 (#1609): 184's plus the merge queue's mark.
+    static let fields240: [String: [String]] = fields184.merging([
+        "SlotJob": [
+            "admittedAt", "command", "enqueuedAt", "folderWait", "id", "label", "memoryWait", "mergeQueue", "outsideAgents", "pool",
+            "position", "project", "sessionID", "state", "toolUseID", "weight", "worktree",
+        ],
+        "SlotMergeQueueCheck": ["projectID", "sessionID"],
+    ]) { $1 }
+
     static let fields184: [String: [String]] = [
         "SlotPool": ["budget", "cores", "coresPerBuild", "name", "used"],
         "SlotJob": [

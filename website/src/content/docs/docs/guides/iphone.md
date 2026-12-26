@@ -8,6 +8,7 @@ covers:
   - apps/ios/Sources/Shell/HostSettingsPage.swift
   - apps/ios/Sources/Shell/HostPickerButton.swift
   - apps/ios/Sources/Workspace/AgentTab.swift
+  - apps/ios/Sources/Workspace/TerminalTab.swift
 ---
 
 The iPhone app is a window onto your Macs. Your sessions, agents, terminals and git state stay on the Mac. The phone connects to it, shows what is happening and lets you answer.
@@ -51,6 +52,7 @@ Everything runs on the Mac. The phone is a thin client for it.
 - **Read the transcript and write to the agent.** The agent tab has the same transcript as the Mac and a composer to send messages, queue them and interrupt a turn. With [several agents in a session](/percolator/docs/guides/sessions-and-worktrees/#several-agents-in-one-session), tap the tab's title to switch between them, add one, rename it or close it.
 - **Answer the agent.** Approval requests and questions appear in the transcript. You can answer them there or from a notification.
 - **Look at the work.** Open the diff, a browser tab or a simulator tab of the session. The browser and the simulator stream from the Mac, and the video stops shortly after you leave the app.
+- **Use a terminal.** Terminal tabs run on the Mac and work as they do there. A row above the keyboard has esc, ctrl, alt, tab and the arrow keys. Tap ctrl or alt to use it with the next key, or double-tap to keep it on. Tap a link to open it.
 - **Use the command palette.** Open it from the bottom bar to change an agent's model, effort and mode or run other actions.
 - **Follow the merge queue.** Allow a project's first landing, see where a session's work is, read the log, and pause, resume or remove work on the project's page. Once the work has landed, archive the session from its card. When the project folder is behind, the page says why and can update it. See [Merge queue](/percolator/docs/guides/merge-queue/).
 - **Watch the build queue.** The bottom bar opens the queue of builds and simulators on the host.

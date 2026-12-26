@@ -8,6 +8,7 @@ covers:
   - packages/PercolatorProtocol/Sources/PercolatorProtocol/OpeningRegion.swift
   - apps/mac/Sources/Shell/RegionTabBar.swift
   - apps/mac/MenuBar/MenuBarContent.swift
+  - packages/PercolatorClient/Sources/PercolatorClient/GitRemoteRoute.swift
 ---
 
 Percolator is a native Mac app that runs coding agents, such as Claude Code and Codex, in sessions. Each session has its own transcript, terminals, files and diff. This page takes you from download to a running agent.
@@ -40,6 +41,16 @@ A project is a folder, usually a git repository.
 2. Pick the folder.
 
 The project appears in the sidebar. A new project has no sessions yet.
+
+### Open a project from a link
+
+A script or a web page can open a project by its git remote:
+
+```text
+percolator://open?remote=acme/widgets
+```
+
+`remote` can be `owner/repo`, the repository's URL, or the address of a GitHub issue or pull request. Percolator opens the project that holds the repository. If several do, you pick one, and if none does, Percolator offers to add it.
 
 ## Create a session
 

@@ -1,1 +1,2 @@
+NEW: Choose how agents land a project's finished work: merge queue, pull request or left to you. (#1598)
 INTERNAL: Landing: a project says how agents land finished work: merge queue, pull request or left to you, asked on the first landing; when is in settings. (#1598)

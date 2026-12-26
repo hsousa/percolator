@@ -1,1 +1,2 @@
+NEW: After a landing, the project folder catches up with the branch when it is safe. (#1605)
 INTERNAL: Merge queue: the project folder follows the branch work lands on; the project page says how far behind it is and why, with an Update button. (#1605)

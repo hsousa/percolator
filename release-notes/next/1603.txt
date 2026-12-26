@@ -1,1 +1,2 @@
+NEW: Merge queue: work that just passed its checks isn't checked again. (#1603)
 INTERNAL: Merge queue: work that just passed isn't checked again; verify commands get a folder for their results. (#1603)

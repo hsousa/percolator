@@ -1,1 +1,2 @@
+NEW: Merge queue: agents submit finished work, and Percolator checks and lands it in turn. (#1588, #1600, #1604)
 INTERNAL: ADR 0061: the daemon lands branches through a merge queue. (#1588)

@@ -1,19 +1,23 @@
 #!/usr/bin/env bash
 # Tests for scripts/queue-verify.sh (the merge queue's verify command, #1594) in a throwaway git repo with the real
-# affected-packages.sh and verified-tree.sh, and fakes for the lanes' commands (test.sh, build.sh, website.sh, xcrun).
-# The event streams and result bundles are cut from real `swift test` (6.4) and `xcodebuild` (27) output.
+# affected-packages.sh and verified-tree.sh, and fakes for the lanes' commands (test.sh, build.sh, website.sh). The evidence
+# cases run this checkout's xcslot shims (#1606) in a throwaway XCSLOT_HOME: only `swift`, `xcodebuild` and `xcrun` are fake
+# there, with event streams and result bundles cut from real `swift test` (6.4) and `xcodebuild` (27) output.
 # Run: scripts/tests/test-queue-verify.sh
 set -uo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
+xcslot=$("$here/../checkout-xcslot.sh") || { echo "FAIL building xcslot"; exit 1; }
 work=$(cd -- "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$work"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null PERCOLATOR_VERIFY_POLL=0.05
-unset PERCOLATOR_QUEUE_BASE PERCOLATOR_QUEUE_HEAD PERCOLATOR_QUEUE_VERIFIED_BASE PERCOLATOR_QUEUE_CACHE PERCOLATOR_VERIFY_JOBS
+unset PERCOLATOR_QUEUE_BASE PERCOLATOR_QUEUE_HEAD PERCOLATOR_QUEUE_VERIFIED_BASE PERCOLATOR_QUEUE_CACHE PERCOLATOR_VERIFY_JOBS XCSLOT_RERUN_FAILED XCSLOT_TEST_REPORT
 export CONTROL="$work/control" CALLS="$work/calls"
-mkdir -p "$CONTROL" "$work/bin"
+export XCSLOT="$xcslot" TOOLS="$work/tools"
+mkdir -p "$CONTROL" "$work/bin" "$TOOLS" "$work/home"
 export PATH="$work/bin:$PATH"
 failures=0
+: > "$CALLS"
 check() {
   if [[ $2 -eq 0 ]]; then echo "ok   $1"; else echo "FAIL $1"; failures=$((failures + 1)); sed 's/^/     | /' "$work/out" "$CALLS"; fi
 }
@@ -23,38 +27,33 @@ check() {
 # A fake lane command: logs its call, then sources $CONTROL/<name>.<nth call>, else $CONTROL/<name>, else passes.
 cat > "$work/fake.sh" << 'FAKE'
 name=$1; shift
-stream="" bundle="" previous=""
-for argument in "$@"; do
-  case "$previous" in --event-stream-output-path) stream=$argument ;; -resultBundlePath) bundle=$argument ;; esac
-  previous=$argument
-done
-echo "$name $*" | sed -E 's# (--event-stream-output-path|-resultBundlePath) [^ ]+##' >> "$CALLS"
+bundle="" previous=""
+for argument in "$@"; do [[ "$previous" != -resultBundlePath ]] || bundle=$argument; previous=$argument; done
+echo "$name $*" | sed -E 's# -resultBundlePath [^ ]+##' >> "$CALLS"
 [[ -z "${PERCOLATOR_QUEUE_BASE+x}${PERCOLATOR_QUEUE_HEAD+x}${PERCOLATOR_QUEUE_VERIFIED_BASE+x}${PERCOLATOR_QUEUE_CACHE+x}" ]] || echo "leaked the queue's environment" >> "$CALLS"
-started() { echo '{"kind":"event","payload":{"kind":"runStarted"}}' >> "$stream"; }
-ended() { echo '{"kind":"event","payload":{"kind":"runEnded"}}' >> "$stream"; }
-# ran <id> <name> [bad|known|warning]
-ran() {
-  local tail=${1##*/}
-  printf '{"kind":"test","payload":{"id":"%s","kind":"function","name":"%s"}}\n' "$1" "$2" >> "$stream"
-  case "${3:-}" in
-    bad) printf '{"kind":"event","payload":{"kind":"issueRecorded","testID":"%s","issue":{"isFailure":true,"isKnown":false}}}\n' "$1" >> "$stream" ;;
-    known) printf '{"kind":"event","payload":{"kind":"issueRecorded","testID":"%s","issue":{"isFailure":false,"isKnown":true}}}\n' "$1" >> "$stream" ;;
-  esac
-  printf '{"kind":"event","payload":{"kind":"testEnded","testID":"%s"}}\n' "$1" >> "$stream"
+tool=swift
+[[ "${1:-}" != --mac && "${1:-}" != --ios ]] || tool=xcodebuild
+# The lanes with a test report; the others must not ask for one.
+if [[ "$name" == test.sh && "$1" != --host && "${2:-}" != --build ]]; then
+  [[ "${XCSLOT_RERUN_FAILED:-}" == 1 && -n "${XCSLOT_TEST_REPORT:-}" ]] || echo "no rerun or report asked for: $*" >> "$CALLS"
+  default() { report; }
+else
+  [[ -z "${XCSLOT_RERUN_FAILED+x}${XCSLOT_TEST_REPORT+x}" ]] || echo "leaked the shims' switches: $name $*" >> "$CALLS"
+  default() { :; }
+fi
+# report [jq filter]: the line a shim leaves after a proven run, changed by the filter.
+report() {
+  jq -cn --arg tool "$tool" '{api: 1, kind: "testReport", tool: $tool, label: "x", exit: 0, proven: true, testCount: 1, failedTests: [], flakyTests: []}'" | ${1:-.}" >> "$XCSLOT_TEST_REPORT"
 }
-good() { started; ran 'SlotsTests.Fine/ok()/f.swift:1:2' 'ok()'; ended; }
-flaky_run() { started; ran 'SlotsTests.Fine/ok()/f.swift:1:2' 'ok()' known; ran 'SlotsTests.Outer/Inner/bad(_:)/t.swift:7:4' 'bad(_:)' bad; ended; }
-retried() { started; ran 'SlotsTests.Outer/Inner/bad(_:)/t.swift:7:4' 'bad(_:)'; ended; }
-# result <Passed|Failed> <failures json> <test cases json>
-result() {
-  mkdir -p "$bundle"
-  printf '{"result":"%s","totalTestCount":%s,"failedTests":%s,"testFailures":%s}' "$1" "$(jq length <<< "$3")" "$(jq length <<< "$2")" "$2" > "$bundle/summary.json"
-  printf '{"testNodes":[{"nodeType":"Test Plan","result":"%s","children":%s}]}' "$1" "$3" > "$bundle/tests.json"
-}
-app_failure='[{"failureText":"Expectation failed: 1 == 2","targetName":"PercolatorMacTests","testIdentifierString":"Outer/bad()"}]'
-default() {
-  [[ -z "$stream" ]] || good
-  [[ -z "$bundle" ]] || result Passed '[]' '[{"nodeIdentifier":"Fine/ok()","result":"Passed"}]'
+# shims: the real shim runs the fake tool (its nth run: $CONTROL/run.<n>), then a package's iOS build ($CONTROL/ios), as test.sh does.
+shims() {
+  local command=(swift -- test --package-path packages/PercolatorSlots) status=0
+  [[ $tool == swift ]] || command=(xcodebuild -- test -scheme Percolator -destination platform=macOS -only-testing:PercolatorMacTests -resultBundlePath "$bundle")
+  env -i PATH="$TOOLS:/usr/bin:/bin" HOME="$TOOLS/../home" XCSLOT_HOME="$TOOLS/../home/xcslot" XCSLOT_VM_IMAGES_DIR="$TOOLS/../home/vm-images" \
+    XCSLOT_MEMORY_PRESSURE=normal XCSLOT_XCRUN="$TOOLS/fake-xcrun" CONTROL="$CONTROL" CALLS="$CALLS" TOOLS="$TOOLS" \
+    XCSLOT_RERUN_FAILED="$XCSLOT_RERUN_FAILED" XCSLOT_TEST_REPORT="$XCSLOT_TEST_REPORT" "$XCSLOT" shim "${command[@]}" || status=$?
+  if [[ -f "$CONTROL/ios" ]]; then source "$CONTROL/ios" || { [[ $status -ne 0 ]] || status=1; }; fi
+  exit $status
 }
 key=$(tr '/ :' '___' <<< "$name $1")
 nth=$(($(cat "$CONTROL/.count.$key" 2> /dev/null || echo 0) + 1))
@@ -64,11 +63,56 @@ elif [[ -f "$CONTROL/$key" ]]; then source "$CONTROL/$key"
 else default; fi
 exit 0
 FAKE
-cat > "$work/bin/xcrun" << 'FAKE'
-#!/usr/bin/env bash
-# xcrun xcresulttool get test-results <summary|tests> --path <bundle> --compact
-cat "$6/$4.json"
+
+# The fake `swift` and `xcodebuild` behind the real shims.
+cat > "$TOOLS/swift" << 'FAKE'
+#!/bin/bash
+for argument in "$@"; do [[ "$argument" != build-for-testing ]] || exit 0; done
+stream="" bundle="" previous=""
+for argument in "$@"; do
+  case "$previous" in --event-stream-output-path) stream=$argument ;; -resultBundlePath) bundle=$argument ;; esac
+  previous=$argument
+done
+echo "${0##*/} $*" | sed -E 's# (--event-stream-output-path|-resultBundlePath|-j|-jobs) [^ ]+##g' >> "$CALLS"
+event() { echo '{"kind":"event","payload":{"kind":"'"$1"'"'"${2:+,\"testID\":\"$2\"}${3:-}"'}}' >> "$stream"; }
+issue() { event issueRecorded "$1" ',"issue":{"isFailure":'"$2"',"isKnown":'"$3"'}'; }
+started() { event runStarted; }
+ended() { event runEnded; }
+# ran <id> <name> [bad|known|cancelled]
+ran() {
+  printf '{"kind":"test","payload":{"id":"%s","kind":"function","name":"%s"}}\n' "$1" "$2" >> "$stream"
+  case "${3:-}" in bad) issue "$1" true false ;; known) issue "$1" false true ;; cancelled) event testCancelled "$1" ;; esac
+  event testEnded "$1"
+}
+passed() { echo "✔ Test run with 1 test in 1 suite passed after 0.1 seconds."; }
+# failed [target line]: how `swift test` ends.
+failed() {
+  printf '✘ Test run with 2 tests in 2 suites failed after 0.1 seconds with 1 issue.\nNote: Some test targets reported failures:\n  - SlotsTests (Swift Testing)\n'
+  [[ -z "${1:-}" ]] || echo "  - $1"
+  exit 1
+}
+bad='SlotsTests.Outer/Inner/bad(_:)/t.swift:7:4'
+good() { started; ran 'SlotsTests.Fine/ok()/f.swift:1:2' 'ok()'; ended; passed; }
+flaky_run() { started; ran 'SlotsTests.Fine/ok()/f.swift:1:2' 'ok()' known; ran "$bad" 'bad(_:)' bad; ended; }
+retried() { started; ran "$bad" 'bad(_:)'; ended; passed; }
+# app <Passed|Failed> [test] [failure text]: a result bundle with one test, or none.
+app() {
+  local tests='[]' failures='[]'
+  [[ -z "${2:-}" ]] || tests='[{"nodeType":"Test Case","nodeIdentifier":"'$2'","result":"'$1'"}]'
+  [[ "$1" == Passed ]] || failures='[{"failureText":"'${3:-Expectation failed: 1 == 2}'","targetName":"PercolatorMacTests","testIdentifierString":"'$2'"}]'
+  mkdir -p "$bundle"
+  printf '{"result":"%s","totalTestCount":%s,"failedTests":%s,"testFailures":%s}' "$1" "$(jq length <<< "$tests")" "$(jq length <<< "$failures")" "$failures" > "$bundle/summary.json"
+  printf '{"testNodes":[{"nodeType":"Test Plan","name":"P","result":"%s","children":[{"nodeType":"Unit test bundle","name":"PercolatorMacTests","result":"%s","children":%s}]}]}' "$1" "$1" "$tests" > "$bundle/tests.json"
+}
+nth=$(($(cat "$CONTROL/.count.run" 2> /dev/null || echo 0) + 1))
+echo "$nth" > "$CONTROL/.count.run"
+[[ ! -f "$CONTROL/run.$nth" ]] || source "$CONTROL/run.$nth"
+exit 0
 FAKE
+ln "$TOOLS/swift" "$TOOLS/xcodebuild"
+# xcresulttool get test-results <summary|tests> --path <bundle> --compact
+printf '#!/bin/sh\ncat "$6/$4.json"\n' > "$TOOLS/fake-xcrun"
+chmod +x "$TOOLS/"*
 printf '#!/bin/sh\necho "Xcode ${FAKE_XCODE:-27.3}"\n' > "$work/bin/xcodebuild"
 chmod +x "$work/bin/"*
 
@@ -92,7 +136,7 @@ serial=0
 change() { local path; serial=$((serial + 1)); for path in "$@"; do echo "$serial" > "$repo/$path"; done; g add -A; g commit -qm "change $serial"; }
 # fresh <path...>: a new branch off main with these files changed, no fakes set, no calls.
 fresh() { g checkout -q --detach "$main"; [[ $# -eq 0 ]] || change "$@"; reset; }
-reset() { rm -rf "$CONTROL"; mkdir -p "$CONTROL"; : > "$CALLS"; }
+reset() { cat "$CALLS" >> "$work/all-calls"; rm -rf "$CONTROL"; mkdir -p "$CONTROL"; : > "$CALLS"; }
 fake() { cat > "$CONTROL/$1"; }
 session() { (cd "$repo" && scripts/queue-verify.sh "$@") > "$work/out" 2>&1; rc=$?; }
 # queue <base> [verified base]: as the merge queue runs it.
@@ -201,7 +245,7 @@ echo 'exit 75' | fake website.sh_build
 queue "$main"
 check "75 from the website build is a failure" $([[ $rc -eq 1 && $(grep -c . "$CALLS") -eq 1 ]]; echo $?)
 fresh $slots
-echo 'good; kill -9 $PPID' | fake test.sh_PercolatorCore
+echo 'report; kill -9 $PPID' | fake test.sh_PercolatorCore
 queue "$main"
 check "a lane that dies without a status fails" $([[ $rc -ne 0 && $rc -ne 75 ]]; echo $?)
 
@@ -218,86 +262,144 @@ alive() { local pid; while read -r pid; do ! kill -0 "$pid" 2> /dev/null || retu
 for _ in $(seq 50); do alive || break; sleep 0.1; done
 check "stopped: exit 143, and nothing of its lanes goes on" $([[ $rc -eq 143 && $(grep -c . "$CONTROL/pids") -eq 4 ]] && ! alive; echo $?)
 
-# MARK: Package flakes
+# MARK: The test report
+
+no_result() { [[ ! -e "$(g rev-parse --path-format=absolute --git-common-dir)/ptr-verify/$(g rev-parse 'HEAD^{tree}')"-*/"$1" ]]; }
+# report_case <name> <what the lane does> [what it says]: exit 0 all the same, and must fail without a second run.
+report_case() {
+  fresh $slots
+  echo "$2" | fake test.sh_PercolatorSlots
+  queue "$main"
+  check "$1" $([[ $rc -eq 1 && $(grep -c "PercolatorSlots" "$CALLS") -eq 1 ]] && no_result PercolatorSlots && said "${3:-no proof that its tests ran}"; echo $?)
+}
+report_case "exit 0 without a report line (an older xcslot, no shims) is no pass" ':' "no test report"
+report_case "... nor with an empty report" ': > "$XCSLOT_TEST_REPORT"' "no test report"
+report_case "a report that isn't proven" 'report ".proven = false | .reason = \"no test ran\""' "no test ran"
+report_case "... or says so in another way" 'report ".proven = \"true\""'
+report_case "a report without proven" 'report "del(.proven)"'
+report_case "a proven report without a test" 'report ".testCount = 0"'
+report_case "a proven report of another exit" 'report ".exit = 1"'
+report_case "a proven report with a failed test that isn't flaky" 'report ".failedTests = [\"A/b()\"]"'
+report_case "a proven report of another tool" 'tool=xcodebuild; report'
+report_case "another kind of line" 'report ".kind = \"other\""'
+report_case "a proven line and one that isn't" 'report; report ".proven = false"'
+report_case "two proven lines: one of them isn't this run's" 'report; report'
+report_case "a cut-off report" 'report; printf "{\"api\":" >> "$XCSLOT_TEST_REPORT"'
+report_case "a proven report, but the lane fails" 'report; echo "does not build for iOS"; exit 1' "does not build for iOS"
+fresh $mac
+echo ':' | fake test.sh_--mac
+queue "$main"
+check "Mac: exit 0 without a report line is no pass" $([[ $rc -eq 1 ]] && said "no test report"; echo $?)
+fresh $mac
+echo ':' | fake test.sh_--guards
+queue "$main"
+check "guards: exit 0 without a report line is no pass" $([[ $rc -eq 1 ]] && said "no test report"; echo $?)
+
+# MARK: Package flakes, through the real shims
 
 flakes="$(g rev-parse --path-format=absolute --git-common-dir)/ptr-verify/flakes.log"
+swift_runs() { grep -c "^swift test" "$CALLS"; }
 fresh $slots; rm -f "$flakes"
-echo 'flaky_run; exit 1' | fake test.sh_PercolatorSlots.1
-echo 'retried' | fake test.sh_PercolatorSlots.2
+echo 'shims' | fake test.sh_PercolatorSlots
+echo 'good' | fake run.1
 queue "$main"
-check "a failed suite that then passes is a flake: its suite, then the build" $([[ $rc -eq 0 ]] && calls_are "test.sh PercolatorSlots" \
-  'test.sh PercolatorSlots --filter ^SlotsTests\.Outer\/Inner\/' "test.sh PercolatorSlots --build" "test.sh PercolatorCore" "test.sh --guards"; echo $?)
+check "a passing run through the shims passes, run once" $([[ $rc -eq 0 && $(swift_runs) -eq 1 && ! -e "$flakes" ]]; echo $?)
+fresh $slots
+echo 'shims' | fake test.sh_PercolatorSlots
+echo 'flaky_run; failed' | fake run.1; echo 'retried' | fake run.2; echo 'echo "iOS build" >> "$CALLS"' | fake ios
+queue "$main"
+check "a failed suite that then passes is a flake: only its suite runs again, then the iOS build" $([[ $rc -eq 0 ]] && calls_are \
+  "test.sh PercolatorSlots" "swift test --package-path packages/PercolatorSlots" 'swift test --filter ^SlotsTests\.Outer\/Inner\/ --package-path packages/PercolatorSlots' \
+  "iOS build" "test.sh PercolatorCore" "test.sh --guards"; echo $?)
 check "the flake is printed and logged" $(said "flaky: SlotsTests.Outer/Inner/bad(_:)" && grep -q "PercolatorSlots SlotsTests.Outer/Inner/bad(_:)" "$flakes"; echo $?)
 
-# package_case <name> <first run> <second run> [third (build)]: must fail.
+# package_case <name> <swift test runs wanted> <what it says> <first run> <second run> [iOS build]: must fail, for that reason.
 package_case() {
   fresh $slots
-  echo "$2" | fake test.sh_PercolatorSlots.1; echo "$3" | fake test.sh_PercolatorSlots.2; echo "${4:-}" | fake test.sh_PercolatorSlots.3
+  echo 'shims' | fake test.sh_PercolatorSlots
+  echo "$4" | fake run.1; echo "$5" | fake run.2; [[ -z "${6:-}" ]] || echo "$6" | fake ios
   queue "$main"
-  check "$1" $([[ $rc -eq 1 && ! -e "$(g rev-parse --path-format=absolute --git-common-dir)/ptr-verify/$(g rev-parse 'HEAD^{tree}')"-*/PercolatorSlots ]]; echo $?)
+  check "$1" $([[ $rc -eq 1 && $(swift_runs) -eq $2 ]] && no_result PercolatorSlots && said "$3"; echo $?)
 }
-runs() { grep -c "^test.sh PercolatorSlots" "$CALLS"; }
-package_case "failing twice fails" 'flaky_run; exit 1' 'flaky_run; exit 1'
-package_case "a second run without any test is no pass" 'flaky_run; exit 1' ''
-package_case "a second run without the failed test is no pass" 'flaky_run; exit 1' 'good'
-package_case "a second run that exits 0 with a failure is no pass" 'flaky_run; exit 1' 'flaky_run'
-package_case "a second run that doesn't finish is no pass" 'flaky_run; exit 1' 'started; ran "SlotsTests.Outer/Inner/bad(_:)/t.swift:7:4" "bad(_:)"'
-package_case "a failing iOS build the failed run hid" 'flaky_run; exit 1' 'retried' 'echo "does not build for iOS"; exit 1'
-package_case "a crash: tests that never ran" 'started; ran "SlotsTests.Outer/bad()/t.swift:7:4" "bad()" bad; exit 1' 'retried'
-check "... isn't run again" $([[ $(runs) -eq 1 ]]; echo $?)
-package_case "a crash in the second of two test targets" 'flaky_run; started; exit 1' 'retried'
-check "... isn't run again" $([[ $(runs) -eq 1 ]]; echo $?)
-package_case "a target that never started" 'flaky_run; echo "  - OtherTests (Swift Testing)"; exit 1' 'retried'
-check "... isn't run again" $([[ $(runs) -eq 1 ]]; echo $?)
-package_case "an issue that belongs to no test" 'flaky_run; echo "{\"kind\":\"event\",\"payload\":{\"kind\":\"issueRecorded\",\"issue\":{\"isFailure\":true,\"isKnown\":false}}}" >> "$stream"; exit 1' 'retried'
-check "... isn't run again" $([[ $(runs) -eq 1 ]]; echo $?)
-package_case "a cut-off event stream" 'flaky_run; printf "{\"kind\":" >> "$stream"; exit 1' 'retried'
-package_case "more than 10 failed suites" 'started; for i in 1 2 3 4 5 6 7 8 9 10 11; do ran "SlotsTests.S$i/bad()/t.swift:$i:4" "bad()" bad; done; ended; exit 1' 'retried'
-check "... aren't run again" $([[ $(runs) -eq 1 ]]; echo $?)
-package_case "exit 0 without an event stream is no pass" ':' 'good'
-package_case "exit 0 without any test is no pass" 'started; ended' 'good'
-package_case "exit 0 with a failed test is no pass" 'flaky_run' 'good'
+unproven="the second run doesn't show every failed test passing"
+unfinished="a test target did not finish"
+package_case "failing twice fails" 2 "the second run of the failed suites failed too" 'flaky_run; failed' 'flaky_run; failed'
+package_case "a second run without any test is no pass" 2 "$unproven" 'flaky_run; failed' 'passed'
+package_case "a second run without the failed test is no pass" 2 "$unproven" 'flaky_run; failed' 'good'
+package_case "a second run that exits 0 with a failure is no pass" 2 "$unproven" 'flaky_run; failed' 'flaky_run; passed'
+package_case "a second run that doesn't finish is no pass" 2 "$unproven" 'flaky_run; failed' 'started; ran "$bad" "bad(_:)"; passed'
+package_case "a second run that cancels the failed test is no pass" 2 "$unproven" 'flaky_run; failed' 'started; ran "$bad" "bad(_:)" cancelled; ended; passed'
+package_case "a failing iOS build after a flake" 2 "does not build for iOS" 'flaky_run; failed' 'retried' 'echo "does not build for iOS"; false'
+package_case "a crash (tests that never ran) isn't run again" 1 "$unfinished" 'started; ran "$bad" "bad(_:)" bad; failed' 'retried'
+package_case "a crash in the second of two test targets isn't run again" 1 "$unfinished" 'flaky_run; started; failed' 'retried'
+package_case "a crash that exits 0 is no pass" 1 "$unfinished" 'good; started' 'good'
+package_case "a target that never started isn't run again" 1 "nothing says which tests of OtherTests" 'flaky_run; failed "OtherTests (Swift Testing)"' 'retried'
+package_case "a target that XCTest lists as failed isn't explained by a Swift Testing failure" 1 "nothing says which tests of SlotsTests (XCTest)" 'flaky_run; failed "SlotsTests (XCTest)"' 'retried'
+package_case "an issue that belongs to no test isn't run again" 1 "an issue belongs to no test" 'flaky_run; issue "" true false; failed' 'retried'
+package_case "a cut-off event stream isn't run again" 1 "its event stream is cut off" 'flaky_run; printf "{\"kind\":" >> "$stream"; failed' 'retried'
+package_case "more than 10 failed suites aren't run again" 1 "11 suites failed" 'started; for i in 1 2 3 4 5 6 7 8 9 10 11; do ran "SlotsTests.S$i/bad()/t.swift:$i:4" "bad()" bad; done; ended; failed' 'retried'
+package_case "a build error isn't run again" 1 "error: no such thing" 'echo "a.swift:1:1: error: no such thing"; exit 1' 'retried'
+package_case "a hung run isn't run again" 1 "hang report" 'flaky_run; echo "hang report"; exit 124' 'retried'
+package_case "exit 0 without an event stream is no pass" 1 "no test ran" 'passed' 'good'
+package_case "exit 0 without any test is no pass" 1 "no test ran" 'started; ended; passed' 'good'
+package_case "exit 0 with a failed test is no pass" 1 "exit 0 with failed tests" 'flaky_run; passed' 'good'
+# A failed test is known, so never 75 (nothing failed).
+package_case "the build queue gives up on the second run: a failure" 2 "exit 75" 'flaky_run; failed' 'exit 75'
 fresh $slots
-echo 'flaky_run; exit 1' | fake test.sh_PercolatorSlots.1; echo 'exit 75' | fake test.sh_PercolatorSlots.2
+echo 'shims' | fake test.sh_PercolatorSlots; echo 'exit 75' | fake run.1
 queue "$main"
-check "the build queue gives up on the second run: 75" $([[ $rc -eq 75 ]]; echo $?)
+check "the build queue gives up on the first run: 75" $([[ $rc -eq 75 && $(swift_runs) -eq 1 ]]; echo $?)
 fresh $slots
-echo 'started; ran "SlotsTests.free()/t.swift:1:2" "free()" bad; ended; exit 1' | fake test.sh_PercolatorSlots.1
-echo 'started; ran "SlotsTests.free()/t.swift:1:2" "free()"; ended' | fake test.sh_PercolatorSlots.2
+echo 'shims' | fake test.sh_PercolatorSlots
+echo 'started; ran "SlotsTests.free()/t.swift:1:2" "free()" bad; ended; failed' | fake run.1
+echo 'started; ran "SlotsTests.free()/t.swift:1:2" "free()"; ended; passed' | fake run.2
 queue "$main"
 check "a test outside a suite runs again alone" $([[ $rc -eq 0 ]] && grep -qF -- '--filter ^SlotsTests\.free\(\)\/' "$CALLS"; echo $?)
 
-# MARK: App flakes and warnings
+# MARK: App flakes, through the real shims
 
-app_case() { # <name> <wanted exit> <first run> <second run>
+xcode_runs() { grep -c "^xcodebuild.* test-without-building" "$CALLS"; }
+# mac_case <name> <wanted exit> <test runs wanted> <what it says> <first run> <second run>
+mac_case() {
   fresh $mac
-  echo "$3" | fake test.sh_--mac.1; echo "$4" | fake test.sh_--mac.2
+  echo 'shims' | fake test.sh_--mac; echo "$5" | fake run.1; echo "$6" | fake run.2
+  queue "$main"
+  check "$1" $([[ $rc -eq $2 && $(xcode_runs) -eq $3 ]] && said "$4" && { [[ $rc -eq 0 ]] || no_result --mac; }; echo $?)
+}
+failed_app='app Failed "Outer/bad()"; exit 65' passed_app='app Passed "Outer/bad()"'
+mac_case "Mac: a passing run passes, run once" 0 1 "--mac passed" "$passed_app" ''
+mac_case "Mac: a failed suite that then passes is a flake" 0 2 "flaky: PercolatorMacTests/Outer/bad()" "$failed_app" "$passed_app"
+check "... only its suite ran again" $(grep "^xcodebuild" "$CALLS" | tail -1 | grep -qF -- "-only-testing:PercolatorMacTests/Outer " && ! grep "^xcodebuild" "$CALLS" | tail -1 | grep -qE -- "-only-testing:PercolatorMacTests( |$)"; echo $?)
+mac_case "Mac: failing twice fails" 1 2 "the second run of the failed suites failed too" "$failed_app" "$failed_app"
+mac_case "Mac: a second run without any test is no pass" 1 2 "XCSLOT_RERUN_FAILED" "$failed_app" 'app Passed'
+mac_case "Mac: a second run without the failed test is no pass" 1 2 "$unproven" "$failed_app" 'app Passed "Fine/ok()"'
+mac_case "Mac: a crash isn't run again" 1 1 "a test crashed" 'app Failed "Outer/bad()" "Crash: x"; exit 65' "$passed_app"
+mac_case "Mac: a relaunched test host is no pass" 1 1 "relaunched" 'echo "Restarting after unexpected exit, crash, or test timeout"; '"$passed_app" "$passed_app"
+mac_case "Mac: ... nor in the second run" 1 2 "relaunched" "$failed_app" 'echo "Restarting after unexpected exit, crash, or test timeout"; '"$passed_app"
+mac_case "Mac: a build error (no result bundle) isn't run again" 1 1 "error: x" 'echo "error: x"; exit 65' "$passed_app"
+mac_case "Mac: exit 0 without any test is no pass" 1 1 "no test ran" 'app Passed' "$passed_app"
+mac_case "Mac: exit 0 without a result bundle is no pass" 1 1 "result bundle" ':' "$passed_app"
+mac_case "Mac: a warning in a flaky run fails" 1 2 "warnings (this repo allows none)" "echo \"$repo/$ui:3:5: warning: unused\"; $failed_app" "$passed_app"
+
+# MARK: Warnings
+
+app_case() { # <name> <wanted exit> <run>
+  fresh $mac
+  echo "$3" | fake test.sh_--mac
   queue "$main"
   check "$1" $([[ $rc -eq $2 ]]; echo $?)
 }
-failed_app='result Failed "$app_failure" "[{\"nodeIdentifier\":\"Outer/bad()\",\"result\":\"Failed\"}]"; exit 65'
-passed_app='result Passed "[]" "[{\"nodeIdentifier\":\"Outer/bad()\",\"result\":\"Passed\"}]"'
-app_case "Mac: a failed suite that then passes is a flake" 0 "$failed_app" "$passed_app"
-check "... only its suite ran again" $(calls_are "test.sh --guards" "test.sh --mac" "test.sh --mac -only-testing:PercolatorMacTests/Outer"; echo $?)
-app_case "Mac: failing twice fails" 1 "$failed_app" "$failed_app"
-app_case "Mac: a second run without any test is no pass" 1 "$failed_app" 'result Passed "[]" "[]"'
-app_case "Mac: a second run without the failed test is no pass" 1 "$failed_app" 'default'
-app_case "Mac: a crash isn't run again" 1 'app_failure=${app_failure/Expectation failed/Crash}; '"$failed_app" "$passed_app"
-check "... one run" $([[ $(grep -c -- "--mac" "$CALLS") -eq 1 ]]; echo $?)
-app_case "Mac: a build error (no result bundle) isn't run again" 1 'echo "error: x"; exit 65' "$passed_app"
-check "... one run" $([[ $(grep -c -- "--mac" "$CALLS") -eq 1 ]]; echo $?)
-app_case "Mac: exit 0 without any test is no pass" 1 'result Passed "[]" "[]"' 'default'
-app_case "Mac: a warning in this repo's code fails" 1 'default; echo "$PWD/packages/PercolatorUI/Sources/a.swift:3:5: warning: unused"' 'default'
+app_case "Mac: a warning in this repo's code fails" 1 'default; echo "$PWD/packages/PercolatorUI/Sources/a.swift:3:5: warning: unused"'
 check "... and is shown" $(said "a.swift:3:5: warning: unused"; echo $?)
-app_case "Mac: a dependency's or a tool's warning doesn't" 0 'default; echo "/x/DerivedData/P/SourcePackages/checkouts/y/packages/a.c:3:5: warning: unused"; echo "warning: Metadata extraction skipped"' 'default'
+app_case "Mac: a dependency's or a tool's warning doesn't" 0 'default; echo "/x/DerivedData/P/SourcePackages/checkouts/y/packages/a.c:3:5: warning: unused"; echo "warning: Metadata extraction skipped"'
 touch -t 202101010000 "$work/build"
 # As a real build: the file warns only when it changed since the last one.
-app_case "Mac: a warning, then the same tree again" 1 'default; echo "$PWD/packages/PercolatorUI/Sources/a.swift:3:5: warning: unused"; touch -t 202001010000 "$PWD/packages/PercolatorUI/Sources/a.swift"' ''
+app_case "Mac: a warning, then the same tree again" 1 'default; echo "$PWD/packages/PercolatorUI/Sources/a.swift:3:5: warning: unused"; touch -t 202001010000 "$PWD/packages/PercolatorUI/Sources/a.swift"'
 check "... the file is newer than the build, so it compiles and warns again" $([[ "$repo/packages/PercolatorUI/Sources/a.swift" -nt "$work/build" && -z "$(g status --porcelain)" ]]; echo $?)
-app_case "Mac: a warning before a build error" 1 'echo "$PWD/packages/PercolatorUI/Sources/a.swift:3:5: warning: unused"; touch -t 202001010000 "$PWD/packages/PercolatorUI/Sources/a.swift"; exit 65' ''
+app_case "Mac: a warning before a build error" 1 'echo "$PWD/packages/PercolatorUI/Sources/a.swift:3:5: warning: unused"; touch -t 202001010000 "$PWD/packages/PercolatorUI/Sources/a.swift"; exit 65'
 check "... is kept too" $([[ "$repo/packages/PercolatorUI/Sources/a.swift" -nt "$work/build" ]]; echo $?)
 
-app_case "Mac: an invalid character on a warning's line doesn't hide it" 1 'default; printf "%s/apps/mac/a.swift:3:5: warning: unused \377\376\n" "$PWD"' ''
+app_case "Mac: an invalid character on a warning's line doesn't hide it" 1 'default; printf "%s/apps/mac/a.swift:3:5: warning: unused \377\376\n" "$PWD"'
 fresh $mac
 echo 'echo "$PWD/$ui_file:3:5: warning: unused"; touch -t 202001010000 "$PWD/$ui_file"; echo x > "$CONTROL/warned"; sleep 300' | fake test.sh_--mac
 (cd "$repo" && export ui_file=$ui && exec scripts/queue-verify.sh) > "$work/out" 2>&1 & script=$!
@@ -313,11 +415,6 @@ fresh packages/PercolatorCore/Package.swift
 echo 'echo "$PWD/apps/mac/a.swift:3:5: warning: unused"' | fake build.sh_
 queue "$main"
 check "build:--mac: a warning fails" $([[ $rc -eq 1 ]] && grep -q "^build.sh" "$CALLS"; echo $?)
-
-fresh $mac
-echo ':' | fake test.sh_--guards
-queue "$main"
-check "guards: exit 0 without any test is no pass" $([[ $rc -eq 1 ]]; echo $?)
 
 fresh scripts/thing.sh
 echo 'exit 1' | fake test-thing.sh_.1
@@ -351,7 +448,7 @@ fresh $slots
 printf '#!/bin/sh\nexit 2\n' > "$repo/scripts/affected-packages.sh"; g commit -qam "broken lanes"
 queue "$main"
 check "lanes that can't be listed: exit 2, never a pass" $([[ $rc -eq 2 ]]; echo $?)
-check "the lanes never see the queue's environment" $(! grep -q leaked "$CALLS"; echo $?)
+check "no lane saw the queue's environment, and only the test lanes the shims' switches" $(! grep -qE "leaked|asked for" "$work/all-calls"; echo $?)
 
 # MARK: In a session
 

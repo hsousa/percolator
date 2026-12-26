@@ -15,15 +15,15 @@
 #   else                 every lane base..head reaches
 # At most 2 lanes at once (PERCOLATOR_VERIFY_JOBS). After a failure no new lane starts; those running finish.
 #
-# A pass needs proof, not only exit 0: `swift test` and `xcodebuild` exit 0 when no test matched. Package lanes must show
-# finished runs in their event stream, app lanes passed tests in their result bundle and no warning in this repo's files.
-# A file only warns when it compiles, so one that warned is touched: the next run compiles it, and fails, again.
+# A pass needs proof, not only exit 0: `swift test` and `xcodebuild` exit 0 when no test matched. Package and app lanes run
+# once, with the xcslot shims' own rerun of failed suites and their test report on (XCSLOT_RERUN_FAILED, XCSLOT_TEST_REPORT:
+# docs/internals/xcslot.md). A lane passes with its own 0 and exactly one report line that says `proven`. No line (no shims,
+# the queue off, an xcslot before 26.6 beta 10) is a failure. App lanes also fail on a warning in this repo's files: a file
+# only warns when it compiles, so one that warned is touched: the next run compiles it, and fails, again.
 #
-# Flakes: failed suites run once more. That counts only when the first run finished (a crash or a build error hides tests
-# that never ran), every failure belongs to a test, at most 10 suites failed, and each failed test then ran and passed.
-# A package's build, iOS included, is proven again too (`test.sh <pkg> --build`: the failed run may hide its failure).
-# The shims can do this too (XCSLOT_RERUN_FAILED, #1602), but the installed ones may be older than this branch: #1606.
-# Script tests and --host run once more as a whole. A hung run (124) never does. Flakes go to `flakes.log`.
+# Flakes: what the report lists as flaky (failed, then passed on the shims' second run). A package's iOS build comes after
+# both runs. Script tests and --host leave no report: they run once more as a whole. A hung run (124) never runs again.
+# All flakes go to `flakes.log`, by commit and lane (`xcslot history` has only the shims').
 #
 # Results: `ptr-verify/<tree>-<toolchain>/<lane>` in $PERCOLATOR_QUEUE_CACHE, the queue's own folder for them (#1603); in a
 # session, for main alone and under a Percolator without it (26.6 beta 9), in `$(git rev-parse --git-common-dir)`, shared by
@@ -164,58 +164,13 @@ record() { # record <lane> <note>: only while the checkout still is the commit (
 
 # MARK: Test evidence
 
-# A package run's event stream (one `runStarted`/`runEnded` pair per test target). `failed_tests <stream>`: the failed
-# tests' ids; fails when a run didn't finish or an issue belongs to no test.
-failed_tests() {
-  jq -rs '[.[] | select(.kind == "event").payload] as $events
-    | ([$events[] | select(.kind == "runStarted")] | length) as $started
-    | ([$events[] | select(.kind == "runEnded")] | length) as $ended
-    | if $started == 0 or $started != $ended then error("a test run did not finish") else . end
-    | [$events[] | select(.kind == "issueRecorded")
-        | select(.issue | if has("isFailure") then .isFailure else (.isKnown | not) end)] as $issues
-    | if any($issues[]; .testID == null) then error("an issue belongs to no test") else $issues | map(.testID) | unique | .[] end' "$1"
+# proven <report> <swift|xcodebuild>: the shims' report is one line, and it proves that the lane's tests ran and passed.
+proven() {
+  jq -es --arg tool "$2" 'length == 1 and (.[0] | .kind == "testReport" and .tool == $tool and .proven == true and .exit == 0
+    and (.testCount | type == "number" and . > 0) and .failedTests - .flakyTests == [])' "$1" > /dev/null 2>&1
 }
-# has_tests <stream>: at least one test ran to its end.
-has_tests() { jq -es 'any(.[]; .kind == "event" and .payload.kind == "testEnded")' "$1" > /dev/null; }
-# suite_filters <stream> <ids file>: the `--filter` pattern of each failed test's suite (of the test itself outside one).
-suite_filters() {
-  jq -rs --rawfile ids "$2" 'def quoted: gsub("(?<c>[\\\\^$.|?*+()\\[\\]{}/])"; "\\\(.c)");
-    ($ids | split("\n") | map(select(. != ""))) as $failed
-    | [.[] | select(.kind == "test").payload | select(.id as $id | $failed | index($id))
-        | if .kind == "suite" then .id + "/"
-          else (.name // "") as $name | (.id | split("/")[:-1] | join("/")) as $test
-            | ($test | rtrimstr($name)) as $suite
-            | if ($suite | endswith("/")) then $suite else $test + "/" end
-          end | "^" + quoted] | unique | .[]' "$1"
-}
-# ran_all <stream> <ids file>: every one of them ran to its end.
-ran_all() {
-  jq -es --rawfile ids "$2" '([.[] | select(.kind == "event").payload | select(.kind == "testEnded").testID]) as $ended
-    | ($ids | split("\n") | map(select(. != ""))) as $wanted | ($wanted | length) > 0 and ($wanted - $ended == [])' "$1" > /dev/null
-}
-# Every target `swift test` reports as failed has a failed test in the ids (one that never started leaves no event).
-targets_explained() { # <log> <ids file>
-  local target
-  while IFS= read -r target; do
-    awk -v prefix="$target." 'index($0, prefix) == 1 { found = 1 } END { exit !found }' "$2" || return 1
-  done < <(sed -nE 's/^  - ([^ ]+) \(.*\)$/\1/p' "$1")
-}
-
-# An app run's result bundle, as JSON.
-bundle() { xcrun xcresulttool get test-results "$1" --path "$2" --compact 2> /dev/null; }
-bundle_passed() { bundle summary "$1" | jq -e '.result == "Passed" and .totalTestCount > 0 and .failedTests == 0' > /dev/null; }
-# The failed tests as `<target>/<suite…>/<test>`; fails on a crash, and when a failure isn't listed.
-bundle_failed_tests() {
-  bundle summary "$1" | jq -r '([.testFailures[] | .targetName + "/" + .testIdentifierString] | unique) as $failed
-    | if any(.testFailures[]; .failureText | startswith("Crash:")) then error("a test crashed")
-      elif ($failed | length) == 0 or ($failed | length) != .failedTests then error("a failure is not listed")
-      else $failed[] end'
-}
-bundle_ran_all() { # <bundle> <ids file>
-  bundle tests "$1" | jq -e --rawfile ids "$2" '[.. | objects | select(.result == "Passed" or .result == "Expected Failure").nodeIdentifier] as $passed
-    | ($ids | split("\n") | map(select(. != "") | split("/")[1:] | join("/"))) as $wanted
-    | ($wanted | length) > 0 and ($wanted - $passed == [])' > /dev/null
-}
+# Why not, in the report's words; empty without any.
+report_reason() { jq -rs 'map(.reason // empty) | join("; ")' "$1" 2> /dev/null; }
 # Compiler warnings in this repo's own files.
 own_warnings() ( # byte by byte: an invalid character must not read as "no warnings"
   export LC_ALL=C
@@ -243,61 +198,22 @@ whole_lane() { # <dir> <command...>: once more after a failure, all of it
 # The build queue's exit 75 is "could not run" only from what goes through it.
 own_status() { local rc=0; "$@" || rc=$?; [[ $rc -ne 75 ]] || rc=1; return $rc; }
 
-package_lane() { # <dir> <package> [lane]: the lane when it is one of the package's tests only
-  local dir=$1 package=$2 lane=${3:-$2} rc=0 pattern
-  attempt "$dir/log" scripts/test.sh "$lane" --event-stream-output-path "$dir/first.jsonl" || rc=$?
-  if [[ $rc -eq 0 ]]; then
-    failed_tests "$dir/first.jsonl" > "$dir/failed" 2>> "$dir/log" && [[ ! -s "$dir/failed" ]] && has_tests "$dir/first.jsonl" && return 0
-    why "$dir/log" "exit 0, but no proof that its tests ran and passed"
-    return 1
-  fi
+tests_lane() { # <dir> <swift|xcodebuild> <command...>: its one test run, judged by the shims' report
+  local dir=$1 tool=$2 report="$1/report.jsonl" rc=0 reason
+  shift 2
+  attempt "$dir/log" env XCSLOT_RERUN_FAILED=1 XCSLOT_TEST_REPORT="$report" "$@" || rc=$?
   [[ $rc -ne 75 && $rc -ne 124 ]] || return $rc
-  failed_tests "$dir/first.jsonl" > "$dir/failed" 2>> "$dir/log" || return 1
-  [[ -s "$dir/failed" ]] && targets_explained "$dir/log" "$dir/failed" || return 1
-  suite_filters "$dir/first.jsonl" "$dir/failed" > "$dir/suites" 2>> "$dir/log" && worth_another_run "$dir" || return 1
-  pattern=$(paste -sd '|' - < "$dir/suites")
-  rc=0
-  attempt "$dir/log" scripts/test.sh "$package" --filter "$pattern" --event-stream-output-path "$dir/second.jsonl" || rc=$?
-  [[ $rc -eq 0 ]] || return $rc
-  if ! failed_tests "$dir/second.jsonl" > "$dir/failed-again" 2>> "$dir/log" || [[ -s "$dir/failed-again" ]] \
-    || ! ran_all "$dir/second.jsonl" "$dir/failed"; then
-    why "$dir/log" "the second run doesn't show every failed test passing"
+  reason=$(report_reason "$report")
+  if [[ $rc -ne 0 ]]; then
+    [[ -z "$reason" ]] || why "$dir/log" "the test report says: $reason"
+    return $rc
+  fi
+  if [[ ! -s "$report" ]]; then
+    why "$dir/log" "exit 0, but no test report: no xcslot shims on PATH, the queue is off, or its xcslot is older than Percolator 26.6 beta 10"
     return 1
   fi
-  attempt "$dir/log" scripts/test.sh "$package" --build || return $?
-  cp "$dir/failed" "$dir/flake"
-}
-
-app_lane() { # <dir> <--mac|--ios>
-  local dir=$1 lane=$2 rc=0 scope=() test
-  attempt "$dir/log" scripts/test.sh "$lane" -resultBundlePath "$dir/first.xcresult" || rc=$?
-  if [[ $rc -eq 0 ]]; then
-    bundle_passed "$dir/first.xcresult" || { why "$dir/log" "exit 0, but no proof that its tests ran and passed"; return 1; }
-  else
-    [[ $rc -ne 75 && $rc -ne 124 ]] || return $rc
-    [[ -e "$dir/first.xcresult" ]] && bundle_failed_tests "$dir/first.xcresult" > "$dir/failed" 2>> "$dir/log" || return 1
-    # `<target>/<suite…>`; a test outside a suite as it is.
-    awk -F/ '{ n = NF > 2 ? NF - 1 : NF; line = $1; for (i = 2; i <= n; i++) line = line "/" $i; print line }' "$dir/failed" \
-      | sort -u > "$dir/suites"
-    worth_another_run "$dir" || return 1
-    while IFS= read -r test; do scope+=("-only-testing:$test"); done < "$dir/suites"
-    rc=0
-    attempt "$dir/log" scripts/test.sh "$lane" "${scope[@]}" -resultBundlePath "$dir/second.xcresult" || rc=$?
-    [[ $rc -eq 0 ]] || return $rc
-    if ! bundle_passed "$dir/second.xcresult" || ! bundle_ran_all "$dir/second.xcresult" "$dir/failed"; then
-      why "$dir/log" "the second run doesn't show every failed test passing"
-      return 1
-    fi
-    cp "$dir/failed" "$dir/flake"
-  fi
-  no_warnings "$dir"
-}
-worth_another_run() { # <dir>: 1-10 failed suites; more is no flake
-  local count
-  count=$(grep -c . "$1/suites")
-  [[ $count -ge 1 && $count -le 10 ]] && return 0
-  why "$1/log" "$count failed suites: not run again"
-  return 1
+  proven "$report" "$tool" || { why "$dir/log" "exit 0, but no proof that its tests ran and passed: ${reason:-an unexpected test report}"; return 1; }
+  jq -r '.flakyTests[]' "$report" > "$dir/flake"
 }
 no_warnings() { # <dir>
   local warnings
@@ -314,13 +230,13 @@ run_lane() { # <lane> <dir>
     build:--mac) attempt "$dir/log" scripts/build.sh && no_warnings "$dir" ;;
     build:--ios) attempt "$dir/log" scripts/build.sh --ios && no_warnings "$dir" ;;
     build:*) attempt "$dir/log" scripts/test.sh "${lane#build:}" --build ;;
-    --mac|--ios) app_lane "$dir" "$lane" ;;
-    guards) package_lane "$dir" PercolatorProtocol --guards ;;
+    --mac|--ios) tests_lane "$dir" xcodebuild scripts/test.sh "$lane" -resultBundlePath "$dir/tests.xcresult" && no_warnings "$dir" ;;
+    guards) tests_lane "$dir" swift scripts/test.sh --guards ;;
     --host) whole_lane "$dir" scripts/test.sh --host ;;
     --website) own_status attempt "$dir/log" scripts/website.sh build ;;
     scripts/tests/*.sh) own_status whole_lane "$dir" "$lane" ;;
     *)
-      if [[ $'\n'"$packages"$'\n' == *$'\n'"$lane"$'\n'* ]]; then package_lane "$dir" "$lane"; else
+      if [[ $'\n'"$packages"$'\n' == *$'\n'"$lane"$'\n'* ]]; then tests_lane "$dir" swift scripts/test.sh "$lane"; else
         why "$dir/log" "no command for this lane"
         return 1
       fi ;;
@@ -330,7 +246,7 @@ run_lane() { # <lane> <dir>
 # What to read of a failed lane: its failures, then its last lines.
 digest() ( # <log>; byte by byte: one invalid character must not end it
   export LC_ALL=C
-  { grep -aE -A3 'recorded an issue|error: |^FAIL |: warning: |does not build|hang report' "$1" | awk '!seen[$0]++' | tail -40
+  { grep -aE -A3 'recorded an issue|error: |^FAIL |: warning: |does not build|hang report|^xcslot: .*XCSLOT_(RERUN_FAILED|TEST_GUARD)' "$1" | awk '!seen[$0]++' | tail -40
     echo "..."
     tail -12 "$1"
   } | cut -c1-300 | tail -c 5000
@@ -389,7 +305,7 @@ while :; do
         cp "$dir/log" "$results/$(slug "$lane").log" 2> /dev/null
         stop=1 ;;
     esac
-    rm -rf "$dir"/*.xcresult "$dir"/*.jsonl
+    rm -rf "$dir"/*.xcresult
   done
 done
 

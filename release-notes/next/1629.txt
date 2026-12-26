@@ -1,0 +1,1 @@
+NEW mac: Right-click menus no longer start with Ask Siri. (#1629)

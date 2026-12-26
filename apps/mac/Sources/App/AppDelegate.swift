@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var launchWorkTaken = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        SiriMenuField.remove()
         // Before any window exists, so the first frame is already dark (#1185).
         if LaunchOptions().forcesDarkAppearance { NSApp.appearance = NSAppearance(named: .darkAqua) }
     }

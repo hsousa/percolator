@@ -55,6 +55,7 @@ final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        SiriMenuField.remove()
         NSApp.setActivationPolicy(.accessory)
         // The daemon owns this process's lifetime: macOS must not end it as an idle UI element.
         ProcessInfo.processInfo.disableAutomaticTermination("daemon-owned menu bar item")

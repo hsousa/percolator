@@ -61,11 +61,4 @@ import Testing
         #expect(BrowserServersContent.of(phase: .reconnecting, hasServers: false) == .loading)
         #expect(BrowserServersContent.of(phase: .unavailable("x"), hasServers: false) == .empty)
     }
-
-    @Test func theTabFollowsPortsOnlyWhileEmptyOrThePopoverShows() {
-        #expect(BrowserPortsFollow.shouldFollow(isEmpty: true, popoverShown: false))
-        #expect(BrowserPortsFollow.shouldFollow(isEmpty: false, popoverShown: true))
-        #expect(BrowserPortsFollow.shouldFollow(isEmpty: true, popoverShown: true))
-        #expect(!BrowserPortsFollow.shouldFollow(isEmpty: false, popoverShown: false))
-    }
 }

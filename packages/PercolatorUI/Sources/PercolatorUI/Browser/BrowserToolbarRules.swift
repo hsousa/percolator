@@ -118,12 +118,10 @@ public struct BrowserAddressField: Equatable {
     }
 }
 
-/// Dev-server following (#257, #320): the session's `PortsSession` is leased only while the empty state or the Dev
-/// servers popover shows (the daemon polls `lsof` only while someone follows).
+/// Dev-server following (#257, #320): the session's `PortsSession` is leased only while something shows it: the empty
+/// state, the Mac's toolbar (its Dev Servers button needs to know), iOS's popover (the daemon polls `lsof` only while
+/// someone follows).
 public enum BrowserPortsFollow {
-    /// Pure: followed while the tab is empty or the popover is open.
-    public static func shouldFollow(isEmpty: Bool, popoverShown: Bool) -> Bool { isEmpty || popoverShown }
-
     /// Takes or gives back `lease`; idempotent (never a second lease, never a double release).
     @MainActor
     public static func update<S>(_ lease: inout SessionLease<S>?, follows: Bool, acquire: () -> SessionLease<S>) {

@@ -82,7 +82,7 @@ final class BrowserTabTests: PercolatorUITestCase {
     }
 
     /// A dev server started in a session's terminal (#257) is listed in the empty tab and the Dev servers popover;
-    /// picking it loads it in the tab; once its process is gone the popover says no servers run.
+    /// picking it loads it in the tab; once its process is gone the popover says no servers run and its button goes.
     ///
     /// `FixtureHTTPServer` lives in this test process, which no session owns: the server runs under the terminal's
     /// scripted shell instead, a `/usr/bin/perl` one-liner answering one fixed page (python may be absent on the VM). It
@@ -157,12 +157,15 @@ final class BrowserTabTests: PercolatorUITestCase {
         XCTAssertTrue(tab.waitForExistence(timeout: 10))
         XCTAssertTrue(tab.staticTexts["Dev Server Fixture"].waitForExistence(timeout: 20), "the server's page loaded in the tab")
 
-        // Only the server process exits (the terminal and its shell stay): the server leaves the list.
-        try Data().write(to: sentinel)
+        // Only the server process exits (the terminal and its shell stay): the server leaves the open popover's list, and
+        // the button goes once the popover closes.
         element("browser-servers-button").click()
         XCTAssertTrue(app.popovers.firstMatch.waitForExistence(timeout: 5))
+        try Data().write(to: sentinel)
         XCTAssertTrue(element("browser-servers-empty").waitForExistence(timeout: 30), "the gone server is still listed")
         waitUntilGone(row)
+        app.typeKey(.escape, modifierFlags: [])
+        waitUntilGone("browser-servers-button")
     }
 
     /// Opens a browser tab in session "work" on `server`'s page.

@@ -83,7 +83,7 @@ struct BrowserLinkMenuItem {
     let perform: @MainActor () -> Void
 }
 
-/// Start Session / Show Session beside the address of a recognised issue. A leaf view: only it reads the host's sessions.
+/// The Start Session / Show Session icon beside the address of a recognised issue. A leaf view: only it reads the host's sessions.
 struct WorkItemButton: View {
     let tab: BrowserTab?
     let session: SessionID
@@ -107,20 +107,16 @@ struct WorkItemButton: View {
     private func button(_ offer: WorkItemOffer) -> some View {
         let loading = scene.workItemStarter.pending?.isSameItem(as: offer.item) == true
         return Button { actions.open(offer.item) } label: {
-            Label {
-                Text(verbatim: offer.title)
-            } icon: {
-                if loading { ProgressView().controlSize(.mini) } else { Image(systemName: offer.symbol) }
-            }
-            .labelStyle(.titleAndIcon)
-            .lineLimit(1)
-            .fixedSize()
+            // The spinner sits over the hidden symbol: the button keeps its size.
+            Image(systemName: offer.symbol)
+                .opacity(loading ? 0 : 1)
+                .overlay { if loading { ProgressView().controlSize(.mini) } }
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
+        .font(BarSymbol.font)
         .disabled(loading)
         .help(offer.menuTitle)
         .accessibilityLabel(offer.title)
         .accessibilityIdentifier("browser-work-item")
+        .padding(.leading, Spacing.s)
     }
 }

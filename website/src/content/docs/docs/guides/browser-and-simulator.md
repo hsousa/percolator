@@ -24,9 +24,9 @@ Web Inspector docks below the page in the same tab, so you can debug without lea
 
 ### Start a session from an issue
 
-Open a GitHub issue in a browser tab, or an issue in the side panel of a GitHub project, and the toolbar shows **Start Session**. It opens New Session on the project whose git remote is the issue's repository, with the message filled in. If none of your projects match, or several do, you pick one first. If the project the tab belongs to matches, Percolator uses that one. Nothing starts until you send the message.
+Open a GitHub issue in a browser tab, or an issue in the side panel of a GitHub project, and the toolbar shows a **Start Session** icon next to the address. It opens New Session on the project whose git remote is the issue's repository, with the message filled in. If none of your projects match, or several do, you pick one first. If the project the tab belongs to matches, Percolator uses that one. Nothing starts until you send the message.
 
-Once a session was started on the issue, the button reads **Show Session** on all your devices and takes you there. After you archive that session, it reads **Start Session** again. In the issue's own session there is no button.
+Once a session was started on the issue, the icon becomes **Show Session** on all your devices and takes you there. After you archive that session, it is **Start Session** again. In the issue's own session there is no icon.
 
 You can also right-click a link to an issue and choose **Start Session on #42…**. In a project's table, the rows' titles are such links. The link menu works on the Mac you are using, not in the tabs of another Mac.
 
@@ -38,7 +38,7 @@ You can change [what the message says](/percolator/docs/guides/sessions-and-work
 
 ### Dev servers
 
-A session's local servers, such as a dev server an agent or one of your terminals started, are listed in an empty browser tab and in the toolbar's **Dev Servers** popover. Click one to open it. This also works when you look at a session on another Mac.
+A session's local servers, such as a dev server an agent or one of your terminals started, are listed in an empty browser tab and in the toolbar's **Dev Servers** popover. On the Mac, its icon shows only while a server is running. Click a server to open it. This also works when you look at a session on another Mac.
 
 ### Tabs on another Mac
 

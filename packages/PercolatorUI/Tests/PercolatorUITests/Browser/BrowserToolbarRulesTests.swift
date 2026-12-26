@@ -344,9 +344,6 @@ import Testing
         BrowserPortsFollow.update(&lease, follows: false, acquire: acquire)
         BrowserPortsFollow.release(&lease)
         #expect(released == 1 && lease == nil)
-        #expect(BrowserPortsFollow.shouldFollow(isEmpty: true, popoverShown: false))
-        #expect(BrowserPortsFollow.shouldFollow(isEmpty: false, popoverShown: true))
-        #expect(!BrowserPortsFollow.shouldFollow(isEmpty: false, popoverShown: false))
     }
 
     /// The toolbar disappears (release) and reappears with the popover still shown: `onAppear` re-follows, so the lease

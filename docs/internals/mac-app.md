@@ -5,7 +5,7 @@ How parts of `apps/mac` work, per feature. Read on demand; rules for every chang
 ## Browser tab (#320, #398)
 - Clear (`BrowserHostTabView`, menu `browser-menu-clear`, confirm, `-cleared`/`-clear-error`; hidden for IPv6 literals): wording = "cookies and storage" for the site in the shared profile for every project, never "all site data".
 - Ids: `browser-back|forward|reload|url-field|host-chip|servers-button|open-external|menu`, menu `browser-menu-copy|open|reload|appearance(-system|-light|-dark)|inspector|clear|close`.
-- Dev servers: popover (lease only while open) + `browser-empty` (`BrowserDaemonEmptyState`, only while tab URL is empty/`about:blank`; leases `host.portsSessions` while on screen; pick = `navigateBrowser`, remote = that host's port, no tunnel).
+- Dev servers: `BrowserServersButton`, a leaf shown only while the session has a server (or its popover is open), so it leases `host.portsSessions` while the toolbar is on screen; + `browser-empty` (`BrowserDaemonEmptyState`, only while tab URL is empty/`about:blank`; leases `host.portsSessions` while on screen; pick = `navigateBrowser`, remote = that host's port, no tunnel).
 - Appearance = `BrowserAppearanceChoice` -> `store.setBrowserAppearance` (checked from `tab.appearance`; nil = System).
 - Clear = `BrowserSiteClear`: site = `PublicSuffix.site(forURL:)`, disabled for no site, IPv6, reconnecting host, running clear; confirm names site + "cookies and storage" + every project; inline `browser-clear-cleared|error|dismiss`; confirm `browser-clear-confirm|cancel`.
 - Favicon: `TabPresentation.favicon` -> `TabFavicon.image` (nil = globe).

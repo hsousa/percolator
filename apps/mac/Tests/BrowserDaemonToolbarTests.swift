@@ -62,6 +62,25 @@ import Testing
         #expect(try await eventually { host.portsSessions.existing(session.id) == nil }, "the lease is given back on disappear")
     }
 
+    /// The toolbar's Dev Servers button follows the ports while it is hidden too (it shows once a server runs), takes no
+    /// room meanwhile, and gives them back when the toolbar goes.
+    @Test func theHiddenServersButtonFollowsPortsAndTakesNoRoom() async throws {
+        let model = AppModel(options: HostScopeFixtures.options(), hosts: HostScopeFixtures.hosts())
+        let host = model.local
+        let session = BrowserSceneTests.session(layout: SessionLayout(side: [.browser(Self.tabID)], sideCollapsed: false))
+        let frame = NSRect(x: 0, y: 0, width: 200, height: 40)
+        let hosting = NSHostingView(rootView: BrowserServersButton(session: session.id, host: host) { _ in })
+        hosting.frame = frame
+        let window = TestWindow(size: frame.size)
+        defer { window.close() }
+        window.contentView = hosting
+        window.show()
+        #expect(try await eventually { host.portsSessions.existing(session.id) != nil })
+        #expect(hosting.fittingSize.width == 0)
+        window.contentView = NSView(frame: frame)
+        #expect(try await eventually { host.portsSessions.existing(session.id) == nil })
+    }
+
     /// The daemon tab's empty state of a blank tab follows the ports; closing its window gives them back.
     @Test func aBlankDaemonTabFollowsPorts() async throws {
         let model = AppModel(options: HostScopeFixtures.options(), hosts: HostScopeFixtures.hosts())

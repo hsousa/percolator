@@ -22,7 +22,7 @@ public enum WorkItemOffer: Hashable, Sendable {
         }
     }
 
-    /// The labelled button's title.
+    /// The toolbar button's accessibility label (it shows only `symbol`).
     public var title: String {
         switch self {
         case .start: String(localized: "Start Session")

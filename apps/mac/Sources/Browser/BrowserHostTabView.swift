@@ -83,9 +83,6 @@ struct BrowserHostToolbar: View {
     /// Follows the tab's URL unless the person edits it (#1230; #931 local paths).
     @State private var address = BrowserAddressField()
     @State private var needsAddressFocus = false
-    @State private var showsServers = false
-    /// The session's `PortsSession` while the Dev servers popover is open (`BrowserPortsFollow`).
-    @State private var ports: SessionLease<PortsSession>?
     @State private var confirmingClear = false
     @State private var clearModel = BrowserSiteClearModel()
     @FocusState private var addressFocused: Bool
@@ -110,11 +107,7 @@ struct BrowserHostToolbar: View {
         .onAppear {
             address = BrowserAddressField(url: tab?.url)
             needsAddressFocus = BrowserDaemonTabURL.shouldFocusAddress(tab)
-            // The popover can still be open when the view comes back (disappear released the lease).
-            followPorts(showsServers)
         }
-        .onDisappear { BrowserPortsFollow.release(&ports) }
-        .onChange(of: showsServers) { _, shown in followPorts(shown) }
         .onChange(of: tab?.url) { _, url in address.follow(url, focused: addressFocused) }
         .onChange(of: scene.browserOwnNavigations[tabID]) { address.discardEdit(url: tab?.url) }
         .onChange(of: scene.browserAddressFocusRequests[tabID]) { addressFocused = true }
@@ -132,10 +125,6 @@ struct BrowserHostToolbar: View {
         } message: {
             Text(verbatim: site.map(BrowserSiteClear.dialogMessage(site:)) ?? "")
         }
-    }
-
-    private func followPorts(_ follows: Bool) {
-        BrowserPortsFollow.update(&ports, follows: follows) { SessionLease.acquire(session.id, from: host.portsSessions) }
     }
 
     private func clearSiteData() {
@@ -169,30 +158,26 @@ struct BrowserHostToolbar: View {
                     .accessibilityLabel(label)
                     .accessibilityIdentifier("browser-host-chip")
             }
-            TextField("Search or enter URL", text: $address.text, selection: $address.selection)
-                .textFieldStyle(.roundedBorder)
-                .focused($addressFocused)
-                .task {
-                    guard needsAddressFocus else { return }
-                    needsAddressFocus = false
-                    // One turn later (as the composer does): set while the field is first attached, the focus is dropped.
-                    guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
-                    addressFocused = true
-                }
-                .onSubmit { submitAddress() }
-                .accessibilityIdentifier("browser-url-field")
-            WorkItemButton(tab: tab, session: session.id, scene: scene, host: host)
-            Button("Dev Servers", systemImage: "server.rack") { showsServers = true }
-                .font(BarSymbol.font)
-                .help("Dev servers")
-                .accessibilityIdentifier("browser-servers-button")
-                .popover(isPresented: $showsServers, arrowEdge: .bottom) {
-                    BrowserServersPopover(ports: ports?.session) { url in
-                        showsServers = false
-                        Self.open(url, tabID: tabID, host: host, scene: scene)
+            // No spacing of its own: the two buttons bring theirs, so a hidden one leaves no gap.
+            HStack(spacing: 0) {
+                TextField("Search or enter URL", text: $address.text, selection: $address.selection)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($addressFocused)
+                    .task {
+                        guard needsAddressFocus else { return }
+                        needsAddressFocus = false
+                        // One turn later (as the composer does): set while the field is first attached, the focus is dropped.
+                        guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
+                        addressFocused = true
                     }
+                    .onSubmit { submitAddress() }
+                    .accessibilityIdentifier("browser-url-field")
+                WorkItemButton(tab: tab, session: session.id, scene: scene, host: host)
+                BrowserServersButton(session: session.id, host: host) { url in
+                    Self.open(url, tabID: tabID, host: host, scene: scene)
                 }
-            Button("Open in Default Browser", systemImage: "arrow.up.forward.square") { openExternally() }
+            }
+            Button("Open in Default Browser", systemImage: "safari") { openExternally() }
                 .disabled(externalURL == nil)
                 .accessibilityIdentifier("browser-open-external")
                 .font(BarSymbol.font)
@@ -324,6 +309,47 @@ struct BrowserHostToolbar: View {
         guard let url = BrowserDaemonTabURL.page(tab) else { return }
         pasteboard.clearContents()
         pasteboard.setString(url.absoluteString, forType: .string)
+    }
+}
+
+/// The toolbar's Dev Servers button, there only while the session has a server running. A leaf view: it follows the
+/// session's `PortsSession` as long as the toolbar shows, and a ports push re-runs only this view.
+struct BrowserServersButton: View {
+    let session: SessionID
+    let host: HostScope
+    let open: (URL) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var ports: SessionLease<PortsSession>?
+    @State private var showsServers = false
+    /// Follows `isWanted` in an animated update, so the address field moves with the button.
+    @State private var shown = false
+
+    /// An open popover keeps its button when the last server stops: it says so instead of vanishing.
+    private var isWanted: Bool { showsServers || ports?.session.servers.isEmpty == false }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if shown { button.transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.9))) }
+        }
+        .onAppear { BrowserPortsFollow.update(&ports, follows: true) { SessionLease.acquire(session, from: host.portsSessions) } }
+        .onDisappear { BrowserPortsFollow.release(&ports) }
+        .onChange(of: isWanted, initial: true) { _, wanted in
+            withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { shown = wanted }
+        }
+    }
+
+    private var button: some View {
+        Button("Dev Servers", systemImage: "server.rack") { showsServers = true }
+            .font(BarSymbol.font)
+            .help("Dev servers")
+            .accessibilityIdentifier("browser-servers-button")
+            .popover(isPresented: $showsServers, arrowEdge: .bottom) {
+                BrowserServersPopover(ports: ports?.session) { url in
+                    showsServers = false
+                    open(url)
+                }
+            }
+            .padding(.leading, Spacing.s)
     }
 }
 

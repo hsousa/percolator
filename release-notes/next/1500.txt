@@ -1,1 +1,0 @@
-INTERNAL: Layout names: region, tab bar, Panel only for native Panels; Toggle Side/Bottom Region. (#1500)

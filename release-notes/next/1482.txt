@@ -1,1 +1,0 @@
-FIXED: The composer keeps its height when attachments come and go. (#1482)

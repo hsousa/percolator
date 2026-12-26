@@ -1,1 +1,0 @@
-NEW: Open the session that started another from the arrow in the sidebar. (#1625)

@@ -1,2 +1,0 @@
-FIXED mac: The build queue no longer opens with a job's cancel button selected. (#1624)
-INTERNAL ios: The build queue popover, Mac only, opens without focusing a Cancel button. (#1624)

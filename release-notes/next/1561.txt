@@ -1,1 +1,0 @@
-NEW: Merge scripts can put their own builds first in the queue. (#1561)

@@ -1,1 +1,0 @@
-FIXED: Long summaries on the activity line and tool-group headers are cut at the end instead of in the middle. (#1475)

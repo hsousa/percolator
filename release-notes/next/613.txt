@@ -1,1 +1,0 @@
-NEW: Composer: ↑ and ↓ cycle through the session's earlier and queued prompts. (#613)

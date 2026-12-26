@@ -1,1 +1,0 @@
-FIXED mac,ios: The palette shows each project's own icon on project rows instead of a generic folder. (#1458)

@@ -1,1 +1,0 @@
-NEW: Each turn's work folds into one line you can open. (#1508, #1520)

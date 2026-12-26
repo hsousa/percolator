@@ -1,1 +1,0 @@
-INTERNAL: The merge queue's worktree folder is named ptr-queue. (#1633)

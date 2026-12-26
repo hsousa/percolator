@@ -1,1 +1,0 @@
-NEW: Send a message while the agent works, without interrupting it. (#1512)

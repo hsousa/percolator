@@ -1,1 +1,0 @@
-NEW: Browser tabs on another Mac are sharp once the page settles. (#1521)

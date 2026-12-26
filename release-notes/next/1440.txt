@@ -1,1 +1,0 @@
-FIXED: Transcript marks line up: tool calls, "Working…", thoughts, notices, exits and turn endings share one mark column and size, and grow with the text size. (#1440)

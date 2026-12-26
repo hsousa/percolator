@@ -1,1 +1,0 @@
-INTERNAL: Start a session from a GitHub issue open in the browser or from a link to one. (#1617)

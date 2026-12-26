@@ -1,1 +1,0 @@
-FIXED: A thinking agent shows one live line instead of two. (#1497)

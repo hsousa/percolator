@@ -1,1 +1,0 @@
-NEW mac: Tabs fill the bar like Safari's, and one click closes any tab you point at. (#1546, #1585)

@@ -1,1 +1,0 @@
-NEW: Panels: a panel can list the choices of its own settings. (#1569)

@@ -1,1 +1,0 @@
-FIXED mac: Sidebar rows no longer show below the usage and build queue card. (#1623)

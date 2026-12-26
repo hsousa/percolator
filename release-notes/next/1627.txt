@@ -1,1 +1,0 @@
-FIXED: Sessions started with "implement #50" are named after the issue. (#1627)

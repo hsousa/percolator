@@ -1,1 +1,0 @@
-FIXED: The palette shows each project's icon from the right host. (#1514)

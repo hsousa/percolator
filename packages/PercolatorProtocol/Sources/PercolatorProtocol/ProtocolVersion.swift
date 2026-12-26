@@ -391,7 +391,9 @@ public enum ProtocolVersion {
     /// 243: simulators muted while a test run holds them (#1612): `simulator.setSound` (`SimulatorSoundParams`, person only),
     ///      `SimulatorDeviceState.sound` (`SimulatorSound`, optional), `simulators.muteDuringTests` as `ProjectSettingKey` (git only),
     ///      `HostSettingKey` and `HostSettings.simulatorsMuteDuringTests` (optional)
-    public static let current = 243
+    /// 244: a failed build whose failed tests run again (#1615): `rerun` (`SlotRerun`) and `rerunOf` on `LandingSummary.Build` and
+    ///      `SlotTimelineSummary` (all optional, tolerant); its state stays `failed`
+    public static let current = 244
     /// The first version whose projects say how their work lands (#1598, ADR 0065).
     public static let landing = 239
     /// The first version whose daemon has a merge queue (#1591).

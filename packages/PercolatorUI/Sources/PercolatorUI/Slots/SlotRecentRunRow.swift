@@ -22,7 +22,7 @@ public struct SlotRecentRunRow: View {
                 }
                 Spacer(minLength: Spacing.s)
                 VStack(alignment: .trailing, spacing: 1) {
-                    Text(verbatim: row.state).font(.caption)
+                    Text(verbatim: row.state).font(.caption).multilineTextAlignment(.trailing)
                     if let when = row.when { Text(verbatim: when).font(.caption).foregroundStyle(.secondary) }
                 }
                 .monospacedDigit()

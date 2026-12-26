@@ -215,7 +215,8 @@ final class SlotTimelineFollow: @unchecked Sendable {
         SlotTimelineSummary(
             jobID: summary.jobID, pool: summary.pool, label: summary.label, command: summary.command, project: summary.project,
             worktree: summary.worktree, parent: summary.parent, enqueuedAt: summary.enqueuedAt, startedAt: summary.startedAt,
-            endedAt: summary.endedAt, ended: summary.ended, exit: summary.exit
+            endedAt: summary.endedAt, ended: summary.ended, exit: summary.exit,
+            rerun: summary.ended && (summary.exit ?? 0) != 0 ? summary.rerun.map { $0 == .passed ? .passed : .running } : nil, rerunOf: summary.rerunOf
         )
     }
 }

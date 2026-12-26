@@ -143,7 +143,7 @@ public enum TimelineRead {
                 jobID: "\(entry.pool):\(entry.seq)", pool: entry.pool, label: meta?.label ?? "", command: meta?.command ?? "",
                 project: meta?.project ?? "", worktree: meta?.worktree ?? "", parent: meta?.parent, enqueuedAt: meta?.enqueuedAt,
                 startedAt: meta?.startedAt, endedAt: ending?.at ?? (ended ? reader.lastWrite() ?? modified : nil), ended: ended,
-                exit: ending?.kind == .exit ? ending?.exit : nil
+                exit: ending?.kind == .exit ? ending?.exit : nil, rerun: reader.rerun(), rerunOf: meta?.rerunOf
             )
             return (summary, entry.seq, meta?.enqueuedAt ?? meta?.startedAt ?? modified)
         }

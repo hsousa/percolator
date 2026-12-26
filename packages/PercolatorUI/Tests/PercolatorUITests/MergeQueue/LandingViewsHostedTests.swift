@@ -13,7 +13,7 @@ private typealias F = LandingFixtures
     private static let summary = {
         var summary = F.summary(
             .verifying, steps: [F.step(.rebase), F.step(.setup, .failed), F.step(.checks, .running, command: "make test"), F.step(.push, .stopped)],
-            builds: [.init(id: "j", step: .checks, label: "swift test", state: .running), .init(id: "k", step: .setup, label: "b", state: .failed, seconds: 3)],
+            builds: [.init(id: "j", step: .checks, label: "swift test", state: .running), .init(id: "k", step: .setup, label: "b", state: .failed, seconds: 3, rerun: .passed)],
             commits: 7, titles: 3, newCommits: 2, notice: "main moved")
         summary.newCommits = [.init(id: "23456789abc", title: "theirs")]
         return summary
@@ -82,7 +82,7 @@ private typealias F = LandingFixtures
     @Test func everyStateHasItsOwnSymbol() {
         let steps: [LandingSteps.State] = [.passed, .failed, .skipped, .stopped, .pending, .unknown]
         let builds: [LandingSummary.Build.State] = [.waiting, .passed, .failed, .ended]
-        for symbols in [steps.map(\.symbol), builds.map(\.symbol)] {
+        for symbols in [steps.map(\.symbol), builds.map(\.symbol) + [SlotRerun.running, .passed].map(\.symbol)] {
             #expect(Set(symbols).count == symbols.count)
             #expect(symbols.allSatisfy { $0.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) } != nil })
         }

@@ -36,6 +36,7 @@ struct BuildQueuePane: View {
         // Again once the host's queue is live (a load before or during a disconnect failed).
         .task(id: host.slots.isLive) { await recent.load() }
         .onChange(of: host.slots.shown.jobs.map(\.id)) { Task { await recent.load() } }
+        .task(id: host.slots.shown.jobs.map(\.id)) { await recent.settle() }
     }
 
     /// Retained runs, newest first; each opens its job window.

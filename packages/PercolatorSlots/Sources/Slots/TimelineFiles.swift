@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SlotsClient
 
 /// `<root>/live`: creates timelines and prunes finished ones, each under `live/.lock` (polled, `Timeline.lockWait`). A
 /// timeline is built under a `.tmp-` name and renamed into place once its `.lock` is held and `meta.json` written, so
@@ -40,6 +41,21 @@ public struct TimelineStore: Sendable {
                 throw error
             }
         }
+    }
+
+    /// Says on `record`'s timeline, a run that failed, that its failed tests run again, until `RerunMark.end` or the end of this
+    /// process. Nil without a timeline (off, pruned).
+    public func beginRerun(of record: RunRecord) throws -> RerunMark? {
+        let name = Timeline.directoryName(pool: record.pool, seq: record.seq, pid: record.pid)
+        let target = dir.appending(path: name, directoryHint: .isDirectory)
+        var info = stat()
+        guard lstat(target.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
+        let lock = try FileLock.open(target.appending(path: Timeline.rerunLockFile).path, flags: O_RDWR | O_CREAT | O_NOFOLLOW)
+        guard (try? FileLock.tryLock(lock)) == true else {
+            FileLock.close(lock)
+            return nil
+        }
+        return RerunMark(dir: target, lock: lock)
     }
 
     /// Deletes finished timelines (exit event, or no live holder) that ended more than `maxAge` before `now` or fall
@@ -95,6 +111,21 @@ public struct TimelineStore: Sendable {
         return sorted.enumerated().compactMap { index, entry in
             index >= keep || now.timeIntervalSince(entry.endedAt) > maxAge ? entry.name : nil
         }
+    }
+}
+
+/// A second run that waits, runs or is being judged (#1615): its lock goes with the shim, however that ends.
+public struct RerunMark: Sendable, Equatable {
+    let dir: URL
+    let lock: Int32
+
+    /// Call once.
+    public func end(_ verdict: RerunVerdict) {
+        // Before the lock goes: who finds it free reads the verdict.
+        if let data = try? StoreCoding.encoder().encode(verdict) {
+            try? StoreFiles.writeAtomically(data, to: dir.appending(path: Timeline.rerunFile))
+        }
+        FileLock.unlockAndClose(lock)
     }
 }
 
@@ -216,10 +247,19 @@ public struct TimelineReader: Sendable {
 
     public init(dir: URL) { self.dir = dir }
 
-    public func meta() -> TimelineMeta? {
-        guard let fd = Self.openRegular(dir.appending(path: Timeline.metaFile)) else { return nil }
+    public func meta() -> TimelineMeta? { document(Timeline.metaFile) }
+
+    /// What the second run of its failed tests does or did; nil: none, or it didn't prove them.
+    public func rerun() -> SlotsTimelines.Rerun? {
+        if isHeld(Timeline.rerunLockFile) { return .running }
+        let verdict: RerunVerdict? = document(Timeline.rerunFile)
+        return verdict?.passed == true ? .passed : nil
+    }
+
+    private func document<T: Decodable>(_ name: String) -> T? {
+        guard let fd = Self.openRegular(dir.appending(path: name)) else { return nil }
         defer { FileLock.close(fd) }
-        return StoreFiles.read(fd: fd, limit: Self.maxRecordBytes).flatMap { try? StoreCoding.decoder().decode(TimelineMeta.self, from: $0) }
+        return StoreFiles.read(fd: fd, limit: Self.maxRecordBytes).flatMap { try? StoreCoding.decoder().decode(T.self, from: $0) }
     }
 
     public func events(from offset: UInt64 = 0) -> Chunk<TimelineEvent> { jsonl(Timeline.eventsFile, from: offset) }
@@ -258,10 +298,12 @@ public struct TimelineReader: Sendable {
 
     /// Whether a writer holds the dir's `.lock` (no `.lock` = not alive; any other open or lock error counts as alive:
     /// never prune what can't be checked).
-    public func holderAlive() -> Bool {
+    public func holderAlive() -> Bool { isHeld(Timeline.lockFile) }
+
+    private func isHeld(_ name: String) -> Bool {
         let fd: Int32
         do {
-            fd = try FileLock.open(dir.appending(path: Timeline.lockFile).path, flags: O_RDONLY | O_NONBLOCK | O_NOFOLLOW)
+            fd = try FileLock.open(dir.appending(path: name).path, flags: O_RDONLY | O_NONBLOCK | O_NOFOLLOW)
         } catch SlotError.system(_, ENOENT) {
             return false
         } catch {

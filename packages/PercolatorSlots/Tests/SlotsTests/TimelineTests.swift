@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import Synchronization
 @testable import Slots
+import SlotsClient
 import Testing
 
 @Suite(.timeLimit(.minutes(1)))
@@ -316,6 +317,23 @@ struct TimelineFilesTests {
         writer.close()
 
         #expect(!reader.holderAlive())
+    }
+
+    /// #1615: one shim judges a failed run's second run; nothing is noted without a timeline.
+    @Test func aRerunIsMarkedOnceAndOnlyOnATimeline() throws {
+        let store = TimelineStore(root: root.url), at = Date(timeIntervalSince1970: 1_000)
+        let record = RunRecord(
+            pool: "xcode", seq: 1, pid: 4242, label: "l", command: "c", project: "p", worktree: "/p", weight: 1, budget: 1,
+            usedAtAdmission: 0, jobs: 1, cores: 1, enqueuedAt: at, admittedAt: at, endedAt: at, exit: 1, cpuSeconds: nil, peakMemoryBytes: nil)
+        #expect(try store.beginRerun(of: record) == nil)
+        var writer = try store.create(meta: Self.meta())
+        writer.close()
+        let reader = TimelineReader(dir: writer.dir)
+        #expect(reader.rerun() == nil)
+        let mark = try #require(try store.beginRerun(of: record))
+        #expect(try store.beginRerun(of: record) == nil && reader.rerun() == .running)
+        mark.end(RerunVerdict(passed: true))
+        #expect(reader.rerun() == .passed)
     }
 
     @Test func createReplacesAStaleDirOfTheSameName() throws {

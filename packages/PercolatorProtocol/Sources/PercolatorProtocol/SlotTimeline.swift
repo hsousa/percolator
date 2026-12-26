@@ -251,6 +251,14 @@ public struct SlotTimelineDelta: Codable, Hashable, Sendable {
     }
 }
 
+/// What became of a failed run whose failed test suites run once more (244, #1615).
+public enum SlotRerun: String, Codable, Hashable, Sendable, CaseIterable {
+    /// The second run waits, runs, or ended and isn't judged yet.
+    case running
+    /// It showed every failed test passing: a flake.
+    case passed
+}
+
 /// One retained run in `slots.timelines`' answer (newest first).
 public struct SlotTimelineSummary: Codable, Hashable, Sendable, Identifiable {
     public var id: String { jobID }
@@ -270,11 +278,15 @@ public struct SlotTimelineSummary: Codable, Hashable, Sendable, Identifiable {
     public var exit: Int32?
     /// Set on a merge queue's run, whose worktree is no session's (240, #1609): names the session being landed when it began.
     public var mergeQueue: SlotMergeQueueCheck?
+    /// Only on a failed run whose failed tests run again (244, #1615); nil too when that failed or proved nothing.
+    public var rerun: SlotRerun?
+    /// The run whose failed tests this one runs again (`jobID`).
+    public var rerunOf: String?
 
     public init(
         jobID: String, pool: String, label: String = "", command: String = "", project: String = "", worktree: String = "",
         sessionID: SessionID? = nil, parent: String? = nil, enqueuedAt: Date? = nil, startedAt: Date? = nil, endedAt: Date? = nil,
-        ended: Bool, exit: Int32? = nil, mergeQueue: SlotMergeQueueCheck? = nil
+        ended: Bool, exit: Int32? = nil, mergeQueue: SlotMergeQueueCheck? = nil, rerun: SlotRerun? = nil, rerunOf: String? = nil
     ) {
         self.jobID = jobID
         self.pool = pool
@@ -290,10 +302,12 @@ public struct SlotTimelineSummary: Codable, Hashable, Sendable, Identifiable {
         self.ended = ended
         self.exit = exit
         self.mergeQueue = mergeQueue
+        self.rerun = rerun
+        self.rerunOf = rerunOf
     }
 
     enum CodingKeys: String, CodingKey {
-        case jobID, pool, label, command, project, worktree, sessionID, parent, enqueuedAt, startedAt, endedAt, ended, exit, mergeQueue
+        case jobID, pool, label, command, project, worktree, sessionID, parent, enqueuedAt, startedAt, endedAt, ended, exit, mergeQueue, rerun, rerunOf
     }
 
     public init(from decoder: any Decoder) throws {
@@ -312,6 +326,8 @@ public struct SlotTimelineSummary: Codable, Hashable, Sendable, Identifiable {
         ended = c.tolerant(.ended) ?? false
         exit = c.tolerant(.exit)
         mergeQueue = c.tolerant(.mergeQueue)
+        rerun = c.tolerant(.rerun)
+        rerunOf = c.tolerant(.rerunOf)
     }
 }
 

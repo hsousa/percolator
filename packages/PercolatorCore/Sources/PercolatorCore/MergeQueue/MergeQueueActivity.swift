@@ -76,20 +76,30 @@ struct MergeQueueActivity: Codable, Sendable, Equatable {
             }
         }
         builds.removeFirst(max(0, builds.count - LandingSummary.maxBuilds))
-        guard isFinal else { return }
-        for index in builds.indices where builds[index].state == .waiting || builds[index].state == .running {
-            builds[index].state = .ended
-            builds[index].position = nil
-        }
+        if isFinal { Self.stop(&builds) }
     }
 }
 
 private extension MergeQueueActivity {
+    /// Nothing of `builds` goes on: a second run without a verdict leaves its failure.
+    static func stop(_ builds: inout [LandingSummary.Build]) {
+        for index in builds.indices {
+            if builds[index].rerun == .running { builds[index].rerun = nil }
+            guard builds[index].state == .waiting || builds[index].state == .running else { continue }
+            builds[index].state = .ended
+            builds[index].position = nil
+        }
+    }
+
     /// `new` over what was noted of the same build. An ended one's own time includes its wait in line: it counts from when it
     /// was seen to start, and isn't known when it was only seen waiting.
     static func merged(_ new: LandingSummary.Build, into old: LandingSummary.Build) -> LandingSummary.Build {
-        // Its times are right already.
-        if old.state == .passed || old.state == .failed { return old }
+        if old.state == .passed || old.state == .failed {
+            // Its times are right already. The build queue may forget a second run that passed.
+            var build = old
+            if old.state == new.state, old.rerun != .passed { build.rerun = new.rerun }
+            return build
+        }
         var build = new
         // One queued as the step before ended stays with it.
         build.step = old.step
@@ -262,10 +272,7 @@ private extension LandingSummary {
         newCommitCount = activity.newCommits?.count
         guard !isRunning else { return }
         for index in steps.indices where steps[index].state == .running { steps[index].state = .stopped }
-        for index in builds.indices where builds[index].state == .waiting || builds[index].state == .running {
-            builds[index].state = .ended
-            builds[index].position = nil
-        }
+        MergeQueueActivity.stop(&builds)
     }
 }
 

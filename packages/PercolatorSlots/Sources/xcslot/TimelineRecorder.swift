@@ -64,7 +64,10 @@ final class TimelineRecorder: Sendable {
         let writer: TimelineWriter
         do {
             writer = try store.create(
-                meta: TimelineMeta(ticket: ticket, startedAt: startedAt, parent: Timeline.parent(environment)),
+                meta: TimelineMeta(
+                    ticket: ticket, startedAt: startedAt, parent: Timeline.parent(environment),
+                    rerunOf: environment[TestRerun.linkVariable].flatMap { $0.isEmpty ? nil : $0 }
+                ),
                 segmentBytes: Timeline.segmentBytes(environment)
             )
         } catch {

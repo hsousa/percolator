@@ -52,6 +52,77 @@ import Testing
         #expect(await monitor.landingBuilds(in: canonical, step: .checks, since: Self.start) == nil)
     }
 
+    /// 1 failed; 2 is its second run. Only xcslot's word counts, not how 2 ended, and only on a failure.
+    @Test(arguments: [
+        (#""exit":1,"rerun":"running""#, #""ended":false"#, SlotRerun.running), (#""exit":1,"rerun":"running""#, #""ended":true"#, .running),
+        (#""exit":1,"rerun":"passed""#, #""ended":true,"exit":0"#, .passed), (#""exit":1"#, #""ended":true,"exit":0"#, nil),
+        (#""exit":1"#, #""ended":true,"exit":1"#, nil), (#""exit":1,"rerun":"soon""#, #""ended":false"#, nil),
+        (#""exit":0,"rerun":"passed""#, #""ended":true,"exit":0"#, nil),
+    ] as [(String, String, SlotRerun?)]) func aFailedBuildSaysWhatItsSecondRunDid(_ first: String, _ second: String, _ rerun: SlotRerun?) async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let control = FakeSlotQueueControl(["timelines": Self.timelines([
+            Self.run(2, rig.worktreePath, at: 20, #","rerunOf":"xcode:1",\#(second)"#), Self.run(1, rig.worktreePath, at: 10, #","ended":true,\#(first)"#),
+        ])])
+        let monitor = SlotMonitor(store: rig.store, sessions: rig.state, control: control)
+        let runs = try await monitor.timelines()
+        #expect(runs.map(\.rerun) == [nil, rerun] && runs.map(\.rerunOf) == ["xcode:1", nil])
+        let canonical = URL(fileURLWithPath: rig.worktreePath, isDirectory: true).canonicalized.path
+        let builds = try #require(await monitor.landingBuilds(in: canonical, step: .checks, since: Self.start))
+        #expect(builds.map(\.rerun) == [rerun, nil] && builds.map(\.rerunOf) == [nil, "xcode:1"])
+    }
+
+    /// A second run that waits for a simulator, or is judged, changes nothing in the queue.
+    @Test func whatTheQueueDoesNotSeeIsReadAgain() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        func list(_ rerun: String) -> String { Self.timelines([Self.run(1, rig.worktreePath, at: 10, #","ended":true,"exit":1\#(rerun)"#)]) }
+        // The first read fails.
+        let control = FakeSlotQueueControl(["timelines": nil])
+        let clock = ManualClock()
+        let monitor = SlotMonitor(store: rig.store, sessions: rig.state, pollInterval: .seconds(3600), clock: clock, control: control)
+        let canonical = URL(fileURLWithPath: rig.worktreePath, isDirectory: true).canonicalized.path
+        let ticket = try rig.enqueue(in: rig.worktreePath)
+        defer { ticket.release() }
+        var changes = monitor.landingBuildChanges(in: canonical, step: .checks, since: Self.start).makeAsyncIterator()
+        func reads() -> Int { control.requests.count { $0 == .timelines } }
+        #expect(await waitFor { reads() == 1 })
+        control.answer("timelines", with: list(""))
+        let pump = Task {
+            while !Task.isCancelled {
+                clock.advance(by: .seconds(1))
+                await Task.yield()
+            }
+        }
+        defer { pump.cancel() }
+        #expect(await changes.next()?.map(\.rerun) == [nil])
+        control.answer("timelines", with: list(#","rerun":"running""#))
+        #expect(await changes.next()?.map(\.rerun) == [.running])
+        let seen = reads()
+        #expect(await waitFor { reads() > seen + 2 * SlotMonitor.quickReads }, "as long as it takes")
+        control.answer("timelines", with: list(#","rerun":"passed""#))
+        #expect(await changes.next()?.map(\.rerun) == [.passed])
+        let done = reads()
+        #expect(await staysFalse(for: .milliseconds(200)) { reads() > done })
+        await monitor.shutdown()
+        while await changes.next() != nil {}
+    }
+
+    @Test func readingAgainEnds() {
+        func build(_ id: Int, _ state: LandingSummary.Build.State, _ rerun: SlotRerun? = nil, of first: String? = nil) -> LandingSummary.Build {
+            .init(id: "xcode:\(id)", step: .checks, label: "l", state: state, rerun: rerun, rerunOf: first)
+        }
+        let second = SlotJob(id: "xcode:2", pool: "xcode", weight: 1, state: .running, position: nil, project: "p", worktree: "/w", sessionID: nil,
+                             label: "l", command: "c", enqueuedAt: Self.start, admittedAt: nil)
+        func again(_ builds: [LandingSummary.Build]?, live: [SlotJob] = [], reads: Int = 100) -> Bool {
+            SlotMonitor.changesUnseen(builds, live: live, reads: reads)
+        }
+        #expect(again(nil) && again([build(1, .failed, .running)]) && again([build(1, .failed)], reads: 0))
+        #expect(!again([build(1, .failed)]) && !again([build(1, .passed), build(3, .running), build(4, .failed, .passed)], reads: 0))
+        let pair = [build(1, .failed, .running), build(2, .running, of: "xcode:1")]
+        #expect(!again(pair, live: [second], reads: 0) && again(pair), "the queue tells while it is there")
+    }
+
     @Test func theQueueSeesThemThroughItsHost() async throws {
         let rig = try await SlotRig.make()
         defer { rig.temp.remove() }

@@ -52,6 +52,26 @@ private typealias F = LandingFixtures
         #expect(LandingSteps.builds(of: .push, in: nil, now: Self.now).isEmpty)
     }
 
+    /// #1615: a failure whose tests run again, or passed then, says so in words.
+    @Test func aFailedBuildSaysWhatItsSecondRunDid() {
+        typealias Build = LandingSummary.Build
+        func build(_ id: String, _ state: Build.State, rerun: SlotRerun? = nil, of first: String? = nil) -> Build {
+            Build(id: id, step: .checks, label: id, state: state, startedAt: F.at, seconds: state == .running ? nil : 61, rerun: rerun, rerunOf: first)
+        }
+        let summary = F.summary(.verifying, builds: [
+            build("a", .failed), build("b", .failed, rerun: .running), build("c", .failed, rerun: .passed), build("d", .running, of: "b"),
+            build("e", .passed, of: "c"), build("f", .failed, of: "a"),
+        ])
+        #expect(LandingSteps.builds(of: .checks, in: summary, now: Self.now).map(\.accessibilityLabel) == [
+            "a, Failed, 1 min", "b, Failed, running again, 1 min", "c, Passed on second run, 1 min", "d, Second run, Running, 11 min",
+            "e, Second run, Passed, 1 min", "f, Second run, Failed, 1 min",
+        ])
+        let builds = LandingSteps.builds(of: .checks, in: summary, now: Self.now)
+        #expect(builds.map(\.isFailure) == [true, false, false, false, false, true])
+        #expect(builds.map(\.note) == [nil, "Failed, running again", "Passed on second run", "Second run", "Second run", "Second run"])
+        #expect(Set(builds.prefix(3).map(\.symbol)).count == 3)
+    }
+
     @Test func theHeadlineSaysWhereItStands() {
         func headline(_ state: QueuedLanding.State?, entry: String? = "a", branch: String? = "main") -> String? {
             LandingSteps.headline(F.summary(state, entry: entry, branch: branch), now: Self.now)

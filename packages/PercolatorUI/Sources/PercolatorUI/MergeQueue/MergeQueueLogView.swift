@@ -245,8 +245,11 @@ private struct LandingBuildLabel: View {
 
     var body: some View {
         HStack(spacing: Spacing.m) {
-            LandingMark(symbol: build.state.symbol, tint: build.state == .failed ? .statusError : .secondary)
-            Text(verbatim: build.title).truncationMode(.middle)
+            LandingMark(symbol: build.symbol, tint: build.isFailure ? .statusError : .secondary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: build.title).truncationMode(.middle)
+                if let note = build.note { Text(verbatim: note).font(.caption).foregroundStyle(.secondary) }
+            }
             Spacer(minLength: Spacing.s)
             if let time = build.time { Text(verbatim: time).foregroundStyle(.secondary).monospacedDigit() }
         }

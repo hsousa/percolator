@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 @testable import Slots
+import SlotsClient
 import Testing
 
 /// Shared fake `swift`, `xcodebuild` and `fake-xcrun` (never one per test: Gatekeeper scans each new executable). The nth
@@ -8,7 +9,7 @@ import Testing
 /// `--event-stream-output-path` and `summary.<n>`/`tests.<n>` into its `-resultBundlePath`, and exits with `status.<n>` (0).
 enum FakeTests {
     static let directory: URL = {
-        let dir = FileManager.default.temporaryDirectory.appending(path: "xcslot-fake-tests-v4")
+        let dir = FileManager.default.temporaryDirectory.appending(path: "xcslot-fake-tests-v5")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         for (name, script) in [("swift", tool), ("xcodebuild", tool), ("fake-xcrun", xcrun)] {
             let path = dir.appending(path: name).path
@@ -30,6 +31,7 @@ enum FakeTests {
         echo "$*" >> "$d/calls"
         [ -z "$XCSLOT_RUN_REPORT" ] || echo "leaked XCSLOT_RUN_REPORT" >> "$d/calls"
         [ -z "$XCSLOT_TEST_REPORT" ] || echo "leaked XCSLOT_TEST_REPORT" >> "$d/calls"
+        [ -z "$XCSLOT_RERUN_OF" ] || echo "leaked XCSLOT_RERUN_OF" >> "$d/calls"
         stream= bundle= previous=
         for word; do
           case "$previous" in --event-stream-output-path) stream=$word ;; -resultBundlePath) bundle=$word ;; esac
@@ -43,6 +45,7 @@ enum FakeTests {
           [ ! -f "$d/tests.$n" ] || cp "$d/tests.$n" "$bundle/tests.json"
         fi
         [ ! -f "$d/out.$n" ] || cat "$d/out.$n"
+        [ ! -e "$d/blocks.$n" ] || { : > "$d/started"; i=0; while [ ! -e "$d/go" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done; }
         [ ! -e "$d/blocks" ] || { : > "$d/started"; sleep 60; }
         exit "$(cat "$d/status.$n" 2> /dev/null || echo 0)"
 
@@ -84,6 +87,12 @@ enum FakeTests {
         }
 
         var records: [RunRecord] { box.store.history.records() }
+
+        /// What `xcslot timelines` says, oldest first.
+        func timelines() async throws -> [SlotsTimelines.Summary] {
+            let run = try await box.run(["timelines", "--json"])
+            return try SlotsAPI.decoder().decode(SlotsTimelines.self, from: Data(run.job.stdout.utf8)).timelines.reversed()
+        }
     }
 
     static let on = ["XCSLOT_RERUN_FAILED": "1"]
@@ -193,7 +202,36 @@ enum FakeTests {
         #expect(fixture.records.map(\.exit) == [1, 0])
         let history = try await fixture.box.run(["history"])
         #expect(history.job.stdout.contains("  flaky 1: LibTests.Outer/Inner/bad(_:)"), "\(history.job.stdout)")
+        let runs = try await fixture.timelines()
+        #expect(runs.map(\.rerunOf) == [nil, runs[0].jobID] && runs.map(\.rerun) == [.passed, nil], "\(runs)")
         #expect(fixture.box.tickets().isEmpty)
+    }
+
+    /// The first run is being run again from before the second one is queued until the shim judged it, or died.
+    @Test func aSecondRunIsLinkedWhileItRuns() async throws {
+        let fixture = try Fixture()
+        try fixture.set("out.1", Self.failedOutput)
+        try fixture.set("status.1", "1")
+        try fixture.set("stream.1", Self.stream(failed: true))
+        try fixture.set("blocks.2", "")
+        let job = try fixture.box.launch(["shim", "swift", "--", "test"], env: fixture.environment(Self.on))
+        let started = fixture.control.appending(path: "started").path
+        #expect(await waitFor { FileManager.default.fileExists(atPath: started) }, "\(job.stderr)")
+        let runs = try await fixture.timelines()
+        #expect(runs.map(\.ended) == [true, false] && runs.last?.rerunOf == runs.first?.jobID && runs.map(\.rerun) == [.running, nil], "\(runs)")
+        // Killed before it can judge.
+        kill(job.pid, SIGKILL)
+        _ = await job.wait()
+        #expect(try await fixture.timelines().map(\.rerun) == [nil, nil])
+        try fixture.set("go", "")
+        #expect(await waitFor { fixture.box.tickets().isEmpty })
+        #expect(try await fixture.timelines().map(\.rerun) == [nil, nil])
+    }
+
+    @Test func aRunThatIsNoRerunIgnoresAnInheritedLinkInItsChildren() async throws {
+        let fixture = try Fixture()
+        let result = try await fixture.run("swift", ["test"], env: ["XCSLOT_RERUN_OF": "xcode:1", "XCSLOT_DISABLE": "1"])
+        #expect(result.status == 0 && fixture.calls == ["test"], "\(fixture.calls) \(result.job.stderr)")
     }
 
     @Test func withoutTheOptInNothingRunsAgain() async throws {
@@ -235,6 +273,9 @@ enum FakeTests {
         #expect(result.status == 1, "\(result.job.stderr)")
         #expect(fixture.calls.count == item.runs, "\(fixture.calls)")
         #expect(fixture.records.count == item.runs)
+        let runs = try await fixture.timelines()
+        #expect(runs.map(\.rerunOf) == (item.runs == 2 ? [nil, runs[0].jobID] : [nil]), "\(runs)")
+        #expect(runs.allSatisfy { $0.rerun == nil }, "exit 0 alone is no pass: \(runs)")
         #expect(!result.job.stderr.contains("flaky"), "\(result.job.stderr)")
         #expect(result.job.stderr.contains("XCSLOT_RERUN_FAILED"), "says why it stays a failure: \(result.job.stderr)")
     }

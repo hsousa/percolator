@@ -281,8 +281,10 @@ import Testing
         host.replace(Self.wav(seconds: 14_401))
         #expect(await waitFor { preview.revision == 2 })
         let second = try reader(preview)
+        let first = model.player.currentItem
         let superseded = Task { await model.show(second, name: "clip.wav") }
-        #expect(await waitFor { model.player.currentItem == nil })
+        // Not only "none": a busy main actor can miss that moment when the second loads quickly.
+        #expect(await waitFor { model.player.currentItem == nil || model.player.currentItem !== first })
         superseded.cancel()
         host.replace(Self.wav(seconds: 14_402))
         #expect(await waitFor { preview.revision == 3 })

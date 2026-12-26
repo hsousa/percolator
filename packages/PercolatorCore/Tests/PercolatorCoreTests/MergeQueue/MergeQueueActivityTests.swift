@@ -227,6 +227,39 @@ import Testing
         #expect(activity.builds[0].startedAt == running.startedAt && activity.builds.allSatisfy { $0.state == .failed })
     }
 
+    private func failed(_ rerun: SlotRerun?) -> LandingSummary.Build {
+        .init(id: "x:1", step: .checks, label: "x:1", state: .failed, seconds: 5, rerun: rerun)
+    }
+
+    /// #1615: a build already noted as failed still learns what its second run did.
+    @Test func aFailedBuildFollowsItsSecondRun() {
+        var activity = MergeQueueActivity()
+        func note(_ rerun: SlotRerun?, isFinal: Bool = false) -> LandingSummary.Build {
+            activity.note([failed(rerun)], of: .checks, isFinal: isFinal)
+            return activity.builds[0]
+        }
+        #expect([note(nil), note(.running), note(.passed)].map(\.rerun) == [nil, .running, .passed])
+        #expect(note(nil).rerun == .passed, "the build queue forgot the second run")
+        #expect(note(.running, isFinal: true).rerun == .passed && activity.builds[0].state == .failed && activity.buildCount == 1)
+        activity = MergeQueueActivity()
+        #expect([note(.running), note(nil)].map(\.rerun) == [.running, nil], "the second run failed too")
+    }
+
+    /// Without a verdict the failure stands: the step ended, or the daemon restarted meanwhile.
+    @Test func aSecondRunWithoutAVerdictLeavesAFailure() throws {
+        var activity = MergeQueueActivity()
+        activity.note([failed(.running)], of: .checks, isFinal: false)
+        var entry = MergeQueueEntry(
+            id: "a", projectID: ProjectID(host: ManagerFixture.host, local: "p"), sessionID: SessionID(host: ManagerFixture.host, local: "s"),
+            commit: "c", verified: false, position: 0, state: .verifying, submittedAt: Date(timeIntervalSince1970: 1_000))
+        entry.activity = activity
+        let stored = try JSONDecoder().decode(MergeQueueEntry.self, from: JSONEncoder().encode(entry))
+        #expect(stored.summary(isRunning: true).builds.map(\.rerun) == [.running] && stored.summary().builds.map(\.rerun) == [nil])
+        // Its first run was forgotten by the build queue meanwhile.
+        activity.note([build("x:2", .passed)], of: .checks, isFinal: true)
+        #expect(activity.builds.map(\.rerun) == [nil, nil] && activity.builds[0].state == .failed)
+    }
+
     @Test func aBuildCutShortHasEnded() {
         var entry = MergeQueueEntry(
             id: "a", projectID: ProjectID(host: ManagerFixture.host, local: "p"), sessionID: SessionID(host: ManagerFixture.host, local: "s"),

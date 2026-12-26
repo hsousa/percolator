@@ -271,6 +271,34 @@ final class FakeSlotTimelineSource: SlotTimelineSource, @unchecked Sendable {
         #expect(!recent.isLoading, "the older answer is dropped and leaves it clear")
     }
 
+    /// #1615: a second run is judged after it left the queue.
+    @Test func recentRunsAreLoadedAgainUntilASecondRunIsJudged() async {
+        let source = FakeSlotTimelineSource([])
+        func answer(_ rerun: SlotRerun?) {
+            source.runs.withLock { $0 = .success([SlotTimelineSummary(jobID: "xcode:2", pool: "xcode", ended: true, exit: 1, rerun: rerun)]) }
+        }
+        answer(nil)
+        let recent = SlotRecentRuns(source: { source }), clock = ManualClock()
+        await recent.load()
+        answer(.running)
+        let settling = Task { await recent.settle(clock: clock) }
+        let pump = Task {
+            while !Task.isCancelled {
+                clock.advance(by: .seconds(5))
+                await Task.yield()
+            }
+        }
+        defer { pump.cancel() }
+        #expect(await waitUntil { recent.runs.first?.rerun == .running })
+        answer(.passed)
+        await settling.value
+        #expect(recent.runs.first?.rerun == .passed)
+        let cancelled = Task { await recent.settle(clock: ManualClock()) }
+        cancelled.cancel()
+        await cancelled.value
+        #expect(recent.failure == nil)
+    }
+
     @Test func recentRunsLoadsAndKeepsTheLastListOnFailure() async throws {
         let source = FakeSlotTimelineSource([])
         let run = SlotTimelineSummary(jobID: "xcode:2", pool: "xcode", ended: true, exit: 1)

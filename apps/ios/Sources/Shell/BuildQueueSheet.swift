@@ -91,6 +91,7 @@ struct BuildQueueSheet: View {
             Text(alert.message ?? "")
         }
         .task(id: scope.slots.isLive) { await recent.load() }
+        .task(id: scope.slots.shown.jobs.map(\.id)) { await recent.settle() }
         .onChange(of: scope.slots.shown.simulators?.map(\.udid)) { _, udids in
             reconcile()
             path.removeAll { if case .simulator(let udid) = $0 { udids?.contains(udid) != true } else { false } }

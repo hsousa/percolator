@@ -226,8 +226,18 @@ public final class SlotRecentRuns {
             runs = list
             failure = nil
         } catch {
-            guard id == loadID else { return }
+            guard id == loadID, !Task.isCancelled else { return }
             failure = (error as? ProtocolError)?.message ?? error.localizedDescription
         }
+    }
+
+    /// Loads again what changes without the queue changing (#1615): shortly after it did, and as long as a failed run is being
+    /// run again (its second run may wait for a simulator, and is judged after it left the queue). Run it anew, cancelling
+    /// the last one, whenever the queue's jobs change.
+    public func settle(clock: any Clock<Duration> = ContinuousClock()) async {
+        repeat {
+            do { try await clock.sleep(for: .seconds(5)) } catch { return }
+            await load()
+        } while !Task.isCancelled && runs.contains { $0.rerun == .running }
     }
 }

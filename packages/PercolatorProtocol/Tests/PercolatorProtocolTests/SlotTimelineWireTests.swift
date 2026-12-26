@@ -26,7 +26,8 @@ import Testing
 
     static let summary = SlotTimelineSummary(
         jobID: "xcode:4", pool: "xcode", label: "test", command: "swift test", project: "/p", worktree: "/p/wt",
-        sessionID: SlotsWireTests.session, parent: "xcode-3-70", enqueuedAt: at, startedAt: at, endedAt: at, ended: true, exit: 0
+        sessionID: SlotsWireTests.session, parent: "xcode-3-70", enqueuedAt: at, startedAt: at, endedAt: at, ended: true, exit: 0, rerun: .passed,
+        rerunOf: "xcode:3"
     )
 
     private func json(_ value: some Encodable) throws -> String {
@@ -72,7 +73,7 @@ import Testing
     @Test func timelinesAnswerIsGolden() throws {
         #expect(Self.summary.id == "xcode:4", "identified by its job")
         let envelope = Envelope.response(id: 4, .slotTimelines([Self.summary]))
-        #expect(try json(envelope) == #"{"id":4,"ok":true,"result":{"kind":"slotTimelines","value":[{"command":"swift test","ended":true,"endedAt":"1970-01-01T00:16:40.000Z","enqueuedAt":"1970-01-01T00:16:40.000Z","exit":0,"jobID":"xcode:4","label":"test","parent":"xcode-3-70","pool":"xcode","project":"/p","sessionID":"h:s","startedAt":"1970-01-01T00:16:40.000Z","worktree":"/p/wt"}]},"type":"res"}"#)
+        #expect(try json(envelope) == #"{"id":4,"ok":true,"result":{"kind":"slotTimelines","value":[{"command":"swift test","ended":true,"endedAt":"1970-01-01T00:16:40.000Z","enqueuedAt":"1970-01-01T00:16:40.000Z","exit":0,"jobID":"xcode:4","label":"test","parent":"xcode-3-70","pool":"xcode","project":"/p","rerun":"passed","rerunOf":"xcode:3","sessionID":"h:s","startedAt":"1970-01-01T00:16:40.000Z","worktree":"/p/wt"}]},"type":"res"}"#)
         #expect(try roundTrip(envelope) == envelope)
     }
 

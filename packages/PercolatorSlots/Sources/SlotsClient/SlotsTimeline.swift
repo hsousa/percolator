@@ -297,6 +297,13 @@ public struct SlotsTimelines: Codable, Sendable, Equatable {
         try c.encode(timelines, forKey: .timelines)
     }
 
+    public enum Rerun: String, Codable, Sendable {
+        /// It waits (for its turn or a simulator), runs or is being judged.
+        case running
+        /// It showed every failed test passing.
+        case passed
+    }
+
     public struct Summary: Codable, Sendable, Equatable {
         /// `<pool>:<seq>`.
         public var jobID: String
@@ -312,10 +319,15 @@ public struct SlotsTimelines: Codable, Sendable, Equatable {
         public var endedAt: Date?
         public var ended: Bool
         public var exit: Int32?
+        /// On a run that failed: what the second run of its failed tests does or did (#1615).
+        public var rerun: Rerun?
+        /// The run (`<pool>:<seq>`) whose failed test suites this one runs again.
+        public var rerunOf: String?
 
         public init(
             jobID: String, pool: String, label: String = "", command: String = "", project: String = "", worktree: String = "",
-            parent: String? = nil, enqueuedAt: Date? = nil, startedAt: Date? = nil, endedAt: Date? = nil, ended: Bool, exit: Int32? = nil
+            parent: String? = nil, enqueuedAt: Date? = nil, startedAt: Date? = nil, endedAt: Date? = nil, ended: Bool, exit: Int32? = nil,
+            rerun: Rerun? = nil, rerunOf: String? = nil
         ) {
             self.jobID = jobID
             self.pool = pool
@@ -329,10 +341,12 @@ public struct SlotsTimelines: Codable, Sendable, Equatable {
             self.endedAt = endedAt
             self.ended = ended
             self.exit = exit
+            self.rerun = rerun
+            self.rerunOf = rerunOf
         }
 
         enum CodingKeys: String, CodingKey {
-            case jobID, pool, label, command, project, worktree, parent, enqueuedAt, startedAt, endedAt, ended, exit
+            case jobID, pool, label, command, project, worktree, parent, enqueuedAt, startedAt, endedAt, ended, exit, rerun, rerunOf
         }
 
         public init(from decoder: any Decoder) throws {
@@ -349,6 +363,8 @@ public struct SlotsTimelines: Codable, Sendable, Equatable {
             endedAt = c.lenient(.endedAt)
             ended = c.lenient(.ended) ?? false
             exit = c.lenient(.exit)
+            rerun = c.lenient(.rerun)
+            rerunOf = c.lenient(.rerunOf)
         }
     }
 }

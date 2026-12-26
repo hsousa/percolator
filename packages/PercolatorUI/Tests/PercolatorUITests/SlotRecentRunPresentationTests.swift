@@ -36,6 +36,17 @@ import Testing
         #expect(row.symbol == "xmark.circle")
     }
 
+    /// #1615
+    @Test(arguments: [
+        (SlotRerun.running, "Failed · exit 65 · running again"), (.passed, "Failed · exit 65 · passed on second run"),
+    ]) func aFailedRunSaysWhatItsSecondRunDid(_ rerun: SlotRerun, _ state: String) {
+        var run = Self.run(exit: 65)
+        run.rerun = rerun
+        let row = SlotRecentRunPresentation(run: run, sessionName: { _ in nil }, now: Self.now)
+        #expect(row.state == state && row.accessibilityLabel.contains(state) && !row.isFailure)
+        #expect(!["xmark.circle", "checkmark.circle", "hourglass", "hammer", "questionmark.circle"].contains(row.symbol))
+    }
+
     @Test func aRunEndedWithoutAnExit() {
         let row = SlotRecentRunPresentation(run: Self.run(exit: nil), sessionName: { _ in nil }, now: Self.now)
         #expect(row.state == "Ended · no exit recorded")

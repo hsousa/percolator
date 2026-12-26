@@ -261,6 +261,9 @@ import Testing
         let list = SlotsTimelines(timelines: [.init(jobID: "xcode:1", pool: "xcode", label: "l", endedAt: Self.at, ended: true, exit: 0)])
         #expect(try SlotsAPI.line(list) == (#"{"api":1,"kind":"timelines","timelines":[{"command":"","ended":true,"endedAt":"%T","exit":0,"#
             + #""jobID":"xcode:1","label":"l","pool":"xcode","project":"","worktree":""}]}"#).replacingOccurrences(of: "%T", with: Self.atText))
+        let again = SlotsTimelines.Summary(jobID: "a:2", pool: "a", ended: true, exit: 1, rerun: .passed, rerunOf: "a:1")
+        #expect(try SlotsAPI.line(SlotsTimelines(timelines: [again])) == #"{"api":1,"kind":"timelines","timelines":[{"command":"","ended":true,"exit":1,"#
+            + #""jobID":"a:2","label":"","pool":"a","project":"","rerun":"passed","rerunOf":"a:1","worktree":""}]}"#)
     }
 
     @Test func followLinesDecodeLeniently() throws {
@@ -277,7 +280,7 @@ import Testing
         for bad in ["", "garbage", #"{"api":1}"#, #"{"api":1,"kind":"delta"}"#, #"{"kind":"delta","jobID":"j"}"#] {
             #expect(SlotsFollowLine.decode(bad) == .malformed, Comment(rawValue: bad))
         }
-        let list = try SlotsAPI.decoder().decode(SlotsTimelines.self, from: Data(#"{"api":1,"timelines":[{"jobID":"a","ended":1},{"pool":"x"}]}"#.utf8))
+        let list = try SlotsAPI.decoder().decode(SlotsTimelines.self, from: Data(#"{"api":1,"timelines":[{"jobID":"a","ended":1,"rerunOf":2,"rerun":"x"},{"pool":"x"}]}"#.utf8))
         #expect(list.timelines == [SlotsTimelines.Summary(jobID: "a", pool: "", ended: false)])
     }
 

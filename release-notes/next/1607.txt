@@ -1,1 +1,1 @@
-NEW: See what a merge queue landing does, step by step, and what it did. (#1607)
+NEW: See what a merge queue landing does and did, second test runs included. (#1607, #1615)

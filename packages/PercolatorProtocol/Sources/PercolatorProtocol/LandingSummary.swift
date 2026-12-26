@@ -88,9 +88,14 @@ public struct LandingSummary: Codable, Hashable, Sendable {
         public var seconds: Double?
         /// Its place in line, 1-based; only while it waits.
         public var position: Int?
+        /// Only with `failed` (244, #1615): its failed tests run again, or passed then. Older clients show the failure.
+        public var rerun: SlotRerun?
+        /// The build whose failed tests this one runs again (`id`).
+        public var rerunOf: String?
 
         public init(
-            id: String, step: Step.Kind, label: String, state: State, startedAt: Date? = nil, seconds: Double? = nil, position: Int? = nil
+            id: String, step: Step.Kind, label: String, state: State, startedAt: Date? = nil, seconds: Double? = nil, position: Int? = nil,
+            rerun: SlotRerun? = nil, rerunOf: String? = nil
         ) {
             self.id = id
             self.step = step
@@ -99,6 +104,22 @@ public struct LandingSummary: Codable, Hashable, Sendable {
             self.startedAt = startedAt
             self.seconds = seconds
             self.position = position
+            self.rerun = rerun
+            self.rerunOf = rerunOf
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(String.self, forKey: .id)
+            step = try container.decode(Step.Kind.self, forKey: .step)
+            label = try container.decode(String.self, forKey: .label)
+            state = try container.decode(State.self, forKey: .state)
+            startedAt = try container.decodeIfPresent(Date.self, forKey: .startedAt)
+            seconds = try container.decodeIfPresent(Double.self, forKey: .seconds)
+            position = try container.decodeIfPresent(Int.self, forKey: .position)
+            // What a newer daemon says of a rerun must not cost the build.
+            rerun = (try? container.decodeIfPresent(SlotRerun.self, forKey: .rerun)) ?? nil
+            rerunOf = (try? container.decodeIfPresent(String.self, forKey: .rerunOf)) ?? nil
         }
     }
 
@@ -167,10 +188,12 @@ public struct LandingSummary: Codable, Hashable, Sendable {
 
     public func step(_ kind: Step.Kind) -> Step? { steps.first { $0.kind == kind } }
 
-    /// The build of the failed step that failed last: most likely why.
+    /// The build of the failed step that failed last: most likely why. Not one whose tests passed on the second run, and the
+    /// build itself rather than the second run of its failed tests.
     public var failedBuild: Build? {
         guard let step = steps.first(where: { $0.state == .failed }) else { return nil }
-        return builds.last { $0.step == step.kind && $0.state == .failed }
+        let failed = builds.filter { $0.step == step.kind && $0.state == .failed && $0.rerun != .passed }
+        return failed.last { $0.rerunOf == nil } ?? failed.last
     }
 
     private enum CodingKeys: String, CodingKey {

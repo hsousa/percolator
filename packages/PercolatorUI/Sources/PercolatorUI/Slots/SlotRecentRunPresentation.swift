@@ -9,7 +9,7 @@ public struct SlotRecentRunPresentation: Equatable, Sendable, Identifiable {
     public let title: String
     /// `project · worktree folder · pool` (`SlotJobPresentation.place`).
     public let detail: String
-    /// Succeeded, Failed · exit N, Ended · no exit recorded, Running, Waiting.
+    /// Succeeded, Failed · exit N (· running again, · passed on second run: #1615), Ended · no exit recorded, Running, Waiting.
     public let state: String
     /// `5m ago` from the end (else start, else enqueue); nil without a date.
     public let when: String?
@@ -34,9 +34,13 @@ public struct SlotRecentRunPresentation: Equatable, Sendable, Identifiable {
             isFailure = false
             symbol = "checkmark.circle"
         case (true, let code?):
-            state = String(localized: "Failed · exit \(code)", bundle: #bundle)
-            isFailure = true
-            symbol = "xmark.circle"
+            state = switch run.rerun {
+            case nil: String(localized: "Failed · exit \(code)", bundle: #bundle)
+            case .running: String(localized: "Failed · exit \(code) · running again", bundle: #bundle)
+            case .passed: String(localized: "Failed · exit \(code) · passed on second run", bundle: #bundle)
+            }
+            isFailure = run.rerun == nil
+            symbol = run.rerun?.symbol ?? "xmark.circle"
         case (true, nil):
             state = String(localized: "Ended · no exit recorded", bundle: #bundle)
             isFailure = true

@@ -26,6 +26,7 @@ struct RunCommand {
         // Ours only (#1602): a nested run's report would replace this one's.
         unsetenv(RunReport.variable)
         unsetenv(TestReport.variable)
+        unsetenv(TestRerun.linkVariable)
         if environment["XCSLOT_DISABLE"] == "1" { return ChildProcess.exec(options.command, mask: dispositions.inheritedMask) }
         let nesting = Nesting.decide(pool: options.pool, environment: environment)
         if case .refuse(let message) = nesting, unqueuedOnRefusal == nil {
@@ -350,6 +351,7 @@ struct RunCommand {
         child[BuildState.folderVariable] = nil
         child[RunReport.variable] = nil
         child[TestReport.variable] = nil
+        child[TestRerun.linkVariable] = nil
         if let lease {
             lease.started()
             child["XCSLOT_DEVICES"] = DevicePlan.environmentValue(inherited: environment["XCSLOT_DEVICES"], adding: lease.udids)
@@ -473,6 +475,7 @@ struct RunCommand {
         child[BuildState.folderVariable] = nil
         child[RunReport.variable] = nil
         child[TestReport.variable] = nil
+        child[TestRerun.linkVariable] = nil
         // Without a timeline of our own, a nested run's parent is our ticket, never an outer run's timeline.
         child[Timeline.idVariable] = timeline?.id
         if let lease {

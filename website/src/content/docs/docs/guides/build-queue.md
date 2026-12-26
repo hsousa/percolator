@@ -111,7 +111,7 @@ Set `XCSLOT_RERUN_FAILED=1` to give failed test suites a second run:
 XCSLOT_RERUN_FAILED=1 swift test
 ```
 
-If every failed test passes the second time, the command succeeds and prints the flaky tests. `xcslot history` lists them under the run, for every project on your Mac.
+If every failed test passes the second time, the command succeeds and prints the flaky tests. `xcslot history` lists them under the run, for every project on your Mac. In **Recent runs**, the first run then says **passed on second run** after its exit code.
 
 The second run happens only when the first one can be trusted. The failure stands after a crash, a build error or a hang, when more than 10 suites failed, or when the second run doesn't show each failed test passing. The queue prints the reason.
 

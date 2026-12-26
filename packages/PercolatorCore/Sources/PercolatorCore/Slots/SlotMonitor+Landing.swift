@@ -25,19 +25,58 @@ extension SlotMonitor {
             defer { continuation.finish() }
             guard let (snapshot, events) = await self?.subscribe() else { return }
             var last: [SlotJob] = []
+            var settling: Task<Void, Never>?
+            defer { settling?.cancel() }
             func look(_ snapshot: SlotSnapshot) async {
                 guard let self else { return }
                 let inside = await self.paths(Set(snapshot.jobs.map(\.worktree)), in: checkout)
                 let jobs = snapshot.jobs.filter { inside.contains($0.worktree) }
                 guard jobs != last else { return }
                 last = jobs
-                if let builds = await self.landingBuilds(in: checkout, step: step, since: since, live: jobs) { continuation.yield(builds) }
+                settling?.cancel()
+                let builds = await self.landingBuilds(in: checkout, step: step, since: since, live: jobs)
+                if let builds { continuation.yield(builds) }
+                settling = Task { [weak self] in
+                    await self?.settle(builds, live: jobs, in: checkout, step: step, since: since) { continuation.yield($0) }
+                }
             }
             await look(snapshot)
             for await snapshot in events { await look(snapshot) }
         }
         continuation.onTermination = { _ in task.cancel() }
         return stream
+    }
+
+    /// Reads after a queue change that look for a second run of a failed build: its shim first judges what failed.
+    static let quickReads = 10
+
+    /// Whether `builds` can change without the queue changing: they couldn't be read, a second run waits for a simulator or is
+    /// being judged, neither of which the queue sees, or a failed build may still get one. `reads`: since the queue changed.
+    static func changesUnseen(_ builds: [LandingSummary.Build]?, live: [SlotJob], reads: Int) -> Bool {
+        guard let builds else { return true }
+        let live = Set(live.map(\.id))
+        let queued = Set(builds.filter { live.contains($0.id) }.compactMap(\.rerunOf))
+        return builds.contains { build in
+            guard build.state == .failed else { return false }
+            return build.rerun == .running ? !queued.contains(build.id) : build.rerun == nil && reads < quickReads
+        }
+    }
+
+    /// Reads the builds again while they can change unseen.
+    private func settle(
+        _ builds: [LandingSummary.Build]?, live: [SlotJob], in checkout: String, step: LandingSummary.Step.Kind, since: Date,
+        _ changed: ([LandingSummary.Build]) -> Void
+    ) async {
+        var last = builds, reads = 0
+        while Self.changesUnseen(last, live: live, reads: reads) {
+            do { try await clock.sleep(for: .seconds(reads < Self.quickReads ? 1 : 5)) } catch { return }
+            let read = await landingBuilds(in: checkout, step: step, since: since, live: live)
+            guard !Task.isCancelled else { return }
+            reads += 1
+            guard let read else { continue }
+            if read != last { changed(read) }
+            last = read
+        }
     }
 
     /// Those of `worktrees` in `checkout`.
@@ -70,6 +109,6 @@ extension LandingSummary.Build {
         self.init(
             id: run.jobID, step: step, label: MergeQueueText.line(label, limit: 200), state: state, startedAt: start,
             seconds: run.ended ? start.flatMap { start in run.endedAt.map { max(0, $0.timeIntervalSince(start)) } } : nil,
-            position: state == .waiting ? job?.position : nil)
+            position: state == .waiting ? job?.position : nil, rerun: run.rerun, rerunOf: run.rerunOf)
     }
 }

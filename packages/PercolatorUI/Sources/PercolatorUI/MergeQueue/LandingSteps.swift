@@ -35,9 +35,17 @@ struct LandingSteps: Equatable {
         let id: String
         let title: String
         let state: LandingSummary.Build.State
+        /// What the second run of its failed tests does or did (#1615).
+        let rerun: SlotRerun?
+        /// It is such a second run.
+        let isRerun: Bool
         /// "7 min", "2nd in line".
         let time: String?
-        var accessibilityLabel: String { [title, state.words, time].compactMap(\.self).joined(separator: ", ") }
+        var isFailure: Bool { state == .failed && rerun == nil }
+        var symbol: String? { rerun.map(\.symbol) ?? state.symbol }
+        /// Under the title, so that the symbol and its color never say it alone.
+        var note: String? { rerun.map(\.words) ?? (isRerun ? String(localized: "Second run", bundle: #bundle) : nil) }
+        var accessibilityLabel: String { [title, note, rerun == nil ? state.words : nil, time].compactMap(\.self).joined(separator: ", ") }
     }
 
     /// The log of each step's command, as `MergeQueueLog.Part.name`.
@@ -84,7 +92,9 @@ struct LandingSteps: Equatable {
             case .running: build.startedAt.map { LandingWords.duration(now.timeIntervalSince($0)) }
             case .passed, .failed, .ended: build.seconds.map(LandingWords.duration)
             }
-            return Build(id: build.id, title: build.label, state: build.state, time: time)
+            return Build(
+                id: build.id, title: build.label, state: build.state, rerun: build.state == .failed ? build.rerun : nil,
+                isRerun: build.rerunOf != nil, time: time)
         }
     }
 
@@ -142,6 +152,22 @@ extension LandingSteps.State {
         case .pending: String(localized: "Not started", bundle: #bundle)
         // Its time column says it.
         case .skipped, .unknown: nil
+        }
+    }
+}
+
+extension SlotRerun {
+    var symbol: String {
+        switch self {
+        case .running: "arrow.clockwise.circle"
+        case .passed: "checkmark.arrow.trianglehead.counterclockwise"
+        }
+    }
+
+    var words: String {
+        switch self {
+        case .running: String(localized: "Failed, running again", bundle: #bundle)
+        case .passed: String(localized: "Passed on second run", bundle: #bundle)
         }
     }
 }

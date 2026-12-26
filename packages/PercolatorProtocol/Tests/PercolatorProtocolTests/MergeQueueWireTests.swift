@@ -28,7 +28,8 @@ struct MergeQueueWireTests {
     static let summary = LandingSummary(
         projectID: project, entryID: "e", state: .returned, branch: "main", commit: "c2", base: "b",
         steps: [.init(kind: .checks, state: .failed, command: "make", startedAt: date, seconds: 2, skip: .passedBefore, passedAt: date, lastOutputAt: date)],
-        builds: [.init(id: "xcode:1", step: .checks, label: "swift test", state: .failed, startedAt: date, seconds: 1, position: 2)], buildCount: 3,
+        builds: [.init(id: "xcode:1", step: .checks, label: "swift test", state: .failed, startedAt: date, seconds: 1, position: 2, rerun: .passed, rerunOf: "xcode:0")],
+        buildCount: 3,
         commits: [.init(id: "c1", title: "one")], commitCount: 4, newCommits: [.init(id: "n", title: "new")], newCommitCount: 5, waitSeconds: 6,
         failure: landing.failure, notice: "n")
     static let requests: [Request] = [
@@ -152,6 +153,38 @@ struct MergeQueueWireTests {
         #expect(summary.failedBuild?.id == "b" && summary.step(.checks)?.id == .checks && summary.step(.push) == nil)
         summary.steps[0].state = .passed
         #expect(summary.failedBuild == nil)
+    }
+
+    /// A lane whose tests passed on the second run isn't why the work came back; of a pair that failed, the lane itself is named.
+    @Test func aBuildThatPassedOnItsSecondRunIsNotNamed() {
+        func build(_ id: String, _ state: LandingSummary.Build.State = .failed, _ rerun: SlotRerun? = nil, of first: String? = nil) -> LandingSummary.Build {
+            .init(id: id, step: .checks, label: id, state: state, rerun: rerun, rerunOf: first)
+        }
+        func named(_ builds: [LandingSummary.Build]) -> String? {
+            LandingSummary(
+                projectID: Self.project, entryID: "e", commit: "c", steps: [.init(kind: .checks, state: .failed, startedAt: Self.date)], builds: builds
+            ).failedBuild?.id
+        }
+        #expect(named([build("a"), build("b", .failed, .passed), build("b2", .passed, of: "b")]) == "a")
+        #expect(named([build("b", .failed, .passed), build("b2", .passed, of: "b")]) == nil)
+        #expect(named([build("a"), build("a2", of: "a")]) == "a")
+        #expect(named([build("a"), build("a2", .passed, of: "a")]) == "a", "exit 0 without proof")
+        #expect(named([build("a2", of: "gone")]) == "a2")
+    }
+
+    /// 244 (#1615)
+    @Test func aBuildsRerunIsOptionalAndTolerant() throws {
+        typealias Build = LandingSummary.Build
+        #expect(SlotRerun.allCases.map(\.rawValue) == ["running", "passed"])
+        #expect(try json(Build(id: "a:1", step: .checks, label: "l", state: .failed)) == #"{"id":"a:1","label":"l","state":"failed","step":"checks"}"#)
+        let again = Build(id: "a:1", step: .checks, label: "l", state: .failed, rerun: .running, rerunOf: "a:0")
+        #expect(try decode(Build.self, json(again)) == again)
+        #expect(try decode(Build.self, #"{"id":"a:1","label":"l","state":"failed","step":"checks","rerun":"thrice","rerunOf":3}"#)
+            == Build(id: "a:1", step: .checks, label: "l", state: .failed))
+        let run = SlotTimelineSummary(jobID: "a:1", pool: "a", ended: true, exit: 1, rerun: .passed, rerunOf: "a:0")
+        #expect(try decode(SlotTimelineSummary.self, json(run)) == run)
+        #expect(try decode(SlotTimelineSummary.self, #"{"jobID":"a:1","pool":"a","ended":true,"rerun":7,"rerunOf":[]}"#)
+            == SlotTimelineSummary(jobID: "a:1", pool: "a", ended: true))
     }
 
     @Test func aWelcomeWithoutQueuesReadsNoneAndSendsNone() throws {

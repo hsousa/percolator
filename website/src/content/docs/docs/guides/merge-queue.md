@@ -105,6 +105,7 @@ Percolator pauses the queue itself when it can't go on, for example when the rem
 **Details** lists the steps of a landing with their state and time: Rebase, Setup, Checks, Push, and After landing when the project has a command for it. Select a step to see its output. On iPhone the output opens on its own screen.
 
 - Under a step are the builds it runs through the [build queue](/percolator/docs/guides/build-queue/), including those that wait in line. Select one to see its progress and output. The build queue keeps only its newest runs, so an old one may be gone.
+- When the build queue [runs failed tests again](/percolator/docs/guides/build-queue/#run-failed-tests-again), the second run has its own row, marked **Second run**. The first build says **Failed, running again** meanwhile, and **Passed on second run** if every failed test then passed. Otherwise it stays failed.
 - While a step runs, **Last output** says how long ago its command printed something. A command that prints little can still be working.
 - When the checks were [skipped](#when-a-check-is-skipped), the step says why.
 - The commits being landed are at the top. If the target branch moved since the work was last checked, its new commits are there too.

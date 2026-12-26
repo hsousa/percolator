@@ -5,6 +5,9 @@ import Foundation
 /// to a test, at most `maxSuites` suites failed, and each failed test then ran and passed. I/O: `TestRerunCommand`.
 public enum TestRerun {
     public static let variable = "XCSLOT_RERUN_FAILED"
+    /// Set by the shim on the second run's `xcslot run`: the first run's `<pool>:<seq>` (#1615), for its timeline; stripped from
+    /// every child.
+    public static let linkVariable = "XCSLOT_RERUN_OF"
     /// More failed suites are no flake.
     public static let maxSuites = 10
 

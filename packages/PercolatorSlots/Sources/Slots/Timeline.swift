@@ -9,6 +9,10 @@ public enum Timeline {
     public static let eventsFile = "events.jsonl"
     public static let samplesFile = "samples.jsonl"
     public static let lockFile = ".lock"
+    /// What the second run of a failed run's tests proved (`RerunVerdict`), on the failed run.
+    public static let rerunFile = "rerun.json"
+    /// Held by the shim from before it starts that second run until it has judged it.
+    public static let rerunLockFile = "rerun.lock"
     /// Child env: the run's timeline directory name (a nested run records it as `parent`).
     public static let idVariable = "XCSLOT_TIMELINE_ID"
 
@@ -102,11 +106,13 @@ public struct TimelineMeta: Codable, Sendable, Equatable {
     public var parent: String?
     /// The ticket's `cold` (#751), for a reader to show; nil = unknown or an older writer.
     public var cold: Bool?
+    /// The run (`<pool>:<seq>`) whose failed test suites this one runs again (`TestRerun.linkVariable`, #1615).
+    public var rerunOf: String?
 
     public init(
         formatVersion: Int = TimelineMeta.currentFormatVersion, pool: String, seq: UInt64, pid: Int32, label: String, command: String,
         project: String, worktree: String, weight: Int, maxRun: Int?, maxIdle: Int?, startedAt: Date?, enqueuedAt: Date?, parent: String?,
-        cold: Bool? = nil
+        cold: Bool? = nil, rerunOf: String? = nil
     ) {
         self.formatVersion = formatVersion
         self.pool = pool
@@ -123,18 +129,19 @@ public struct TimelineMeta: Codable, Sendable, Equatable {
         self.enqueuedAt = enqueuedAt
         self.parent = parent
         self.cold = cold
+        self.rerunOf = rerunOf
     }
 
-    public init(ticket: Ticket, startedAt: Date?, parent: String?) {
+    public init(ticket: Ticket, startedAt: Date?, parent: String?, rerunOf: String? = nil) {
         self.init(
             pool: ticket.pool, seq: ticket.seq, pid: ticket.pid, label: ticket.label, command: ticket.command, project: ticket.project,
             worktree: ticket.worktree, weight: ticket.weight, maxRun: ticket.maxRun, maxIdle: ticket.maxIdle, startedAt: startedAt,
-            enqueuedAt: ticket.enqueuedAt, parent: parent, cold: ticket.cold
+            enqueuedAt: ticket.enqueuedAt, parent: parent, cold: ticket.cold, rerunOf: rerunOf
         )
     }
 
     enum CodingKeys: String, CodingKey {
-        case formatVersion, pool, seq, pid, label, command, project, worktree, weight, maxRun, maxIdle, startedAt, enqueuedAt, parent, cold
+        case formatVersion, pool, seq, pid, label, command, project, worktree, weight, maxRun, maxIdle, startedAt, enqueuedAt, parent, cold, rerunOf
     }
 
     public init(from decoder: any Decoder) throws {
@@ -155,7 +162,16 @@ public struct TimelineMeta: Codable, Sendable, Equatable {
         enqueuedAt = optional(.enqueuedAt)
         parent = optional(.parent)
         cold = optional(.cold)
+        rerunOf = optional(.rerunOf)
     }
+}
+
+/// `rerun.json` of a failed run (#1615): the shim's verdict on its second run, whose own exit isn't one (it can be 0 without proof).
+public struct RerunVerdict: Codable, Sendable, Equatable {
+    /// Every failed test was seen to pass.
+    public var passed: Bool
+
+    public init(passed: Bool) { self.passed = passed }
 }
 
 /// One `events.jsonl` line. `kind` is open (a newer writer's kinds decode and are kept as raw values); `at` and `kind`

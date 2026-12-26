@@ -32,8 +32,9 @@ struct TestRerunCommand {
             if let interrupted { ChildProcess.propagateTerminalSignal(interrupted) }
         }
 
-        func run(_ step: [String], label: String?, name: String) -> (status: Int32, report: RunReport?) {
+        func run(_ step: [String], label: String?, name: String, rerunOf: String?) -> (status: Int32, report: RunReport?) {
             var child = environment
+            child[TestRerun.linkVariable] = rerunOf
             let file = folder.appending(path: "\(name).json")
             child[RunReport.variable] = file.path
             child[TestReport.variable] = nil
@@ -59,14 +60,14 @@ struct TestRerunCommand {
         return status
     }
 
-    private typealias Run = (_ step: [String], _ label: String?, _ name: String) -> (status: Int32, report: RunReport?)
+    private typealias Run = (_ step: [String], _ label: String?, _ name: String, _ rerunOf: String?) -> (status: Int32, report: RunReport?)
 
     /// Runs `command`, and its failed suites again when asked to; says in `report` what they prove. The exit status.
     private func judge(
         _ command: [String], decision: TestRerun.Decision, label: String?, folder: URL, report: inout TestReport, run: Run
     ) -> Int32 {
         let stream = folder.appending(path: "first.jsonl"), again = folder.appending(path: "second.jsonl")
-        let first = run(decision == .swift ? TestRerun.swift(command, stream: stream.path) : command, label, "first")
+        let first = run(decision == .swift ? TestRerun.swift(command, stream: stream.path) : command, label, "first", nil)
         var firstRecord = first.report?.record
         defer { append(firstRecord) }
         guard first.status != 0 else {
@@ -94,6 +95,11 @@ struct TestRerunCommand {
             if TestRerun.isOn(environment) { Console.error("xcslot: failed tests not run again (\(TestRerun.variable)): \(error.reason)") }
             return first.status
         }
+        let firstJob = firstRecord.map { "\($0.pool):\($0.seq)" }
+        // For who shows the first run (#1615). Never in the way: without it that one stays a failure.
+        let mark = firstRecord.flatMap { try? TimelineStore(root: SlotStore.defaultRoot(environment: environment)).beginRerun(of: $0) }
+        var passed = false
+        defer { mark?.end(RerunVerdict(passed: passed)) }
         append(firstRecord)  // before the second run, which may wait long
         firstRecord = nil
         let count = failures.suites.count
@@ -101,7 +107,7 @@ struct TestRerunCommand {
         let bundle = folder.appending(path: "second.xcresult")
         let retry = decision == .swift ? TestRerun.swift(command, stream: again.path, suites: failures.suites)
             : TestRerun.xcodebuild(command, suites: failures.suites, bundle: bundle.path)
-        let second = run(retry, Self.label(retry), "second")
+        let second = run(retry, Self.label(retry), "second", firstJob)
         var record = second.report?.record
         defer { append(record) }
         guard second.status == 0 else {
@@ -121,6 +127,7 @@ struct TestRerunCommand {
             Console.error("xcslot: the second run exited 0 but doesn't show every failed test passing, so the failure stands (\(TestRerun.variable))")
             return first.status
         }
+        passed = true
         let names = failures.failedNames
         record?.flakyTests = Array(names.prefix(FailedTests.maxNames))
         record?.flakyTestCount = names.count

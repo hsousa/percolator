@@ -157,6 +157,45 @@ import Testing
         #expect(notices(rig, session) == shown, "a restart says nothing again")
     }
 
+    /// #1630: an agent that submits and then says so, while the work already lands, has its say first.
+    @Test(arguments: [false, true]) func theRowsWaitForTheRunningTurn(_ stops: Bool) async throws {
+        let rig = try await MergeQueueRig.unapproved()
+        defer { Task { await rig.stop() } }
+        try landedCommand(rig, "exit 4")
+        let queue = try await rig.approved()
+        let session = try await rig.session("a")
+        let agent = try #require(session.agents.first?.id)
+        try rig.f.fake.enqueue([
+            "#await", FakeLine.initialize(), "#touch busy", "#waitfile go", FakeLine.text("It is in the queue", messageID: "msg_1"), FakeLine.result("ok"),
+            "#await", FakeLine.text("Sure", messageID: "msg_2"), FakeLine.result("ok"),
+        ])
+        try await rig.f.manager.prompt(AgentPromptParams(agentID: agent, text: "land it"))
+        #expect(await rig.f.fake.reached("busy"))
+        #expect(await waitFor { await rig.f.agents.agentsInTurn.contains(agent) })
+        let entry = try await rig.submit(queue, session)
+        #expect(entry.state == .landed && !entry.unsettled, "the landing itself doesn't wait")
+        #expect(notices(rig, session).isEmpty)
+        if stops { await rig.f.agents.shutdown() } else { try rig.f.fake.touch("go") }
+        let head = try #require(entry.head)
+        let shown = ["Landed on main as \(head.prefix(9))", "Merge queue: The After Landing command failed (exit 4)"]
+        if !stops {
+            #expect(await waitFor { await !rig.f.agents.isInTurn(agent) })
+            try await rig.f.manager.prompt(AgentPromptParams(agentID: agent, text: "and this?"))
+        }
+        #expect(await waitFor { notices(rig, session) == shown })
+        guard !stops else { return }
+        #expect(await waitFor { rig.f.agents.hub.conversation(agent).items.count { if case .assistant = $0 { true } else { false } } == 2 })
+        let order = rig.f.agents.hub.conversation(agent).items.compactMap { item -> String? in
+            switch item {
+            case .user: "prompt"
+            case .assistant: "reply"
+            case .notice: "row"
+            default: nil
+            }
+        }
+        #expect(order == ["prompt", "reply", "row", "row", "prompt", "reply"])
+    }
+
     // MARK: mergeQueue.landed
 
     private func landedCommand(_ rig: MergeQueueRig, _ command: String) throws {

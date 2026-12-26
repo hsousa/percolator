@@ -85,6 +85,8 @@ actor AgentSupervisor {
     /// Agents whose `.turnStarted` was recorded and whose turn hasn't ended since, so an `.exited` can tell a turn ending
     /// (it settles, unsuccessfully) from an idle process going away or a launch failing (nothing settles).
     var agentsInTurn: Set<AgentID> = []
+    /// Rows of the daemon's own that wait for the agent's running turn to end (`post`, #1630).
+    private var heldNotices: [AgentID: [AgentNotice]] = [:]
     /// Agents whose turn in flight is housekeeping (`AgentRunnerUpdate.housekeeping`, #449): it changes none of the turn
     /// state the person sees (turn, status, activity, unread, exit), so it notifies nothing.
     private var silentTurns: Set<AgentID> = []
@@ -594,6 +596,8 @@ actor AgentSupervisor {
         }
         // No tool connection outlives the agents (their config files went as their processes ended).
         await mcp?.tokens.revokeAll()
+        // Turns cut short here never settle.
+        for id in Array(heldNotices.keys) { releaseNotices(id) }
         // After the runners' last events: every open turn written before the daemon goes.
         await conversations.shutdown()
     }
@@ -663,14 +667,36 @@ actor AgentSupervisor {
         return hub.attach(agentID)
     }
 
-    /// A row of the daemon's own in the agent's transcript, outside a turn. An idle conversation is read from the store first:
-    /// the row would otherwise become the whole of what is loaded and hide the rest. Unreadable: no row.
+    /// A row of the daemon's own in the agent's transcript, outside a turn: one that comes during a turn waits for its end
+    /// (#1630), or it would stand before a closing message written without knowing of it. Held in memory: a crash loses it.
+    /// An idle conversation is read from the store first: the row would otherwise become the whole of what is loaded and hide
+    /// the rest. Unreadable: no row.
     func post(_ notice: AgentNotice, to agentID: AgentID) async {
         do { try await ensureLoaded(agentID) } catch {
             Self.logger.error("No notice for \(agentID.description, privacy: .public): \(String(describing: error), privacy: .public)")
             return
         }
-        hub.publish(.notice(notice), for: agentID)
+        // Nothing suspends from here on: the turn's end finds the row held, or it is shown now.
+        if agentsInTurn.contains(agentID), !shuttingDown {
+            heldNotices[agentID, default: []].append(notice)
+        } else {
+            hub.publish(.notice(notice), for: agentID)
+            await writeNotices(agentID)
+        }
+    }
+
+    /// Shows what `post` held, and whether there was any. The conversation is loaded: a turn ran in it.
+    @discardableResult
+    private func releaseNotices(_ agentID: AgentID) -> Bool {
+        guard let held = heldNotices.removeValue(forKey: agentID) else { return false }
+        for notice in held { hub.publish(.notice(notice), for: agentID) }
+        return true
+    }
+
+    /// A row outside a turn has no result after it to write it to the store. In a turn (one the agent started itself), its
+    /// end does, and a flush now would cut a message still streaming.
+    private func writeNotices(_ agentID: AgentID) async {
+        if await !isInTurn(agentID) { hub.flushRecorded(agentID) }
     }
 
     func pendingHistory(_ agentID: AgentID, before: Int, limit: Int?) async throws -> ConversationHub.PendingPage {
@@ -720,6 +746,7 @@ actor AgentSupervisor {
         settingsBaselines[id] = nil
         await runners[id]?.stop()
         agentsInTurn.remove(id)
+        releaseNotices(id)
         silentTurns.remove(id)
         runners[id] = nil
         books[id] = nil
@@ -853,6 +880,9 @@ actor AgentSupervisor {
         let silent = silentTurns.contains(agentID)
         let settled = settlement(of: update, agent: agentID)
         defer { if let settled { announceSettled(agentID, session: sessionID, succeeded: settled || silent, housekeeping: silent) } }
+        // Released before anything suspends, so no later row gets ahead of them; nor does the next prompt's, which waits for
+        // this update (`AgentRunner.startTurn`).
+        if settled != nil, releaseNotices(agentID) { await writeNotices(agentID) }
         if silent, Self.isTurnState(update) { return }
         if update == .turnStarted, let handler = turnStartedHandler { Task { await handler(agentID, sessionID) } }
         // #814: before the session's update (which clients see), never between it and the unread hold below.

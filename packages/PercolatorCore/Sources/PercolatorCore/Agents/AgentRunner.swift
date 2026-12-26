@@ -580,6 +580,8 @@ actor AgentRunner {
             endSilentTurn()
             throw failure
         }
+        // The last turn's end is recorded before this prompt's row: what waited for that end comes first (#1630).
+        await flushReports()
         guard let process, generation == stopGeneration else {
             inTurn = false
             endSilentTurn()

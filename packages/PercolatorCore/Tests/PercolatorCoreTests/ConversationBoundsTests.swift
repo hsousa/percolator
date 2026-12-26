@@ -196,6 +196,8 @@ import PercolatorProtocol
         _ = await f.agents.evictIdleConversations()
         #expect(!f.agents.hub.isLoaded(agent))
         await f.agents.post(AgentNotice(level: .info, text: "Landed"), to: agent)
+        // On disk while the agent stays idle (#1630): a crash later must not take it back.
+        #expect(try await waitFor { try await f.agents.readHistory(HistoryReadParams(agentID: agent)).page.entries.last?.text == "Landed" })
         let (snapshot, _) = try await f.agents.subscribe(agent)
         #expect(snapshot.conversation.items.count == 7)
         guard case .notice(let last)? = snapshot.conversation.items.last else { Issue.record("no notice"); return }

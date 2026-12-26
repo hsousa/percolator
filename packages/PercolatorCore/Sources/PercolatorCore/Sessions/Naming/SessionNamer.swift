@@ -123,7 +123,7 @@ actor SessionNamer: SessionNaming {
         if task?.isEmpty == true { task = nil }
         // What the session is about, for the answer check: the task, or what a lookup found (never the instructions).
         var subject = task ?? ""
-        // `/ptr:issue 596. Proceed…` (#835): the words after the command's issue argument say how to work, not what.
+        // `/ptr:issue 596. Proceed…` (#835), `implement #50. Then…`: the words around the issue say how to work, not what.
         let instructions = NameNormalizer.commandInstructions(prompt: prompt, match: match)
         var resolved = false
         if let match, let resolve = match.reference.resolve, !resolve.isEmpty, !Task.isCancelled,
@@ -160,6 +160,8 @@ actor SessionNamer: SessionNaming {
                 return true
             }
         }
+        // An unread issue that a sentence only asks for (`implement #50`): a model would make a subject up.
+        if !resolved, instructions != nil, !text.hasPrefix("/") { task = nil }
         if let command {
             let description = await manager.commandDescription(command, provider: context.provider)
             task = NamingPrompt.commandTask(name: command, description: description)
@@ -216,6 +218,9 @@ actor SessionNamer: SessionNaming {
         let task = NameNormalizer.withoutLeadingCommand(text)
         // A command alone, or with only an issue number, says it better itself ("Issue 596") than a guess would.
         guard !task.isEmpty, !(text.hasPrefix("/") && NameNormalizer.isBareReference(task)) else { return }
+        // So does a sentence that only asks for an issue ("implement #50").
+        let match = ReferenceMatcher.match(text, references: context.autoName.matchReferences)
+        guard text.hasPrefix("/") || NameNormalizer.commandInstructions(prompt: text, match: match) == nil else { return }
         let generated = await generate(task: task, models: models, context: context) { answer in
             NameNormalizer.isAcceptableName(answer.title, subject: task) ? answer : nil
         }

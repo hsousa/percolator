@@ -196,7 +196,7 @@ actor AttemptLog {
 
     @Test func noAnswerABareCommandOrNamingOffKeepsTheExcerpt() async throws {
         for (prompt, reply, config) in [
-            ("fix the flaky sync", nil, nil), ("/ptr:issue 596", Self.fixIt, nil),
+            ("fix the flaky sync", nil, nil), ("/ptr:issue 596", Self.fixIt, nil), ("implement #50", Self.fixIt, nil),
             ("fix the flaky sync", Self.fixIt, #"{"sessions": {"autoName": {"enabled": false}}}"#),
         ] as [(String, GeneratedName?, String?)] {
             let r = try await Rig(reply: reply, localConfig: config)

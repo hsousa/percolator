@@ -166,11 +166,13 @@ enum NameNormalizer {
 
     /// For a prompt whose built-in reference is its leading command's argument (`/ptr:issue 596`, `/cmd #596, then …`),
     /// the words after that argument: the person's instructions to the agent (#835), "" when there are none. They say how
-    /// to work, not what the work is (the issue does). Nil for a reference anywhere else (`fix #2 in the parser`) or a
-    /// configured reference.
+    /// to work, not what the work is (the issue does). A sentence that only asks for the issue (`implement #50`,
+    /// `requestInstructions`) counts the same. Nil for a reference anywhere else (`fix #2 in the parser`) or a configured
+    /// reference.
     static func commandInstructions(prompt: String, match: ReferenceMatch?) -> String? {
         let prompt = withoutAttachmentTokens(prompt)
-        guard let match, match.reference == ResolvedAutoName.builtInReference, prompt.hasPrefix("/") else { return nil }
+        guard let match, match.reference == ResolvedAutoName.builtInReference else { return nil }
+        guard prompt.hasPrefix("/") else { return requestInstructions(prompt: prompt, id: match.id)?.instructions }
         let parts = prompt.split(maxSplits: 2, whereSeparator: \.isWhitespace)
         guard parts.count >= 2 else { return nil }
         var argument = parts[1]
@@ -179,10 +181,42 @@ enum NameNormalizer {
         return parts.count > 2 ? parts[2].trimmingCharacters(in: .whitespacesAndNewlines) : ""
     }
 
-    /// `text` cut to its leading command and argument when the rest is instructions to the agent (`commandInstructions`).
+    /// Words that ask for work on an issue without saying what the work is.
+    private static let requestWords: Set<String> = [
+        "a", "address", "an", "and", "at", "begin", "bug", "build", "can", "check", "commit", "complete", "continue", "could", "debug",
+        "do", "explore", "feature", "finish", "fix", "follow", "for", "gh", "github", "go", "handle", "have", "help", "i", "implement",
+        "in", "inspect", "into", "investigate", "issue", "it", "land", "lets", "look", "me", "merge", "need", "now", "on", "out", "pick",
+        "plan", "please", "pls", "pr", "push", "read", "research", "resolve", "review", "run", "see", "solve", "start", "tackle", "take",
+        "task", "thanks", "the", "ticket", "to", "triage", "up", "us", "want", "we", "with", "work", "working", "would", "you",
+    ]
+
+    /// Whether `text` holds nothing but `requestWords` and slash commands (`and run /ptr:done`).
+    private static func isOnlyRequest(_ text: Substring) -> Bool {
+        text.split(whereSeparator: \.isWhitespace).allSatisfy { word in
+            let letters = word.lowercased().filter { $0.isLetter || $0.isNumber }
+            return letters.isEmpty || requestWords.contains(letters) || slashCommand(String(word)) != nil
+        }
+    }
+
+    /// For a sentence whose words before `#id` only ask for that issue (`implement #50`, `can you look into issue #45?`):
+    /// the request up to the number, and what follows as instructions. What follows must be such words too, or start a new
+    /// sentence, line or `then …`; anything else (`fix #2 in the parser`, `rename tab #2`) says what the work is: nil.
+    private static func requestInstructions(prompt: String, id: String) -> (request: String, instructions: String)? {
+        guard let reference = prompt.range(of: "#\(id)") else { return nil }
+        let before = prompt[..<reference.lowerBound], after = prompt[reference.upperBound...]
+        // `#12` alone is no sentence: `isBareReference` covers it.
+        guard isOnlyRequest(before), (String(before) + after).contains(where: \.isLetter) else { return nil }
+        let request = String(prompt[..<reference.upperBound])
+        if isOnlyRequest(after) { return (request, "") }
+        guard after.prefixMatch(of: /[.;!?]+\s|[ \t]*\n|,?\s+(?:and\s+)?then\s/.ignoresCase()) != nil else { return nil }
+        return (request, String(after.drop { $0.isWhitespace || ".,;!?".contains($0) }))
+    }
+
+    /// `text` cut to its leading command and argument (or its request for an issue) when the rest is instructions to the agent (`commandInstructions`).
     static func withoutCommandInstructions(_ text: String) -> String {
         let match = ReferenceMatcher.match(text, references: ResolvedAutoName.builtInReferences)
         guard let instructions = commandInstructions(prompt: text, match: match), !instructions.isEmpty else { return text }
+        if let match, !text.hasPrefix("/"), let request = requestInstructions(prompt: text, id: match.id) { return request.request }
         return text.split(maxSplits: 2, whereSeparator: \.isWhitespace).prefix(2).joined(separator: " ")
     }
 
@@ -228,7 +262,7 @@ enum NameNormalizer {
     static let maxBranchTitleWords = 3
 
     /// Words that, before a number, say it is an issue number (`fix-123-`, `issue-612-`, `gh-42-`), not a tracker key.
-    private static let issueWords: Set<String> = [
+    static let issueWords: Set<String> = [
         "fix", "bug", "bugfix", "hotfix", "feat", "feature", "issue", "issues", "gh", "chore", "refactor", "docs", "doc", "test", "task",
     ]
 
@@ -298,9 +332,12 @@ enum NameNormalizer {
     }
 
     /// A create-time answer worth applying (#835): no echoed-instruction, workflow or agent-instruction word that `subject`
-    /// (what the session is about: the prompt, or the looked-up issue without the person's instructions) never uses.
+    /// (what the session is about: the prompt, or the looked-up issue without the person's instructions) never uses, and
+    /// no word copied from the naming prompt's examples ("investigate issue" came out as "Explore Transcript Lag").
     static func isAcceptableName(_ title: String, subject: String) -> Bool {
-        !usesUnsaidWord(title, said: [subject])
+        guard !usesUnsaidWord(title, said: [subject]) else { return false }
+        let title = title.lowercased(), subject = subject.lowercased()
+        return !NamingPrompt.exampleWords.contains { title.contains($0) && !subject.contains($0) }
     }
 
     /// A re-title answer worth applying: no echoed-instruction, workflow or agent-instruction word the person never used

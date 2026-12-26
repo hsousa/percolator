@@ -27,7 +27,7 @@ extension SessionNamerTests {
         let r = try await Rig(localConfig: Self.appleThenHaiku, onDevice: onDevice)
         defer { r.f.temp.remove() }
         let session = try await r.pendingSession()
-        await r.namer.start(session: session.id, prompt: "fix it", match: nil, renameBranch: true)
+        await r.namer.start(session: session.id, prompt: "fix the keychain crash", match: nil, renameBranch: true)
         await r.namer.waitForIdle()
         #expect(await onDevice.calls.map(\.model) == ["apple"])
         #expect(await r.generator.calls.isEmpty)

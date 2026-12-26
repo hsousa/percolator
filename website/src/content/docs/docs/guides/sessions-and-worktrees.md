@@ -111,7 +111,7 @@ To run setup again in a session, choose Run Setup Again from the Session menu.
 
 You do not have to name sessions. Percolator names a new session from your first message. For a new worktree whose branch you did not name yourself, the branch is renamed to match. If your first message gives it nothing to go on, such as a bare `/command`, it names the session again after the agent's next replies.
 
-If a message names an issue, such as `#123`, Percolator uses the GitHub CLI (`gh`) to read the issue and name the session after it.
+If your first message only points to an issue, such as `#123` or `implement #123`, Percolator uses the GitHub CLI (`gh`) to read the issue and name the session after it.
 
 Turn this off with Name sessions automatically in Settings › Session naming.
 

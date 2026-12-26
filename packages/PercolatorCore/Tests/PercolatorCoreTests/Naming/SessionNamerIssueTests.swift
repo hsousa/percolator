@@ -111,6 +111,15 @@ import Testing
         #expect(NamingPrompt.issueTask(label: "#7", issue: ResolvedIssue(title: "Fix sync", body: "")) == "Issue #7: Fix sync")
     }
 
+    @Test func anIssueTitlesAreaIsMarkedAsNoAction() {
+        #expect(NamingPrompt.area(ofIssueTitle: "Capture: steps scroll before the device turns") == "Capture")
+        for title in ["Fix sync", "fix: sync drops rows", "What the agent sees after a restart: nothing"] {
+            #expect(NamingPrompt.area(ofIssueTitle: title) == nil, "\(title)")
+        }
+        let task = NamingPrompt.issueTask(label: "#50", issue: ResolvedIssue(title: "Capture: steps scroll", body: ""))
+        #expect(task.hasPrefix("Issue #50: Capture: steps scroll\n\"Capture\" is the area of the app, not an action."))
+    }
+
     /// A prompt with words of its own is named from them: an incidental `#2` ("rename tab #2") never pulls in issue 2.
     @Test func aPromptWithWordsIsNamedFromItsWordsNotTheIssue() async throws {
         let r = try await Rig(issue: Self.issue)
@@ -131,6 +140,32 @@ import Testing
         await r.namer.start(session: session.id, prompt: "#596", match: try Self.builtIn("#596"), renameBranch: false)
         await r.namer.waitForIdle()
         #expect(await r.generator.calls.map(\.task) == [NamingPrompt.issueTask(label: "#596", issue: Self.issue)])
+    }
+
+    /// "implement #50" came out as "Implement Feature": a request for an issue is named from the issue.
+    @Test(arguments: ["implement #50", "investigate issue #50"])
+    func aRequestForAnIssueIsNamedFromTheIssue(prompt: String) async throws {
+        let r = try await Rig(issue: Self.issue)
+        defer { r.f.temp.remove() }
+        let session = try await r.pendingSession(workspace: .root)
+        await r.namer.start(session: session.id, prompt: prompt, match: try Self.builtIn(prompt), renameBranch: false)
+        await r.namer.waitForIdle()
+        #expect(await r.generator.calls.map(\.task) == [NamingPrompt.issueTask(label: "#50", issue: Self.issue)])
+        #expect(try await r.stored(session.id).name == "Fix It (#50)")
+    }
+
+    /// Unread, it waits for the re-title; with re-titles off the placeholder stays. No model makes a subject up.
+    @Test(arguments: [nil, #"{"sessions": {"autoName": {"retitleTurns": 0}}}"#])
+    func anUnresolvedRequestForAnIssueIsNeverNamedFromItsVerb(config: String?) async throws {
+        let r = try await Rig(issue: nil, localConfig: config)
+        defer { r.f.temp.remove() }
+        let session = try await r.pendingSession(workspace: .root)
+        await r.namer.start(session: session.id, prompt: "implement #50", match: try Self.builtIn("implement #50"), renameBranch: false)
+        await r.namer.waitForIdle()
+        #expect(await r.generator.calls.isEmpty)
+        let stored = try await r.stored(session.id)
+        #expect(stored.name == "placeholder")
+        #expect((stored.retitle != nil) == (config == nil))
     }
 
     /// `gh` missing or failing: the bare command is thin, so the placeholder stays for the re-title (no one-shot now).

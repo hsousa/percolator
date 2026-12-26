@@ -224,6 +224,36 @@ import Testing
         #expect(NameNormalizer.commandInstructions(prompt: "/ptr:issue 596. Proceed", match: configured) == nil)
     }
 
+    /// A sentence that only asks for an issue is about that issue, like `/ptr:issue 50`.
+    @Test(arguments: [
+        ("implement #50", ""),
+        ("investigate issue #45", ""),
+        ("Can you take a look at #45, please?", ""),
+        ("let’s fix #50 and run /ptr:done", ""),
+        ("#50 please", ""),
+        ("implement #50. Proceed with your best guess", "Proceed with your best guess"),
+        ("fix #50, then update the docs", "then update the docs"),
+        ("fix #50\nkeep the API", "keep the API"),
+    ])
+    func aRequestForAnIssueIsAboutTheIssue(prompt: String, instructions: String) throws {
+        let m = try #require(builtIn(prompt))
+        #expect(NameNormalizer.commandInstructions(prompt: prompt, match: m) == instructions)
+        #expect(NameNormalizer.placeholderName(prompt: prompt, match: m) == "Issue #\(m.id)")
+    }
+
+    @Test(arguments: [
+        "rename tab #2 in the sidebar", "fix #42 the crash", "fix #2, the tab is too wide", "the tab from #2 is broken. Fix it",
+        "look at the two latest issues I created in montra (for issues #50 and #45)",
+    ])
+    func aSentenceWithASubjectIsNotOnlyARequest(prompt: String) {
+        #expect(NameNormalizer.commandInstructions(prompt: prompt, match: builtIn(prompt)) == nil)
+    }
+
+    @Test func aNameCopiedFromThePromptsExamplesIsRefused() {
+        #expect(!NameNormalizer.isAcceptableName("Explore Transcript Lag", subject: "investigate issue"))
+        #expect(NameNormalizer.isAcceptableName("Transcript Scroll Performance", subject: "why is scrolling the transcript slow?"))
+    }
+
     @Test func placeholderOfACommandWithInstructionsIsTheIssueLabel() throws {
         let m = try #require(builtIn(Self.instructed))
         #expect(NameNormalizer.placeholderName(prompt: Self.instructed, match: m) == "Issue #596")
@@ -233,6 +263,7 @@ import Testing
 
     @Test func withoutCommandInstructionsKeepsTheCommandAndArgument() {
         #expect(NameNormalizer.withoutCommandInstructions(Self.instructed) == "/ptr:issue 596.")
+        #expect(NameNormalizer.withoutCommandInstructions("implement #50. Proceed with your recommendation") == "implement #50")
         #expect(NameNormalizer.withoutCommandInstructions("fix the parser") == "fix the parser")
         #expect(NameNormalizer.withoutCommandInstructions("/ptr:issue 596") == "/ptr:issue 596")
     }

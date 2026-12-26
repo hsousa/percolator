@@ -81,6 +81,24 @@ import PercolatorProtocol
         #expect(!store.daemonExecutableStale)
     }
 
+    /// #1611: an update's unpacked copy may speak a newer protocol than the app still running.
+    @Test func aStaleDaemonOnANewerProtocolIsAskedToo() async {
+        var stale = Self.welcome(stale: true)
+        stale.protocolVersion = ProtocolVersion.current + 1
+        let link = ScriptedLink(welcome: stale)
+        let store = await connected([link])
+        #expect(await waitFor { link.requests.contains(Self.restartWhenIdle) })
+        await store.stop()
+
+        var newer = Self.welcome()
+        newer.protocolVersion = ProtocolVersion.current + 1
+        let healthy = ScriptedLink(welcome: newer)
+        let other = await connected([healthy])
+        #expect(await staysFalse(for: .milliseconds(50)) { healthy.requests.contains(Self.restartWhenIdle) })
+        #expect(!other.olderDaemonUpdatePending)
+        await other.stop()
+    }
+
     @Test func aRemoteOrHelperStoreNeverAsksAStaleOrOlderDaemon() async {
         let link = ScriptedLink(welcome: Self.welcome(daemon: "26.1", stale: true))
         let store = await connected([link], hook: false)

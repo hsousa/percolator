@@ -18,8 +18,8 @@ extension DaemonStore {
     /// this protocol that runs an older build or a stale executable (#1259): used at once, and asked once per link to
     /// restart when its agents are idle without holding new work (`daemon.shutdown` restart + whenIdle + holdNewWork
     /// false, ADR 0006/0040), so the app's own daemon takes over without a prompt or a pause. Waits while a terminal runs
-    /// (a restart ends it): checked again on every session change. Never a newer daemon, a remote host, or the menu bar
-    /// helper (no hook). A drain already running is never retargeted (the person may have chosen a quit or a hold). A
+    /// (a restart ends it): checked again on every session change. Never a newer daemon that isn't stale, a remote host,
+    /// or the menu bar helper (no hook). A drain already running is never retargeted (the person may have chosen a quit or a hold). A
     /// daemon that would hold all work is never asked: like a waiting terminal, a cancelled drain, a failed ask or an
     /// update restart the store gives up on (`updateRestartGivenUp`), `olderDaemonUpdatePending` lets the person ask.
     func restartOlderDaemonWhenIdle() {
@@ -51,9 +51,8 @@ extension DaemonStore {
     }
 
     /// Automatic restarts per app run for an older build or a stale executable (#1259). launchd resolves the daemon by
-    /// bundle id: while an update's unpacked copy still exists it may start that copy again (stale), so the store asks
-    /// again on the next link (the updater deletes the copy right after the relaunch), then leaves it to the person:
-    /// never a loop.
+    /// bundle id and may start an update's unpacked copy again. That one runs the installed daemon instead (#1611); when
+    /// it can't (or predates that) the store asks again on the next link, then leaves it to the person: never a loop.
     public static let maxUpdateRestarts = 3
 
     /// The local app's store connected to a daemon it would replace (`localReplacement`), no drain running, and nothing
@@ -78,12 +77,14 @@ extension DaemonStore {
         }
     }
 
-    /// Why the local app's store would replace its connected daemon; nil for a current one, a newer one, a remote host
-    /// or the menu bar helper (no hook).
+    /// Why the local app's store would replace its connected daemon; nil for a current one, a newer one (unless its
+    /// executable is stale: an update's unpacked copy may be newer than this app, #1611), a remote host or the menu bar
+    /// helper (no hook).
     private var localReplacement: LocalDaemonReplacement? {
-        guard onVersionMismatchIsSet, link != nil, let peerProtocol, peerProtocol <= appProtocol else { return nil }
+        guard onVersionMismatchIsSet, link != nil, let peerProtocol else { return nil }
         if peerProtocol < appProtocol { return .olderProtocol }
         if daemonExecutableStale { return .staleExecutable }
+        guard peerProtocol == appProtocol else { return nil }
         if let peerDaemonVersion, let appVersion, AppBuildVersion.isOlder(peerDaemonVersion, than: appVersion) { return .olderBuild }
         return nil
     }

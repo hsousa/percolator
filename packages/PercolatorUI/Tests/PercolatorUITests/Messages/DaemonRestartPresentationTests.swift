@@ -87,6 +87,23 @@ import Testing
         #expect(p.actions == [.restartWhenIdle, .stopNow(title: "Restart Now")])
     }
 
+    /// #1611: the automatic restart waits for idle at once, so its notice has to say what is wrong meanwhile.
+    @Test func aStaleDaemonsWaitingRestartSaysWhatIsWrong() throws {
+        func present(_ blockers: [DrainBlocker], holds: Bool?) throws -> DaemonRestartPresentation {
+            try #require(DaemonRestartPresentation(
+                drain: DaemonDrain(action: .restart, blockers: blockers, holdsNewWork: holds), olderDaemonUpdatePending: false,
+                staleExecutable: true, sessions: Self.sessions))
+        }
+        let stale = "The daemon runs from a copy of Percolator that is no longer installed. The browser may not work until it restarts."
+        let turn = DrainBlocker(kind: .turn, sessionID: Self.known)
+        let waiting = try present([turn], holds: false)
+        #expect(waiting.note == stale)
+        #expect(waiting.notice(host: .local).details.map(\.text) == [stale])
+        #expect(waiting.actions == [.cancel, .stopNow(title: "Restart Now")])
+        #expect(try present([turn], holds: nil).note == stale + " This daemon holds new prompts until it restarts.")
+        #expect(try present([], holds: false).note == nil)
+    }
+
     @Test func actionsHoldAndRowsHaveTheirWords() {
         #expect(DaemonRestartPresentation.Action.restartWhenIdle.title == "Restart When Idle")
         #expect(DaemonRestartPresentation.Action.stopNow(title: "Quit Now").title == "Quit Now")

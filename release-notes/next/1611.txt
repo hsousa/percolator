@@ -1,0 +1,2 @@
+FIXED mac: The browser no longer stops working after an app update. (#1611)
+INTERNAL ios: The daemon runs the installed app's copy after a Mac update. (#1611)

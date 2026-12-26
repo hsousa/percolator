@@ -75,7 +75,7 @@ public struct DaemonRestartPresentation: Equatable, Sendable {
     /// Blockers the daemon cut from its list.
     public let moreCount: Int
     public let hold: Hold?
-    /// A line under the summary (what holding means when it can't be changed).
+    /// Under the summary: what a stale daemon breaks while it waits, what holding means when it can't be changed.
     public let note: String?
     public let actions: [Action]
 
@@ -114,9 +114,13 @@ public struct DaemonRestartPresentation: Equatable, Sendable {
         rows = Self.rows(drain, sessions: sessions)
         showsSpinner = false
         hold = drain.holdsNewWork.map { Hold(isOn: $0) }
-        note = drain.holdsNewWork == nil
-            ? String(localized: "This daemon holds new prompts until it restarts.", bundle: #bundle)
-            : nil
+        let notes = [
+            staleExecutable
+                ? String(localized: "The daemon runs from a copy of Percolator that is no longer installed. The browser may not work until it restarts.", bundle: #bundle)
+                : nil,
+            drain.holdsNewWork == nil ? String(localized: "This daemon holds new prompts until it restarts.", bundle: #bundle) : nil,
+        ].compactMap { $0 }
+        note = notes.isEmpty ? nil : notes.joined(separator: " ")
         actions = [.cancel, .stopNow(title: DaemonDrainMessage.nowTitle(drain))]
     }
 

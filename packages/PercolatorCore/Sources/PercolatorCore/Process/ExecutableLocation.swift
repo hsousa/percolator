@@ -30,16 +30,30 @@ enum ExecutableHealth {
 
     /// Stale = it lives inside the updater's cache, or it ran from inside an app (`<App>.app/Contents/…`, the form launchd
     /// runs and restarts) and the file is gone. A deleted `swift run` build is never stale: nothing would start it again
-    /// after a restart. An unknown path is never stale.
-    static func isStale(path: String?, exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> Bool {
+    /// after a restart. An unknown path is never stale. Also a copy for which the installed app now has a daemon to run
+    /// (`installed`, `InstalledDaemon.target`), or an installed one whose file an update `replaced`: a restart brings the
+    /// installed code.
+    static func isStale(
+        path: String?, exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }, installed: (String) -> URL? = { _ in nil },
+        replaced: (String) -> Bool = { _ in false }
+    ) -> Bool {
         guard let path, !path.isEmpty else { return false }
+        if isInUpdaterCache(path) { return true }
         let components = path.split(separator: "/")
-        if components.contains(where: { $0 == updaterCacheComponent }) { return true }
         let insideApp = zip(components, components.dropFirst()).contains { $0.hasSuffix(".app") && $1 == "Contents" }
-        return insideApp && !exists(path)
+        guard insideApp else { return false }
+        return !exists(path) || replaced(path) || installed(path) != nil
     }
 
-    static func runningIsStale() -> Bool { isStale(path: ExecutableLocation.path()) }
+    static func runningIsStale() -> Bool {
+        let launchAgent = InstalledDaemon.startedByLaunchd(launchAgent: DaemonArguments(CommandLine.arguments).menuBarHelper != nil)
+        return isStale(
+            path: ExecutableLocation.path(), installed: { InstalledDaemon.target(path: $0, launchAgent: launchAgent) },
+            replaced: { launchAgent && InstalledDaemon.wasReplaced(path: $0, startedAs: InstalledDaemon.startedAs) }
+        )
+    }
+
+    static func isInUpdaterCache(_ path: String) -> Bool { path.split(separator: "/").contains { $0 == updaterCacheComponent } }
 }
 
 /// Finds an executable shipped next to `percolatord` (`PTYSpawnHelper`, `XcslotHelper`, `McpServerSetup`): next to the running executable,

@@ -14,6 +14,9 @@ struct PercolatorDaemonMain {
     }
 
     static func main() async throws {
+        let arguments = DaemonArguments(CommandLine.arguments)
+        // Before anything is opened: another copy's daemon must not touch the state the installed one owns (#1611).
+        InstalledDaemon.switchIfNeeded(launchAgent: arguments.menuBarHelper != nil)
         // A client vanishing mid-write must surface as an error, not kill the daemon.
         signal(SIGPIPE, SIG_IGN)
         let paths = PercolatorPaths.default()
@@ -35,7 +38,6 @@ struct PercolatorDaemonMain {
 
         // Installed before `start`, so a signal during a slow restore shuts down cleanly instead of killing the process
         // with restored shells still running.
-        let arguments = DaemonArguments(CommandLine.arguments)
         for problem in arguments.problems { FileHandle.standardError.write(Data("percolatord: \(problem)\n".utf8)) }
         // Only the LaunchAgent passes --menu-bar (#110): `swift run`, TestDaemon and the VM harness never spawn a helper.
         let menuBar = arguments.menuBarHelper.map { MenuBarSupervisor(executable: $0) }

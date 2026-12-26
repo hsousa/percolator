@@ -4,7 +4,7 @@
       { "name": "mac-window", "from": "hero" },
       { "name": "mac-palette", "from": "palette" },
       { "name": "mac-sessions", "from": "hero", "rect": [0, 48, 260, 438] },
-      { "name": "mac-agents", "from": "hero", "rect": [6, 639, 248, 115] },
+      { "name": "mac-agents", "from": "hero", "rect": [6, 640, 248, 114] },
       { "name": "mac-diff", "from": "diff", "rect": [768, 54, 505, 538] },
       { "name": "mac-browser", "from": "browser", "rect": [768, 54, 505, 538] },
       { "name": "mac-queue", "from": "queue-screen", "popover": "queue-popover", "arrow": "left" },

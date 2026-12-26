@@ -27,6 +27,9 @@ enum SidebarFooterModel {
 /// The sidebar's pinned footer (`sidebar-footer`): the providers card, then the compact build queue card.
 /// Only the providers scroll, in what the queue card leaves of `SidebarFooterMetrics.maxFraction` of the sidebar (#1378).
 struct SidebarFooter: View {
+    /// How far the list runs on under the footer: its gutter and the card's top corners, where rows show around the curve.
+    nonisolated static let listOverlap = RegionCard.gutter + RegionCard.cornerRadius
+
     let scene: SceneModel
     let host: HostScope
     let sidebarHeight: CGFloat
@@ -69,7 +72,7 @@ struct SidebarFooter: View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measure($0, into: $queueHeight) }
             }
         }
-        // A card in the chrome's gutters, as a region is (#1501); opaque, so the rows the list scrolls under it hide.
+        // A card in the chrome's gutters, as a region is (#1501); opaque, so the rows that slide behind its top hide.
         .regionCard()
         .padding(shown ? RegionCard.gutter : 0)
         .opacity(shown ? 1 : 0)

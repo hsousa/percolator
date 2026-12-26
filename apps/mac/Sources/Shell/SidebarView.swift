@@ -213,6 +213,8 @@ struct SidebarView: View {
     @State private var sidebarHeight: CGFloat = 0
     /// The footer scroll area's height; a change re-reveals the selected row (the List shrinks from the bottom).
     @State private var footerHeight: CGFloat = 0
+    /// The footer has a card, for the list to end behind.
+    @State private var showsFooter = false
     /// The row being dragged (#304), set once the drag session runs (from `tracking.source`); nil when no sidebar drag
     /// is in flight.
     @State private var dragging: SidebarRowID?
@@ -233,6 +235,7 @@ struct SidebarView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.shellSidebar) private var shellSidebar
     private var isCollapsed: Bool { shellSidebar?.isCollapsed ?? false }
+    private var footerOverlap: CGFloat { showsFooter ? SidebarFooter.listOverlap : 0 }
 
     /// No leading or trailing List inset on header and session rows: their views inset their own content
     /// (`SidebarMetrics`), so the session title lines up with the project name measured from the row's edge.
@@ -266,12 +269,13 @@ struct SidebarView: View {
                 }
             }
             .disabled(isCollapsed)
-            content
-        }
-        // The footer card floats over the list's end (#1501): rows scroll under it, and show in its gutters.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+            // Rows slide behind the footer card's rounded top, and the list ends there: further down they would show, and
+            // take clicks, in the gutters beside and below the card (#1623).
+            content.safeAreaPadding(.bottom, footerOverlap)
             SidebarFooter(scene: scene, host: host, sidebarHeight: sidebarHeight, onHeightChange: { footerHeight = $0 })
                 .disabled(isCollapsed)
+                .onGeometryChange(for: Bool.self) { $0.size.height > SidebarFooter.listOverlap } action: { showsFooter = $0 }
+                .padding(.top, -footerOverlap)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sidebarHeight = $0 }
         .onSpaceGestures(isEnabled: switchesSpaces) { pan in

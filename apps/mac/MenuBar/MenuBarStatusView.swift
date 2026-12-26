@@ -20,7 +20,7 @@ struct MenuBarStatusView: View {
         .font(.system(size: 11))
         .foregroundStyle(tone)
         .menuInset()
-        .padding(.top, Spacing.l)
+        .padding(.top, Spacing.m)
         .padding(.bottom, Spacing.xs)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)

@@ -72,7 +72,7 @@ public struct BrowserServersLoading: View {
     }
 }
 
-/// The session's dev servers as buttons (the empty tab's Servers section and the toolbar popover). A remote session's
+/// The session's dev servers as buttons (the empty tab's Servers section; the toolbar's popover draws menu rows). A remote session's
 /// servers open on that host, like any other (#259).
 public struct BrowserServersList: View {
     let servers: [DiscoveredServer]
@@ -117,22 +117,35 @@ public struct BrowserServersPopover: View {
 
     public var body: some View {
         let servers = ports?.servers ?? []
-        VStack(alignment: .leading, spacing: Spacing.xs) {
-            Text(String(localized: "Dev Servers", bundle: #bundle))
-                .font(.headline)
-                .padding(.bottom, Spacing.xs)
+        PopoverMenu {
+            MenuHeader(Text("Dev Servers", bundle: #bundle))
             switch BrowserServersContent.of(phase: ports?.phase, hasServers: !servers.isEmpty) {
             case .loading:
-                BrowserServersLoading()
+                BrowserServersLoading().modifier(Message())
             case .empty:
                 Text(String(localized: "No servers running", bundle: #bundle))
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("browser-servers-empty")
+                    .modifier(Message())
             case .list:
-                BrowserServersList(servers: servers, open: open)
+                ForEach(BrowserServerRow.rows(servers)) { row in
+                    Button { open(row.url) } label: {
+                        MenuRowLabel(Text(verbatim: row.name), detail: Text(verbatim: "\(row.portText) · \(row.sourceText)"),
+                                     systemImage: "server.rack")
+                    }
+                    .help(row.url.absoluteString)
+                    .accessibilityIdentifier(row.accessibilityID)
+                }
             }
         }
-        .padding(Spacing.l)
+        .buttonStyle(.menuRow)
         .frame(minWidth: ContentWidth.serversPopover, alignment: .leading)
+    }
+
+    /// A line of text where the rows would be.
+    private struct Message: ViewModifier {
+        func body(content: Content) -> some View {
+            content.menuInset().frame(minHeight: MenuMetrics.rowHeight)
+        }
     }
 }

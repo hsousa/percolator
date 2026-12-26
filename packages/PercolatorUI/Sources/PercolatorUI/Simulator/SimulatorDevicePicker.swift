@@ -40,36 +40,36 @@ struct SimulatorDevicePicker: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.xs) {
+        PopoverMenu(showsChecks: true) {
             if let problem = sections.listProblem {
                 Label { Text(verbatim: problem) } icon: { Image(systemName: "exclamationmark.triangle") }
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, Spacing.s).padding(.top, Spacing.s)
+                    .menuInset().padding(.top, Spacing.s).padding(.bottom, Spacing.xs)
                     .accessibilityIdentifier("simulator-picker-problem")
             }
             if sections.isEmpty {
                 if sections.listProblem == nil {
                     Text("No iOS simulators", bundle: #bundle)
                         .foregroundStyle(.secondary)
-                        .padding(Spacing.m)
+                        .menuInset().padding(.top, Spacing.s).padding(.bottom, Spacing.s)
                         .accessibilityIdentifier("simulator-picker-empty")
                 }
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: Spacing.xs) {
+                    VStack(alignment: .leading, spacing: 0) {
                         if !sections.session.isEmpty {
-                            header(Text("This session", bundle: #bundle))
+                            MenuHeader(Text("This session", bundle: #bundle))
                                 .accessibilityIdentifier("simulatorPicker.section.session")
                             ForEach(sections.session) { row($0) }
                         }
                         if !sections.booted.isEmpty {
-                            header(Text("Booted", bundle: #bundle))
+                            MenuHeader(Text("Booted", bundle: #bundle))
                             ForEach(sections.booted) { row($0) }
                         }
                         if !sections.available.isEmpty {
-                            header(Text("Available", bundle: #bundle))
+                            MenuHeader(Text("Available", bundle: #bundle))
                             ForEach(sections.available) { row($0) }
                         }
                     }
@@ -77,7 +77,7 @@ struct SimulatorDevicePicker: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(maxHeight: 360)
             }
-            Divider().padding(.vertical, Spacing.xs)
+            MenuSeparator()
             menuButton(Text("Shut Down", bundle: #bundle), id: "simulator-picker-shutdown", enabled: sections.canShutDown) {
                 actions.shutDown()
             }
@@ -86,16 +86,10 @@ struct SimulatorDevicePicker: View {
                 onErase()
             }
         }
-        .padding(Spacing.m)
+        .buttonStyle(.menuRow)
         .frame(width: ContentWidth.simulatorPicker)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("simulator-picker")
-    }
-
-    private func header(_ title: Text) -> some View {
-        title.font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            .padding(.horizontal, Spacing.s).padding(.top, Spacing.s)
-            .accessibilityAddTraits(.isHeader)
     }
 
     private func row(_ device: SimulatorDevice) -> some View {
@@ -105,28 +99,13 @@ struct SimulatorDevicePicker: View {
             dismiss()
             actions.pick(SimulatorPickerSections.pick(device))
         } label: {
-            HStack(spacing: Spacing.m) {
-                Image(systemName: "checkmark").font(.caption.weight(.semibold)).opacity(isCurrent ? 1 : 0)
-                VStack(alignment: .leading, spacing: 0) {
-                    // The device and its runtime keep their width; only the context gives way.
-                    HStack(spacing: Spacing.s) {
-                        Text(verbatim: presentation.title).lineLimit(1).layoutPriority(2)
-                        Text(verbatim: "·").foregroundStyle(.secondary).accessibilityHidden(true)
-                        Text(verbatim: presentation.runtime).foregroundStyle(.secondary).lineLimit(1).layoutPriority(1)
-                    }
-                    if let context = presentation.context {
-                        Text(verbatim: context).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
-                    }
-                }
-                Spacer(minLength: 0)
-                if device.state == .booting {
-                    ProgressView().controlSize(.small)
-                }
+            MenuRowLabel(
+                Text("\(Text(verbatim: presentation.title))\(Text(verbatim: " · \(presentation.runtime)").foregroundStyle(.menuSecondary))"),
+                detail: presentation.context.map { Text(verbatim: $0) }, isChecked: isCurrent
+            ) {
+                if device.state == .booting { ProgressView().controlSize(.small) }
             }
-            .padding(.horizontal, Spacing.s).padding(.vertical, Spacing.xs)
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: Self.rowLabel(device)))
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
         .accessibilityIdentifier("simulator-picker-device-\(device.udid)")
@@ -138,10 +117,8 @@ struct SimulatorDevicePicker: View {
             action()
             dismiss()
         } label: {
-            title.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Spacing.s).padding(.vertical, Spacing.xs)
-                .contentShape(.rect)
+            MenuRowLabel(title)
         }
-        .buttonStyle(.plain)
         .disabled(!enabled)
         .accessibilityIdentifier(id)
     }

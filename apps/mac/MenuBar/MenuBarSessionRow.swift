@@ -18,7 +18,7 @@ struct MenuBarSessionRow: View {
         Button(action: action) {
             RowContent(parts: parts, presentation: presentation, icon: icon, tint: tint)
         }
-        .buttonStyle(MenuRowButtonStyle())
+        .buttonStyle(.menuRow)
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(presentation.accessibilityLabel(name: label))
@@ -31,7 +31,6 @@ private struct RowContent: View {
     let presentation: MenuBarRowPresentation
     let icon: PercolatorUI.ProjectIcon
     let tint: String?
-    @Environment(\.menuRowHighlighted) private var highlighted
 
     var body: some View {
         HStack(spacing: Spacing.m) {
@@ -39,23 +38,21 @@ private struct RowContent: View {
                 .scaleEffect(0.8)
                 .frame(width: 24, height: 24)
             VStack(alignment: .leading, spacing: 0) {
-                Text("\(Text(parts.project))\(Text(" · \(parts.session)").foregroundStyle(secondary))")
+                Text("\(Text(parts.project))\(Text(" · \(parts.session)").foregroundStyle(.menuSecondary))")
                     .lineLimit(1)
                 Text(presentation.meta).font(.caption).lineLimit(1)
-                    .foregroundStyle(secondary)
+                    .foregroundStyle(.menuSecondary)
             }
             Spacer(minLength: Spacing.s)
             glyph
         }
     }
 
-    private var secondary: Color { highlighted ? Color.white.opacity(0.8) : Color.secondary }
-
     @ViewBuilder private var glyph: some View {
         switch presentation.status {
         case .waiting:
             Image(systemName: "exclamationmark.circle.fill")
-                .foregroundStyle(highlighted ? Color.white : Color.orange)
+                .foregroundStyle(.menuTint(.orange))
         case .running:
             ProgressView().controlSize(.mini).scaleEffect(0.8).frame(width: 14, height: 14)
         }

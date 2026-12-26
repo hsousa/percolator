@@ -161,15 +161,33 @@ final class HostsUITests: PercolatorUITestCase {
         element("add-host-cancel").click()
         XCTAssertTrue(element("add-host-name").waitForNonExistence(timeout: 10))
 
+        // A row lights up under the pointer, on its empty side too.
+        element("host-button").click()
+        let row = element("host-settings")
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        element("host-manage").coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).hover()
+        let unlit = row.screenshot().pngRepresentation
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).hover()
+        let lit = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in row.screenshot().pngRepresentation != unlit }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [lit], timeout: 5), .completed, "the row under the pointer isn't lit")
+        let shot = XCTAttachment(screenshot: app.popovers.firstMatch.screenshot())
+        shot.name = "host-menu-hover"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(element("host-popover").waitForNonExistence(timeout: 5))
+
         // The shown host's settings (#308): Accounts, picker on This Mac.
         chooseFromHostMenu("host-settings")
         XCTAssertTrue(element("accounts-pane").waitForExistence(timeout: 10), "Host Settings… didn't open the host's Accounts")
         XCTAssertEqual(element("settings-host-picker").value as? String, "This Mac")
     }
 
+    /// Clicks near the row's trailing edge: a menu row answers everywhere, not only on its words.
     private func chooseFromHostMenu(_ item: String) {
         element("host-button").click()
         XCTAssertTrue(element(item).waitForExistence(timeout: 5), "no \(item) in the host's menu")
-        element(item).click()
+        element(item).coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).click()
     }
 }

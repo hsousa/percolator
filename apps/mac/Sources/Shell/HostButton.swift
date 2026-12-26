@@ -49,74 +49,56 @@ struct HostRow: View {
     }
 
     private func popover(_ model: HostButtonModel) -> some View {
-        VStack(alignment: .leading, spacing: Spacing.xs) {
+        PopoverMenu(showsChecks: true) {
             ForEach(model.rows) { row in
                 Button {
                     scene.selectHost(row.ref)
                     showsPopover = false
                 } label: {
-                    rowLabel(row)
+                    MenuRowLabel(Text(verbatim: row.name), detail: row.caption.map { Text($0) }, isChecked: row.isSelected) {
+                        dot(row.dot)
+                    } trailing: {
+                        ActivityBadge(activity: HostActivity(waiting: row.waiting, unread: row.unread))
+                    }
                 }
-                .buttonStyle(.plain)
                 // The popover opens with its first row focused: its ring read as a selection ring around the current
                 // host (the checkmark already marks that one).
                 .focusEffectDisabled()
                 .accessibilityIdentifier("host-row-\(row.name)")
                 .accessibilityValue(row.isSelected ? "selected" : "")
             }
-            Divider().padding(.vertical, Spacing.xs)
+            MenuSeparator()
             if offersNewSpace {
-                Button("New Space…", systemImage: "square.stack") {
-                    showsPopover = false
+                action("New Space…", systemImage: "square.stack", id: "host-new-space") {
                     scene.spaceForm = SpaceFormRequest(mode: .create)
                 }
-                .buttonStyle(.borderless)
-                .accessibilityIdentifier("host-new-space")
-                Divider().padding(.vertical, Spacing.xs)
+                MenuSeparator()
             }
-            Button("Host Settings…", systemImage: "gearshape") {
-                showsPopover = false
+            action("Host Settings…", systemImage: "gearshape", id: "host-settings") {
                 app.settingsHost = scene.selectedHost
                 app.settingsTab = .accounts
                 openSettings()
             }
-            .buttonStyle(.borderless)
-            .accessibilityIdentifier("host-settings")
-            Button("Add Host…", systemImage: "plus") {
-                showsPopover = false
-                scene.showsAddHost = true
-            }
-            .buttonStyle(.borderless)
-            .accessibilityIdentifier("host-add")
-            Button("Manage Hosts…", systemImage: "desktopcomputer") {
-                showsPopover = false
+            action("Add Host…", systemImage: "plus", id: "host-add") { scene.showsAddHost = true }
+            action("Manage Hosts…", systemImage: "desktopcomputer", id: "host-manage") {
                 app.settingsTab = .hosts
                 openSettings()
             }
-            .buttonStyle(.borderless)
-            .accessibilityIdentifier("host-manage")
         }
-        .padding(Spacing.l)
+        .buttonStyle(.menuRow)
         .frame(minWidth: 240)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("host-popover")
     }
 
-    private func rowLabel(_ row: HostButtonModel.Row) -> some View {
-        HStack(spacing: Spacing.m) {
-            dot(row.dot)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(verbatim: row.name).fontWeight(row.isSelected ? .semibold : .regular)
-                if let caption = row.caption {
-                    Text(caption).font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Spacer(minLength: Spacing.l)
-            ActivityBadge(activity: HostActivity(waiting: row.waiting, unread: row.unread))
-            Image(systemName: "checkmark").opacity(row.isSelected ? 1 : 0).accessibilityHidden(!row.isSelected)
+    private func action(_ title: LocalizedStringKey, systemImage: String, id: String, perform: @escaping () -> Void) -> some View {
+        Button {
+            showsPopover = false
+            perform()
+        } label: {
+            MenuRowLabel(Text(title), systemImage: systemImage)
         }
-        .padding(.vertical, Spacing.xs)
-        .contentShape(Rectangle())
+        .accessibilityIdentifier(id)
     }
 
     private func dot(_ dot: StatusDot) -> some View {
@@ -127,6 +109,7 @@ struct HostRow: View {
 /// Waiting (orange) and unread (tint) counts; nothing when both are zero.
 private struct ActivityBadge: View {
     let activity: HostActivity
+    @Environment(\.menuRowHighlighted) private var highlighted
 
     var body: some View {
         HStack(spacing: Spacing.xs) {
@@ -142,10 +125,11 @@ private struct ActivityBadge: View {
     private func count(_ value: Int, color: Color, label: String) -> some View {
         Text(verbatim: "\(value)")
             .font(.caption2.weight(.semibold).monospacedDigit())
-            .foregroundStyle(.white)
+            // Inverted in a lit menu row: the unread badge is the accent colour itself.
+            .foregroundStyle(highlighted ? color : .white)
             .padding(.horizontal, Spacing.s)
             .padding(.vertical, 1)
-            .background(color, in: Capsule())
+            .background(highlighted ? .white : color, in: Capsule())
             .accessibilityLabel(Text("\(value) \(label)"))
     }
 }

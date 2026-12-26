@@ -58,6 +58,14 @@ How-it-works and id lists for shared UI. Invariants: `packages/PercolatorUI/AGEN
 - Places: window, host and session = above the regions on chrome (Mac `WindowNotices`), on iOS the top inset of the sessions list and the agent tab (`ios-app.md` Notice cards); tab content = top of the region; agent = above the composer (`AgentNotices`). A card takes its own space, never floats over content, has no border; severity colours only the symbol.
 - Not notices: empty states, `HostStateView`, inline form and composer replies, the "Something went wrong" alert; on iOS also `DemoBar` and `PushBanner`.
 
+## Popover menus (`Menu/PopoverMenu.swift`)
+
+- For menus whose rows hold what an `NSMenu` can't (coloured badges, spinners, live progress): Mac host popover, menu bar extra, simulator device picker, Dev Servers. Plain items = SwiftUI `Menu`.
+- `PopoverMenu` (`showsChecks` keeps the leading checkmark column) > `Button { } label: { MenuRowLabel(…) }` with `.buttonStyle(.menuRow)`, `MenuSeparator`, `MenuHeader`; other content aligns with `menuInset()`. `.buttonStyle(.menuRow)` set on the whole menu reaches embedded lists: give those `.buttonStyle(.automatic)`.
+- Colours in a row: `.menuSecondary`, `.menuTint(_:)` (white while lit), or read `\.menuRowHighlighted`.
+- `MenuMetrics` = the system's, but edge 8 / highlight radius 10 (system 5 / 8): a popover's corner is 20 pt, a menu's 13. `PopoverMenuTests` compares row heights with a real `NSMenu` (an OS that changes its menus fails it: update the metrics). iOS: 44 pt rows, grey wash.
+- Not there: arrow keys and type-to-select.
+
 ## Sidebar geometry
 
 - Two geometries (`SidebarGeometry`, environment `sidebarGeometry`, #976): `.mac` (default = `SidebarMetrics`, the numbers below) and iOS `.touch(scale:)` (last bullet of the tree notes). Row views, `StatusGlyph`, `ProjectTile` and `SidebarSelectionBackground` read it. A tile of another size (project page, build queue): `.macTile(side:)`, never `scaleEffect` (blurry, #1134).

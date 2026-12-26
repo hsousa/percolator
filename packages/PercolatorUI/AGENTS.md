@@ -1,16 +1,17 @@
 # PercolatorUI
 
-Tokens + components of both apps (ADR 0002). UI-test ids/suites: `apps/mac/UITests`. In-process SwiftUI hosting builds no a11y tree: ids/structure need an app UI test. No `.xcstrings` here: `String(localized:bundle: #bundle)`. Read the area's section in `docs/internals/ui.md` before changing it.
+Tokens + components of both apps (ADR 0002). In-process SwiftUI hosting builds no a11y tree: ids/structure need an app UI test. No `.xcstrings` here: `String(localized:bundle: #bundle)`. Read the area's section in `docs/internals/ui.md` before changing it.
 
 ## Rules
 - Widths from `ContentWidth` + `.contentColumn(_:)`, never literals. Transcript rows lay out at `TranscriptColumn.contentWidth(forColumn:)`.
 - Motion: every interactive show/hide/expand/resize animates via `Motion.toggle(reduceMotion:)`; never a bare flip. Plain `Button` header, not `DisclosureGroup`. Growing region below the transcript keeps the transcript end in view. Pending-request cards: text never truncates; tall content in `CappedScroll`, buttons outside.
 - UIKit twins: every AppKit-backed view has an `#if os(iOS)` twin beside its macOS file or is wrapped in `#if os(macOS)`. Twins share one logic layer: behavior changes go there with package tests, never into one host.
 - Shared view embedding a macOS-only host guards in place (iOS `EmptyView()` naming the twin). macOS-only SwiftUI API goes through `Platform.swift` helpers (add one; never `Color(nsColor:)`/`.buttonStyle(.link)` in a shared view). `PercolatorHome.root()`/`socket()`, `SocketConnector` macOS-only.
-- Rules/presentation types pure (no AppKit/UIKit); view code only draws.
+- Rules/presentation types pure (no AppKit/UIKit); views only draw.
 - `AgentSurfaceView` kept across agents (ADR 0016): state in `AgentSurfaceState`, `@State` if same for all, or a guard leaf's `.id(session.agentID)`.
-- Icon-only buttons: `.help` + `.accessibilityLabel`; in a bar or glass capsule `BarSymbol.font` + `.buttonStyle(.plain)`. Ids set inside the view, never by the host. Never `.accessibilityIdentifier` on an NSViewRepresentable wrapping a scroll view.
-- New notice: a `NoticeKind` case + pure `Notice`, drawn by `NoticeStack`; never an own bar (`ui.md` Notices).
+- Icon-only buttons: `.help` + `.accessibilityLabel`; in a bar or glass capsule `BarSymbol.font` + `.buttonStyle(.plain)`. Ids set in the view, never by the host. Never `.accessibilityIdentifier` on an NSViewRepresentable wrapping a scroll view.
+- New notice: `NoticeKind` case + pure `Notice`, drawn by `NoticeStack`; never an own bar (`ui.md` Notices).
+- Menu-like popover: `PopoverMenu` + `.menuRow`, never hand-drawn rows (`ui.md` Popover menus).
 - Provider names: `ProviderDisplay.name(for:)`/`home(for:)`, never a literal. Counts: `count == 1` branches.
 
 ## Shared app logic

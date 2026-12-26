@@ -1,0 +1,1 @@
+FIXED: Popover menus light up the row under the pointer and take clicks anywhere on it. (#1628)

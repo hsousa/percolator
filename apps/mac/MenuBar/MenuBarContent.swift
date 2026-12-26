@@ -31,7 +31,7 @@ struct MenuBarContent: View {
         let summary = model.summary
         let waiting = model.isConnected ? entries(in: summary, badge: .waiting) : []
         let running = model.isConnected ? entries(in: summary, badge: .running) : []
-        VStack(alignment: .leading, spacing: 0) {
+        PopoverMenu {
             MenuBarStatusView(line: model.statusLine)
             if model.isConnected {
                 TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -45,19 +45,16 @@ struct MenuBarContent: View {
                 lowSpace
                 queue
             }
-            Divider().padding(.vertical, Spacing.s)
+            MenuSeparator()
             Button("Open Percolator") { opener.openApp() }
-                .buttonStyle(MenuRowButtonStyle())
                 .accessibilityIdentifier("menu-bar-open")
             // Each asks first (an alert, run modally: the extra's window can't host a SwiftUI one).
             Button("Restart Daemon…") { Task { await model.restartDaemon() } }
-                .buttonStyle(MenuRowButtonStyle())
                 .accessibilityIdentifier("restart-daemon")
-            Button("Quit Daemon…") { Task { await model.quitDaemon() } }
-                .buttonStyle(MenuRowButtonStyle(isDestructive: true))
+            Button("Quit Daemon…", role: .destructive) { Task { await model.quitDaemon() } }
                 .accessibilityIdentifier("quit-daemon")
-            Spacer().frame(height: Spacing.s)
         }
+        .buttonStyle(.menuRow)
         .animation(animation, value: model.statusLine)
         .animation(animation, value: model.isConnected)
         .animation(animation, value: (waiting + running).map(\.id))
@@ -84,11 +81,10 @@ struct MenuBarContent: View {
     @ViewBuilder
     private var lowSpace: some View {
         if let line = model.lowSpaceLine {
-            Divider().padding(.vertical, Spacing.s).transition(.opacity)
+            MenuSeparator().transition(.opacity)
             Button { opener.openApp() } label: {
                 LowSpaceRowContent(line: line)
             }
-            .buttonStyle(MenuRowButtonStyle())
             .accessibilityLabel(model.lowSpaceLabel)
             .accessibilityIdentifier("menu-bar-low-space")
             .transition(.opacity)
@@ -98,11 +94,10 @@ struct MenuBarContent: View {
     @ViewBuilder
     private var queue: some View {
         if let line = model.queueLine {
-            Divider().padding(.vertical, Spacing.s).transition(.opacity)
+            MenuSeparator().transition(.opacity)
             Button { showsQueue.toggle() } label: {
                 QueueRowContent(line: line, expanded: showsQueue)
             }
-            .buttonStyle(MenuRowButtonStyle())
             .accessibilityIdentifier("menu-bar-slots")
             .accessibilityValue(showsQueue ? "expanded" : "collapsed")
             .transition(.opacity)
@@ -122,6 +117,7 @@ struct MenuBarContent: View {
                     maxListHeight: BuildQueueSummary.listMaxHeight
                 )
                 .simulators(simulators)
+                .buttonStyle(.automatic) // its own controls, not rows of this menu
                 .menuInset()
                 .padding(.vertical, Spacing.s)
                 .transition(.opacity)
@@ -159,10 +155,7 @@ struct MenuBarContent: View {
     @ViewBuilder
     private func group(_ title: LocalizedStringKey, _ entries: [Entry], now: Date) -> some View {
         if !entries.isEmpty {
-            Text(title)
-                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                .menuInset()
-                .padding(.top, Spacing.m).padding(.bottom, Spacing.xs)
+            MenuHeader(Text(title))
                 .transition(.opacity)
             ForEach(entries) { entry in
                 MenuBarSessionRow(
@@ -180,20 +173,17 @@ struct MenuBarContent: View {
 private struct QueueRowContent: View {
     let line: String
     let expanded: Bool
-    @Environment(\.menuRowHighlighted) private var highlighted
 
     var body: some View {
-        let secondary = highlighted ? Color.white.opacity(0.8) : Color.secondary
         HStack(spacing: Spacing.s) {
-            Image(systemName: "hammer").foregroundStyle(secondary)
+            Image(systemName: "hammer").foregroundStyle(.menuSecondary)
             Text(verbatim: line).monospacedDigit()
             Spacer(minLength: 0)
             Image(systemName: "chevron.right")
                 .imageScale(.small)
-                .foregroundStyle(secondary)
+                .foregroundStyle(.menuSecondary)
                 .rotationEffect(.degrees(expanded ? 90 : 0))
         }
-        .contentShape(Rectangle())
     }
 }
 
@@ -206,10 +196,9 @@ private struct LowSpaceRowContent: View {
         HStack(spacing: Spacing.s) {
             Image(systemName: "externaldrive.badge.exclamationmark")
                 .symbolRenderingMode(highlighted ? .monochrome : .multicolor)
-                .foregroundStyle(highlighted ? Color.white : Color.orange)
+                .foregroundStyle(.menuTint(.orange))
             Text(verbatim: line).monospacedDigit()
             Spacer(minLength: 0)
         }
-        .contentShape(Rectangle())
     }
 }

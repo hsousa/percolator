@@ -191,6 +191,37 @@ import Testing
         #expect(WorkItemStarter.pageTitle(of: item, in: session) == "issue")
     }
 
+    /// Linear and Jira (#1618): the page's title without the key and the site; one that doesn't start with the key is a
+    /// board's or still loading.
+    @Test(arguments: [
+        ("https://x.example/browse/ENG-1", "[ENG-1] Time zones - per user - ASF Jira", "Time zones - per user"), ("https://x.example/browse/ENG-1", "[ENG-1] Crash", "Crash"),
+        ("https://x.example/browse/ENG-1", "ENG-1 Crash - Jira", "Crash"), ("https://x.example/browse/ENG-1", "[ENG-12] Other - Jira", nil), ("https://x.example/browse/ENG-1", "ENG-12 Other - Jira", nil),
+        ("https://x.example/browse/ENG-1", "ENG board - Jira", nil), ("https://x.example/browse/ENG-1", "Jira", nil), ("https://x.example/browse/ENG-1", "[ENG-1] - Jira", nil),
+        ("https://linear.app/a/issue/ENG-1", "ENG-1 Crash - on launch", "Crash - on launch"), ("https://linear.app/a/issue/ENG-1", "ENG-1: Crash | Linear", "Crash"),
+        ("https://linear.app/a/issue/ENG-1", "ENG-1 Crash – Linear", "Crash"), ("https://linear.app/a/issue/ENG-1", "Linear", nil), ("https://linear.app/a/issue/ENG-1", "ENG-1", nil),
+    ] as [(String, String, String?)])
+    func aKeyedTrackersTitleIsThePages(_ address: String, _ page: String, _ expected: String?) async throws {
+        let item = try #require(WorkItemRecognizer.item(for: address))
+        var session = PaletteFixtures.session("s", name: "S", project: "p1")
+        session.browserTabs = [BrowserTab(id: BrowserTabID(host: session.id.host, local: "t"), url: address, title: page)]
+        let previews = LinkPreviewCache { _ in
+            Issue.record("only GitHub's title is looked up")
+            return Self.preview()
+        }
+        let title = await WorkItemStarter.title(of: item, pageTitle: WorkItemStarter.pageTitle(of: item, in: session), previews: previews, clock: ManualClock())
+        #expect(title == expected)
+    }
+
+    @Test func aBoardTabBeforeTheIssuesOwnDoesNotHideItsTitle() throws {
+        let item = try #require(WorkItemRecognizer.item(for: "https://acme.atlassian.net/browse/ENG-1"))
+        var session = PaletteFixtures.session("s", name: "S", project: "p1")
+        let tab = { (id: String, url: String, title: String) in BrowserTab(id: BrowserTabID(host: session.id.host, local: id), url: url, title: title) }
+        session.browserTabs = [
+            tab("a", "https://acme.atlassian.net/jira/software/projects/ENG/boards/1?selectedIssue=ENG-1", "ENG board - Jira"), tab("b", item.url, "[ENG-1] Crash - Jira"),
+        ]
+        #expect(WorkItemStarter.pageTitle(of: item, in: session) == "Crash")
+    }
+
     @Test func cancellingOpensNothingAndAnotherIssueTakesItsPlace() async throws {
         let starter = WorkItemStarter(clock: ManualClock()), opened = Opened()
         let first = try WorkItemDraftsTests.item(1), second = try WorkItemDraftsTests.item(2)

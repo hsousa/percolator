@@ -155,6 +155,18 @@ import PercolatorProtocol
         #expect(path.browserTabs?.first?.title == nil)
     }
 
+    /// Linear and Jira move one issue between its addresses without a new title (#1618); another issue is another page.
+    @Test(arguments: [
+        ("https://linear.app/acme/issue/ENG-1", "https://linear.app/acme/issue/ENG-1/crash", "https://linear.app/acme/issue/ENG-2"),
+        ("https://acme.atlassian.net/browse/ENG-1", "https://acme.atlassian.net/browse/ENG-1?focusedCommentId=3", "https://acme.atlassian.net/jira/your-work"),
+    ])
+    func anotherAddressOfTheSameIssueKeepsTheTitle(_ url: String, same: String, other: String) throws {
+        let session = Self.session(tabs: [BrowserTab(id: Self.first, url: url, title: "A")])
+        let moved = try BrowserTabs.update(BrowserTabs.Update(tabID: Self.first, url: same), in: session)
+        #expect(moved.browserTabs?.first?.title == "A" && moved.browserTabs?.first?.url == same)
+        #expect(try BrowserTabs.update(BrowserTabs.Update(tabID: Self.first, url: other), in: session).browserTabs?.first?.title == nil)
+    }
+
     @Test func aTitleForAnotherURLThanTheTabsIsIgnored() throws {
         // Window 1 reported /a's title after window 2's commit of /b reached the daemon: the tab stays on /b.
         let session = Self.session(tabs: [BrowserTab(id: Self.first, url: "https://example.com/b", title: "B")])

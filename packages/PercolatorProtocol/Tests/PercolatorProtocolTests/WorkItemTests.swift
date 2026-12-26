@@ -133,11 +133,11 @@ import Testing
         ##"{"tracker":"github","key":"a/b#1","reference":"#1","repository":7,"url":"https://github.com/a/b/issues/1"}"##,
         #"{"tracker":"","key":"k","reference":"r","url":"https://x.example/1"}"#,
         #"{"tracker":"Bad Tracker","key":"k","reference":"r","url":"https://x.example/1"}"#,
-        #"{"tracker":"linear","key":"","reference":"r","url":"https://x.example/1"}"#,
-        #"{"tracker":"linear","key":"k","reference":"a\nb","url":"https://x.example/1"}"#,
-        #"{"tracker":"linear","key":"k","reference":"a\u202eb","url":"https://x.example/1"}"#,
-        #"{"tracker":"linear","key":"k","reference":"r","url":"file:///etc/passwd"}"#,
-        #"{"tracker":"linear","key":"k","reference":"r","url":"https://a:b@x.example/1"}"#,
+        #"{"tracker":"youtrack","key":"","reference":"r","url":"https://x.example/1"}"#,
+        #"{"tracker":"youtrack","key":"k","reference":"a\nb","url":"https://x.example/1"}"#,
+        #"{"tracker":"youtrack","key":"k","reference":"a\u202eb","url":"https://x.example/1"}"#,
+        #"{"tracker":"youtrack","key":"k","reference":"r","url":"file:///etc/passwd"}"#,
+        #"{"tracker":"youtrack","key":"k","reference":"r","url":"https://a:b@x.example/1"}"#,
     ])
     func aMalformedOneReadsAsNone(_ item: String) throws {
         #expect(try decode(Session.self, sessionJSON(#""workItem":\#(item),"#)).workItem == nil)
@@ -146,7 +146,7 @@ import Testing
 
     @Test func anOverlongOneReadsAsNone() throws {
         let long = String(repeating: "k", count: 513)
-        #expect(throws: DecodingError.self) { try decode(WorkItem.self, #"{"tracker":"linear","key":"\#(long)","reference":"r","url":"https://x.example/1"}"#) }
+        #expect(throws: DecodingError.self) { try decode(WorkItem.self, #"{"tracker":"youtrack","key":"\#(long)","reference":"r","url":"https://x.example/1"}"#) }
     }
 
     /// A known tracker's shown parts come from its address, never from what the peer claimed beside it.
@@ -158,12 +158,12 @@ import Testing
 
     /// A newer peer's tracker is kept and compares by key.
     @Test func anUnknownTrackerSurvives() throws {
-        let raw = #"{"key":"acme/eng-12","reference":"ENG-12","tracker":"linear","url":"https://linear.app/acme/issue/ENG-12"}"#
+        let raw = #"{"key":"acme/eng-12","reference":"ENG-12","tracker":"youtrack","url":"https://youtrack.example/issue/ENG-12"}"#
         let item = try decode(WorkItem.self, raw)
-        #expect(item.tracker.rawValue == "linear" && item.number == "ENG-12" && item.repository == nil)
+        #expect(item.tracker.rawValue == "youtrack" && item.number == "ENG-12" && item.repository == nil)
         #expect(try json(item) == raw)
         #expect(item.isSameItem(as: try decode(WorkItem.self, raw)))
-        let elsewhere = raw.replacingOccurrences(of: "linear\"", with: "jira\"")
+        let elsewhere = raw.replacingOccurrences(of: "youtrack\"", with: "shortcut\"")
         #expect(!item.isSameItem(as: try decode(WorkItem.self, elsewhere)))
     }
 }

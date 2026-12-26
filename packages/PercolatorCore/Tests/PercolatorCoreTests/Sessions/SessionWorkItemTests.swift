@@ -38,6 +38,18 @@ import PercolatorProtocol
         #expect(await key(prompt) == nil)
     }
 
+    /// Linear and Jira (#1618): links only, a bare key names no site.
+    @Test(arguments: [
+        ("https://linear.app/acme/issue/ENG-1/fix-it", "acme/eng-1"), ("/work https://linear.app/acme/issue/ENG-1/fix-it. Go", "acme/eng-1"),
+        ("https://acme.atlassian.net/jira/software/projects/ENG/boards/1?selectedIssue=ENG-1", "acme.atlassian.net/eng-1"),
+        ("/work http://jira.local:8080/browse/ENG-1", "jira.local:8080/eng-1"), ("http://x.example/browse/ENG-1 = HTTPS://x.example/browse/ENG-1", "x.example/eng-1"),
+        ("http://x.example/browse/ENG-1 and https://linear.app/acme/issue/ENG-1", nil), ("ENG-123", nil), ("/work ENG-123", nil),
+        ("\(link) (tracked in https://linear.app/acme/issue/ENG-1)", nil),
+    ] as [(String, String?)])
+    func aLinearOrJiraLinkIsThatIssue(_ prompt: String, _ expected: String?) async {
+        #expect(await key(prompt) == expected)
+    }
+
     /// The command's argument says what the work is; a link in the instructions doesn't.
     @Test func aCommandsArgumentWinsOverALink() async {
         #expect(await key("/cmd 12 as in \(Self.link)") == "hub/repo#12")

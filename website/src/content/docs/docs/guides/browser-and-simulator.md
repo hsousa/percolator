@@ -10,6 +10,7 @@ covers:
   - packages/PercolatorUI/Sources/PercolatorUI/Simulator/SimulatorPointerInput.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Browser/BrowserStillSender.swift
   - packages/PercolatorClient/Sources/PercolatorClient/WorkItemOffer.swift
+  - packages/PercolatorProtocol/Sources/PercolatorProtocol/KeyedIssueAddress.swift
   - apps/mac/Sources/Browser/WorkItemActions.swift
   - apps/ios/Sources/Palette/IssueSessions.swift
 ---
@@ -26,11 +27,19 @@ Web Inspector docks below the page in the same tab, so you can debug without lea
 
 Open a GitHub issue in a browser tab, or an issue in the side panel of a GitHub project, and the toolbar shows a **Start Session** icon next to the address. It opens New Session on the project whose git remote is the issue's repository, with the message filled in. If none of your projects match, or several do, you pick one first. If the project the tab belongs to matches, Percolator uses that one. Nothing starts until you send the message.
 
+It works the same on Linear and Jira issues, without connecting an account:
+
+- **Linear**: an issue's page.
+- **Jira Cloud**: an issue's page, or an issue selected on a board or in its backlog.
+- **Your own Jira server**: an issue's page, or an issue selected on a board.
+
+These issues belong to no repository, so New Session opens on the project the tab belongs to. Percolator recognizes a Jira server by its addresses, which end in `/browse/ENG-123`. Another site that uses the same form shows the icon too.
+
 Once a session was started on the issue, the icon becomes **Show Session** on all your devices and takes you there. After you archive that session, it is **Start Session** again. In the issue's own session there is no icon.
 
 You can also right-click a link to an issue and choose **Start Session on #42…**. In a project's table, the rows' titles are such links. The link menu works on the Mac you are using, not in the tabs of another Mac.
 
-**Insert Reference to #42**, in the link menu and in the toolbar's **⋯** menu, adds the issue's repository, number and link to the end of the session's message without sending it.
+**Insert Reference to #42**, in the link menu and in the toolbar's **⋯** menu, adds the issue's number or key, its link and, on GitHub, its repository to the end of the session's message without sending it.
 
 Both are in the Session menu and in the command palette too. On iPhone and iPad, find them in the browser's **⋯** menu.
 

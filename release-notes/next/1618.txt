@@ -1,0 +1,1 @@
+INTERNAL: Start a session from a Linear or Jira issue open in the browser or from a link to one. (#1618)

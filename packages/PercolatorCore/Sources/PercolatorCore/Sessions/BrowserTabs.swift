@@ -103,7 +103,8 @@ enum BrowserTabs {
     }
 
     /// A commit (no `title`) stores the URL (never empty) and clears the title, unless only its fragment changed: that is
-    /// the same document (a page moving its `#anchor` as it scrolls), whose title Chromium never sends again. A title (`title` set) is for the URL the tab shows; one naming another URL
+    /// the same document (a page moving its `#anchor` as it scrolls), whose title Chromium never sends again. So is
+    /// another address of the same issue, which Linear and Jira switch to in place (#1618). A title (`title` set) is for the URL the tab shows; one naming another URL
     /// is stale (sent before a newer commit landed) and changes nothing, so it never moves the tab back.
     static func update(_ params: Update, in session: Session) throws -> Session {
         try validate(url: params.url, allowEmpty: false)
@@ -113,7 +114,8 @@ enum BrowserTabs {
         if params.title != nil, tabs[index].url != params.url { return session }
         // A commit to another origin drops the old site's favicon (#398) until the host reports the new page's.
         if params.title == nil, origin(of: params.url) != origin(of: tabs[index].url) { tabs[index].favicon = nil }
-        let sameDocument = params.title == nil && withoutFragment(params.url) == withoutFragment(tabs[index].url)
+        let sameDocument = params.title == nil && (withoutFragment(params.url) == withoutFragment(tabs[index].url)
+            || WorkItemRecognizer.item(for: params.url).map { WorkItemRecognizer.item(for: tabs[index].url)?.isSameItem(as: $0) == true } ?? false)
         tabs[index].url = params.url
         if !sameDocument { tabs[index].title = cleanTitle(params.title) }
         var result = session

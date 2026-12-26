@@ -73,6 +73,22 @@ import Testing
         #expect(WorkItemProject.resolve(item, tabProject: nil, projects: [a, b]) == .choose([a, b]))
     }
 
+    /// No repository to match (#1618).
+    @Test(arguments: ["https://linear.app/acme/issue/ENG-1", "https://acme.atlassian.net/browse/ENG-1"])
+    func aLinearOrJiraIssueUsesTheTabsProject(_ address: String) throws {
+        let item = try #require(WorkItemRecognizer.item(for: address)), tab = Self.project("tab"), other = Self.project("other")
+        #expect(WorkItemProject.resolve(item, tabProject: tab.id, projects: [other, tab]) == .project(tab.id))
+        #expect(WorkItemProject.resolve(item, tabProject: nil, projects: [other, tab]) == .choose([other, tab]))
+        #expect(WorkItemReference.text(for: item) == "ENG-1 \(address)")
+    }
+
+    @Test func aJiraBoardShowsTheSessionStartedFromTheIssuesPage() throws {
+        let page = try #require(WorkItemRecognizer.item(for: "https://acme.atlassian.net/browse/ENG-1"))
+        let board = try #require(WorkItemRecognizer.item(for: "https://acme.atlassian.net/jira/software/projects/ENG/boards/1?selectedIssue=ENG-1"))
+        let tab = Self.session("tab", nil), own = Self.session("own", page)
+        #expect(WorkItemOffer(board, in: tab, among: [tab, own]) == .show(board, own.id))
+    }
+
     // MARK: Reference
 
     @Test func theReferenceGoesAfterWhatTheFieldHolds() throws {

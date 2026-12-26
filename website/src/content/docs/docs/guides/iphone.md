@@ -47,7 +47,7 @@ If the app has no hosts, **See a Demo** shows the app with sample data. Nothing 
 Everything runs on the Mac. The phone is a thin client for it.
 
 - **Browse sessions.** The sidebar lists projects and sessions of the host you are looking at. Sessions that need you show a badge.
-- **Create and organize sessions.** Start a new session from the compose button, the command palette or a project's `+`. On a GitHub issue open in a browser tab, the ⋯ menu has [Start Session](/percolator/docs/guides/browser-and-simulator/#start-a-session-from-an-issue). Rename, fork, stop and archive from a session's long-press menu. Drag to reorder.
+- **Create and organize sessions.** Start a new session from the compose button, the command palette or a project's `+`. On a GitHub, Linear or Jira issue open in a browser tab, the ⋯ menu has [Start Session](/percolator/docs/guides/browser-and-simulator/#start-a-session-from-an-issue). Rename, fork, stop and archive from a session's long-press menu. Drag to reorder.
 - **Switch spaces.** With several [spaces](/percolator/docs/guides/sessions-and-worktrees/#spaces), tap a chip above the list or swipe the list sideways. To add the first one, tap the host button and choose New Space….
 - **Read the transcript and write to the agent.** The agent tab has the same transcript as the Mac and a composer to send messages, queue them and interrupt a turn. With [several agents in a session](/percolator/docs/guides/sessions-and-worktrees/#several-agents-in-one-session), tap the tab's title to switch between them, add one, rename it or close it.
 - **Answer the agent.** Approval requests and questions appear in the transcript. You can answer them there or from a notification.

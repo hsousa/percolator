@@ -93,9 +93,33 @@ import PercolatorProtocol
 
     isolated deinit { task?.cancel() }
 
-    /// The page's title when a tab of `session` shows the issue itself: only its own page says what it is called.
+    /// The issue's title as a tab of `session` that shows it says it: only its own page does.
     public static func pageTitle(of item: WorkItem, in session: Session) -> String? {
-        session.browserTabs?.first { WorkItemRecognizer.item(for: $0.url)?.isSameItem(as: item) == true }?.title
+        session.browserTabs?.lazy.filter { WorkItemRecognizer.item(for: $0.url)?.isSameItem(as: item) == true }
+            .compactMap { $0.title.flatMap { issueTitle($0, of: item) } }.first
+    }
+
+    /// `page`'s title without the issue's key and the site's name (#1618): `[ENG-1] Crash - Jira`, `ENG-1 Crash`. Nil when
+    /// it doesn't start with the key: a board's, or a page still loading. GitHub's is as is (never used, see `title`).
+    private static func issueTitle(_ page: String, of item: WorkItem) -> String? {
+        guard item.tracker != .github else { return page }
+        var title = page[...]
+        if title.hasPrefix("[\(item.reference)]") {
+            title = title.dropFirst(item.reference.count + 2)
+        } else if title.hasPrefix(item.reference) {
+            title = title.dropFirst(item.reference.count)
+            guard let next = title.first, next == ":" || next.isWhitespace else { return nil }
+            if next == ":" { title = title.dropFirst() }
+        } else {
+            return nil
+        }
+        if item.tracker == .jira, let site = title.range(of: " - ", options: .backwards) {
+            title = title[..<site.lowerBound] // Named by its administrator: `ASF Jira`.
+        } else if item.tracker == .linear, let site = title.firstMatch(of: /\s[-–—|]\sLinear$/) {
+            title = title[..<site.range.lowerBound]
+        }
+        let trimmed = title.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     /// Runs `open` with the title, or nil when there is none in time. Asking again for the pending issue changes nothing;

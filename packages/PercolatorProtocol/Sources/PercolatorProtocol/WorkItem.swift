@@ -6,6 +6,8 @@ public struct WorkItemTracker: RawRepresentable, Codable, Hashable, Sendable {
     public init(rawValue: String) { self.rawValue = rawValue }
 
     public static let github = WorkItemTracker(rawValue: "github")
+    public static let linear = WorkItemTracker(rawValue: "linear")
+    public static let jira = WorkItemTracker(rawValue: "jira")
 }
 
 /// The issue a session was started on (ADR 0066): a label, never authority. Made only by `WorkItemRecognizer` and by
@@ -86,7 +88,10 @@ public enum WorkItemRecognizer {
         let item: @Sendable (URL) -> WorkItem?
     }
 
-    private static let trackers = [Entry(tracker: .github, item: github(for:))]
+    private static let trackers = [
+        Entry(tracker: .github, item: github(for:)), Entry(tracker: .linear, item: KeyedIssueAddress.linear(for:)),
+        Entry(tracker: .jira, item: KeyedIssueAddress.jira(for:)),
+    ]
 
     static func knows(_ tracker: WorkItemTracker) -> Bool { trackers.contains { $0.tracker == tracker } }
 

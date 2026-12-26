@@ -49,7 +49,7 @@ enum PromptWorkItem {
     private static func onlyLinkedItem(in prompt: String) -> WorkItem? {
         var found: WorkItem?
         var rest = prompt[...]
-        while let start = rest.range(of: "https://", options: .caseInsensitive) {
+        while let start = rest.range(of: "https?://", options: [.regularExpression, .caseInsensitive]) {
             var link = rest[start.lowerBound...].prefix { $0.isASCII && !$0.isWhitespace && !delimiters.contains($0) }
             rest = rest[link.endIndex...]
             while let last = link.last, ".,;:!?*_|".contains(last) { link.removeLast() }

@@ -51,7 +51,7 @@ You can change them in a running session in three ways:
 
 ### Plan mode and approvals
 
-In Plan mode Claude Code is read-only. In other modes, the agent asks in the transcript when it wants to run something your mode does not allow. Choose Allow or Deny on the card. Questions from the agent appear there too, and you answer them in place.
+In Plan mode Claude Code is read-only. In other modes, the agent asks in the transcript when it wants to run something your mode does not allow. Choose Allow or Deny on the card. Questions from the agent appear there too, and you answer them in place. When it asks several at once, **Skip** passes over only the question you are on.
 
 ### Approving sessions and agents an agent plans
 

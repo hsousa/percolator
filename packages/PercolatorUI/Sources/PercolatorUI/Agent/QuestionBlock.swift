@@ -6,7 +6,7 @@ import SwiftUI
 /// answered), a header band with the question in full, option rows (radio or check, "Recommended" pill, description),
 /// Other as the last row (a text field once picked), a preview pane when options carry previews (beside the options in a
 /// wide column, below them otherwise; the hovered option's, else the chosen one's), a note behind "Add note", and a footer
-/// with Skip and Next/Submit. Answers outlive the view (the draft is the session's, #594).
+/// with Skip (the shown question only) and Next/Submit. Answers outlive the view (the draft is the session's, #594).
 /// Keys: digits pick (Other's digit too), ↩ = Next/Submit outside the fields, ⌘↩ everywhere. Digit keycaps show on the
 /// hovered row only while the card has the keys. Card keys are window shortcuts (`keyboardShortcut`) on hidden twins, not
 /// `onKeyPress` on a focusable card: in the agent surface the card never took focus, not even from a click (VM runs, #407).
@@ -55,6 +55,7 @@ struct QuestionBlock: View {
                     // The tabs ride on the card band; the question opens below them.
                     QuestionTabs(questions: draft.questions, current: draft.page,
                                  isAnswered: { draft.isAnswered(question: $0) },
+                                 isSkipped: { draft.isSkipped(question: $0) },
                                  choose: { index in page { $0.show(page: index) } })
                     PendingCardHeader(eyebrow: nil, text: question.question, textID: "question-text-\(draft.page)", filled: false)
                 } else {
@@ -264,7 +265,7 @@ struct QuestionBlock: View {
                 .accessibilityIdentifier("question-add-note")
             }
         } trailing: {
-            Button { respond(QuestionDraft.skipDecision) } label: {
+            Button { skip() } label: {
                 PendingCardButtonLabel(title: Text("Skip", bundle: .module))
             }
             .buttonStyle(PendingCardButtonStyle())
@@ -294,7 +295,7 @@ struct QuestionBlock: View {
     }
 
     private var canAdvance: Bool {
-        !isResponding && draft.currentAnswered && (!draft.isLast || draft.isComplete)
+        !isResponding && draft.currentSettled && (!draft.isLast || draft.isComplete)
     }
 
     private func advance() {
@@ -304,6 +305,13 @@ struct QuestionBlock: View {
         } else {
             page { $0.next() }
         }
+    }
+
+    /// Skips the shown question; the answers go once no question is left open.
+    private func skip() {
+        var isDone = false
+        page { isDone = $0.skip() }
+        if isDone, let decision = draft.decision() { respond(decision) }
     }
 
     /// ↩ in a field: withheld only while nothing was typed there since it took the keyboard and the card isn't quiet.

@@ -75,6 +75,17 @@ import Testing
         #expect(skipped.entries.allSatisfy { $0.answer == nil })
     }
 
+    /// One question skipped beside an answered one: the record is answered, that entry reads "Skipped".
+    @Test func aQuestionSkippedBesideAnAnsweredOneReadsSkipped() throws {
+        let answers = [QuestionAnswer(question: "Where?", answer: QuestionDraft.skipMessage), QuestionAnswer(question: "Which?", answer: "B")]
+        let record = try #require(QuestionRecord.make(for: Self.row(result: Self.result("ok", answers: answers))))
+        #expect(record.outcome == .answered)
+        #expect(record.titleCount == 1)
+        #expect(record.entries.map(\.isSkipped) == [true, false])
+        #expect(record.entries.map(\.shownAnswer) == ["Skipped", "B"])
+        #expect(record.entries[0].other == nil && record.entries[0].chosen.isEmpty)
+    }
+
     /// Interrupted, denied by the provider, any other error, or no result at all (the agent exited): not answered.
     @Test func everythingElseIsNotAnswered() {
         let interrupted = Self.row(result: Self.result("[Request interrupted by user for tool use]", isError: true))

@@ -86,7 +86,7 @@ struct QuestionRecordBlock: View {
                 .foregroundStyle(Self.style(tint))
                 .frame(width: style.line.glyphSize)
                 .accessibilityHidden(true)
-            Text(verbatim: QuestionRecord.title(record.outcome, count: record.entries.count))
+            Text(verbatim: QuestionRecord.title(record.outcome, count: record.titleCount))
                 .font(TranscriptType.metadata).foregroundStyle(.secondary)
             Spacer(minLength: Spacing.s)
             Button(action: toggle) {

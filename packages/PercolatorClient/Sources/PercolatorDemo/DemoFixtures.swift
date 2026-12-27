@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorClient
 import PercolatorProtocol
 
 /// The demo host's state, made from the shared demo world (#1183): its groups and tinted projects, every session with its
@@ -201,7 +202,7 @@ struct DemoFixtures {
         case .allow:
             return ("Done.", "Done: `\(command)` went through.")
         case .answers(let answers):
-            let answer = answers.first?.answer ?? ""
+            let answer = answers.first { $0.answer != QuestionDraft.skipMessage }?.answer ?? ""
             return ("Answered: \(answer)", "Going with \u{201C}\(answer)\u{201D}. That's in place now.")
         case .deny:
             return request.questions == nil

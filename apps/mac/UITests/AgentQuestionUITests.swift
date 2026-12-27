@@ -201,6 +201,26 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         assertPicked(pane: element("question-preview"))
     }
 
+    /// Skip leaves the shown question only: the card stays on the next one and nothing is sent until none is left.
+    func testSkipMovesToTheNextQuestionAndSendsAfterTheLast() async throws {
+        let toolUseID = try installQuestionFakeClaude(secondQuestion: true)
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        selectRootAgent(timeout: 20)
+        XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
+        send("ask me")
+
+        XCTAssertTrue(element("question-option-0-0").waitForExistence(timeout: 20), "no question card")
+        element("question-skip").click()
+        XCTAssertTrue(element("question-option-1-0").waitForExistence(timeout: 5), "Skip didn't show question 2")
+        waitForText(element("question-tab-0"), containing: "Skipped")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: questionAnswerFile.path), "Skip answered for every question")
+        element("question-skip").click()
+        await waitForAnswerFile("Skip on the last question")
+        XCTAssertTrue(inTranscript("question-record-\(toolUseID)").waitForExistence(timeout: 20), "no record after Skip")
+        waitUntilGone("question-card")
+    }
+
     /// A ~600-character question (#583) is never cut to "…": its text is as tall as the whole question laid out at its
     /// width, and the card stays inside the transcript's column. Skip answers and leaves a Skipped record.
     func testALongQuestionShowsInFullAndSkipLeavesASkippedRecord() async throws {

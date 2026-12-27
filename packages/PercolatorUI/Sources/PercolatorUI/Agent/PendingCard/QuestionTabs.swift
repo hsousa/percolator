@@ -9,6 +9,7 @@ struct QuestionTabs: View {
     let questions: [UserQuestion]
     let current: Int
     let isAnswered: (Int) -> Bool
+    let isSkipped: (Int) -> Bool
     let choose: (Int) -> Void
 
     @State private var widths: [Int: Double] = [:]
@@ -59,10 +60,13 @@ struct QuestionTabs: View {
     private func tab(_ index: Int) -> some View {
         let selected = index == current
         let answered = isAnswered(index)
+        let skipped = isSkipped(index)
         return Button { choose(index) } label: {
             HStack(spacing: Spacing.s) {
                 if answered {
                     Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.statusSuccess)
+                } else if skipped {
+                    Image(systemName: "arrow.uturn.forward").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
                 } else {
                     Text(verbatim: "\(index + 1)").font(.system(size: 10)).monospacedDigit()
                         .frame(width: 16, height: 16)
@@ -85,7 +89,8 @@ struct QuestionTabs: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityValue(answered ? Text("Answered", bundle: .module) : Text(verbatim: ""))
+        .accessibilityValue(answered ? Text("Answered", bundle: .module)
+            : skipped ? Text("Skipped", bundle: .module) : Text(verbatim: ""))
         .accessibilityIdentifier("question-tab-\(index)")
     }
 

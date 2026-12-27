@@ -1,0 +1,1 @@
+FIXED: Skip on a card with several questions skips only the one shown. (#1638)

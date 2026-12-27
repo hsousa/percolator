@@ -72,7 +72,7 @@ enum CardRowLayout {
 
         // Header line on the band: symbol, title, toggle.
         var y = frame.padding
-        let titleString = QuestionRecord.title(record.outcome, count: record.entries.count)
+        let titleString = QuestionRecord.title(record.outcome, count: record.titleCount)
         let title = plain(titleString, size: meta, width: textWidth)
         let show = plain(QuestionRecord.toggleTitle(expanded: false, count: record.entries.count), size: meta, role: .link,
                          width: .greatestFiniteMagnitude)

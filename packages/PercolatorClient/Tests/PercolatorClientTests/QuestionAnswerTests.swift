@@ -62,11 +62,11 @@ import Testing
         #expect(draft.isFirst && draft.isLast)
     }
 
-    @Test func currentAnsweredGatesNext() {
+    @Test func currentSettledGatesNext() {
         var draft = QuestionDraft(questions: Self.questions)
-        #expect(!draft.currentAnswered)
+        #expect(!draft.currentSettled)
         draft.toggle(option: 0, question: 0)
-        #expect(draft.currentAnswered)
+        #expect(draft.currentSettled)
     }
 
     @Test func otherTextAnswersSingleSelectAndReplacesOption() {

@@ -22,10 +22,13 @@ struct QuestionRecord: Equatable {
         let other: String?
         let notes: String?
         let preview: String?
+        /// Skipped beside answered questions (its answer is `QuestionDraft.skipMessage`).
+        var isSkipped = false
 
         /// What the compact record shows after ↳: the chosen labels in option order without "(Recommended)", then the
-        /// typed text; nil when nothing was answered.
+        /// typed text; "Skipped" for one skipped beside answered ones; nil when nothing was answered.
         var shownAnswer: String? {
+            if isSkipped { return String(localized: "Skipped", bundle: .module) }
             guard answer != nil else { return nil }
             var parts = chosen.sorted().map { QuestionDraft.displayLabel(options[$0].label) }
             if let other { parts.append(other) }
@@ -36,11 +39,11 @@ struct QuestionRecord: Equatable {
     let outcome: Outcome
     let entries: [Entry]
 
+    /// The questions the title counts: those not skipped.
+    var titleCount: Int { entries.count { !$0.isSkipped } }
+
     /// The text a skipped question's result carries (Claude may wrap it).
-    static var skipMessage: String {
-        if case .deny(let message?) = QuestionDraft.skipDecision { return message }
-        return "The user skipped this question"
-    }
+    static var skipMessage: String { QuestionDraft.skipMessage }
 
     /// Nil for any other tool, and for a success without answers (a daemon before #407: it stays a tool line).
     static func make(for tool: ToolRow) -> QuestionRecord? {
@@ -80,6 +83,10 @@ struct QuestionRecord: Equatable {
     private static func answered(_ answer: QuestionAnswer, question: UserQuestion?) -> Entry {
         let options = question?.options ?? []
         let multi = question?.multiSelect ?? false
+        if answer.answer == skipMessage {
+            return Entry(header: question?.header, question: answer.question, options: options, multiSelect: multi,
+                         answer: nil, chosen: [], other: nil, notes: answer.notes, preview: nil, isSkipped: true)
+        }
         var chosen: Set<Int> = []
         var rest: [String] = []
         // A single answer is one label or the typed text, whatever it contains; multi-select joins with ", ".

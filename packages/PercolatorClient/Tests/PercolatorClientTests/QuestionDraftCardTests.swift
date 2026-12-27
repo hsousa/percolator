@@ -74,4 +74,60 @@ import Testing
         draft.setNotes("again", question: 1)
         #expect(draft.showsNotes(question: 1))
     }
+
+    /// Skip leaves the shown question only: the next one shows and the rest still go as answers.
+    @Test func skipLeavesOnlyTheShownQuestion() {
+        var draft = QuestionDraft(questions: Self.questions)
+        draft.toggle(option: 0, question: 0)
+        let done1 = draft.skip()
+        #expect(!done1)
+        #expect(draft.page == 1)
+        #expect(draft.isSkipped(question: 0) && !draft.isAnswered(question: 0))
+        #expect(draft.decision() == nil)
+        draft.toggle(option: 1, question: 1)
+        #expect(draft.decision() == QuestionAnswerTests.answers(["Which db?": QuestionDraft.skipMessage, "Which features?": "B"]))
+    }
+
+    /// Skipping the last question submits, unless an earlier one is still open: that one shows.
+    @Test func skippingTheLastQuestionFinishesOrGoesBackToAnOpenOne() {
+        var draft = QuestionDraft(questions: Self.questions)
+        draft.show(page: 1)
+        let done2 = draft.skip()
+        #expect(!done2)
+        #expect(draft.page == 0)
+        draft.pick(option: 0, question: 0)
+        draft.next()
+        #expect(draft.currentSettled)
+        let done3 = draft.skip()
+        #expect(done3)
+        #expect(draft.decision() == QuestionAnswerTests.answers(["Which db?": "SQLite", "Which features?": QuestionDraft.skipMessage]))
+    }
+
+    @Test func skippingEveryQuestionDeniesTheRequest() {
+        var draft = QuestionDraft(questions: Self.questions)
+        let done4 = draft.skip()
+        #expect(!done4)
+        let done5 = draft.skip()
+        #expect(done5)
+        #expect(draft.decision() == QuestionDraft.skipDecision)
+        var single = QuestionDraft(questions: [Self.questions[0]])
+        let done6 = single.skip()
+        #expect(done6)
+        #expect(single.decision() == QuestionDraft.skipDecision)
+    }
+
+    /// Going back and answering unskips; Other's kept text written back as its field goes away doesn't.
+    @Test func answeringASkippedQuestionUnskipsIt() {
+        var draft = QuestionDraft(questions: Self.questions)
+        draft.setOther("Redis", question: 0)
+        _ = draft.skip()
+        draft.setOther("Redis", question: 0)
+        #expect(draft.isSkipped(question: 0))
+        draft.pickOther(question: 0)
+        #expect(!draft.isSkipped(question: 0) && draft.isAnswered(question: 0))
+        draft.show(page: 0)
+        _ = draft.skip()
+        draft.pick(option: 1, question: 0)
+        #expect(!draft.isSkipped(question: 0) && draft.isSelected(option: 1, question: 0))
+    }
 }

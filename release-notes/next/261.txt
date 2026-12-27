@@ -1,0 +1,1 @@
+INTERNAL: ADR 0069: page notes are daemon-owned. (#261)

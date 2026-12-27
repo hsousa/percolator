@@ -173,6 +173,11 @@ public struct WorkspacePresentation: Equatable, Sendable {
     /// A pane's title menu (#1262): the tab it shows.
     public func titleRow(for pane: SplitSide?) -> Row? { surface(in: pane).flatMap(row(for:)) }
 
+    /// The tab `pane`'s title menu closes: the one it shows; nil for a workspace's Overview, which never closes.
+    public func closableRow(for pane: SplitSide?) -> Row? {
+        titleRow(for: pane).flatMap { $0.surface == .overview ? nil : $0 }
+    }
+
     /// A pane's title menu label: what it is, the tab it shows (a terminal's with its program), and a reveal waiting (the chevron's dot, drawn on the
     /// one pane's or the left half's menu).
     public func titleAccessibilityLabel(for pane: SplitSide?) -> String {
@@ -195,6 +200,11 @@ public struct WorkspacePresentation: Equatable, Sendable {
     /// The nav bar's subtitle under the title menu: the session, its project, and at regular width its host.
     public static func subtitle(session: String, project: String?, host: String, isCompact: Bool) -> String {
         [session, project, isCompact ? nil : host].compactMap(\.self).joined(separator: " · ")
+    }
+
+    /// `session`'s line; a project's workspace is named after its project, so it says that once.
+    public static func subtitle(of session: Session, project: String?, host: String, isCompact: Bool) -> String {
+        subtitle(session: session.name, project: session.isProjectWorkspace ? nil : project, host: host, isCompact: isCompact)
     }
 
     /// The title menu's second line for `pane`: what its tab says about itself (`Row.subtitle`, or `published` by its

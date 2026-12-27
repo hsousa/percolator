@@ -43,7 +43,7 @@ import PercolatorUI
         let draft = shell.newAgentDrafts.draft(in: target, on: host, source: connection.store)
         draft.region = region
         let (showing, progress) = wireCommit(draft, shell: shell)
-        let isShown = { shell.shownHost?.ref == host && shell.scene.selectedSession == session }
+        let isShown = { shell.shownHost?.ref == host && shell.scene.sessionIDOnScreen(in: connection.store) == session }
         draft.onAgentListed = { [weak draft] agent, listed in
             guard progress.committed || showing() != nil, isShown() else { return }
             let region = draft?.region

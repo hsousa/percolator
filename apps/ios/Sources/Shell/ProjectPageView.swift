@@ -3,15 +3,38 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// A project's page (#892, ADR 0020): pushed at compact width, the detail column at regular width. Overview (details,
-/// counts, defaults, archived sessions with Restore); its gear opens the project's settings page in Settings (#1099).
+/// A project without a workspace (#892, ADR 0067: an older daemon, or one that couldn't be made): its Overview alone; the
+/// gear opens the project's settings page in Settings (#1099). With one, Overview is a tab of `SessionWorkspace`.
 struct ProjectPageView: View {
     let project: Project
     let host: HostConnection
     @Binding var scene: ClientSceneState
     let mergeQueue: MergeQueueScene
-    /// Opens the project's settings page (#1099) in the Settings sheet.
     let openSettings: () -> Void
+
+    var body: some View {
+        ProjectOverview(project: project, host: host, scene: $scene, mergeQueue: mergeQueue, reopen: nil)
+            .navigationTitle(project.name)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Project Settings", systemImage: "gearshape", action: openSettings)
+                        .accessibilityIdentifier("project-page-settings")
+                }
+            }
+    }
+}
+
+/// A project's Overview: details, counts, defaults, its merge queue, the workspace's closed chats with Reopen, archived
+/// sessions with Restore.
+struct ProjectOverview: View {
+    let project: Project
+    let host: HostConnection
+    @Binding var scene: ClientSceneState
+    let mergeQueue: MergeQueueScene?
+    /// Brings a closed chat's tab back; nil without a workspace.
+    let reopen: ((AgentID) async -> Void)?
+    /// Chats on their way back: Reopen asks once.
+    @State private var reopening: Set<AgentID> = []
 
     /// Restores in flight (buttons disabled until the daemon answers) and refused ones, each shown on its session's row
     /// until that session's next restore or it leaves the history.
@@ -42,7 +65,14 @@ struct ProjectPageView: View {
                 }
                 LabeledContent("Defaults") { Text(verbatim: model.defaults).accessibilityIdentifier("project-defaults") }
             }
-            MergeQueueProjectSections(project: project, host: host, scene: mergeQueue) { scene.selectedSession = $0 }
+            if let mergeQueue {
+                MergeQueueProjectSections(project: project, host: host, scene: mergeQueue) { scene.show($0, in: store) }
+            }
+            if let reopen, !model.closedChats.isEmpty {
+                Section("Closed Chats") {
+                    ForEach(model.closedChats) { closedChat($0, reopen: reopen) }
+                }
+            }
             Section {
                 if model.history.isEmpty {
                     ContentUnavailableView(
@@ -60,17 +90,30 @@ struct ProjectPageView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle(model.title)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button("Project Settings", systemImage: "gearshape", action: openSettings)
-                    .accessibilityIdentifier("project-page-settings")
-            }
-        }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.history)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.closedChats)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: restoreErrors)
         .onChange(of: model.history.map(\.id), initial: true) { _, ids in restoreErrors.keep(only: Set(ids)) }
         .accessibilityIdentifier("project-page")
+    }
+
+    private func closedChat(_ chat: ProjectPageModel.ClosedChat, reopen: @escaping (AgentID) async -> Void) -> some View {
+        let name = chat.name ?? ProviderDisplay.name(for: host.store.providerInfo(for: chat.provider))
+        return HStack(spacing: Spacing.m) {
+            Text(verbatim: name).lineLimit(2)
+            Spacer(minLength: Spacing.s)
+            Button("Reopen") {
+                guard reopening.insert(chat.id).inserted else { return }
+                Task {
+                    await reopen(chat.id)
+                    reopening.remove(chat.id)
+                }
+            }
+            .buttonStyle(.bordered)
+            .disabled(reopening.contains(chat.id))
+            .accessibilityLabel("Reopen \(name)")
+            .accessibilityIdentifier("project-reopen-chat-\(chat.id.description)")
+        }
     }
 
     private func historyRow(_ row: ProjectPageModel.HistoryRow) -> some View {

@@ -21,3 +21,17 @@ extension DaemonStore {
         return session.showingOverview()
     }
 }
+
+/// iOS's scene; the Mac's is `SceneModel.sessionIDOnScreen(in:)`, which reads narrower cells.
+@MainActor extension ClientSceneState {
+    /// The session whose tabs the window shows: the selected one, else the selected project's workspace. Nil for a project
+    /// without one (its page shows). The session may not be known yet.
+    public func sessionIDOnScreen(in store: DaemonStore) -> SessionID? {
+        selectedSession ?? selectedProject.flatMap { store.project($0)?.workspaceSessionID }
+    }
+
+    /// Selects `session` of `store`'s host; a project's workspace selects its project.
+    public mutating func show(_ session: SessionID, in store: DaemonStore) {
+        selection = store.workspaceProject(of: session).map(SceneSelection.project) ?? .session(session)
+    }
+}

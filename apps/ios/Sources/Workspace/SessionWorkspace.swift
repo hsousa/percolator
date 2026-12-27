@@ -3,7 +3,7 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// The selected session (#435): its daemon layout without tab bars. One pane, or a local split of any two tabs (#1263:
+/// The selected session (#435), or the selected project's workspace (#1636): its daemon layout without tab bars. One pane, or a local split of any two tabs (#1263:
 /// `SessionSplit` in `ClientSceneState`, the default at 900 pt and wider; never the daemon's collapse or fractions) with
 /// a draggable divider. No captions (#1262): every pane scrolls under the glass nav bar, where each pane's title menu
 /// (`TabsMenu`) names its tab, lists every open tab by area and changes the tab set only through the daemon
@@ -27,10 +27,13 @@ struct SessionWorkspace: View {
     let width: SceneWidth
     /// The shown session's agents whose tabs are on screen (ADR 0056): what the scene reports as being looked at.
     let reportShown: @MainActor (ShownAgentTabs) -> Void
+    /// The project's settings page, in the Settings sheet: Overview's gear, a Settings tab opened on the Mac.
+    let openProjectSettings: @MainActor () -> Void
 
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.mergeQueueScene) private var mergeQueueScene
 
     /// This session's dots (#67), last secondary region, New Tab sheet and alerts.
     private var state: WorkspaceViewState { memory.workspace(for: session.id) }
@@ -204,7 +207,16 @@ struct SessionWorkspace: View {
     @ViewBuilder private func surface(
         _ surface: Surface?, _ presentation: WorkspacePresentation, _ actions: WorkspaceActions
     ) -> some View {
-        if case .diff? = surface {
+        if surface == .overview, let project = host.store.project(session.projectID) {
+            ProjectOverview(
+                project: project, host: host, scene: $scene, mergeQueue: mergeQueueScene,
+                reopen: { [actions] agent in await actions.openAgentTab(agent) })
+                .projectOverviewBar(of: project.id, openSettings: openProjectSettings)
+                .id(project.id)
+                .paneBarSurface(.overview)
+        } else if case .settings? = surface {
+            ProjectSettingsPointer(open: openProjectSettings)
+        } else if case .diff? = surface {
             if let scope, scope.store === host.store {
                 DiffTab(
                     session: session, scope: scope, state: state, isCompact: isCompact,
@@ -307,7 +319,7 @@ struct SessionWorkspace: View {
         _ presentation: WorkspacePresentation, _ actions: WorkspaceActions
     ) -> some ToolbarContent {
         let sessionLine = WorkspacePresentation.subtitle(
-            session: session.name, project: projectName, host: host.name, isCompact: isCompact)
+            of: session, project: projectName, host: host.name, isCompact: isCompact)
         // Each pane's second line: its tab's own (a page's host, a simulator's device), else the session line (#1262).
         let leftBar = state.paneBar(for: .left, showing: presentation.surface(in: nil))
         let rightBar = state.paneBar(for: .right, showing: presentation.split?.right)
@@ -393,7 +405,7 @@ struct SessionWorkspace: View {
     private func followReveals() async {
         for await reveal in host.store.layoutReveals() {
             // The session shown now: the workspace is kept across sessions (#796), its task outlives the one it began on.
-            guard let current = host.store.session(reveal.sessionID), current.id == scene.selectedSession else { continue }
+            guard let current = host.store.session(reveal.sessionID), scene.shows(current) else { continue }
             let before = presentation(of: current, width.value)
             // The one pane shows main's selection when nothing has focus: pin what is shown, so the reveal never switches it.
             if before.split == nil, scene.focus(in: current) == nil, let shown = before.single {
@@ -649,6 +661,24 @@ struct SurfacePlaceholderView: View {
         .emptyStateFill()
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("workspace.placeholder")
+    }
+}
+
+/// A Settings tab (the Mac opens one): project settings are a page of the Settings sheet here.
+private struct ProjectSettingsPointer: View {
+    let open: () -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Project Settings", systemImage: "gearshape")
+        } description: {
+            Text("On this device, project settings open in a sheet.")
+        } actions: {
+            Button("Open Project Settings", action: open)
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("workspace.projectSettings")
+        }
+        .emptyStateFill()
     }
 }
 

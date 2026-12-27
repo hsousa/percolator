@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import PercolatorProtocol
 import SwiftUI
 import Testing
 @testable import PercolatorUI
@@ -56,6 +57,39 @@ import Testing
         while model.received.last != .some(nil), !Task.isCancelled { await runMainLoop(for: 0.02) }
         #expect(model.received.last == .some(nil))
         window.close()
+    }
+
+    private struct OverviewHost: View {
+        let project: ProjectID
+        let model: Model
+
+        var body: some View {
+            Color.clear.frame(width: 10, height: 10)
+                .projectOverviewBar(of: project) {}
+                .paneBarSurface(.overview)
+                .onPreferenceChange(PaneBarKey.self) { [model] bar in
+                    MainActor.assumeIsolated { model.received.append(bar) }
+                }
+        }
+    }
+
+    private static func overviewBar(of project: String) async -> PaneBarContent? {
+        let model = Model()
+        let window = TestWindow(width: 300, height: 200)
+        window.contentView = NSHostingView(rootView: OverviewHost(
+            project: ProjectID(host: HostID(rawValue: "h"), local: project), model: model))
+        window.show()
+        while model.received.compactMap(\.self).isEmpty, !Task.isCancelled { await runMainLoop(for: 0.02) }
+        window.close()
+        return model.received.compactMap(\.self).first
+    }
+
+    /// The workspace drops its stored controls when it switches project (#1636), and SwiftUI reports only a changed
+    /// value: equal ones would leave the next project's Overview without its gear.
+    @Test func eachProjectsOverviewPublishesItsOwnControls() async {
+        let first = await Self.overviewBar(of: "a"), again = await Self.overviewBar(of: "a"), second = await Self.overviewBar(of: "b")
+        #expect(first?.surface == .overview && first == again)
+        #expect(first != second)
     }
 }
 #endif

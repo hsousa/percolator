@@ -110,6 +110,8 @@ struct Fixture: Decodable {
     var remotePort: UInt16
     /// The spec's queued job (`<pool>:<seq>`: `slots-row-<id>`), nil without one.
     var slotJobID: String?
+    /// The project's workspace (#1636), never one of `sessions`.
+    var workspaceID: String?
 }
 
 /// `queuedSession`'s queue on the Mac now (`FixtureQueueState`, #1593).
@@ -176,7 +178,7 @@ struct HarnessClient {
         _ = try await send(request, expecting: 204)
     }
 
-    /// Sends `text` to `session`'s agent (#438); returns once the daemon took it (the turn runs on).
+    /// Sends `text` to `session`'s agent (#438), adding one where there is none (a project's workspace, #1636); returns once the daemon took it (the turn runs on).
     func prompt(_ fixture: Fixture, session: String, text: String) async throws {
         var request = URLRequest(url: base.appending(path: "daemons/\(fixture.id)/prompt"))
         request.httpMethod = "POST"
@@ -196,12 +198,27 @@ struct HarnessClient {
 
     /// `session`'s daemon layout's collapse and fractions now (#1263: what the iOS split must leave as the Mac had it).
     func layoutChrome(_ fixture: Fixture, session: String) async throws -> LayoutChrome {
+        try JSONDecoder().decode(LayoutChrome.self, from: try await layout(fixture, session: session))
+    }
+
+    /// The kinds of `session`'s open tabs in the daemon now, main's then side's then bottom's (#1636).
+    func openTabKinds(_ fixture: Fixture, session: String) async throws -> [String] {
+        struct Tab: Decodable { var kind: String }
+        struct Layout: Decodable {
+            var main: [Tab]?
+            var side: [Tab]?
+            var bottom: [Tab]?
+        }
+        let layout = try JSONDecoder().decode(Layout.self, from: try await layout(fixture, session: session))
+        return [layout.main, layout.side, layout.bottom].flatMap { $0 ?? [] }.map(\.kind)
+    }
+
+    private func layout(_ fixture: Fixture, session: String) async throws -> Data {
         var request = URLRequest(url: base.appending(path: "daemons/\(fixture.id)/layout"))
         request.httpMethod = "POST"
         request.httpBody = try JSONEncoder().encode(["session": session])
         request.timeoutInterval = 30
-        let data = try await send(request, expecting: 200)
-        return try JSONDecoder().decode(LayoutChrome.self, from: data)
+        return try await send(request, expecting: 200)
     }
 
     /// The part of a `SessionLayout` the Mac's columns read (the runner doesn't link the Protocol package).

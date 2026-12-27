@@ -22,7 +22,7 @@ extension EnvironmentValues {
     let scene: MergeQueueScene
 
     /// What `session`'s agents show; empty on a host without merge queues.
-    func surface(of session: SessionID, isArchived: Bool) -> AgentMergeQueue {
+    func surface(of session: SessionID, offersArchive: Bool) -> AgentMergeQueue {
         guard store.supportsMergeQueue else { return AgentMergeQueue() }
         let archive: @MainActor () -> Void = { [scene] in scene.archive(session) }
         return AgentMergeQueue(
@@ -36,7 +36,7 @@ extension EnvironmentValues {
             onKeepSession: { landing in send { try await $0.setArchiveWhenLanded(landing.sessionID, false) } },
             onShowQueue: { [scene] in scene.showProject($0.projectID) },
             onLanding: { [weak store, scene] in scene.showLog(MergeQueueLogRequest($0, title: store?.session(session)?.name ?? "")) },
-            onArchive: isArchived ? nil : archive
+            onArchive: offersArchive ? archive : nil
         )
     }
 

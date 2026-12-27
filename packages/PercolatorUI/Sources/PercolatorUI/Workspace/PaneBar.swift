@@ -90,6 +90,18 @@ extension View {
     }
 }
 
+extension View {
+    /// A project's Overview in its workspace (#1636): the gear that opens the project's settings.
+    public func projectOverviewBar(of project: ProjectID, openSettings: @escaping @MainActor () -> Void) -> some View {
+        paneBar(id: project, key: 0) {
+            PaneBarGroup {
+                PaneBarButton(
+                    systemImage: "gearshape", title: Text("Project Settings", bundle: #bundle), id: "project-page-settings", action: openSettings)
+            }
+        }
+    }
+}
+
 /// One glass group of 44 pt pane controls (#1264).
 struct PaneBarGroup<Content: View>: View {
     @ViewBuilder let content: Content

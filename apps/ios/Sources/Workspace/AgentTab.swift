@@ -108,8 +108,8 @@ struct AgentTab: View {
             provider: inputs.providerInfo,
             files: transcriptFiles.files(for: sessionID, scope: scope),
             // Fork from Here (#1084): the palette's Fork page at the reply; the surface offers it only for a provider that
-            // can fork.
-            onFork: forkFromHere.map { fork in
+            // can fork, and a project's workspace never does.
+            onFork: inputs.isProjectWorkspace ? nil : forkFromHere.map { fork in
                 { @MainActor @Sendable [weak store] (target: MessageTarget) in
                     // The session as it is when picked (its current name pre-fills the page).
                     guard let current = store?.session(sessionID),
@@ -125,7 +125,10 @@ struct AgentTab: View {
             spawnApprovals: store.pendingSpawnPlans.filter { $0.sessionID == sessionID },
             onAnswerSpawn: { [weak store] pending, answer in try await store?.answerSpawnPlan(pending, answer) },
             // The session's work in the merge queue (#1593): its line, and the first approval as a card.
-            mergeQueue: mergeQueueScene.map { MergeQueueSceneActions(store: store, scene: $0).surface(of: sessionID, isArchived: inputs.isArchived) } ?? AgentMergeQueue(),
+            mergeQueue: mergeQueueScene.map {
+                MergeQueueSceneActions(store: store, scene: $0)
+                    .surface(of: sessionID, offersArchive: !inputs.isArchived && !inputs.isProjectWorkspace)
+            } ?? AgentMergeQueue(),
             hostName: hostName,
             onFixModel: { action in
                 guard let current = store.session(sessionID), let agent = current.agents.first(where: { $0.id == agentID }),

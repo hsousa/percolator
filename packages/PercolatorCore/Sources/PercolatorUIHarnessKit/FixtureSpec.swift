@@ -359,10 +359,14 @@ public struct FixtureInfo: Codable, Equatable, Sendable {
     public var remotePort: UInt16
     /// #708: the spec's queued job (`<pool>:<seq>`, the `slots-row-<id>` row), nil without one.
     public var slotJobID: String?
+    /// The project's workspace (#1636, ADR 0067), never one of `sessions`.
+    public var workspaceID: String?
 
     public init(
-        id: String, link: String, hostID: String, project: String, sessions: [SessionInfo], remotePort: UInt16, slotJobID: String? = nil
+        id: String, link: String, hostID: String, project: String, sessions: [SessionInfo], remotePort: UInt16, slotJobID: String? = nil,
+        workspaceID: String? = nil
     ) {
+        self.workspaceID = workspaceID
         self.slotJobID = slotJobID
         self.id = id
         self.link = link

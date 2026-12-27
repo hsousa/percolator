@@ -130,6 +130,33 @@ import Testing
         #expect(p.pair == nil)
     }
 
+    // MARK: A project's workspace (#1636)
+
+    /// The store leads its layout with Overview: shown first, never closed; any other tab closes as in a session.
+    @Test func aWorkspaceOpensOnOverviewWhichNeverCloses() {
+        let layout = SessionLayout(main: [.overview, .agent(Self.core)], side: [.diff])
+        let first = Self.presentation(layout)
+        #expect(first.single == .overview && !first.isEmpty)
+        #expect(first.titleRow(for: nil)?.title == "Overview" && first.closableRow(for: nil) == nil)
+        let chat = Self.presentation(layout, focus: .agent(Self.core))
+        #expect(chat.closableRow(for: nil)?.surface == .agent(Self.core))
+        #expect(chat.rows.map(\.surface) == [.overview, .agent(Self.core), .diff])
+        // A split closes only the half that isn't Overview.
+        let split = Self.presentation(layout, split: SessionSplit(isShown: true, left: .overview, right: .diff), width: Self.wide)
+        #expect(split.closableRow(for: .left) == nil && split.closableRow(for: .right)?.surface == .diff)
+        // The last other tab gone: Overview.
+        #expect(Self.presentation(SessionLayout(main: [.overview]), focus: .agent(Self.core)).single == .overview)
+    }
+
+    @Test func aWorkspacesLineNamesItsProjectOnce() {
+        var workspace = Self.session(layout: SessionLayout(main: [.overview]))
+        workspace.name = "demo"
+        #expect(WorkspacePresentation.subtitle(of: workspace, project: "demo", host: "Studio", isCompact: true) == "demo")
+        #expect(WorkspacePresentation.subtitle(of: workspace, project: "demo", host: "Studio", isCompact: false) == "demo · Studio")
+        let session = Self.session(layout: Self.full)
+        #expect(WorkspacePresentation.subtitle(of: session, project: "demo", host: "Studio", isCompact: true) == "s · demo")
+    }
+
     // MARK: One pane
 
     @Test func onePaneShowsTheFocusThenMainsSelectionThenTheFirstTab() {

@@ -1,0 +1,1 @@
+INTERNAL: A project on iPhone and iPad shows its workspace, with the same tabs as on the Mac. (#1636)

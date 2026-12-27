@@ -447,7 +447,7 @@ private struct FlatRow: ViewModifier {
     }
 }
 
-/// A project's header row: selecting it shows the project page (#892).
+/// A project's header row: selecting it shows the project's workspace (#1636), or its page without one.
 private struct ProjectHeaderRow: View {
     let section: SidebarModel.ProjectSection
     let store: DaemonStore
@@ -463,11 +463,16 @@ private struct ProjectHeaderRow: View {
         let icon = ProjectIcon(resolved: project?.settings?.effectiveIcon)
         SidebarProjectHeaderView(
             projectName: section.name, icon: icon, iconImage: iconImage(for: icon),
-            tint: ProjectTint.shown(project?.settings), rollup: section.rollup, collapsed: collapsed,
+            tint: ProjectTint.shown(project?.settings), workspace: workspace, rollup: section.rollup, collapsed: collapsed,
             showsTrunk: !collapsed && !section.rows.isEmpty, selected: false, hovering: false,
             leadingPadding: geometry.projectLeading, onNewSession: newSession, onToggleCollapse: toggle
         )
         .tag(SceneSelection.project(section.id))
+    }
+
+    /// The project's workspace, whose state the row shows (#1636); nil without one.
+    private var workspace: SidebarRowContent? {
+        section.workspace.map { SidebarRowInputs.content(for: $0, session: store.session($0.id), landing: store.queuedLanding(of: $0.id)) }
     }
 
     /// The project's own image for the tile, at the size the scaled tile needs; nil while loading, refused or not an image.

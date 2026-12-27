@@ -66,9 +66,16 @@ import UIKit
         scene.selectHost(host)
         // Now, not in the shell's `onChange`: the workspace state an action writes next must be the new host's.
         memory.show(host: host)
-        if scene.selectedSession != session { SessionSwitchProbe.shared.begin() }
-        scene.selectedSession = session
+        if scene.sessionIDOnScreen(in: connection.store) != session { SessionSwitchProbe.shared.begin() }
+        scene.show(session, in: connection.store)
         return (connection, target)
+    }
+
+    /// Shows `project` of the shown host on its Overview.
+    func showOverview(of project: ProjectID, on host: HostRef) {
+        scene.selectedProject = project
+        guard let connection = connection(host), let session = connection.store.workspace(of: project) else { return }
+        workspace(session, on: connection).show(.overview)
     }
 
     /// The workspace actions on `session` (its tab errors show in the workspace's alert).
@@ -262,9 +269,9 @@ import UIKit
     }
 
     /// The latest forkable reply of the session's focused (else default) agent, from its warm conversation (one the scene
-    /// showed); nil when the provider can't fork or no reply ended a turn yet.
+    /// showed); nil when the provider can't fork, no reply ended a turn yet or it is a project's workspace.
     private func forkRequest(for session: Session, on host: HostRef) -> ForkRequest? {
-        guard let scope = shell.scope(host), let agent = ForkPoint.agent(of: session, focus: shell.scene.focus(in: session)),
+        guard !session.isProjectWorkspace, let scope = shell.scope(host), let agent = ForkPoint.agent(of: session, focus: shell.scene.focus(in: session)),
               let loaded = scope.agentSessions.existing(agent.id) else { return nil }
         return ForkPoint.request(
             session: session, agent: agent, conversation: loaded.conversation, provider: scope.store.providerInfo(for: agent.resolvedProvider))
@@ -275,7 +282,7 @@ import UIKit
     /// The sessions-list row menu's Fork… (#1084): the cheap check (`ForkPoint.mayFork` on the warm agent), read in the
     /// row's body; the fork point is found when picked (`forkFromMenu`).
     func mayFork(_ session: Session, on host: HostRef) -> Bool {
-        guard let scope = shell.scope(host), let agent = ForkPoint.agent(of: session, focus: shell.scene.focus(in: session)),
+        guard !session.isProjectWorkspace, let scope = shell.scope(host), let agent = ForkPoint.agent(of: session, focus: shell.scene.focus(in: session)),
               scope.agentSessions.existing(agent.id) != nil else { return false }
         return ForkPoint.mayFork(agent, provider: scope.store.providerInfo(for: agent.resolvedProvider))
     }
@@ -578,7 +585,7 @@ enum NewSceneRequest {
         let hosts = connected.map { PaletteHost(ref: $0.ref, name: $0.name) }
         let windowHost = shell.shownHost?.ref ?? .local
         let name = shell.shownHost?.name ?? ""
-        let session = shell.scene.selectedSession
+        let session = shell.shownHost.flatMap { shell.scene.sessionIDOnScreen(in: $0.store) }
         // The agent tab last focused in the shown session (#1318: which agent the agent rows act on).
         let focus = session.flatMap { shell.connection(windowHost)?.store.session($0) }.flatMap { shell.scene.focus(in: $0) }
         var agent: AgentID?

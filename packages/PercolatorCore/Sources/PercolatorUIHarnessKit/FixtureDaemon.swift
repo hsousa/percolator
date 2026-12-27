@@ -374,7 +374,7 @@ actor FixtureDaemon {
         }
         return FixtureInfo(
             id: id, link: invitation.link, hostID: hostID, project: spec.project, sessions: sessions, remotePort: remotePort,
-            slotJobID: slotJob?.id)
+            slotJobID: slotJob?.id, workspaceID: project.workspaceSessionID?.description)
     }
 
     /// Sends `prompt` (naming `turn`: `FixtureSpec.prompt(inSession:)`) to the session's agent and waits for the turn to

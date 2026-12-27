@@ -476,21 +476,9 @@ private struct SelectionExpander: View {
         ShownSessionAnchor(selected: scene.selectedSessionID) { host.store.session($0) != nil }
     }
 
-    /// A selected project page's group (#892): changes when the project joins a group after it was selected (Add
-    /// Project into a group: the move lands after the selection), so that group opens then.
-    private struct ProjectAnchor: Equatable {
-        let project: ProjectID?
-        let group: GroupID?
-    }
-
-    private var projectAnchor: ProjectAnchor {
-        let id = scene.selectedProjectID
-        let group = id.flatMap { id in
-            host.store.sidebar.entries.lazy.compactMap { entry -> GroupID? in
-                if case .group(let group) = entry, group.projectIDs.contains(id) { group.id } else { nil }
-            }.first
-        }
-        return ProjectAnchor(project: id, group: group)
+    /// A selected project's group (#892).
+    private var projectAnchor: ShownProjectAnchor {
+        ShownProjectAnchor(selected: scene.selectedProjectID, in: host.store.sidebar)
     }
 
     var body: some View {

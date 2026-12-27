@@ -134,6 +134,34 @@ import PercolatorProtocol
         #expect(state.selection(in: Self.session().showingOverview()).main == .overview)
     }
 
+    /// A project shows its workspace; one without (an older daemon, a removed project) shows no session's tabs.
+    @Test func whatIsOnScreenIsTheSessionOrTheProjectsWorkspace() async {
+        let plain = Fixtures.project("beta"), other = Fixtures.session("a", in: Self.project)
+        let (store, link) = await connected([Self.session(), other], projects: [Self.project, plain])
+        #expect(ClientSceneState(selectedProject: Self.project.id).sessionIDOnScreen(in: store) == Self.workspace)
+        #expect(ClientSceneState(selectedSession: other.id).sessionIDOnScreen(in: store) == other.id)
+        #expect(ClientSceneState(selectedProject: plain.id).sessionIDOnScreen(in: store) == nil)
+        #expect(ClientSceneState().sessionIDOnScreen(in: store) == nil)
+        link.emit(1, .projectRemoved(ProjectRemoved(projectID: Self.project.id)))
+        await waitUntil { store.lastSeq == 1 }
+        #expect(ClientSceneState(selectedProject: Self.project.id).sessionIDOnScreen(in: store) == nil)
+        await store.stop()
+    }
+
+    /// A notification or link names the workspace's session: the project is selected at once, with one visit.
+    @Test func showingAWorkspaceSelectsItsProject() async {
+        let other = Fixtures.session("a", in: Self.project)
+        let (store, _) = await connected([Self.session(), other], projects: [Self.project])
+        var state = ClientSceneState()
+        state.show(other.id, in: store)
+        #expect(state.selection == .session(other.id))
+        state.show(Self.workspace, in: store)
+        #expect(state.selection == .project(Self.project.id))
+        #expect(state.history.entries == [.session(other.id), .project(Self.project.id)])
+        #expect(state.reconciled(withProjects: [Self.project]) == state)
+        await store.stop()
+    }
+
     /// The window selects the project; the workspace's tabs are what it shows.
     @Test func aRevealReachesTheShownProjectsWorkspace() {
         let session = Self.session(main: [.diff]).showingOverview()

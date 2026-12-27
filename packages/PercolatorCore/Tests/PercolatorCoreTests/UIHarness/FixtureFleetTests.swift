@@ -248,6 +248,21 @@ import PercolatorMCPKit
         #expect(await fleet.stop(info.id))
     }
 
+    /// A project's workspace (#1636) has no agent until something is asked in it: `prompt` adds one.
+    @Test func aPromptInTheProjectsWorkspaceAddsItsAgent() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app", fakeClaudeTurn: .text))
+        let workspace = try #require(info.workspaceID)
+        #expect(!info.sessions.map(\.id).contains(workspace))
+        #expect(try await fleet.layout(info.id, FixtureLayoutRead(session: workspace))?.main.isEmpty == true)
+        #expect(try await fleet.prompt(info.id, FixturePrompt(session: workspace, text: FixtureSpec.FakeTurn.approval.prompt)))
+        let main = try #require(try await fleet.layout(info.id, FixtureLayoutRead(session: workspace))).main
+        #expect(main.count == 1 && main.allSatisfy { if case .agent = $0 { true } else { false } })
+        #expect(await fleet.stop(info.id))
+    }
+
     /// `.toolRun` (#847): five calls in a row (one failed; four group, the closing Edit keeps its row), then the closing text.
     @Test func theToolRunTurnRunsItsCallsInARow() async throws {
         let temp = try TempDir()

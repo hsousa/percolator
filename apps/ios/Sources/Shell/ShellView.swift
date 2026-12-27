@@ -100,7 +100,7 @@ struct ShellView: View {
                 .toolbar { toolbar }
         } detail: {
             // Here, not on the workspace: it goes away with its session.
-            detail.onChange(of: scene.selectedSession) { panelSettings = nil }
+            detail.onChange(of: sessionIDOnScreen) { panelSettings = nil }
         }
         .sheet(item: $sheet, onDismiss: openPaletteAfterSheet) { sheet in
             switch sheet {
@@ -116,7 +116,7 @@ struct ShellView: View {
                     MergeQueueLogSheet(request: request, store: store, scope: app.scopes?.scope(for: ref)) { session in
                         self.sheet = nil
                         guard shown?.ref == ref else { return }
-                        pickingScene.wrappedValue.selectedSession = session
+                        pickingScene.wrappedValue.show(session, in: store)
                     }
                     .id(ObjectIdentifier(store))
                 } else {
@@ -209,6 +209,7 @@ struct ShellView: View {
         .onChange(of: liveGroupIDs, initial: true) { reconcileLive() }
         .onChange(of: liveProjectIDs, initial: true) { reconcileLive() }
         .onChange(of: shownAnchor, initial: true) { _, anchor in expand(anchor) }
+        .onChange(of: shownProjectAnchor, initial: true) { _, anchor in expand(anchor) }
         // A workspace (ADR 0067), however it was selected: its project shows.
         .onChange(of: selectedWorkspaceProject, initial: true) { _, project in
             if project != nil { reconcileLive() }
@@ -352,15 +353,18 @@ struct ShellView: View {
 
     /// The agents' tabs shown of the shown session; none until its workspace said so.
     private var shownSessionAgents: Set<AgentID> {
-        shownAgents.flatMap { $0.session == scene.selectedSession ? $0.agents : nil } ?? []
+        shownAgents.flatMap { $0.session == sessionIDOnScreen ? $0.agents : nil } ?? []
     }
 
     /// The session this scene shows while it is in the foreground (#728): its git summary refreshes first.
     private var shownSession: HostSession? {
-        guard scenePhase != .background, let host = shown, let id = scene.selectedSession, !shownReplacesContent
+        guard scenePhase != .background, let host = shown, let id = sessionIDOnScreen, !shownReplacesContent
         else { return nil }
         return HostSession(host: host.ref, session: id)
     }
+
+    /// The session whose tabs the detail shows: the selected one, else the selected project's workspace (#1636).
+    private var sessionIDOnScreen: SessionID? { shown.flatMap { scene.sessionIDOnScreen(in: $0.store) } }
 
     /// The list's binding: a row tap that picks another session begins a session switch (#626, #796) in the setter, before
     /// any body builds the new session's views (an `onChange` runs after them, too late for the transcript made then);
@@ -420,17 +424,8 @@ struct ShellView: View {
     }
 
     @ViewBuilder private var detail: some View {
-        if let host = shown, let id = scene.selectedProject, let project = host.store.projects.first(where: { $0.id == id }) {
-            if shownReplacesContent {
-                let state = HostStateModel(host)
-                ContentUnavailableView(state.title, systemImage: "bolt.horizontal.circle", description: Text(project.name))
-                    .emptyStateFill()
-                    .accessibilityIdentifier("session.unavailable")
-            } else {
-                ProjectPageView(project: project, host: host, scene: $scene, mergeQueue: mergeQueueScene(on: host.ref)) { sheet = .settings(nil, .project(host.ref, project.id)) }
-                    .id(project.id)
-            }
-        } else if let host = shown, let id = scene.selectedSession, let session = host.store.session(id) {
+        // One branch for a session and a project's workspace: selecting one after the other keeps the view.
+        if let host = shown, let id = sessionIDOnScreen, let session = host.store.session(id) {
             if shownReplacesContent {
                 // Its host isn't connected: no last-known session (the list shows the host's state), unless the store is
                 // dialling back in after this scene showed it (`shownReplacesContent`).
@@ -444,7 +439,8 @@ struct ShellView: View {
                 SessionWorkspace(
                     session: session, host: host, scope: app.scopes?.scope(for: host.ref), drafts: drafts,
                     testAttachFile: app.testAttachFile, scene: $scene, memory: memory, textOptions: app.previewTextOptions,
-                    width: width, reportShown: { shownAgents = $0 })
+                    width: width, reportShown: { shownAgents = $0 },
+                    openProjectSettings: { [ref = host.ref, project = session.projectID] in sheet = .settings(nil, .project(ref, project)) })
                     // New Agent and Rename Agent (#1454): the palette's pages.
                     .environment(\.agentPages, AgentPages(
                         new: { [ref = host.ref] in
@@ -465,7 +461,7 @@ struct ShellView: View {
                     .environment(\.issueSessions, issueSessions(on: host.ref))
                     // A panel click's own effects (#1424): copy here, open its session, Add Project on its host.
                     .environment(\.panelHostActions, PanelHostActions(
-                        show: { id in scene.selectedSession = id },
+                        show: { [store = host.store] id in scene.show(id, in: store) },
                         addProject: { [ref = host.ref] in
                             if let page = IOSPaletteActions(shell: paletteShell).addProject(on: ref) { openPalette(on: page) }
                         },
@@ -478,6 +474,16 @@ struct ShellView: View {
                         configure: configurePanel(on: host.store)))
                     .sheet(item: $panelSettings) { model in PanelSettingsSheet(model: model) { panelSettings = nil } }
             }
+        } else if let host = shown, let project = scene.selectedProject.flatMap({ host.store.project($0) }) {
+            if shownReplacesContent {
+                let state = HostStateModel(host)
+                ContentUnavailableView(state.title, systemImage: "bolt.horizontal.circle", description: Text(project.name))
+                    .emptyStateFill()
+                    .accessibilityIdentifier("session.unavailable")
+            } else {
+                ProjectPageView(project: project, host: host, scene: $scene, mergeQueue: mergeQueueScene(on: host.ref)) { sheet = .settings(nil, .project(host.ref, project.id)) }
+                    .id(project.id)
+            }
         } else {
             ContentUnavailableView(
                 "No session selected", systemImage: "sidebar.left", description: Text("Choose a session in the list."))
@@ -488,7 +494,7 @@ struct ShellView: View {
     /// Where the merge queue's line and page show logs and refusals.
     private func mergeQueueScene(on ref: HostRef) -> MergeQueueScene {
         MergeQueueScene(
-            showProject: { scene.selectedProject = $0 }, showLog: { sheet = .mergeQueueLog(ref, $0) }, showError: { actionError = $0 },
+            showProject: { paletteShell.showOverview(of: $0, on: ref) }, showLog: { sheet = .mergeQueueLog(ref, $0) }, showError: { actionError = $0 },
             archive: { IOSPaletteActions(shell: paletteShell).archive(session: $0, on: ref) })
     }
 
@@ -543,11 +549,23 @@ struct ShellView: View {
         ShownSessionAnchor(selected: scene.selectedSession) { shown?.store.session($0) != nil }
     }
 
+    private var shownProjectAnchor: ShownProjectAnchor? {
+        shown.map { ShownProjectAnchor(selected: scene.selectedProject, in: $0.store.sidebar) }
+    }
+
     /// A session being shown is never hidden inside a collapsed group or project, as on the Mac.
     private func expand(_ anchor: ShownSessionAnchor) {
         guard anchor.resolved, let store = shown?.store, let session = anchor.session.flatMap({ store.session($0) }) else { return }
         withAnimation(Motion.toggle(reduceMotion: reduceMotion)) {
             scene.expandGroup(containing: session, in: store.sidebar, projects: store.projects)
+        }
+    }
+
+    /// Nor a project in a collapsed group (a notification or link opens its workspace); its own sessions stay collapsed.
+    private func expand(_ anchor: ShownProjectAnchor?) {
+        guard let project = anchor?.project, anchor?.group != nil, let store = shown?.store else { return }
+        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) {
+            scene.expandGroup(containing: project, in: store.sidebar, projects: store.projects)
         }
     }
 
@@ -643,7 +661,7 @@ struct ShellView: View {
                 sheet = nil
                 // The scene switched hosts under the sheet: never select another host's session (#267).
                 guard shown?.ref == ref else { return }
-                pickingScene.wrappedValue.selectedSession = session
+                pickingScene.wrappedValue.show(session, in: scope.connection.store)
             } showSimulator: { session, udid in
                 sheet = nil
                 guard shown?.ref == ref else { return }
@@ -734,7 +752,7 @@ struct ShellView: View {
                     guard let previews = app.scopes?.scope(for: ref)?.linkPreviews else { return }
                     workItemStarter.start(item, pageTitle: WorkItemStarter.pageTitle(of: item, in: session), previews: previews) { title in
                         let busy = sheet != nil || palette != nil || spaces.sheet != nil || panelSettings != nil
-                        guard !busy, shown?.ref == ref, scene.selectedSession == session.id, let page = IOSNewSession.issuePage(
+                        guard !busy, shown?.ref == ref, scene.shows(session), let page = IOSNewSession.issuePage(
                             shell: paletteShell, item: item, title: title, tabProject: session.projectID, on: ref) else { return }
                         openPalette(on: page)
                     }
@@ -769,7 +787,7 @@ struct ShellView: View {
     }
 
     private var commandTarget: IOSCommandTarget {
-        let shown = shown.flatMap { host in scene.selectedSession.map { HostSession(host: host.ref, session: $0) } }
+        let shown = shown.flatMap { host in sessionIDOnScreen.map { HostSession(host: host.ref, session: $0) } }
         return IOSCommandTarget(
             shell: paletteShell, shown: shown, togglePalette: togglePalette, newSession: { openNewSession(in: nil) },
             goToLine: { openGoToLine() }, openTab: { openTabPalette() })

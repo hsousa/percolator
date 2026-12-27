@@ -4,6 +4,7 @@ Detail for `packages/PercolatorCore/Sources/PercolatorUIHarnessKit/AGENTS.md`.
 
 ## Fixtures
 - `FixtureSpec` -> `POST /daemons` (`HarnessRouter` doc lists every route). Fake simulator (`FixtureSimulator`), stub or recorded `claude` (`fake-claude`, checked in, run from the source tree: Gatekeeper scans each new executable once).
+- `FixtureInfo.workspaceID` (#1636): the project's workspace, for the routes that take a session. It has no agent: `prompt` adds one to a session without.
 - `FixtureSpec.child` (#1270): spawned through the root agent's `session.spawn` like the demo's children (config `sessions.planApproval: allow` only then), needs `fakeClaudeTurn`.
 - `FixtureSpec.panel` (#1422): `<home>/panels/<name>` whose `run` is `/bin/sh` appending its stdin as one line to the project's `.git/panel-events` (read back through `POST /daemons/<id>/file`: what a click ran, #1519) and printing its folder's `tree.json` (no executable of its own), opened in the root session (`panel.open`) before the invitation; clients pick it from the tab list (tab selection is per client).
 - `FixtureSpec.queuedSession` (#1593): that worktree session commits and submits to a queue whose remote is a bare `origin.git` in the fixture home; its proposed command waits for the gate file. `POST /daemons/<id>/merge-queue` `{propose?, finish?}` submits another command, opens the gate, and answers `FixtureQueueState` (`{}` only reads). `demoSidebar` seeds the daemon's sample sidebar (every queue state).

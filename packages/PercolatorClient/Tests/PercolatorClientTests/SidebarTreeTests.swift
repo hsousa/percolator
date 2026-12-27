@@ -193,6 +193,17 @@ import PercolatorProtocol
         #expect(!ShownSessionAnchor(selected: nil) { _ in true }.resolved)
     }
 
+    /// #892, #1636: a project's page or workspace, however it was selected, is never hidden in a collapsed group.
+    @Test func theShownProjectAnchorChangesWithTheSelectionAndWhenItJoinsAGroup() {
+        let group = GroupID(host: HostID(rawValue: "h"), local: "g")
+        let grouped = SidebarLayout(entries: [.group(SidebarGroup(id: group, name: "G", projectIDs: [a])), .project(b)])
+        let shown = ShownProjectAnchor(selected: a, in: grouped)
+        #expect(shown.project == a && shown.group == group)
+        #expect(ShownProjectAnchor(selected: b, in: grouped).group == nil)
+        #expect(ShownProjectAnchor(selected: a, in: SidebarLayout(entries: [.project(a), .project(b)])) != shown)
+        #expect(ShownProjectAnchor(selected: nil, in: grouped).group == nil)
+    }
+
     @Test func restoringKeepsCollapseKeysOfLiveProjectsAndDropsRemovedOnes() throws {
         var state = ClientSceneState()
         state.selectHost(.remote("studio"))

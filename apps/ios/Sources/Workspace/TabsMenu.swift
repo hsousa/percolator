@@ -63,7 +63,7 @@ struct TabsMenu: View {
                     Button("Show Alone", systemImage: "rectangle") { closeSplit(pane) }
                 }
             }
-            if let row = presentation.titleRow(for: pane) {
+            if let row = presentation.closableRow(for: pane) {
                 Section {
                     if case .agent(let agent) = row.surface, let agentPages {
                         Button("Rename Agent…", systemImage: "pencil") { agentPages.rename(agent) }

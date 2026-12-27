@@ -20,6 +20,8 @@
 //   answer{id, index|paths|allow}  reply {applied}  (unknown/answered/expired id: applied false)
 //   inspector.open{} / inspector.close{}  reply {}  (#415; the surface `<tab>#inspector` then takes geometry, input,
 //   viewer, remoteinput and media encode; its events: ctx, cursor, text, key.unhandled, inspector.closed{reason})
+//   element{x,y[,hover]} | element{selector[,move][,x,y]}  reply CleanElement's keys (page_element.h, #1643)
+//   capture{}  reply {type,data}  the view as image/png, or image/jpeg when the PNG is too large (data = base64)
 // Events: ctx, title{title}, favicon{url,png} (#398, favicon.h), url{url}, loading{loading,back,forward}, cursor{type}, text{sel,marked,rect},
 //   key.unhandled{code,chars,mods}, cdp{m}, nav.blocked{url,reason,redirect}, tab.crashed{status,code},
 //   menu, file, permission, native.cancelled (#344) (+ PageClient's popup, dialog, download.cancelled).
@@ -55,6 +57,7 @@
 #include "log.h"
 #include "nav_policy.h"
 #include "native_ui.h"
+#include "page_element.h"
 #include "page_rules.h"
 #include "policy.h"
 #include "rate_limiter.h"
@@ -384,6 +387,7 @@ NSEventPhase ExpectedPhase(MagnifyPhase p) {
 
 NSNumber* JNum(id v) { return [v isKindOfClass:NSNumber.class] ? v : nil; }
 NSString* JStr(id v) { return [v isKindOfClass:NSString.class] ? v : nil; }
+NSDictionary* JDict(id v) { return [v isKindOfClass:NSDictionary.class] ? v : nil; }
 NSArray* JArr(id v) { return [v isKindOfClass:NSArray.class] ? v : nil; }
 
 void PushTextState(NSView<NSTextInputClient>* web);
@@ -609,6 +613,13 @@ PBHShadowWindow* MakeParkedWindow(NSPoint parked, double w, double h) {
   return win;
 }
 
+// Hover lookups of one tab (#1643). Held by the tab and by its running lookup: outlives the tab until that one ends.
+struct HoverLookups {
+  HoverLane lane;
+  uint64_t next = 0;
+  std::map<uint64_t, std::pair<ElementLookup, ReplyFn>> open;  // not answered yet
+};
+
 struct Tab final : PageObserver {
   TabManagerImpl* mgr = nullptr;
   std::string id;
@@ -638,6 +649,7 @@ struct Tab final : PageObserver {
   // #398: the favicon fetch generation. A download callback holds it weakly with the value it started at: a newer
   // candidate list or the tab's end (the pointer goes with the Tab) drops the older answer.
   std::shared_ptr<uint64_t> faviconGen = std::make_shared<uint64_t>(0);
+  std::shared_ptr<HoverLookups> hovers = std::make_shared<HoverLookups>();
   // #415 inspector. A surface is a Tab too (id `<owner>#inspector`, its own window, browser, DevTools channel, cast),
   // never in tabs_: held by its page tab while open, then in the manager's inspectorsClosing_ until OnBeforeClose.
   bool isInspector = false;
@@ -862,6 +874,9 @@ class TabManagerImpl final : public TabManager {
     // The person's per-tab light/dark override: Emulation.setEmulatedMedia on the tab's own DevTools channel, never
     // `cdp` (that would hand the tab to the agent rules); origin untouched.
     if (req.op == "appearance") return AppearanceOp(t, a, std::move(reply));
+    // Page notes (#1643, ADR 0069): the person points at the page. Never agent control, origin untouched.
+    if (req.op == "element") return ElementOp(t, a, std::move(reply));
+    if (req.op == "capture") return CaptureOp(t, a, std::move(reply));
     // #415 the person's inspector: never agent control, origin untouched.
     if (req.op == "inspector.open") return InspectorOpen(t, a, std::move(reply));
     if (req.op == "inspector.close") {
@@ -1875,6 +1890,115 @@ class TabManagerImpl final : public TabManager {
       Log("tab %s: appearance exception %s", t->id.c_str(), e.reason.UTF8String ?: "");
       reply(OpReply::Error(kCodeInvalidRequest, "appearance failed"));
     }
+  }
+
+  // Answers once: the reply, or `message` after `seconds` (a hung page keeps DevTools calls waiting far longer).
+  static ReplyFn Deadline(ReplyFn reply, double seconds, const char* message) {
+    auto open = std::make_shared<ReplyFn>(std::move(reply));
+    ReplyFn once = [open](const OpReply& r) {
+      if (!*open) return;
+      ReplyFn f = std::move(*open);
+      *open = nullptr;
+      f(r);
+    };
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      once(OpReply::Error(kCodeInvalidRequest, message));
+    });
+    return once;
+  }
+
+  // One DevTools call whose reply is handed on next turn: sending from inside CEF's observer re-enters Chromium's
+  // observer list (screencast.mm ack:). nil = failed, not sent, or not an object.
+  static void Ask(PBHDevTools* dt, NSString* method, NSDictionary* params, void (^then)(NSDictionary*)) {
+    int mid = [dt send:method
+                params:params
+             sessionId:nil
+                  then:^(BOOL ok, NSData* json) {
+                    id parsed = ok && json ? [NSJSONSerialization JSONObjectWithData:json options:0 error:nil] : nil;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                      then([parsed isKindOfClass:NSDictionary.class] ? parsed : nil);
+                    });
+                  }];
+    if (!mid) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        then(nil);
+      });
+    }
+  }
+
+  // The lookup in the page's isolated world. The world is asked for each time: Chromium gives the same one back for its
+  // name, and a new one after a navigation. A navigation or close in between fails the call.
+  static void LookUp(PBHDevTools* dt, const ElementLookup& lookup, ReplyFn reply) {
+    ReplyFn done = Deadline(std::move(reply), kElementTimeoutSeconds, "element lookup timed out");
+    NSString* script = NS(ElementScript(lookup));
+    Ask(dt, @"Page.getFrameTree", @{}, ^(NSDictionary* tree) {
+      NSDictionary* node = JDict(tree[@"frameTree"]);
+      NSString* frame = JStr(JDict(node[@"frame"])[@"id"]);
+      if (!frame.length) return done(OpReply::Error(kCodeInvalidRequest, "element lookup failed"));
+      Ask(dt, @"Page.createIsolatedWorld", @{@"frameId" : frame, @"worldName" : NS(kElementWorld)}, ^(NSDictionary* world) {
+        NSNumber* context = [world[@"executionContextId"] isKindOfClass:NSNumber.class] ? world[@"executionContextId"] : nil;
+        if (!context) return done(OpReply::Error(kCodeInvalidRequest, "element lookup failed"));
+        NSDictionary* call = @{
+          @"expression" : script, @"contextId" : context, @"returnByValue" : @YES, @"silent" : @YES, @"disableBreaks" : @YES,
+          @"timeout" : @(kElementScriptMs)
+        };
+        Ask(dt, @"Runtime.evaluate", call, ^(NSDictionary* answer) {
+          NSString* value = answer[@"exceptionDetails"] ? nil : JStr(JDict(answer[@"result"])[@"value"]);
+          NSData* utf8 = [value dataUsingEncoding:NSUTF8StringEncoding];
+          std::optional<ArgMap> clean;
+          if (utf8) clean = CleanElement(std::string(static_cast<const char*>(utf8.bytes), utf8.length));
+          done(clean ? OpReply::Ok(std::move(*clean)) : OpReply::Error(kCodeInvalidRequest, "element lookup failed"));
+        });
+      });
+    });
+  }
+
+  static void RunHover(PBHDevTools* dt, std::shared_ptr<HoverLookups> hovers, uint64_t id) {
+    auto it = hovers->open.find(id);
+    if (it == hovers->open.end()) return;
+    LookUp(dt, it->second.first, [dt, hovers, id](const OpReply& r) {
+      HoverLane::End end = hovers->lane.Done();
+      if (end.answer) AnswerHover(*hovers, id, r);
+      if (end.start) RunHover(dt, hovers, *end.start);
+    });
+  }
+
+  static void AnswerHover(HoverLookups& hovers, uint64_t id, const OpReply& r) {
+    auto it = hovers.open.find(id);
+    if (it == hovers.open.end()) return;
+    ReplyFn reply = std::move(it->second.second);
+    hovers.open.erase(it);
+    reply(r);
+  }
+
+  void ElementOp(Tab* t, const StringMap& a, ReplyFn reply) {
+    std::optional<ElementLookup> lookup = ElementArgs(a);
+    if (!lookup) return reply(OpReply::Error(kCodeInvalidRequest, "malformed element lookup"));
+    if (!t->browser || !t->devtools) return reply(OpReply::Error(kCodeInvalidRequest, "tab has no page yet"));
+    if (!lookup->hover) return LookUp(t->devtools, *lookup, std::move(reply));
+    HoverLookups& h = *t->hovers;
+    const uint64_t id = ++h.next;
+    h.open[id] = {std::move(*lookup), std::move(reply)};
+    HoverLane::Step step = h.lane.Offer(id);
+    if (step.superseded) AnswerHover(h, *step.superseded, OpReply::Error(kCodeSuperseded, "a newer hover lookup"));
+    if (step.start) RunHover(t->devtools, t->hovers, *step.start);
+  }
+
+  // The view as shown, at the page's device pixels: PNG, or JPEG when the PNG is over the DevTools reply limit.
+  void CaptureOp(Tab* t, const StringMap& a, ReplyFn reply) {
+    if (!a.empty()) return reply(OpReply::Error(kCodeInvalidRequest, "capture takes no args"));
+    if (!t->browser || !t->devtools) return reply(OpReply::Error(kCodeInvalidRequest, "tab has no page yet"));
+    PBHDevTools* dt = t->devtools;
+    ReplyFn done = Deadline(std::move(reply), kCaptureTimeoutSeconds, "capture timed out");
+    Ask(dt, @"Page.captureScreenshot", @{@"format" : @"png"}, ^(NSDictionary* png) {
+      NSString* data = JStr(png[@"data"]);
+      if (data.length) return done(OpReply::Ok({{"type", "image/png"}, {"data", data.UTF8String}}));
+      Ask(dt, @"Page.captureScreenshot", @{@"format" : @"jpeg", @"quality" : @85}, ^(NSDictionary* jpeg) {
+        NSString* smaller = JStr(jpeg[@"data"]);
+        if (!smaller.length) return done(OpReply::Error(kCodeInvalidRequest, "capture failed"));
+        done(OpReply::Ok({{"type", "image/jpeg"}, {"data", smaller.UTF8String}}));
+      });
+    });
   }
 
   // Runtime.evaluate result -> result.value when a string, else ""; capped at kMaxSelectionBytes UTF-8 bytes.

@@ -1,0 +1,64 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Page notes</title>
+<!-- drive_host.py notes_block: boxes are placed by hand, the numbers are asserted there. -->
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 2000px; overflow-x: clip; font: 13px sans-serif; }
+  .at { position: absolute; margin: 0; }
+</style>
+<script>
+  // A hostile page: patched built-ins must not reach the lookup's isolated world.
+  JSON.stringify = () => 'patched';
+  Document.prototype.elementFromPoint = () => null;
+  Element.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1, height: 1 });
+  String.prototype.replace = () => 'patched';
+</script>
+<button id="save" class="at" aria-label="Save the page" data-secret="x" onclick="void 0"
+        style="left:20px;top:20px;width:100px;height:30px;border:0;background:rgb(1,2,3);color:#fff">Save it</button>
+<div id="outer" class="at" style="left:20px;top:70px;width:100px;height:30px"></div>
+<div id="slotted" class="at" style="left:180px;top:70px;width:100px;height:30px"><span>Slotted</span></div>
+<iframe id="same" class="at" style="left:30px;top:130px;width:200px;height:60px;border:5px solid;padding:3px"
+        srcdoc="<style>body{margin:0}</style><p style='margin:0;width:80px;height:30px'>Framed</p>"></iframe>
+<iframe id="other" class="at" style="left:250px;top:130px;width:200px;height:60px;border:0"></iframe>
+<iframe id="scaled" class="at" style="left:495px;top:135px;width:200px;height:60px;border:0;transform:scale(.5);transform-origin:0 0"
+        srcdoc="<style>body{margin:0}</style><p style='margin:0;width:80px;height:30px'>Framed</p>"></iframe>
+<iframe id="rotated" class="at" style="left:640px;top:130px;width:120px;height:60px;border:0;transform:rotate(10deg)"
+        srcdoc="<p>Framed</p>"></iframe>
+<div id="branch" class="at" style="left:20px;top:215px;width:300px;height:30px;display:flex">
+  <i style="display:none">Hidden</i><span style="width:100px">First</span><span id="leaf" style="width:100px">Leaf</span>
+</div>
+<div id="fields" class="at" style="left:20px;top:265px;width:720px;height:30px">
+  <label for="name" class="at" style="left:0;top:-14px">Your name</label>
+  <label for="pass" class="at" style="left:120px;top:-14px">Pass phrase</label>
+  <input id="name" class="at" style="left:0;top:0;width:100px;height:30px" value="SECRET-attr">
+  <input id="pass" type="password" class="at" style="left:120px;top:0;width:100px;height:30px" value="SECRET-pw" placeholder="hint">
+  <textarea class="at" style="left:240px;top:0;width:100px;height:30px">SECRET-area</textarea>
+  <select class="at" style="left:360px;top:0;width:100px;height:30px"><option>SECRET-one<option>SECRET-two</select>
+  <div id="edit" contenteditable class="at" style="left:480px;top:0;width:100px;height:30px;padding-left:60px"><b>SECRET-edit</b></div>
+  <input class="at" style="left:600px;top:0;width:100px;height:30px" placeholder="Nothing yet">
+  <input id="revealed" type="text" autocomplete="current-password" class="at" style="left:705px;top:0;width:10px;height:30px" value="SECRET-shown">
+</div>
+<div contenteditable class="at" style="left:500px;top:315px;width:200px;height:40px">
+  <input id="nested" type="password" value="SECRET-nested"></div>
+<div contenteditable class="at" style="left:20px;top:365px;width:200px;height:30px">
+  <a id="draft" href="https://example.com/?t=SECRET-link" title="SECRET-title" aria-label="SECRET-label">SECRET-text</a></div>
+<div id="edge" class="at" style="left:800px;top:20px;width:50px;height:30px;overflow:hidden">Next</div>
+<div id="corner" style="position:fixed;right:0;bottom:0;width:30px;height:30px"></div>
+<form id="trap" class="at" style="left:20px;top:315px;width:200px;height:40px">
+  <input type="hidden" name="parentNode"><input type="hidden" name="nodeType"><input type="hidden" name="localName">
+  <input type="hidden" name="attributes"><input type="hidden" name="children"><input type="hidden" name="getAttribute">
+  <input type="hidden" name="id" value="SECRET-id">
+</form>
+<div class="at" style="left:240px;top:315px;width:200px;height:40px;white-space:pre">one
+two&#x202e;	three</div>
+<div id="far" class="at" style="left:20px;top:1500px;width:100px;height:30px">Far</div>
+<script>
+  const other = new URLSearchParams(location.search).get('other');
+  if (other) document.getElementById('other').src = other + '/still.html';
+  const outer = document.getElementById('outer').attachShadow({ mode: 'open' });
+  outer.innerHTML = '<div id="inner"></div>';
+  outer.getElementById('inner').attachShadow({ mode: 'open' }).innerHTML =
+    '<div style="width:100px;height:30px">Deep</div>';
+  document.getElementById('slotted').attachShadow({ mode: 'open' }).innerHTML = '<section><slot></slot></section>';
+</script>

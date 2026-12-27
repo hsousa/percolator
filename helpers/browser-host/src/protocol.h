@@ -71,4 +71,8 @@ std::string JsonQuote(std::string_view s);
 // `max_items` items of at most `max_item_bytes` decoded bytes each (#344: `answer` paths). On false, *out is unchanged.
 bool ParseStringArray(const std::string& json, size_t max_items, size_t max_item_bytes, std::vector<std::string>* out);
 
+// One JSON object of string values, strict like ParseRequest's `args` (no duplicate keys, nothing after it) (#1643: a page
+// script's answer). On false, *out is unspecified.
+bool ParseStringObject(const std::string& json, std::map<std::string, std::string>* out);
+
 }  // namespace pbh

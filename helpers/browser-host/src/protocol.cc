@@ -440,4 +440,10 @@ bool ParseStringArray(const std::string& json, size_t max_items, size_t max_item
   return true;
 }
 
+bool ParseStringObject(const std::string& json, std::map<std::string, std::string>* out) {
+  if (json.size() > kMaxLine) return false;
+  Reader reader(json);
+  return ParseStringMap(reader, out) && reader.AtEnd();
+}
+
 }  // namespace pbh

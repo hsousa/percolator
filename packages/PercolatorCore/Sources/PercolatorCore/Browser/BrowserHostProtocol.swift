@@ -125,6 +125,13 @@ public enum BrowserHostOp {
     /// `inspector.closed`, `popup`, `dialog`, `download.cancelled`) carry the surface id as `tab`.
     public static let inspectorOpen = "inspector.open"
     public static let inspectorClose = "inspector.close"
+    /// `element{x,y[,hover]}` / `element{selector[,move][,x,y]}` (#1643, ADR 0069): what is at a point of the page, for the
+    /// person's notes; `BrowserElementLookup.hostArgs()`, answered as `BrowserPageLookup`. Person path like `appearance`: never
+    /// `cdp`, never for a tool call. A hover lookup a newer one replaced fails with the code `superseded`.
+    public static let element = "element"
+    public static let superseded = "superseded"
+    /// `capture{}` (#1643): the view as shown, `{type: image/png|image/jpeg, data: base64}` (`BrowserPageCapture`). Person path.
+    public static let capture = "capture"
 }
 
 /// Inspector surface ids (#415) = host `inspector_secret.h`: `<tab>#inspector`; a host tab id never contains `#` (host

@@ -29,6 +29,8 @@
 # the input, 3 s timeout cancels), permissions (local fonts allowed, stacked geolocation denied at once, geolocation
 # denied by the viewer), main-thread liveness while each is pending, tab destroyed with one open, no other foreign
 # window during the run.
+# Page notes (#1643, PBH_NOTES=1 alone): `element` (shadow roots, frames, fields, hostile page, scroll, zoom, hover, hung
+# page, navigation and close during a lookup) and `capture`; the tab stays the person's.
 # Links (#1228): link context menu (Open Link in New Tab -> background popup, Copy Link -> nothing host-side), middle
 # click / Cmd-click (background) and Shift-Cmd-click (foreground) popups, the page never navigates.
 # Review (#344): scroll on a parked page, context menu + permission timeout and detach, second select refused in the
@@ -380,6 +382,210 @@ def ws_refused(port, path):
     except Exception as e: got = repr(e).encode()
     c.close()
     return got == b""
+
+# Page notes (#1643, page_element.h): `element` and `capture` on tests/page/notes.html (800 x 600, every box placed by hand).
+# PBH_NOTES=1: only ready + t1 + this block. Tab nt = person, never driven by cdp; tab nh = its page is driven by cdp.
+NOTES_ONLY = os.environ.get("PBH_NOTES") == "1"
+def notes_block():
+    other = "http://localhost:%d" % PORT
+    def load(tab, query, **a):
+        m = mark()
+        req("tab.create", id=tab, url=ORIGIN + "/notes.html?" + query, w=800, h=600, **a)
+        check(wait_event(ev("loading", tab, loading="false"), m, timeout=15) is not None, "notes page loaded in %s" % tab)
+        time.sleep(0.5)
+    def el(tab="nt", **a):
+        r = req("element", tab, **a)
+        return r["result"] if r and r.get("ok") else {"error": r}
+    def at(x, y, tab="nt", **a): return el(tab, x=x / 800, y=y / 600, **a)
+    def near(r, x, y, w, h, tol=1.5):
+        try: got = (float(r["x"]) * 800, float(r["y"]) * 600, float(r["w"]) * 800, float(r["h"]) * 600)
+        except Exception: return False
+        return all(abs(g - e) <= tol for g, e in zip(got, (x, y, w, h)))
+    m_nt = mark()
+    load("nt", "other=" + other)
+    r = at(60, 30)
+    check(r.get("found") == "1" and r["tag"] == "button" and r["role"] == "button" and r["selector"] == '["#save"]' and r["text"] == "Save it"
+          and r["label"] == "Save the page" and near(r, 20, 20, 100, 30) and r["shown"] == "1" and r["frame"] == "0" and r["field"] == "", "element at a button %s" % r)
+    check(r.get("vw") == "800" and r.get("vh") == "600" and r.get("sx") == "0" and r.get("sy") == "0"
+          and r.get("url", "").startswith(ORIGIN + "/notes.html"), "element answers the page and view")
+    check("onclick" not in r.get("html", "x onclick") and "data-secret" not in r["html"] and '<button id="save"' in r["html"], "html keeps named attributes only %s" % r.get("html"))
+    styles = json.loads(r.get("styles", "[]"))
+    check("background-color: rgb(1, 2, 3)" in styles and not any(s.startswith(("opacity", "float")) for s in styles), "non-default styles %s" % styles)
+    # Shadow roots (nested), slots.
+    r = at(40, 80)
+    check(r.get("text") == "Deep" and len(json.loads(r["selector"])) == 3 and near(r, 20, 70, 100, 30), "element in nested shadow roots %s" % r)
+    again = el(selector=r.get("selector", ""))
+    check(again.get("text") == "Deep" and again.get("selector") == r.get("selector"), "found again by selector through shadow roots %s" % again)
+    r = at(200, 80)
+    p = el(selector=r.get("selector", ""), move="parent")
+    check(r.get("text") == "Slotted" and p.get("tag") == "section", "parent of a slotted element is the box around its slot %s" % p)
+    # A same-origin frame (border 5, padding 3), another site's frame, a scaled and a rotated one.
+    r = at(50, 160)
+    check(r.get("text") == "Framed" and len(json.loads(r["selector"])) == 2 and near(r, 38, 138, 80, 30) and r["frame"] == "0", "element in a same-origin frame %s" % r)
+    again = el(selector=r.get("selector", ""))
+    check(again.get("text") == "Framed" and near(again, 38, 138, 80, 30), "found again by selector in a frame %s" % again)
+    r = at(300, 160)
+    check(r.get("tag") == "iframe" and r["frame"] == "1" and r["text"] == "" and near(r, 250, 130, 200, 60), "another site's frame is one element %s" % r)
+    r = at(505, 142)
+    check(r.get("text") == "Framed" and near(r, 495, 135, 40, 15), "element in a scaled frame %s" % r)
+    r = at(700, 160)
+    check(r.get("tag") == "iframe" and r["frame"] == "0", "a rotated frame is one element %s" % r)
+    # Parent and child.
+    r = el(selector='["#leaf"]', move="parent")
+    check(r.get("selector") == '["#branch"]', "parent %s" % r)
+    r = el(selector='["#branch"]', move="child")
+    check(r.get("text") == "First", "child without a point is the first one shown %s" % r)
+    r = el(selector='["#branch"]', move="child", x=170 / 800, y=230 / 600)
+    check(r.get("selector") == '["#leaf"]', "child under the point %s" % r)
+    r = el(selector='["html"]', move="parent")
+    check(r.get("found") == "0" and "text" not in r, "no parent above the page %s" % r)
+    r = el(selector='["#gone"]')
+    check(r.get("found") == "0", "a selector that matches nothing %s" % r)
+    r = el(selector='["##"]')
+    check(r.get("found") == "0", "a selector that is no selector %s" % r)
+    # Fields: values never leave the page, for the field, what is inside it, or anything around it.
+    for x, tag, state, label in ((60, "input", "filled", "Your name"), (180, "input", "password", "Pass phrase"), (300, "textarea", "filled", ""),
+                                 (420, "select", "filled", ""), (510, "div", "filled", ""), (660, "input", "empty", "Nothing yet")):
+        r = at(x, 280)
+        check(r.get("tag") == tag and r["field"] == state and r["text"] == "" and r["label"] == label and "SECRET" not in json.dumps(r), "%s field %s" % (state, r))
+        if state == "password": check(r.get("html") == "" and r["styles"] == "[]", "a password field gives its name only %s" % r)
+    k = el(selector='["#edit > b"]')
+    check(k.get("field") == "filled" and k["text"] == "" and "SECRET" not in json.dumps(k), "inside an editable box %s" % k)
+    r = el(selector='["#fields"]')
+    check(r.get("found") == "1" and "SECRET" not in json.dumps(r) and "input" in r.get("html", ""), "around fields no value %s" % r)
+    r = el(selector='["#revealed"]')
+    check(r.get("field") == "password" and "SECRET" not in json.dumps(r), "a revealed password is still a password %s" % r)
+    r = el(selector='["#nested"]')
+    check(r.get("field") == "password" and r["html"] == "" and "SECRET" not in json.dumps(r), "a password field in an editable box %s" % r)
+    r = el(selector='["#draft"]')
+    check(r.get("field") == "filled" and r["label"] == "" and "SECRET" not in json.dumps(r), "a link in a draft gives none of its attributes %s" % r)
+    # A page that hides DOM properties behind form controls and patches built-ins.
+    r = at(60, 330)
+    check(r.get("tag") == "form" and r["selector"] == '["#trap"]' and near(r, 20, 315, 200, 40), "a form with controls named like DOM properties %s" % r)
+    r = el(selector='["#trap"]', move="parent")
+    check(r.get("tag") == "body", "and its parent %s" % r)
+    r = at(260, 330)
+    check(r.get("text") == "one two three" and "\n" not in r["text"], "text is one line %s" % r)
+    # Scrolled and off the view.
+    r = el(selector='["#far"]')
+    check(r.get("found") == "1" and r["shown"] == "0" and near(r, 20, 1500, 100, 30), "an element below the view %s" % r)
+    r = el(selector='["#edge"]')
+    check(r.get("found") == "1" and r["shown"] == "0", "an element that starts where the view ends is not shown %s" % r)
+    r = el(x=1, y=1)
+    check(r.get("selector") == '["#corner"]', "the far corner still has an element %s" % r)
+    # Hover: pipelined lookups, only the newest is answered.
+    got = {}
+    def one(i): got[i] = req("element", "nt", x=0.075, y=0.05, hover="true")
+    ts = [threading.Thread(target=one, args=(i,)) for i in range(20)]
+    for t in ts: t.start()
+    for t in ts: t.join()
+    codes = [(g or {}).get("code", "ok") if not (g or {}).get("ok") else "ok" for g in got.values()]
+    check(len(codes) == 20 and set(codes) <= {"ok", "superseded"} and codes.count("ok") >= 1, "hover lookups answered or superseded %s" % codes)
+    r = req("element", "nt", x=0.075, y=0.05, hover="true")
+    check(r and r["ok"] and r["result"]["selector"] == '["#save"]', "a hover lookup alone is answered")
+    # Capture.
+    r = req("capture", "nt")
+    img = Image.open(io.BytesIO(base64.b64decode(r["result"]["data"]))) if r and r.get("ok") else None
+    scale = img.size[0] / 800 if img else 0
+    check(img is not None and r["result"]["type"] == "image/png" and scale in (1, 2) and img.size[1] == 600 * scale
+          and img.convert("RGB").getpixel((int(24 * scale), int(24 * scale)))[2] < 60, "capture is the view %s" % (img and img.size,))
+    # Refusals.
+    for op, bad in (("element", {}), ("element", {"x": "2", "y": "0"}), ("element", {"selector": "#save"}), ("capture", {"x": "1"})):
+        r = req(op, "nt", **bad)
+        check(r and not r["ok"] and r["code"] == "invalidRequest", "%s %s -> invalidRequest" % (op, bad))
+    for op in ("element", "capture"):
+        r = req(op, "nope")
+        check(r and r.get("code") == "unknownTab", "%s on an unknown tab" % op)
+        r = req(op, "nt#inspector")
+        check(r and r.get("code") == "unknownTab", "%s on a surface that is not open" % op)
+    # Reload: found again; the tab is still the person's (a loopback reload loads, no cdp event was ever sent).
+    m = mark()
+    r = req("reload", "nt")
+    check(wait_event(ev("loading", "nt", loading="false"), m, timeout=10) is not None and wait_event(ev("nav.blocked", "nt"), m, timeout=0.5) is None
+          and not any(e["event"] == "cdp" and e.get("tab") == "nt" for e in allev[m_nt:]), "lookups and captures leave the tab the person's")
+    r = el(selector='["#save"]')
+    check(r.get("text") == "Save it", "found again after a reload %s" % r)
+
+    # A page driven by cdp: scroll, zoom, a hung page, navigation and close during a lookup.
+    load("nh", "other=" + other)
+    def js(expr): return cdp("nh", "Runtime.evaluate", expression=expr, returnByValue=True)
+    r, m = js("typeof elementFromPoint + (window.touched || '')")
+    js("scrollTo(0, 1400)")
+    time.sleep(0.2)
+    r = at(60, 115, tab="nh")
+    check(r.get("selector") == '["#far"]' and r["sy"] == "1400" and near(r, 20, 100, 100, 30), "element on a scrolled page %s" % r)
+    js("scrollTo(0, 0)")
+    req("zoom", "nh", level=3)
+    time.sleep(0.5)
+    f = 1.2 ** 3
+    r = at(60 * f, 30 * f, tab="nh")
+    check(r.get("selector") == '["#save"]' and near(r, 20 * f, 20 * f, 100 * f, 30 * f, 3), "element on a zoomed page %s" % r)
+    r = at(50 * f, 160 * f, tab="nh")
+    check(r.get("text") == "Framed" and near(r, 38 * f, 138 * f, 80 * f, 30 * f, 3), "element in a frame on a zoomed page %s" % r)
+    req("zoom", "nh", level=0)
+    seen = js("document.documentElement.outerHTML.includes('percolator') || Object.keys(window).some((k) => /percolator/i.test(k))")[1]
+    check(seen and seen["result"]["result"].get("value") is False, "nothing is left in the page")
+    m_c = mark()
+    at(60, 30, tab="nh")
+    time.sleep(0.2)
+    check(not any(e["event"] == "cdp" and e.get("tab") == "nh" and "percolator" in json.dumps(e) for e in allev[m_c:]), "the agent sees no lookup event")
+    # Deep in a page without ids, with long class lists: twice the same 25 levels.
+    js("""(() => { for (const side of [0, 1]) { const box = document.createElement('div');
+           box.style.cssText = 'position:fixed;top:400px;width:60px;height:20px;left:' + (400 + side * 100) + 'px'; let at = box;
+           for (let i = 0; i < 25; i++) { const a = document.createElement('div'), b = document.createElement('div');
+             for (const c of [a, b]) c.className = 'flex items-center justify-between'; at.append(a, b); at = b; }
+           at.textContent = 'Side' + side; document.body.append(box); } })()""")
+    r = at(505, 408, tab="nh")
+    again = el(tab="nh", selector=r.get("selector", "[]"))
+    check(r.get("text") == "Side1" and again.get("text") == "Side1", "a deep element without ids is found again %s %s" % (r, again))
+    m_a = mark()  # driven by cdp = agent rules: another private host is still refused after a lookup and a capture
+    req("capture", "nh")
+    js("location.href = 'http://a.localhost:%d/index.html'" % PORT)
+    e = wait_event(ev("nav.blocked", "nh"), m_a, timeout=5)
+    check(e is not None and e["data"]["reason"] == "local-network", "lookups and captures leave an agent's tab under agent rules %s" % (e and e["data"]))
+    js("for (let i = 0; i < 20000; i++) document.body.append(Object.assign(document.createElement('p'), {textContent: i}))")
+    took = []
+    for _ in range(15):
+        t_l = time.time(); at(60, 30, tab="nh", hover="true"); took.append(time.time() - t_l)
+    whole = time.time(); r = el(tab="nh", selector='["body"]'); whole = time.time() - whole
+    check(r.get("tag") == "body", "the body of a page of 20000 elements %s" % str(r)[:200])
+    print("MEASURED lookup on 20000 elements: median %.1f ms, body %.1f ms" % (sorted(took)[7] * 1000, whole * 1000))
+    js("setTimeout(() => { const t = Date.now(); while (Date.now() - t < 4000); }, 50)")
+    time.sleep(0.2)
+    t_h = time.time()
+    r = req("element", "nh", x=0.1, y=0.1)
+    check(r and r.get("code") == "invalidRequest" and 1.5 < time.time() - t_h < 3.5, "a hung page fails the lookup in 2 s (%.1f) %s" % (time.time() - t_h, r))
+    time.sleep(3)
+    r = at(60, 30, tab="nh", hover="true")
+    check(r.get("selector") == '["#save"]', "lookups work once the page is back %s" % r)
+    # Pinch zoom: the view is the part on screen, for the point, the rectangle and the scroll position.
+    load("np", "other=" + other)
+    req("input", "np", type="focus", on="true")
+    def pinch(phase, mag): return req("input", "np", type="magnify", phase=phase, x=100, y=500, magnification=mag)
+    pinch("begin", 0)
+    for _ in range(12): pinch("change", 0.06); time.sleep(0.016)
+    pinch("end", 0); time.sleep(0.6)
+    r = el(tab="np", selector='["#fields"]')
+    c, m = cdp("np", "Runtime.evaluate", returnByValue=True, expression="[visualViewport.scale, visualViewport.pageLeft, visualViewport.pageTop]")
+    scale, left, top = m["result"]["result"]["value"]
+    check(scale > 1.2 and top > 5 and near(r, (20 - left) * scale, (265 - top) * scale, 720 * scale, 30 * scale, 3)
+          and abs(float(r["sy"]) - top) < 1 and abs(float(r["sx"]) - left) < 1 and abs(float(r["vw"]) - 800 / scale) < 1, "a pinch-zoomed view (%s, %s, %s) %s" % (scale, left, top, r))
+    r = at((70 - left) * scale, (280 - top) * scale, tab="np")
+    check(r.get("selector") == '["#name"]', "a point of a pinch-zoomed view %s" % r)
+    req("tab.destroy", "np")
+    out = {}
+    def during(k, op): out[k] = req(op, "nh", timeout=15, **({} if op == "capture" else {"x": "0.1", "y": "0.1", **({"hover": "true"} if k % 2 else {})}))
+    def burst(first): return [threading.Thread(target=during, args=(first + k, "capture" if k == 5 else "element")) for k in range(6)]
+    ts = burst(0)
+    for t in ts: t.start()
+    req("nav", "nh", url=ORIGIN + "/index.html", origin="person")
+    for t in ts: t.join()
+    ts = burst(10)
+    for t in ts: t.start()
+    req("tab.destroy", "nh")
+    for t in ts: t.join()
+    check(len(out) == 12 and all(v is not None for v in out.values()), "every lookup is answered through a navigation and a close %s" % {k: v and v.get("code", "ok") for k, v in out.items()})
+    req("tab.destroy", "nt")
 
 # Two-finger history swipe (#374, swipe_nav.h). PBH_SWIPE=1: only ready + t1 + this block. Tab sw: tall.html?first then
 # tall.html (no horizontal scroll). A phased horizontal gesture (begin 8 + 12 x 30 pt, 16 ms apart, end, then momentum)
@@ -775,6 +981,8 @@ try:
     if REMOTE_KEYS:
         remote_keys()
         raise StressDone()
+    if not SWIPE_ONLY and not INSPECTOR_ONLY: notes_block()
+    if NOTES_ONLY: raise StressDone()
     swipe_block()
     if SWIPE_ONLY: raise StressDone()
     inspector_block()

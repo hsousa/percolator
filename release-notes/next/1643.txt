@@ -1,0 +1,1 @@
+INTERNAL: Browser host finds the page element under a point and captures the view. (#1643)

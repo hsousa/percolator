@@ -25,6 +25,8 @@ inline constexpr const char* kCodeTabLimit = "tabLimit";            // tab.creat
 inline constexpr const char* kCodeShuttingDown = "shuttingDown";      // request after quit began
 inline constexpr const char* kCodeBusy = "busy";                      // a wait queue is full (kMaxQueuedOps)
 
+inline constexpr const char* kCodeSuperseded = "superseded";          // a hover `element` a newer one replaced (#1643)
+
 // Requests waiting for the CEF context (host) or for a tab's browser (OnAfterCreated): at most this many each, then
 // kCodeBusy.
 inline constexpr size_t kMaxQueuedOps = 256;
@@ -69,7 +71,8 @@ struct OpReply {
 using ReplyFn = std::function<void(const OpReply&)>;
 
 // Every op the tab manager owns: tab.create, tab.destroy, nav, back, forward, reload, geometry, input, zoom,
-// screencast, cdp, viewer, answer (#344), remoteinput, site.clear, appearance, inspector.open, inspector.close (#415).
+// screencast, cdp, viewer, answer (#344), remoteinput, site.clear, appearance, inspector.open, inspector.close (#415), element,
+// capture (#1643).
 // `hello` is the shell's; anything else is unknownOp.
 bool IsTabOp(const std::string& op);
 // Ops an inspector surface id (`<tab>#inspector`, inspector_secret.h) may name: geometry, input, viewer, remoteinput.

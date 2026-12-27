@@ -121,16 +121,20 @@ public struct SidebarModel: Equatable, Sendable {
         public let name: String
         /// The project's live sessions; archived ones are listed by the project page (`ProjectPageModel`).
         public let rows: [Row]
+        /// The project's workspace (ADR 0067), never one of `rows`: its state shows on the project's own line. Nil until it
+        /// is first opened.
+        public let workspace: Row?
         /// The section's group, nil for a top-level project.
         public let group: GroupRef?
         /// The window collapsed the project (#894): its header shows the rollup, the UI lists no session rows. `rows` keep
         /// every live session, so the rollup and an attention list still see them.
         public let isCollapsed: Bool
 
-        init(id: ProjectID, name: String, rows: [Row], group: GroupRef?, isCollapsed: Bool = false) {
+        init(id: ProjectID, name: String, rows: [Row], workspace: Row? = nil, group: GroupRef?, isCollapsed: Bool = false) {
             self.id = id
             self.name = name
             self.rows = rows
+            self.workspace = workspace
             self.group = group
             self.isCollapsed = isCollapsed
         }
@@ -181,20 +185,21 @@ public struct SidebarModel: Equatable, Sendable {
         /// The row is the project's last: its elbow is the rounded └.
         public func isLast(_ row: Row) -> Bool { !hasSiblingBelow(row) }
 
-        /// The rows whose badge is `badge`: what an attention list (the menu bar) shows.
+        /// The rows whose badge is `badge`: what an attention list (the menu bar) shows. The workspace is one of them while
+        /// it waits on the person, as `waitingCount` has it.
         public func rows(with badge: Badge) -> [Row] {
-            rows.filter { $0.badge == badge }
+            (badge == .waiting ? [workspace].compactMap(\.self) : []).filter { $0.badge == badge } + rows.filter { $0.badge == badge }
         }
 
-        /// "<project> · <session>" for an attention list.
+        /// "<project> · <session>" for an attention list; the project alone for its workspace.
         public func attentionLabel(for row: Row) -> String {
             let parts = attentionParts(for: row)
-            return "\(parts.project) · \(parts.session)"
+            return parts.session.map { "\(parts.project) · \($0)" } ?? parts.project
         }
 
-        /// The two halves of `attentionLabel`: the project and the session.
-        public func attentionParts(for row: Row) -> (project: String, session: String) {
-            (name, row.name)
+        /// The two halves of `attentionLabel`: the project and the session (nil for the workspace).
+        public func attentionParts(for row: Row) -> (project: String, session: String?) {
+            (name, row.id == workspace?.id ? nil : row.name)
         }
     }
 
@@ -263,7 +268,7 @@ public struct SidebarModel: Equatable, Sendable {
         public let name: String
         public let projectCount: Int
         public let isCollapsed: Bool
-        /// Live sessions of the group's projects holding something for the person to answer (`Row.needsInput`).
+        /// Live sessions of the group's projects (their workspaces too) holding something for the person to answer (`Row.needsInput`).
         /// Always computed; the UI shows it only while the group is collapsed.
         public let attentionCount: Int
     }
@@ -313,9 +318,14 @@ public struct SidebarModel: Equatable, Sendable {
         let effective = layout.effective(projects: projects, sessions: sessions)
         let byActivity = effective.sessionSort == .recentActivity
         let projectsByID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let live = sessions.filter { $0.status != .archived || keeping.contains($0.id) }
+        let workspaces = Set(projects.compactMap(\.workspaceSessionID))
+        let live = sessions.filter { ($0.status != .archived || keeping.contains($0.id)) && !workspaces.contains($0.id) }
+        let workspaceSessions = Dictionary(
+            sessions.lazy.filter { workspaces.contains($0.id) && $0.status != .archived }.map { ($0.projectID, $0) }, uniquingKeysWith: { first, _ in first })
         let liveByProject = Dictionary(grouping: live, by: \.projectID)
         let liveByID = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+
+        let workspaceNames = Dictionary(uniqueKeysWithValues: workspaceSessions.values.map { ($0.id, $0.name) })
 
         func section(_ id: ProjectID, group: GroupRef?) -> ProjectSection? {
             guard let project = projectsByID[id] else { return nil }
@@ -329,14 +339,16 @@ public struct SidebarModel: Equatable, Sendable {
                     awaitsLandingApproval: landingApprovals.contains(session.id), now: now)
             }
             let ordered = (effective.sessionOrder[id] ?? []).compactMap { inProjectByID[$0] }.map(row)
-            let rows = Self.nested(ordered, project: id, live: liveByID, collapsedParents: collapsedParents) { parent in
+            let rows = Self.nested(ordered, project: id, live: liveByID, workspaces: workspaceNames, collapsedParents: collapsedParents) { parent in
                 CrossProjectParent(
                     id: parent.id, name: parent.name, projectName: projectsByID[parent.projectID]?.name,
                     glyph: Self.glyph(of: parent, awaitsLandingApproval: landingApprovals.contains(parent.id), now: now),
                     outcome: parent.outcome
                 )
             }
-            return ProjectSection(id: id, name: project.name, rows: rows, group: group, isCollapsed: collapsedProjects.contains(id))
+            return ProjectSection(
+                id: id, name: project.name, rows: rows, workspace: workspaceSessions[id].map(row), group: group, isCollapsed: collapsedProjects.contains(id)
+            )
         }
 
         var items: [Item] = []
@@ -353,7 +365,7 @@ public struct SidebarModel: Equatable, Sendable {
                     ))
                 }
                 let attention = members.reduce(0) { total, section in
-                    total + section.rows.count { $0.needsInput }
+                    total + section.rows.count { $0.needsInput } + (section.workspace?.needsInput == true ? 1 : 0)
                 }
                 items.append(.group(GroupHeader(
                     id: group.id, name: group.name, projectCount: members.count, isCollapsed: collapsed, attentionCount: attention
@@ -363,7 +375,7 @@ public struct SidebarModel: Equatable, Sendable {
         }
         self.items = items
         sections = items.compactMap { if case .project(let section) = $0 { section } else { nil } }
-        let counts = AttentionCounts(sessions: sessions)
+        let counts = AttentionCounts(sessions: sessions, workspaces: workspaces)
         runningCount = counts.running
         waitingCount = counts.waiting
         sessionOrder = sections
@@ -453,9 +465,10 @@ public struct SidebarModel: Equatable, Sendable {
 
     /// `ordered` (a project's live rows in sidebar order) with each child moved under its parent (#704): the parent is
     /// live, in `project` and top-level itself. Children keep their relative order; a row without such a parent stays
-    /// top-level (a cross-project child gets its marker). Parents learn their children's rollup and collapse.
+    /// top-level (a cross-project child gets its marker; a workspace's child only the
+    /// name Detach needs: `live` holds none, `workspaces` names them). Parents learn their children's rollup and collapse.
     static func nested(
-        _ ordered: [Row], project: ProjectID, live: [SessionID: Session], collapsedParents: Set<SessionID>,
+        _ ordered: [Row], project: ProjectID, live: [SessionID: Session], workspaces: [SessionID: String] = [:], collapsedParents: Set<SessionID>,
         crossProjectParent: (Session) -> CrossProjectParent
     ) -> [Row] {
         func parent(of row: Row) -> Session? {
@@ -475,6 +488,8 @@ public struct SidebarModel: Equatable, Sendable {
                     childrenByParent[parent.id, default: []].append(row)
                     continue
                 }
+            } else if let id = row.parentID, let name = workspaces[id] {
+                row.parentName = name
             }
             tops.append(row)
         }
@@ -576,7 +591,7 @@ extension SidebarModel {
                 return row
             }
             return ProjectSection(
-                id: section.id, name: section.name, rows: rows, group: section.group, isCollapsed: section.isCollapsed
+                id: section.id, name: section.name, rows: rows, workspace: section.workspace, group: section.group, isCollapsed: section.isCollapsed
             )
         }
 

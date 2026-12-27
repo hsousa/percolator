@@ -27,7 +27,9 @@ struct WorkspaceActions {
     /// Opens the Diff tab (side, #666) or focuses it where it is; `path` scrolls this window's cards to that changed file
     /// (Files' Open in Diff, the transcript's Open in Diff Tab), keeping the rest of the window's review.
     func openDiff(in session: Session, selecting path: String? = nil, region: LayoutRegion? = nil) async {
-        if let path { scene.diffReviews[session.id, default: DiffReviewState()].openInDiff(path) }
+        if let path {
+            scene.diffReviews[session.id, default: DiffReviewState(offersSession: store.workspaceProject(of: session.id) == nil)].openInDiff(path)
+        }
         await openSingleton(.diff, in: session, region: region)
     }
 

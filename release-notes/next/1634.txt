@@ -1,0 +1,1 @@
+INTERNAL: Each project can have one permanent workspace session in the daemon and shared client model; no app opens it yet. (#1634)

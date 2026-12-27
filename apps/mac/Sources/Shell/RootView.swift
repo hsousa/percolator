@@ -499,6 +499,10 @@ private struct SelectionExpander: View {
                 guard anchor.resolved, let id = anchor.session, let session = host.store.session(id) else { return }
                 scene.expandGroup(containing: session, in: host.store.sidebar, projects: host.store.projects)
             }
+            // A workspace (ADR 0067), however it was selected: its project shows.
+            .onChange(of: scene.selectedSessionID.flatMap(host.store.workspaceProject(of:)), initial: true) { _, project in
+                if project != nil { scene.reconcile(withProjects: host.store.projects) }
+            }
             .onChange(of: projectAnchor, initial: true) { _, anchor in
                 guard let project = anchor.project, anchor.group != nil else { return }
                 scene.expandGroup(containing: project, in: host.store.sidebar, projects: host.store.projects)

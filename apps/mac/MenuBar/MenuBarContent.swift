@@ -14,7 +14,7 @@ struct MenuBarContent: View {
     private struct Entry: Identifiable {
         /// "<project> · <session>", "<project> · Home" for the home (the accessibility label).
         let label: String
-        let parts: (project: String, session: String)
+        let parts: (project: String, session: String?)
         let row: SidebarModel.Row
         let icon: PercolatorUI.ProjectIcon
         let tint: String?

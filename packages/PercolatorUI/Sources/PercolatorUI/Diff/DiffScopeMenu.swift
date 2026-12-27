@@ -9,10 +9,11 @@ struct DiffScopeMenu: View {
     @Binding var choice: DiffScopeChoice
     let commits: [DiffCommit]
     let truncated: Bool
+    let offersSession: Bool
 
     var body: some View {
         Menu {
-            ForEach(DiffScopeMenuModel.items(commits: commits, truncated: truncated)) { item in
+            ForEach(DiffScopeMenuModel.items(commits: commits, truncated: truncated, offersSession: offersSession)) { item in
                 if item.startsCommits { Divider() }
                 Toggle(isOn: Binding(get: { choice == item.choice }, set: { if $0 { choice = item.choice } })) {
                     Text(verbatim: item.title)

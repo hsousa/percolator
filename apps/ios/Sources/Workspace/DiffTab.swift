@@ -30,7 +30,8 @@ struct DiffTab: View {
 
     var body: some View {
         // Read here so a write made outside the surface re-renders it (a custom binding alone sees only its own writes).
-        let review = state.diffReview ?? DiffReviewState(layout: layout)
+        let fresh = DiffReviewState(layout: layout, offersSession: scope.store.workspaceProject(of: session.id) == nil)
+        let review = state.diffReview ?? fresh
         let choice = review.scope
         ZStack {
             Color.clear
@@ -39,7 +40,7 @@ struct DiffTab: View {
                     source: source,
                     scopes: whole.summary.map { DiffSurfaceView.Scopes(commits: $0.commits ?? [], truncated: $0.commitsTruncated == true) },
                     state: Binding(
-                        get: { [state, layout] in state.diffReview ?? DiffReviewState(layout: layout) },
+                        get: { [state] in state.diffReview ?? fresh },
                         set: { review in
                             // A scope picked in the menu is leased before the write re-renders the tab.
                             leaseSource(for: review.scope)
@@ -57,7 +58,7 @@ struct DiffTab: View {
         }
         .onAppear {
             // The window's first look at this session's diff decides its Wrap Lines default.
-            if state.diffReview == nil { state.diffReview = DiffReviewState(layout: layout) }
+            if state.diffReview == nil { state.diffReview = fresh }
         }
         .onChange(of: choice) { _, current in leaseSource(for: current) }
         // In a window, never `onAppear`/`onDisappear` (#1280: the stray disappear left the tab blank on screen).

@@ -25,7 +25,8 @@ struct DiffTab: View {
     var body: some View {
         // Read here so a change made outside the surface (Open in Diff while the tab shows) re-renders it: the
         // surface's binding alone sees only its own writes.
-        let choice = scene.diffReviews[session.id]?.scope ?? .session
+        let fresh = DiffReviewState(offersSession: host.store.workspaceProject(of: session.id) == nil)
+        let choice = (scene.diffReviews[session.id] ?? fresh).scope
         // A stable container: the lifecycle modifiers must sit on a view that exists while `session` is still nil.
         return ZStack {
             Color.clear
@@ -34,7 +35,7 @@ struct DiffTab: View {
                     source: source,
                     scopes: whole.summary.map { DiffSurfaceView.Scopes(commits: $0.commits ?? [], truncated: $0.commitsTruncated == true) },
                     state: Binding(
-                        get: { [scene, id = session.id] in scene.diffReviews[id] ?? DiffReviewState() },
+                        get: { [scene, id = session.id] in scene.diffReviews[id] ?? fresh },
                         set: { review in
                             // A scope picked in the menu: its source is leased before the write re-renders the tab, so
                             // no pass draws the new scope without one.

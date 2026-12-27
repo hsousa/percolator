@@ -121,7 +121,9 @@ extension RequestHandler {
     }
 
     private func liveSession(on branch: String, in project: ProjectID) async -> Session? {
-        let live = await store.sessions(in: project).filter { $0.status != .archived && PanelService.branch(of: $0) == branch }
+        // Never the workspace, whose branch is only the folder's HEAD.
+        let workspace = await store.project(project)?.workspaceSessionID
+        let live = await store.sessions(in: project).filter { $0.id != workspace && $0.status != .archived && PanelService.branch(of: $0) == branch }
         return live.max(by: { ($0.lastActivityAt, $0.id.local) < ($1.lastActivityAt, $1.id.local) })
     }
 

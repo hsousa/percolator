@@ -39,6 +39,9 @@ public actor StateStore {
     /// rows and none it could read. Fixed for the run.
     public private(set) var databaseProblem: DatabaseProblem?
     private var projectsByID: [ProjectID: Project] = [:]
+    /// Workspaces whose session row this build can't read: every save of the project writes the field back, for the build
+    /// that can, until this one opens a new workspace.
+    private var unreadableWorkspaces: [ProjectID: SessionID] = [:]
     private var sessionsByID: [SessionID: Session] = [:] {
         didSet { reportShownSimulators() }
     }
@@ -236,8 +239,12 @@ public actor StateStore {
             try? FileManager.default.createDirectory(at: paths.projectDirectory(project.id), withIntermediateDirectories: true)
         }
         if !projectRows.isEmpty, projectsByID.isEmpty { databaseProblem = DatabaseProblem(reason: .unreadable) }
+        var unreadableSessions: Set<String> = []
         for row in sessionRows {
-            guard let session = decode(Session.self, row.json, "session \(row.id)") else { continue }
+            guard let session = decode(Session.self, row.json, "session \(row.id)") else {
+                unreadableSessions.insert(row.id)
+                continue
+            }
             guard session.id.description == row.id, session.projectID.description == row.projectID else {
                 issues.append(StateIssue(file: "session \(row.id)", message: "Skipped: its payload names session \(session.id) of \(session.projectID)"))
                 continue
@@ -253,6 +260,7 @@ public actor StateStore {
             loaded.layout = loaded.layout?.droppingRetiredHome()
             sessionsByID[session.id] = loaded
         }
+        settleWorkspaces(unreadableSessions: unreadableSessions)
         if !recovered { sweepUnownedProjectFolders(owned: Set(projectRows.compactMap { ProjectID(string: $0.id)?.local })) }
         logIssues(issues)
         finishSidebarLoad()
@@ -458,7 +466,7 @@ public actor StateStore {
     /// logs) only write under an existing one, so a removed project's is never recreated. A folder left by a failed
     /// commit is unowned (swept at load).
     private func save(_ project: Project, sidebar: SidebarLayout? = nil) throws {
-        let row = try Self.row(of: project)
+        let row = try row(of: project)
         let stored = sidebar.flatMap(storedSidebar(placing:))
         let sidebarRow = try stored.map { try Self.encode($0) }
         try FileManager.default.createDirectory(at: paths.projectDirectory(project.id), withIntermediateDirectories: true)
@@ -507,10 +515,11 @@ public actor StateStore {
 
     /// The project's row: `settings` is derived (ProjectSettingsService recomputes it), never stored; legacy
     /// tint/agentDefaults stay until migration clears them (#248).
-    private static func row(of project: Project) throws -> StoredProject {
+    private func row(of project: Project) throws -> StoredProject {
         var stored = project
+        if stored.workspaceSessionID == nil { stored.workspaceSessionID = unreadableWorkspaces[project.id] }
         stored.settings = nil
-        let json = try encode(stored, userInfo: [.persistsLegacyProjectSettings: true])
+        let json = try Self.encode(stored, userInfo: [.persistsLegacyProjectSettings: true])
         return StoredProject(id: project.id.description, json: json)
     }
 
@@ -770,6 +779,52 @@ public actor StateStore {
         publishProject(updated, was: current)
         if persisted { publishSidebarIfChanged() }
         return true
+    }
+
+    /// Stores `project` and its workspace in one transaction (`+Workspace`), then publishes them, the project first: clients
+    /// never see the session without knowing what it is.
+    func commit(_ project: Project, workspace session: Session, cause: String) throws {
+        let (projectRow, sessionRow) = (try row(of: project), try Self.row(of: session))
+        try write { tx in
+            try tx.upsertProject(projectRow)
+            try tx.upsertSession(sessionRow)
+        }
+        markClean([session.id])
+        let current = projectsByID[project.id]
+        projectsByID[project.id] = project
+        sessionsByID[session.id] = session
+        publishProject(project, was: current)
+        publishUpsert(session, cause: cause)
+        publishSidebarIfChanged()
+    }
+
+    /// At load: a `workspaceSessionID` that names no live root session of its project is cleared, in the row too (an
+    /// unarchived session never becomes the workspace again). One naming a row this build can't read is cleared in memory
+    /// only (`unreadableWorkspaces`). A workspace whose name drifted takes its project's.
+    private func settleWorkspaces(unreadableSessions: Set<String>) {
+        for var project in projectsByID.values {
+            guard let id = project.workspaceSessionID else { continue }
+            if var session = workspace(of: project), session.projectID == project.id, session.workspace == .root {
+                guard session.name != project.name else { continue }
+                session.name = project.name
+                sessionsByID[id] = session
+                settle("workspace \(id)") { try save(session) }
+            } else {
+                project.workspaceSessionID = nil
+                projectsByID[project.id] = project
+                if unreadableSessions.contains(id.description) {
+                    unreadableWorkspaces[project.id] = id
+                } else {
+                    settle("project \(project.id)") { try save(project) }
+                }
+            }
+        }
+    }
+
+    private func settle(_ what: String, _ save: () throws -> Void) {
+        do { try save() } catch {
+            Self.logger.error("Couldn't save \(what, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// Stores and publishes `session` with `createdAt` cut to wire precision (ms), so its order among sessions created

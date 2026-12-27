@@ -38,8 +38,8 @@ public enum DiffCardMenu {
 
 public extension DiffReviewState {
     /// A new review for a surface laid out as `layout`: Wrap Lines starts on at compact width.
-    init(layout: DiffSurfaceLayout) {
-        self.init(wrapLines: layout == .compact)
+    init(layout: DiffSurfaceLayout, offersSession: Bool = true) {
+        self.init(wrapLines: layout == .compact, offersSession: offersSession)
     }
 
     /// The navigator's mode in a `layout` surface `width` wide: a compact surface shows it only as its sheet.

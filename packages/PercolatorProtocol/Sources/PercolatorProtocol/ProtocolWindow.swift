@@ -93,6 +93,7 @@ public struct ProtocolFeature: Hashable, Sendable {
         ProtocolFeature(method: "mergeQueue.updateFolder", since: 237),
         ProtocolFeature(method: "panel.choices", since: 238),
         ProtocolFeature(method: "simulator.setSound", since: 243),
+        ProtocolFeature(method: "project.openWorkspace", since: ProtocolVersion.projectWorkspaces),
     ]
 
     /// Whether a peer speaking `peerVersion` knows `method`: true for any method without an entry in `table`.

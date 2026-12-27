@@ -7,7 +7,7 @@ import SwiftUI
 /// A button that opens the session in the app. Id `menu-bar-row-<session id>`; its label is name, state and meta.
 struct MenuBarSessionRow: View {
     let label: String
-    let parts: (project: String, session: String)
+    let parts: (project: String, session: String?)
     let presentation: MenuBarRowPresentation
     let icon: PercolatorUI.ProjectIcon
     let tint: String?
@@ -27,7 +27,7 @@ struct MenuBarSessionRow: View {
 }
 
 private struct RowContent: View {
-    let parts: (project: String, session: String)
+    let parts: (project: String, session: String?)
     let presentation: MenuBarRowPresentation
     let icon: PercolatorUI.ProjectIcon
     let tint: String?
@@ -38,7 +38,7 @@ private struct RowContent: View {
                 .scaleEffect(0.8)
                 .frame(width: 24, height: 24)
             VStack(alignment: .leading, spacing: 0) {
-                Text("\(Text(parts.project))\(Text(" · \(parts.session)").foregroundStyle(.menuSecondary))")
+                Text("\(Text(parts.project))\(Text(parts.session.map { " · \($0)" } ?? "").foregroundStyle(.menuSecondary))")
                     .lineLimit(1)
                 Text(presentation.meta).font(.caption).lineLimit(1)
                     .foregroundStyle(.menuSecondary)

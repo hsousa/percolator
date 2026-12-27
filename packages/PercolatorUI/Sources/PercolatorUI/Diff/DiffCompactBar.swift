@@ -28,7 +28,7 @@ struct DiffCompactBar: View {
             }
 
             if let scopes {
-                DiffScopeMenu(choice: $state.scope, commits: scopes.commits, truncated: scopes.truncated)
+                DiffScopeMenu(choice: $state.scope, commits: scopes.commits, truncated: scopes.truncated, offersSession: state.offersSession)
                     .layoutPriority(-1)
             }
 

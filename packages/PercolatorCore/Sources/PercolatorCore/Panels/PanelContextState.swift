@@ -25,9 +25,9 @@ enum PanelContextState {
     /// At most this many tabs; past it `tabsTruncated` is true.
     static let maxTabs = 100
 
-    /// The non-archived `sessions`, most recently active first (ties by id), at most `maxSessions`.
+    /// The non-archived `sessions` but the project's workspace (no session list shows it, ADR 0067), most recently active first (ties by id), at most `maxSessions`.
     static func sessions(_ sessions: [Session], current: SessionID?, in project: Project) -> (entries: [JSONValue], truncated: Bool) {
-        let live = sessions.filter { $0.status != .archived }.sorted {
+        let live = sessions.filter { isListed($0, in: project) }.sorted {
             $0.lastActivityAt == $1.lastActivityAt ? $0.id.description < $1.id.description : $0.lastActivityAt > $1.lastActivityAt
         }
         let entries = live.prefix(maxSessions).map { session in
@@ -37,6 +37,10 @@ enum PanelContextState {
             return JSONValue.object(entry)
         }
         return (entries, live.count > maxSessions)
+    }
+
+    static func isListed(_ session: Session, in project: Project) -> Bool {
+        session.status != .archived && session.id != project.workspaceSessionID
     }
 
     /// What of a session a `sessions` panel reruns on: everything it is given but `current` and `lastActivity` (which
@@ -113,13 +117,13 @@ struct PanelSessionsGiven: Sendable {
     mutating func record(_ sessions: [Session], in project: Project) {
         self.project = project
         digests = [:]
-        for session in sessions where session.status != .archived { digests[session.id] = PanelContextState.digest(session, in: project) }
+        for session in sessions where PanelContextState.isListed(session, in: project) { digests[session.id] = PanelContextState.digest(session, in: project) }
     }
 
     /// Notes that session `id` is now `session` (nil or archived: gone from the list); whether that differs from before.
     mutating func changed(_ id: SessionID, to session: Session?) -> Bool {
         guard let project else { return true }
-        let digest = session.flatMap { $0.status == .archived ? nil : PanelContextState.digest($0, in: project) }
+        let digest = session.flatMap { PanelContextState.isListed($0, in: project) ? PanelContextState.digest($0, in: project) : nil }
         guard digests[id] != digest else { return false }
         digests[id] = digest
         return true

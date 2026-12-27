@@ -48,8 +48,15 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
                 refreshPendingSpawnPlans()
                 refreshLandings()
             }
+            let workspaces = Set(projects.compactMap(\.workspaceSessionID))
+            if workspaces != workspaceIDs {
+                workspaceIDs = workspaces
+                recountSessions()
+            }
         }
     }
+    /// The projects' workspaces (ADR 0067): left out of the running and live counts.
+    @ObservationIgnored private var workspaceIDs: Set<SessionID> = []
     /// `projects` by id, rebuilt with every write (#627).
     @ObservationIgnored private var projectIndex: [ProjectID: Project] = [:]
     /// One project; a reader follows `projects`.
@@ -208,9 +215,9 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     /// Each agent's context usage (#630): from its session's upserts and Welcome, then `agent.context`, which moves only
     /// this (a session's stored `Agent.context` lags behind it until the next upsert). Read via `context(ofAgent:)`.
     @ObservationIgnored let agentContexts = ObservedCells<AgentID, ContextUsage?>(empty: nil)
-    /// Running and waiting counts; changes only when a count does.
+    /// Running (workspaces left out) and waiting counts; changes only when a count does.
     public private(set) var attention = AttentionCounts()
-    /// Sessions not archived; changes only when the count does (#636).
+    /// Sessions not archived, workspaces left out; changes only when the count does (#636).
     public private(set) var liveSessionCount = 0
     /// Per-session values behind the narrow reads (#636), moved only by `applySessions`.
     @ObservationIgnored private(set) var projections = SessionProjections()
@@ -412,7 +419,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         var running = attention.running, waiting = attention.waiting
         func tally(_ session: Session?, _ sign: Int) {
             switch session?.status {
-            case .running: running += sign
+            case .running where session.map({ workspaceIDs.contains($0.id) }) != true: running += sign
             case .waiting: waiting += sign
             default: break
             }
@@ -424,8 +431,8 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
             if (change.old == nil) != (change.new == nil) { membershipChanged = true }
             tally(change.old, -1)
             tally(change.new, 1)
-            if let old = change.old, old.status != .archived { live -= 1 }
-            if let new = change.new, new.status != .archived { live += 1 }
+            if let old = change.old, countsAsLive(old) { live -= 1 }
+            if let new = change.new, countsAsLive(new) { live += 1 }
         }
         let pending = projections.updates(changed)
         let ids = changed.compactMap { $0.new?.id ?? $0.old?.id }
@@ -1414,6 +1421,16 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
 
 // Event helpers outside the class body (SwiftLint `type_body_length`); same file, so they reach its private state.
 extension DaemonStore {
+    private func countsAsLive(_ session: Session) -> Bool { session.status != .archived && !workspaceIDs.contains(session.id) }
+
+    /// The counts `applySessions` keeps by difference, afresh: which sessions are workspaces changed.
+    private func recountSessions() {
+        let counts = AttentionCounts(sessions: sessionStore.values, workspaces: workspaceIDs)
+        if counts != attention { attention = counts }
+        let live = sessionStore.values.count(where: countsAsLive)
+        if live != liveSessionCount { liveSessionCount = live }
+    }
+
     private func upsert(_ project: Project) {
         if let index = projects.firstIndex(where: { $0.id == project.id }) {
             projects[index] = project

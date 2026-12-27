@@ -209,6 +209,7 @@ public struct RequestHandler: RequestHandling {
             case .hello(let hello):
                 return await welcome(hello)
             case .projectAdd, .projectTrust, .projectSetTrust, .projectTrustFile, .projectBranches, .projectRename, .projectRemove,
+                .projectOpenWorkspace,
                 .projectUpdateSetting, .projectSetPanelSetting, .projectSetDefaultAccount, .projectSetDefault:
                 return try await handleProject(request)
             case .sidebarApply(let params): return .sidebarLayout(try await manager.applySidebar(params))
@@ -921,6 +922,8 @@ public struct RequestHandler: RequestHandling {
             return .branches(try await manager.projectBranches(params))
         case .projectRename(let params):
             return .project(try await manager.renameProject(params))
+        case .projectOpenWorkspace(let target):
+            return .session(try await manager.openProjectWorkspace(target.projectID))
         case .projectRemove(let params):
             let removal = try await manager.removeProject(params.projectID, removeWorktrees: params.removeWorktrees, force: params.force)
             // #1429: its panels' last runs go with it; their settings stay in the project's own files (ADR 0058).

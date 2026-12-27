@@ -389,6 +389,7 @@ import PercolatorProtocol
             .linkPreview(LinkPreviewParams(url: "https://example.com")),
             .projectRename(ProjectRenameParams(projectID: project, name: "n")),
             .projectRemove(ProjectRemoveParams(projectID: project, removeWorktrees: false, force: true)),
+            .projectOpenWorkspace(ProjectTarget(projectID: project)),
             .sidebarApply(SidebarApplyParams(ops: [.setProjectSort(.alphabetical)])),
             .sessionCreate(SessionCreateParams(projectID: project, name: "n", workspace: .root)),
             .sessionFork(SessionForkParams(sessionID: session, agentID: agent, messageID: "msg_1", workspace: .same, name: "n")),
@@ -613,7 +614,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 225
+    static let kindCount = 226
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -879,6 +880,7 @@ import PercolatorProtocol
         case .mergeQueueUpdateFolder: 222
         case .panelChoices: 223
         case .simulatorSetSound: 224
+        case .projectOpenWorkspace: 225
         }
     }
 }

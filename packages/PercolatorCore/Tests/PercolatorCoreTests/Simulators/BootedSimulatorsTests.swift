@@ -277,6 +277,15 @@ private struct Rig {
         #expect(rig.device(other)?.outside == false)
         #expect(rig.device(other)?.sessionID == nil)
         #expect(rig.device(other)?.checkout == "wt-9")
+        // #1634: the project's workspace, however recently active, only when no other session is there.
+        var opened = project
+        opened.workspaceSessionID = SessionID(host: host, local: "b")
+        rig.inputs.sessions.withLock { $0.projects = [opened] }
+        await rig.booted.refresh(sample: false)
+        #expect(rig.device(mine)?.sessionID == SessionID(host: host, local: "a"))
+        rig.inputs.sessions.withLock { $0.sessions = [session("b", at: 5)] }
+        await rig.booted.refresh(sample: false)
+        #expect(rig.device(mine)?.sessionID == SessionID(host: host, local: "b"))
     }
 
     @Test func lastUsedFollowsUseAndStopsWhenIdle() async {

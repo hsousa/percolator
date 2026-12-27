@@ -59,6 +59,9 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     /// project row; nil for a non-git project or before the daemon read them. Lossy: bad entries dropped, at most
     /// `GitRemote.maxPerProject`; malformed decodes nil. Added in 201.
     public var remotes: [GitRemote]?
+    /// The project's workspace (ADR 0067): the `.root` session behind the project's page, not one of its listed sessions.
+    /// Set only by the daemon; nil until first opened. Malformed decodes nil. Added in 249 (#1634).
+    public var workspaceSessionID: SessionID?
 
     public init(
         id: ProjectID, name: String, path: String, isGitRepository: Bool, trustedConfigHash: String? = nil, tint: String? = nil,
@@ -67,7 +70,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         settings: ProjectSettings? = nil, userSettings: ProjectUserSettings? = nil, createdAt: Date? = nil,
         trustedLocalHash: String? = nil, worktreePool: WorktreePoolCounts? = nil, xcode: String? = nil,
         planApproval: PlanApproval? = nil, uiTestsScreen: Bool? = nil, trustedClaudeFiles: [TrustItem]? = nil,
-        remotes: [GitRemote]? = nil, trustedPanels: [String: String]? = nil
+        remotes: [GitRemote]? = nil, trustedPanels: [String: String]? = nil, workspaceSessionID: SessionID? = nil
     ) {
         self.id = id
         self.name = name
@@ -90,12 +93,13 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         self.trustedClaudeFiles = trustedClaudeFiles
         self.remotes = remotes
         self.trustedPanels = trustedPanels
+        self.workspaceSessionID = workspaceSessionID
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, path, isGitRepository, trustedConfigHash, tint, defaultAccountID, agentDefaults, slashCommands
         case defaultProvider, settings, userSettings, createdAt, trustedLocalHash, worktreePool, xcode, planApproval, uiTestsScreen
-        case trustedClaudeFiles, remotes, trustedPanels
+        case trustedClaudeFiles, remotes, trustedPanels, workspaceSessionID
     }
 
     /// Tolerant of every optional field missing; a `slashCommands` array (a project stored before 39) is Claude's.
@@ -128,6 +132,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         trustedClaudeFiles = (try? container.decodeIfPresent([TrustItem].self, forKey: .trustedClaudeFiles)) ?? nil
         remotes = container.decodeLossyList(GitRemote.self, forKey: .remotes, limit: GitRemote.maxPerProject)
         trustedPanels = (try? container.decodeIfPresent([String: String].self, forKey: .trustedPanels)) ?? nil
+        workspaceSessionID = (try? container.decodeIfPresent(SessionID.self, forKey: .workspaceSessionID)) ?? nil
     }
 
     /// Omits the legacy `tint`/`agentDefaults` (never on the wire since 44, #248), `trustedLocalHash` (#517) and
@@ -156,6 +161,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         try container.encodeIfPresent(xcode, forKey: .xcode)
         try container.encodeIfPresent(planApproval, forKey: .planApproval)
         try container.encodeIfPresent(uiTestsScreen, forKey: .uiTestsScreen)
+        try container.encodeIfPresent(workspaceSessionID, forKey: .workspaceSessionID)
         if encoder.userInfo[.persistsLegacyProjectSettings] as? Bool != true {
             try container.encodeIfPresent(worktreePool, forKey: .worktreePool)
             try container.encodeIfPresent(remotes, forKey: .remotes)

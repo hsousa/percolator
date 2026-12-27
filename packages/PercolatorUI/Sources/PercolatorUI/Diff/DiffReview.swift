@@ -95,7 +95,11 @@ public struct DiffReviewState: Equatable, Sendable {
     /// A file to bring into view (Open in Diff, a navigator pick, ⌥↓); the surface clears it once scrolled.
     public var scrollTarget: String?
     /// What the tab shows (#1154); the marks below are the shown scope's.
-    public var scope: DiffScopeChoice = .session
+    public var scope: DiffScopeChoice
+    /// False for a project's workspace (ADR 0067), which has no start to compare with: the menu leaves Session out.
+    public let offersSession: Bool
+    /// Where the tab starts and falls back to.
+    public var wholeScope: DiffScopeChoice { offersSession ? .session : .uncommitted }
     private var marks: [DiffScopeChoice: Marks] = [:]
 
     /// One scope's hand-set cards and Viewed marks.
@@ -115,8 +119,10 @@ public struct DiffReviewState: Equatable, Sendable {
         set { marks[scope, default: Marks()].viewed = newValue }
     }
 
-    public init(wrapLines: Bool = false) {
+    public init(wrapLines: Bool = false, offersSession: Bool = true) {
         self.wrapLines = wrapLines
+        self.offersSession = offersSession
+        scope = offersSession ? .session : .uncommitted
     }
 
     // MARK: Cards
@@ -181,21 +187,21 @@ public struct DiffReviewState: Equatable, Sendable {
         viewed = viewed.intersection(live)
     }
 
-    /// Open in Diff (Files tab, transcript): brings `path` into view on the Session scope, the one whose files the Files
+    /// Open in Diff (Files tab, transcript): brings `path` into view on the Session scope (`wholeScope`), the one whose files the Files
     /// marks and the transcript's edits are (#1154: another scope may not list it, and the target would be dropped).
     public mutating func openInDiff(_ path: String) {
-        scope = .session
+        scope = wholeScope
         scrollTarget = path
     }
 
     /// The session's commits changed (#1154): marks of commits no longer listed go, and a chosen one that left the list
-    /// hands the tab back to the Session scope.
+    /// hands the tab back to `wholeScope`.
     public mutating func keepCommits(_ commits: [DiffCommit]) {
         let listed = Set(commits.map(\.sha))
         marks = marks.filter { key, _ in
             if case .commit(let sha) = key { listed.contains(sha) } else { true }
         }
-        if case .commit(let sha) = scope, !listed.contains(sha) { scope = .session }
+        if case .commit(let sha) = scope, !listed.contains(sha) { scope = wholeScope }
     }
 
     /// ⌥↓ / ⌥↑: the file `offset` away in `order`, nil past either end. From no (or an unknown) file: the first.

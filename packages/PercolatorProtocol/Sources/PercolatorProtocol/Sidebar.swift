@@ -173,6 +173,8 @@ public struct SidebarLayout: Codable, Hashable, Sendable {
     /// as the stored layout: under `.alphabetical` / `.recentActivity` it reorders, while the stored manual order is kept
     /// underneath.
     ///
+    /// A project's workspace (`Project.workspaceSessionID`) is never in its session order (ADR 0067).
+    ///
     /// Order of rules: the first occurrence of a project id wins (across top level and groups; unknown ids dropped), the first
     /// group with an id wins (empty groups stay), projects missing from the layout are appended top-level by `createdAt` (nil
     /// first) then id, every entry names its space (`resolvingSpaces`), then `projectSort == .alphabetical` fills the project
@@ -210,7 +212,7 @@ public struct SidebarLayout: Codable, Hashable, Sendable {
         let sessionsByProject = Dictionary(grouping: sessions, by: \.projectID)
         var order: [ProjectID: [SessionID]] = [:]
         for (id, project) in byID {
-            order[id] = sessionIDs(of: project, sessions: sessionsByProject[id] ?? [])
+            order[id] = sessionIDs(of: project, sessions: (sessionsByProject[id] ?? []).filter { $0.id != project.workspaceSessionID })
         }
         return SidebarLayout(
             entries: placedLayout.entries, sessionOrder: order, projectSort: projectSort, sessionSort: sessionSort,

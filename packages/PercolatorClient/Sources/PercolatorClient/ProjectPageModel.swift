@@ -12,15 +12,23 @@ public struct ProjectPageModel: Equatable, Sendable {
         public let lastActivityAt: Date
     }
 
+    /// An agent closed in the project's workspace; `agent.reopen` brings it back.
+    public struct ClosedChat: Equatable, Sendable, Identifiable {
+        public let id: AgentID
+        /// The person's name for it, else its first prompt's; nil without either (its provider's shows).
+        public let name: String?
+        public let provider: ProviderID
+    }
+
     /// The project's name.
     public let title: String
     /// "<path> · <branch>": the branch of the project folder's checkout as a live root session reports it; the path alone
     /// without one.
     public let location: String
-    /// The project's live (not archived) sessions.
+    /// The project's live (not archived) sessions, its workspace left out.
     public let liveCount: Int
     /// Live sessions holding a pending approval or question (`Session.firstPendingRequest`), or work to approve
-    /// for landing.
+    /// for landing; the workspace counts here.
     public let needsYouCount: Int
     /// "<held> held · <free> free" for a git project (counts unknown read 0); nil outside git (no worktrees).
     public let worktrees: String?
@@ -28,6 +36,8 @@ public struct ProjectPageModel: Equatable, Sendable {
     public let defaults: String
     /// The project's archived sessions, most recent activity first, then id.
     public let history: [HistoryRow]
+    /// The workspace's closed chats, last closed first; empty without a workspace (none opened yet, or an older daemon).
+    public let closedChats: [ClosedChat]
 
     /// "<live>" or "<live> · <n> needs you".
     public var liveSummary: String {
@@ -37,14 +47,16 @@ public struct ProjectPageModel: Equatable, Sendable {
     /// `sessions` may hold any project's, live and archived, a session more than once (the later copy wins).
     /// `globalDefaults` = `DaemonStore.defaultAccountIDs`;
     /// `landingApprovals` = `DaemonStore.landingApprovals`;
-    /// `providerName` names a provider (`ProviderDisplay.name`).
+    /// `providerName` names a provider (`ProviderDisplay.name`);
+    /// `workspace` = `DaemonStore.workspace(of:)`, whose own read follows its closed agents (the sidebar's doesn't).
     public init(
         project: Project, sessions: [Session], accounts: [Account], globalDefaults: [ProviderID: AccountID],
-        landingApprovals: Set<SessionID> = [], providerName: (ProviderID) -> String
+        landingApprovals: Set<SessionID> = [], workspace: Session? = nil, providerName: (ProviderID) -> String
     ) {
         title = project.name
         var byID: [SessionID: Session] = [:]
         for session in sessions where session.projectID == project.id { byID[session.id] = session }
+        if let workspace, workspace.projectID == project.id { byID[workspace.id] = workspace }
         let mine = Array(byID.values)
         let live = mine.filter { $0.status != .archived }
         let branch = live
@@ -52,7 +64,7 @@ public struct ProjectPageModel: Equatable, Sendable {
             .sorted { $0.id.description < $1.id.description }
             .lazy.compactMap { $0.git?.branch }.first
         location = branch.map { "\(project.path) · \($0)" } ?? project.path
-        liveCount = live.count
+        liveCount = live.count { $0.id != project.workspaceSessionID }
         needsYouCount = live.count { $0.firstPendingRequest != nil || landingApprovals.contains($0.id) }
         if project.isGitRepository {
             let counts = project.worktreePool ?? WorktreePoolCounts(free: 0, held: 0)
@@ -70,6 +82,9 @@ public struct ProjectPageModel: Equatable, Sendable {
         }
         defaults = parts.joined(separator: " · ")
         history = Self.history(of: project.id, in: mine)
+        closedChats = (project.workspaceSessionID.flatMap { byID[$0] }?.closedAgents ?? []).reversed().map {
+            ClosedChat(id: $0.id, name: $0.name ?? $0.title, provider: $0.resolvedProvider)
+        }
     }
 
     /// `project`'s archived sessions in `sessions`, most recent activity first (then id).

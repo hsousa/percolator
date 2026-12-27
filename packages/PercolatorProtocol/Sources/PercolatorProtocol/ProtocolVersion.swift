@@ -400,7 +400,11 @@ public enum ProtocolVersion {
     ///      older app draws the letter or its default icon), `SpaceColor` also `#RRGGBB` (an older app reads gray)
     /// 248: the prompt New Session on an issue starts with (#1617): `sessions.issuePrompt` as `ProjectSettingKey` (git only) and
     ///      `HostSettingKey`, `HostSettings.issuePrompt` (optional)
-    public static let current = 248
+    /// 249: each project's workspace (#1634, ADR 0067): `Project.workspaceSessionID` (optional, malformed reads nil),
+    ///      `project.openWorkspace` (`ProjectTarget`, person only) -> `session`
+    public static let current = 249
+    /// The first version whose projects have a workspace (#1634, ADR 0067).
+    public static let projectWorkspaces = 249
     /// The first version whose daemon keeps an emoji icon and any space colour (#1583).
     public static let emojiIcons = 247
     /// The first version whose projects say how their work lands (#1598, ADR 0065).

@@ -87,6 +87,15 @@ How-it-works for per-session models and hosts. Invariants: `packages/PercolatorC
 - `DaemonClient`: a cancelled open's late answer closes the hold only when no newer open of the session is pending or answered for that buffer (it would end that one); `openEditor` cancelled before sending registers nothing.
 - Save a Copy (#1175): `canSaveCopy` (held, read-only `noWritePermission`/`outsideWorkspace`) gates the UI only; `saveCopy(to:replace:)` needs just a live hold (the daemon takes any editability). `EditorSource.saveEditorCopy` defaults to `unsupported` (test doubles, older links).
 
+## Project workspaces (ADR 0067, #1634; `DaemonStore+ProjectWorkspace.swift`)
+- `workspace(of:)`, `workspaceProject(of:)`, `openProjectWorkspace(_:)`; an older daemon has none (`supportsProjectWorkspaces` false, field nil): the project page stays as it is.
+- Left out of `SidebarModel` rows, `sessionOrder` (Command-1 to 9), the shared-folder mark, `attention.running`, `liveSessionCount`, `ProjectPageModel.liveCount` and the palette's Sessions. Kept in `attention.waiting`, `needsYouCount`, a group's `attentionCount`, the menu bar's waiting list and `RemoveProjectConfirmation`. `ProjectSection.workspace` carries its state.
+- The store recounts from scratch when the set of workspaces changes (`recountSessions`); `applySessions` otherwise moves the counts by difference.
+- Its agent's sessions are plain top-level rows: no nesting, no cross-project marker; `parentName` (the project's) only backs Detach.
+- Selection: `ClientSceneState.reconciled(withProjects:)` turns a selected or visited workspace into its project; both apps call it when the selected session is one.
+- `ProjectPageModel` takes `workspace:` apart from `sessions`: closed agents aren't in the sidebar's footprint, so a page fed by `sidebarSessions` alone would show stale closed chats.
+- Diff tab: `DiffReviewState.offersSession` false (no Session scope, starts on Uncommitted).
+
 ## Spawn plans
 
 `pendingSpawnPlans` = unarchived sessions' pending `Session.plan`, oldest first, rebuilt in `applySessions` only when a plan or archived state changes (no events of their own); `answerSpawnPlan` sends the shown `itemIDs` and hides the card until the upsert ends the plan (`answeringSpawnPlans`, pruned in the rebuild; a failure re-shows it); views key cards on `cardKey` (a grown plan re-arms); `revokeSpawnPlan`, `setProjectPlanApproval` plain requests. No decision mark (the calls were answered at once). No notification (UI shows the card).

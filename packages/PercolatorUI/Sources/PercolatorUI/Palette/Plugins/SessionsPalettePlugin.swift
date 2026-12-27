@@ -2,7 +2,7 @@ import Foundation
 import PercolatorClient
 import PercolatorProtocol
 
-/// The palette's Sessions section (#865): every live session on the hosts in scope, named with its project and branch, its agents' providers as keywords. ↵ shows it in this window, ⌘↵ in a new
+/// The palette's Sessions section (#865): every live session on the hosts in scope but project workspaces (the project's own item opens one), named with its project and branch, its agents' providers as keywords. ↵ shows it in this window, ⌘↵ in a new
 /// one. Before anything is typed: the most recently active ones, the window's own left out.
 @MainActor public final class SessionsPalettePlugin: PalettePlugin {
     public static let section = PaletteSection(id: "sessions", title: paletteText("Sessions"), order: 10)
@@ -54,8 +54,9 @@ import PercolatorProtocol
     private func live(in context: PaletteContext) -> [Entry] {
         context.targetHosts.flatMap { host -> [Entry] in
             let projects = source.projects(on: host), spaces = source.spaces(on: host)
+            let workspaces = Set(projects.compactMap(\.workspaceSessionID))
             return source.sessions(on: host)
-                .filter { $0.status != .archived }
+                .filter { $0.status != .archived && !workspaces.contains($0.id) }
                 .map { session in
                     Entry(
                         session: session, project: projects.first { $0.id == session.projectID }, space: spaces?.name(of: session.projectID), host: host)

@@ -84,6 +84,11 @@ extension SessionManager {
             if gate != .none { return nil }
             throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
         }
+        if project.workspaceSessionID == current.id {
+            if gate != .none { return nil }
+            throw ProtocolError(
+                code: .invalidRequest, message: "\(project.name)'s workspace is named after the project; rename the project instead.")
+        }
         let live = current.status != .archived && current.status != .missing
         switch gate {
         case .none: break

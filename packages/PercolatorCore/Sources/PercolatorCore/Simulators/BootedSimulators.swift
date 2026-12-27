@@ -247,9 +247,13 @@ actor BootedSimulators {
         return await BlockingIO.runToCompletion {
             let projects = Dictionary(state.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             var owners: [String: Session] = [:]
-            // Oldest first, so the newest activity (then the lowest id) is the one left.
+            let workspaces = Set(state.projects.compactMap(\.workspaceSessionID))
+            // Oldest first, so the newest activity (then the lowest id) is the one left; a project's workspace, which shows no
+            // row, only without another.
             let sessions = state.sessions.filter { $0.status != .archived }.sorted {
-                $0.lastActivityAt == $1.lastActivityAt ? $0.id.description > $1.id.description : $0.lastActivityAt < $1.lastActivityAt
+                let (first, second) = (workspaces.contains($0.id), workspaces.contains($1.id))
+                if first != second { return first }
+                return $0.lastActivityAt == $1.lastActivityAt ? $0.id.description > $1.id.description : $0.lastActivityAt < $1.lastActivityAt
             }
             for session in sessions {
                 guard let project = projects[session.projectID] else { continue }

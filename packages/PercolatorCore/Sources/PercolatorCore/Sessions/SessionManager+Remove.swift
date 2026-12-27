@@ -63,9 +63,10 @@ extension SessionManager {
         // Re-read under the guards.
         let sessions = await store.sessions(in: id)
         if !force, await hasLiveWork(sessions) {
+            let workspace = await workspaceWork(sessions.first { $0.id == project.workspaceSessionID })
             throw ProtocolError(
-                code: .sessionBusy, message: "\(project.name) has running terminals or working agents; stop them first or remove it anyway."
-            )
+                code: .sessionBusy,
+                message: "\(project.name) has running terminals or working agents\(workspace); stop them first or remove it anyway.")
         }
         if !force, let queued = await mergeQueue?.count(id), queued > 0 {
             throw ProtocolError(
@@ -226,6 +227,19 @@ extension SessionManager {
             await carryOverClaudeTrust(restored)
             await carryOverLandingTrust(restored)
         }
+    }
+
+    /// What runs in the project's workspace, for the refusal: no session row shows it. Empty when nothing does.
+    private func workspaceWork(_ workspace: Session?) async -> String {
+        guard let workspace else { return "" }
+        let work = LiveWork.count(in: [workspace])
+        // An agent waiting on a permission is no `busyAgents`, and refuses too.
+        var waiting = 0
+        for agent in workspace.agents where await agents.isBusy([agent.id]) { waiting += 1 }
+        let parts = [
+            (work.runningTerminals, "running terminal"), (max(work.busyAgents, waiting), "working agent"), (work.backgroundTasks, "background task"),
+        ].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }
+        return parts.isEmpty ? "" : " (in its workspace: \(parts.joined(separator: ", ")))"
     }
 
     /// `LiveWork`'s definition (running terminals, agents with a turn, background tasks, in sessions not archived) plus

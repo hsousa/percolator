@@ -32,7 +32,7 @@ struct DiffBar: View {
             .accessibilityIdentifier("diff-navigator-toggle")
 
             if let scopes {
-                DiffScopeMenu(choice: $state.scope, commits: scopes.commits, truncated: scopes.truncated)
+                DiffScopeMenu(choice: $state.scope, commits: scopes.commits, truncated: scopes.truncated, offersSession: state.offersSession)
             }
 
             Text(verbatim: DiffPresentation.fileCount(files.count))

@@ -56,6 +56,19 @@ public struct SelectionHistory: Codable, Equatable, Sendable {
         if entries.indices.contains(index) { cursor = index }
     }
 
+    /// Replaces each entry by `transform`'s; neighbours that become the same are one, and the cursor stays on its entry.
+    mutating func map(_ transform: (SceneSelection) -> SceneSelection) {
+        var mapped: [SceneSelection] = []
+        var newCursor = 0
+        for (index, entry) in entries.enumerated() {
+            let entry = transform(entry)
+            if mapped.last != entry { mapped.append(entry) }
+            if index == cursor { newCursor = mapped.count - 1 }
+        }
+        entries = mapped
+        cursor = newCursor
+    }
+
     /// Keeps the entries `keep` accepts. The cursor stays on its entry, or on the nearest kept one before it.
     mutating func retain(_ keep: (SceneSelection) -> Bool) {
         var kept: [SceneSelection] = []

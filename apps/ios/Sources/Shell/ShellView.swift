@@ -209,6 +209,10 @@ struct ShellView: View {
         .onChange(of: liveGroupIDs, initial: true) { reconcileLive() }
         .onChange(of: liveProjectIDs, initial: true) { reconcileLive() }
         .onChange(of: shownAnchor, initial: true) { _, anchor in expand(anchor) }
+        // A workspace (ADR 0067), however it was selected: its project shows.
+        .onChange(of: selectedWorkspaceProject, initial: true) { _, project in
+            if project != nil { reconcileLive() }
+        }
         .onChange(of: scene) { _, state in
             guard restored else { return }
             storedScene = state.encoded()
@@ -529,6 +533,10 @@ struct ShellView: View {
         Dictionary(uniqueKeysWithValues: hosts.hosts.map { host in
             (host.ref, HostScope.agentsToKeep(agents: host.store.agentIDs, connection: host.store.connection))
         })
+    }
+
+    private var selectedWorkspaceProject: ProjectID? {
+        scene.selectedSession.flatMap { shown?.store.workspaceProject(of: $0) }
     }
 
     private var shownAnchor: ShownSessionAnchor {

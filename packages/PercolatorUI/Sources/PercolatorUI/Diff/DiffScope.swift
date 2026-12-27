@@ -31,11 +31,10 @@ public enum DiffScopeMenuModel {
         public var id: DiffScopeChoice { choice }
     }
 
-    public static func items(commits: [DiffCommit], truncated: Bool) -> [Item] {
-        [
-            Item(choice: .session, title: title(for: .session, commits: commits), startsCommits: false),
-            Item(choice: .uncommitted, title: title(for: .uncommitted, commits: commits), startsCommits: false),
-        ] + commits.enumerated().map { index, commit in
+    /// `offersSession`: `DiffReviewState.offersSession`.
+    public static func items(commits: [DiffCommit], truncated: Bool, offersSession: Bool = true) -> [Item] {
+        let live: [DiffScopeChoice] = offersSession ? [.session, .uncommitted] : [.uncommitted]
+        return live.map { Item(choice: $0, title: title(for: $0, commits: commits), startsCommits: false) } + commits.enumerated().map { index, commit in
             Item(choice: .commit(commit.sha), title: commitTitle(commit.sha, subject: commit.subject), startsCommits: index == 0)
         }
     }

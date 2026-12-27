@@ -26,6 +26,17 @@ import Testing
         #expect(home.removalDetail == "Removes archived history. Files and worktrees stay on disk.")
     }
 
+    /// #1634: a workspace is no session to the person, but its work stops.
+    @Test func itLeavesWorkspacesOutOfTheCountAndNamesTheirWork() throws {
+        let workspace = F.session("ws", in: F.b, busy: true)
+        var projects = F.projects
+        let index = try #require(projects.firstIndex { $0.id == F.b })
+        projects[index].workspaceSessionID = workspace.id
+        let asked = try #require(RemoveSpaceConfirmation(space: F.work, layout: F.layout, projects: projects, sessions: [workspace]))
+        #expect(asked.summary == "It has 2 projects.")
+        #expect(asked.removalDetail == "Stops 1 agent. Removes archived history. Files and worktrees stay on disk.")
+    }
+
     @Test func itNamesTheWorkThatWontLand() throws {
         func detail(_ count: Int) throws -> String {
             let queue = ProjectMergeQueue(projectID: F.b, entries: (0..<count).map { MergeQueueFixtures.entry("\($0)") })

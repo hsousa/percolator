@@ -37,6 +37,15 @@ import Testing
         #expect(plugin.items(in: F.context()).map(\.title) == ["App"])
     }
 
+    /// #1634: the project's own item opens it.
+    @Test func aProjectsWorkspaceIsLeftOut() {
+        var project = F.project("p", name: "App")
+        project.workspaceSessionID = F.session("s2", name: "Docs", project: "p").id
+        source.projects[.local] = [project]
+        #expect(plugin.items(in: F.context()).map(\.title) == ["Fix login"])
+        #expect(plugin.emptyStateItems(in: F.context()).map(\.title) == ["Fix login"])
+    }
+
     @Test func theRowNamesItsProjectBranchAndProviders() throws {
         let row = try item("Fix login")
         #expect(row.subtitle == "App · fix-login")

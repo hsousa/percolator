@@ -357,8 +357,9 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     }
 
     /// Drops a selected project that is no longer in `projects` (removed): nothing is selected, as for a gone session.
+    /// A project's workspace (ADR 0067), selected or visited, becomes its project.
     public func reconciled(withProjects projects: [Project]) -> ClientSceneState {
-        var result = self
+        var result = showingWorkspaces(of: projects)
         if let selected = result.selectedProject, !projects.contains(where: { $0.id == selected }) { result.selectedProject = nil }
         let keptProjects = Set(projects.map(\.id))
         result.history.retain { if case .project(let id) = $0 { keptProjects.contains(id) } else { true } }
@@ -367,6 +368,22 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         let kept = Set(projects.map { projectKey($0.id) })
         result.collapsedProjectKeys = collapsedProjectKeys.filter { !$0.hasPrefix(prefix) || kept.contains($0) }
         result.dropSpaceSelections { if case .project(let id) = $0 { !keptProjects.contains(id) } else { false } }
+        return result
+    }
+
+    /// Every way to a session (a link, a notification, the palette, Back) may name a workspace: the window shows its project.
+    private func showingWorkspaces(of projects: [Project]) -> ClientSceneState {
+        let owners = Dictionary(projects.compactMap { project in project.workspaceSessionID.map { ($0, project.id) } }) { first, _ in first }
+        guard !owners.isEmpty else { return self }
+        func shown(_ selection: SceneSelection) -> SceneSelection {
+            if case .session(let id) = selection, let project = owners[id] { .project(project) } else { selection }
+        }
+        var result = self
+        // The history first: selecting the project then finds it as the shown entry, and records no visit.
+        result.history.map(shown)
+        if let selection, shown(selection) != selection { result.selection = shown(selection) }
+        let prefix = groupKeyPrefix
+        for (key, selection) in spaceSelections where key.hasPrefix(prefix) { result.spaceSelections[key] = shown(selection) }
         return result
     }
 

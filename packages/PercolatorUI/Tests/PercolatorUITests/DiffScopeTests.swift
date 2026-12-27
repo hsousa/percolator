@@ -23,6 +23,19 @@ import Testing
         #expect(DiffScopeMenuModel.truncationNote(truncated: false) == nil)
     }
 
+    /// #1634: a project's workspace has no start to compare with.
+    @Test func aWorkspaceStartsOnUncommittedAndNeverOffersOrFallsBackToSession() {
+        #expect(DiffScopeMenuModel.items(commits: [Self.first], truncated: false, offersSession: false).map(\.choice) == [.uncommitted, .commit(Self.first.sha)])
+        var state = DiffReviewState(layout: .compact, offersSession: false)
+        #expect(state.scope == .uncommitted && state.wrapLines)
+        state.scope = .commit(Self.first.sha)
+        state.keepCommits([Self.second])
+        #expect(state.scope == .uncommitted)
+        state.scope = .commit(Self.second.sha)
+        state.openInDiff("a.swift")
+        #expect(state.scope == .uncommitted && state.scrollTarget == "a.swift")
+    }
+
     @Test func theMenuTitleNamesTheChoice() {
         #expect(DiffScopeMenuModel.title(for: .session, commits: []) == "Session")
         #expect(DiffScopeMenuModel.title(for: .uncommitted, commits: []) == "Uncommitted")

@@ -50,7 +50,7 @@ private struct ProjectOverview: View {
         let store = host.store
         let model = ProjectPageModel(
             project: project, sessions: store.sidebarSessions.filter { $0.status != .archived } + store.archivedSessions, accounts: store.accounts, globalDefaults: store.defaultAccountIDs,
-            landingApprovals: store.landingApprovals, providerName: { ProviderDisplay.name(for: store.providerInfo(for: $0)) }
+            landingApprovals: store.landingApprovals, workspace: store.workspace(of: project.id), providerName: { ProviderDisplay.name(for: store.providerInfo(for: $0)) }
         )
         Form {
             Section {

@@ -715,6 +715,11 @@ public actor SessionManager {
         }
         // Already archived: nothing to do, and no git checks that could fail on a gone worktree.
         if session.status == .archived { return session }
+        // Before its children and queue, whatever `force` says (ADR 0067).
+        if project.workspaceSessionID == session.id {
+            throw ProtocolError(
+                code: .invalidRequest, message: "\(project.name)'s workspace can't be archived; it goes when the project is removed.")
+        }
         let agentIDs = session.agents.map(\.id)
         // Marked before its children are read (#1268): no spawn or planned child starts while it is being archived.
         archivingSessions.insert(session.id)

@@ -29,6 +29,16 @@ import Testing
         #expect(try String(contentsOf: url, encoding: .utf8) == lines)
     }
 
+    /// #1634: a workspace's name is its project's.
+    @Test func aProjectRenameRetitlesItsWorkspacesChats() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let (session, url) = try await Self.seeded(f)
+        _ = try await f.store.updateProject(session.projectID) { $0.workspaceSessionID = session.id }
+        _ = try await f.manager.renameProject(ProjectRenameParams(projectID: session.projectID, name: "Beta"))
+        #expect(ClaudeTranscriptTitle.latest(in: url) == "Beta")
+    }
+
     @Test func aSettledTurnWritesAMissingTitleOnce() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

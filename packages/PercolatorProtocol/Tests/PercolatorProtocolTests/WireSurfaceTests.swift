@@ -39,6 +39,7 @@ import Testing
         case .diskReclaim: "disk.reclaim"
         case .linkPreview: "link.preview"
         case .projectRename: "project.rename"
+        case .projectOpenWorkspace: "project.openWorkspace"
         case .projectRemove: "project.remove"
         case .sidebarApply: "sidebar.apply"
         case .sessionCreate: "session.create"
@@ -700,6 +701,7 @@ import Testing
         246: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         247: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         248: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        249: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -757,6 +759,7 @@ import Testing
             .linkPreview(LinkPreviewParams(url: "https://example.com")),
             .projectRename(ProjectRenameParams(projectID: project.id, name: "n")),
             .projectRemove(ProjectRemoveParams(projectID: project.id, removeWorktrees: false, force: false)),
+            .projectOpenWorkspace(ProjectTarget(projectID: project.id)),
             .sidebarApply(SidebarApplyParams(ops: Self.allSidebarOps())),
             .sessionCreate(SessionCreateParams(projectID: project.id, name: "n", workspace: nil)),
             .sessionFork(SessionForkParams(sessionID: session.id, agentID: agent, messageID: "msg_1", workspace: .same, name: "n")),
@@ -1373,6 +1376,7 @@ import Testing
         246: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         247: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         248: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        249: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1647,6 +1651,7 @@ extension WireSurfaceTests {
         246: [64, 96, 96],
         247: [64, 96, 96],
         248: [64, 96, 96],
+        249: [64, 96, 96],
     ]
 }
 

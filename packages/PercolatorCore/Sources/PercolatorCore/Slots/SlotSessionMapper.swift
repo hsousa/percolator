@@ -137,7 +137,8 @@ enum SlotSessionMapper {
             let path = session.workspace(in: project).canonicalized.path
             let rank: Int = switch session.workspace {
             case .worktree: 0
-            case .root: 1
+            // A workspace (ADR 0067) shows no row: another root session's job is never credited to it.
+            case .root: session.id == project.workspaceSessionID ? 2 : 1
             }
             return Root(components: components(path), caseInsensitive: caseInsensitive(path), session: session, rank: rank)
         }

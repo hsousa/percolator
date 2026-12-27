@@ -343,6 +343,18 @@ import Testing
         }
     }
 
+    /// #1634: a project's workspace shows no row, so it takes a job only when no other root session can.
+    @Test func aWorkspaceTakesAJobOnlyWithoutAnotherRootSession() {
+        let workspace = Self.session("a-ws", .root, age: 0), session = Self.session("b", .root, age: 10)
+        var project = Self.project
+        project.workspaceSessionID = workspace.id
+        let pools = Self.store([Self.pool("xcode", budget: 1, running: [], waiting: [Self.ticket(1, worktree: Self.root)])])
+        for (sessions, expected) in [([workspace, session], session.id), ([workspace], workspace.id)] {
+            let snapshot = SlotSessionMapper.map(pools, sessions: sessions, projects: [project], caseInsensitive: { _ in false })
+            #expect(snapshot.jobs.first?.sessionID == expected)
+        }
+    }
+
     /// Same root, rank and `createdAt`: the lower id wins whatever order the sessions come in.
     @Test func anExactTieGoesToTheLowerID() {
         let b = Self.session("b", .root)

@@ -337,7 +337,7 @@ public struct DiffSurfaceView: View {
     private var scopeBar: some View {
         if let scopes {
             HStack {
-                DiffScopeMenu(choice: state.scope, commits: scopes.commits, truncated: scopes.truncated)
+                DiffScopeMenu(choice: state.scope, commits: scopes.commits, truncated: scopes.truncated, offersSession: state.wrappedValue.offersSession)
                 Spacer(minLength: 0)
             }
             .font(.callout)

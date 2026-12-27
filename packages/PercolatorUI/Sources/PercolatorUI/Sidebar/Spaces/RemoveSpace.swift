@@ -29,7 +29,9 @@ public struct RemoveSpaceConfirmation: Equatable, Sendable {
             RemoveProjectConfirmation(project: $0, sessions: sessions, queue: queues[$0.id])
         }
         let own = sessions.filter { $0.status != .archived && ids.contains($0.projectID) }
-        sessionCount = own.count
+        // Workspaces aren't sessions to the person (ADR 0067); their work stops all the same.
+        let workspaces = Set(projects.compactMap(\.workspaceSessionID))
+        sessionCount = own.count { !workspaces.contains($0.id) }
         liveWork = LiveWork.count(in: own)
     }
 

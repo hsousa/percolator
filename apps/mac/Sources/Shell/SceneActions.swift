@@ -31,10 +31,10 @@ struct SceneActions {
     /// A focus command with nowhere to go.
     var beep: @MainActor () -> Void = { SystemBeep.play() }
 
-    var hasSession: Bool { scene.selectedSessionID != nil }
+    var hasSession: Bool { scene.sessionIDOnScreen(in: store) != nil }
 
     private var workspace: WorkspaceActions { WorkspaceActions(store: store, scene: scene) }
-    private var current: Session? { scene.selectedSession(in: store) }
+    private var current: Session? { scene.sessionOnScreen(in: store) }
 
     /// ⌘N: the window's New Session draft (its project, else the shown session's).
     func newSession() {
@@ -51,12 +51,13 @@ struct SceneActions {
         current.map { PaletteDestination(region: scene.focusedRegion(in: $0.id, layout: $0.effectiveLayout)) }
     }
 
-    /// ⌘W with `key` as the key window (#1535): the focused region's shown tab; none left there, or a sheet up: a beep.
+    /// ⌘W with `key` as the key window (#1535): the focused region's shown tab; none left there, a workspace's
+    /// Overview (never closes), or a sheet up: a beep.
     /// False: no regions there (no session shown, Settings, another window), so the window itself is to close.
     func closeTab(key: NSWindow?) -> Bool {
         guard let session = current, let focus = scene.regionFocus, let window = focus.window else { return false }
         guard key == nil || key === window || key?.sheetParent === window else { return false }
-        guard !focus.isBlocked, let surface = scene.focusedSurface(in: session) else {
+        guard !focus.isBlocked, let surface = scene.focusedSurface(in: session), surface != .overview else {
             beep()
             return true
         }

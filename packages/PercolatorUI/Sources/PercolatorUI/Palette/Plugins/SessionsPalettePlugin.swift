@@ -93,7 +93,7 @@ import PercolatorProtocol
 
     /// What a session offers beyond showing it: the row's ⌘K list, and the "This Session" section's rows for the window's
     /// own (`CurrentSessionPalettePlugin`). Archive runs directly: the app's own dialogs ask when work runs or changes are
-    /// left (`requestArchive`).
+    /// left (`requestArchive`). A project's workspace (#1635) has no Archive, Rename or Fork.
     static func sessionActions(for session: Session, project: Project?, host: HostRef, actions: any PaletteActions) -> [PaletteAction] {
         let id = session.id, projectID = session.projectID
         let branch = branch(of: session), path = path(of: session, project: project)
@@ -113,7 +113,7 @@ import PercolatorProtocol
                 actions.renameSession(id, on: host)
             }))
         }
-        if actions.canFork(session, on: host) {
+        if !session.isProjectWorkspace, actions.canFork(session, on: host) {
             list.append(PaletteAction(id: "fork", title: paletteText("Fork Session…"), symbol: "arrow.triangle.branch", effect: .pushPage {
                 actions.forkSession(id, on: host)
             }))
@@ -146,9 +146,11 @@ import PercolatorProtocol
                 actions.stopSession(id, on: host)
             })
         }
-        list.append(PaletteAction(id: "archive", title: paletteText("Archive Session"), symbol: "archivebox") {
-            actions.archive(session: id, on: host)
-        })
+        if !session.isProjectWorkspace {
+            list.append(PaletteAction(id: "archive", title: paletteText("Archive Session"), symbol: "archivebox") {
+                actions.archive(session: id, on: host)
+            })
+        }
         return list
     }
 

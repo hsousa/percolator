@@ -45,7 +45,10 @@ import Testing
         var closedAgents: [AgentCloseParams] { requests.compactMap { if case .agentClose(let params) = $0 { params } else { nil } } }
         var layouts: [[LayoutOp]] { requests.compactMap { if case .layoutApply(let params) = $0 { params.ops } else { nil } } }
 
-        init(_ session: Session, failure: (any Error & Sendable)? = nil, failsLayoutOnly: Bool = false, page: BrowserTabID = newPage) {
+        init(_ session: Session, failure: (any Error & Sendable)? = nil, failsLayoutOnly: Bool = false, page: BrowserTabID = newPage,
+             isWorkspace: Bool = false) {
+            var project = CloseTabActionTests.project
+            if isWorkspace { project.workspaceSessionID = session.id }
             self.failsLayoutOnly = failsLayoutOnly
             self.page = page
             self.session = session
@@ -53,7 +56,7 @@ import Testing
             self.failure = failure
             welcome = Welcome(
                 protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: session.id.host,
-                snapshot: Snapshot(projects: [CloseTabActionTests.project], sessions: [session]), seq: 0)
+                snapshot: Snapshot(projects: [project], sessions: [session]), seq: 0)
         }
 
         func request(_ request: Request) async throws -> Response {
@@ -259,6 +262,66 @@ import Testing
         link.send(session, seq: 1)
         #expect(await HostScopeFixtures.eventually { store.session(session.id)?.agents.isEmpty == true })
         #expect(actions.closeTab(key: window) && beeps == 1)
+        await store.stop()
+    }
+
+    // MARK: A project's workspace (#1635)
+
+    /// Selecting the project shows its workspace: every command acts there, and Overview is the one tab ⌘W leaves.
+    @Test func aSelectedProjectsCommandsActOnItsWorkspace() async throws {
+        var stored = Self.session(side: [])
+        stored.agents = []
+        stored.terminals = []
+        stored.layout = SessionLayout(main: [.diff])
+        let link = Link(stored, isWorkspace: true), scene = SceneModel(), regions = Regions(), store = await Self.store(link)
+        var beeps = 0
+        var actions = SceneActions(scene: scene, store: store)
+        actions.beep = { beeps += 1 }
+        let window = NSWindow()
+        window.isReleasedWhenClosed = false
+        regions.window = window
+        scene.regionFocus = regions
+        #expect(!actions.hasSession)
+        scene.selectedProjectID = Self.project.id
+        let session = try #require(scene.sessionOnScreen(in: store))
+        #expect(session.id == stored.id && scene.shows(session) && scene.sessionIDOnScreen(in: store) == session.id)
+        #expect(actions.hasSession && !actions.canRenameSession && !actions.canRunSetup)
+        #expect(actions.focusedDestination == PaletteDestination(region: .main))
+        #expect(scene.selection(in: session).main == .overview)
+        #expect(actions.closeTab(key: window) && beeps == 1 && link.layouts.isEmpty, "Overview never closes")
+        actions.cycleTab(1)
+        #expect(scene.selection(in: session).main == .diff)
+        #expect(actions.closeTab(key: window) && beeps == 1)
+        #expect(await HostScopeFixtures.eventually { link.layouts == [[.closeTab(.diff)]] })
+        scene.selectedProjectID = nil
+        #expect(scene.sessionOnScreen(in: store) == nil && !scene.shows(session))
+        await store.stop()
+    }
+
+    @Test func projectSettingsAreATabOfItsWorkspace() async throws {
+        var stored = Self.session(side: [])
+        stored.layout = SessionLayout(main: [.agent(Self.main)])
+        let link = Link(stored, isWorkspace: true), scene = SceneModel(), store = await Self.store(link)
+        let actions = WorkspaceActions(store: store, scene: scene)
+        actions.showProjectSettings(Self.project.id)
+        #expect(scene.selectedProjectID == Self.project.id && scene.projectPageTabs.isEmpty)
+        #expect(await HostScopeFixtures.eventually { link.layouts == [[.openTab(.settings, in: .main, at: nil)]] })
+        var updated = stored
+        updated.layout = SessionLayout(main: [.agent(Self.main), .settings])
+        link.send(updated, seq: 1)
+        #expect(await HostScopeFixtures.eventually { scene.sessionOnScreen(in: store).map { scene.selection(in: $0).main } == .settings })
+        actions.showProjectOverview(Self.project.id)
+        let session = try #require(scene.sessionOnScreen(in: store))
+        #expect(scene.selection(in: session).main == .overview)
+        await store.stop()
+    }
+
+    /// An older daemon, or a workspace that couldn't be made: the page with its picker.
+    @Test func withoutAWorkspaceTheProjectsPageShows() async {
+        let scene = SceneModel(), store = await Self.store(Link(Self.session()))
+        WorkspaceActions(store: store, scene: scene).showProjectSettings(Self.project.id)
+        #expect(scene.selectedProjectID == Self.project.id && scene.projectPageTabs[Self.project.id] == .settings)
+        #expect(scene.sessionOnScreen(in: store) == nil && !SceneActions(scene: scene, store: store).hasSession)
         await store.stop()
     }
 

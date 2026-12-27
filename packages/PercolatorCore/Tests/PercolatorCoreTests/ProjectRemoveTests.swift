@@ -252,7 +252,7 @@ private actor HookRecorder {
         let again = try await f.manager.addProject(path: f.repo.path)
         #expect(again.id != first.id)
         #expect(again.userSettings == nil && again.settings?[.tint].user == .string("#112233")) // fresh project; the repo's local file is never touched
-        #expect(await f.store.sessions(in: again.id).isEmpty)
+        #expect(await f.store.listedSessions(in: again.id).isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -331,7 +331,7 @@ private actor HookRecorder {
         #expect(again.id != project.id)
         #expect(again.userSettings == nil && again.settings?[.tint].user == .string("#112233")) // fresh project; the repo's local file is never touched
         #expect(again.trustedConfigHash == "abc") // host settings are remembered and restored (#250)
-        #expect(await f.store.sessions(in: again.id).isEmpty)
+        #expect(await f.store.listedSessions(in: again.id).isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -363,7 +363,7 @@ private actor HookRecorder {
         _ = try await remove(f, project.id)
         let calls = await recorder.calls
         #expect(calls.count == 1)
-        #expect(Set(calls.first?.ids ?? []) == Set([extra.id, old.id]))
+        #expect(Set(calls.first?.ids ?? []) == Set([extra.id, old.id, try #require(project.workspaceSessionID)]))
         #expect(calls.first?.committed == true)
     }
 

@@ -118,6 +118,10 @@ public struct TabPresentation: Equatable, Sendable {
             symbol = tab?.symbol ?? "rectangle.stack"
             isExited = false
             badge = tab?.badge
+        case .unknown where surface == .overview:
+            title = String(localized: "Overview", bundle: #bundle)
+            symbol = "square.grid.2x2"
+            isExited = false
         case .unknown(let kind, _, _):
             title = kind
             symbol = "questionmark.square.dashed"

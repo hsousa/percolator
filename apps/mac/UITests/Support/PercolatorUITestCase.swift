@@ -315,7 +315,7 @@ class PercolatorUITestCase: XCTestCase {
         row.click()
     }
 
-    /// Selects the project's header: its page (#892), on Overview unless the window last left it on Settings.
+    /// Selects the project's header: its workspace (#1635), on Overview unless the window last left it on Settings.
     func openProjectPage(_ project: String = "demo", timeout: TimeInterval = 20) {
         let header = projectHeader(project)
         XCTAssertTrue(header.waitForExistence(timeout: timeout), "no header for project \(project)")
@@ -334,16 +334,13 @@ class PercolatorUITestCase: XCTestCase {
         if !tab.isSelected { tab.click() }
     }
 
-    /// Opens the project's settings the way a person does (#892): select the project header, then Settings on its page.
-    /// The page's segments expose no ids (macOS 27): Settings is taken by title under `project-page-tabs`.
+    /// Opens the project's settings the way a person does (#1635): select the project header, then Settings on its Overview.
     func openProjectSettings(_ project: String = "demo", timeout: TimeInterval = 20) {
         openProjectPage(project, timeout: timeout)
         if !element("settings-surface").exists {
-            let tabs = element("project-page-tabs")
-            XCTAssertTrue(tabs.waitForExistence(timeout: 10), "the project page has no Overview / Settings switch")
-            var segment = tabs.radioButtons["Settings"]
-            if !segment.exists { segment = tabs.buttons["Settings"] }
-            segment.click()
+            let button = element("project-open-settings")
+            XCTAssertTrue(button.waitForExistence(timeout: 10), "Overview offers no Settings")
+            button.click()
         }
         XCTAssertTrue(element("settings-surface").waitForExistence(timeout: 10), "the project's settings didn't open")
     }

@@ -52,6 +52,16 @@ import PercolatorProtocol
         #expect(HostBrowser.recentProjectPath(projects: [high, low], sessions: sessions.reversed()) == "/p/b")
     }
 
+    /// #1635: the first start after the upgrade makes every project's workspace, the last one's newest.
+    @Test func aWorkspaceIsNoUseOfItsProject() {
+        let used = Self.project("a")
+        var untouched = Self.project("b")
+        let workspace = Self.session("w", in: untouched, at: 9)
+        untouched.workspaceSessionID = workspace.id
+        let sessions = [Self.session("s1", in: used, at: 5), workspace]
+        #expect(HostBrowser.recentProjectPath(projects: [used, untouched], sessions: sessions) == "/p/a")
+    }
+
     @Test func listsFoldersWithRepoConfigAndProjectFlags() throws {
         let tree = try makeTree()
         defer { tree.temp.remove() }

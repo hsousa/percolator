@@ -3,9 +3,8 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// A project's page (#892, ADR 0020): what the detail shows while the project header is selected. Overview (details,
-/// counts, defaults, New Session, archived history) or Settings, chosen in the toolbar (per window, `projectPageTabs`).
-/// Client-side: no daemon layout, fed by the project and the store's sessions.
+/// A project without a workspace (#892, ADR 0067: an older daemon, or one that couldn't be made): Overview or Settings,
+/// chosen in the toolbar (per window, `projectPageTabs`). With one, both are tabs of `SessionWorkspaceView`.
 struct ProjectPage: View {
     let project: Project
     let scene: SceneModel
@@ -40,8 +39,9 @@ struct ProjectPage: View {
     }
 }
 
-/// The Overview: header (tile, name, path · branch, New Session), counts and defaults, then the archived history.
-private struct ProjectOverview: View {
+/// The Overview: header (tile, name, path · branch, Settings, New Session), counts and defaults, the workspace's closed
+/// chats, then the archived history. Fed by the project and the store's sessions.
+struct ProjectOverview: View {
     let project: Project
     let scene: SceneModel
     let host: HostScope
@@ -62,6 +62,11 @@ private struct ProjectOverview: View {
                 LabeledContent("Defaults") { value(model.defaults, id: "project-defaults") }
             }
             MergeQueueOverview(project: project, scene: scene, host: host)
+            if !model.closedChats.isEmpty {
+                Section("Closed Chats") {
+                    ForEach(model.closedChats) { closedChat($0) }
+                }
+            }
             ArchivedHistorySection(rows: model.history, scene: scene, host: host, idPrefix: "project", title: "Archived Sessions")
         }
         .formStyle(.grouped)
@@ -96,6 +101,9 @@ private struct ProjectOverview: View {
                     .id(model.location)
             }
             Spacer()
+            Button("Settings", systemImage: "gearshape") { actions.showProjectSettings(project.id) }
+                .controlSize(.large)
+                .accessibilityIdentifier("project-open-settings")
             Button("New Session", systemImage: "plus") { scene.requestNewSession(in: project.id) }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
@@ -103,6 +111,25 @@ private struct ProjectOverview: View {
         }
         .padding(.vertical, Spacing.s)
     }
+
+    /// A chat closed in the workspace: Reopen brings its tab back with its conversation.
+    private func closedChat(_ chat: ProjectPageModel.ClosedChat) -> some View {
+        let provider = host.store.providerInfo(for: chat.provider)
+        let name = chat.name ?? ProviderDisplay.name(for: provider)
+        return LabeledContent {
+            Button("Reopen") {
+                guard let workspace = host.store.workspace(of: project.id) else { return }
+                Task { await actions.openAgentTab(chat.id, in: workspace) }
+            }
+            .controlSize(.small)
+            .help("Reopen \(name)")
+            .accessibilityIdentifier("project-reopen-chat-\(chat.id.description)")
+        } label: {
+            Text(verbatim: name).lineLimit(1).truncationMode(.tail)
+        }
+    }
+
+    private var actions: WorkspaceActions { WorkspaceActions(store: host.store, scene: scene) }
 
     /// Keyed by its text: a grouped Form's accessibility copy would otherwise keep the first value.
     private func value(_ text: String, id: String) -> some View {

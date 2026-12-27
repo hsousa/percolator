@@ -1,6 +1,6 @@
 # Mac app (`apps/mac`)
 
-Thin shell (ADR 0002): platform-free logic in Client/UI with package tests; here only AppKit and `AppModel` wiring. Dirs: `Sources`, `MenuBar` (target `PercolatorMenuBar`), `Shared` (app + helper), `UITests` (`UITests/AGENTS.md`). Daemon side: `packages/PercolatorCore/Sources/PercolatorCore/{Remote,MenuBar,Notifications,Simulators}/AGENTS.md`.
+Thin shell (ADR 0002): platform-free logic in Client/UI with package tests; here only AppKit and `AppModel` wiring. Daemon side: `packages/PercolatorCore/Sources/PercolatorCore/{Remote,MenuBar,Notifications,Simulators}/AGENTS.md`.
 
 `Percolator.xcodeproj` (ADR 0011): synced folders (new files: no edit), settings in `Config/*.xcconfig`. Read `docs/internals/mac-app.md` Project before editing project, xcconfigs or phases.
 
@@ -43,7 +43,7 @@ Read the matching section of `docs/internals/mac-app.md` before changing: bundle
 - New window/host/session notice: an item in `WindowNotices` (the one slot above the regions); never an own bar, inset or toolbar item. Rules: PercolatorUI Notices. Connection notice = mismatch drain only; connected drain/older daemon = `daemonRestart`.
 - Start daemon: never unregister a running job; `DaemonLauncher` repairs at most once per launch/Start Daemon.
 - Remove Project: `sessionBusy` re-asks (`afterBusy`); `StoreMembership` changes clean other windows' state.
-- `AgentTab` always passes `onFork`; New Session always sends explicit provider+account. Every "Set up X…" goes through `AppModel.openAgentsSettings`.
+- `AgentTab` always passes `onFork`, but in a project's workspace (`isProjectWorkspace`: a session-only command checks it); New Session always sends explicit provider+account. Every "Set up X…" goes through `AppModel.openAgentsSettings`.
 - Link clicks: `HostScope.linkOpener` → `LinkOpening.decide`; other `file:` links `LocalFileLink`.
 - Browser: no WKWebView; `BrowserBackend.kind(isLocal:)`; both tabs share `BrowserHostToolbar`. Web Inspector: `BrowserInspectorCommand` is the ONE title/enablement rule; pane follows `BrowserTab.inspector` only. Remote media never sends `browser.geometry`; copy → THIS Mac's pasteboard.
 - Issue on a page or link (#1617): `WorkItemActions` = the ONE action behind button, ⋯, commands and link menu; item drafts `SceneModel.workItemDrafts`, never `newSessionDrafts`.
@@ -55,7 +55,7 @@ Read the matching section of `docs/internals/mac-app.md` before changing: bundle
 - Agent reveal: `SceneSideEffects` → `SceneModel.reveal`; never raise/activate a window or switch its session.
 - No body reads `scene.state` (only `ScenePersistence`) or slot `snapshot` (but the open simulator popover): use `slots.status(for:)`, `scene.isSelected`, `SceneModel` cells. Workspace/panels/tab bars take `WorkspaceFacts`, no `Session` (only `SurfaceBody`); no `.id` on `AgentTab` (ADR 0016; `WorkspaceBodyRunTests`).
 - Palette panel: one per window; dismissed by Esc/⌘K/outside click, NEVER on losing key; keys via `PaletteKeys`, never `onKeyPress`. New Session/New Agent = palette only (`PaletteLauncher.newSessionPage`/`newAgentPage`), never a second palette.
-- Project page: project settings live only there; no project home.
+- A project shows its workspace (#1635): what the window shows = `scene.sessionOnScreen(in:)`, never `selectedSession(in:)` (nil for a project).
 - Session naming pane: edits only via `SessionNamingPaneModel.write(for:)`; built-ins `apple`/`cheapest` toggled, never removed.
 - An agent's tab closes only through `agent.close` (`WorkspaceActions.close`, ADR 0056); no agent is special and a session may have none.
 - Rename/Fork Session, Rename Agent = palette form pages (`scene.request*` → `PaletteLauncher.open*`), never a sheet.

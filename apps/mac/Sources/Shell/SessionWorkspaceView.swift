@@ -4,7 +4,7 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// A session's workspace: tab bar and main surface on top, a resizable bottom region, a side region, all driven
+/// A session's workspace, or a project's (#1635): tab bar and main surface on top, a resizable bottom region, a side region, all driven
 /// by the daemon's layout. Takes only what it shows (`WorkspaceFacts`, #634): an upsert that changes none of it (a
 /// context-usage tick) re-runs neither this body nor the tab bars; actions read the session from the store when they run.
 struct SessionWorkspaceView: View {
@@ -232,9 +232,9 @@ struct SessionWorkspaceView: View {
                                 let fraction = fraction(forDragY: cardTop(value.location.y), height: height)
                                 dragFraction = fraction
                                 guard let session = current else { return }
-                                Task { [id = session.id] in
+                                Task {
                                     let updated = await actions.setFraction(.bottom, fraction, in: session)
-                                    guard id == scene.selectedSessionID else { return } // switched away meanwhile
+                                    guard scene.shows(session) else { return } // switched away meanwhile
                                     // Keep the dragged size until the daemon's agrees; drop it if the change failed.
                                     dragFraction = Self.localFraction(
                                         drag: updated == nil ? nil : fraction,
@@ -305,9 +305,9 @@ struct SessionWorkspaceView: View {
     private func sendSideFraction(_ fraction: Double, animation: Animation? = nil) {
         withAnimation(animation) { sideDragFraction = fraction }
         guard let session = current else { return }
-        Task { [id = session.id] in
+        Task {
             let updated = await actions.setFraction(.side, fraction, in: session)
-            guard id == scene.selectedSessionID else { return }
+            guard scene.shows(session) else { return }
             sideDragFraction = Self.localFraction(
                 drag: updated == nil ? nil : fraction,
                 daemon: updated?.effectiveLayout.sideFraction ?? fraction

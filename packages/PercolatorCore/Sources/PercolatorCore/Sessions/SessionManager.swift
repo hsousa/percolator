@@ -289,6 +289,8 @@ public actor SessionManager {
         let beingRemoved = ProtocolError(code: .sessionBusy, message: "\(project.name) is being removed; add it again once it's gone")
         guard !removingProjects.contains(project.id) else { throw beingRemoved }
         if project.id == prototype.id { await restoreRememberedSettings(for: project, root: root, caseInsensitive: caseInsensitive) }
+        // After the restore, which may rename the project.
+        if await store.projectsWithoutWorkspace().contains(project.id) { await ensureWorkspaces(of: [project.id]) }
         // A removal may have been marked, or even committed, while the settings restore (or the store hop) suspended: re-check
         // both after the last suspension, so a removed or vanishing project is never handed back.
         guard let current = await store.project(project.id), !removingProjects.contains(project.id) else { throw beingRemoved }

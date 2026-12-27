@@ -187,7 +187,7 @@ actor GitStatusService {
         // A session still being created may not have its worktree yet; its next upsert starts the watch.
         guard session.status != .creating, watches[id] == nil else { return }
         guard let project = await store.project(session.projectID) else { return }
-        guard watches[id] == nil, !stopped else { return }
+        guard watches[id] == nil, !stopped, !isIdleWorkspace(session, of: project) else { return }
         let watch = Watch()
         watch.lane.set(lane(id))
         watches[id] = watch
@@ -318,9 +318,26 @@ actor GitStatusService {
     /// The sessions clients show now. One that becomes shown while its refresh waits runs it at once.
     func setVisible(_ shown: Set<SessionID>) {
         let before = Set(watches.keys.filter(isViewed))
+        let appeared = shown.subtracting(visible)
         visible = shown
         updateLanes()
         for id in watches.keys where !before.contains(id) && isViewed(id) { becameViewed(id) }
+        let unwatched = appeared.filter { watches[$0] == nil }
+        guard !unwatched.isEmpty else { return }
+        // Not awaited: starting a watch runs git, and the next change of what is shown must not wait for it.
+        Task { [weak self] in
+            for id in unwatched { await self?.startShown(id) }
+        }
+    }
+
+    private func startShown(_ id: SessionID) async {
+        if let session = await store.session(id) { await upserted(session) }
+    }
+
+    /// A project's workspace nobody uses or shows (#1635): every project has one, so it is followed only once a client shows
+    /// it or it holds an agent or a terminal. A watch once started stays.
+    private func isIdleWorkspace(_ session: Session, of project: Project) -> Bool {
+        project.isUnusedWorkspace(session) && !visible.contains(session.id)
     }
 
     /// Every watch's gate lane in line with whether its session is viewed (git already waiting moves with it).

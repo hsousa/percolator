@@ -30,8 +30,11 @@ public struct RenameSessionModel: Equatable, Sendable {
         }
     }
 
-    /// An archived session has nothing to rename, and the daemon refuses one whose workspace is missing.
-    public static func canRename(_ session: Session) -> Bool { session.status != .archived && session.status != .missing }
+    /// An archived session has nothing to rename; the daemon refuses one whose workspace is missing and a project's
+    /// workspace (its name is the project's).
+    public static func canRename(_ session: Session) -> Bool {
+        session.status != .archived && session.status != .missing && !session.isProjectWorkspace
+    }
 
     /// Only a worktree session on a branch (a root or detached one has none to rename).
     public var hasBranchField: Bool { initialBranch != nil }

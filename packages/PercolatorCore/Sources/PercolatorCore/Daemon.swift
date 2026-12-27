@@ -1087,6 +1087,8 @@ public final class Daemon: Sendable {
                 try await DemoSidebarSeed.apply(to: manager.store, host: hostID, folder: folder)
             }
             #endif
+            // Before the first Welcome, so a client never sees a project without its workspace (ADR 0067).
+            await manager.ensureProjectWorkspaces()
             await terminals.restoreAll()
             // Before the first Welcome: which agent CLIs this host has and can run, from the environment known now (never
             // waiting on the login shell; a capture that changes it publishes once it lands).

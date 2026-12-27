@@ -87,7 +87,8 @@ struct HostBrowser: Sendable {
     }
 
     /// The path of the listed project used last: the newest of its add date (`Project.createdAt`; `project.add` makes no
-    /// session, #893) and its sessions' creation (any status). Equal instants go to the greater id (a session's, else the
+    /// session of the person's, #893) and its sessions' creation (any status; never its workspace, which a daemon start can
+    /// make, #1635). Equal instants go to the greater id (a session's, else the
     /// project's). Nil when no listed project has either.
     static func recentProjectPath(projects: [Project], sessions: [Session]) -> String? {
         var best: (path: String, at: Date, id: String)?
@@ -95,11 +96,12 @@ struct HostBrowser: Sendable {
             if let current = best, at < current.at || (at == current.at && id < current.id) { return }
             best = (path, at, id)
         }
+        let workspaces = Set(projects.compactMap(\.workspaceSessionID))
         let paths = Dictionary(projects.map { ($0.id, $0.path) }, uniquingKeysWith: { first, _ in first })
         for project in projects {
             if let added = project.createdAt { consider(project.path, added, project.id.description) }
         }
-        for session in sessions {
+        for session in sessions where !workspaces.contains(session.id) {
             guard let path = paths[session.projectID] else { continue }
             consider(path, session.createdAt, session.id.description)
         }

@@ -544,7 +544,7 @@ private struct SceneSideEffects: View {
                 guard membership.isConnected else { return }
                 scene.projectsChanged(host.store.projects, sessions: host.store.sessions)
             }
-            .onChange(of: scene.selectedSessionID) { _, id in
+            .onChange(of: scene.sessionIDOnScreen(in: host.store)) { _, id in
                 // The connection change covers the first read; here only the newly selected session's project.
                 if let project = id.flatMap({ host.store.session($0)?.projectID }) {
                     Task { await host.trust.refresh(project) }
@@ -650,14 +650,14 @@ private struct SceneSideEffects: View {
     /// nothing while that host's state replaces its sessions.
     private var viewed: HostSession? {
         SceneModel.viewed(
-            active: appearsActive, host: host.ref, selected: scene.selectedSessionID,
+            active: appearsActive, host: host.ref, selected: scene.sessionIDOnScreen(in: host.store),
             hostState: HostStateModel(host.connection)
         )
     }
 
     /// What this window shows while it is on screen, active or not (#728).
     private var shownOnScreen: HostSession? {
-        SceneModel.viewed(active: onScreen, host: host.ref, selected: scene.selectedSessionID, hostState: HostStateModel(host.connection))
+        SceneModel.viewed(active: onScreen, host: host.ref, selected: scene.sessionIDOnScreen(in: host.store), hostState: HostStateModel(host.connection))
     }
 
     /// No pairing prompt, trust review, Add Host, alert or dialog (a presented person approval counts) up in this window.

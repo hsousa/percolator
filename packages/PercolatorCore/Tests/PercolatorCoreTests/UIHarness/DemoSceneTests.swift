@@ -33,7 +33,9 @@ import Testing
         #expect(groups == world.groups.map(\.name))
 
         // Sessions: names, the child under its parent, waiting asks, unread as the world says.
-        let byName = Dictionary(uniqueKeysWithValues: snapshot.sessions.map { ($0.name, $0) })
+        let workspaces = Set(snapshot.projects.compactMap(\.workspaceSessionID))
+        #expect(workspaces.count == snapshot.projects.count)
+        let byName = Dictionary(uniqueKeysWithValues: snapshot.sessions.filter { !workspaces.contains($0.id) }.map { ($0.name, $0) })
         #expect(Set(byName.keys) == Set(world.sessions.map(\.name)))
         let child = try #require(byName["Shame the Snooze Button"])
         #expect(child.parentID == byName["Raise the Honk Limit to 11"]?.id)

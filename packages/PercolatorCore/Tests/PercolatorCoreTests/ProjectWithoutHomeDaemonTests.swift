@@ -5,7 +5,7 @@ import PercolatorClient
 @testable import PercolatorCore
 
 /// ADR 0020 (#893) through a daemon start: state an older daemon left (a stored home with Home tabs, a project whose
-/// only session is archived) loads as it is; startup creates, adopts and renames nothing.
+/// only session is archived) loads as it is; startup adopts and renames nothing, and makes only each project's workspace.
 @Suite(.serialized, .timeLimit(.minutes(1))) struct ProjectWithoutHomeDaemonTests {
     @Test func startupKeepsAFormerHomeAsItIsAndRecreatesNothing() async throws {
         let temp = try TempDir()
@@ -41,7 +41,9 @@ import PercolatorClient
         defer { Task { await client.close() } }
 
         let sessions = welcome.snapshot.sessions
-        let ids: Set<SessionID> = Set(sessions.map(\.id))
+        let workspaces = Set(welcome.snapshot.projects.compactMap(\.workspaceSessionID))
+        #expect(workspaces.count == 2)
+        let ids: Set<SessionID> = Set(sessions.map(\.id)).subtracting(workspaces)
         #expect(ids == [home.id, archived.id])
         let former = try #require(sessions.first { $0.id == home.id })
         #expect(former.name == "former")

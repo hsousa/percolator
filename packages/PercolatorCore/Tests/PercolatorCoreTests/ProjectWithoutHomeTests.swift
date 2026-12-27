@@ -4,12 +4,12 @@ import PercolatorProtocol
 @testable import PercolatorCore
 @_spi(Testing) import PercolatorStore
 
-/// ADR 0020 (#893): a project has no home session. `project.add` makes none, nothing recreates one, every session is
-/// ordinary; an older `homeSessionID` is ignored and a stored `.home` tab is dropped on load.
+/// ADR 0020 (#893): a project has no home session. `project.add` makes none but its workspace (ADR 0067), nothing recreates
+/// one, every other session is ordinary; an older `homeSessionID` is ignored and a stored `.home` tab is dropped on load.
 @Suite(.timeLimit(.minutes(1))) struct ProjectWithoutHomeTests {
     /// The project's oldest live root session (what an older daemon made its home), else a new root session.
     static func formerHome(_ f: ManagerFixture, _ projectID: ProjectID) async throws -> Session {
-        let roots = await f.store.sessions(in: projectID).filter { $0.status != .archived && $0.workspace == .root }
+        let roots = await f.store.listedSessions(in: projectID).filter { $0.status != .archived && $0.workspace == .root }
         if let oldest = roots.min(by: { $0.createdAt < $1.createdAt }) { return oldest }
         return try await f.manager.createSession(SessionCreateParams(projectID: projectID, name: "former", workspace: .root)).session
     }
@@ -54,10 +54,10 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        #expect(await f.store.sessions(in: project.id).isEmpty)
+        #expect(await f.store.listedSessions(in: project.id).isEmpty)
         let again = try await f.manager.addProject(path: f.repo.path)
         #expect(again.id == project.id)
-        #expect(await f.store.sessions(in: project.id).isEmpty)
+        #expect(await f.store.listedSessions(in: project.id).isEmpty)
     }
 
     @Test func aPlainFolderProjectCreatesNoSession() async throws {
@@ -67,7 +67,7 @@ import PercolatorProtocol
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let project = try await f.manager.addProject(path: folder.path)
         #expect(project.isGitRepository == false)
-        #expect(await f.store.sessions(in: project.id).isEmpty)
+        #expect(await f.store.listedSessions(in: project.id).isEmpty)
     }
 
     @Test func settingTheDefaultAccountCreatesNoSession() async throws {
@@ -76,7 +76,7 @@ import PercolatorProtocol
         let work = try await f.accounts.create(label: "Work")
         let project = try await f.manager.addProject(path: f.repo.path)
         _ = try await f.manager.setProjectDefaultAccount(SetProjectAccountParams(projectID: project.id, accountID: work.id))
-        #expect(await f.store.sessions(in: project.id).isEmpty)
+        #expect(await f.store.listedSessions(in: project.id).isEmpty)
     }
 
     @Test func archivingTheLastSessionLeavesAnEmptyProjectAlsoAfterARestart() async throws {
@@ -86,10 +86,10 @@ import PercolatorProtocol
         let root = try await Self.formerHome(f, project.id)
         let archived = try await f.manager.archiveSession(SessionArchiveParams(sessionID: root.id, removeWorktree: false, force: false))
         #expect(archived.status == .archived)
-        #expect(await f.store.sessions(in: project.id).allSatisfy { $0.status == .archived })
+        #expect(await f.store.listedSessions(in: project.id).allSatisfy { $0.status == .archived })
         let store = try await reloaded(f)
         #expect(await store.project(project.id) != nil)
-        #expect(await store.sessions(in: project.id).allSatisfy { $0.status == .archived })
+        #expect(await store.listedSessions(in: project.id).allSatisfy { $0.status == .archived })
     }
 
     @Test func aFormerHomeRenamesAndAProjectRenameLeavesItsName() async throws {

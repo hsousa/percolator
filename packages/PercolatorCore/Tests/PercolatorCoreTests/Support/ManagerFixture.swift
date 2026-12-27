@@ -150,8 +150,9 @@ struct ManagerFixture {
     }
 
     /// Every session of every project (`addProject` makes none, #893).
+    /// Every session but the projects' workspaces (`listedSessions`).
     func allSessions() async -> [Session] {
-        await store.snapshot.sessions
+        await store.listedSessions()
     }
 
     /// Where a test serves the daemon (and what agents' MCP servers are told to reach, `make(mcp:)`).
@@ -174,6 +175,14 @@ struct ManagerFixture {
         claudeHome.appending(path: "projects", directoryHint: .isDirectory)
             .appending(path: ClaudeTranscripts.folderName(forWorkspace: repo), directoryHint: .isDirectory)
             .appending(path: "\(conversationID).jsonl")
+    }
+}
+
+extension StateStore {
+    /// The sessions besides each project's workspace, which every project has (#1635); `project` nil: all of them.
+    func listedSessions(in project: ProjectID? = nil) -> [Session] {
+        let workspaces = Set(projects.compactMap(\.workspaceSessionID))
+        return snapshot.sessions.filter { !workspaces.contains($0.id) && (project == nil || $0.projectID == project) }
     }
 }
 

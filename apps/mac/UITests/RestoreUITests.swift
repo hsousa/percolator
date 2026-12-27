@@ -158,6 +158,6 @@ final class RestoreUITests: PercolatorUITestCase {
         XCTAssertTrue(element("tab-diff").waitForExistence(timeout: 10))
         let (client, welcome) = try await daemon.connect()
         defer { Task { await client.close() } }
-        XCTAssertEqual(welcome.snapshot.sessions.first?.id, seed.sessions[0].id)
+        XCTAssertTrue(welcome.snapshot.sessions.contains { $0.id == seed.sessions[0].id }, "the session is gone")
     }
 }

@@ -145,7 +145,8 @@ public struct SidebarSessionRowView: View {
 /// the geometry says (`SidebarCollapsePlacement`: after the name while hovered or collapsed, or trailing, #977). Hovered,
 /// `+` (new session) shows, also while selected; collapsed, the count and worst-state dot (`rollup`) trail the name,
 /// the full wording in the tooltip and label ("7 · 2 need you"). `showsTrunk`: the tree's trunk leaves the tile's
-/// bottom (the project has session rows below). The tile is the same size in every state, so the name never moves. The
+/// bottom (the project has session rows below). `workspace`: the project's workspace (#1635), whose state shows at the
+/// trailing edge while it has one, after everything else, and in the tooltip and label. The tile is the same size in every state, so the name never moves. The
 /// name is the leaf element `project-header-<name>` (value = tint or `default`); the chevron (`project-collapse-<name>`)
 /// and `+` (`new-session-<name>`) are separate elements beside it.
 public struct SidebarProjectHeaderView: View {
@@ -153,6 +154,7 @@ public struct SidebarProjectHeaderView: View {
     private let icon: ProjectIcon
     private let iconImage: ProjectTileImage?
     private let tint: String?
+    private let workspace: SidebarRowContent?
     private let rollup: SidebarModel.Rollup?
     private let collapsed: Bool
     private let showsTrunk: Bool
@@ -169,7 +171,7 @@ public struct SidebarProjectHeaderView: View {
     /// `sessionTextInset(projectLeading:)`.
     public init(
         projectName: String, icon: ProjectIcon, iconImage: ProjectTileImage? = nil, tint: String?,
-        rollup: SidebarModel.Rollup? = nil, collapsed: Bool = false, showsTrunk: Bool = false, selected: Bool, hovering: Bool,
+        workspace: SidebarRowContent? = nil, rollup: SidebarModel.Rollup? = nil, collapsed: Bool = false, showsTrunk: Bool = false, selected: Bool, hovering: Bool,
         leadingPadding: CGFloat = SidebarMetrics.headerHorizontalPadding,
         onNewSession: (() -> Void)?, onToggleCollapse: (() -> Void)? = nil
     ) {
@@ -177,6 +179,7 @@ public struct SidebarProjectHeaderView: View {
         self.icon = icon
         self.iconImage = iconImage
         self.tint = tint
+        self.workspace = workspace
         self.rollup = rollup
         self.collapsed = collapsed
         self.showsTrunk = showsTrunk
@@ -191,7 +194,15 @@ public struct SidebarProjectHeaderView: View {
         onNewSession != nil && SidebarRowStyle.showsNewSession(hovering: hovering, selected: selected, always: geometry.alwaysShowsNewSession)
     }
     private var collapsedRollup: SidebarRollupStyle? { collapsed ? rollup.flatMap(SidebarRollupStyle.init) : nil }
-    private var content: SidebarRowContent { SidebarRowContent(name: projectName, glyph: .idle, hasAgent: false) }
+    /// The workspace's state; nil at rest.
+    var workspaceGlyph: SidebarModel.GlyphState? { workspace.map(\.displayGlyph).flatMap { $0 == .idle ? nil : $0 } }
+    /// The words of the row: the workspace's own while it has a state, never its folder's (every root session shares it).
+    private var content: SidebarRowContent {
+        guard workspaceGlyph != nil, var content = workspace else { return SidebarRowContent(name: projectName, glyph: .idle, hasAgent: false) }
+        content.name = projectName
+        (content.branch, content.kind, content.sharedWorkspace, content.childrenRollup) = (nil, nil, false, nil)
+        return content
+    }
 
     /// The name's accessibility element; the same whether or not `+` shows. A collapsed header adds the rollup wording.
     var leaf: SidebarRowLeaf {
@@ -207,7 +218,7 @@ public struct SidebarProjectHeaderView: View {
                 .sidebarAnchor(.tile)
             HStack(spacing: Spacing.xs) {
                 HeaderTitleLine(
-                    title: projectName, leaf: leaf, rollup: collapsedRollup, showsAccessory: showsNewSession,
+                    title: projectName, leaf: leaf, rollup: collapsedRollup, state: workspaceGlyph, showsAccessory: showsNewSession,
                     newSession: onNewSession != nil, showsEmptyMark: collapsed && collapsePlacement == .name
                 ) {
                     nameCollapseControl
@@ -243,6 +254,7 @@ public struct SidebarProjectHeaderView: View {
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsNewSession)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: collapsed)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: workspaceGlyph)
         .accessibilityElement(children: .contain)
     }
 
@@ -458,6 +470,8 @@ private struct HeaderTitleLine<Collapse: View, Accessory: View>: View {
     let title: String
     let leaf: SidebarRowLeaf
     let rollup: SidebarRollupStyle?
+    /// The workspace's state, at the edge; nil at rest.
+    let state: SidebarModel.GlyphState?
     let showsAccessory: Bool
     let newSession: Bool
     /// A collapsed header without a rollup still has something trailing: a dash.
@@ -483,10 +497,17 @@ private struct HeaderTitleLine<Collapse: View, Accessory: View>: View {
             }
             if let rollup {
                 SidebarRollupBadge(style: rollup).padding(.leading, Spacing.s).transition(.opacity)
-            } else if showsEmptyMark {
+            } else if showsEmptyMark, state == nil {
                 Text(verbatim: "–")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .padding(.leading, Spacing.s)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+            }
+            if let state {
+                StatusGlyph(state)
+                    .sidebarAnchor(.glyph)
                     .padding(.leading, Spacing.s)
                     .accessibilityHidden(true)
                     .transition(.opacity)

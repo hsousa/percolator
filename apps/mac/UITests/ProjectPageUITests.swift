@@ -1,8 +1,8 @@
 import PercolatorProtocol
 import XCTest
 
-/// The project page (#892, ADR 0020): selecting a project header shows it (Overview / Settings); New Session and
-/// archived Restore work from it; the root session is its own row under the header.
+/// A project's Overview and Settings tabs (#892, #1635): selecting a project header shows them; New Session and
+/// archived Restore work from Overview; the root session is its own row under the header.
 final class ProjectPageUITests: PercolatorUITestCase {
     /// What `id` shows: a grouped Form's accessibility copy carries a `Text` as its label or its value.
     private func shown(_ id: String) -> String {
@@ -72,9 +72,9 @@ final class ProjectPageUITests: PercolatorUITestCase {
         waitForWindowTitle("feature")
     }
 
-    /// Settings on the page are the project's settings form; the header menu's Project Settings… opens them directly,
-    /// and the page comes back on the part it showed last.
-    func testSettingsAreOnThePage() async throws {
+    /// Settings is a tab of the project's; the header menu's Project Settings… opens it directly, and the project comes
+    /// back on the tab it showed last.
+    func testSettingsAreATabOfTheProject() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
         openProjectSettings()
@@ -83,13 +83,13 @@ final class ProjectPageUITests: PercolatorUITestCase {
         selectRoot()
         waitForRootTitle()
         projectHeader().click()
-        XCTAssertTrue(element("settings-surface").waitForExistence(timeout: 10), "the page didn't come back on Settings")
+        XCTAssertTrue(element("settings-surface").waitForExistence(timeout: 10), "the project didn't come back on Settings")
 
         selectRoot()
         projectHeader().rightClick()
         let item = element("project-settings-demo")
         XCTAssertTrue(item.waitForExistence(timeout: 5))
         item.click()
-        XCTAssertTrue(element("settings-project-name").waitForExistence(timeout: 10), "Project Settings… didn't open the page's Settings")
+        XCTAssertTrue(element("settings-project-name").waitForExistence(timeout: 10), "Project Settings… didn't open the Settings tab")
     }
 }

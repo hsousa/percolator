@@ -312,7 +312,9 @@ final class SidebarGroupsUITests: PercolatorUITestCase {
         app.typeKey(.escape, modifierFlags: [])
         waitUntilGone("project-name-field")
         // #893: `project.rename` leaves the project's sessions' names alone.
-        let sessions = try await daemon.sessions()
+        // Its workspace is named after it (#1635).
+        let workspaces = try await daemon.projects().compactMap(\.workspaceSessionID)
+        let sessions = try await daemon.sessions().filter { !workspaces.contains($0.id) }
         XCTAssertFalse(sessions.contains { $0.name == "Alpha App" }, "a session was renamed with the project")
         // Still in the same place.
         waitForOrder(["zeta", "Alpha App", "mid"])

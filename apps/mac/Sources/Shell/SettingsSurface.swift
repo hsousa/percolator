@@ -3,18 +3,19 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// A stored Settings tab (#892): project settings moved to the project page, so it points there.
+/// A session's stored Settings tab (#892): project settings are a tab of the project's workspace, so it points there.
 struct SettingsSurface: View {
     let session: Session
     let scene: SceneModel
+    let store: DaemonStore
 
     var body: some View {
         ContentUnavailableView {
             Label("Settings Moved", systemImage: "gearshape")
         } description: {
-            Text("Project settings are on the project's page: select the project in the sidebar.")
+            Text("Project settings are a tab of the project: select the project in the sidebar.")
         } actions: {
-            Button("Open Project Settings") { scene.showProjectPage(session.projectID, tab: .settings) }
+            Button("Open Project Settings") { WorkspaceActions(store: store, scene: scene).showProjectSettings(session.projectID) }
                 .accessibilityIdentifier("settings-open-project-page")
         }
         .emptyStateFill()
@@ -23,7 +24,7 @@ struct SettingsSurface: View {
     }
 }
 
-/// The project page's Settings (#892): the project's settings form. Every change goes to the daemon and shows when its
+/// The project's Settings tab (#892, #1635): the project's settings form. Every change goes to the daemon and shows when its
 /// event or answer comes back; a refusal shows in the window's alert.
 struct ProjectSettingsForm: View {
     let project: Project

@@ -22,11 +22,12 @@ final class SettingsUITests: PercolatorUITestCase {
         waitForWindowTitle(name)
     }
 
-    func testTheProjectPageShowsTheProjectsSettings() async throws {
+    func testTheProjectsSettingsAreItsTab() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
         openProjectSettings()
-        XCTAssertFalse(element("tab-settings").exists, "the settings opened as a session tab")
+        XCTAssertTrue(element("tab-settings").waitForExistence(timeout: 10), "the settings are no tab")
+        XCTAssertFalse(element("project-page-tabs").exists, "the toolbar still has the Overview / Settings picker")
         XCTAssertTrue(element("settings-project-name").waitForExistence(timeout: 10))
         XCTAssertTrue(element("settings-project-edit").exists)
         XCTAssertTrue(element("settings-default-model").exists)

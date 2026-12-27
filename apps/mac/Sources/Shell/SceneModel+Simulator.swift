@@ -10,7 +10,7 @@ extension SceneModel {
         let sessions = Observations { [weak store] in store?.session(id) }
         simulatorWait = Task { [weak self] in
             for await session in sessions {
-                guard let self, !Task.isCancelled, selectedSessionID == id else { return }
+                guard let self, !Task.isCancelled, selectedSessionID == id || session.map(shows) == true else { return }
                 guard let session,
                       let tab = session.simulatorTabs?.first(where: { $0.udid?.caseInsensitiveCompare(udid) == .orderedSame })
                 else { continue }

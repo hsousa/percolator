@@ -38,12 +38,17 @@ struct TabBar: View {
         let bySurface = Dictionary(tabs.map { ($0.surface, $0) }, uniquingKeysWith: { first, _ in first })
         // Tabs are keyed by `TabDragID` (session + surface id) in the reorder, drag and drop containers alike, so a
         // drop from another session's tab bar never names this session's same-kind tab.
-        let payloads = surfaces.map { TabDragPayload(session: facts.sessionID, surface: $0) }
+        // A workspace's Overview (#1635) takes no part in any of them: it stays first.
+        let payloads = surfaces.filter { $0 != .overview }.map { TabDragPayload(session: facts.sessionID, surface: $0) }
         GeometryReader { geometry in
         let tabWidth = TabWidth.width(bar: geometry.size.width, count: surfaces.count, held: heldTabWidth)
         ScrollViewReader { proxy in
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 0) {
+                if let overview = bySurface[.overview] {
+                    tab(overview, isRegionFocused: isFocused, width: tabWidth)
+                        .id(TabDragID(session: facts.sessionID, surface: Surface.overview.id))
+                }
                 // Over the payloads themselves: the reorder container matches its items by `TabDragPayload` identity.
                 ForEach(payloads) { payload in
                     // The ZStack is load-bearing (#860): on macOS 27.0 a drag lift traps in SwiftUI ("Unexpected
@@ -208,7 +213,7 @@ struct TabBar: View {
             move: { region in move(surface, to: region) },
             rename: rename(surface),
             panelMenu: PanelTabMenu(surface: surface, sessionID: facts.sessionID, host: host, scene: scene),
-            isLoading: isLoading(surface)
+            isLoading: isLoading(surface), isFixed: surface == .overview
         )
         .modifier(TabDragSourceDim(scene: scene, surface: surface))
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: { [barFrames] in
@@ -299,13 +304,15 @@ struct TabItem: View {
     var panelMenu: PanelTabMenu?
     /// The spinner takes the icon's place (#1539).
     var isLoading = false
+    /// A workspace's Overview (#1635): never closes or moves.
+    var isFixed = false
 
     var body: some View {
         content
         .padding(.horizontal, Spacing.m + Self.capsuleInset.width)
         .frame(width: width, height: TabDropFrames.stripHeight - RegionCard.hairline)
         .background { look }
-        .overlay(alignment: .leading) { closeButton.padding(.leading, Self.closeInset) }
+        .overlay(alignment: .leading) { if !isFixed { closeButton.padding(.leading, Self.closeInset) } }
         .padding(.bottom, RegionCard.hairline)
         .coordinateSpace(.named(Self.space))
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: isHovered)
@@ -313,7 +320,7 @@ struct TabItem: View {
         .help(help)
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
-        .onMiddleClick(perform: clickClose)
+        .onMiddleClick { if !isFixed { clickClose() } }
         .contextMenu {
             if let panelMenu, !panelMenu.isEmpty {
                 if let refresh = panelMenu.refresh { Button("Refresh", action: refresh) }
@@ -335,7 +342,7 @@ struct TabItem: View {
                     .accessibilityIdentifier("tab-move-\(region.rawValue)")
             }
             if !moveTargets.isEmpty { Divider() }
-            Button("Close Tab", action: close)
+            if !isFixed { Button("Close Tab", action: close) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: presentation.programTitle ?? ""), isEnabled: presentation.programTitle != nil)
@@ -345,7 +352,7 @@ struct TabItem: View {
             isSelected && isRegionFocused ? String(localized: "Focused") : nil, presentation.stateText, isLoading: isLoading)))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(named: "Select Tab", select)
-        .accessibilityAction(named: "Close Tab", close)
+        .accessibilityActions { if !isFixed { Button("Close Tab", action: close) } }
     }
 
     /// The full title, with a terminal's program or an agent's state.
@@ -387,7 +394,7 @@ struct TabItem: View {
     private var content: some View {
         HStack(spacing: Spacing.s) {
             icon
-                .opacity(isHovered && isIconUnderClose ? 0 : 1)
+                .opacity(isHovered && isIconUnderClose && !isFixed ? 0 : 1)
                 .onGeometryChange(for: Bool.self) {
                     $0.frame(in: .named(Self.space)).minX < Self.closeInset + Self.closeSide
                 } action: { isIconUnderClose = $0 }

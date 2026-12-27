@@ -36,6 +36,13 @@ import Testing
         #expect(!tasks.isExited)
     }
 
+    /// A workspace's Overview (#1635) is no unsupported tab; another unknown kind is.
+    @Test func aWorkspacesOverviewHasItsName() {
+        let overview = TabPresentation(surface: .overview, session: Self.session())
+        #expect(overview.title == "Overview" && overview.symbol == "square.grid.2x2" && !overview.isExited)
+        #expect(TabPresentation(surface: .unknown(kind: "later", id: nil), session: Self.session()).title == "later")
+    }
+
     /// #1454, #1621: always the provider's mark, with the agent's own state beside it; a neighbour's never shows.
     @Test func anAgentsTabShowsItsMarkAndItsState() {
         var session = Self.session()

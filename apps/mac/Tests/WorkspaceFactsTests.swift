@@ -44,6 +44,17 @@ import Testing
         #expect(Self.facts(changed) == Self.facts(base))
     }
 
+    /// #1635: the window is the project's; Overview offers no region to move to.
+    @Test func aProjectsWorkspaceIsTitledAsTheProject() {
+        var session = Self.session()
+        session.git = GitSummary(branch: "main")
+        session.layout = SessionLayout(main: [.overview, .settings])
+        let facts = Self.facts(session)
+        #expect(facts.title == "demo" && facts.subtitle == "Project" && facts.branch == nil)
+        #expect(facts.tabs(in: .main).map(\.presentation.title) == ["Overview", "Settings"])
+        #expect(facts.tabs(in: .main).map(\.moveTargets) == [[], [.bottom, .side]])
+    }
+
     @Test func whatTheWorkspaceShowsChangesTheFacts() {
         let base = Self.facts(Self.session())
         var renamed = Self.session()

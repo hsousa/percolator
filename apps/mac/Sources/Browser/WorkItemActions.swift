@@ -46,9 +46,9 @@ import SwiftUI
     private func start(_ item: WorkItem) {
         guard let previews, let own = store.session(session) else { return }
         let tab = own.id, project = own.projectID
-        scene.workItemStarter.start(item, pageTitle: WorkItemStarter.pageTitle(of: item, in: own), previews: previews) { [weak scene] title in
+        scene.workItemStarter.start(item, pageTitle: WorkItemStarter.pageTitle(of: item, in: own), previews: previews) { [weak scene, store] title in
             // The person moved on while the title was looked up: nothing opens over what they do now.
-            guard let scene, scene.selectedSessionID == tab, !scene.hasOtherPresentation else { return }
+            guard let scene, scene.sessionIDOnScreen(in: store) == tab, !scene.hasOtherPresentation else { return }
             scene.requestNewSession(on: item, title: title, tabProject: project)
         }
     }

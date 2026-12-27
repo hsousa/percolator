@@ -53,6 +53,16 @@ import Testing
         #expect(frames.insertionSlot(pointerX: 742, surfaces: surfaces, source: .diff).before == surfaces[1])
     }
 
+    /// #1635: nothing lands before a workspace's Overview; alone, the slot is right after it.
+    @Test func noSlotIsBeforeOverview() {
+        let frames = Self.barFrames()
+        frames.set(CGRect(x: 702, y: 4, width: 60, height: 24), for: .overview)
+        frames.set(CGRect(x: 764, y: 4, width: 60, height: 24), for: .files)
+        #expect(frames.insertionSlot(pointerX: 701, surfaces: [.overview, .files], source: .diff).before == .files)
+        let alone = frames.insertionSlot(pointerX: 701, surfaces: [.overview], source: .diff)
+        #expect(alone.before == nil && alone.x == 762 + Spacing.xs / 2)
+    }
+
     /// B1: on the drag's own tab bar SwiftUI's reorder gap is the cue, so no line; nor without a tab bar target or pointer.
     @Test func noInsertionLineOnTheSourceStripOrOffTheStrip() {
         let frames = Self.barFrames()

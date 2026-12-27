@@ -1,0 +1,1 @@
+NEW: A project now has tabs and regions of its own: chats, terminals, browser, panels, files and diff beside its Overview and Settings, kept across restarts (#1635)

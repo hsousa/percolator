@@ -436,8 +436,14 @@ import PercolatorProtocol
         let project = try await f.manager.addProject(path: f.repo.path)
         let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root)).session
         var iterator = events.makeAsyncIterator()
-        // The project, then the session; `project.add` makes no session of its own (#893).
-        #expect(await iterator.next()?.event == .projectUpserted(project))
+        // The project, then with its workspace (#1635), the workspace, then the session.
+        let workspaceID = try #require(project.workspaceSessionID)
+        let workspace = try #require(await f.store.session(workspaceID))
+        var bare = project
+        bare.workspaceSessionID = nil
+        #expect(await iterator.next()?.event == .projectUpserted(bare))
+        #expect(await iterator.nextSkippingSidebar()?.event == .projectUpserted(project))
+        #expect(await iterator.nextSkippingSidebar()?.event == .sessionUpserted(workspace))
         #expect(await iterator.nextSkippingSidebar()?.event == .sessionUpserted(session))
     }
 

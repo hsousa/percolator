@@ -115,6 +115,8 @@ import Testing
     @Test func theCheckoutIsReadyAfterTheCopiesAndBeforeAnyCommand() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
+        // Its workspace is made (and ready) before the hook is set.
+        _ = try await f.manager.addProject(path: f.repo.path)
         let seen = Mutex<[String]>([])
         let store = f.store
         await f.manager.setCheckoutReady { session, project in

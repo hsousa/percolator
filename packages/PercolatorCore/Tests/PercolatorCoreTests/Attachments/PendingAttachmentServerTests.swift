@@ -56,7 +56,7 @@ import PercolatorProtocol
             return info
         }
 
-        func sessionCount() async -> Int { await f.store.sessions(in: project.id).count }
+        func sessionCount() async -> Int { await f.store.listedSessions(in: project.id).count }
     }
 
     static func code(_ response: Response) -> ProtocolError.Code? {

@@ -36,6 +36,14 @@ import Testing
         #expect(inputs.providerBlock == nil, "no list yet: nothing is blocked")
     }
 
+    @Test func aWorkspacesAgentSaysSo() {
+        let store = DaemonStore(connector: HostFixtures.NeverConnects())
+        var session = Self.session()
+        #expect(!Self.inputs(session, store: store).isProjectWorkspace)
+        session.layout = SessionLayout(main: [.overview, .agent(Self.agent)])
+        #expect(Self.inputs(session, store: store).isProjectWorkspace)
+    }
+
     @Test func anAgentBeingRemovedHasNeither() {
         let store = DaemonStore(connector: HostFixtures.NeverConnects())
         let inputs = Self.inputs(Self.session(agents: []), store: store)

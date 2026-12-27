@@ -117,13 +117,13 @@ actor SimulatorAbandonment {
         }
     }
 
-    /// Whether an unarchived session works in `worktree`.
+    /// Whether an unarchived session works in `worktree`; a project's unused workspace doesn't.
     private func isShared(_ worktree: String) async -> Bool {
         let snapshot = await parts.store.snapshot
         let projects = Dictionary(snapshot.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return await BlockingIO.runToCompletion {
             snapshot.sessions.contains { session in
-                guard session.status != .archived, let project = projects[session.projectID] else { return false }
+                guard session.status != .archived, let project = projects[session.projectID], !project.isUnusedWorkspace(session) else { return false }
                 return CheckoutEnvironment.checkout(session: session, project: project).worktree == worktree
             }
         }

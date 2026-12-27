@@ -64,8 +64,10 @@ public struct ProjectPageModel: Equatable, Sendable {
             .sorted { $0.id.description < $1.id.description }
             .lazy.compactMap { $0.git?.branch }.first
         location = branch.map { "\(project.path) · \($0)" } ?? project.path
-        liveCount = live.count { $0.id != project.workspaceSessionID }
-        needsYouCount = live.count { $0.firstPendingRequest != nil || landingApprovals.contains($0.id) }
+        // The project's own chats show on its row and their tabs.
+        let counted = live.filter { $0.id != project.workspaceSessionID }
+        liveCount = counted.count
+        needsYouCount = counted.count { $0.firstPendingRequest != nil || landingApprovals.contains($0.id) }
         if project.isGitRepository {
             let counts = project.worktreePool ?? WorktreePoolCounts(free: 0, held: 0)
             worktrees = String(localized: "\(counts.held) held · \(counts.free) free")

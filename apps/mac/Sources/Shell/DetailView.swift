@@ -8,14 +8,15 @@ struct DetailView: View {
     let host: HostScope
 
     var body: some View {
-        let session = scene.selectedSession(in: host.store)
+        let session = scene.sessionOnScreen(in: host.store)
         let project = scene.selectedProjectID.flatMap { id in host.store.projects.first { $0.id == id } }
         let detail = SceneModel.detail(
-            selected: scene.selectedSessionID, found: session != nil, connection: host.store.connection,
+            selected: session?.id ?? scene.selectedSessionID, found: session != nil, connection: host.store.connection,
             hostState: HostStateModel(host.connection), keepsBrowserPage: scene.holdsShownBrowserPage(in: session),
             project: scene.selectedProjectID, projectFound: project != nil
         )
-        if let session, detail == .session {
+        // A project's workspace is the same view as a session's (#1635); without one (an older daemon) its page shows.
+        if let session, detail == .session || detail == .project {
             // Follows the whole session (this body re-runs on every upsert of it); the workspace gets only what it
             // shows, so an upsert that changes none of that skips it (#634).
             SessionWorkspaceView(facts: WorkspaceFacts(session: session, projects: host.store.projects, providers: host.store.providers), scene: scene, host: host)

@@ -821,6 +821,8 @@ public actor StateStore {
         }
     }
 
+    func hasUnreadableWorkspace(_ id: ProjectID) -> Bool { unreadableWorkspaces[id] != nil }
+
     private func settle(_ what: String, _ save: () throws -> Void) {
         do { try save() } catch {
             Self.logger.error("Couldn't save \(what, privacy: .public): \(error.localizedDescription, privacy: .public)")

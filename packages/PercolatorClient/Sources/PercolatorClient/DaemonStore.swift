@@ -50,12 +50,14 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
             }
             let workspaces = Set(projects.compactMap(\.workspaceSessionID))
             if workspaces != workspaceIDs {
+                let moved = workspaceIDs.symmetricDifference(workspaces)
                 workspaceIDs = workspaces
+                applySessions(Dictionary(uniqueKeysWithValues: moved.compactMap { id in sessionStore[id].map { (id, mirrored($0)) } }))
                 recountSessions()
             }
         }
     }
-    /// The projects' workspaces (ADR 0067): left out of the running and live counts.
+    /// The projects' workspaces (ADR 0067): left out of the running and live counts; their layouts lead with Overview.
     @ObservationIgnored private var workspaceIDs: Set<SessionID> = []
     /// `projects` by id, rebuilt with every write (#627).
     @ObservationIgnored private var projectIndex: [ProjectID: Project] = [:]
@@ -375,7 +377,14 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         setSession(session)
     }
 
+    /// `session` as the store keeps and answers it: a workspace leads with Overview, no other session has it (#1635).
+    private func mirrored(_ session: Session) -> Session {
+        if workspaceIDs.contains(session.id) { return session.showingOverview() }
+        return session.isProjectWorkspace ? session.withoutOverview() : session
+    }
+
     func setSession(_ session: Session) {
+        let session = mirrored(session)
         applySessions([session.id: session])
         for agent in session.agents where !agentWaiters.isEmpty { agentWaiters.removeValue(forKey: agent.id)?(session) }
         if let listed = listWaiters.removeValue(forKey: session.id) { listed(session) }
@@ -392,7 +401,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     /// Replaces every session (a Welcome, a project's removal): only the ids that differ reach `applySessions`.
     private func setSessions(_ updated: [SessionID: Session]) {
         var changes: [SessionID: Session?] = [:]
-        for (id, session) in updated where sessionStore[id] != session { changes[id] = session }
+        for (id, session) in updated.mapValues(mirrored) where sessionStore[id] != session { changes[id] = session }
         for id in sessionStore.keys where updated[id] == nil { changes[id] = .some(nil) }
         applySessions(changes, replacingAll: true)
     }
@@ -904,7 +913,12 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         guard let link else { throw ClientError.connectionClosed }
         let response = try await link.request(request)
         if case .failure(let error) = response { throw cleansNames ? RemoteNames.clean(error) : error }
-        return cleansNames ? RemoteNames.clean(response) : response
+        return switch cleansNames ? RemoteNames.clean(response) : response {
+        case .session(let session): .session(mirrored(session))
+        case .sessionCreated(let created):
+            .sessionCreated(SessionCreated(session: mirrored(created.session), promptError: created.promptError, agentID: created.agentID))
+        case let other: other
+        }
     }
 
     /// `send` for a request the person waits on (#989): the link is checked beside it (`checkLink`), so a silently dead
@@ -1205,9 +1219,15 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         if pendingPairing?.id == id { pendingPairing = nil }
     }
 
-    /// Applies the ops as one atomic unit on the daemon (all or nothing).
+    /// Applies the ops as one atomic unit on the daemon (all or nothing). A workspace's are planned on the mirrored
+    /// layout, so they are sent without Overview; nothing left to ask sends nothing.
     @discardableResult
     public func applyLayout(_ ops: [LayoutOp], to session: SessionID) async throws -> Session {
+        var ops = ops
+        if workspaceIDs.contains(session) {
+            ops = LayoutOp.withoutOverview(ops)
+            if ops.isEmpty, let current = self.session(session) { return current }
+        }
         guard case .session(let updated) = try await send(.layoutApply(LayoutApplyParams(sessionID: session, ops: ops))) else { throw ClientError.unexpectedResponse }
         return updated
     }

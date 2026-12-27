@@ -266,12 +266,17 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         selections[session.id.description] = current
     }
 
+    /// Whether the window shows `session`'s tabs: it is selected, or is the workspace of the selected project.
+    public func shows(_ session: Session) -> Bool {
+        selectedSession == session.id || (selectedProject == session.projectID && session.isProjectWorkspace)
+    }
+
     /// Applies a `layout.revealed` (#67) from `host`'s store, `session` being that store's mirror of `reveal.sessionID`:
     /// only a window showing that host and session selects the tab, in the region its layout has it. Never touches focus,
     /// the shown host or session; a tab not in the layout (a race, an unknown kind) is ignored. True when it applied.
     @discardableResult
     public mutating func reveal(_ reveal: LayoutRevealParams, on host: HostRef, session: Session?) -> Bool {
-        guard (selectedHost ?? .local) == host, selectedSession == reveal.sessionID, let session, session.id == reveal.sessionID,
+        guard (selectedHost ?? .local) == host, let session, session.id == reveal.sessionID, shows(session),
               session.effectiveLayout.region(of: reveal.surface) != nil else { return false }
         select(reveal.surface, in: session)
         return true

@@ -27,6 +27,7 @@ private final class RecordingRunner: CommandRunning {
         var maxInFlight = 0
         var failing = false
         var duringRun: (@Sendable (_ arguments: [String], _ directory: String?) -> Void)?
+        var heldFolder: String?
     }
 
     private let state = Mutex(State())
@@ -45,6 +46,12 @@ private final class RecordingRunner: CommandRunning {
     var failing: Bool {
         get { state.withLock { $0.failing } }
         set { state.withLock { $0.failing = newValue } }
+    }
+
+    /// Calls in this folder wait until it is nil again.
+    var heldFolder: String? {
+        get { state.withLock { $0.heldFolder } }
+        set { state.withLock { $0.heldFolder = newValue } }
     }
 
     /// Called with each call's arguments and folder while it runs (before git starts).
@@ -77,6 +84,7 @@ private final class RecordingRunner: CommandRunning {
         }
         hook?(arguments, directory)
         if delay > .zero { try await Task.sleep(for: delay) }
+        while let directory, heldFolder == directory { try await Task.sleep(for: .milliseconds(5)) }
         if fail { throw Flake() }
         return try await base.run(
             executable, arguments: arguments, currentDirectory: currentDirectory, environment: environment, timeout: timeout, input: input
@@ -236,7 +244,7 @@ private struct Rig {
         defer { rig.f.temp.remove() }
         _ = try await rig.f.rootSession()
         await rig.service.start()
-        let live = await rig.f.store.snapshot.sessions.map(\.id)
+        let live = await rig.f.store.listedSessions().map(\.id)
         #expect(await eventually {
             var all = true
             for id in live where await rig.git(id) == nil { all = false }
@@ -322,7 +330,7 @@ private struct Rig {
         let (session, path) = try await rig.worktree(baseRef: "main")
         try GitFixture.write("build-out/\n", to: ".gitignore", in: path)
         await rig.service.start()
-        let live = await rig.f.store.snapshot.sessions.map(\.id)
+        let live = await rig.f.store.listedSessions().map(\.id)
         #expect(await waitFor {
             for id in live where await rig.git(id) == nil { return false }
             return true
@@ -365,7 +373,7 @@ private struct Rig {
         let (_, path) = try await rig.worktree(baseRef: "main")
         await rig.service.start()
         // Both sessions (the project's home and the worktree) through their first run, before any change.
-        let live = await rig.f.store.snapshot.sessions.map(\.id)
+        let live = await rig.f.store.listedSessions().map(\.id)
         #expect(await waitFor {
             for id in live where await rig.git(id) == nil { return false }
             return true
@@ -418,7 +426,7 @@ private struct Rig {
         // session's debounce started only after the advance (#472).
         let (session, path) = try await rig.worktree(baseRef: "main")
         await rig.service.start()
-        let live = await rig.f.store.snapshot.sessions.map(\.id)
+        let live = await rig.f.store.listedSessions().map(\.id)
         #expect(await waitFor {
             for id in live where await rig.git(id) == nil { return false }
             return true
@@ -541,7 +549,7 @@ private struct Rig {
         let rig = try await Rig.make(watching: EagerWatching())
         defer { rig.f.temp.remove() }
         _ = try await rig.f.rootSession()
-        let live = await rig.f.store.snapshot.sessions.count
+        let live = await rig.f.store.listedSessions().count
         await rig.service.start()
         #expect(await eventually { rig.runner.statusCalls >= live })
         try await Task.sleep(for: .milliseconds(500)) // well past the 50 ms debounce
@@ -620,7 +628,7 @@ private struct Rig {
         let rig = try await Rig.make(delay: .milliseconds(20))
         defer { rig.f.temp.remove() }
         for index in 0..<5 { _ = try await rig.f.rootSession(named: "s\(index)") }
-        let ids = await rig.f.store.snapshot.sessions.map(\.id)
+        let ids = await rig.f.store.listedSessions().map(\.id)
         #expect(ids.count == 5)
         await rig.service.start()
         #expect(await eventually {
@@ -640,7 +648,7 @@ private struct Rig {
         await rig.service.start()
         #expect(await eventually { await rig.git(session.id) != nil })
         // The first scan's run for every session (the home too) has landed.
-        let ids = await rig.f.store.snapshot.sessions.map(\.id)
+        let ids = await rig.f.store.listedSessions().map(\.id)
         #expect(await eventually { rig.runner.statusCalls >= ids.count })
         try await Task.sleep(for: .milliseconds(300))
 
@@ -750,7 +758,7 @@ private struct Rig {
     private func settled(_ rig: Rig) async throws -> (Session, URL) {
         let (session, path) = try await rig.worktree(baseRef: "main")
         await rig.service.start()
-        let live = await rig.f.store.snapshot.sessions.map(\.id)
+        let live = await rig.f.store.listedSessions().map(\.id)
         #expect(await waitFor {
             for id in live where await rig.git(id) == nil { return false }
             return true
@@ -805,6 +813,55 @@ private struct Rig {
         clock.advance(by: Self.slow)
         #expect(await waitFor { runs(rig, in: rig.f.repo, "status") == homeRuns + 1 })
         await rig.service.stop()
+    }
+
+    /// #1635: every project has a workspace, so one nobody uses costs no watch and no git.
+    @Test func anUnusedWorkspaceIsFollowedOnlyOnceShown() async throws {
+        let visibility = SessionVisibility()
+        let rig = try await Rig.make(unviewedInterval: Self.slow, visibility: visibility)
+        defer { rig.f.temp.remove() }
+        _ = try await settled(rig)
+        let project = try #require(await rig.f.store.projects.first)
+        let workspace = try #require(project.workspaceSessionID)
+        #expect(await rig.service.watchCount() == 1, "the worktree session's")
+        #expect(runs(rig, in: rig.f.repo, "status") == 0)
+        visibility.set([workspace], for: UUID())
+        #expect(await waitFor { await rig.git(workspace)?.branch == "main" })
+        #expect(await rig.service.watchCount() == 2)
+        await rig.service.stop()
+    }
+
+    /// Starting the workspace's watch runs git: a session shown next must not wait for it.
+    @Test func aWorkspaceStartingItsWatchHoldsUpNoOtherShownSession() async throws {
+        let visibility = SessionVisibility()
+        let rig = try await Rig.make(unviewedInterval: Self.slow, visibility: visibility)
+        defer { rig.f.temp.remove() }
+        let (session, _) = try await settled(rig)
+        let workspace = try #require(await rig.f.store.projects.first?.workspaceSessionID)
+        let window = UUID(), folder = rig.f.repo.standardizedFileURL.path
+        rig.runner.heldFolder = folder
+        visibility.set([workspace], for: window)
+        #expect(await waitFor { rig.runner.records.contains { $0.directory == folder && $0.end == nil } })
+        visibility.set([session.id], for: window)
+        #expect(await waitFor { await rig.service.isViewed(session.id) })
+        rig.runner.heldFolder = nil
+        await rig.service.stop()
+    }
+
+    @Test(arguments: [true, false])
+    func aWorkspaceIsFollowedFromItsFirstAgentOrTerminal(agent: Bool) async throws {
+        let rig = try await Rig.make(unviewedInterval: Self.slow, visibility: SessionVisibility())
+        defer { rig.f.temp.remove() }
+        _ = try await settled(rig)
+        let workspace = try #require(await rig.f.store.projects.first?.workspaceSessionID)
+        if agent {
+            _ = try await rig.f.manager.createAgent(AgentCreateParams(sessionID: workspace, prompt: "hi"))
+        } else {
+            _ = try await rig.f.manager.openTerminal(TerminalOpenParams(sessionID: workspace, preset: nil, cols: 80, rows: 24))
+        }
+        #expect(await waitFor { await rig.git(workspace)?.branch == "main" })
+        await rig.service.stop()
+        await rig.f.terminals.shutdown()
     }
 
     @Test func becomingViewedRunsAWaitingRefreshAtOnce() async throws {

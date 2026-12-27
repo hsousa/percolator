@@ -46,6 +46,26 @@ import Testing
         }
     }
 
+    /// #1635: the workspace's state is the last thing on the project's line, with or without the collapsed count and `+`,
+    /// and moves neither the name nor the row's height.
+    @Test func aWorkspacesStateSitsAtTheHeadersTrailingEdge() throws {
+        let rollup = SidebarModel.Rollup(count: 7, needYou: 2, worst: .question)
+        func header(_ glyph: SidebarModel.GlyphState, collapsed: Bool = false, hovering: Bool = false) -> SidebarProjectHeaderView {
+            SidebarProjectHeaderView(
+                projectName: "percolator", icon: .default, tint: nil, workspace: content(glyph: glyph), rollup: rollup,
+                collapsed: collapsed, selected: false, hovering: hovering, onNewSession: {}, onToggleCollapse: {}
+            )
+        }
+        let resting = try frames(header(.idle), width: 300)
+        #expect(resting[.glyph] == nil)
+        for header in [header(.waitingApproval), header(.waitingApproval, hovering: true), header(.waitingApproval, collapsed: true)] {
+            let parts = try frames(header, width: 300)
+            let glyph = try #require(parts[.glyph]), name = try #require(parts[.title])
+            #expect(abs(glyph.maxX - (300 - SidebarGeometry.mac.headerTrailingPadding)) < 0.5, "glyph \(glyph)")
+            #expect(name.minX == resting[.title]?.minX && abs(glyph.midY - name.midY) < 1, "glyph \(glyph) name \(name)")
+        }
+    }
+
     /// A session row is one line: its glyph is centred on the title line, the row is the row floor tall, and the title's x
     /// holds at every sidebar width.
     @Test(arguments: [220.0, 260.0, 400.0])

@@ -121,8 +121,8 @@ public struct SidebarModel: Equatable, Sendable {
         public let name: String
         /// The project's live sessions; archived ones are listed by the project page (`ProjectPageModel`).
         public let rows: [Row]
-        /// The project's workspace (ADR 0067), never one of `rows`: its state shows on the project's own line. Nil until it
-        /// is first opened.
+        /// The project's workspace (ADR 0067), never one of `rows`: its state shows on the project's own line. Nil on
+        /// an older daemon, or when it couldn't be made.
         public let workspace: Row?
         /// The section's group, nil for a top-level project.
         public let group: GroupRef?

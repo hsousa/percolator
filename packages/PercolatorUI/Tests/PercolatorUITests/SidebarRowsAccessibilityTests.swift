@@ -80,6 +80,33 @@ import Testing
         #expect(header(collapsed: false).leaf.note == nil)
     }
 
+    /// #1635: the project's line says what its workspace does, and nothing at rest.
+    @Test func aHeadersLeafSaysItsWorkspacesState() {
+        func header(_ workspace: SidebarRowContent?, collapsed: Bool = false) -> SidebarProjectHeaderView {
+            SidebarProjectHeaderView(
+                projectName: "percolator", icon: .default, tint: nil, workspace: workspace,
+                rollup: SidebarModel.Rollup(count: 7, needYou: 2, worst: .needsApproval), collapsed: collapsed, selected: false,
+                hovering: false, onNewSession: nil
+            )
+        }
+        var waiting = content(pending: approval)
+        waiting.sharedWorkspace = true
+        let text = label(header(waiting).leaf)
+        #expect(header(waiting).workspaceGlyph == .waitingApproval)
+        #expect(text.hasPrefix("percolator") && text.contains("Bash") && !text.contains("fix-login"), "\(text)")
+        #expect(!text.contains("uses this folder") && !text.contains("feat/login"), "\(text)")
+        #expect(header(waiting, collapsed: true).leaf.note == "7 · 2 need you", "the count stays")
+        let resting = SidebarRowContent(name: "percolator", glyph: .idle)
+        #expect(header(resting).workspaceGlyph == nil && header(resting).leaf == header(nil).leaf)
+        // Its builds and its landing count as a state, as in a session's row.
+        var building = resting
+        building.slot = SlotStatus(job: SlotJob(
+            id: "xcode:1", pool: "xcode", weight: 1, state: .running, position: nil, project: "p", worktree: "/w/a",
+            sessionID: SlotPresentationTests.mine, label: "swift test", command: "swift", enqueuedAt: started, admittedAt: started
+        ), phase: .running(since: started))
+        #expect(header(building).workspaceGlyph == .building)
+    }
+
     @Test(arguments: [false, true])
     func anAccountWorthNamingJoinsTheRowsLabel(needsAttention: Bool) {
         var content = content()

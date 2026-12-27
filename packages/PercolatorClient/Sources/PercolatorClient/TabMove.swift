@@ -6,12 +6,14 @@ public enum TabMove {
     /// Ops moving `surface` (open in any region of `layout`) to `region`, before `before` (nil = end).
     /// Same region → `TabReorder.ops`. Appends `.setCollapsed(region, false)` when the target is bottom/side and collapsed,
     /// then `TabClose.emptying(source)` when the move empties a bottom/side source (`TabClose.emptiedRegion`; main never).
-    /// [] when: surface not open in layout, `before == surface`, or same-region no-op.
+    /// [] when: surface not open in layout, `before == surface`, or same-region no-op. A workspace's Overview never moves,
+    /// and nothing goes before it: `before` it means right after it.
     public static func ops(
         moving surface: Surface, to region: LayoutRegion, before: Surface?, in layout: SessionLayout
     ) -> [LayoutOp] {
-        guard let source = layout.region(of: surface), before != surface else { return [] }
         let target = layout.surfaces(in: region)
+        let before = before == .overview ? target.drop { $0 != .overview }.dropFirst().first : before
+        guard surface != .overview, let source = layout.region(of: surface), before != surface else { return [] }
         if source == region {
             let ops = TabReorder.ops(moving: [surface.id], before: before?.id, in: region, surfaces: target)
             return isNoOp(ops, on: target) ? [] : ops
@@ -37,9 +39,9 @@ public enum TabMove {
 /// Plans closing a tab (close button, Close Tab, middle click) as one atomic `layout.apply` batch (#265).
 public enum TabClose {
     /// `.closeTab(surface)`, then `emptying(region)` when it is the only tab of a shown bottom/side region.
-    /// [] when `surface` is not open in `layout`.
+    /// [] when `surface` is not open in `layout`, or is a workspace's Overview.
     public static func ops(closing surface: Surface, in layout: SessionLayout) -> [LayoutOp] {
-        guard layout.region(of: surface) != nil else { return [] }
+        guard surface != .overview, layout.region(of: surface) != nil else { return [] }
         var ops: [LayoutOp] = [.closeTab(surface)]
         if let emptied = emptiedRegion(removing: surface, from: layout) { ops += emptying(emptied) }
         return ops

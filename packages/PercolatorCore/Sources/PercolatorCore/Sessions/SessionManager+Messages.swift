@@ -15,15 +15,19 @@ extension SessionManager {
 
     // MARK: List
 
-    /// `session.list` for `caller`: every live session on the host (not archived, missing or still being created), newest
-    /// activity first, each with its open agents (#1454; `agent` = the calling one). Metadata only; the caller's own children
+    /// `session.list` for `caller`: every live session on the host (not archived, missing or still being created; a project's
+    /// workspace only with an agent open, #1635), newest activity first, each with its open agents (#1454; `agent` = the calling one). Metadata only; the caller's own children
     /// also carry their git summary.
     public func listSessions(for caller: SessionID, agent: AgentID? = nil) async throws -> SessionDigests {
         guard await store.session(caller) != nil else { throw ProtocolError(code: .notFound, message: "No such session \(caller)") }
         var names: [ProjectID: String] = [:]
         var digests: [SessionDigest] = []
         let snapshot = await store.snapshot
-        let live = snapshot.sessions.filter { $0.status != .archived && $0.status != .missing && $0.status != .creating }
+        let workspaces = Set(snapshot.projects.compactMap(\.workspaceSessionID))
+        let live = snapshot.sessions.filter {
+            $0.status != .archived && $0.status != .missing && $0.status != .creating
+                && ($0.id == caller || !$0.agents.isEmpty || !workspaces.contains($0.id))
+        }
         for session in live.sorted(by: { ($0.lastActivityAt, $0.id.local) > ($1.lastActivityAt, $1.id.local) }) {
             if names[session.projectID] == nil { names[session.projectID] = await store.project(session.projectID)?.name ?? "" }
             let own = session.parentID == caller

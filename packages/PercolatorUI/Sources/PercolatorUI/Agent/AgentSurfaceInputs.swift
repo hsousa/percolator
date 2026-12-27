@@ -36,6 +36,8 @@ public struct AgentSurfaceInputs: Equatable, Sendable {
     /// project is unknown.
     public let workspaceRoot: String?
     public let isArchived: Bool
+    /// A project's workspace (#1635): no Archive, Rename or Fork.
+    public let isProjectWorkspace: Bool
 
     @MainActor
     public init(
@@ -49,6 +51,7 @@ public struct AgentSurfaceInputs: Equatable, Sendable {
         let project = store.projects.first { $0.id == session.projectID }
         self.activity = activity
         isArchived = session.status == .archived
+        isProjectWorkspace = session.isProjectWorkspace
         self.wantsFocus = wantsFocus
         self.hasSurfaceFocus = hasSurfaceFocus
         limitAccountName = LimitBannerModel.accountName(for: activity.limit, in: store.accounts)

@@ -51,7 +51,7 @@ private struct WindowNotices: View {
 
     /// The shown session's checkout (#1271: judged on its own workspace); nil while its host shows no content.
     private var trustScope: TrustScope? {
-        guard !HostStateModel(host.connection).replacesContent, let session = scene.selectedSession(in: host.store) else { return nil }
+        guard !HostStateModel(host.connection).replacesContent, let session = scene.sessionOnScreen(in: host.store) else { return nil }
         return TrustScope(projectID: session.projectID, sessionID: session.id)
     }
 

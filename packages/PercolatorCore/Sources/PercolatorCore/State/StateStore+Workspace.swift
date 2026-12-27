@@ -1,6 +1,14 @@
 import Foundation
 import PercolatorProtocol
 
+extension Project {
+    /// Whether `session` is this project's workspace with no agent or terminal (#1635): every project has one, so it alone
+    /// is no use of the project's folder.
+    func isUnusedWorkspace(_ session: Session) -> Bool {
+        workspaceSessionID == session.id && session.agents.isEmpty && session.terminals.isEmpty
+    }
+}
+
 /// Each project's workspace (#1634, ADR 0067).
 extension StateStore {
     /// The session `id`'s field names, else the one `make` builds, stored with the field in one transaction. Check and insert
@@ -13,6 +21,11 @@ extension StateStore {
         project.workspaceSessionID = session.id
         try commit(project, workspace: session, cause: "openWorkspace")
         return (session, true)
+    }
+
+    /// The projects to give a workspace, but one whose stored workspace this build can't read: it stays for the build that can.
+    func projectsWithoutWorkspace() -> [ProjectID] {
+        projects.filter { workspace(of: $0) == nil && !hasUnreadableWorkspace($0.id) }.map(\.id)
     }
 
     /// Renames the project and its workspace in one transaction. An unchanged name does nothing.

@@ -607,9 +607,11 @@ final class SceneModel {
     }
 
     /// The Overview / Settings choice of each project page in this window (#892); not restored (a page opens on Overview).
+    /// Only for a project without a workspace (`ProjectPage`).
     var projectPageTabs: [ProjectID: ProjectPageTab] = [:]
 
-    /// Shows `project`'s page on `tab` (Project Settings… opens it on Settings).
+    /// Shows `project`'s page on `tab`. `WorkspaceActions.showProjectSettings`/`showProjectOverview` are the ways in: they show
+    /// the workspace's tab where there is one.
     func showProjectPage(_ project: ProjectID, tab: ProjectPageTab = .overview) {
         projectPageTabs[project] = tab
         selectedProjectID = project
@@ -906,6 +908,19 @@ final class SceneModel {
         selectedSessionID.flatMap { store.session($0) }
     }
 
+    /// The session whose tabs this window shows: the selected one, else the selected project's workspace (#1635).
+    func sessionOnScreen(in store: DaemonStore) -> Session? { sessionIDOnScreen(in: store).flatMap { store.session($0) } }
+
+    /// `sessionOnScreen`'s id, whether the session is known yet or not; following it follows no session.
+    func sessionIDOnScreen(in store: DaemonStore) -> SessionID? {
+        selectedSessionID ?? selectedProjectID.flatMap { store.project($0)?.workspaceSessionID }
+    }
+
+    /// Whether this window shows `session`'s tabs, as `sessionOnScreen` picks it.
+    func shows(_ session: Session) -> Bool {
+        selectedSessionID == session.id || (selectedProjectID == session.projectID && session.isProjectWorkspace)
+    }
+
     /// Selects the next (`+1`) or previous (`-1`) tab in the main region, wrapping around.
     func cycleMainTab(_ step: Int, in session: Session) {
         let tabs = session.effectiveLayout.main
@@ -920,7 +935,7 @@ final class SceneModel {
         state.select(surface, in: session)
         state.setFocus(surface, in: session)
         // A tab already on screen, or one that takes no focus by itself (Files), would leave the keys in another region.
-        if session.id == selectedSessionID { regionFocus?.followFocus() }
+        if shows(session) { regionFocus?.followFocus() }
     }
 
     /// What `focusedSurface` remembers for `session`, unresolved: tells whether something claimed focus meanwhile.

@@ -1,9 +1,10 @@
 import Foundation
+import Synchronization
 import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-/// #1634 (ADR 0067): each project has at most one workspace, a `.root` session `Project.workspaceSessionID` names.
+/// #1634 (ADR 0067): each project has one workspace, a `.root` session `Project.workspaceSessionID` names.
 @Suite(.timeLimit(.minutes(1))) struct ProjectWorkspaceTests {
     private struct Rig {
         let f: ManagerFixture
@@ -18,6 +19,13 @@ import PercolatorProtocol
         return Rig(f: f, project: project, workspace: workspace)
     }
 
+    /// A project without a workspace: from before #1635, or one whose save failed.
+    private func bare(_ f: ManagerFixture) async throws -> Project {
+        try await f.store.addProject(at: f.repo.path) {
+            Project(id: ProjectID(host: ManagerFixture.host), name: "snout", path: f.repo.path, isGitRepository: true)
+        }
+    }
+
     private func reloaded(_ f: ManagerFixture) async throws -> StateStore {
         await f.store.flush()
         let store = StateStore(paths: f.paths, hub: EventHub())
@@ -27,6 +35,90 @@ import PercolatorProtocol
 
     private func refusal(_ body: () async throws -> some Any) async -> ProtocolError? {
         do { _ = try await body(); return nil } catch { return error as? ProtocolError }
+    }
+
+    // MARK: Every project has one
+
+    @Test func addingAProjectMakesItsWorkspaceOnce() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let id = try #require(project.workspaceSessionID)
+        #expect(await f.store.session(id)?.name == project.name)
+        #expect(try await f.manager.addProject(path: f.repo.path).workspaceSessionID == id)
+        #expect(await f.store.sessions(in: project.id).map(\.id) == [id])
+    }
+
+    /// A project from before #1635, or one whose workspace is gone.
+    @Test func startupGivesProjectsWithoutOneAWorkspaceAndAdoptsNothing() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await bare(f)
+        let root = try await f.rootSession(in: project.id, named: "mine")
+        await f.manager.ensureProjectWorkspaces()
+        let id = try #require(await f.store.project(project.id)?.workspaceSessionID)
+        #expect(id != root.id)
+        #expect(await f.store.session(root.id)?.name == "mine")
+        await f.manager.ensureProjectWorkspaces()
+        #expect(await f.store.sessions(in: project.id).count == 2)
+    }
+
+    /// The build that can read the row finds its workspace again: startup must not replace it.
+    @Test func startupLeavesAnUnreadableWorkspaceAlone() async throws {
+        let rig = try await rig()
+        defer { rig.f.temp.remove() }
+        await rig.f.store.flush()
+        try StateRows.editSession(rig.f.paths, rig.workspace.id) { $0["status"] = 7 }
+        let store = try await reloaded(rig.f)
+        #expect(await store.projectsWithoutWorkspace().isEmpty)
+    }
+
+    @Test func aProjectIsAddedEvenWhenItsWorkspaceCantBeSaved() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        try StateRows.failWrites(f.paths, of: "session")
+        let project = try await f.manager.addProject(path: f.repo.path)
+        #expect(project.workspaceSessionID == nil)
+        try StateRows.allowWrites(f.paths, of: "session")
+        await f.manager.ensureProjectWorkspaces()
+        #expect(await f.store.project(project.id)?.workspaceSessionID != nil)
+    }
+
+    /// The hook can take 5 s a project (`SimulatorServicesSync.prepare`).
+    @Test func neitherStartupNorAddWaitsForTheCheckoutToBeReady() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let (released, release) = AsyncStream<Void>.makeStream()
+        let ready = Mutex<[SessionID]>([])
+        await f.manager.setCheckoutReady { session, _ in
+            for await _ in released { break }
+            ready.withLock { $0.append(session.id) }
+        }
+        _ = try await bare(f)
+        await f.manager.ensureProjectWorkspaces()
+        let id = try #require(await f.store.projects.first?.workspaceSessionID)
+        #expect(ready.withLock { $0 }.isEmpty)
+        release.finish()
+        #expect(await waitFor { ready.withLock { $0 } == [id] })
+    }
+
+    @Test func anUnusedWorkspaceOwnsNoSimulatorOfTheProjectFolder() async throws {
+        let rig = try await rig()
+        defer { rig.f.temp.remove() }
+        let store = rig.f.store
+        let project = try #require(await store.project(rig.project.id))
+        let folder = CheckoutEnvironment.checkout(session: rig.workspace, project: project).worktree
+        func owner(_ sessions: [Session]) -> (project: String, session: String?)? {
+            RequestHandler.checkoutOwners(of: [folder], projects: [project], sessions: sessions)[folder]
+        }
+        #expect(owner([rig.workspace])?.project == project.name)
+        #expect(owner([rig.workspace])?.session == nil)
+        let root = try await rig.f.rootSession(in: project.id, named: "mine")
+        #expect(owner([rig.workspace, root])?.session == "mine")
+        #expect(owner([root, rig.workspace])?.session == "mine")
+        var second = root
+        second.name = "other"
+        #expect(owner([root, second])?.session == nil)
     }
 
     // MARK: Open
@@ -46,7 +138,7 @@ import PercolatorProtocol
     @Test func concurrentOpensGetTheSameSession() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let project = try await f.manager.addProject(path: f.repo.path)
+        let project = try await bare(f)
         let ids = try await withThrowingTaskGroup(of: SessionID.self) { group in
             for _ in 0 ..< 8 { group.addTask { try await f.manager.openProjectWorkspace(project.id).id } }
             return try await group.reduce(into: Set<SessionID>()) { $0.insert($1) }
@@ -58,7 +150,7 @@ import PercolatorProtocol
     @Test func theProjectIsPublishedBeforeItsWorkspace() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let project = try await f.manager.addProject(path: f.repo.path)
+        let project = try await bare(f)
         var events = f.hub.subscribe().makeAsyncIterator()
         let workspace = try await f.manager.openProjectWorkspace(project.id)
         var named = false
@@ -73,7 +165,7 @@ import PercolatorProtocol
     func aFailedSaveLeavesNeitherTheSessionNorTheField(table: String) async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let project = try await f.manager.addProject(path: f.repo.path)
+        let project = try await bare(f)
         await f.store.flush()
         try StateRows.failWrites(f.paths, of: table)
         #expect(await refusal { try await f.manager.openProjectWorkspace(project.id) }?.code == .internalError)
@@ -93,8 +185,9 @@ import PercolatorProtocol
         #expect(await refusal { try await rig.f.manager.openProjectWorkspace(rig.project.id) }?.code == .notFound)
         #expect(await rig.f.store.session(rig.workspace.id) == nil)
         #expect(try StateRows.sessions(rig.f.paths).isEmpty)
-        // Added again, the project starts without one.
-        #expect(try await rig.f.manager.addProject(path: rig.f.repo.path).workspaceSessionID == nil)
+        // Added again, the project gets a new one.
+        let again = try #require(try await rig.f.manager.addProject(path: rig.f.repo.path).workspaceSessionID)
+        #expect(again != rig.workspace.id)
     }
 
     @Test func anOpenDuringARemovalIsRefusedAndLeavesNoSession() async throws {
@@ -271,7 +364,9 @@ import PercolatorProtocol
         given.record(sessions, in: project)
         let workspaceCounts = given.changed(rig.workspace.id, to: rig.workspace), otherCounts = given.changed(other.id, to: nil)
         #expect(!workspaceCounts && otherCounts)
-        // An agent elsewhere can still message the workspace's.
+        // An agent elsewhere can message the workspace's, once it has one.
+        #expect(try await rig.f.manager.listSessions(for: other.id).sessions.map(\.id) == [other.id])
+        _ = try await rig.f.manager.createAgent(AgentCreateParams(sessionID: rig.workspace.id, prompt: "plan"))
         #expect(try await rig.f.manager.listSessions(for: other.id).sessions.map(\.id).contains(rig.workspace.id))
     }
 

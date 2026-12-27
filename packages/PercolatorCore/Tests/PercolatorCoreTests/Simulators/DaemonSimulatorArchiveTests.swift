@@ -110,6 +110,18 @@ private struct OneBootedSimctl: SimctlRunning {
         }
     }
 
+    /// #1635: the project's workspace shares the folder; only one in use keeps the device up.
+    @Test func aWorkspaceInUseKeepsTheDeviceUp() async throws {
+        try await run { rig in
+            let workspace = try #require(await rig.daemon.manager.store.project(rig.project)?.workspaceSessionID)
+            _ = try await rig.client.request(.terminalOpen(TerminalOpenParams(sessionID: workspace, preset: nil, cols: 80, rows: 24)))
+            try await rig.own()
+            try await rig.archive()
+            await rig.settle()
+            #expect(!rig.shutDown)
+        }
+    }
+
     @Test func removingTheProjectShutsDownTheDeviceItsSessionPinned() async throws {
         try await run { rig in
             try await rig.own()

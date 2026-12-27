@@ -99,7 +99,7 @@ import PercolatorClient
         #expect(error.code == .providerUnavailable)
         let (other, welcome) = try await DaemonClient.connect(socketPath: r.paths.socket, clientKind: .test)
         defer { Task { await other.close() } }
-        #expect(welcome.snapshot.sessions.isEmpty)
+        #expect(welcome.snapshot.sessions.map(\.id) == welcome.snapshot.projects.compactMap(\.workspaceSessionID), "no session was made")
     }
 
     /// A daemon started from a Codex account's terminal (an inherited `CODEX_HOME` under its accounts root) runs a

@@ -141,6 +141,9 @@ import Testing
         // The daemon refuses a session whose workspace is missing.
         #expect(!RenameSessionModel.canRename(session(status: .missing)))
         #expect(RenameSessionModel.canRename(session(status: .idle)))
+        var workspace = session(status: .idle)
+        workspace.layout = SessionLayout(main: [.overview])
+        #expect(!RenameSessionModel.canRename(workspace), "a project's workspace has the project's name")
         #expect(RenameSessionModel.canRename(session(status: .running)))
     }
 

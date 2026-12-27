@@ -117,7 +117,7 @@ import PercolatorProtocol
         ProjectPageModel(project: project, sessions: sessions, accounts: [], globalDefaults: [:], workspace: workspace, providerName: \.rawValue)
     }
 
-    @Test func thePageCountsItOnlyWhileItNeedsThePersonAndListsItsClosedChats() {
+    @Test func thePageNeverCountsItAndListsItsClosedChats() {
         var session = Self.workspaceSession(.waiting)
         session.closedAgents = ["one", "two"].map { name in
             var agent = Agent(id: AgentID(host: Fixtures.host, local: name), conversationID: nil, previousConversationIDs: [], provider: .codex)
@@ -125,7 +125,7 @@ import PercolatorProtocol
             return agent
         }
         let page = Self.page([session, Fixtures.session("a", in: Self.project)], workspace: session)
-        #expect(page.liveCount == 1 && page.needsYouCount == 1)
+        #expect(page.liveCount == 1 && page.needsYouCount == 0)
         #expect(page.closedChats.map(\.name) == ["two", "one"], "last closed first")
         #expect(page.closedChats.allSatisfy { $0.provider == .codex } && page.history.isEmpty)
         #expect(Self.page([], workspace: nil).closedChats.isEmpty)

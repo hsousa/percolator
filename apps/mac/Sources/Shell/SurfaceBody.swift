@@ -49,7 +49,11 @@ struct SurfaceBody: View {
         case .terminal(let id)?:
             terminal(id, in: session)
         case .settings?:
-            SettingsSurface(session: session, scene: scene).id(session.id)
+            if session.isProjectWorkspace, let project = host.store.project(session.projectID) {
+                ProjectSettingsForm(project: project, scene: scene, host: host).id(project.id)
+            } else {
+                SettingsSurface(session: session, scene: scene, store: host.store).id(session.id)
+            }
         case .tasks(let id)?:
             TasksTab(agentID: id, scene: scene, host: host).id(id)
         case .files?:
@@ -65,6 +69,10 @@ struct SurfaceBody: View {
             PreviewTab(tabID: id, session: session, scene: scene, host: host).id(id)
         case .panel(let id)?:
             PanelTabSurface(tabID: id, session: session, scene: scene, host: host).id(id)
+        case .unknown? where surface == .overview:
+            if let project = host.store.project(session.projectID) {
+                ProjectOverview(project: project, scene: scene, host: host).id(project.id)
+            }
         case .unknown(let kind, _, _)?:
             unsupported(kind)
         }
@@ -263,7 +271,7 @@ private struct AgentSurfaceHost: View, Equatable {
                 // A refusal (`turnActive`, …) throws into the composer, which shows it inline.
                 try await store.clearAgent(agentID)
             },
-            sessionHooks: sessionHooks(store: store, scene: scene, sessionID: sessionID, agentID: agentID),
+            sessionHooks: sessionHooks(store: store, scene: scene, sessionID: sessionID, agentID: agentID, isWorkspace: inputs.isProjectWorkspace),
             projectCommands: inputs.projectCommands,
             hostCommands: inputs.hostCommands,
             providerID: inputs.provider.rawValue,
@@ -282,7 +290,7 @@ private struct AgentSurfaceHost: View, Equatable {
             files: transcriptFiles,
             // Fork from Here (#147): the palette's Fork Session step asks for the workspace and name. The surface offers it
             // only for a provider that can fork.
-            onFork: { target in
+            onFork: inputs.isProjectWorkspace ? nil : { @MainActor @Sendable target in
                 // The session as it is when clicked (its current name pre-fills the step).
                 guard let current = store.session(sessionID),
                       let request = ForkRequest(session: current, agentID: agentID, target: target) else { return }
@@ -296,7 +304,7 @@ private struct AgentSurfaceHost: View, Equatable {
                 scene.requestNewSession(in: projectID, prompt: prompt)
             },
             // Archive asks only when something still runs, as the sidebar's does (#836).
-            onArchiveInstead: {
+            onArchiveInstead: inputs.isProjectWorkspace ? nil : {
                 guard let current = store.session(sessionID) else { return }
                 let actions = WorkspaceActions(store: store, scene: scene)
                 Task { await actions.requestArchive(current) }
@@ -308,7 +316,7 @@ private struct AgentSurfaceHost: View, Equatable {
             spawnApprovals: store.pendingSpawnPlans.filter { $0.sessionID == sessionID },
             onAnswerSpawn: { [weak store] pending, answer in try await store?.answerSpawnPlan(pending, answer) },
             // The session's work in the merge queue (#1592): its line, and the first approval as a card, person-only.
-            mergeQueue: mergeQueue(store: store, scene: scene, sessionID: sessionID, isArchived: inputs.isArchived),
+            mergeQueue: mergeQueue(store: store, scene: scene, sessionID: sessionID, offersArchive: !inputs.isArchived && !inputs.isProjectWorkspace),
             // A refused model (#814): the write goes to the layer it came from (`ModelProblemFix`), read when clicked.
             onFixModel: { action in
                 guard let current = store.session(sessionID), let agent = current.agents.first(where: { $0.id == agentID }),
@@ -335,7 +343,7 @@ private struct AgentSurfaceHost: View, Equatable {
         })
     }
 
-    private func mergeQueue(store: DaemonStore, scene: SceneModel, sessionID: SessionID, isArchived: Bool) -> AgentMergeQueue {
+    private func mergeQueue(store: DaemonStore, scene: SceneModel, sessionID: SessionID, offersArchive: Bool) -> AgentMergeQueue {
         guard store.supportsMergeQueue else { return AgentMergeQueue() }
         let actions = WorkspaceActions(store: store, scene: scene)
         // The session as it is when clicked; asks only what the daemon refuses, as every Archive (#836).
@@ -353,18 +361,18 @@ private struct AgentSurfaceHost: View, Equatable {
             },
             onRemove: { actions.removeFromMergeQueue($0) },
             onKeepSession: { landing in actions.mergeQueue { try await $0.setArchiveWhenLanded(landing.sessionID, false) } },
-            onShowQueue: { scene.showProjectPage($0.projectID) },
+            onShowQueue: { actions.showProjectOverview($0.projectID) },
             onLanding: { scene.mergeQueueLog = MergeQueueLogRequest($0, title: store.session(sessionID)?.name ?? "") },
-            onArchive: isArchived ? nil : archive
+            onArchive: offersArchive ? archive : nil
         )
     }
 
     /// `/archive`, `/rename`, `/diff` and `/fork` (#923): each reads the session as it is when run, like the other surface
     /// closures. Archive asks only when something still runs (#836); a bare `/rename` opens the palette's form; `/fork`
-    /// opens the fork step at the agent's latest forkable reply (the palette's Fork Session…).
-    private func sessionHooks(store: DaemonStore, scene: SceneModel, sessionID: SessionID, agentID: AgentID) -> SessionSlashHooks {
+    /// opens the fork step at the agent's latest forkable reply (the palette's Fork Session…). A project's workspace has only `/diff`.
+    private func sessionHooks(store: DaemonStore, scene: SceneModel, sessionID: SessionID, agentID: AgentID, isWorkspace: Bool) -> SessionSlashHooks {
         let scope = actions.host
-        return SessionSlashHooks(
+        var hooks = SessionSlashHooks(
             archive: {
                 guard let current = store.session(sessionID) else { return }
                 Task { await WorkspaceActions(store: store, scene: scene).requestArchive(current) }
@@ -386,6 +394,8 @@ private struct AgentSurfaceHost: View, Equatable {
                 else { throw SessionSlashError.nothingToFork }
                 scene.requestFork(request)
             })
+        if isWorkspace { (hooks.archive, hooks.rename, hooks.fork) = (nil, nil, nil) }
+        return hooks
     }
 
     /// The composer's attachments (#130): the window's draft for the agent (kept in `SceneModel`, outliving this tab: a

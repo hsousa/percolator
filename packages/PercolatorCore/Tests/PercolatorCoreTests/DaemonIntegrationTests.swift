@@ -40,6 +40,13 @@ import PercolatorClient
         #expect(await accounts.account(work.id) != nil)
     }
 
+    /// `project` as its add first publishes it, before its workspace (#1635).
+    private static func withoutWorkspace(_ project: Project) -> Project {
+        var bare = project
+        bare.workspaceSessionID = nil
+        return bare
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func clientsCreateSessionsAndSeeEachOthersEvents() async throws {
         let temp = try TempDir()
@@ -75,8 +82,13 @@ import PercolatorClient
         #expect(owned)
         #expect(FileManager.default.fileExists(atPath: path))
 
-        // The project arrives, with no session of its own (#893).
-        #expect(await bobEvents.next()?.event == .projectUpserted(project))
+        // The project arrives, then its workspace (#1635).
+        #expect(await bobEvents.next()?.event == .projectUpserted(Self.withoutWorkspace(project)))
+        #expect(await bobEvents.nextSkippingSidebarAndPoolCounts()?.event == .projectUpserted(project))
+        guard case let .sessionUpserted(workspace)? = await bobEvents.nextSkippingSidebarAndPoolCounts()?.event else {
+            Issue.record("expected the workspace"); return
+        }
+        #expect(workspace.id == project.workspaceSessionID)
         // #667: shown as `.creating` before its checkout, then the ready session.
         guard case let .sessionUpserted(creating)? = await bobEvents.nextSkippingSidebarAndPoolCounts()?.event else {
             Issue.record("expected the creating session"); return
@@ -523,15 +535,15 @@ import PercolatorClient
         }
         let (bob, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         defer { Task { await bob.close() } }
-        // project.upserted, then sidebar (the project); `project.add` makes no session (#893).
-        #expect(welcome.seq == start + 2)
+        // project.upserted, sidebar (the project), then its workspace's project.upserted and session.upserted (#1635).
+        #expect(welcome.seq == start + 4)
         #expect(welcome.snapshot.projects == [project])
 
         var bobEvents = bob.events.makeAsyncIterator()
         guard case let .sessionCreated(sessionCreated) = try await alice.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "s", workspace: .root))), case let session = sessionCreated.session else {
             Issue.record("expected session"); return
         }
-        #expect(await bobEvents.next() == SequencedEvent(seq: start + 3, event: .sessionUpserted(session)))
+        #expect(await bobEvents.next() == SequencedEvent(seq: start + 5, event: .sessionUpserted(session)))
         guard case .failure(let error) = try await bob.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test))) else {
             Issue.record("expected failure"); return
         }
@@ -707,9 +719,10 @@ import PercolatorClient
         var bobEvents = bob.events.makeAsyncIterator()
         guard case let .project(project) = try await alice.request(.projectAdd(ProjectAddParams(path: repo.path))) else { Issue.record("expected project"); return }
         let session = try await Self.createRootSession(alice, project: project)
-        _ = await bobEvents.next() // project.upserted
-        _ = await bobEvents.next() // sidebar (the project)
-        _ = await bobEvents.next() // session.upserted
+        // The project, its workspace, the session and what the sidebar makes of them.
+        while let event = await bobEvents.next()?.event {
+            if case .sessionUpserted(session) = event { break }
+        }
         _ = await bobEvents.next() // sidebar (the session)
 
         let updated = try await alice.applyLayout(.openTab(.diff, in: .main, at: nil), to: session.id)

@@ -281,7 +281,7 @@ import Testing
         await expectAccountError(.accountUnavailable) {
             try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "wt", workspace: .newWorktree(branch: nil, baseRef: nil)))
         }
-        #expect(await f.store.sessions(in: project.id).isEmpty)
+        #expect(await f.store.listedSessions(in: project.id).isEmpty)
         let entries = (try? FileManager.default.contentsOfDirectory(atPath: f.paths.worktreesRoot.path)) ?? []
         #expect(entries.isEmpty)
     }

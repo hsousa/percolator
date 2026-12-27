@@ -300,7 +300,7 @@ New action: declare ONLY in `MessageActions.actions(for:context:)` per `MessageK
 - Geometry: read `\.sidebarGeometry` (default `.mac`, iOS `.touch`), never a host-differing static metric (`ui.md` Sidebar geometry). Session rows ONE line (#894): provider/account/branch/shared/kind only in tooltip + label; header = tile + name (no home). Tree lines per row: List rows take NO vertical inset, or the trunk breaks. Rows hold and show no git changes (#589).
 - Hover (Mac): list rows never fill (selection is the only row background); they reveal hidden controls, chevron after the name, `+` trailing. Every separate control gets `sidebarHoverCircle()`; a group's chevron is part of its name's button, so none. Buttons outside the List (host, spaces) fill grey.
 - Header `+` = `SidebarAddIcon`, `.plain`; project/group rows share the trailing padding.
-- Draw `SidebarRowContent.displayGlyph`, never `glyph` (#924: build/queue = UI layer; priority in `ui.md`). No activity icons at the trailing edge.
+- Draw `SidebarRowContent.displayGlyph`, never `glyph` (#924: build/queue = UI layer; priority in `ui.md`). No activity icons at the trailing edge, but a project header's workspace state (#1635).
 - Hierarchy (#704): nesting/rollup/detach rules pure in Client (`SidebarModel`, `DetachConfirmation`); ids: same doc.
 - Organize (#509): drop/reorder/group rules both apps share = `Sidebar/Organize/`; hosts keep only gestures. Read `ui.md` Sidebar organize before changing them.
 - Spinner = CA rotation (`GlyphSpinnerArc`, #641), never per-frame SwiftUI.

@@ -58,11 +58,20 @@ private func sidebarAccount(for session: Session, store: DaemonStore) -> Sidebar
     ) { ProviderDisplay.name(for: store.providerInfo(for: $0)) }
 }
 
+/// The project's workspace as its header shows it (#1635); nil without one.
+@MainActor
+private func workspaceContent(of section: SidebarModel.ProjectSection, store: DaemonStore, slots: SlotQueue) -> SidebarRowContent? {
+    section.workspace.map { row in
+        SidebarRowInputs.content(for: row, session: store.session(row.id), slot: slots.status(for: row.id), landing: store.queuedLanding(of: row.id))
+    }
+}
+
 /// A project header in its own view: it owns the hover state (so a pointer entering or leaving re-runs only this view,
 /// not the List body). Selecting it shows the project page (#892). The menu and popover are the sidebar's.
 private struct SidebarProjectHeader<Menu: View, PopoverContent: View>: View {
     let section: SidebarModel.ProjectSection
     let store: DaemonStore
+    let slots: SlotQueue
     let icons: ProjectIconCache
     /// Read here (`isSelected`), never by the List body: a selection change re-runs only the two headers it touches.
     let scene: SceneModel
@@ -80,6 +89,7 @@ private struct SidebarProjectHeader<Menu: View, PopoverContent: View>: View {
         SidebarProjectHeaderView(
             projectName: section.name, icon: icon, iconImage: iconData.map { ProjectTileImage(project: section.id, data: $0) },
             tint: ProjectTint.shown(project?.settings),
+            workspace: workspaceContent(of: section, store: store, slots: slots),
             rollup: section.rollup,
             collapsed: section.isCollapsed,
             showsTrunk: !section.isCollapsed && !section.rows.isEmpty,
@@ -613,7 +623,8 @@ struct SidebarView: View {
             let iconData: Data? = if case .image(let token) = icon { host.projectIcons.image(for: section.id, token: token) } else { nil }
             let view = SidebarProjectHeaderView(
                 projectName: section.name, icon: icon, iconImage: iconData.map { ProjectTileImage(project: section.id, data: $0) },
-                tint: ProjectTint.shown(project?.settings), rollup: section.rollup, collapsed: section.isCollapsed,
+                tint: ProjectTint.shown(project?.settings), workspace: workspaceContent(of: section, store: store, slots: host.slots),
+                rollup: section.rollup, collapsed: section.isCollapsed,
                 showsTrunk: false, selected: false, hovering: false,
                 leadingPadding: SidebarMetrics.headerHorizontalPadding, onNewSession: nil
             )
@@ -764,7 +775,7 @@ struct SidebarView: View {
     /// Tile and name (the home is its own row, #892); it sets `project-header-<name>` and `new-session-<name>` itself.
     private func header(_ section: SidebarModel.ProjectSection) -> some View {
         SidebarProjectHeader(
-            section: section, store: host.store, icons: host.projectIcons, scene: scene,
+            section: section, store: host.store, slots: host.slots, icons: host.projectIcons, scene: scene,
             onNewSession: { scene.requestNewSession(in: section.id) },
             onToggleCollapse: { setProject(section.id, collapsed: !section.isCollapsed) },
             showsPopover: editorBinding(section.id),
@@ -824,7 +835,7 @@ struct SidebarView: View {
         Divider()
         moveToGroupMenu(section.id, layout: store.sidebar)
         moveToSpaceMenu(.project(section.id))
-        Button("Project Settings…") { scene.showProjectPage(section.id, tab: .settings) }
+        Button("Project Settings…") { WorkspaceActions(store: host.store, scene: scene).showProjectSettings(section.id) }
             .accessibilityIdentifier("project-settings-\(section.name)")
         if let project, AccountPickerModel.offersChoice(
             accounts: ProviderAccounts.accounts(for: ProviderAccounts.provider(of: project), in: store.accounts),
@@ -982,19 +993,5 @@ struct SidebarView: View {
 
     private func editorBinding(_ id: ProjectID) -> Binding<Bool> {
         Binding(get: { scene.editingProject == id }, set: { if !$0 { scene.editingProject = nil } })
-    }
-}
-
-/// Scrolled rows fade out under the toolbar (#1560), in the strip the list is lifted by, where nothing is at rest: the
-/// chrome has no bar there to scroll under, and they would run through the window's buttons.
-private struct SidebarFade: View {
-    private static let height: CGFloat = 8
-
-    var body: some View {
-        VStack(spacing: 0) {
-            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Self.height)
-            Color.black
-        }
-        .ignoresSafeArea(edges: .bottom)
     }
 }

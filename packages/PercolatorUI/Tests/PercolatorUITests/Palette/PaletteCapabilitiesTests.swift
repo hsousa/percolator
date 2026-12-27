@@ -33,6 +33,17 @@ import Testing
         #expect(row.actions.dropFirst().first?.id == "new-terminal", "⌘↵ moves to the next action")
     }
 
+    /// #1635: a project's workspace is never archived, renamed or forked; what acts on its tabs and folder stays.
+    @Test func aProjectsWorkspaceHasNoSessionOnlyAction() throws {
+        actions.forkable = [SessionID(host: F.localID, local: "s1")]
+        #expect(try Set(["archive", "rename", "fork"]).isSubset(of: session(.all).actions.map(\.id)))
+        source.sessions[.local]?[0].layout = SessionLayout(main: [.overview])
+        let rows = CurrentSessionPalettePlugin(source: source, actions: actions)
+            .items(in: F.context(session: SessionID(host: F.localID, local: "s1"))).map(\.id)
+        #expect(!rows.isEmpty && Set(rows).isDisjoint(with: ["this-session:archive", "this-session:rename", "this-session:fork"]))
+        #expect(rows.contains("this-session:new-terminal") && rows.contains("this-session:copy-path"))
+    }
+
     @Test func withoutFinderNoRowRevealsInIt() throws {
         let row = try session(.all.subtracting(.revealInFinder))
         #expect(row.action("reveal") == nil)

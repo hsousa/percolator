@@ -34,7 +34,7 @@ import SwiftUI
             let context = PaletteContext(
                 windowHost: windowHost,
                 hosts: hosts.contains { $0.ref == windowHost } ? hosts : [PaletteHost(ref: windowHost, name: "")] + hosts,
-                session: scene.selectedSessionID, agent: target.actions?.focusedAgent,
+                session: target.actions.flatMap { scene.sessionIDOnScreen(in: $0.store) }, agent: target.actions?.focusedAgent,
                 project: target.actions?.currentProject, destination: destination)
             let testing = app.options.isUITesting
             var recents = testing ? testRecents : PaletteRecents(data: UserDefaults.standard.data(forKey: recentsKey))

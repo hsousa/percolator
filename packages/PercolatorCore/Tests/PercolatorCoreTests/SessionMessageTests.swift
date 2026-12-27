@@ -326,7 +326,7 @@ import PercolatorProtocol
             $0.agents[0].outcome = SessionOutcome(state: .done, summary: "fixed", at: ManagerFixture.now)
         }
         let digests = try await rig.f.manager.listSessions(for: rig.sender.id).sessions
-        #expect(Set(digests.map(\.name)) == ["epic", "fix-a"])
+        #expect(Set(digests.map(\.name)) == ["epic", "fix-a"], "nor the project's workspace, with no agent to message")
         let child = try #require(digests.first { $0.name == "fix-a" })
         #expect(child.isChild == true && child.git?.additions == 3 && child.outcome?.summary == "fixed")
         #expect(child.projectName == (await rig.f.store.project(rig.sender.projectID)?.name))

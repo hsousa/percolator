@@ -62,7 +62,7 @@ Keyboard (Full Keyboard Access): `TranscriptTableView` is the key view and hands
 - Provider facts only via `DaemonStore.providerInfo(for:)` + `ProviderInfo.effective(_:)`. New provider-specific UI: capability flag on `ProviderInfo` (wire addition), gate in UI, fallback for nil; never branch on provider id.
 
 ## Sidebar
-- Rows take `SidebarRowContent`/`SidebarModel.Row`, never the store. Style/wording pure; selection never changes colours. Geometry from `\.sidebarGeometry`. Session rows ONE line; List rows take NO vertical inset (breaks tree trunk). Draw `displayGlyph`, never `glyph`; no activity icons at the trailing edge; rows hold and show no git changes. Spinner = CA rotation (`GlyphSpinnerArc`), never per-frame SwiftUI. Nesting/rollup/detach rules pure in Client (`SidebarModel`).
+- Rows take `SidebarRowContent`/`SidebarModel.Row`, never the store. Style/wording pure; selection never recolours. Geometry from `\.sidebarGeometry`. Session rows ONE line; List rows take NO vertical inset (breaks tree trunk). Draw `displayGlyph`, never `glyph`; no activity icons at the trailing edge (project header: workspace's); rows hold and show no git changes. Spinner = CA rotation (`GlyphSpinnerArc`). Nesting/rollup/detach rules pure in Client (`SidebarModel`).
 - A11y: `SidebarRowLeaf` always `.ignore` with combined label/id/value/help; controls are siblings. `ProjectTile(accessibilityID:)` value element must be `.isStaticText`. Never `NSCache` for tile images.
 - Organize rules shared = `Sidebar/Organize/` (hosts keep only gestures); read `ui.md` Sidebar organize / Sidebar geometry before changing.
 

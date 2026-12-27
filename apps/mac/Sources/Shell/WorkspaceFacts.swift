@@ -17,7 +17,8 @@ struct WorkspaceFacts: Equatable {
     let sessionID: SessionID
     let projectID: ProjectID
     let layout: SessionLayout
-    /// The window's title and subtitle: the session, then `<project> · <branch>` (read by accessibility, not drawn).
+    /// The window's title and subtitle: the session, then `<project> · <branch>` (read by accessibility, not drawn); a
+    /// workspace's: the project, then "Project".
     let title: String
     let subtitle: String
     /// The worktree's branch, drawn under the toolbar title (#1511); nil for a root session or a detached HEAD.
@@ -37,7 +38,9 @@ struct WorkspaceFacts: Equatable {
         branch = SettingsModel.branch(of: session)
         projectIcon = PercolatorUI.ProjectIcon(resolved: project?.settings?.effectiveIcon)
         projectTint = ProjectTint.shown(project?.settings)
-        if let project {
+        if let project, session.isProjectWorkspace {
+            (title, subtitle) = (project.name, String(localized: "Project"))
+        } else if let project {
             let model = SettingsModel(session: session, project: project)
             (title, subtitle) = (model.title, model.subtitle)
         } else {

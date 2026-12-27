@@ -152,9 +152,10 @@ import SwiftUI
     }
 
     /// The latest forkable reply of the session's focused (else default) agent, from the conversation already loaded
-    /// (a warm one: the window's own agent always is); nil when the provider can't fork or no reply ended a turn yet.
+    /// (a warm one: the window's own agent always is); nil when the provider can't fork, no reply ended a turn yet
+    /// or it is a project's workspace.
     private func forkRequest(for session: Session, on host: HostRef) -> ForkRequest? {
-        guard let scope = app.scope(for: host), let scene else { return nil }
+        guard let scope = app.scope(for: host), let scene, !session.isProjectWorkspace else { return nil }
         guard let agent = ForkPoint.agent(of: session, focus: scene.focusedSurface(in: session)), let loaded = scope.agentSessions.existing(agent.id) else { return nil }
         return ForkPoint.request(
             session: session, agent: agent, conversation: loaded.conversation, provider: scope.store.providerInfo(for: agent.resolvedProvider))
@@ -206,10 +207,10 @@ import SwiftUI
         }
     }
 
-    /// The project page's Settings (#892).
+    /// The project's Settings tab (#1635).
     func openProjectSettings(of project: ProjectID, on host: HostRef) {
-        guard let (scene, _) = workspace(on: host) else { return }
-        scene.showProjectPage(project, tab: .settings)
+        guard let (_, actions) = workspace(on: host) else { return }
+        actions.showProjectSettings(project)
     }
 
     func archive(session: SessionID, on host: HostRef) {

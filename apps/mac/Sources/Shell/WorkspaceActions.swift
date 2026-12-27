@@ -38,6 +38,19 @@ struct WorkspaceActions {
         await openSingleton(.files, in: session, region: region)
     }
 
+    /// Shows `project` on its Settings tab (#1635), opening it; without a workspace (an older daemon), on its page's Settings.
+    func showProjectSettings(_ project: ProjectID) {
+        guard let workspace = store.workspace(of: project) else { return scene.showProjectPage(project, tab: .settings) }
+        scene.selectedProjectID = project
+        Task { await openSingleton(.settings, in: workspace) }
+    }
+
+    /// Shows `project` on its Overview.
+    func showProjectOverview(_ project: ProjectID) {
+        scene.showProjectPage(project)
+        if let workspace = store.workspace(of: project) { scene.select(.overview, in: workspace) }
+    }
+
     /// Opens a browser tab (`browser.open`; empty `url`: a new tab), or the session's tab already on `url`, where the daemon
     /// puts it (`SessionLayout.openingRegion`: `region`, else beside the session's browser tabs, else side), and selects and
     /// focuses it. A refusal shows in the window's alert.

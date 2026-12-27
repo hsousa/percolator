@@ -125,11 +125,12 @@ final class TabBarFrames {
     }
 
     /// The one slot rule: where a tab dropped at `pointerX` (workspace) lands among `surfaces` (midpoints over the live
-    /// tab frames, `TabDropPresentation.insertionSlot`).
+    /// tab frames, `TabDropPresentation.insertionSlot`); never before a workspace's Overview.
     func insertionSlot(pointerX: CGFloat, surfaces: [Surface], source: Surface) -> TabInsertionSlot {
-        let tabs = surfaces.compactMap { surface in self.tabs[surface].map { (surface, $0) } }
+        let tabs = surfaces.filter { $0 != .overview }.compactMap { surface in self.tabs[surface].map { (surface, $0) } }
+        let overview = surfaces.contains(.overview) ? self.tabs[.overview] : nil
         return TabDropPresentation.insertionSlot(
-            pointerX: pointerX, tabs: tabs, source: source, gap: Spacing.xs, emptyX: bar.minX + Spacing.m
+            pointerX: pointerX, tabs: tabs, source: source, gap: Spacing.xs, emptyX: overview.map { $0.maxX + Spacing.xs / 2 } ?? bar.minX + Spacing.m
         )
     }
 

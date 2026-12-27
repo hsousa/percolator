@@ -838,17 +838,23 @@ public struct RequestHandler: RequestHandling {
         let snapshot = await store.snapshot
         // Off the cooperative pool: a checkout's canonical path is a `realpath`.
         return await BlockingIO.runToCompletion {
-            let projects = Dictionary(snapshot.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            var owners: [String: (project: String, session: String?)] = [:]
-            for session in snapshot.sessions where session.status != .archived {
-                guard let project = projects[session.projectID] else { continue }
-                let worktree = CheckoutEnvironment.checkout(session: session, project: project).worktree
-                guard worktrees.contains(worktree) else { continue }
-                // Sessions sharing a checkout (the project root) can't say whose device it is: no session name.
-                owners[worktree] = (project.name, owners[worktree] == nil ? session.name : nil)
-            }
-            return owners
+            Self.checkoutOwners(of: worktrees, projects: snapshot.projects, sessions: snapshot.sessions)
         }
+    }
+
+    static func checkoutOwners(of worktrees: Set<String>, projects: [Project], sessions: [Session]) -> [String: (project: String, session: String?)] {
+        let projects = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var users: [String: (project: String, sessions: [String])] = [:]
+        for session in sessions where session.status != .archived {
+            guard let project = projects[session.projectID] else { continue }
+            let worktree = CheckoutEnvironment.checkout(session: session, project: project).worktree
+            guard worktrees.contains(worktree) else { continue }
+            // Every project has a workspace in its folder (#1635): an unused one owns nothing.
+            let names = project.isUnusedWorkspace(session) ? [] : [session.name]
+            users[worktree] = (project.name, (users[worktree]?.sessions ?? []) + names)
+        }
+        // Sessions sharing a checkout (the project root) can't say whose device it is: no session name.
+        return users.mapValues { ($0.project, $0.sessions.count == 1 ? $0.sessions[0] : nil) }
     }
 
     private func ensureSimulator(_ params: SimulatorEnsureParams, in simulators: SimulatorService) async throws -> Response {

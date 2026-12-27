@@ -66,7 +66,7 @@ import PercolatorProtocol
         let seen = Seen()
         let store = f.store
         await f.manager.setBeforeWorktreeAddForTesting { directory in
-            let sessions = await store.snapshot.sessions
+            let sessions = await store.listedSessions()
             await seen.record(sessions, existed: FileManager.default.fileExists(atPath: directory.path))
         }
         let events = f.hub.subscribe()

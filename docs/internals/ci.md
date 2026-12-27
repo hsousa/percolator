@@ -1,7 +1,7 @@
 # CI and GitHub workflows
 
 ## ci.yml (#1143)
-- Triggers: `pull_request`, `main` nightly 03:17 UTC (off the hour: on-the-hour schedules started 6-19 h late, into busy hours; skipped when main is unchanged since the last green `test`), manual dispatch. A `gate` job skips everything while the repo is private (#313, billed 10x). Hosted `xcode-27`, newest `Xcode_27.*`.
+- Triggers: `pull_request`, `main` nightly 03:17 UTC (off the hour: on-the-hour schedules started 6-19 h late, into busy hours; skipped when main is unchanged since the last green `test`), manual dispatch (a release dispatches it on a temporary `release-ci/<app>-<v>` branch at its commit, #1388). A `gate` job skips everything while the repo is private (#313, billed 10x). Hosted `xcode-27`, newest `Xcode_27.*`.
 - Jobs: `lanes` matrix, `max-parallel: 4` (more queued at once get dropped unacquired): one job each for Core, UI, Protocol, Client (`test.sh` + iOS builds, SwiftLint plugins), and one for the short ones (Slots, ProjectFormatCheck, `--host`, the app package resolve), so fewer jobs ask the pool for a runner. Swift Testing width 6 (overrides `test-package.sh`'s 64 for 3 cores) (#1234). Required check `test` = an aggregator passing only when every lane did.
 - No shims (no queue, no hang watchdog, no #825 summary check), no global git config, no CEF (no lane needs it). One job was 60-90 min; not green yet (time-limit/real-wait flakes on the small runner).
 - Runner: 3 cores, 7 GB (public repo, 2026-12-03), 1x display, Reduce Motion on, no trackpad (legacy scrollers: job sets `AppleShowScrollBars WhenScrolling` globally, #1234), ~45 GiB free (job deletes the other Xcodes and sim runtimes: test daemons read the real disk, #1149).

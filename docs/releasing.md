@@ -165,6 +165,9 @@ scripts/release.sh mac                    # the next version; or --version 26.2 
 scripts/release.sh mac --dry-run          # every gate and the whole build, then the release commit and tag are dropped
 ```
 
+Order (#1388, ADR 0068): gates, notes review, the release commit pushed to `main`, CI on it, build, tag, publish. `main`
+may move at any point; nobody holds landings for a release.
+
 Both apps pending: `scripts/release.sh all` (one notes review, one release commit; below, Both apps at once).
 
 **Agents release with `/ptr:release`** (#1273, `.claude/commands/ptr/release.md`): plan from `--status`, preflight
@@ -173,35 +176,28 @@ least every minute. What it reads from the script:
 
 - `scripts/release.sh mac|ios|all --status`: read-only (it fetches origin's tags), one `::state <app> <version>
   <stage> [detail]` per app. Stage: the app's newest tag unless its GitHub Release is published (`tagged`: no
-  verified build in `build/release/` (the `built` stamp plus what resume checks); `built`; `pushed`; `drafted`), else `notes-waiting <file>`, `committed` (iOS:
-  HEAD is the combined release commit, its tag missing), `pending N fragments` (the next version), `released <url>`
+  verified build in `build/release/` (the `built` stamp plus what resume checks); `built`; `pushed`; `drafted`), else `notes-waiting <file>`, `committed` (HEAD
+  holds the version's release commit, landed, its tag missing), `pending N fragments` (the next version), `released <url>`
   or `nothing`. A release list that can't be read, or a malformed fragment, fails: never a guess.
-- `--preflight-only`: every gate, the CI wait included, then exit 0 (`::phase preflight done`): nothing compiled,
+- `--preflight-only`: every gate, then exit 0 (CI runs later, on the release commit) (`::phase preflight done`): nothing compiled,
   committed or built. On a tagged version it resumes nothing (`::phase preflight done tagged`). Not with `--dry-run`.
 - `::phase <id> start|waiting|progress|done|skipped|failed [detail]` lines on stdout (fd 3: a command whose output
-  the script captures never swallows them). Every `==>` step starts a phase (`resume`, `preflight`, `preflight.ci`, `deltas`,
-  `notes`, `commit`, `archive`, `export`, `sign`, `verify`, `dsyms`, `notarize.app`, `dmg`, `notarize.dmg`, `gatekeeper`, `appcast`,
+  the script captures never swallows them). Every `==>` step starts a phase (`resume`, `preflight`, `deltas`,
+  `notes`, `commit`, `land`, `ci`, `archive`, `export`, `sign`, `verify`, `dsyms`, `notarize.app`, `dmg`, `notarize.dmg`, `gatekeeper`, `appcast`,
   `push`, `draft`, `upload`, `publish`, `website`; iOS `testflight.upload`, `testflight.processing`,
-  `testflight.notes`, `testflight.review`, `github`). A CI wait prints `preflight.ci waiting <run url> eta=<N>m` (the
+  `testflight.notes`, `testflight.review`, `github`). A CI wait prints `ci waiting <run url> eta=<N>m` (the
   median of the recent successful `CI` runs on main that took 5+ minutes: a run skipping everything also succeeds) before waiting, then `CI run <id>: x/y jobs done` and a
   `progress` line per minute's poll (never a silent `gh run watch`). Notarization, the TestFlight upload and
   processing print `progress elapsed=<s>s` every `PERCOLATOR_RELEASE_HEARTBEAT` seconds (60). The end: `release done
   <url>` (`dry-run` for a dry run), `notes waiting <file>` before exit 3, `<phase> failed exit=<n>` on any other exit.
 
 1. **Preflight** (nothing is built or changed before all pass): `mac` named (iOS: below); origin's tags fetched first
-   (the next version counts them); a clean tree; HEAD level with `origin/main`; the version greater than every `mac/*` tag and than the live appcast's (fetched
+   (the next version counts them); a clean tree; HEAD level with `origin/main` (behind it, the script fast-forwards HEAD and starts again); the version greater than every `mac/*` tag and than the live appcast's (fetched
    through the redirect; none = first release), the build greater than the appcast's; one `MARKETING_VERSION` line;
    the Sparkle key line, the Developer ID identity, the notary profile; the **protocol window** (ADR 0036): HEAD's
    `ProtocolVersion.minimumPeer` must be a frozen number (not `current`), no higher than the newest `ios/*` tag's
    `current`, and if it rose since the newest `mac/*` tag, an `ios/*` tag speaking at least that version must be 90 or
    more days old (TestFlight builds expire after 90 days); the values are read from each tag's `ProtocolVersion.swift`.
-   **CI green for HEAD**: a completed `CI` run on `main` for this commit whose `test` job passed (a nightly whose head
-   is this commit counts); otherwise the script dispatches `CI` on `main` (`gh workflow run`), waits for it (and for
-   any other run of the commit still going: the nightly cancels it by concurrency), and refuses unless a `test` job
-   passed. While the repo is private CI skips its tests (#313), so nothing can be
-   released; a dry run only warns. `--ci-waived "<why>"` (the person's call, never an agent's default) releases
-   without a green `test` job: nothing is dispatched, the warning names the reason and the release commit's body
-   records it (`CI waived: <why>`); pass it on the `--notes-approved` run too.
    **Delta sources** (#1145): the newest 3 published (non-draft) `mac/*` GitHub Releases below this version, the newest
    stable one always among them (#1274: betas fill the rest); each one's
    `Percolator-<v>.zip` is downloaded into `build/release/archives/` unless already there with the asset's SHA-256
@@ -218,8 +214,17 @@ least every minute. What it reads from the script:
    already: no question, and an uncommitted edit to them is refused. A release needs at least one note: a patch that
    only re-signs gets an `INTERNAL mac` fragment. To abandon:
    `git checkout -- release-notes && git clean -fd release-notes`.
-3. **Release commit + tag**, local only: `chore: release Percolator <v> for Mac` (the xcconfig version and the
-   notes), annotated tag `mac/<v>`.
+3. **Release commit**, pushed to `main` at once: `chore: release Percolator <v> for Mac` (the xcconfig version and the
+   notes). `main` moved = made again on the new `main`, gates included, the OK kept; notes that landed during the review
+   are pending then, which stops the run: drop the waiting notes and compile again. Any other rejected push drops the
+   commit, notes still waiting.
+   **CI green for the release commit**: a completed `CI` run of it whose `test` job passed. A run already going (a killed
+   release left it) is waited for, never dispatched again; else the script pushes the branch `release-ci/<app>-<v>`,
+   dispatches `CI` there, waits, and deletes the branch once green. A failed run stops the release; re-run the command to
+   try CI again. While the repo is private CI skips its tests (#313), so nothing can be released; a dry run has no CI.
+   `--ci-waived "<why>"` (the person's call, never an agent's default) releases without a green `test` job: nothing is
+   dispatched, the warning names the reason and the tag's message records it (`CI waived: <why>`).
+   Then the annotated tag `mac/<v>`, local.
 4. **Build** the tagged commit: archive (Developer ID at build time, helpers included), export, the menu bar helper then the app re-signed
    with `apps/mac/Release.entitlements` (Xcode's Developer ID signing drops a stated `get-task-allow` false, #542), `codesign --verify
    --deep --strict` on the app and every helper, the browser host's framework and helper apps included (every `*.app`
@@ -235,9 +240,11 @@ least every minute. What it reads from the script:
    exports it into a `mktemp -d` folder (0700), removed right after and on any exit; `generate_appcast`'s own Keychain
    read would ask for the login password and stall an unattended release.
    Output in `build/release/<v>/`; `assets/` holds the five files plus the deltas, `assets.sha256` their digests, `built` the commit.
-   **Any failure drops the release commit and tag** (the compiled notes stay in the tree, the xcconfig is restored).
-5. **Push** `main` and the tag in one atomic push. Rejected while `origin/main` hasn't moved: the commit and tag stay,
-   re-run. `origin/main` moved: they are dropped; release again from the new `main`.
+   **Any failure drops the tag; the release commit stays on `main`.** Run the same command again to release that commit
+   (no notes question). It needs a code fix: land it, bring HEAD to `main`, run the same command: HEAD is released under
+   the same version, without a second release commit. The fix's own note line would be pending, which is refused: fold
+   it into `release-notes/mac/<v>.md`.
+5. **Push** the tag. Rejected: it stays local with its build; re-run.
 6. **Draft** GitHub Release `mac/<v>` (title `Percolator <v>`, the public notes), then **upload** every asset it lacks
    as complete: judged from the release's asset list (state `uploaded`, the built SHA-256 as GitHub's `digest`), never
    from an exit status; a half upload or another digest is replaced; 5xx, 429 and network errors retried with growing
@@ -339,14 +346,14 @@ The Mac flow's steps, with these differences:
    instead. App `6833256273`. No delta sources: the Mac's
    cached zips are neither fetched nor pruned.
 2. **Notes**: `ios` fragments compiled into `release-notes/ios/<v>.md` (none = refused), reviewed as for the Mac.
-3. **Release commit + tag** `chore: release Percolator <v> for iOS`, `ios/<v>`, local only.
+3. **Release commit** `chore: release Percolator <v> for iOS`, pushed to `main`, CI on it, then the tag `ios/<v>`, local.
 4. **Build** the tagged commit: archive scheme `PercolatorCompanion` (Release, `generic/platform=iOS`,
    `CURRENT_PROJECT_VERSION` = the shared build number), automatic signing with the API key
    (`-allowProvisioningUpdates -authenticationKey…`), checked version and build in the archive, then
    `-exportArchive` (`method app-store-connect`, `destination export`, `manageAppVersionAndBuildNumber` false) to an
-   `.ipa`, so signing fails before anything is pushed. Output `build/release/ios-<v>/`. Any failure drops the commit and
-   tag.
-5. **Push** main and the tag, as for the Mac.
+   `.ipa`, so signing fails before anything is tagged. Output `build/release/ios-<v>/`. Any failure drops the tag, as for the
+   Mac.
+5. **Push** the tag.
 6. **TestFlight**, each step checked first so a re-run resumes: upload (`-exportArchive`, `destination upload`, 5
    attempts; App Store Connect refusing this build number as one it has counts as done), wait for processing
    (`asc builds wait`), What to Test = the public notes as plain text (`New` / `Fixed`, cut to 4000
@@ -421,14 +428,12 @@ or none = both) and, when both have some, offer `all` (one notes review) rather 
    tolerates the other app's waiting notes file and commits only its own, plus the fragments both compiles consumed:
    release the other app's waiting notes next, never drop them (their lines are gone from `next/`).
 3. **One release commit, two tags**: the Mac run (`--with ios=<v>`) commits both versions, both notes and the consumed
-   fragments as `chore: release Percolator <mv> for Mac and <iv> for iOS`, tags `mac/<mv>`, builds, pushes, publishes.
-   Then the iOS run sees HEAD = a commit tagged `mac/*` that adds its notes and sets its version ("follow"): it tags
-   `ios/<iv>` there, builds (same build number), pushes only the tag, publishes. No CI wait: CI is checked on the
-   commit before the release commit, as for the Mac.
-4. **Failures**: the Mac failing drops the shared commit (both notes waiting again, both xcconfigs restored); iOS never
-   starts. iOS failing before its push drops only `ios/<iv>` (the commit is the Mac's, pushed). Each prints
-   `scripts/release.sh all … --notes-approved`, which resumes: a released app says so, a tagged one resumes, iOS on
-   the untagged combined commit follows. `scripts/release.sh ios` alone does the same.
+   fragments as `chore: release Percolator <mv> for Mac and <iv> for iOS`, lands it, waits for CI, builds, tags `mac/<mv>`,
+   publishes. Then the iOS run finds its own version landed at HEAD: it builds that commit (same build number, CI green
+   already), tags `ios/<iv>` there and publishes.
+4. **Failures**: the Mac failing after the landing leaves the shared commit on `main`, no tag; iOS never starts. iOS
+   failing drops only `ios/<iv>`. Each prints `scripts/release.sh all … --notes-approved`, which resumes: a released app
+   says so, a tagged one resumes, a landed one is built. `scripts/release.sh ios` alone does the same for iOS.
 
 TestFlight builds expire after 90 days: `scripts/release.sh mac` warns when the newest `ios/*` tag is 75 or more days
 old.

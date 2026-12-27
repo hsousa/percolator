@@ -4,15 +4,15 @@
 #
 # Usage:
 #   scripts/release.sh mac|ios [--version <v>]   release the next version (scripts/release-version.sh <app>), or <v>
-#                                            (YY.N, or YY.N.P for a patch): preflight gates, notes review, local
-#                                            release commit + tag <app>/<v>, build and check, then push main and the
-#                                            tag. mac: sign, notarize, upload to a draft GitHub Release, publish it.
+#                                            (YY.N, or YY.N.P for a patch): preflight gates, notes review, the
+#                                            release commit pushed to main (free to move from then on), CI on that
+#                                            commit, build and check, then the tag <app>/<v>. mac: sign, notarize, upload to a draft GitHub Release, publish it.
 #                                            ios: upload to App Store Connect, What to Test, the external TestFlight
 #                                            group, Beta App Review, a GitHub Release never marked latest
 #   scripts/release.sh mac|ios --dry-run         every gate and the whole build, then drop the release commit and tag
 #   scripts/release.sh mac|ios --notes-approved  the notes a run without a terminal compiled (exit 3) are approved
-#   scripts/release.sh mac|ios --ci-waived <why> release though CI isn't green for HEAD (nothing dispatched), the
-#                                            reason recorded in the release commit; the person decides, never a default
+#   scripts/release.sh mac|ios --ci-waived <why> release though CI isn't green for the release commit (none dispatched), the
+#                                            reason recorded in the tag; the person decides, never a default
 #   scripts/release.sh mac --no-website          publish without refreshing the website (scripts/website.sh deploy,
 #                                            run after every published Mac release; its failure only warns)
 #   scripts/release.sh all [--version mac=<v>] [--version ios=<v>]  both apps (#1245): each one with notes pending (or
@@ -125,6 +125,7 @@ heartbeat() { # heartbeat <phase id> <command...>: runs it; while it runs, a pro
 }
 usage() { sed -n '2,45s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
 
+script_args=("$@") # (for a restart on a newer main)
 platform= version= versions=() dry_run=0 notes_approved=0 website=1 ci_waived= with= preflight_only=0 status_only=0
 beta=0 promote=
 promoting=0 newest_beta_tag= beta_version= beta_commit= beta_release_id= # (a promotion's: set by the preflight or resume)
@@ -251,11 +252,29 @@ waiting_version() { # waiting_version <platform> [beta]: the version of its comp
   g status --porcelain --untracked-files=all -- "release-notes/$1" |
     sed -n "s|^?? release-notes/$1/$dir\([0-9][0-9.]*\(-beta\.[0-9][0-9]*\)\{0,1\}\)\.md\$|\1|p" | head -1
 }
-head_releases() { # head_releases <platform>: HEAD is its release commit (tagged, or a combined one: see adds_notes)
-  local o=mac
-  [[ -n "$(g tag --points-at HEAD --list "$1/*")" ]] && return 0
-  [[ "$1" != mac ]] || o=ios
-  adds_notes "$1" "release-notes/$1/" "$o" || promoted_half "$1"
+landed_version() { # landed_version <platform>: the version HEAD holds a release commit of (its MARKETING_VERSION with that
+  # version's notes, or its newest beta's, committed) that has no tag yet: landed on main, CI or the build to go (#1388)
+  local v file b best= commit
+  v=$(g show "HEAD:apps/$1/Config/Project.xcconfig" 2> /dev/null |
+    sed -n 's/^[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*\([0-9][0-9.]*\)[[:space:]]*$/\1/p') || return 0
+  is_stable "$v" || return 0
+  file="release-notes/$1/$v.md"
+  if ! g cat-file -e "HEAD:$file" 2> /dev/null; then
+    while IFS= read -r b; do
+      [[ "$b" == "$v"-beta.* ]] && is_beta "$b" || continue
+      if [[ -z "$best" ]] || release_gt "$b" "$best"; then best=$b; fi
+    done <<< "$(g ls-tree --name-only HEAD "release-notes/$1/beta/" | sed -n 's|.*/\([^/]*\)\.md$|\1|p')"
+    [[ -n "$best" ]] || return 0
+    v=$best file="release-notes/$1/beta/$best.md"
+  fi
+  ! g rev-parse -q --verify "refs/tags/$1/$v" > /dev/null || return 0
+  # (a promotion's notes commit: its tag goes on the beta's commit, see promoted_half)
+  commit=$(g log -1 --diff-filter=A --format=%H HEAD -- "$file")
+  ! g log -1 --format=%b "$commit" | grep -q '^Promoted: ' || return 0
+  echo "$v"
+}
+head_releases() { # head_releases <platform>: HEAD is its release commit (tagged, or landed without its tag yet)
+  [[ -n "$(g tag --points-at HEAD --list "$1/*")" || -n "$(landed_version "$1")" ]] || promoted_half "$1"
 }
 promoted_at_head() { # promoted_at_head <platform>: the version whose notes HEAD, a promotion's notes commit (#1274), adds
   g log -1 --format=%b HEAD | grep -q '^Promoted: ' || return 0
@@ -267,10 +286,6 @@ promoted_half() { # promoted_half <platform>: HEAD is a promotion's notes commit
   local v
   v=$(promoted_at_head "$1")
   [[ -n "$v" ]] && ! g rev-parse -q --verify "refs/tags/$1/$v" > /dev/null
-}
-adds_notes() { # adds_notes <platform> <notes path> <other>: HEAD, tagged <other>/*, adds the platform's notes there
-  [[ -n "$(g tag --points-at HEAD --list "$3/*")" ]] && g rev-parse -q --verify HEAD^ > /dev/null &&
-    [[ -n "$(g diff-tree --no-commit-id --name-only -r --diff-filter=A HEAD -- "$2")" ]]
 }
 
 # all (#1245): each app with something to release runs this script on its own (Mac first). Without --notes-approved
@@ -289,7 +304,9 @@ release_all() {
   for p in mac ios; do
     # (HEAD a promotion's notes commit: that app's release is that version, its tag on the beta's commit, so resuming
     # it needs the version; the lines added after the beta stay pending for the next one)
+    # (likewise a landed release commit without its tag: that version, whatever the next one would be)
     v=$(promoted_at_head "$p")
+    [[ -n "$v" ]] || v=$(landed_version "$p")
     if [[ -n "$v" ]]; then
       if [[ "$p" == mac ]]; then mac_version=${mac_version:-$v}; else ios_version=${ios_version:-$v}; fi
     fi
@@ -398,11 +415,9 @@ release_status() {
     if [[ -n "$v" ]]; then echo "::state $p $v notes-waiting release-notes/$p/$v.md"; continue; fi
     v=$(waiting_version "$p" beta)
     if [[ -n "$v" ]]; then echo "::state $p $v notes-waiting release-notes/$p/beta/$v.md"; continue; fi
-    if [[ -z "$(g tag --points-at HEAD --list "$p/*")" ]] && head_releases "$p"; then
-      # (the notes file the commit adds names the version: a beta's MARKETING_VERSION is its YY.N)
-      v=$(g diff-tree --no-commit-id --name-only -r --diff-filter=A HEAD -- "release-notes/$p/" | sed -n 's|.*/\([^/]*\)\.md$|\1|p' | head -1)
-      echo "::state $p $v committed$(promoted_half "$p" && echo ' promote')"; continue
-    fi
+    v=$(landed_version "$p")
+    if [[ -n "$v" ]]; then echo "::state $p $v committed"; continue; fi
+    if promoted_half "$p"; then echo "::state $p $(promoted_at_head "$p") committed promote"; continue; fi
     fragments=$(pending_for "$p") || exit 1 # (it named the bad fragment)
     count=$(grep -c . <<< "$fragments" || true)
     if ((count > 0)); then
@@ -419,21 +434,24 @@ release_status() {
 ((!status_only)) || release_status
 [[ "$platform" != all ]] || release_all
 
-# Exit: a release commit and tag not yet pushed are dropped (the compiled notes stay in the tree for the next run).
-release_commit= base= rollback_armed=0 fetched= key_dir=
+# Exit: a release commit not yet on main is dropped (the compiled notes stay in the tree for the next run); once landed
+# only an unpushed tag is.
+release_commit= base= landed=0 rollback_armed=0 fetched= key_dir=
 rollback() {
   g tag -d "$tag" > /dev/null 2>&1 || true
+  # (Stopped right after main took the commit: the push updated origin/main, so what landed is never undone.)
+  if ((!dry_run)) && [[ -n "$release_commit" ]] && on_main "$release_commit"; then landed=1; fi
   # (No release commit yet = the commit itself failed: its staged changes are undone the same way.)
-  # (Follow: the release commit is the other app's, pushed: only the tag goes.)
-  if ((!${follow:-0})) && [[ -z "$release_commit" || "$(g rev-parse HEAD)" == "$release_commit" ]]; then
+  if ((!landed)) && [[ -z "$release_commit" || "$(g rev-parse HEAD)" == "$release_commit" ]]; then
     g reset -q "$base"
     g checkout -q "$base" -- "$version_config_rel"
     if [[ -n "$with_version" ]]; then g checkout -q "$base" -- "$other_config_rel"; fi
   fi
   rm -f "$work/built"
-  if ((${follow:-0})); then
+  if ((landed)); then
     if ((dry_run)); then echo "dry run: dropped $tag"; else
-      echo "Dropped $tag (nothing was pushed); the release commit stays. Re-run to release it." >&2
+      echo "The release commit $(short "$release_commit") is on main, without its tag $tag: re-run scripts/release.sh" \
+        "$platform --version $version to release it, or land the fix, update HEAD to main and run the same" >&2
     fi
     return
   fi
@@ -455,22 +473,47 @@ on_exit() {
 trap on_exit EXIT
 trap 'exit 130' INT TERM HUP
 
-# push_release: push main and the tag together. A failed push keeps them when origin/main hasn't moved (a re-run
-# pushes), drops them when it has (the build is of a commit that can't land).
+# restart_on_new_main: main moved before this release reached it: start again there, the notes keeping their OK (notes
+# that landed meanwhile are pending, which stops the run).
+restart_on_new_main() {
+  local tries=${PERCOLATOR_RELEASE_TRY:-1}
+  ((tries < 5)) || die "origin/main moved $tries times before the release could land; run it again when it is quieter"
+  echo "origin/main moved: starting again from it"
+  if ((rollback_armed)); then rollback 2> /dev/null; rollback_armed=0; fi
+  if [[ -n "$fetched" ]]; then rm -rf "$fetched"; fi
+  if ((!notes_approved && (${compiled_now:-0} || ${notes_waiting:-0}) && ${notes_ok:-0})); then script_args+=(--notes-approved); fi
+  PERCOLATOR_RELEASE_TRY=$((tries + 1)) exec "$here/release.sh" "${script_args[@]}"
+}
+on_main() { g merge-base --is-ancestor "$1" origin/main; } # on_main <commit>
+# land_release: the release commit goes to main before CI and the build (#1388, ADR 0068), so main may move while they
+# run. Rejected because main moved = made again on the new main.
+land_release() {
+  step land "Pushing the release commit $(short "$release_commit") to main"
+  if ! g push -q origin "$release_commit:refs/heads/main"; then
+    g fetch -q origin main || die "can't push the release commit to main, nor fetch it"
+    if ! on_main "$release_commit"; then # (on it: it landed, the error came after)
+      [[ "$(g rev-parse origin/main)" == "$base" ]] || restart_on_new_main
+      die "can't push the release commit to main"
+    fi
+  fi
+  landed=1
+}
+# push_release: push the tag (a promotion: its notes commit too, together). A failed push keeps the tag and its build: a
+# re-run pushes.
 push_release() {
-  step push "Pushing main and $tag"
-  if g push -q --atomic origin "$release_commit:refs/heads/main" "refs/tags/$tag"; then rollback_armed=0; return; fi
+  step push "Pushing $tag"
+  local refs=("refs/tags/$tag")
+  ((!promoting)) || refs+=("$release_commit:refs/heads/main")
+  if g push -q --atomic origin "${refs[@]}"; then rollback_armed=0; return; fi
   g fetch -q origin main || true
-  local now_main
-  now_main=$(g rev-parse origin/main 2> /dev/null || true)
-  if [[ "$now_main" == "$release_commit" && -n "$(g ls-remote --tags origin "refs/tags/$tag" 2> /dev/null)" ]]; then
-    rollback_armed=0; return # it landed; the error came after
+  if on_main "$release_commit" && [[ -n "$(g ls-remote --tags origin "refs/tags/$tag" 2> /dev/null)" ]]; then
+    rollback_armed=0; return # it was pushed; the error came after
   fi
-  if [[ "$now_main" == "$base" || ("$now_main" == "$release_commit" && ${follow:-0} == 1) ]]; then
+  if ((!promoting)) || on_main "$release_commit" || [[ "$(g rev-parse origin/main)" == "$base" ]]; then
     rollback_armed=0
-    die "pushing failed; the release commit and $tag stay local: re-run scripts/release.sh $platform to push and publish"
+    die "pushing failed; $tag stays local: re-run scripts/release.sh $platform --version $version to push and publish"
   fi
-  die "origin/main moved since the preflight ($(short "$base") -> ${now_main:0:9}); release again from the new main"
+  die "origin/main moved since the preflight ($(short "$base") -> $(short origin/main)); release again from the new main"
 }
 
 # publish_release: a draft GitHub Release of the tag holding every built asset (checked by digest), then published as
@@ -844,10 +887,10 @@ resume() {
   echo "Resuming Percolator $display$for_app: built and verified at $(short "$built_commit")"
   if [[ -z "$(g ls-remote --tags origin "refs/tags/$tag" 2> /dev/null)" ]]; then
     g fetch -q origin main || die "can't fetch origin main"
-    # (origin/main at the release commit: another app's run of the same commit pushed it, #1245.)
-    if [[ "$(g rev-parse origin/main)" != "$base" && "$(g rev-parse origin/main)" != "$release_commit" ]]; then
+    if on_main "$release_commit"; then landed=1
+    elif ((!promoting)) || [[ "$(g rev-parse origin/main)" != "$base" ]]; then
       rollback_armed=1 # the unpushed tag can never land; HEAD is reset only when it is the release commit
-      die "origin/main moved since $tag was built; release again from the new main"
+      die "the release commit of $tag isn't on origin/main, which moved on; release again from the new main"
     fi
     rollback_armed=1
     push_release
@@ -872,8 +915,12 @@ if [[ -z "$version" ]]; then
     fi
     if [[ -z "$at_head" ]] || release_gt "$v" "${at_head#"$platform/"}"; then at_head=$t; fi
   done <<< "$(g tag --points-at HEAD --list "$platform/*")"
+  v=$(landed_version "$platform")
   if [[ -n "$at_head" ]]; then
     version=${at_head#"$platform/"}
+    if is_beta "$version"; then beta=1; fi
+  elif [[ "$promote" != 1 && -n "$v" ]] && { ((!beta)) || is_beta "$v"; } && { [[ -z "$promote" ]] || is_stable "$v"; }; then
+    version=$v # (its release commit landed, its tag is still to come)
     if is_beta "$version"; then beta=1; fi
   else
     version=$("$here/release-version.sh" "$platform" $( ((!beta)) || echo --beta)) || die "can't work out the next version"
@@ -937,22 +984,24 @@ if [[ -n "$with_version" ]]; then
   fi
   grep -q -x -F "?? $with_notes_rel" <<< "$tree" || die "--with $with: $with_notes_rel isn't waiting for review"
 fi
-# Follow (#1245): HEAD is a release commit made for both apps (`all`): tagged by the other app, it adds this version's
-# notes and sets this version; this run tags and builds it, never committing (the commit is the other app's, pushed already).
-follow=0
-if [[ -z "$tree" ]] && adds_notes "$platform" "$notes_rel" "$other" &&
-  g show "HEAD:$version_config_rel" | grep -q -E "^[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*${marketing//./\\.}[[:space:]]*\$"; then
-  follow=1
-fi
+# Landed (#1388): this version's release commit is on main without its tag (an earlier run stopped after landing it, or
+# the other app's run made it for both, #1245). HEAD, that commit or a newer one of main with the fix, is what's released.
+if [[ "$promote" != 1 && "$(landed_version "$platform")" == "$version" ]]; then landed=1; fi
 # (A promoted final's notes may be committed already: `all` commits both apps' in the Mac's notes commit.)
-((notes_approved == 0 || notes_waiting || follow)) || { [[ "$promote" == 1 ]] && g cat-file -e "HEAD:$notes_rel" 2> /dev/null; } ||
+((notes_approved == 0 || notes_waiting || landed)) || { [[ "$promote" == 1 ]] && g cat-file -e "HEAD:$notes_rel" 2> /dev/null; } ||
   die "--notes-approved only approves notes an earlier run compiled and left for review ($notes_rel isn't waiting)"
 base=$(g rev-parse HEAD)
-[[ "$base" == "$(g rev-parse origin/main)" ]] ||
-  die "HEAD ($(short HEAD)) isn't origin/main ($(short origin/main)): release from main, level with origin"
-if ((follow)); then
-  release_commit=$base base=$(g rev-parse "$base^") # CI, the build number: as the other app's run checked them
-  echo "HEAD $(short "$release_commit") is the release commit for both apps: tagging and building it"
+if ((landed)); then
+  on_main HEAD || { landed=0; die "HEAD ($(short HEAD)) isn't on origin/main ($(short origin/main)): release from main"; }
+  release_commit=$base base=$(g rev-parse "$base^")
+  echo "$tag's release commit is on main: releasing HEAD, $(short "$release_commit")"
+elif [[ "$base" != "$(g rev-parse origin/main)" ]]; then
+  on_main HEAD || die "HEAD ($(short HEAD)) isn't origin/main ($(short origin/main)): release from main, level with origin"
+  g merge -q --ff-only origin/main ||
+    die "can't bring HEAD up to origin/main beside the waiting notes; drop them and compile again:" \
+      "git checkout -- release-notes && git clean -fd release-notes"
+  notes_ok=$notes_approved
+  restart_on_new_main
 fi
 while IFS= read -r released; do
   [[ -n "$released" ]] || continue
@@ -1028,6 +1077,9 @@ if [[ -n "$previous" ]]; then
   fi
 fi
 echo "Protocol window $floor...$current${other_tag:+ (newest $other_name release $other_tag: $other_current)}"
+# CI runs after the landing, on the release commit (ci_gate): here only whether its runs can be read.
+((promoting)) || gh_retry "$GH" run list --repo "$repo" --workflow "$ci_workflow" --limit 1 --json databaseId > /dev/null ||
+  die "can't read the CI runs of $repo (gh auth status?)"
 # TestFlight builds expire after 90 days: a Mac release reminds the person when the newest iOS release nears that.
 if [[ "$platform" == mac && -n "$other_tag" ]]; then
   age=$(((now - $(g for-each-ref --format='%(creatordate:unix)' "refs/tags/$other_tag")) / 86400))
@@ -1078,8 +1130,9 @@ if [[ "$platform" == mac ]]; then
   rm -rf "$(dirname "$probe")"
 fi
 
-# The build number is the commit count on main, of the release commit about to be made.
+# The build number is the commit count on main, of the release commit (landed, or about to be made).
 build=$(($(g rev-list --count "$base") + 1))
+((!landed)) || build=$(g rev-list --count "$release_commit")
 ((!promoting)) || build=$(g rev-list --count "$beta_commit") # (the beta's build ships)
 
 if [[ "$platform" == mac ]]; then
@@ -1206,93 +1259,6 @@ if [[ "$platform" == mac ]]; then # an iOS release never touches them (its versi
   done
 fi
 
-# CI green for HEAD: a CI run on main for this commit whose `test` job passed (a nightly of the same head counts). Else
-# dispatch CI on main and wait for it. A dry run only warns.
-ci_green() { # ci_green <sha>: 0 green, 1 not, 2 can't tell
-  local ids id tested
-  ids=$(gh_retry "$GH" run list --repo "$repo" --workflow "$ci_workflow" --branch main --commit "$1" --status completed \
-    --json databaseId --jq '.[].databaseId') || return 2
-  for id in $ids; do
-    tested=$(gh_retry "$GH" run view "$id" --repo "$repo" --json jobs --jq '.jobs[] | select(.name == "test") | .conclusion') ||
-      return 2
-    [[ "$tested" != success ]] || return 0
-  done
-  return 1
-}
-dispatched() { # dispatched <sha>: the ids of manual CI runs for it
-  gh_retry "$GH" run list --repo "$repo" --workflow "$ci_workflow" --branch main --commit "$1" --event workflow_dispatch \
-    --json databaseId --jq '.[].databaseId'
-}
-ci_eta() { # ci_eta: the median minutes of the recent successful CI runs on main that tested (over 5 minutes: a run
-  # skipping everything, a private repo's or an unchanged nightly's, concludes success in seconds), nothing when none
-  gh_retry "$GH" run list --repo "$repo" --workflow "$ci_workflow" --branch main --status success --limit 10 \
-    --json createdAt,updatedAt --jq '[.[] | (.updatedAt | fromdate) - (.createdAt | fromdate) | select(. >= 300)] | sort
-      | if length == 0 then empty else (.[length / 2 | floor] / 60 | ceil) end' 2> /dev/null || true
-}
-wait_run() { # wait_run <id>: until the CI run completes, a progress line per minute's poll (#1273: never a silent watch)
-  local view state finished total
-  while :; do
-    view=$(gh_retry "$GH" run view "$1" --repo "$repo" --json status,jobs \
-      --jq '"\(.status) \([.jobs[] | select(.status == "completed")] | length) \(.jobs | length)"') || {
-      echo "warning: can't read CI run $1; its outcome decides" >&2
-      return 0
-    }
-    read -r state finished total <<< "$view"
-    [[ "$state" != completed ]] || return 0
-    echo "CI run $1: $finished/$total jobs done, $((total - finished)) pending ($state)"
-    phase preflight.ci progress "jobs=$finished/$total"
-    "$gh_sleep" 60
-  done
-}
-ci=0 ci_waiver=
-current_phase=preflight.ci
-((promoting)) || ci_green "$base" || ci=$?
-if ((ci == 2)); then die "can't read the CI runs of $repo (gh auth status?)"; fi
-if ((promoting)); then
-  echo "CI: checked when $newest_beta_tag was built"
-  phase preflight.ci skipped promoted
-elif ((ci == 0)); then
-  echo "CI is green for $(short "$base")"
-  phase preflight.ci done green
-elif ((dry_run)); then
-  echo "warning: CI isn't green for $(short "$base"); a release dispatches it and waits" >&2
-elif [[ -n "$ci_waived" ]]; then
-  echo "warning: CI isn't green for $(short "$base"): waived ($ci_waived)" >&2
-  ci_waiver="CI waived: $ci_waived"
-  phase preflight.ci done waived
-else
-  step preflight.ci "CI isn't green for $(short "$base"): dispatching $ci_workflow on main and waiting for it"
-  before=$(dispatched "$base") || die "can't read the CI runs of $repo"
-  gh_retry "$GH" workflow run "$ci_workflow" --repo "$repo" --ref main > /dev/null || die "can't dispatch $ci_workflow"
-  run_id=
-  for ((poll = 0; poll < ci_polls; poll++)); do
-    for id in $(dispatched "$base" || true); do
-      grep -q -x "$id" <<< "$before" || { run_id=$id; break; }
-    done
-    [[ -z "$run_id" ]] || break
-    "$gh_sleep" 15
-  done
-  [[ -n "$run_id" ]] || die "the dispatched $ci_workflow run for $(short "$base") never showed up"
-  eta=$(ci_eta)
-  echo "CI run: https://github.com/$repo/actions/runs/$run_id (recent runs took ${eta:-?} min)"
-  phase preflight.ci waiting "https://github.com/$repo/actions/runs/$run_id" "eta=${eta:-?}m"
-  wait_run "$run_id"
-  # A newer run for main (the nightly) cancels it by concurrency: wait for the runs of this commit still going.
-  for ((round = 0; round < 3; round++)); do
-    ci_green "$base" && break
-    going=$(gh_retry "$GH" run list --repo "$repo" --workflow "$ci_workflow" --branch main --commit "$base" \
-      --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId') || break
-    [[ -n "$going" ]] || break
-    for id in $going; do
-      echo "CI run $id for $(short "$base") is still going: https://github.com/$repo/actions/runs/$id"
-      phase preflight.ci waiting "https://github.com/$repo/actions/runs/$id"
-      wait_run "$id"
-    done
-  done
-  ci_green "$base" ||
-    die "CI isn't green for $(short "$base"): https://github.com/$repo/actions/runs/$run_id (a private repo skips its tests, #313)"
-  phase preflight.ci done green
-fi
 if ((preflight_only)); then
   echo "Preflight passed for Percolator $version$for_app; release with scripts/release.sh $platform --version $version"
   phase preflight done
@@ -1351,10 +1317,137 @@ else
   phase notes waiting "$notes_rel"
   exit 3
 fi
+notes_ok=1 # (approved, or frozen)
 public_notes=$("$here/release-notes/$notes_reader" "$platform" "$version") || die "can't read the release notes for $platform $version"
 
-# 3. Release commit (the version in the xcconfig, the compiled notes) and tag, local only until the build passes.
-# --with: the other app's version and notes too (one commit, a tag per app). Follow: the commit exists, only the tag.
+# CI for the release commit: a run of that commit whose `test` job passed (a nightly of the same head counts; never a
+# pull request's, which tests a merge). Else dispatch CI and wait for it, on a branch of its own at the commit: main may
+# have moved on, and a nightly there would cancel a run on main by concurrency.
+ci_ref="release-ci/$platform-$version"
+ci_green() { # ci_green <sha>: 0 green, 1 not, 2 can't tell
+  local ids id tested
+  ids=$(gh_retry "$GH" run list --repo "$repo" --workflow "$ci_workflow" --commit "$1" --status completed \
+    --json databaseId,event --jq '.[] | select(.event != "pull_request") | .databaseId') || return 2
+  for id in $ids; do
+    tested=$(gh_retry "$GH" run view "$id" --repo "$repo" --json jobs --jq '.jobs[] | select(.name == "test") | .conclusion') ||
+      return 2
+    [[ "$tested" != success ]] || return 0
+  done
+  return 1
+}
+dispatched() { # dispatched <sha>: the ids of manual CI runs for it
+  gh_retry "$GH" run list --repo "$repo" --workflow "$ci_workflow" --commit "$1" --event workflow_dispatch \
+    --json databaseId --jq '.[].databaseId'
+}
+ci_eta() { # ci_eta: the median minutes of the recent successful CI runs on main that tested (over 5 minutes: a run
+  # skipping everything, a private repo's or an unchanged nightly's, concludes success in seconds), nothing when none
+  gh_retry "$GH" run list --repo "$repo" --workflow "$ci_workflow" --branch main --status success --limit 10 \
+    --json createdAt,updatedAt --jq '[.[] | (.updatedAt | fromdate) - (.createdAt | fromdate) | select(. >= 300)] | sort
+      | if length == 0 then empty else (.[length / 2 | floor] / 60 | ceil) end' 2> /dev/null || true
+}
+wait_run() { # wait_run <id>: until the CI run completes, a progress line per minute's poll (#1273: never a silent watch)
+  local view state finished total
+  while :; do
+    view=$(gh_retry "$GH" run view "$1" --repo "$repo" --json status,jobs \
+      --jq '"\(.status) \([.jobs[] | select(.status == "completed")] | length) \(.jobs | length)"') || {
+      echo "warning: can't read CI run $1; its outcome decides" >&2
+      return 0
+    }
+    read -r state finished total <<< "$view"
+    [[ "$state" != completed ]] || return 0
+    echo "CI run $1: $finished/$total jobs done, $((total - finished)) pending ($state)"
+    phase ci progress "jobs=$finished/$total"
+    "$gh_sleep" 60
+  done
+}
+going_runs() { # going_runs <sha>: the ids of its CI runs not completed yet
+  gh_retry "$GH" run list --repo "$repo" --workflow "$ci_workflow" --commit "$1" \
+    --json databaseId,event,status --jq '.[] | select(.status != "completed" and .event != "pull_request") | .databaseId'
+}
+# join_ci: wait for the runs of $release_commit already going (#1388: a killed release leaves its run behind, and a new
+# dispatch would cancel it by concurrency). 0: green; 1: none left, dispatch one (a cancelled run or one that skipped its tests
+# says nothing about the commit). A failed run ends the release.
+join_ci() {
+  local going id url outcome
+  going=$(going_runs "$release_commit") || die "can't read the CI runs of $repo"
+  [[ -n "$going" ]] || return 1
+  for id in $going; do
+    url="https://github.com/$repo/actions/runs/$id"
+    step ci "CI is already running for $(short "$release_commit"): waiting for it"
+    echo "CI run: $url"
+    phase ci waiting "$url"
+    wait_run "$id"
+    # (The run's own conclusion first: `test` always runs, so it fails in a cancelled run.)
+    outcome=$(gh_retry "$GH" run view "$id" --repo "$repo" --json conclusion,jobs \
+      --jq 'if .conclusion == "cancelled" then "cancelled" else ([.jobs[] | select(.name == "test") | .conclusion][0] // "skipped") end') ||
+      die "can't read CI run $url"
+    case "$outcome" in
+      success) return 0 ;;
+      cancelled | skipped) echo "CI run $id ended $outcome" ;;
+      *) die "CI isn't green for $(short "$release_commit"): $url" ;;
+    esac
+  done
+  return 1
+}
+ci_waiver=
+ci_gate() { # ci_gate: returns once CI is green for the release commit (or waived)
+  local ci=0 before run_id poll id eta round going
+  current_phase=ci
+  ci_green "$release_commit" || ci=$?
+  if ((ci == 2)); then die "can't read the CI runs of $repo (gh auth status?)"; fi
+  if ((ci == 0)); then :
+  elif [[ -n "$ci_waived" ]]; then
+    echo "warning: CI isn't green for $(short "$release_commit"): waived ($ci_waived)" >&2
+    ci_waiver="CI waived: $ci_waived"
+    phase ci done waived
+  elif ! join_ci; then
+    dispatch_ci
+  fi
+  if [[ -z "$ci_waiver" ]]; then
+    echo "CI is green for $(short "$release_commit")"
+    phase ci done green
+  fi
+  # (left behind by this run or a killed one)
+  if [[ -n "$(g ls-remote --heads origin "refs/heads/$ci_ref" 2> /dev/null)" ]]; then
+    g push -q origin --delete "refs/heads/$ci_ref" || echo "warning: can't delete the branch $ci_ref on origin" >&2
+  fi
+}
+dispatch_ci() { # dispatch_ci: dispatch CI on the release commit and wait until it is green
+  step ci "CI isn't green for $(short "$release_commit"): dispatching $ci_workflow and waiting for it"
+  before=$(dispatched "$release_commit") || die "can't read the CI runs of $repo"
+  g push -q --force origin "$release_commit:refs/heads/$ci_ref" || die "can't push the branch $ci_ref for CI"
+  gh_retry "$GH" workflow run "$ci_workflow" --repo "$repo" --ref "$ci_ref" > /dev/null || die "can't dispatch $ci_workflow"
+  run_id=
+  for ((poll = 0; poll < ci_polls; poll++)); do
+    for id in $(dispatched "$release_commit" || true); do
+      grep -q -x "$id" <<< "$before" || { run_id=$id; break; }
+    done
+    [[ -z "$run_id" ]] || break
+    "$gh_sleep" 15
+  done
+  [[ -n "$run_id" ]] || die "the dispatched $ci_workflow run for $(short "$release_commit") never showed up"
+  eta=$(ci_eta)
+  echo "CI run: https://github.com/$repo/actions/runs/$run_id (recent runs took ${eta:-?} min)"
+  phase ci waiting "https://github.com/$repo/actions/runs/$run_id" "eta=${eta:-?}m"
+  wait_run "$run_id"
+  # Cancelled for another run of this commit: wait for those still going.
+  for ((round = 0; round < 3; round++)); do
+    ci_green "$release_commit" && break
+    going=$(going_runs "$release_commit") || break
+    [[ -n "$going" ]] || break
+    for id in $going; do
+      echo "CI run $id for $(short "$release_commit") is still going: https://github.com/$repo/actions/runs/$id"
+      phase ci waiting "https://github.com/$repo/actions/runs/$id"
+      wait_run "$id"
+    done
+  done
+  ci_green "$release_commit" ||
+    die "CI isn't green for $(short "$release_commit"): https://github.com/$repo/actions/runs/$run_id (a private repo skips its tests, #313)"
+}
+
+# 3. Release commit (the version in the xcconfig, the compiled notes), landed on main at once; then CI on it, the tag (local
+# until the build passes).
+# --with: the other app's version and notes too (one commit, a tag per app). Landed: the commit exists.
 set_version() { # set_version <xcconfig> <version>
   awk -v v="$2" '/^[[:space:]]*MARKETING_VERSION[[:space:]]*=/ { sub(/=.*/, "= " v) } { print }' "$1" > "$1.release" &&
     mv "$1.release" "$1"
@@ -1375,8 +1468,8 @@ if ((promoting)); then
     g commit -q -m "$subject" -m "Promoted: $newest_beta_tag's build" || die "can't make the release notes commit"
   fi
   release_commit=$(g rev-parse HEAD)
-elif ((follow)); then
-  step commit "Tag $tag on the release commit $(short "$release_commit")"
+elif ((landed)); then
+  step commit "The release commit is $(short "$release_commit"), on main already"
   rollback_armed=1
 else
   step commit "Release commit and tag $tag"
@@ -1397,14 +1490,18 @@ else
     fi
   fi
   g add -A -- "${committed[@]}"
-  g commit -q -m "$subject" ${ci_waiver:+-m "$ci_waiver"} || die "can't make the release commit"
+  g commit -q -m "$subject" || die "can't make the release commit"
   release_commit=$(g rev-parse HEAD)
 fi
 if ((promoting)); then
   g tag -a "$tag" "$beta_commit" -m "Percolator $display ($newest_beta_tag's build)" || die "can't create the tag $tag"
 else
-  g tag -a "$tag" "$release_commit" -m "Percolator $display" || die "can't create the tag $tag"
   [[ "$(g rev-list --count HEAD)" == "$build" ]] || die "build number drift: expected $build"
+  if ((dry_run)); then echo "dry run: CI runs on the release commit, once it is on main"; else
+    ((landed)) || land_release
+    ci_gate
+  fi
+  g tag -a "$tag" "$release_commit" -m "Percolator $display" ${ci_waiver:+-m "$ci_waiver"} || die "can't create the tag $tag"
 fi
 
 # Work dir
@@ -1651,6 +1748,6 @@ if ((dry_run)); then
   exit 0 # (the release commit and tag are dropped on exit)
 fi
 
-# 5. Push main and the tag; 6-7. draft, upload, publish
+# 5. Push the tag; 6-7. draft, upload, publish
 push_release
 publish_release

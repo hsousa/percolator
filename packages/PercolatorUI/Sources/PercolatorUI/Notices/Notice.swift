@@ -26,6 +26,7 @@ public enum NoticeKind: String, CaseIterable, Sendable {
     case terminalExited = "terminal-exited-notice"
     case terminalRestored = "terminal-restored-notice"
     case browserSiteData = "browser-clear-notice"
+    case browserNotes = "browser-notes-notice"
     case preview = "preview-notice"
     case filesRoot = "files-tree-notice"
     case panelRun = "panel-run-error"
@@ -43,7 +44,7 @@ public enum NoticeKind: String, CaseIterable, Sendable {
         case .connection, .personUnverified, .daemonRestart, .vmScreenRun: .window
         case .databaseProblem, .hostIDConflict, .daemonHolding: .host
         case .trust, .trustReadOnly: .session
-        case .providerUnavailable, .startError, .modelProblem, .limit, .terminalExited, .terminalRestored, .browserSiteData,
+        case .providerUnavailable, .startError, .modelProblem, .limit, .terminalExited, .terminalRestored, .browserSiteData, .browserNotes,
              .preview, .filesRoot, .panelRun, .panelAction, .mergeQueue: .region
         }
     }

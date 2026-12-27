@@ -66,6 +66,15 @@ How-it-works for per-session models and hosts. Invariants: `packages/PercolatorC
 - `BrowserTabModel`: geometry one in flight, newest wins, epoch-guarded resends (resends fire only on context changes, never from a resend's own failure). Context change: drop queued input, queue closing edges for gestures already started, re-send focus. Input queue caps 256 (shed oldest motion) / 1024 hard (never shed an edge unless all are edges). 
 - Inspector (#417): `BrowserTabKey.surface` (`.page` default) = one model per surface. `.inspector` model: context from `tab.inspector?.contextID`; geometry/input (closing edges too)/viewer attach carry `surface: .inspector` (`wireSurface`; page sends nil); never presents native UI. `browserViewerEvents(for:surface:)` delivers only that surface's events (nil = page). `open|closeBrowserInspector` plain requests. `BrowserMediaSession` over an `.inspector` key (#418) sends `surface: .inspector` on attach/detach/remote input (page: nil); `setSurfaceSize` = inspector pane `browser.geometry` while streaming, one in flight, newest wins, again per lane (page: no-op, never resized remotely).
 
+## Page notes (#1646, ADR 0069)
+
+- `BrowserNotesModel` = notes mode of one tab in one window; daemon side `docs/internals/browser-daemon.md` Page notes. The notes are the daemon's (`browser.notes` events, full list, newest wins; `notesVersion` drops an older `list` answer); message, open editor and picks are this window's.
+- Follows (topic, events, page, pins) only while active AND shown. `setShown` counts views: a tab moved between regions appears in the new place before it leaves the old one. Each follow has its own `TopicHold`.
+- `epoch` (another page, or following ended) and `pickSerial` (a key pick began or ended) drop late lookups. One hover in flight, the newest point waits. After ↑/↓, hovers wait until the pointer moved past `pickTolerance`.
+- Pins: every note of the shown page is looked up by selector each `idlePause`, each `movingPause` for `movingPasses` looks after `pageMoved()`. Without a selector the place is computed from the scroll offset. Same page = `BrowserURL.isSameDocument` (an ordinary `#section` is the same page, `#/` and `#!` routes are not).
+- Writes run one after the other and before a send. `unsaved` text wins over the daemon's list until saved; a failed save reopens the editor with it.
+- Recipient: the pick not mirrored yet, else `Session.notesRecipient(of:lastViewed:)` over the daemon's own `BrowserTab.noteRecipient`.
+
 ## Tab drag (macOS 27 SwiftUI)
 
 - macOS 27 SwiftUI tab drag: a release runs on the SOURCE tab bar's `reorderContainer` (`TabDropRouting.reorderRelease`, live `TabDragState.target`) or on another tab bar's `dropDestination` (drag state usually cleared: slot from the drop location; SwiftUI's `reorderDestination` is nil across tab bars). The latch keeps it one batch.

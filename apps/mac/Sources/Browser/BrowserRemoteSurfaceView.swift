@@ -21,6 +21,16 @@ final class BrowserRemoteSurfaceView: NSView, @preconcurrency NSTextInputClient 
     /// the Session menu's browser commands (⌘R, ⌘L, Copy URL) act on it.
     var onFocus: (@MainActor () -> Void)?
     var onHistory: (@MainActor (BrowserHistoryStep) -> Void)?
+    /// Notes mode is on (#1646), as `BrowserSurfaceView.notes`; what the page still holds is let go first.
+    var notes: BrowserNotesInput? {
+        willSet { if notes == nil, newValue != nil { dropFocus() } }
+        didSet {
+            guard (notes == nil) != (oldValue == nil) else { return }
+            notesPressed = false
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+    private var notesPressed = false
     var pasteboard: NSPasteboard
     let surface: BrowserSurface
     private(set) var text = BrowserRemoteTextState()
@@ -71,12 +81,22 @@ final class BrowserRemoteSurfaceView: NSView, @preconcurrency NSTextInputClient 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         for area in trackingAreas { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
 
     private func point(of event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
 
+    override func resetCursorRects() {
+        if notes != nil { addCursorRect(bounds, cursor: .crosshair) }
+    }
+
     // MARK: Mouse
+
+    override func mouseExited(with event: NSEvent) { notes?.model.pointerMoved(to: nil) }
+
+    func takeFocus() {
+        if window?.firstResponder !== self { window?.makeFirstResponder(self) }
+    }
 
     override func mouseDown(with event: NSEvent) { buttonDown(event) }
     override func rightMouseDown(with event: NSEvent) { buttonDown(event) }
@@ -107,6 +127,9 @@ final class BrowserRemoteSurfaceView: NSView, @preconcurrency NSTextInputClient 
     }
 
     override func mouseMoved(with event: NSEvent) {
+        if let notes {
+            return notes.model.pointerMoved(to: isUncovered(at: event) ? viewport.mapping.fraction(of: point(of: event)) : nil)
+        }
         guard heldButton == nil, let fraction = viewport.mapping.fraction(of: point(of: event)) else { return }
         lastFraction = fraction
         send(BrowserRemoteInputMapping.mouse(.move, button: BrowserRemoteInputMapping.noButton, clicks: 0, at: fraction,
@@ -116,8 +139,12 @@ final class BrowserRemoteSurfaceView: NSView, @preconcurrency NSTextInputClient 
     /// Only inside the video (the letterbox is no page); one button at a time (a second one's down is dropped); left,
     /// right and middle only (extra buttons are not page buttons).
     private func buttonDown(_ event: NSEvent) {
-        if window?.firstResponder !== self { window?.makeFirstResponder(self) }
+        takeFocus()
         onFocus?()
+        if notes != nil {
+            notesPressed = event.buttonNumber == 0
+            return
+        }
         guard heldButton == nil, let fraction = viewport.mapping.fraction(of: point(of: event)),
               let down = BrowserRemoteInputMapping.mouse(.down, button: event.buttonNumber, clicks: event.clickCount, at: fraction,
                                                          flags: event.modifierFlags)
@@ -128,6 +155,7 @@ final class BrowserRemoteSurfaceView: NSView, @preconcurrency NSTextInputClient 
     }
 
     private func dragged(_ event: NSEvent) {
+        if let notes { return notes.model.pointerMoved(to: viewport.mapping.fraction(of: point(of: event))) }
         guard let held = heldButton, held == event.buttonNumber,
               let fraction = viewport.mapping.clampedFraction(of: point(of: event)) else { return }
         lastFraction = fraction
@@ -135,6 +163,12 @@ final class BrowserRemoteSurfaceView: NSView, @preconcurrency NSTextInputClient 
     }
 
     private func buttonUp(_ event: NSEvent) {
+        if let notes {
+            guard notesPressed, event.buttonNumber == 0 else { return }
+            notesPressed = false
+            if let place = viewport.mapping.fraction(of: point(of: event)) { notes.model.click(at: place) }
+            return
+        }
         guard let held = heldButton, held == event.buttonNumber else { return }
         heldButton = nil
         let fraction = viewport.mapping.clampedFraction(of: point(of: event)) ?? lastFraction
@@ -153,6 +187,7 @@ final class BrowserRemoteSurfaceView: NSView, @preconcurrency NSTextInputClient 
         let delta = mapping.fractionDelta(CGSize(width: event.scrollingDeltaX * scale, height: event.scrollingDeltaY * scale))
         guard let wheel = BrowserRemoteInputMapping.wheel(at: fraction, delta: delta, flags: event.modifierFlags) else { return }
         actions.send(wheel)
+        notes?.model.pageMoved()
     }
 
     /// Pinch zooms the video in this view (never the page).
@@ -178,12 +213,13 @@ final class BrowserRemoteSurfaceView: NSView, @preconcurrency NSTextInputClient 
     // MARK: Keys
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard event.type == .keyDown, window?.firstResponder === self else { return false }
+        guard event.type == .keyDown, window?.firstResponder === self, notes == nil else { return false }
         return handleShortcut(keyCode: event.keyCode, charactersIgnoringModifiers: event.charactersIgnoringModifiers,
                               flags: event.modifierFlags)
     }
 
     override func keyDown(with event: NSEvent) {
+        if let notes { return notes.keyDown(event.keyCode) }
         if handleShortcut(keyCode: event.keyCode, charactersIgnoringModifiers: event.charactersIgnoringModifiers, flags: event.modifierFlags) {
             return
         }
@@ -215,6 +251,7 @@ final class BrowserRemoteSurfaceView: NSView, @preconcurrency NSTextInputClient 
 
     /// A modifier key alone (#545): its key down/up to the page (held until its up or focus loss).
     override func flagsChanged(with event: NSEvent) {
+        guard notes == nil else { return }
         send(text.modifier(keyCode: event.keyCode, flags: event.modifierFlags))
     }
 
@@ -222,6 +259,7 @@ final class BrowserRemoteSurfaceView: NSView, @preconcurrency NSTextInputClient 
     /// (AppKit delivers no key up for a ⌘-chord).
     @discardableResult
     func handleShortcut(keyCode: UInt16, charactersIgnoringModifiers: String?, flags: NSEvent.ModifierFlags) -> Bool {
+        guard notes == nil else { return false }
         if let action = BrowserRemoteInputMapping.clipboardAction(charactersIgnoringModifiers: charactersIgnoringModifiers, flags: flags) {
             perform(action)
             return true
@@ -236,6 +274,7 @@ final class BrowserRemoteSurfaceView: NSView, @preconcurrency NSTextInputClient 
     }
 
     func perform(_ action: BrowserRemoteInputMapping.ClipboardAction) {
+        guard notes == nil else { return }
         switch action {
         case .copy, .cut:
             let copy = actions.copySelection
@@ -351,11 +390,18 @@ struct BrowserRemoteSurfaceHost: NSViewRepresentable {
     var surface: BrowserSurface = .page
     /// A mouse's back/forward button (#374); nil (the inspector) ignores them.
     var onHistory: (@MainActor (BrowserHistoryStep) -> Void)?
+    /// As `BrowserSurfaceHost`'s.
+    var notes: BrowserNotesInput?
+    var focusRequests = 0
+
+    func makeCoordinator() -> BrowserNotesFocusFollower { BrowserNotesFocusFollower() }
 
     func makeNSView(context: Context) -> BrowserRemoteSurfaceView {
         let view = BrowserRemoteSurfaceView(viewport: viewport, actions: actions, surface: surface)
         view.onFocus = onFocus
         view.onHistory = onHistory
+        view.notes = notes
+        context.coordinator.start(at: focusRequests)
         return view
     }
 
@@ -363,5 +409,15 @@ struct BrowserRemoteSurfaceHost: NSViewRepresentable {
         nsView.actions = actions
         nsView.onFocus = onFocus
         nsView.onHistory = onHistory
+        let entered = nsView.notes == nil && notes != nil
+        let left = nsView.notes != nil && notes == nil
+        nsView.notes = notes
+        let takes = context.coordinator.takes(focusRequests, entered: entered)
+        guard takes || left else { return }
+        // After this update: focus changes state other views read.
+        Task { @MainActor [weak nsView] in
+            guard let nsView, takes || nsView.keysLieOver else { return }
+            nsView.takeFocus()
+        }
     }
 }

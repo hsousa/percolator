@@ -13,6 +13,8 @@ struct BrowserHostTabView: View {
     let scene: SceneModel
     let host: HostScope
     @State private var lease: SessionLease<BrowserTabModel>?
+    @State private var notesFocus = BrowserNotesFocus()
+    @State private var pageSize = CGSize.zero
 
     /// The overlay explains a failure (unavailable, crashed): the empty state steps aside.
     private var overlayShowsFailure: Bool {
@@ -23,6 +25,8 @@ struct BrowserHostTabView: View {
     /// The daemon has the tab's inspector open (#417): docked below the page; nil again (closed, crash, host restart)
     /// collapses the split.
     private var showsInspector: Bool { BrowserInspectorCommand.isOpen(session.browserTabs?.first { $0.id == tabID }) }
+
+    private var notes: BrowserNotesModel { scene.notesModel(for: BrowserTabKey(session: session.id, tab: tabID), store: host.store) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -38,7 +42,10 @@ struct BrowserHostTabView: View {
                             },
                             linkItems: { [id = session.id, host, scene] link in
                                 WorkItemActions(host: host, scene: scene, session: id).linkItems(for: link)
-                            })
+                            },
+                            notes: notes.isActive ? BrowserNotesInput(model: notes) { notesFocus.message += 1 } : nil,
+                            focusRequests: notesFocus.page)
+                        .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { pageSize = $0 })
                         BrowserHostOverlay(model: model) { BrowserHostToolbar.reload(tabID, host: host, scene: scene) }
                         BrowserStatusBar(model: model)
                     } else {
@@ -47,6 +54,8 @@ struct BrowserHostTabView: View {
                     BrowserDaemonEmptyState(
                         tabID: tabID, session: session, scene: scene, host: host,
                         overlayShowsFailure: overlayShowsFailure)
+                    BrowserNotesLayer(
+                        model: notes, scene: scene, host: host, geometry: PageNotesGeometry(filling: pageSize), focus: $notesFocus)
                 }
             } inspector: {
                 BrowserInspectorPane(tabID: tabID, session: session, scene: scene, host: host)
@@ -55,9 +64,11 @@ struct BrowserHostTabView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("browser-surface")
         .onAppear {
+            notes.setShown(true)
             if lease == nil { lease = SessionLease.acquire(BrowserTabKey(session: session.id, tab: tabID), from: host.browserTabs) }
         }
         .onDisappear {
+            notes.setShown(false)
             lease?.release()
             lease = nil
         }
@@ -101,7 +112,7 @@ struct BrowserHostToolbar: View {
         VStack(spacing: 0) {
             controls
             NoticeStack(
-                clearModel.notice.map { [NoticeItem($0.card, dismiss: { clearModel.dismissNotice() })] } ?? [],
+                notices,
                 insets: EdgeInsets(top: 0, leading: Spacing.m, bottom: Spacing.s, trailing: Spacing.m), scope: tabID)
         }
         .onAppear {
@@ -125,6 +136,29 @@ struct BrowserHostToolbar: View {
         } message: {
             Text(verbatim: site.map(BrowserSiteClear.dialogMessage(site:)) ?? "")
         }
+    }
+
+    private var notes: BrowserNotesModel { scene.notesModel(for: BrowserTabKey(session: session.id, tab: tabID), store: host.store) }
+    /// Nil: this host's daemon keeps no page notes.
+    private var notesOffer: PageNotesOffer? {
+        PageNotesOffer(tab: tab, isSupported: host.store.supportsBrowserNotes, isActive: notes.isActive)
+    }
+
+    private var notices: [NoticeItem] {
+        let cleared = clearModel.notice.map { NoticeItem($0.card, dismiss: { clearModel.dismissNotice() }) }
+        return [cleared, notes.outcome.map(notesItem)].compactMap(\.self)
+    }
+
+    private func notesItem(_ outcome: BrowserNotesModel.Outcome) -> NoticeItem {
+        guard case .sent(let agent) = outcome else {
+            return NoticeItem(outcome.card(agent: nil), dismiss: { notes.dismissOutcome() })
+        }
+        let name = session.agents.count > 1
+            ? TabPresentation(surface: .agent(agent), session: session, providers: host.store.providers).title : nil
+        return NoticeItem(outcome.card(agent: name), dismiss: { notes.dismissOutcome() }, perform: { _, _ in
+            notes.dismissOutcome()
+            Task { await WorkspaceActions(store: host.store, scene: scene).openAgentTab(agent, in: session) }
+        })
     }
 
     private func clearSiteData() {
@@ -177,6 +211,7 @@ struct BrowserHostToolbar: View {
                     Self.open(url, tabID: tabID, host: host, scene: scene)
                 }
             }
+            if let notesOffer { BrowserNotesButton(model: notes, tab: tab, offer: notesOffer) }
             Button("Open in Default Browser", systemImage: "safari") { openExternally() }
                 .disabled(externalURL == nil)
                 .accessibilityIdentifier("browser-open-external")
@@ -194,6 +229,12 @@ struct BrowserHostToolbar: View {
                     Button(WorkItemReference.menuTitle(for: item)) { Task { await actions.insertReference(to: item) } }
                         .disabled(session.defaultAgent == nil)
                         .accessibilityIdentifier("browser-menu-insert-reference")
+                }
+                if let notesOffer {
+                    Divider()
+                    Button(notesOffer.title) { notes.toggle() }
+                        .disabled(!notesOffer.isEnabled)
+                        .accessibilityIdentifier("browser-menu-notes")
                 }
                 Divider()
                 Button("Reload") { Self.reload(tabID, host: host, scene: scene) }
@@ -222,7 +263,7 @@ struct BrowserHostToolbar: View {
                     .accessibilityIdentifier("browser-menu-clear")
                 Divider()
                 Button("Close Tab") {
-                    Task { await WorkspaceActions(store: host.store, scene: scene).close(.browser(tabID), in: session) }
+                    WorkspaceActions(store: host.store, scene: scene).requestClose(.browser(tabID), in: session)
                 }
                 .accessibilityIdentifier("browser-menu-close")
             }

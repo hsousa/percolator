@@ -3,9 +3,6 @@ import AppKit
 
 /// The field's behaviour around its text (#270): keys, auto-grow, placeholder, focus, disabled state, accessibility.
 extension ComposerNSTextView {
-    /// The accessibility label, whatever the placeholder says.
-    static var accessibilityName: String { String(localized: "Message the agent", bundle: .module) }
-
     // MARK: Keys
 
     override func keyDown(with event: NSEvent) {
@@ -257,7 +254,7 @@ extension ComposerNSTextView {
 
     override func accessibilityRange(for point: NSPoint) -> NSRange { modelRange(forDisplay: super.accessibilityRange(for: point)) }
 
-    override func accessibilityLabel() -> String? { Self.accessibilityName }
+    override func accessibilityLabel() -> String? { fieldAccessibility.label }
     override func accessibilityPlaceholderValue() -> String? { placeholderString }
     override func isAccessibilityEnabled() -> Bool { isSelectable }
 }

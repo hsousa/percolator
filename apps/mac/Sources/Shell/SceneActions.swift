@@ -191,6 +191,18 @@ struct SceneActions {
         BrowserInspectorCommand.toggle(tab, store: store, scene: scene)
     }
 
+    /// Notes mode in the focused browser tab (#1646), as its toolbar offers it.
+    private var focusedNotes: (model: BrowserNotesModel, offer: PageNotesOffer)? {
+        guard let id = current?.id, let tab = focusedTab else { return nil }
+        let model = scene.notesModel(for: BrowserTabKey(session: id, tab: tab.id), store: store)
+        return PageNotesOffer(tab: tab, isSupported: store.supportsBrowserNotes, isActive: model.isActive).map { (model, $0) }
+    }
+
+    func togglePageNotes() {
+        guard let (model, offer) = focusedNotes, offer.isEnabled else { return }
+        model.toggle()
+    }
+
     /// The focused tab's page as an issue (#1617), with what the toolbar's button does for it.
     private var focusedIssue: (item: WorkItem, actions: WorkItemActions)? {
         guard let id = current?.id, let item = WorkItemActions.item(of: focusedTab, in: store) else { return nil }
@@ -267,6 +279,7 @@ struct SceneActions {
             context.workItemOffer = actions.offer(for: item)
             context.insertableWorkItem = actions.referenceAgent == nil ? nil : item
         }
+        context.pageNotes = focusedNotes?.offer
         context.panelSearchFocused = focusedPanel?.hasSearch ?? false
         return context
     }
@@ -404,6 +417,7 @@ struct SceneActions {
     func copyPageURL() { actions?.copyPageURL() }
     func openPageInDefaultBrowser() { actions?.openPageInDefaultBrowser() }
     func toggleWebInspector() { actions?.toggleWebInspector() }
+    func togglePageNotes() { actions?.togglePageNotes() }
     func openWorkItemSession() { actions?.openWorkItemSession() }
     func insertWorkItemReference() { actions?.insertWorkItemReference() }
     func toggleSidebar() { actions?.toggleSidebar() }

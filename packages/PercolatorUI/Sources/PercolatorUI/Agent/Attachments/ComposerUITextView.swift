@@ -48,7 +48,6 @@ final class ComposerUITextView: UITextView {
     static var baseAttributes: [NSAttributedString.Key: Any] { [.font: bodyFont, .foregroundColor: UIColor.label] }
     /// As the Mac field's: the slash popover's rows line up with the text (`SlashPopoverPlacement.textInset`).
     static let lineFragmentPadding: CGFloat = 2
-    static var accessibilityName: String { String(localized: "Message the agent", bundle: .module) }
 
     static func make() -> ComposerUITextView {
         // `init(frame:)` (TextKit 2 by default; nothing here reads `layoutManager`, which would drop it to TextKit 1). Never
@@ -71,8 +70,8 @@ final class ComposerUITextView: UITextView {
         smartQuotesType = .no
         smartDashesType = .no
         allowsEditingTextAttributes = false
-        accessibilityIdentifier = "composer-field"
-        accessibilityLabel = Self.accessibilityName
+        accessibilityIdentifier = ComposerFieldAccessibility.composer.id
+        accessibilityLabel = ComposerFieldAccessibility.composer.label
         setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         placeholderLabel.font = Self.bodyFont
         placeholderLabel.adjustsFontForContentSizeCategory = true

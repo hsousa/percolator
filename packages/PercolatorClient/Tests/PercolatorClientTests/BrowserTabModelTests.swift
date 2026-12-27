@@ -538,6 +538,25 @@ final class FakeBrowserTabSource: BrowserTabSource {
         await model.stop()
     }
 
+    /// #1646: notes mode takes the keys from the page without blurring it.
+    @Test func lettingGoOfWhatIsHeldKeepsTheFocus() async throws {
+        let (source, key) = fixture(context: 5)
+        let model = BrowserTabModel(key: key, source: source)
+        model.start()
+        model.setFocus(true)
+        model.send(try modifier(0x38, down: true, mods: 1))
+        model.send(.key(try BrowserHostInput.Key(down: true, code: 0, mods: 1)))
+        await model.settle()
+        let before = source.inputs.count
+        model.releaseHeld()
+        await model.settle()
+        #expect(phaseCodeMods(source.inputs.dropFirst(before)) == [["key", "up", "0", "1"], ["key", "up", "56", nil]])
+        model.releaseHeld()
+        await model.settle()
+        #expect(source.inputs.count == before + 2, "let go once")
+        await model.stop()
+    }
+
     @Test func aBlurDoesNotLetGoAgainOfAModifierWhoseUpIsQueued() async throws {
         let (source, key) = fixture(context: 5)
         let model = BrowserTabModel(key: key, source: source)

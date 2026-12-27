@@ -271,7 +271,7 @@ struct SessionWorkspace: View {
         } else if case .browser(let id)? = surface {
             if let scope, scope.store === host.store {
                 BrowserTab(tabID: id, session: session, scope: scope, fullScreen: fullScreen(.browser(id)),
-                           close: { await actions.close(.browser(id)) })
+                           close: { confirmClose(.browser(id), actions) })
                     .id(BrowserTabKey(scope: ObjectIdentifier(scope), tab: id))
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)

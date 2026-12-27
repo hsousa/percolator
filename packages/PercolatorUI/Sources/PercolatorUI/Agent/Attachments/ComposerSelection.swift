@@ -43,6 +43,17 @@ enum ComposerKey: Hashable {
     case history(older: Bool, caret: ComposerCaretEdge)
 }
 
+/// What a composer text field is to VoiceOver and the UI tests.
+struct ComposerFieldAccessibility: Equatable {
+    let id: String
+    /// Whatever the placeholder says.
+    let label: String
+
+    static var composer: ComposerFieldAccessibility {
+        ComposerFieldAccessibility(id: "composer-field", label: String(localized: "Message the agent", bundle: .module))
+    }
+}
+
 extension ComposerAttachmentFlow.Attached {
     /// The caret after the inserted tokens; nil when nothing was inserted (the selection stays).
     var selection: ComposerSelection? { caret.map { ComposerSelection(insertionPoint: $0, in: text) } }

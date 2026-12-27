@@ -551,10 +551,10 @@ import Testing
         #expect(stand.field.accessibilityIdentifier() == "composer-field")
         #expect(stand.field.accessibilityRole() == .textField)
         #expect(stand.field.accessibilityValue() == "a [Image #1] b")
-        #expect(stand.field.accessibilityLabel() == ComposerNSTextView.accessibilityName)
+        #expect(stand.field.accessibilityLabel() == "Message the agent")
         #expect(stand.field.accessibilityPlaceholderValue() == "Message the agent")
         stand.field.placeholderString = "This agent's provider isn't available"
-        #expect(stand.field.accessibilityLabel() == ComposerNSTextView.accessibilityName)
+        #expect(stand.field.accessibilityLabel() == "Message the agent")
         #expect(stand.field.accessibilityPlaceholderValue() == "This agent's provider isn't available")
         #expect(stand.field.isAccessibilityEnabled())
         stand.window.makeFirstResponder(stand.field)

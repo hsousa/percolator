@@ -431,6 +431,14 @@ public final class BrowserTabModel {
         flushFocus()
     }
 
+    /// Lets go of every held key and button; the page keeps its focus. A running scroll goes on.
+    public func releaseHeld() {
+        guard !stopped, contextID != nil else { return }
+        var pending = open
+        for input in queue { pending.sent(input) }
+        for up in pending.closingEdges(scroll: false) { enqueue(up) }
+    }
+
     private func flushFocus() {
         guard !stopped, let wantedFocus, wantedFocus != sentFocus, contextID != nil else { return }
         // The queue is empty of focus here or holds an older value (sentFocus is what was last queued/sent).
@@ -565,7 +573,7 @@ private struct OpenInputs {
         }
     }
 
-    func closingEdges() -> [BrowserHostInput] {
+    func closingEdges(scroll closesScroll: Bool = true) -> [BrowserHostInput] {
         var edges: [BrowserHostInput] = []
         for m in buttons.values {
             if let up = try? BrowserHostInput.Mouse(phase: .up, button: m.button, x: m.x, y: m.y, mods: m.mods) {
@@ -576,7 +584,7 @@ private struct OpenInputs {
             if let up = try? BrowserHostInput.Key(down: false, code: k.code, mods: k.mods) { edges.append(.key(up)) }
         }
         edges += modifierUps()
-        if let s = scroll {
+        if closesScroll, let s = scroll {
             let phaseOpen = s.phase == .begin || s.phase == .change
             if let end = try? BrowserHostInput.Scroll(x: s.x, y: s.y, precise: s.precise, momentum: phaseOpen ? .none : .end,
                                                        phase: phaseOpen ? .end : .none, mods: s.mods) {

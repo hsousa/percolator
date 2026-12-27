@@ -219,6 +219,13 @@ How-it-works and id lists for shared UI. Invariants: `packages/PercolatorUI/AGEN
 - `TouchGestureTracker.Phase.cancel`: the pointer lifted by a second finger (pinch) or the system; the simulator sends it as `up`.
 - `BrowserTouchKeyboard`: Chromium on macOS edits through `commands` (on the Mac, AppKit's `doCommand(by:)`); iOS stands in AppKit's standard bindings (`editingCommands`: arrows/Delete/Forward Delete/Home/End/Page keys with ⇧ ⌥ ⌘). Other ⌘ shortcuts are `unhandled` (responder chain: palette, menus). Modifier keys go alone. No marked text: an IME commit arrives as `insertText`. Software keyboard: text -> `text` chunks, newline -> Return, delete -> Backspace + `deleteBackward`; dropped while a hardware non-modifier key is down (no double typing). Held key repeats (UIKit sends none): `repeating()` = last pressed non-modifier key, view timer 400 ms then every 50 ms. A clipboard press's end is `swallowed` (its begin never reached the responder chain).
 
+## Page notes (#1646)
+
+- `Browser/Notes/`: rules pure in `PageNotesPresentation` (`PageNotesGeometry` maps view fractions to points: the whole page view, or a remote tab's video content cut to its clip; `PageNotesOffer` = the one title/enablement of button, menu item and command; nil offer = hidden, an older daemon). `PageNotesOverlay` (macOS) lies over the page view and catches nothing in its empty parts: the page view reports pointer and keys to `BrowserNotesModel`.
+- Fields are `ComposerTextView`s with a `ComposerFieldAccessibility` of their own (default = the agent composer's id and label).
+- Result: `NoticeKind.browserNotes` (`Outcome.card(agent:)`), Show = `browser-notes-show`.
+- Ids: `browser-notes(-highlight|-hint|-message|-agent|-close|-send|-button|-show)`, `browser-note-field|remove|done`, `browser-note-pin-<n>`, `browser-note-chip-<n>`, `browser-note-chip-remove-<n>`.
+
 ## Area notes (full per-area list; AGENTS.md keeps only the invariants)
 
 ## Rules (full)

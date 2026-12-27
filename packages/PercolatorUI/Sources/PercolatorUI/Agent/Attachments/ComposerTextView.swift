@@ -11,7 +11,7 @@ import SwiftUI
 ///
 /// Keys: ↑ ↓ Tab Esc Return go to `onKey` first; Return it leaves calls `onSubmit`, Shift-Return adds a line. Height: the
 /// text's lines up to `maxLines`, scrolling beyond. `focus` ↔ first responder both ways. Disabled = not editable, not
-/// selectable, gives up focus. Accessibility id `composer-field` (on the text view: don't add the modifier to this view),
+/// selectable, gives up focus. Accessibility id `composer-field` unless `accessibility` says another (on the text view: don't add the modifier to this view),
 /// text field role, value = model text. Details: `ComposerNSTextView+Behaviour.swift`.
 struct ComposerTextView: NSViewRepresentable {
     @Binding var text: String
@@ -42,11 +42,14 @@ struct ComposerTextView: NSViewRepresentable {
     var typeAheadClaimsClicks = true
     /// Empty space (no first responder, the window) sends its keys here only on the focused surface.
     var surfaceHasFocus = false
+    /// Another field than the agent's composer: its accessibility id and label.
+    var accessibility: ComposerFieldAccessibility = .composer
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSScrollView {
         let (scroll, field) = ComposerNSTextView.makeScrollable()
+        field.fieldAccessibility = accessibility
         field.chipStyles = chipStyles
         field.loadModelText(text)
         field.delegate = context.coordinator

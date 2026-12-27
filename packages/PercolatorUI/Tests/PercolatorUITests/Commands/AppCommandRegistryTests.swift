@@ -38,6 +38,7 @@ import Testing
     func copyPageURL() { entries.append("copyPageURL") }
     func openPageInDefaultBrowser() { entries.append("openPageInDefaultBrowser") }
     func toggleWebInspector() { entries.append("toggleWebInspector") }
+    func togglePageNotes() { entries.append("togglePageNotes") }
     func openWorkItemSession() { entries.append("openWorkItemSession") }
     func insertWorkItemReference() { entries.append("insertWorkItemReference") }
     func toggleSidebar() { entries.append("toggleSidebar") }
@@ -90,7 +91,7 @@ extension CommandContext {
             ["Rename Session… -", "Run Setup Again -", "Open… ⌘T", "New Terminal -", "New Browser Tab -", "New Simulator Tab -", "Show Diff ⌘D",
              "Show Files ⇧⌘E", "Show Tasks -"],
             ["Open Location ⌘L", "Reload Page ⌘R", "Copy Page URL ⇧⌘C", "Open Page in Default Browser ⌥⌘O",
-             "Show Web Inspector ⌥⌘I", "Start Session on Issue… -", "Insert Reference to Issue -"],
+             "Show Web Inspector ⌥⌘I", "Add Notes to Page -", "Start Session on Issue… -", "Insert Reference to Issue -"],
             ["Toggle Bottom Region ⌘J", "Toggle Side Region ⌥⌘S", "Focus Region to the Left ⌃⌘←", "Focus Region to the Right ⌃⌘→",
              "Focus Region Above ⌃⌘↑", "Focus Region Below ⌃⌘↓"],
             ["Next Tab ⌥⌘]", "Previous Tab ⌥⌘[", "Reopen Closed Tab ⇧⌘T"],

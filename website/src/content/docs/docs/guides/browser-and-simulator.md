@@ -13,6 +13,8 @@ covers:
   - packages/PercolatorProtocol/Sources/PercolatorProtocol/KeyedIssueAddress.swift
   - apps/mac/Sources/Browser/WorkItemActions.swift
   - apps/ios/Sources/Palette/IssueSessions.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/Browser/Notes/PageNotesOverlay.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/Browser/Notes/PageNotesPresentation.swift
 ---
 
 Every session has tabs. Besides the conversation, a session can show a browser, an iOS simulator, files, a diff and terminals. You and your agents share the browser and the simulator. What the agent sees is what you see, and either of you can drive.
@@ -53,6 +55,29 @@ You can change [what the message says](/percolator/docs/guides/sessions-and-work
 ### Dev servers
 
 A session's local servers, such as a dev server an agent or one of your terminals started, are listed in an empty browser tab and in the toolbar's **Dev Servers** popover. On the Mac, its icon shows only while a server is running. Click a server to open it. This also works when you look at a session on another Mac.
+
+### Notes on a page
+
+Point at what should change on a page and tell an agent. On the Mac, click the **Add Notes to Page** button in the browser toolbar. It is also in the **⋯** menu, the Session menu and the command palette.
+
+- **Pick an element**: move the pointer over the page and the element under it is highlighted. Click it to add a note, then write what should change. Press ↑ to pick the element around it, ↓ to go back inside, and Return to add the note.
+- **Move around**: scrolling still moves the page, and the numbered pins follow their elements. Clicks and typing don't reach the page until you close notes.
+- **Change your mind**: click a pin, or a note at the bottom of the page, to edit it. The ✕ next to a note removes it.
+- **Send**: add a message for all the notes if you like, then click the send button. The agent gets your notes with a picture of the page and what it needs to find each element. While the agent works, Option-Return in the message field sends the notes when its turn ends.
+
+If the session has several agents, choose which one gets the notes. Percolator suggests the agent that opened the tab, or else the one you looked at last.
+
+After you send, the page stays open and a message offers **Show** to go to the agent. Esc closes a note, then notes mode. Notes you haven't sent stay with the tab, on every page you noted, and the toolbar button shows how many there are. Closing the tab deletes them, so Percolator asks first.
+
+Notes work in the tabs of another Mac too, if its Percolator is recent enough.
+
+#### Fix a UI bug with notes
+
+1. Ask the agent to start the dev server and open the page, or open it yourself from **Dev Servers**.
+2. Click **Add Notes to Page** and click the element that looks wrong.
+3. Write what you expected, such as "This button should line up with the title", and press Return. Add a note for anything else on the page.
+4. Click the send button, then **Show** to follow the agent as it works.
+5. Go back to the browser tab and check the result. If something is still off, add another note.
 
 ### Tabs on another Mac
 

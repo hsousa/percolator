@@ -49,6 +49,22 @@ import Testing
         }
     }
 
+    /// #1646: unsent notes go with their tab.
+    @Test func aBrowserTabAsksOnlyWithUnsentNotes() throws {
+        let tab = BrowserTabID(host: Self.host, local: "b")
+        var session = Self.session()
+        session.browserTabs = [BrowserTab(id: tab, url: "https://a.test/", title: "Shop")]
+        #expect(TabCloseConfirmation(closing: .browser(tab), in: session) == nil)
+        session.browserTabs?[0].noteCount = 0
+        #expect(TabCloseConfirmation(closing: .browser(tab), in: session) == nil)
+        session.browserTabs?[0].noteCount = 1
+        let one = try #require(TabCloseConfirmation(closing: .browser(tab), in: session))
+        #expect(one.title == "Close “Shop”?" && one.confirmLabel == "Delete Notes and Close")
+        #expect(one.message.contains("a note"))
+        session.browserTabs?[0].noteCount = 3
+        #expect(TabCloseConfirmation(closing: .browser(tab), in: session)?.message.contains("3 notes") == true)
+    }
+
     @Test func itSaysWhatStopsAndNamesTheAgentAmongOthers() {
         var session = Self.session()
         let alone = TabCloseConfirmation(stopping: Self.agent, in: session)

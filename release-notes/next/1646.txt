@@ -1,0 +1,1 @@
+INTERNAL: Mac: add notes to page elements in a browser tab and send them to an agent. (#1646)

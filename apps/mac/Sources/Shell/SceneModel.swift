@@ -69,6 +69,7 @@ final class SceneModel {
     /// Pushes what changed since `old` into the projections; an unchanged part writes nothing. Each step reads `stored`
     /// afresh: a write made by an observer of an earlier cell (synchronously, inside this) is newer than this one's.
     private func project(from old: ClientSceneState) {
+        noteViewedAgents(from: old, to: stored)
         if collapsedGroupIDs != stored.collapsedGroupIDs { collapsedGroupIDs = stored.collapsedGroupIDs }
         if collapsedProjectIDs != stored.collapsedProjectIDs { collapsedProjectIDs = stored.collapsedProjectIDs }
         if collapsedParentIDs != stored.collapsedParentIDs { collapsedParentIDs = stored.collapsedParentIDs }
@@ -291,6 +292,10 @@ final class SceneModel {
     /// daemon restart restores the terminal again with a new `restoredAt`, so its notice shows again. Transient.
     private var dismissedRestoreNotices: [TerminalID: Date] = [:]
 
+    /// Notes mode per browser tab (#1646, `SceneModel+PageNotes.swift`), with the message written above its notes.
+    @ObservationIgnored var notesModels: [BrowserTabID: BrowserNotesModel] = [:]
+    /// The agent last viewed in this window, by session: who a tab's notes go to when nobody was picked.
+    var viewedAgents: [String: AgentID] = [:]
     @ObservationIgnored private var tasksModels: [AgentID: TasksModel] = [:]
     /// The Diff tab's review per session in this window (#1152, transient: navigator, Wrap Lines, collapsed cards, Viewed
     /// marks, the file to scroll to). Open in Diff sets the scroll target before showing the tab.
@@ -660,6 +665,8 @@ final class SceneModel {
     private func clearHostState() {
         queueRequest = nil
         tasksModels.removeAll()
+        pruneNotesModels(keeping: [])
+        viewedAgents.removeAll()
         pendingEditorReveals.removeAll()
         projectPageTabs.removeAll()
         composerDrafts.removeAll()
@@ -894,6 +901,7 @@ final class SceneModel {
         if let pending = confirmingAccountSwitch, !sessionIDs.contains(pending.sessionID) { confirmingAccountSwitch = nil }
         if let pending = closeConfirmation, !sessionIDs.contains(pending.sessionID) { closeConfirmation = nil }
         if let fork = forkRequest, !sessionIDs.contains(fork.sessionID) || !agentIDs.contains(fork.agentID) { forkRequest = nil }
+        pruneNotesModels(keeping: Set(sessions.flatMap { $0.browserTabs ?? [] }.map(\.id)))
         tasksModels = tasksModels.filter { agentIDs.contains($0.key) }
         composerDrafts = composerDrafts.filter { agentIDs.contains($0.key) }
         surfaceStates.retain(agents: agentIDs)
@@ -951,27 +959,6 @@ final class SceneModel {
         // An image or PDF never gets an editor: nothing to hold.
         let path = store.session(reveal.sessionID)?.previewTabs?.first { $0.id == tab }?.path
         if let path, FilePreviewPresentation.opensEditor(path: path) { pendingEditorReveals[tab] = range }
-    }
-
-    /// A terminal was opened but the daemon's layout with its tab has not arrived: record it as selected and
-    /// focused now, so it already wants focus when the panel un-collapses and `TerminalTab` appears. Both are
-    /// validated on read.
-    func willOpenTerminal(_ id: TerminalID, in session: Session) {
-        state.rememberSelection(.terminal(id), in: .bottom, session: session.id)
-        state.rememberFocus(.terminal(id), in: session.id)
-    }
-
-    /// A terminal was just opened and its tab is in `session`'s layout: show it and give it focus.
-    func didOpenTerminal(_ id: TerminalID, in session: Session) {
-        state.select(.terminal(id), in: session)
-        state.setFocus(.terminal(id), in: session)
-    }
-
-    /// A tab the daemon is about to add (its session event hasn't arrived): selected in `region` and focused, both
-    /// validated on read.
-    func willOpen(_ surface: Surface, in region: LayoutRegion, session: SessionID) {
-        state.rememberSelection(surface, in: region, session: session)
-        state.rememberFocus(surface, in: session)
     }
 
     /// What a tab's page view runs when it takes keyboard focus: makes the tab this window's focused surface in the

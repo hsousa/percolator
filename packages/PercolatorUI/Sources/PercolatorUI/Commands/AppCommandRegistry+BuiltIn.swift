@@ -118,6 +118,7 @@ extension AppCommandRegistry {
                 keywords: ["devtools", "web inspector"], symbol: "hammer", shortcut: CommandShortcut("i", [.command, .option]),
                 menu: menu(2), accessibilityID: "menu-web-inspector", isEnabled: { $0.canToggleWebInspector },
                 run: { $0.toggleWebInspector() }),
+            pageNotes,
             AppCommand(
                 id: "start-issue-session", title: { $0.workItemOffer?.menuTitle ?? text("Start Session on Issue…") },
                 keywords: ["issue", "ticket", "show session"], symbol: "plus.bubble", menu: menu(2),
@@ -208,6 +209,16 @@ extension AppCommandRegistry {
     }
 
     static func spaceCommandID(_ number: Int) -> String { "switch-space-\(number)" }
+
+    /// No item at all without a browser tab that could take notes: an older daemon has none.
+    private static var pageNotes: AppCommand {
+        var command = AppCommand(
+            id: "toggle-page-notes", title: { ($0.pageNotes ?? .open).title }, keywords: ["annotate", "comment", "element", "feedback"],
+            symbol: "text.bubble", menu: MenuPlacement(.session, group: 2), accessibilityID: "menu-page-notes",
+            isEnabled: { $0.pageNotes?.isEnabled ?? false }, run: { $0.togglePageNotes() })
+        command.hidesWhenUnavailable = true
+        return command
+    }
 
     /// ⌃1–9 (#1581): the nth space of the strip; only as many items as there are spaces. Not palette rows: the Spaces section
     /// lists them.

@@ -33,6 +33,17 @@ final class BrowserSurfaceView: NSView {
     /// The view became first responder (the window remembers the tab as focused).
     var onFocus: (@MainActor () -> Void)?
     var onHistory: (@MainActor (BrowserHistoryStep) -> Void)?
+    /// Notes mode is on (#1646): pointer and keys pick elements, the page gets scrolling and zooming only.
+    var notes: BrowserNotesInput? {
+        willSet { if notes == nil, newValue != nil { letGoOfPage() } }
+        didSet {
+            guard (notes == nil) != (oldValue == nil) else { return }
+            notesPressed = false
+            if notes != nil { model.clearStatus() }
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+    private var notesPressed = false
     private let layerClassName: String
     private let container = CALayer()
     private var remote: CALayer?
@@ -287,7 +298,7 @@ final class BrowserSurfaceView: NSView {
     // MARK: Cursor
 
     override func resetCursorRects() {
-        addCursorRect(bounds, cursor: BrowserCursor.cursor(for: cursorType))
+        addCursorRect(bounds, cursor: notes == nil ? BrowserCursor.cursor(for: cursorType) : .crosshair)
     }
 
     // MARK: Mouse and scroll
@@ -300,18 +311,39 @@ final class BrowserSurfaceView: NSView {
         tracking = area
     }
 
-    private func takeFocus() {
+    func takeFocus() {
         if window?.firstResponder !== self { window?.makeFirstResponder(self) }
     }
 
     private func mouse(_ event: NSEvent, _ phase: BrowserHostInput.MousePhase, _ button: BrowserHostInput.MouseButton) {
         let point = convert(event.locationInWindow, from: nil)
+        if let notes { return notesMouse(event, phase, button, at: point, notes.model) }
         guard let input = BrowserInputMapping.mouse(phase, button: button, at: point, in: bounds.size, clicks: event.clickCount,
                                                     flags: event.modifierFlags) else { return }
         model.send(input)
     }
 
-    override func mouseExited(with event: NSEvent) { model.clearStatus() }
+    /// A left click adds a note where it ends; other buttons do nothing.
+    private func notesMouse(
+        _ event: NSEvent, _ phase: BrowserHostInput.MousePhase, _ button: BrowserHostInput.MouseButton, at point: NSPoint, _ notes: BrowserNotesModel
+    ) {
+        guard button == .left, bounds.width > 0, bounds.height > 0 else { return }
+        let place = CGPoint(x: point.x / bounds.width, y: 1 - point.y / bounds.height)
+        switch phase {
+        case .move: notes.pointerMoved(to: isUncovered(at: event) ? place : nil)
+        case .drag: notes.pointerMoved(to: bounds.contains(point) ? place : nil)
+        case .down: notesPressed = true
+        case .up:
+            guard notesPressed else { return }
+            notesPressed = false
+            if bounds.contains(point) { notes.click(at: place) }
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        notes?.model.pointerMoved(to: nil)
+        model.clearStatus()
+    }
 
     override func mouseDown(with event: NSEvent) {
         takeFocus()
@@ -358,6 +390,7 @@ final class BrowserSurfaceView: NSView {
             phase: event.phase, momentum: event.momentumPhase, flags: event.modifierFlags
         ) else { return }
         model.send(input)
+        notes?.model.pageMoved()
     }
 
     override func magnify(with event: NSEvent) {
@@ -366,11 +399,17 @@ final class BrowserSurfaceView: NSView {
             at: point, in: bounds.size, magnification: event.magnification, phase: event.phase, flags: event.modifierFlags
         ) else { return }
         model.send(input)
+        notes?.model.pageMoved()
     }
 
     // MARK: Keys
 
     override func keyDown(with event: NSEvent) {
+        if let notes {
+            // The mode may end with this press: its up is no page's.
+            synthesizedUps.insert(event.keyCode)
+            return notes.keyDown(event.keyCode)
+        }
         // A new press of a key whose ⌘-chord up was synthesized: its real up is this press's.
         synthesizedUps.remove(event.keyCode)
         text.beginKey()
@@ -380,12 +419,22 @@ final class BrowserSurfaceView: NSView {
 
     override func keyUp(with event: NSEvent) {
         // The ⌘-chord's up already went right after its down.
-        if synthesizedUps.remove(event.keyCode) != nil { return }
+        if synthesizedUps.remove(event.keyCode) != nil || notes != nil { return }
         sendKey(event, down: false, calls: nil)
+    }
+
+    /// Held keys and buttons go up and an open composition is cancelled; the page keeps its focus.
+    private func letGoOfPage() {
+        if text.hasMarkedText {
+            inputContext?.discardMarkedText()
+            setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        }
+        model.releaseHeld()
     }
 
     /// A modifier pressed or let go alone (#373) goes to the page as its key; the model lets go of held ones at a blur.
     override func flagsChanged(with event: NSEvent) {
+        guard notes == nil else { return }
         if let input = BrowserInputMapping.modifierKey(code: event.keyCode, flags: event.modifierFlags) { model.send(input) }
     }
 
@@ -394,7 +443,7 @@ final class BrowserSurfaceView: NSView {
     /// app's. AppKit doesn't deliver the keyUp of a ⌘-chord to the view, so the up goes right after the down (the page
     /// sees a complete press; a real up that still arrives is dropped, `synthesizedUps`).
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard window?.firstResponder === self, event.type == .keyDown, model.contextID != nil else { return false }
+        guard window?.firstResponder === self, event.type == .keyDown, model.contextID != nil, notes == nil else { return false }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         guard flags.contains(.command), event.charactersIgnoringModifiers?.lowercased() != "q" else { return false }
         // ⌃⌘Space is the system's Emoji & Symbols, as in stock Chromium (#372); a real up that still arrives is dropped.
@@ -442,7 +491,7 @@ final class BrowserSurfaceView: NSView {
     /// holding key while this view stays first responder (Emoji & Symbols, #372) left the page blurred, which drops text:
     /// it goes inside a momentary focus.
     fileprivate func forward(_ calls: [BrowserTextCall]?) {
-        guard let calls, let input = BrowserInputMapping.text(calls) else { return }
+        guard notes == nil, let calls, let input = BrowserInputMapping.text(calls) else { return }
         let blurred = window?.firstResponder === self && window?.isKeyWindow != true
         if blurred { model.setFocus(true) }
         model.send(input)
@@ -496,12 +545,20 @@ struct BrowserSurfaceHost: NSViewRepresentable {
     var onHistory: (@MainActor (BrowserHistoryStep) -> Void)?
     /// The app's own rows for a link's menu (#1617); nil (the inspector) adds none.
     var linkItems: (@MainActor (String) -> [BrowserLinkMenuItem])?
+    /// Notes mode's input while it is on (#1646).
+    var notes: BrowserNotesInput?
+    /// Each change gives the page the keys.
+    var focusRequests = 0
+
+    func makeCoordinator() -> BrowserNotesFocusFollower { BrowserNotesFocusFollower() }
 
     func makeNSView(context: Context) -> BrowserSurfaceView {
         let view = BrowserSurfaceView(model: model)
         view.onFocus = onFocus
         view.onHistory = onHistory
         view.linkItems = linkItems
+        view.notes = notes
+        context.coordinator.start(at: focusRequests)
         return view
     }
 
@@ -509,5 +566,15 @@ struct BrowserSurfaceHost: NSViewRepresentable {
         view.onFocus = onFocus
         view.onHistory = onHistory
         view.linkItems = linkItems
+        let entered = view.notes == nil && notes != nil
+        let left = view.notes != nil && notes == nil
+        view.notes = notes
+        let takes = context.coordinator.takes(focusRequests, entered: entered)
+        guard takes || left else { return }
+        // After this update: focus changes state other views read.
+        Task { @MainActor [weak view] in
+            guard let view, takes || view.keysLieOver else { return }
+            view.takeFocus()
+        }
     }
 }

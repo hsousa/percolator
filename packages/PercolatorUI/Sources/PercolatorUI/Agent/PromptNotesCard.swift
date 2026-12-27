@@ -95,7 +95,7 @@ struct PromptNotesCard: Equatable, Sendable {
 
     // MARK: Element names
 
-    private static func name(of target: PromptNoteTarget) -> String? {
+    static func name(of target: PromptNoteTarget) -> String? {
         guard case .element(let element) = target else { return nil }
         if element.isForeignFrame { return String(localized: "Frame of another site", bundle: #bundle) }
         let role = DeviceName.cleaned(element.role), tag = DeviceName.cleaned(element.tag)

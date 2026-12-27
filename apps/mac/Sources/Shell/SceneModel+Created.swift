@@ -70,3 +70,27 @@ extension SceneModel {
         }
     }
 }
+
+/// Tabs this window just opened.
+extension SceneModel {
+    /// A terminal was opened but the daemon's layout with its tab has not arrived: record it as selected and
+    /// focused now, so it already wants focus when the panel un-collapses and `TerminalTab` appears. Both are
+    /// validated on read.
+    func willOpenTerminal(_ id: TerminalID, in session: Session) {
+        state.rememberSelection(.terminal(id), in: .bottom, session: session.id)
+        state.rememberFocus(.terminal(id), in: session.id)
+    }
+
+    /// A terminal was just opened and its tab is in `session`'s layout: show it and give it focus.
+    func didOpenTerminal(_ id: TerminalID, in session: Session) {
+        state.select(.terminal(id), in: session)
+        state.setFocus(.terminal(id), in: session)
+    }
+
+    /// A tab the daemon is about to add (its session event hasn't arrived): selected in `region` and focused, both
+    /// validated on read.
+    func willOpen(_ surface: Surface, in region: LayoutRegion, session: SessionID) {
+        state.rememberSelection(surface, in: region, session: session)
+        state.rememberFocus(surface, in: session)
+    }
+}

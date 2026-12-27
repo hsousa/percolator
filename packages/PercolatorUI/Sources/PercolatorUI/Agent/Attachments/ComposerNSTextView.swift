@@ -35,6 +35,9 @@ final class ComposerNSTextView: NSTextView {
     var placeholderString = "" {
         didSet { if placeholderString != oldValue { placeholderChanged() } }
     }
+    var fieldAccessibility = ComposerFieldAccessibility.composer {
+        didSet { setAccessibilityIdentifier(fieldAccessibility.id) }
+    }
     /// Lines shown before the field scrolls.
     var maxLines = 8 {
         didSet { if maxLines != oldValue { invalidateHeight() } }
@@ -86,7 +89,7 @@ final class ComposerNSTextView: NSTextView {
         field.typingAttributes = baseAttributes
         field.textContainerInset = NSSize(width: 0, height: verticalInset)
         field.textContainer?.lineFragmentPadding = lineFragmentPadding
-        field.setAccessibilityIdentifier("composer-field")
+        field.fieldAccessibility = .composer
         // No Writing Tools affordance bubble at the field's trailing edge: it covers the composer's `+`.
         field.writingToolsBehavior = .none
         field.textContainer?.widthTracksTextView = true

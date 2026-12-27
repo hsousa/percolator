@@ -58,6 +58,16 @@ struct BrowserRemoteMediaView<Accessory: View>: View {
     @State private var size: CGSize = .zero
     @State private var viewport = BrowserRemoteViewport()
     @State private var restarts = BrowserRemoteRestarts()
+    @State private var notesFocus = BrowserNotesFocus()
+
+    /// The page's notes mode (#1646); the inspector has none.
+    private var notes: BrowserNotesModel? {
+        isPage ? scene.notesModel(for: BrowserTabKey(session: key.session, tab: key.tab), store: host.store) : nil
+    }
+    private var notesInput: BrowserNotesInput? {
+        guard let notes, notes.isActive else { return nil }
+        return BrowserNotesInput(model: notes) { notesFocus.message += 1 }
+    }
 
     private var isPage: Bool { key.surface == .page }
 
@@ -67,12 +77,13 @@ struct BrowserRemoteMediaView<Accessory: View>: View {
                 BrowserRemotePicture(media: media, decoder: decoder, viewport: viewport)
                 BrowserRemoteSurfaceHost(
                     viewport: viewport, actions: Self.actions(media), onFocus: focusHandler(), surface: key.surface,
-                    onHistory: historyHandler())
+                    onHistory: historyHandler(), notes: notesInput, focusRequests: notesFocus.page)
                 BrowserRemoteOverlay(media: media, restarts: restarts, tabExists: surfaceExists, surface: key.surface)
             } else {
                 Color.clear
             }
             accessory(lease?.session)
+            if let notes { BrowserRemoteNotesLayer(model: notes, scene: scene, host: host, viewport: viewport, focus: $notesFocus) }
         }
         .background(Color(nsColor: .textBackgroundColor))
         .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { newSize in
@@ -82,11 +93,13 @@ struct BrowserRemoteMediaView<Accessory: View>: View {
         })
         .onAppear {
             if isPage { scene.mediaTabAppeared(key.tab) }
+            notes?.setShown(true)
             attachIfNeeded()
         }
         .onChange(of: scene.browserMediaRestartRequests[key.tab]) { lease?.session.start() }  // no-op while running
         .onDisappear {
             restarts.cancel()
+            notes?.setShown(false)
             if isPage { scene.mediaTabDisappeared(key.tab) }
             guard let lease else { return }
             self.lease = nil
@@ -129,6 +142,22 @@ struct BrowserRemoteMediaView<Accessory: View>: View {
         BrowserRemoteSurfaceView.Actions(
             send: { [weak media] input in media?.send(input) },
             copySelection: { [weak media] cut in await media?.copySelection(cut: cut) })
+    }
+}
+
+/// The notes over the video, placed by its mapping (a leaf: zooming and size changes never re-run the tab body).
+private struct BrowserRemoteNotesLayer: View {
+    let model: BrowserNotesModel
+    let scene: SceneModel
+    let host: HostScope
+    let viewport: BrowserRemoteViewport
+    @Binding var focus: BrowserNotesFocus
+
+    var body: some View {
+        let mapping = viewport.mapping
+        BrowserNotesLayer(
+            model: model, scene: scene, host: host,
+            geometry: mapping.videoRect.isEmpty ? nil : PageNotesGeometry(display: mapping.displayRect, clip: mapping.videoRect), focus: $focus)
     }
 }
 

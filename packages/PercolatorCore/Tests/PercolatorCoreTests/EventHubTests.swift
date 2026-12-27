@@ -188,6 +188,9 @@ import PercolatorProtocol
         #expect(EventHub.coalescingBarrier(.browserApprovalRequested(approval)) == .keys(keys))
         #expect(EventHub.coalescingBarrier(.browserTabState(BrowserTabState(sessionID: session, tab: tab))) == .keys(keys))
         #expect(EventHub.coalescingKey(.browserTabState(BrowserTabState(sessionID: session, tab: tab))) == .browserTab(tabID))
+        let notes = BrowserNotes(sessionID: session, tabID: tabID, notes: [])
+        #expect(EventHub.coalescingBarrier(.browserNotes(notes)) == .keys(keys))
+        #expect(EventHub.coalescingKey(.browserNotes(notes)) == .browserNotes(tabID))
         #expect(EventHub.coalescingBarrier(.sidebar(SidebarLayout())) == .all)
         #expect(EventHub.coalescingBarrier(.usageUpdated([:])) == HubBarrier.none)
         // #1591: the project's whole queue each time.

@@ -624,7 +624,8 @@ public actor SessionManager {
         return ProtocolError(code: .sessionBusy, message: "\(name) is busy with another operation")
     }
 
-    public func applyLayout(_ params: LayoutApplyParams) async throws -> Session {
+    /// `byAgent`: an agent's tool asked, which never closes a browser tab with unsent notes (#1644).
+    public func applyLayout(_ params: LayoutApplyParams, byAgent: Bool = false) async throws -> Session {
         guard let current = await store.session(params.sessionID) else {
             throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
         }
@@ -634,7 +635,7 @@ public actor SessionManager {
         guard !params.ops.isEmpty, params.ops.count <= LayoutApplyParams.maxOps else {
             throw ProtocolError(code: .invalidRequest, message: "layout.apply takes 1 to \(LayoutApplyParams.maxOps) ops")
         }
-        return try await store.applyLayout(params.ops, to: params.sessionID)
+        return try await store.applyLayout(params.ops, to: params.sessionID, keepingNotes: byAgent)
     }
 
     /// `layout.reveal` (#67): checks and publishing in `StateStore.revealTab` (one actor turn, so an archive can't slip in).
@@ -988,7 +989,10 @@ public actor SessionManager {
     /// Never reachable from the wire: `AgentPromptParams` has no origin.
     /// `byPerson` false: another agent's words (a child session's first prompt) or the daemon's own (a resume after a limit, a
     /// threshold compaction), which never make this the agent the person last prompted (`Session.defaultAgent`).
-    func prompt(_ params: AgentPromptParams, origin: PromptOrigin?, next: String?, byPerson: Bool = true) async throws {
+    /// `notes` (#1644): what `params.text` was made from; the message carries them.
+    func prompt(
+        _ params: AgentPromptParams, origin: PromptOrigin?, next: String?, byPerson: Bool = true, notes: PromptNotes? = nil
+    ) async throws {
         let attachments = params.attachments ?? []
         try Self.validateAttachmentList(attachments)
         guard !attachments.isEmpty || !params.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -1018,7 +1022,7 @@ public actor SessionManager {
         }
         let checked = try await agents.checkAttachments(attachments, agent: params.agentID, in: current)
         try await deliver(
-            params.text, attachments: checked, declining: params.declining, delivery: params.delivery, origin: origin, next: next,
+            params.text, attachments: checked, declining: params.declining, delivery: params.delivery, origin: origin, next: next, notes: notes,
             agent: params.agentID, in: current, project: project)
         guard byPerson, origin == nil else { return }
         let timestamp = now()

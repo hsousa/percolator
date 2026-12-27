@@ -74,6 +74,14 @@ import Testing
         case .sessionVisible: "session.visible"
         case .browserOpen: "browser.open"
         case .browserSetAppearance: "browser.setAppearance"
+        case .browserNotesLookup: "browser.notes.lookup"
+        case .browserNotesList: "browser.notes.list"
+        case .browserNotesAdd: "browser.notes.add"
+        case .browserNotesEdit: "browser.notes.edit"
+        case .browserNotesRemove: "browser.notes.remove"
+        case .browserNotesClear: "browser.notes.clear"
+        case .browserNotesSetAgent: "browser.notes.setAgent"
+        case .browserNotesSend: "browser.notes.send"
         case .browserNavigate: "browser.navigate"
         case .browserBack: "browser.back"
         case .browserForward: "browser.forward"
@@ -281,6 +289,9 @@ import Testing
         case .hostDirectory: "hostDirectory"
         case .linkPreview: "linkPreview"
         case .browserTab: "browserTab"
+        case .browserNotes: "browserNotes"
+        case .browserNote: "browserNote"
+        case .browserNoteFound: "browserNoteFound"
         case .simulators: "simulators"
         case .simulatorDevice: "simulatorDevice"
         case .simulatorScreenshot: "simulatorScreenshot"
@@ -380,6 +391,7 @@ import Testing
         case .vmImageUpdated: "vmImage.updated"
         case .hostSettingsUpdated: "host.settings"
         case .browserTabState: "browser.tabState"
+        case .browserNotes: "browser.notes"
         case .browserViewer: "browser.viewer"
         case .browserApprovalRequested: "browser.approval"
         case .browserApprovalResolved: "browser.approval.resolved"
@@ -702,6 +714,7 @@ import Testing
         247: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         248: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         249: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        250: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -785,6 +798,14 @@ import Testing
             .sessionVisible(SessionVisibleParams(sessionIDs: [session.id])),
             .browserOpen(BrowserOpenParams(sessionID: session.id, url: "")),
             .browserSetAppearance(BrowserSetAppearanceParams(tabID: browserTab, appearance: .dark)),
+            .browserNotesLookup(BrowserNoteLookupParams(tabID: browserTab, query: PageElementQuery(x: 0, y: 0))),
+            .browserNotesList(BrowserTabTarget(tabID: browserTab)),
+            .browserNotesAdd(BrowserNoteAddParams(tabID: browserTab, query: PageElementQuery(selector: ["a"]), text: "t")),
+            .browserNotesEdit(BrowserNoteEditParams(tabID: browserTab, id: "n", text: "t")),
+            .browserNotesRemove(BrowserNoteTarget(tabID: browserTab, id: "n")),
+            .browserNotesClear(BrowserTabTarget(tabID: browserTab)),
+            .browserNotesSetAgent(BrowserNoteAgentParams(tabID: browserTab, agentID: nil)),
+            .browserNotesSend(BrowserNoteSendParams(tabID: browserTab)),
             .agentPrompt(AgentPromptParams(agentID: agent, text: "")),
             .agentInterrupt(target),
             .agentRespond(AgentRespondParams(agentID: agent, requestID: "r", decision: .allow)),
@@ -980,6 +1001,9 @@ import Testing
             .hostDirectory(HostDirectory(path: "/", home: "/", parent: nil, entries: [], places: [], projectFolders: [])),
             .linkPreview(LinkPreview(url: "https://example.com", kind: .generic, title: "t", fetchedAt: Date(timeIntervalSince1970: 0))),
             .browserTab(browserTab),
+            .browserNotes(BrowserNotes(sessionID: session.id, tabID: browserTab, notes: [])),
+            .browserNote(PromptNote(id: "n", text: "t", target: .unknown("k"))),
+            .browserNoteFound(BrowserNoteFound(view: nil)),
             .simulators([SimulatorDevice(udid: "U", name: "n", runtime: "r", state: .booted, isAvailable: true)]),
             .simulatorDevice(SimulatorDevice(udid: "U", name: "n", runtime: "r", state: .shutdown, isAvailable: true, ownedBySession: true)),
             .simulatorScreenshot(SimulatorScreenshot(png: Data([1]), attachmentID: nil)),
@@ -1062,6 +1086,7 @@ import Testing
             .daemonDrain(DaemonDrainEvent(drain: DaemonDrain(action: .quit, blockers: []))),
             .hostSettingsUpdated(HostSettingsWireTests.sample),
             .browserTabState(BrowserTabState(sessionID: session.id, tab: BrowserTab(id: browserTab, url: ""))),
+            .browserNotes(BrowserNotes(sessionID: session.id, tabID: browserTab, notes: [])),
             .browserViewer(BrowserViewerEvent(sessionID: session.id, tabID: browserTab, kind: .cursor(2))),
             .browserApprovalRequested(BrowserApprovalRequest(id: "r", sessionID: session.id, tabID: browserTab, project: "/p", site: "example.com", url: "https://example.com/", firstGrant: true)),
             .browserApprovalResolved("r"),
@@ -1377,6 +1402,7 @@ import Testing
         247: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         248: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         249: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        250: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1652,6 +1678,7 @@ extension WireSurfaceTests {
         247: [64, 96, 96],
         248: [64, 96, 96],
         249: [64, 96, 96],
+        250: [64, 96, 96],
     ]
 }
 

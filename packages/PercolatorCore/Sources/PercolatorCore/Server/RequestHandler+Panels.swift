@@ -104,8 +104,8 @@ extension RequestHandler {
     }
 
     /// `layout.apply`; a panel tab it closed stops its run and drops its view (#1417).
-    func applyLayout(_ params: LayoutApplyParams) async throws -> Session {
-        let session = try await manager.applyLayout(params)
+    func applyLayout(_ params: LayoutApplyParams, byAgent: Bool) async throws -> Session {
+        let session = try await manager.applyLayout(params, byAgent: byAgent)
         guard let panels else { return session }
         let kept = Set((session.panelTabs ?? []).map(\.id))
         let closed = params.ops.compactMap { op -> PanelTabID? in

@@ -26,10 +26,12 @@ public struct MessageTarget: Hashable, Sendable {
     public var forkable: Bool
     /// A queued message sent into the running turn, not read yet (#1512).
     public var delivered: Bool
+    /// A queued message made from page notes (#1644): its text isn't the person's, so the daemon refuses to give it back.
+    public var isFromNotes: Bool
 
     public init(
         rowID: String, kind: MessageKind, text: String, isStreaming: Bool, sentAt: Date? = nil, queuedID: String? = nil,
-        messageID: String? = nil, forkable: Bool = false, delivered: Bool = false
+        messageID: String? = nil, forkable: Bool = false, delivered: Bool = false, isFromNotes: Bool = false
     ) {
         self.rowID = rowID
         self.kind = kind
@@ -40,6 +42,7 @@ public struct MessageTarget: Hashable, Sendable {
         self.messageID = messageID
         self.forkable = forkable
         self.delivered = delivered
+        self.isFromNotes = isFromNotes
     }
 
     /// Nil for rows that aren't a prompt, a reply or a queued prompt.
@@ -53,7 +56,9 @@ public struct MessageTarget: Hashable, Sendable {
             )
         case .queued(let prompt, _):
             // Not sent yet, so no send time (the caption says it's queued).
-            self.init(rowID: row.id, kind: .queued, text: prompt.text, isStreaming: false, queuedID: prompt.id, delivered: prompt.isDelivered)
+            self.init(
+                rowID: row.id, kind: .queued, text: prompt.text, isStreaming: false, queuedID: prompt.id, delivered: prompt.isDelivered,
+                isFromNotes: prompt.notes != nil)
         case .quickReply(let id, let text): self.init(rowID: id, kind: .reply, text: text, isStreaming: false)
         case .thinking, .tool, .toolGroup, .turn, .exit, .agentExit, .notice, .agentNotice, .activity, .todos, .pendingQuestion,
              .sending, .turnFold, .turnGallery:
@@ -204,7 +209,7 @@ public enum MessageActions {
                 perform: { queue.sendNow(queuedID) }
             ))
         }
-        return actions.filter { queue.offersEdit || $0.id != "edit" }
+        return actions.filter { (queue.offersEdit && !target.isFromNotes) || $0.id != "edit" }
     }
 
     /// Toggles with the reader's state; reading `speakingRowID` while the row's body builds its actions is what

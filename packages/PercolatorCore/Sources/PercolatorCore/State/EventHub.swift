@@ -32,6 +32,8 @@ public final class EventHub: Sendable {
         case agentContext(AgentID)
         /// `browser.tabState` carries the whole tab.
         case browserTab(BrowserTabID)
+        /// `browser.notes` carries all of the tab's notes (#1644).
+        case browserNotes(BrowserTabID)
         /// `panel.view` carries the tab's whole view (#1416).
         case panelView(PanelTabID)
         /// `mergeQueue.updated` carries the project's whole queue (#1591).
@@ -43,6 +45,7 @@ public final class EventHub: Sendable {
         case let .sessionUpserted(session): .session(session.id)
         case let .agentContext(update): .agentContext(update.agentID)
         case let .browserTabState(state): .browserTab(state.tab.id)
+        case let .browserNotes(notes): .browserNotes(notes.tabID)
         case let .panelView(view): .panelView(view.tabID)
         case let .mergeQueueUpdated(queue): .mergeQueue(queue.projectID)
         default: nil
@@ -55,6 +58,7 @@ public final class EventHub: Sendable {
         switch event {
         case let .agentContext(update): .keys([CoalescingKey.session(update.sessionID)])
         case let .browserTabState(state): .keys([CoalescingKey.session(state.sessionID)])
+        case let .browserNotes(notes): .keys([CoalescingKey.session(notes.sessionID)])
         case let .panelView(view): .keys([CoalescingKey.session(view.sessionID)])
         case let .layoutRevealed(reveal): .keys([CoalescingKey.session(reveal.sessionID)])
         case let .sessionRemoved(removed): .keys([CoalescingKey.session(removed.sessionID)])

@@ -136,6 +136,7 @@ public final class Daemon: Sendable {
     private let simulatorMuterMonitor = Mutex<Task<Void, Never>?>(nil)
     /// Internal for tests. The browser service (#319); the drain stops it.
     let browser: BrowserService
+    let browserNotes: BrowserNotesService
     /// Lands sessions' branches (#1590); the manager holds it weakly.
     let mergeQueue: MergeQueue
     /// Panel tabs' runs (#1417, ADR 0050).
@@ -429,6 +430,8 @@ public final class Daemon: Sendable {
         let videoStreams = lanes.ids
         let browser = await BrowserService.make(store: store, hub: hub, home: paths.root, appURL: browserApp(), mediaIDs: videoStreams)
         let browserMedia = await browser.media
+        let browserNotes = Self.makeBrowserNotes(
+            database: database, paths: paths, store: store, hub: hub, browser: browser, attachments: attachmentService, manager: manager)
         let portDiscovery = Self.makePorts(agents: agents, terminals: terminals)
         let notifier = Self.makeNotifier(store: store, hub: hub, terminals: terminals)
         // Away routing (#1127): fed by `client.activity` on every connection; the settings are read per push.
@@ -461,11 +464,11 @@ public final class Daemon: Sendable {
             },
             simulatorSamples: { [booted = pieces.booted] in await booted.samples(udid: $0) },
             simulatorShutdown: { [simulators] in try await simulators.personShutdown(udid: $0) }, simulatorKeeper: pieces.keeper,
-            simulatorServices: pieces.services, simulatorMuter: muter, panels: panels, attachments: attachmentService, mergeQueue: mergeQueue
+            simulatorServices: pieces.services, simulatorMuter: muter, panels: panels, attachments: attachmentService, mergeQueue: mergeQueue,
+            browserNotes: browserNotes
         )
         (self.hostSettings, self.vmImages, self.browser, self.panels) = (hostSettings, vmImages, browser, panels)
-        self.simulators = simulators
-        self.simulatorLanes = lanes
+        (self.browserNotes, self.simulators, self.simulatorLanes) = (browserNotes, simulators, lanes)
         self.simulatorStates = simulatorStates
         self.simulatorUses = simulatorUses
         self.bootedSimulators = pieces.booted
@@ -480,8 +483,7 @@ public final class Daemon: Sendable {
         (self.registry, self.ledger) = (registry, ledger)
         self.heartbeatInterval = heartbeatInterval
         (self.paths, self.hostID) = (paths, hostID)
-        self.manager = manager
-        self.hub = hub
+        (self.manager, self.hub) = (manager, hub)
         (self.agents, self.terminals) = (agents, terminals)
         self.accountService = accountService
         self.systemAccountStatus = systemAccountStatus
@@ -489,8 +491,7 @@ public final class Daemon: Sendable {
         (self.probers, self.namer) = (probers, namer)
         (self.diffs, self.files) = (diffs, files)
         self.gitStatusEnabled = gitStatus
-        self.lowSpaceMonitorEnabled = lowSpaceMonitor
-        self.conversationMoveHome = conversationMoveHome
+        (self.lowSpaceMonitorEnabled, self.conversationMoveHome) = (lowSpaceMonitor, conversationMoveHome)
         self.gitStatus = gitStatusService
         self.slots = slots
         self.remote = remote
@@ -516,6 +517,17 @@ public final class Daemon: Sendable {
     }
 
     // swiftlint:disable function_parameter_count - composition root: the init's own parts, split out to keep it short
+    /// Unsent notes on pages (ADR 0069), sent through the session side's ordinary prompt path.
+    private static func makeBrowserNotes(
+        database: DaemonDatabase?, paths: PercolatorPaths, store: StateStore, hub: EventHub, browser: BrowserService,
+        attachments: AttachmentService, manager: SessionManager
+    ) -> BrowserNotesService {
+        BrowserNotesService(
+            disk: BrowserNotesStore(database: database, root: paths.browserNotesRoot), store: store, hub: hub, browser: browser,
+            attach: { try await attachments.ingest(data: $0, name: $1, mimeType: $2, agent: $3) },
+            prompt: { try await manager.prompt($0, origin: nil, next: nil, notes: $1) })
+    }
+
     /// The merge queue (ADR 0061), known to the session side before anything is served; it runs nothing until `start`.
     private static func makeMergeQueue(
         manager: SessionManager, database: DaemonDatabase?, paths: PercolatorPaths, registry: ProcessGroupRegistry, slots: SlotMonitor,
@@ -1128,6 +1140,7 @@ public final class Daemon: Sendable {
             await mergeQueue.restore()
             // Before serving: an orphaned browser host is reaped and host events are followed before the first browser request.
             await browser.start()
+            await browserNotes.start()
             #if DEBUG
             await startHook.withLock { $0 }?(.beforeServe)
             #endif
@@ -1341,6 +1354,7 @@ public final class Daemon: Sendable {
         await simulatorUses.close()
         // Before the server drains: the browser host and its tabs stop, so no request reaches it.
         await browser.stop()
+        await browserNotes.stop()
         await panels.stop()
         async let drained: Void = server.stop()
         async let agentsDone: Void = agents.shutdown()

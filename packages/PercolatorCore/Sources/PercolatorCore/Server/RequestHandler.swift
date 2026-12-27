@@ -115,6 +115,8 @@ public struct RequestHandler: RequestHandling {
     let attachments: AttachmentService?
     /// Nil (bare test handlers): `mergeQueue.*` is refused.
     let mergeQueue: MergeQueue?
+    /// Nil (bare test handlers): `browser.notes.*` answers browserUnavailable.
+    let browserNotes: BrowserNotesService?
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
@@ -128,8 +130,9 @@ public struct RequestHandler: RequestHandling {
         simulatorSamples: @escaping @Sendable (String) async -> [SlotTimelineSample] = { _ in [] },
         simulatorShutdown: (@Sendable (String) async throws -> Void)? = nil,
         simulatorKeeper: SimulatorKeeper? = nil, simulatorServices: SimulatorServicesSync? = nil, simulatorMuter: SimulatorMuter? = nil, panels: PanelService? = nil,
-        attachments: AttachmentService? = nil, mergeQueue: MergeQueue? = nil
+        attachments: AttachmentService? = nil, mergeQueue: MergeQueue? = nil, browserNotes: BrowserNotesService? = nil
     ) {
+        self.browserNotes = browserNotes
         self.mergeQueue = mergeQueue
         self.panels = panels
         self.attachments = attachments
@@ -280,12 +283,14 @@ public struct RequestHandler: RequestHandling {
             case .sessionArchive(let params): return .session(try await archiveSession(params, byTool: (tool != nil)))
             case .sessionUnarchive(let target):
                 return .session(try await manager.unarchiveSession(target))
-            case .layoutApply(let params): return .session(try await applyLayout(params))
+            case .layoutApply(let params): return .session(try await applyLayout(params, byAgent: tool != nil || unverified))
             case .layoutReveal(let params): return .session(try await manager.revealTab(params))
             case .browserOpen, .browserSetAppearance, .browserNavigate, .browserBack, .browserForward, .browserReload, .browserGeometry,
                 .browserInput, .browserZoom, .browserControl, .browserViewerAttach, .browserNativeAnswer,
-                .browserMediaAttach, .browserMediaDetach, .browserCdp, .browserInspectorOpen, .browserInspectorClose:
-                return try await handleBrowser(request, isTool: tool != nil, unverified: unverified, connection: connection, isRemote: isRemote)
+                .browserMediaAttach, .browserMediaDetach, .browserCdp, .browserInspectorOpen, .browserInspectorClose,
+                .browserNotesLookup, .browserNotesList, .browserNotesAdd, .browserNotesEdit, .browserNotesRemove, .browserNotesClear,
+                .browserNotesSetAgent, .browserNotesSend:
+                return try await handleBrowser(request, tool: tool, unverified: unverified, connection: connection, isRemote: isRemote)
             case .browserSitesList, .browserSitesRevoke, .browserSitesAnswer, .browserSitesClear:
                 return try await handleBrowserSites(request, isTool: tool != nil)
             case .personApprovalAnswer:
@@ -1019,8 +1024,10 @@ public struct RequestHandler: RequestHandling {
     /// `browser.*` requests (`route` hands over only those): open/update here, the live tab requests to
     /// `handleBrowserLive`. Remote connections reach here only under the tab's session topic (`browserRefusal`).
     private func handleBrowser(
-        _ request: Request, isTool: Bool, unverified: Bool, connection: UUID?, isRemote: Bool
+        _ request: Request, tool: ToolScope?, unverified: Bool, connection: UUID?, isRemote: Bool
     ) async throws -> Response {
+        let isTool = tool != nil
+        if request.isBrowserNotes { return try await handleBrowserNotes(request, isTool: isTool, unverified: unverified) }
         switch request {
         case .browserOpen(var params):
             // `path` (ADR 0022): a local file opens as its `file://` page, for agents and the person on any client alike.
@@ -1028,7 +1035,7 @@ public struct RequestHandler: RequestHandling {
                 params.url = try await browserFileURL(path: path, url: params.url, session: params.sessionID)
                 params.path = nil
             }
-            let tab = try await manager.openBrowser(params)
+            let tab = try await manager.openBrowser(params, openedBy: tool?.agentID)
             if isTool || unverified { await browser?.markAgentOpened(tab) }
             return .browserTab(tab)
         case .browserSetAppearance(let params):
@@ -1038,6 +1045,26 @@ public struct RequestHandler: RequestHandling {
         default:
             return try await handleBrowserLive(request, isTool: isTool, unverified: unverified, connection: connection, isRemote: isRemote)
         }
+    }
+
+    /// `browser.notes.*` (#1644, ADR 0069): the person's notes on a page (the allowlist already denies a tool scope; this is
+    /// the second line).
+    private func handleBrowserNotes(_ request: Request, isTool: Bool, unverified: Bool) async throws -> Response {
+        if isTool { return .failure(Self.personOnly(request)) }
+        if unverified { return .failure(Self.personRequired(request)) }
+        guard let browser, let browserNotes else { return .failure(BrowserService.unavailable) }
+        switch request {
+        case .browserNotesLookup(let params): return .browserNoteFound(try await browser.lookUpNoteElement(params))
+        case .browserNotesList(let target): return .browserNotes(try await browserNotes.list(target.tabID))
+        case .browserNotesAdd(let params): return .browserNote(try await browserNotes.add(params))
+        case .browserNotesEdit(let params): try await browserNotes.edit(params)
+        case .browserNotesRemove(let target): try await browserNotes.remove(target)
+        case .browserNotesClear(let target): try await browserNotes.clear(target.tabID)
+        case .browserNotesSetAgent(let params): try await browserNotes.setAgent(params)
+        case .browserNotesSend(let params): try await browserNotes.send(params)
+        default: return .failure(Self.personOnly(request))
+        }
+        return .accepted
     }
 
     /// `browserSites.*`: the person's clear. List/revoke/answer are 26.1 clients' site approval (#321, gone since

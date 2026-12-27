@@ -13,6 +13,7 @@ Host client (`BrowserHostClient`, `UnixSocketHostLauncher`), `BrowserMedia`, `Br
 - No site approval (#1240, ADR 0039): never add a per-site gate, saved decision or prompt without a new ADR. `cdp` is agent-tools only and sends the host no `site`. Unverified local callers (#520, ADR 0007) are agent origin, never the person (a new browser request kind decides it in `handleBrowserLive`).
 - Private hosts (ADR 0024) and local file pages (ADR 0022): host isolation / http(s)->`file://` block is never relaxed.
 - Native prompt refusals answer `dismiss`, NEVER `allow:false`; a crashed host is never relaunched for a refusal/answer.
+- Page notes (#1644, ADR 0069) are the person's: never a tool's, never a takeover, removed only after their prompt was accepted. Page text reaches a prompt only through `PageNotesPrompt`/`PageText`. Read `docs/internals/browser-daemon.md` Page notes before changing them.
 - Favicons: never a daemon-side fetch. `clearSiteData` never for a tool call.
 - `PublicSuffixData.swift` (PercolatorProtocol) is GENERATED, never edit.
 - `browserSites.list|revoke|answer` stay as 26.1-client shims until the protocol floor passes them; only `browserSites.clear` is live.

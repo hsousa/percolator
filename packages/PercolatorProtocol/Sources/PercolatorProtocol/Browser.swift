@@ -27,12 +27,22 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
     public var favicon: Data?
     /// The tab's open inspector (live), nil = none.
     public var inspector: BrowserInspector?
+    /// The agent that opened the tab (250, #1644); nil: the person did.
+    public var openedBy: AgentID?
+    /// The agent the person picked for the tab's notes (250); nil = the default (`noteRecipient`).
+    public var notesAgent: AgentID?
+    /// How many unsent notes the tab holds (250); nil = none.
+    public var noteCount: Int?
 
     public init(
         id: BrowserTabID, url: String, title: String? = nil, loading: Bool? = nil, canGoBack: Bool? = nil,
         canGoForward: Bool? = nil, contextID: UInt32? = nil, viewport: BrowserViewport? = nil, agentActive: Bool? = nil,
-        appearance: BrowserAppearance? = nil, favicon: Data? = nil, inspector: BrowserInspector? = nil
+        appearance: BrowserAppearance? = nil, favicon: Data? = nil, inspector: BrowserInspector? = nil,
+        openedBy: AgentID? = nil, notesAgent: AgentID? = nil, noteCount: Int? = nil
     ) {
+        self.openedBy = openedBy
+        self.notesAgent = notesAgent
+        self.noteCount = noteCount
         self.inspector = inspector
         self.appearance = appearance
         self.favicon = favicon
@@ -49,6 +59,7 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, url, title, loading, canGoBack, canGoForward, contextID, viewport, agentActive, appearance, favicon, inspector
+        case openedBy, notesAgent, noteCount
     }
 
     /// `id`/`url` required as before; a malformed live field reads as nil (never fails the tab).
@@ -66,6 +77,9 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
         appearance = (try? container.decodeIfPresent(BrowserAppearance.self, forKey: .appearance)) ?? nil
         favicon = ((try? container.decodeIfPresent(Data.self, forKey: .favicon)) ?? nil).flatMap { BrowserFavicon.isValid($0) ? $0 : nil }
         inspector = (try? container.decodeIfPresent(BrowserInspector.self, forKey: .inspector)) ?? nil
+        openedBy = (try? container.decodeIfPresent(AgentID.self, forKey: .openedBy)) ?? nil
+        notesAgent = (try? container.decodeIfPresent(AgentID.self, forKey: .notesAgent)) ?? nil
+        noteCount = ((try? container.decodeIfPresent(Int.self, forKey: .noteCount)) ?? nil).flatMap { $0 > 0 ? $0 : nil }
     }
 }
 

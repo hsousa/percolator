@@ -402,7 +402,13 @@ public enum ProtocolVersion {
     ///      `HostSettingKey`, `HostSettings.issuePrompt` (optional)
     /// 249: each project's workspace (#1634, ADR 0067): `Project.workspaceSessionID` (optional, malformed reads nil),
     ///      `project.openWorkspace` (`ProjectTarget`, person only) -> `session`
-    public static let current = 249
+    /// 250: notes on page elements (#1644, ADR 0069): `browser.notes.lookup|list|add|edit|remove|clear|setAgent|send` (person
+    ///      only, results `browserNoteFound|browserNotes|browserNote`), the event `browser.notes` (session topic),
+    ///      `BrowserTab.openedBy|notesAgent|noteCount`, `UserMessage.notes` and `QueuedPrompt.notes` (`PromptNotes`), all
+    ///      optional, malformed reads nil (an older app shows the message's text)
+    public static let current = 250
+    /// The first version whose browser tabs take notes (#1644).
+    public static let pageNotes = 250
     /// The first version whose projects have a workspace (#1634, ADR 0067).
     public static let projectWorkspaces = 249
     /// The first version whose daemon keeps an emoji icon and any space colour (#1583).

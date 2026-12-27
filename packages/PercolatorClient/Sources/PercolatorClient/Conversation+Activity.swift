@@ -60,8 +60,8 @@ extension Conversation {
     /// The agent is blocked on the person (an approval or a question).
     public var isWaiting: Bool { !pendingRequests.isEmpty }
 
-    /// The text of the most recent top-level prompt, for Retry.
-    public var lastPrompt: String? { lastPromptMessage?.text }
+    /// What the person wrote of the most recent top-level prompt, to start another session with.
+    public var lastPrompt: String? { lastPromptMessage?.personText }
 
     /// The most recent top-level prompt (text and attachments), for Retry. A bracketed text without attachments is a
     /// synthetic line ("[Request interrupted by user]"); one with attachments may start with its token (#130).
@@ -78,12 +78,12 @@ extension Conversation {
     /// The loaded top-level prompts' text, newest first, for the composer's ↑/↓ history (#613): every typed prompt (only
     /// the interrupt marker isn't), slash commands included, a repeat of the one before it collapsed. Text only: a
     /// sent prompt's attachment tokens are dropped (its attachments don't come back), and one that was only attachments
-    /// has no entry.
+    /// has no entry. One made from page notes (#1644) has none either: it wasn't typed here.
     public var promptHistory: [String] {
         var history: [String] = []
         for item in items.reversed() {
             guard case let .user(message) = item, message.parentToolUseID == nil else { continue }
-            guard !message.isInterruptMarker else { continue }
+            guard !message.isInterruptMarker, message.notes == nil else { continue }
             let text = (message.attachments ?? []).isEmpty ? message.text : Self.droppingTokens(message.text)
             guard !text.isEmpty, history.last != text else { continue }
             history.append(text)

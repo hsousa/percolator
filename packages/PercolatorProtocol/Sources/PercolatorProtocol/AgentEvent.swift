@@ -180,6 +180,11 @@ public struct UserMessage: Codable, Hashable, Sendable {
     public var midTurn: Bool?
     /// The provider's quick answer to a message sent while it worked (`QuickReply.text`). Added in 216.
     public var quickReply: String?
+    /// The page notes this message was made from (#1644), which `text` holds as a plain prompt. Added in 250.
+    public var notes: PromptNotes?
+
+    /// What the person wrote: for notes, without the page's text.
+    public var personText: String { notes?.personText ?? text }
 
     /// Whether this is a prompt that begins a turn: top level, and not read by a turn already running. THE rule for
     /// everything that splits a conversation into turns.
@@ -194,8 +199,9 @@ public struct UserMessage: Codable, Hashable, Sendable {
 
     public init(
         id: String, text: String, parentToolUseID: String?, sentAt: Date? = nil, attachments: [PromptAttachment]? = nil,
-        midTurn: Bool? = nil, quickReply: String? = nil
+        midTurn: Bool? = nil, quickReply: String? = nil, notes: PromptNotes? = nil
     ) {
+        self.notes = notes
         self.id = id
         self.text = text
         self.parentToolUseID = parentToolUseID
@@ -205,7 +211,7 @@ public struct UserMessage: Codable, Hashable, Sendable {
         self.quickReply = quickReply
     }
 
-    private enum CodingKeys: String, CodingKey { case id, text, parentToolUseID, sentAt, attachments, midTurn, quickReply }
+    private enum CodingKeys: String, CodingKey { case id, text, parentToolUseID, sentAt, attachments, midTurn, quickReply, notes }
 
     /// Tolerant `attachments`: a malformed entry is dropped, a non-list is nil; the message itself always decodes.
     public init(from decoder: any Decoder) throws {
@@ -217,6 +223,7 @@ public struct UserMessage: Codable, Hashable, Sendable {
         attachments = container.decodeLossyAttachments(forKey: .attachments)
         midTurn = (try? container.decodeIfPresent(Bool.self, forKey: .midTurn)) ?? nil
         quickReply = ((try? container.decodeIfPresent(String.self, forKey: .quickReply)) ?? nil).map(QuickReply.capped)
+        notes = (try? container.decodeIfPresent(PromptNotes.self, forKey: .notes)) ?? nil
     }
 }
 

@@ -110,15 +110,17 @@ extension AgentSupervisor {
     /// the composer keeps the text).
     @discardableResult
     func enqueuePrompt(
-        _ text: String, attachments: [PromptAttachment] = [], origin: PromptOrigin? = nil, next: String? = nil, agent agentID: AgentID, in session: Session
+        _ text: String, attachments: [PromptAttachment] = [], origin: PromptOrigin? = nil, next: String? = nil, notes: PromptNotes? = nil,
+        agent agentID: AgentID, in session: Session
     ) throws -> String {
         let item = QueuedPrompt(
-            id: UUID().uuidString.lowercased(), text: text, queuedAt: now(), attachments: attachments.isEmpty ? nil : attachments, origin: origin, next: next)
+            id: UUID().uuidString.lowercased(), text: text, queuedAt: now(), attachments: attachments.isEmpty ? nil : attachments, origin: origin, next: next,
+            notes: notes)
         try mutateQueue(agentID, in: session) { queue in
             guard queue.items.count < PromptQueue.maxItems else {
                 throw ProtocolError(code: .invalidRequest, message: "The queue is full (\(PromptQueue.maxItems) messages)")
             }
-            guard queue.hasRoom(for: text) else { throw Self.tooLongToQueue }
+            guard queue.hasRoom(for: text, notes: notes) else { throw Self.tooLongToQueue }
             queue.items.append(item)
         }
         return item.id

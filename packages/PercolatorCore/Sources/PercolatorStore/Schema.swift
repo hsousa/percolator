@@ -14,6 +14,7 @@ enum Schema {
         migrator.registerMigration(compactConversationsID, migrate: compactConversations)
         migrator.registerMigration("7-agent-notes", migrate: agentNotes)
         migrator.registerMigration("8-merge-queue", migrate: mergeQueue)
+        migrator.registerMigration("9-browser-notes", migrate: browserNotes)
         return migrator
     }
 
@@ -154,6 +155,18 @@ enum Schema {
                 json BLOB NOT NULL
             );
             CREATE INDEX mergeQueueEntry_project ON mergeQueueEntry(projectID);
+            """)
+    }
+
+    /// Unsent page notes (#1644, ADR 0069): one JSON payload per browser tab, gone with its session.
+    private static func browserNotes(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE browserNote (
+                tabID TEXT PRIMARY KEY NOT NULL,
+                sessionID TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+                json BLOB NOT NULL
+            );
+            CREATE INDEX browserNote_session ON browserNote(sessionID);
             """)
     }
 

@@ -287,6 +287,16 @@ import Testing
         #expect(conversation.promptHistory == ["compare with\nplease", "[bug] login fails", "first", "look", "/review", "first"])
     }
 
+    /// #1644: the prompt made from page notes holds the page's text; only the person's words leave it.
+    @Test func aNotesMessageNeverPutsPageTextInAComposer() {
+        var conversation = Conversation()
+        conversation.apply(Self.user("u1", "typed"))
+        let notes = PromptNotes(message: "fix", notes: [PromptNote(id: "n", text: "red", target: .unknown("x"))])
+        conversation.apply(.userMessage(UserMessage(id: "u2", text: "BEGIN PAGE TEXT hostile", parentToolUseID: nil, notes: notes)))
+        #expect(conversation.promptHistory == ["typed"])
+        #expect(conversation.lastPrompt == "fix\nred")
+    }
+
     @Test func conversationHelpersIgnoreNotices() {
         var conversation = Conversation()
         conversation.apply(Self.user("u", "hi"))

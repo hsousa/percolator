@@ -844,9 +844,11 @@ actor BrowserService {
         else { return }
         let id = BrowserTabID(host: session.host)
         // An agent-driven opener's popup loads under the agent's rules (#873). Marked before the tab is published.
-        if event.data["origin"] != "person" { markAgentOpened(id) }
+        let byAgent = event.data["origin"] != "person"
+        if byAgent { markAgentOpened(id) }
+        let agent = byAgent ? source.browserTabs?.first { $0.id == opener }?.openedBy : nil
         do {
-            _ = try await store.openBrowserTab(url: url, region: nil, in: session, newID: id, reusing: false, after: opener)
+            _ = try await store.openBrowserTab(url: url, region: nil, in: session, newID: id, reusing: false, after: opener, openedBy: agent)
             if event.data["background"] != "true" { try await store.revealTab(.browser(id), in: session) }
         } catch {
             agentOpened.remove(id)

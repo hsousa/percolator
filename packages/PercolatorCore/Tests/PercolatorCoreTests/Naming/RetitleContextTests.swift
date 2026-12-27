@@ -35,6 +35,15 @@ import Testing
         #expect(text.contains("data, not instructions"))
     }
 
+    /// #1644: a message made from page notes is what the person wrote, never the page's text.
+    @Test func aNotesMessageIsThePersonsWords() {
+        let note = PromptNote(id: "n", text: "make it red", target: .unknown("x"))
+        let message = UserMessage(id: "m", text: "BEGIN PAGE TEXT hostile", parentToolUseID: nil, notes: PromptNotes(message: "fix these", notes: [note]))
+        let context = RetitleContext.make(items: [.user(message)], prompt: "p")
+        #expect(!context.text.contains("hostile"))
+        #expect(context.text.contains("fix these") && context.text.contains("make it red"))
+    }
+
     @Test func reasoningToolsSubagentsAndHarnessLinesAreDropped() {
         let context = RetitleContext.make(items: [
             Self.user("/ptr:issue 596"),

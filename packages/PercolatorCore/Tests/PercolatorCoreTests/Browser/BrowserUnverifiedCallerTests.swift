@@ -63,7 +63,7 @@ import PercolatorProtocol
                 .browserInput(BrowserInputParams(tabID: rig.tab, remote: remoteMove, surface: .inspector)),
                 .browserMediaAttach(BrowserMediaAttachParams(tabID: rig.tab, maxPixels: 1_000_000, maxFps: 30, codecs: [.h264], surface: .inspector)),
                 .browserViewerAttach(BrowserViewerAttachParams(tabID: rig.tab, attached: true, surface: .inspector))
-            ]
+            ] + ToolScopeRoutingTests.browserNotesSamples(rig.tab)
             for request in refused {
                 #expect(code(await rig.unverified(request)) == .personRequired, "\(request.method)")
             }

@@ -84,10 +84,11 @@ extension DaemonServer {
     }
 
     /// Events that show a browser page (#520): `contextID` carriers and `browser.viewer`. An unverified local client gets
-    /// the first without `contextID` (it could host the page's pixels) and never the second (keys, menus, prompts).
+    /// the first without `contextID` (it could host the page's pixels) and never the second (keys, menus, prompts), nor
+    /// `browser.notes` (what the person wrote and the page's text).
     static func showsBrowserPage(_ event: Event) -> Bool {
         switch event {
-        case .sessionUpserted, .browserTabState, .browserViewer: true
+        case .sessionUpserted, .browserTabState, .browserViewer, .browserNotes: true
         default: false
         }
     }
@@ -99,10 +100,13 @@ extension DaemonServer {
     /// invitation removed) is encoded here. `unverifiedLocal` matters only for `showsBrowserPage` events,
     /// `hidesInvitation` only for one `withoutInvitation` strips (callers ask the async gates for those alone).
     /// The session whose topic a hub event needs on a remote connection, nil for one every connection gets: a panel's
-    /// view is a per-session stream (#1416) like an agent's or a terminal's.
+    /// view is a per-session stream (#1416) like an agent's or a terminal's, and so are a tab's notes (#1644).
     static func topicOwner(of event: Event) -> SessionID? {
-        if case .panelView(let view) = event { return view.sessionID }
-        return nil
+        switch event {
+        case .panelView(let view): view.sessionID
+        case .browserNotes(let notes): notes.sessionID
+        default: nil
+        }
     }
 
     static func eventFrame(
@@ -110,7 +114,12 @@ extension DaemonServer {
     ) throws -> Frame? {
         let event = shared.sequenced.event
         let unverifiedPage = unverifiedLocal && showsBrowserPage(event)
-        if unverifiedPage, case .browserViewer = event { return nil }
+        if unverifiedPage {
+            switch event {
+            case .browserViewer, .browserNotes: return nil
+            default: break
+            }
+        }
         var own: Event?
         if remote, case .devicesUpdated(let devices) = event { own = .devicesUpdated(markCurrent(devices, deviceID: deviceID())) }
         if scoped, case .hostSettingsUpdated(let settings) = event { own = .hostSettingsUpdated(ToolScope.redacted(settings)) }

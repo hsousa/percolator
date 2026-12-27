@@ -197,7 +197,7 @@ actor AgentSupervisor {
     /// agent-requested compaction's prompt, which gets no user row; `next` is the agent's, shown in the compaction notice.
     func startTurn(
         _ text: String, attachments: [PromptAttachment] = [], agent agentID: AgentID, in session: Session, project: Project, kind: TurnKind = .prompt,
-        queued: String? = nil, origin: PromptOrigin? = nil, next: String? = nil
+        queued: String? = nil, origin: PromptOrigin? = nil, next: String? = nil, notes: PromptNotes? = nil
     ) async throws {
         try ensureRunning()
         guard let agent = session.agents.first(where: { $0.id == agentID }) else {
@@ -312,7 +312,7 @@ actor AgentSupervisor {
             do {
                 sent = try await runner(for: agentID, in: session, provider: provider).startTurn(
                     text, attachments: resolved, idleTimeout: .seconds(config.idleTimeoutSeconds), checksAccount: checksAccount, kind: kind,
-                    queued: queued, origin: origin, next: next, preamble: note.map(AgentNoteLog.preamble(for:)), onRefused: onRefused, launchWithSettings: launch
+                    queued: queued, origin: origin, next: next, notes: notes, preamble: note.map(AgentNoteLog.preamble(for:)), onRefused: onRefused, launchWithSettings: launch
                 )
             } catch {
                 if let note { restoreNote(note, of: agentID, in: session) }

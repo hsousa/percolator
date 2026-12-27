@@ -563,10 +563,10 @@ enum AgentSurfaceRules {
     }
 
     /// The queued prompt ↑ on an empty composer takes first (#613): the newest, through the queue row's Edit and its gates
-    /// (`queueEditState`); nil when there is none or Edit isn't offered.
+    /// (`queueEditState`); nil when there is none or Edit isn't offered (one made from page notes has none, #1644).
     static func queuedForHistory(_ queue: PromptQueue?, composerEmpty: Bool, locked: ComposerDisabledReason?) -> String? {
         guard queueEditState(composerEmpty: composerEmpty, locked: locked).canEdit else { return nil }
-        return queue?.items.last?.id
+        return queue?.items.last { $0.notes == nil }?.id
     }
 
     /// What a queued message's Edit hands the composer once the daemon answers the take: nil (nothing changes, no focus)

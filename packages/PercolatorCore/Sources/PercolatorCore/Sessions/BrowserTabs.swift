@@ -57,7 +57,7 @@ enum BrowserTabs {
     /// doesn't show yet is opened right after the `opener` tab, else at the end of the `openingRegion` for `named`; the region the tab is in is un-collapsed.
     static func open(
         url: String, region named: LayoutRegion?, in session: Session, newID: BrowserTabID, reusing: Bool = true,
-        after opener: BrowserTabID? = nil
+        after opener: BrowserTabID? = nil, openedBy agent: AgentID? = nil
     ) throws -> (session: Session, tab: BrowserTabID) {
         try validate(url: url, allowEmpty: true)
         var result = session
@@ -70,7 +70,7 @@ enum BrowserTabs {
                 throw ProtocolError(code: .invalidRequest, message: "A session holds at most \(maxTabs) browser tabs")
             }
             id = newID
-            tabs.append(BrowserTab(id: newID, url: url))
+            tabs.append(BrowserTab(id: newID, url: url, openedBy: agent))
             result.browserTabs = tabs
         }
         let surface = Surface.browser(id)
@@ -158,6 +158,15 @@ enum BrowserTabs {
         var result = session
         result.browserTabs = tabs
         return result
+    }
+
+    /// `invalidRequest` when `ops` would close a tab with unsent notes (#1644): the person's words go with the tab.
+    static func refuseClosingNotes(by ops: [LayoutOp], from session: Session, layout: SessionLayout) throws {
+        let kept = Set((removingClosed(by: ops, from: session, layout: layout) ?? []).map(\.id))
+        guard let tab = session.browserTabs?.first(where: { $0.noteCount != nil && !kept.contains($0.id) }) else { return }
+        throw ProtocolError(
+            code: .invalidRequest,
+            message: "Browser tab \(tab.id) holds \(tab.noteCount ?? 0) notes the person hasn't sent: only they can close it. Leave it open.")
     }
 
     /// The tabs left after `ops`: one a `closeTab` closed is removed unless the batch's resulting `layout` shows it

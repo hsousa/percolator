@@ -97,6 +97,18 @@ public enum Request: Sendable, Equatable {
     case browserOpen(BrowserOpenParams)
     /// `browser.setAppearance`: set or clear (nil = follow the system) the tab page's light/dark override; answered `.accepted`. Added in 82.
     case browserSetAppearance(BrowserSetAppearanceParams)
+    /// The page element a query names, for a note (#1644): `.browserNoteFound`. Never takes the tab over from an agent.
+    case browserNotesLookup(BrowserNoteLookupParams)
+    /// The tab's unsent notes: `.browserNotes`; changes arrive as the event `browser.notes`.
+    case browserNotesList(BrowserTabTarget)
+    /// Adds a note with a picture of the view: `.browserNote`.
+    case browserNotesAdd(BrowserNoteAddParams)
+    case browserNotesEdit(BrowserNoteEditParams)
+    case browserNotesRemove(BrowserNoteTarget)
+    case browserNotesClear(BrowserTabTarget)
+    case browserNotesSetAgent(BrowserNoteAgentParams)
+    /// Sends the notes as one prompt; `.accepted` once the agent or its queue has it. A failure keeps every note.
+    case browserNotesSend(BrowserNoteSendParams)
     /// Browser host tab requests (#319), added in 69. Each names its tab; `browser.geometry` answers `.browserViewport`,
     /// the rest `.accepted`. Gated like `simulator.*` (remote: the tab's session topic).
     case browserNavigate(BrowserNavigateParams)
@@ -470,6 +482,14 @@ public enum Request: Sendable, Equatable {
         case .sessionVisible: "session.visible"
         case .browserOpen: "browser.open"
         case .browserSetAppearance: "browser.setAppearance"
+        case .browserNotesLookup: "browser.notes.lookup"
+        case .browserNotesList: "browser.notes.list"
+        case .browserNotesAdd: "browser.notes.add"
+        case .browserNotesEdit: "browser.notes.edit"
+        case .browserNotesRemove: "browser.notes.remove"
+        case .browserNotesClear: "browser.notes.clear"
+        case .browserNotesSetAgent: "browser.notes.setAgent"
+        case .browserNotesSend: "browser.notes.send"
         case .browserNavigate: "browser.navigate"
         case .browserBack: "browser.back"
         case .browserForward: "browser.forward"
@@ -706,6 +726,14 @@ public enum Request: Sendable, Equatable {
         case .sessionVisible(let params): try container.encode(params, forKey: key)
         case .browserOpen(let params): try container.encode(params, forKey: key)
         case .browserSetAppearance(let params): try container.encode(params, forKey: key)
+        case .browserNotesLookup(let params): try container.encode(params, forKey: key)
+        case .browserNotesList(let params): try container.encode(params, forKey: key)
+        case .browserNotesAdd(let params): try container.encode(params, forKey: key)
+        case .browserNotesEdit(let params): try container.encode(params, forKey: key)
+        case .browserNotesRemove(let params): try container.encode(params, forKey: key)
+        case .browserNotesClear(let params): try container.encode(params, forKey: key)
+        case .browserNotesSetAgent(let params): try container.encode(params, forKey: key)
+        case .browserNotesSend(let params): try container.encode(params, forKey: key)
         case .browserNavigate(let params): try container.encode(params, forKey: key)
         case .browserBack(let target), .browserForward(let target), .browserReload(let target), .browserControl(let target):
             try container.encode(target, forKey: key)
@@ -913,6 +941,14 @@ public enum Request: Sendable, Equatable {
         case "session.visible": .sessionVisible(try container.decode(SessionVisibleParams.self, forKey: key))
         case "browser.open": .browserOpen(try container.decode(BrowserOpenParams.self, forKey: key))
         case "browser.setAppearance": .browserSetAppearance(try container.decode(BrowserSetAppearanceParams.self, forKey: key))
+        case "browser.notes.lookup": .browserNotesLookup(try container.decode(BrowserNoteLookupParams.self, forKey: key))
+        case "browser.notes.list": .browserNotesList(try container.decode(BrowserTabTarget.self, forKey: key))
+        case "browser.notes.add": .browserNotesAdd(try container.decode(BrowserNoteAddParams.self, forKey: key))
+        case "browser.notes.edit": .browserNotesEdit(try container.decode(BrowserNoteEditParams.self, forKey: key))
+        case "browser.notes.remove": .browserNotesRemove(try container.decode(BrowserNoteTarget.self, forKey: key))
+        case "browser.notes.clear": .browserNotesClear(try container.decode(BrowserTabTarget.self, forKey: key))
+        case "browser.notes.setAgent": .browserNotesSetAgent(try container.decode(BrowserNoteAgentParams.self, forKey: key))
+        case "browser.notes.send": .browserNotesSend(try container.decode(BrowserNoteSendParams.self, forKey: key))
         case "browser.navigate": .browserNavigate(try container.decode(BrowserNavigateParams.self, forKey: key))
         case "browser.back": .browserBack(try container.decode(BrowserTabTarget.self, forKey: key))
         case "browser.forward": .browserForward(try container.decode(BrowserTabTarget.self, forKey: key))
@@ -1143,6 +1179,9 @@ public enum Response: Sendable, Equatable {
     case linkPreview(LinkPreview)
     /// `browser.open`'s answer: the tab opened or reused. Added in 46 (#255).
     case browserTab(BrowserTabID)
+    case browserNotes(BrowserNotes)
+    case browserNote(PromptNote)
+    case browserNoteFound(BrowserNoteFound)
     /// `simulator.list`'s answer. Added in 60 (#24).
     case simulators([SimulatorDevice])
     /// `simulator.ensure`'s answer. Added in 145 (#1017).
@@ -1295,6 +1334,9 @@ public enum Response: Sendable, Equatable {
         case .hostDirectory(let value): try put("hostDirectory", value)
         case .linkPreview(let value): try put("linkPreview", value)
         case .browserTab(let value): try put("browserTab", value)
+        case .browserNotes(let value): try put("browserNotes", value)
+        case .browserNote(let value): try put("browserNote", value)
+        case .browserNoteFound(let value): try put("browserNoteFound", value)
         case .simulators(let value): try put("simulators", value)
         case .simulatorDevice(let value): try put("simulatorDevice", value)
         case .simulatorScreenshot(let value): try put("simulatorScreenshot", value)
@@ -1395,6 +1437,9 @@ public enum Response: Sendable, Equatable {
         case "hostDirectory": .hostDirectory(try container.decode(HostDirectory.self, forKey: key))
         case "linkPreview": .linkPreview(try container.decode(LinkPreview.self, forKey: key))
         case "browserTab": .browserTab(try container.decode(BrowserTabID.self, forKey: key))
+        case "browserNotes": .browserNotes(try container.decode(BrowserNotes.self, forKey: key))
+        case "browserNote": .browserNote(try container.decode(PromptNote.self, forKey: key))
+        case "browserNoteFound": .browserNoteFound(try container.decode(BrowserNoteFound.self, forKey: key))
         case "simulators": .simulators(try container.decode([SimulatorDevice].self, forKey: key))
         case "simulatorDevice": .simulatorDevice(try container.decode(SimulatorDevice.self, forKey: key))
         case "simulatorScreenshot": .simulatorScreenshot(try container.decode(SimulatorScreenshot.self, forKey: key))
@@ -1522,6 +1567,8 @@ public enum Event: Sendable, Equatable {
     /// One browser tab's full state (persisted + live), pushed whenever its live state changes; newest wins per tab.
     /// `contextID` only to local, non-tool connections. Added in 69 (#319).
     case browserTabState(BrowserTabState)
+    /// A tab's unsent notes changed (#1644). Remote connections need the session's topic; tools never get it.
+    case browserNotes(BrowserNotes)
     /// The browser host's cursor, caret or unhandled command-key for one tab's viewer. Carries no state; local, non-tool
     /// connections only. Added in 71 (#323).
     case browserViewer(BrowserViewerEvent)
@@ -1585,6 +1632,7 @@ public enum Event: Sendable, Equatable {
         case .vmImageUpdated: "vmImage.updated"
         case .hostSettingsUpdated: "host.settings"
         case .browserTabState: "browser.tabState"
+        case .browserNotes: "browser.notes"
         case .browserViewer: "browser.viewer"
         case .browserApprovalRequested: "browser.approval"
         case .browserApprovalResolved: "browser.approval.resolved"
@@ -1632,6 +1680,7 @@ public enum Event: Sendable, Equatable {
         case .vmImageUpdated(let state): try container.encode(state, forKey: key)
         case .hostSettingsUpdated(let settings): try container.encode(settings, forKey: key)
         case .browserTabState(let state): try container.encode(state, forKey: key)
+        case .browserNotes(let notes): try container.encode(notes, forKey: key)
         case .browserViewer(let event): try container.encode(event, forKey: key)
         case .browserApprovalRequested(let request): try container.encode(request, forKey: key)
         case .browserApprovalResolved(let id): try container.encode(id, forKey: key)
@@ -1677,6 +1726,7 @@ public enum Event: Sendable, Equatable {
         case "vmImage.updated": .vmImageUpdated(try container.decode(VMImageState.self, forKey: key))
         case "host.settings": .hostSettingsUpdated(try container.decode(HostSettings.self, forKey: key))
         case "browser.tabState": .browserTabState(try container.decode(BrowserTabState.self, forKey: key))
+        case "browser.notes": .browserNotes(try container.decode(BrowserNotes.self, forKey: key))
         case "browser.viewer": .browserViewer(try container.decode(BrowserViewerEvent.self, forKey: key))
         case "browser.approval": .browserApprovalRequested(try container.decode(BrowserApprovalRequest.self, forKey: key))
         case "browser.approval.resolved": .browserApprovalResolved(try container.decode(String.self, forKey: key))

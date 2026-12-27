@@ -25,6 +25,14 @@ extension Request {
         case .browserMediaDetach(let params): .tab(params.tabID)
         case .browserCdp(let params): .tab(params.tabID)
         case .browserInspectorOpen(let target), .browserInspectorClose(let target): .tab(target.tabID)
+        case .browserNotesLookup(let params): .tab(params.tabID)
+        case .browserNotesList(let params): .tab(params.tabID)
+        case .browserNotesAdd(let params): .tab(params.tabID)
+        case .browserNotesEdit(let params): .tab(params.tabID)
+        case .browserNotesRemove(let params): .tab(params.tabID)
+        case .browserNotesClear(let params): .tab(params.tabID)
+        case .browserNotesSetAgent(let params): .tab(params.tabID)
+        case .browserNotesSend(let params): .tab(params.tabID)
         default: nil
         }
     }
@@ -37,11 +45,21 @@ extension Request {
         }
     }
 
+    /// `browser.notes.*` (#1644, ADR 0069): the person's, never a tool connection's.
+    var isBrowserNotes: Bool {
+        switch self {
+        case .browserNotesLookup, .browserNotesList, .browserNotesAdd, .browserNotesEdit, .browserNotesRemove, .browserNotesClear,
+             .browserNotesSetAgent, .browserNotesSend: true
+        default: false
+        }
+    }
+
     /// Refused to an unverified local caller (ADR 0007, #520): the inspector (DevTools on the person's signed-in tabs) and
     /// anything aimed at its surface (input, video, viewing), answers to a page's prompts (permissions, file choosers),
-    /// and `browser.control` (the person taking a tab over from the agent).
+    /// `browser.control` (the person taking a tab over from the agent) and notes on a page (#1644).
     var isBrowserPersonsAlone: Bool {
-        switch self {
+        if isBrowserNotes { return true }
+        return switch self {
         case .browserInspectorOpen, .browserInspectorClose, .browserNativeAnswer, .browserControl: true
         case .browserInput(let params): params.surface == .inspector
         case .browserMediaAttach(let params): params.surface == .inspector

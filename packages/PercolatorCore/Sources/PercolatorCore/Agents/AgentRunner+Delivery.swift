@@ -10,6 +10,7 @@ struct UnreadDelivery: Sendable {
     var attachments: [PromptAttachment]
     /// What a provider that answers deliveries (Codex) answers it under.
     var requestID: String
+    var notes: PromptNotes?
     var quickReply: String?
     /// The requests asking the provider for it back, unanswered yet.
     var recallIDs: Set<String> = []
@@ -24,7 +25,7 @@ extension AgentRunner {
     static let unreadTurnGrace: Duration = .seconds(10)
 
     /// Writes queued prompt `id` into the running turn; false (nothing sent) when it can't go in now.
-    func deliver(_ text: String, attachments: [ResolvedAttachment], id: String) -> Bool {
+    func deliver(_ text: String, attachments: [ResolvedAttachment], notes: PromptNotes? = nil, id: String) -> Bool {
         guard canDeliver, let process else { return false }
         let requestID = "percolator-\(UUID().uuidString.lowercased())"
         let turn = TurnRequest(text: text, requestID: requestID, promptID: id, attachments: attachments)
@@ -32,7 +33,7 @@ extension AgentRunner {
         do { try process.write(message) } catch { return false }
         unread.append(UnreadDelivery(
             id: id, text: PromptSegments.displayText(text, attachments: attachments),
-            attachments: PromptSegments.placed(text, attachments: attachments), requestID: requestID))
+            attachments: PromptSegments.placed(text, attachments: attachments), requestID: requestID, notes: notes))
         return true
     }
 
@@ -98,7 +99,8 @@ extension AgentRunner {
         }
         conversations.publish(.userMessage(UserMessage(
             id: id, text: delivery.text, parentToolUseID: nil, sentAt: timestamp(),
-            attachments: delivery.attachments.isEmpty ? nil : delivery.attachments, midTurn: startsTurn ? nil : true, quickReply: delivery.quickReply
+            attachments: delivery.attachments.isEmpty ? nil : delivery.attachments, midTurn: startsTurn ? nil : true, quickReply: delivery.quickReply,
+            notes: delivery.notes
         )), for: agent, queued: id)
         enqueue(.deliveryRead(id))
         if startsTurn { enqueue(.turnStarted) }

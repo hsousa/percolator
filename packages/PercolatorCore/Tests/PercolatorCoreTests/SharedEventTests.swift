@@ -75,6 +75,16 @@ import PercolatorProtocol
         #expect(try Self.decoded(try Self.frame(shared)) == SequencedEvent(seq: 1, event: .browserViewer(viewer)))
     }
 
+    /// #1644: what the person wrote and the page's text. A remote connection needs the session's topic for them.
+    @Test func notesNeedAKnownPersonAndTheSessionsTopic() throws {
+        let notes = Event.browserNotes(BrowserNotes(sessionID: Self.session.id, tabID: Self.tabID, notes: []))
+        let shared = SharedEvent(SequencedEvent(seq: 1, event: notes))
+        #expect(DaemonServer.showsBrowserPage(notes))
+        #expect(try Self.frame(shared, unverifiedLocal: true) == nil)
+        #expect(try Self.decoded(try Self.frame(shared, remote: true)) == SequencedEvent(seq: 1, event: notes))
+        #expect(DaemonServer.topicOwner(of: notes) == Self.session.id)
+    }
+
     @Test func anOverflowingSharedSubscriberIsCutOffAlone() async {
         let hub = EventHub()
         let slow = hub.subscribeShared(capacity: 1)

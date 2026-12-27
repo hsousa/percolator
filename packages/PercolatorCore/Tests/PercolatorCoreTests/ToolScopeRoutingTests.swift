@@ -65,7 +65,7 @@ import PercolatorProtocol
         defer { rig.f.temp.remove() }
         let samples = Self.samples(rig)
         let browser = samples.filter { $0.method.hasPrefix("browser.") }
-        #expect(browser.count == 19)
+        #expect(browser.count == 27)
         for request in browser { #expect(request.browserTarget != nil, "\(request.method)") }
         for request in samples where !request.method.hasPrefix("browser.") { #expect(request.browserTarget == nil, "\(request.method)") }
     }
@@ -95,6 +95,45 @@ import PercolatorProtocol
         for tab in [theirs, BrowserTabID(host: ManagerFixture.host, local: "ghost")] {
             for request in Self.browserTabSamples(tab) { expectDenied(await scoped(rig, request), "\(request.method)") }
         }
+    }
+
+    /// #1644: the notes are the person's words and nobody could get them back; the person closes the tab all the same.
+    @Test func aToolCantCloseATabWithUnsentNotes() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        let (noted, plain) = (try await openTab(rig, in: rig.mine), try await rig.f.store.openBrowserTab(
+            url: "http://localhost:3/", region: nil, in: rig.mine.id, newID: BrowserTabID(host: ManagerFixture.host, local: "plain")))
+        #expect(await rig.f.store.setBrowserNoteCount(2, of: noted))
+        for ops: [LayoutOp] in [[.closeTab(.browser(noted))], [.closeTab(.browser(plain)), .closeTab(.browser(noted))]] {
+            guard case .failure(let error) = await scoped(rig, .layoutApply(LayoutApplyParams(sessionID: rig.mine.id, ops: ops))) else {
+                Issue.record("closed"); return
+            }
+            #expect(error.code == .invalidRequest && error.message.contains("2 notes"))
+        }
+        #expect(await rig.f.store.session(rig.mine.id)?.browserTabs?.map(\.id) == [noted, plain])
+        let unverified = await rig.handler.handle(
+            .layoutApply(LayoutApplyParams(sessionID: rig.mine.id, ops: [.closeTab(.browser(noted))])), connection: UUID(), isRemote: false, scope: nil,
+            unverified: true)
+        guard case .failure = unverified else { Issue.record("closed by an unverified caller"); return }
+        guard case .session = await scoped(rig, .layoutApply(LayoutApplyParams(sessionID: rig.mine.id, ops: [.moveTab(.browser(noted), to: .main, at: nil)]))),
+              case .session = await scoped(rig, .layoutApply(LayoutApplyParams(sessionID: rig.mine.id, ops: [.closeTab(.browser(plain))]))) else {
+            Issue.record("a move or another tab's close was refused"); return
+        }
+        _ = await rig.handler.handle(.layoutApply(LayoutApplyParams(sessionID: rig.mine.id, ops: [.closeTab(.browser(noted))])))
+        #expect(await rig.f.store.session(rig.mine.id)?.browserTabs == nil)
+    }
+
+    /// #1644: the agent whose tool opened a tab is the one its notes go to; a tab that was there keeps what it had.
+    @Test func aToolsNewTabNamesItsAgent() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        let persons = try await openTab(rig, in: rig.mine)
+        _ = await scoped(rig, .browserOpen(BrowserOpenParams(sessionID: rig.mine.id, url: "http://localhost:1/")))
+        _ = await scoped(rig, .browserOpen(BrowserOpenParams(sessionID: rig.mine.id, url: "http://localhost:9/")))
+        let tabs = try #require(await rig.f.store.session(rig.mine.id)?.browserTabs)
+        #expect(tabs.count == 2)
+        #expect(tabs.first { $0.id == persons }?.openedBy == nil)
+        #expect(tabs.first { $0.id != persons }?.openedBy == rig.scope.agentID)
     }
 
     @Test func closingItsOwnBrowserTabsIsAllowed() async throws {
@@ -144,6 +183,7 @@ import PercolatorProtocol
         expectDenied(await scoped(rig, .browserInput(BrowserInputParams(tabID: tab, args: magnify))))
         expectDenied(await scoped(rig, .browserGeometry(BrowserGeometryParams(tabID: tab, w: 8, h: 6, x: 1, y: 2, below: 3))))
         #expect(!rig.scope.admits(.browserViewer(BrowserViewerEvent(sessionID: rig.mine.id, tabID: tab, kind: .cursor(1)))))
+        #expect(!rig.scope.admits(.browserNotes(BrowserNotes(sessionID: rig.mine.id, tabID: tab, notes: []))))
     }
 
     /// #317: browser video and remote viewer input are a viewer's: denied to tools on their own session's tab too.
@@ -614,7 +654,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 226
+    static let kindCount = 234
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -630,10 +670,23 @@ import PercolatorProtocol
             .browserMediaDetach(BrowserMediaDetachParams(tabID: tab)),
             .browserCdp(BrowserCdpParams(tabID: tab, method: "Runtime.evaluate", params: .object(["expression": .string("1")]))),
             .browserSetAppearance(BrowserSetAppearanceParams(tabID: tab, appearance: .dark)),
+        ] + browserNotesSamples(tab) + [
             // #416: the inspector and its surface are the person's.
             .browserInspectorOpen(target), .browserInspectorClose(target),
             .browserGeometry(BrowserGeometryParams(tabID: tab, w: 800, h: 600, surface: .inspector)),
             .browserInput(BrowserInputParams(tabID: tab, args: ["type": "mouse", "phase": "move", "x": "1", "y": "1"], surface: .inspector)),
+        ]
+    }
+
+    /// Every `browser.notes.*` request once (#1644).
+    static func browserNotesSamples(_ tab: BrowserTabID) -> [Request] {
+        let query = PageElementQuery(x: 0.5, y: 0.5)
+        return [
+            .browserNotesLookup(BrowserNoteLookupParams(tabID: tab, query: query)), .browserNotesList(BrowserTabTarget(tabID: tab)),
+            .browserNotesAdd(BrowserNoteAddParams(tabID: tab, query: query, text: "n")),
+            .browserNotesEdit(BrowserNoteEditParams(tabID: tab, id: "n", text: "n")),
+            .browserNotesRemove(BrowserNoteTarget(tabID: tab, id: "n")), .browserNotesClear(BrowserTabTarget(tabID: tab)),
+            .browserNotesSetAgent(BrowserNoteAgentParams(tabID: tab, agentID: nil)), .browserNotesSend(BrowserNoteSendParams(tabID: tab)),
         ]
     }
 
@@ -676,6 +729,14 @@ import PercolatorProtocol
         case .sessionMarkSeen: 21
         case .browserOpen: 22
         case .browserSetAppearance: 23
+        case .browserNotesLookup: 226
+        case .browserNotesList: 227
+        case .browserNotesAdd: 228
+        case .browserNotesEdit: 229
+        case .browserNotesRemove: 230
+        case .browserNotesClear: 231
+        case .browserNotesSetAgent: 232
+        case .browserNotesSend: 233
         case .agentPrompt: 24
         case .agentInterrupt: 25
         case .agentRespond: 26

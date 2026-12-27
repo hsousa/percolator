@@ -859,6 +859,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         case .diskLowSpaceState(let state): lowSpaceVolumes = state.volumes
         case .diskUsageProgress(let progress): diskScanProgress[progress.projectID] = progress
         case .panelView(let view): panelViewFanOut.yield(view)  // not mirrored: panel models follow `panelViews()`
+        case .browserNotes: break  // not mirrored: nothing here shows a tab's notes yet (#1646)
         case .daemonStopping(let notice):
             // A quit: the daemon won't come back by itself, so the loop ends once the link does. A restart takes the
             // ordinary reconnect path.

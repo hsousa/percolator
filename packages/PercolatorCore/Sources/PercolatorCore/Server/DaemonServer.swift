@@ -1027,6 +1027,8 @@ public final class DaemonServer: @unchecked Sendable {
                             try await send(.failure(refusal), id: id, on: connection)
                             continue
                         }
+                        // Notes sent from the phone are a prompt from it (#1127, as `agent.prompt` below).
+                        if case .browserNotesSend = request, clientKind == .ios { served.activity?.phoneUsed() }
                     case .slotsSubscribe:
                         // Machine-wide: a remote connection needs no topic.
                         guard let slots else {

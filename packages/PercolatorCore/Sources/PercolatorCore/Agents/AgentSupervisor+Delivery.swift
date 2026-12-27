@@ -7,6 +7,8 @@ private let deliveryLogger = Logger(subsystem: "dev.percolator.daemon", category
 /// Queued prompts sent into the running turn (#1512). One stays in the queue, marked `delivered`, until a turn reads it (its
 /// row and its removal are one transaction, `ConversationHub.publish(queued:)`) or the runner gives it back unmarked.
 extension AgentSupervisor {
+    func hasPendingRequest(_ agentID: AgentID) async -> Bool { await existingRunner(agentID)?.hasPendingRequest ?? false }
+
     static func alreadyRead() -> ProtocolError {
         ProtocolError(code: .invalidRequest, message: "The agent already read this message")
     }
@@ -45,7 +47,7 @@ extension AgentSupervisor {
             marked = true
         }
         guard marked else { return false }
-        if await runner.deliver(item.text, attachments: resolved, id: id) { return true }
+        if await runner.deliver(item.text, attachments: resolved, notes: item.notes, id: id) { return true }
         // Back behind what was sent before it.
         mutateQueue(agentID, in: session) { queue in
             guard let index = queue.items.firstIndex(where: { $0.id == id }) else { return }

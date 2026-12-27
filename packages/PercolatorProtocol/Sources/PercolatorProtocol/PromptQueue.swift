@@ -70,13 +70,16 @@ public struct QueuedPrompt: Codable, Hashable, Sendable, Identifiable {
     public var delivered: Bool?
     /// Added in 216: the provider's answer to a delivered message (`QuickReply.text`).
     public var quickReply: String?
+    /// Added in 250 (#1644): the page notes the message was made from (`UserMessage.notes`).
+    public var notes: PromptNotes?
 
     public var isDelivered: Bool { delivered == true }
 
     public init(
         id: String, text: String, queuedAt: Date, attachments: [PromptAttachment]? = nil, origin: PromptOrigin? = nil, next: String? = nil,
-        delivered: Bool? = nil, quickReply: String? = nil
+        delivered: Bool? = nil, quickReply: String? = nil, notes: PromptNotes? = nil
     ) {
+        self.notes = notes
         self.id = id
         self.text = text
         self.queuedAt = queuedAt
@@ -87,7 +90,7 @@ public struct QueuedPrompt: Codable, Hashable, Sendable, Identifiable {
         self.quickReply = quickReply
     }
 
-    private enum CodingKeys: String, CodingKey { case id, text, queuedAt, attachments, origin, next, delivered, quickReply }
+    private enum CodingKeys: String, CodingKey { case id, text, queuedAt, attachments, origin, next, delivered, quickReply, notes }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -99,7 +102,11 @@ public struct QueuedPrompt: Codable, Hashable, Sendable, Identifiable {
         next = (try? container.decodeIfPresent(String.self, forKey: .next)) ?? nil
         delivered = (try? container.decodeIfPresent(Bool.self, forKey: .delivered)) ?? nil
         quickReply = ((try? container.decodeIfPresent(String.self, forKey: .quickReply)) ?? nil).map(QuickReply.capped)
+        notes = (try? container.decodeIfPresent(PromptNotes.self, forKey: .notes)) ?? nil
     }
+
+    /// What counts toward `PromptQueue.maxTotalTextBytes`: the text and what the notes hold beside it.
+    var textBytes: Int { text.utf8.count + (notes?.textBytes ?? 0) }
 }
 
 /// An agent's queued prompts in send order. `paused` is set when the queue is held (the next turn won't start it).
@@ -118,10 +125,12 @@ public struct PromptQueue: Codable, Hashable, Sendable {
     public static let maxIDBytes = 64
 
     /// The most bytes a queue within the limits can encode to: every text and id byte escaped at 6 bytes (`\u00XX`), plus
-    /// each item's keys, quotes and date and the queue's own keys, plus each item's attachments at worst (every name and MIME
+    /// each item's keys, quotes and date and the queue's own keys, each note's keys and numbers, plus each item's attachments at worst (every name and MIME
     /// byte escaped at 6, a 64-byte id, ~200 bytes of keys and numbers). A reader may refuse anything larger.
     static let maxAttachmentEncodedBytes = 64 + (AttachmentLimits.maxNameBytes + AttachmentLimits.maxMimeTypeBytes) * 6 + 200
+    static let maxNoteOverheadBytes = 1000
     public static let maxEncodedBytes = maxTotalTextBytes * 6 + maxItems * (maxIDBytes * 6 + 160 + QuickReply.maxTextBytes * 6)
+        + maxItems * PromptNotes.maxNotes * maxNoteOverheadBytes
         + maxItems * AttachmentLimits.maxPerPrompt * maxAttachmentEncodedBytes + 64
 
     public var items: [QueuedPrompt]
@@ -139,11 +148,11 @@ public struct PromptQueue: Codable, Hashable, Sendable {
     }
 
     /// The UTF-8 bytes of all the items' text, which `maxTotalTextBytes` bounds.
-    public var textBytes: Int { items.reduce(0) { $0 + $1.text.utf8.count } }
+    public var textBytes: Int { items.reduce(0) { $0 + $1.textBytes } }
 
-    /// Whether `text` fits beside what the queue holds: one more item, within `maxTotalTextBytes`.
-    public func hasRoom(for text: String) -> Bool {
-        items.count < Self.maxItems && textBytes + text.utf8.count <= Self.maxTotalTextBytes
+    /// Whether `text` (with `notes`) fits beside what the queue holds: one more item, within `maxTotalTextBytes`.
+    public func hasRoom(for text: String, notes: PromptNotes? = nil) -> Bool {
+        items.count < Self.maxItems && textBytes + text.utf8.count + (notes?.textBytes ?? 0) <= Self.maxTotalTextBytes
     }
 
     /// Tolerant: missing keys take their defaults, and an item that fails to decode, has an id over `maxIDBytes` or would
@@ -152,7 +161,7 @@ public struct PromptQueue: Codable, Hashable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decoded = (try? container.decodeIfPresent([LossyQueuedPrompt].self, forKey: .items))?.compactMap(\.prompt) ?? []
         var kept = PromptQueue()
-        for item in decoded where item.id.utf8.count <= Self.maxIDBytes && kept.hasRoom(for: item.text) {
+        for item in decoded where item.id.utf8.count <= Self.maxIDBytes && kept.hasRoom(for: item.text, notes: item.notes) {
             kept.items.append(item)
         }
         items = kept.items

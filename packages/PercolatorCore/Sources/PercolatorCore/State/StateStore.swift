@@ -894,13 +894,15 @@ public actor StateStore {
 
     /// Applies layout operations in order on top of the session's effective layout, then persists and publishes the
     /// session once. All or nothing: an op that fails leaves the stored layout untouched.
+    /// `keepingNotes` (an agent's): `invalidRequest` when it would close a browser tab with unsent notes (#1644).
     @discardableResult
-    public func applyLayout(_ ops: [LayoutOp], to id: SessionID) throws -> Session {
+    public func applyLayout(_ ops: [LayoutOp], to id: SessionID, keepingNotes: Bool = false) throws -> Session {
         guard let current = sessionsByID[id] else { throw StateError.unknownSession(id) }
         var updated = current
         var layout = current.effectiveLayout
         for op in ops { layout = try LayoutEngine.apply(op, to: layout, in: current) }
         updated.layout = layout
+        if keepingNotes { try BrowserTabs.refuseClosingNotes(by: ops, from: current, layout: layout) }
         // Closing a browser tab's surface removes the tab itself, in this same write (#255).
         updated.browserTabs = BrowserTabs.removingClosed(by: ops, from: current, layout: layout)
         // Closing a simulator tab's surface removes its record in this same write (#290).
@@ -948,11 +950,11 @@ public actor StateStore {
     /// persists and publishes the session once. Unknown session `notFound`; archived `invalidRequest`.
     public func openBrowserTab(
         url: String, region: LayoutRegion?, in id: SessionID, newID: BrowserTabID, reusing: Bool = true,
-        after opener: BrowserTabID? = nil
+        after opener: BrowserTabID? = nil, openedBy agent: AgentID? = nil
     ) throws -> BrowserTabID {
         guard let current = sessionsByID[id] else { throw ProtocolError(code: .notFound, message: "No such session \(id)") }
         guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
-        let (updated, tab) = try BrowserTabs.open(url: url, region: region, in: current, newID: newID, reusing: reusing, after: opener)
+        let (updated, tab) = try BrowserTabs.open(url: url, region: region, in: current, newID: newID, reusing: reusing, after: opener, openedBy: agent)
         if updated != current {
             try persist(updated, from: current)
             publishUpsert(updated, cause: "openBrowserTab")
@@ -1398,6 +1400,7 @@ public actor StateStore {
         case .agentContext(let update): [update.sessionID]
         case .sessionRemoved(let removed): [removed.sessionID]
         case .browserTabState(let state): [state.sessionID]
+        case .browserNotes(let notes): [notes.sessionID]
         case .panelView(let view): [view.sessionID]
         case .layoutRevealed(let reveal): [reveal.sessionID]
         case .projectRemoved(let removed): windows.filter { $0.value.edge.projectID == removed.projectID }.map(\.key)

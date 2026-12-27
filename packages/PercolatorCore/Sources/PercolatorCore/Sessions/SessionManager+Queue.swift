@@ -59,14 +59,14 @@ extension SessionManager {
     /// `declineAndSendNext`. `delivery` `.now` (#1512): into the running turn, past what waits, when the agent takes it.
     func deliver(
         _ text: String, attachments: [PromptAttachment] = [], declining: String? = nil, delivery: PromptDelivery? = nil,
-        origin: PromptOrigin? = nil, next: String? = nil,
+        origin: PromptOrigin? = nil, next: String? = nil, notes: PromptNotes? = nil,
         agent agentID: AgentID, in session: Session, project: Project
     ) async throws {
         let queue = await agents.queue(of: agentID, in: session)
         let inTurn = await agents.isInTurn(agentID)
         if draining {
             // Held for after the restart (or a cancelled drain): queued, the queue running, nothing started.
-            let queuedID = try await agents.enqueuePrompt(text, attachments: attachments, origin: origin, next: next, agent: agentID, in: session)
+            let queuedID = try await agents.enqueuePrompt(text, attachments: attachments, origin: origin, next: next, notes: notes, agent: agentID, in: session)
             if queue.paused { await agents.setQueuePaused(false, agent: agentID, in: session) }
             if let declining { await declineAndSendNext(declining, sending: queuedID, agent: agentID, in: session) }
             return
@@ -74,16 +74,19 @@ extension SessionManager {
         guard inTurn || !queue.isEmpty else {
             // A request can wait with no turn running (a background task's): denied before the message starts one.
             if let declining { _ = await agents.decline(declining, of: agentID) }
-            try await agents.startTurn(text, attachments: attachments, agent: agentID, in: session, project: project, origin: origin, next: next)
-            if origin == nil { await titleAgent(agentID, from: text, in: session) }
+            try await agents.startTurn(
+                text, attachments: attachments, agent: agentID, in: session, project: project, origin: origin, next: next, notes: notes)
+            if origin == nil { await titleAgent(agentID, from: notes?.personText ?? text, in: session) }
             await notePersonTurn(text, origin: origin, agent: agentID, in: session)
             return
         }
         queueOperations.insert(session.id)
         defer { queueOperations.remove(session.id) }
         if inTurn { await afterTurnCheck?() }
-        let queuedID = try await agents.enqueuePrompt(text, attachments: attachments, origin: origin, next: next, agent: agentID, in: session)
-        if inTurn, delivery == .now, declining == nil, await agents.deliverQueued(queuedID, agent: agentID, in: session) {
+        let queuedID = try await agents.enqueuePrompt(text, attachments: attachments, origin: origin, next: next, notes: notes, agent: agentID, in: session)
+        // Page notes (#1644) wait behind a request: they answer nothing the agent asked.
+        let waits = if notes == nil { false } else { await agents.hasPendingRequest(agentID) }
+        if inTurn, delivery == .now, declining == nil, !waits, await agents.deliverQueued(queuedID, agent: agentID, in: session) {
             if queue.paused { await agents.setQueuePaused(false, agent: agentID, in: session) }
             return
         }
@@ -185,6 +188,10 @@ extension SessionManager {
     /// isn't queued (dispatched or removed meanwhile).
     public func queueTake(_ target: QueuedPromptTarget) async throws -> QueueTaken {
         let session = try await sessionForQueue(target.agentID)
+        // Its text is the prompt made from page notes (#1644), not something the person wrote: nothing for a composer.
+        if await agents.queue(of: target.agentID, in: session).items.contains(where: { $0.id == target.id && $0.notes != nil }) {
+            throw ProtocolError(code: .invalidRequest, message: "A message made from page notes can't be edited. Cancel it instead.")
+        }
         try await agents.recallDelivered(target.id, agent: target.agentID, in: session)
         let taken = try await agents.removeQueued(target.id, agent: target.agentID, in: session)
         if taken.origin == .agentCompaction { await agents.removeAgentFollowUps(agent: target.agentID, in: session) }
@@ -313,7 +320,7 @@ extension SessionManager {
         do {
             try await agents.startTurn(
                 head.text, attachments: head.attachments ?? [], agent: agentID, in: session, project: project, queued: head.id, origin: head.origin,
-                next: head.next
+                next: head.next, notes: head.notes
             )
             await agents.finishDispatch(agent: agentID, in: session)
             await notePersonTurn(head.text, origin: head.origin, agent: agentID, in: session)

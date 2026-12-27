@@ -1,0 +1,1 @@
+INTERNAL: The daemon keeps notes on web pages per browser tab and sends them to an agent. (#1644)

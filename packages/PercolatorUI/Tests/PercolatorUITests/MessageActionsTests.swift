@@ -149,6 +149,15 @@ import Testing
         for action in actions { #expect(!action.detail.isEmpty) }
     }
 
+    /// #1644: the daemon won't give its text back to a composer.
+    @Test func aQueuedMessageFromPageNotesHasNoEdit() throws {
+        var prompt = queuedPrompt
+        prompt.notes = PromptNotes(notes: [PromptNote(id: "n", text: "red", target: .unknown("x"))])
+        let target = try #require(MessageTarget(row: .queued(prompt, paused: false)))
+        let actions = MessageActions.actions(for: target, context: queueContext(QueueRecorder()))
+        #expect(actions.map(\.id) == ["copy", "cancel", "send-now"])
+    }
+
     @Test func withoutQueueActionsAQueuedMessageOnlyCopies() throws {
         let target = try #require(MessageTarget(row: .queued(queuedPrompt, paused: false)))
         #expect(MessageActions.actions(for: target, context: context(Recorder())).map(\.id) == ["copy"])

@@ -159,6 +159,10 @@ import Testing
         #expect(AgentSurfaceRules.queuedForHistory(queue, composerEmpty: false, locked: nil) == nil)
         #expect(AgentSurfaceRules.queuedForHistory(queue, composerEmpty: true, locked: .providerUnavailable) == nil, "locked")
         #expect(AgentSurfaceRules.queuedForHistory(PromptQueue(), composerEmpty: true, locked: nil) == nil)
+        // #1644: a message made from page notes can't be taken back; the newest typed one is.
+        var noted = queue
+        noted.items[noted.items.count - 1].notes = PromptNotes(notes: [PromptNote(id: "n", text: "red", target: .unknown("x"))])
+        #expect(AgentSurfaceRules.queuedForHistory(noted, composerEmpty: true, locked: nil) == queue.items.dropLast().last?.id)
         #expect(AgentSurfaceRules.queuedForHistory(nil, composerEmpty: true, locked: nil) == nil)
     }
 }

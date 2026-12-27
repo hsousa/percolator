@@ -528,7 +528,7 @@ actor AgentRunner {
     @discardableResult
     func startTurn(
         _ text: String, attachments: [ResolvedAttachment] = [], idleTimeout: Duration, checksAccount: Bool = false, kind: TurnKind = .prompt,
-        queued: String? = nil, origin: PromptOrigin? = nil, next: String? = nil, preamble: String? = nil,
+        queued: String? = nil, origin: PromptOrigin? = nil, next: String? = nil, notes: PromptNotes? = nil, preamble: String? = nil,
         onRefused: (@Sendable () async -> Void)? = nil, launchWithSettings launch: SettingsLauncher
     ) async throws -> Bool {
         let generation = stopGeneration
@@ -626,7 +626,7 @@ actor AgentRunner {
             let placed = PromptSegments.placed(text, attachments: attachments)
             hub.publish(.userMessage(UserMessage(
                 id: UUID().uuidString.lowercased(), text: PromptSegments.displayText(text, attachments: attachments), parentToolUseID: nil, sentAt: now(),
-                attachments: placed.isEmpty ? nil : placed
+                attachments: placed.isEmpty ? nil : placed, notes: notes
             )), for: agentID, queued: queued)
         }
         promptPublished = true
@@ -1753,6 +1753,7 @@ extension AgentRunner {
     /// `startTurn` calls waiting for a woken turn to end (for tests).
     var promptsWaitingForWokenTurn: Int { wokenTurnWaiters.count }
     var isBusy: Bool { inTurn || !pending.isEmpty }
+    var hasPendingRequest: Bool { !pending.isEmpty }
 
     /// What a drain (#494) waits for in this runner: a housekeeping turn, a turn actively running, or nothing (no turn, or
     /// one waiting on the person: the restart drops the request and the continuation asks again).

@@ -30,6 +30,7 @@ import Testing
     }
 
     @Test func gitLabSubgroupsKeepEveryPathSegment() {
+        #expect(key("ssh://git@altssh.gitlab.com:443/group/sub/repo.git") == "gitlab.com/group/sub/repo")
         #expect(key("git@gitlab.com:group/sub/deeper/repo.git") == "gitlab.com/group/sub/deeper/repo")
         #expect(key("https://gitlab.com/group/sub/repo") == "gitlab.com/group/sub/repo")
         #expect(key("gitlab.com/group/sub/repo") == "gitlab.com/group/sub/repo")

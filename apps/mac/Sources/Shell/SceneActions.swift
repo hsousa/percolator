@@ -192,7 +192,7 @@ struct SceneActions {
 
     /// The focused tab's page as an issue (#1617), with what the toolbar's button does for it.
     private var focusedIssue: (item: WorkItem, actions: WorkItemActions)? {
-        guard let id = current?.id, let item = WorkItemActions.item(of: focusedTab) else { return nil }
+        guard let id = current?.id, let item = WorkItemActions.item(of: focusedTab, in: store) else { return nil }
         return (item, WorkItemActions(store: store, previews: linkPreviews, scene: scene, session: id))
     }
 

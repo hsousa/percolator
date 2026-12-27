@@ -1,0 +1,1 @@
+INTERNAL: Start a session from a GitLab, Forejo or Gitea issue open in the browser or from a link to one. (#1619)

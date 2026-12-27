@@ -53,13 +53,13 @@ Work on #42: The issue's title
 https://github.com/acme/widgets/issues/42
 ```
 
-The title of a GitHub issue comes from the `gh` command. If `gh` isn't installed or takes more than two seconds, New Session opens without the title. The title of a Linear or Jira issue comes from its open page, so there is none when you start from a link or a board.
+The title of a GitHub issue comes from the `gh` command. If `gh` isn't installed or takes more than two seconds, New Session opens without the title. The title of any other issue comes from its open page, so there is none when you start from a link or a board.
 
 Each issue has its own draft, so what you were typing in New Session stays as it was. If you edit the message, it is kept when you change the project or open the issue again.
 
 To change the text for every project, edit **Issue prompt** in Settings > Agents. To change it for one project, edit it in Project Settings… under New Sessions, for only you or shared with everyone who uses the project. These placeholders are filled in:
 
-| Placeholder | GitHub | Linear and Jira |
+| Placeholder | GitHub, GitLab and Forejo | Linear and Jira |
 | --- | --- | --- |
 | `{n}` | `42` | `ENG-123` |
 | `{ref}` | `#42` | `ENG-123` |

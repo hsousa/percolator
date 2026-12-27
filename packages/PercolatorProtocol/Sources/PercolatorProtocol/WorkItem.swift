@@ -8,6 +8,9 @@ public struct WorkItemTracker: RawRepresentable, Codable, Hashable, Sendable {
     public static let github = WorkItemTracker(rawValue: "github")
     public static let linear = WorkItemTracker(rawValue: "linear")
     public static let jira = WorkItemTracker(rawValue: "jira")
+    public static let gitlab = WorkItemTracker(rawValue: "gitlab")
+    /// Gitea too: its addresses are the same.
+    public static let forejo = WorkItemTracker(rawValue: "forejo")
 }
 
 /// The issue a session was started on (ADR 0066): a label, never authority. Made only by `WorkItemRecognizer` and by
@@ -39,8 +42,26 @@ public struct WorkItem: Codable, Hashable, Sendable {
     /// The number or key alone: `1616`, `ENG-12`.
     public var number: String { reference.hasPrefix("#") ? String(reference.dropFirst()) : reference }
 
-    /// THE match between two items: letter case and which address named them never matter.
-    public func isSameItem(as other: WorkItem) -> Bool { tracker == other.tracker && key == other.key }
+    /// What two addresses of one issue share: letter case and which address named it never matter.
+    public struct Identity: Hashable, Sendable {
+        let tracker: WorkItemTracker
+        let key: String
+    }
+
+    /// GitLab and Forejo are one here: a remote alone (`#12`) doesn't say which of them its host runs, and their keys
+    /// name the host (#1619).
+    public var identity: Identity { Identity(tracker: Self.forges.contains(tracker) ? .gitlab : tracker, key: key) }
+    private static let forges: [WorkItemTracker] = [.gitlab, .forejo]
+
+    /// THE match between two items.
+    public func isSameItem(as other: WorkItem) -> Bool { identity == other.identity }
+
+    /// This issue as `address` names it (its tracker can be the other forge); nil for any other page. Needs no projects: the
+    /// item's own host is already accepted.
+    public func shown(at address: String) -> WorkItem? {
+        (Self.forges.contains(tracker) ? Self.forges : [tracker]).lazy.compactMap { WorkItemRecognizer.item(for: address, as: $0) }
+            .first { $0.isSameItem(as: self) }
+    }
 
     private enum CodingKeys: String, CodingKey { case tracker, key, reference, repository, url }
 
@@ -61,7 +82,7 @@ public struct WorkItem: Codable, Hashable, Sendable {
     private var checked: WorkItem? {
         guard tracker.rawValue.wholeMatch(of: /[a-z0-9-]{1,32}/) != nil, [key, reference, repository ?? "-"].allSatisfy(Self.isPlain) else { return nil }
         if WorkItemRecognizer.knows(tracker) {
-            guard let own = WorkItemRecognizer.item(for: url), own.isSameItem(as: self) else { return nil }
+            guard let own = WorkItemRecognizer.item(for: url, as: tracker), own.isSameItem(as: self) else { return nil }
             return own
         }
         guard url.utf8.count <= Self.maxURLLength, let address = URL(string: url), ["http", "https"].contains(address.scheme?.lowercased()),
@@ -86,26 +107,43 @@ public enum WorkItemRecognizer {
     private struct Entry: Sendable {
         let tracker: WorkItemTracker
         let item: @Sendable (URL) -> WorkItem?
+        /// The address alone doesn't tell the tracker: its host must be one a project's remote uses.
+        var needsRemote: @Sendable (WorkItem) -> Bool = { _ in false }
     }
 
     private static let trackers = [
         Entry(tracker: .github, item: github(for:)), Entry(tracker: .linear, item: KeyedIssueAddress.linear(for:)),
-        Entry(tracker: .jira, item: KeyedIssueAddress.jira(for:)),
+        Entry(tracker: .jira, item: KeyedIssueAddress.jira(for:)), Entry(tracker: .gitlab, item: ForgeIssueAddress.gitlab(for:)),
+        Entry(tracker: .forejo, item: ForgeIssueAddress.forejo(for:), needsRemote: { !ForgeIssueAddress.isKnownForejo($0) }),
     ]
 
     static func knows(_ tracker: WorkItemTracker) -> Bool { trackers.contains { $0.tracker == tracker } }
 
-    /// The issue `url` shows; nil for any other page (a pull request is not a work item).
-    public static func item(for url: URL) -> WorkItem? {
+    /// The issue `url` shows; nil for any other page (a pull request is not a work item). `projects` = the host's whose
+    /// tab, link or prompt this is: a self-hosted Forejo is known only by their remotes. Read only for such an address.
+    public static func item(for url: URL, projects: @autoclosure () -> [Project] = []) -> WorkItem? {
         guard url.absoluteString.utf8.count <= WorkItem.maxURLLength else { return nil }
-        return trackers.lazy.compactMap { $0.item(url) }.first
+        for entry in trackers {
+            guard let item = entry.item(url) else { continue }
+            return !entry.needsRemote(item) || ForgeIssueAddress.isHostOfARemote(item, in: projects()) ? item : nil
+        }
+        return nil
     }
 
     /// The issue the address `text` shows.
-    public static func item(for text: String) -> WorkItem? {
+    public static func item(for text: String, projects: @autoclosure () -> [Project] = []) -> WorkItem? {
         guard text.utf8.count <= WorkItem.maxURLLength else { return nil }
-        return URL(string: text).flatMap { item(for: $0) }
+        return URL(string: text).flatMap { item(for: $0, projects: projects()) }
     }
+
+    /// `text` read as an address of `tracker`, on any host it could have.
+    static func item(for text: String, as tracker: WorkItemTracker) -> WorkItem? {
+        guard text.utf8.count <= WorkItem.maxURLLength, let url = URL(string: text) else { return nil }
+        return trackers.first { $0.tracker == tracker }?.item(url)
+    }
+
+    /// Issue `number` of the GitLab or Forejo repository `remote` names; nil for GitHub's and other known hosts' remotes.
+    public static func forgeItem(remote: GitRemote, number: String) -> WorkItem? { ForgeIssueAddress.item(remote: remote, number: number) }
 
     /// Issue `number` of the GitHub repository `owner/name`; nil unless the parts are ones GitHub allows.
     public static func github(owner: String, repository name: String, number: String) -> WorkItem? {

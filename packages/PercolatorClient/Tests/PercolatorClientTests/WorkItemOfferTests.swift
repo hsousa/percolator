@@ -89,6 +89,18 @@ import Testing
         #expect(WorkItemOffer(board, in: tab, among: [tab, own]) == .show(board, own.id))
     }
 
+    /// The repository is cloned over ssh, at another port than its page (#1619).
+    @Test(arguments: [
+        ("git@gitlab.com:g/s/app.git", "https://gitlab.com/g/s/app/-/issues/1", "g/s/app"),
+        ("ssh://git@git.example.com:2222/o/app.git", "https://git.example.com:3000/o/app/issues/1", "o/app"),
+    ])
+    func aGitLabOrForejoIssueUsesTheProjectWithItsRemote(_ remote: String, _ address: String, _ repository: String) throws {
+        let match = Self.project("a", remotes: [remote]), tab = Self.project("tab"), projects = [tab, match]
+        let item = try #require(WorkItemRecognizer.item(for: address, projects: projects))
+        #expect(WorkItemProject.resolve(item, tabProject: tab.id, projects: projects) == .project(match.id))
+        #expect(WorkItemReference.text(for: item) == "\(repository)#1 \(address)")
+    }
+
     // MARK: Reference
 
     @Test func theReferenceGoesAfterWhatTheFieldHolds() throws {

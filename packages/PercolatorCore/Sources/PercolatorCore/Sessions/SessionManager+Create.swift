@@ -325,7 +325,9 @@ extension SessionManager {
         let startHead = plan.isRoot && project.isGitRepository ? await startHead(of: projectURL) : nil
         var workItem = params.workItem
         if workItem == nil, let prompt = naming.prompt {
-            workItem = await PromptWorkItem.item(in: prompt, references: config.autoName.matchReferences, remotes: project.remotes ?? []) { [worktrees] in
+            workItem = await PromptWorkItem.item(
+                in: prompt, references: config.autoName.matchReferences, remotes: project.remotes ?? [], projects: await store.projects
+            ) { [worktrees] in
                 await worktrees.ghDefaults(repository: projectURL)
             }
         }

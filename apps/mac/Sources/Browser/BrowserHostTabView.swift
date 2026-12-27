@@ -188,7 +188,7 @@ struct BrowserHostToolbar: View {
                 Button("Open in Default Browser") { openExternally() }
                     .disabled(externalURL == nil)
                     .accessibilityIdentifier("browser-menu-open")
-                if let item = WorkItemActions.item(of: tab) {
+                if let item = WorkItemActions.item(of: tab, in: host.store) {
                     let actions = WorkItemActions(host: host, scene: scene, session: session.id)
                     Divider()
                     Button(WorkItemReference.menuTitle(for: item)) { Task { await actions.insertReference(to: item) } }

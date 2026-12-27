@@ -31,8 +31,9 @@ import Testing
         let events: AsyncStream<SequencedEvent>
         private let continuation: AsyncStream<SequencedEvent>.Continuation
 
-        init(_ sessions: [Session]) {
-            let project = Project(id: projectID, name: "p", path: "/p", isGitRepository: true)
+        init(_ sessions: [Session], remotes: [GitRemote]) {
+            var project = Project(id: projectID, name: "p", path: "/p", isGitRepository: true)
+            project.remotes = remotes
             welcome = Welcome(
                 protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: host,
                 snapshot: Snapshot(projects: [project], sessions: sessions), seq: 0)
@@ -45,11 +46,12 @@ import Testing
 
     private struct Connector: DaemonConnecting {
         let sessions: [Session]
-        func connect() async throws -> any DaemonLink { Link(sessions) }
+        let remotes: [GitRemote]
+        func connect() async throws -> any DaemonLink { Link(sessions, remotes: remotes) }
     }
 
-    private func store(_ sessions: [Session]) async throws -> DaemonStore {
-        let store = DaemonStore(connector: Connector(sessions: sessions))
+    private func store(_ sessions: [Session], remotes: [GitRemote] = []) async throws -> DaemonStore {
+        let store = DaemonStore(connector: Connector(sessions: sessions, remotes: remotes))
         store.start()
         try #require(await waitFor { store.sessions.count == sessions.count })
         return store
@@ -126,6 +128,20 @@ import Testing
         let shown = try await store([Self.session("tab", agents: [Self.agent]), Self.session("work", workItem: try Self.item())])
         #expect(actions(shown, scene).linkItems(for: Self.link).map(\.title) == ["Show Session on #42", "Insert Reference to #42"])
         await shown.stop()
+    }
+
+    /// #1619: the host's own projects say which hosts run Forejo, for a page and for a link.
+    @Test(arguments: [true, false]) func aForejoIssueNeedsAProjectsRemote(known: Bool) async throws {
+        let address = "https://git.example.com/o/r/issues/42", scene = SceneModel()
+        var tab = Self.session("tab", url: address)
+        let surface = Surface.browser(BrowserTabID(host: Self.host, local: "b"))
+        tab.layout = SessionLayout(main: [surface])
+        let store = try await store([tab], remotes: known ? [GitRemote(name: "origin", url: "git@git.example.com:x/y.git")] : [])
+        scene.selectedSessionID = tab.id
+        scene.select(surface, in: tab)
+        #expect(actions(store, scene).linkItems(for: address).map(\.title) == (known ? ["Start Session on #42…"] : []))
+        #expect(SceneActions(scene: scene, store: store).commandContext.workItemOffer?.item.key == (known ? "git.example.com/o/r#42" : nil))
+        await store.stop()
     }
 
     /// The menu command and the toolbar's button are one action on the focused tab's page.

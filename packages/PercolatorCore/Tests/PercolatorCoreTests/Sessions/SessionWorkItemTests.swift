@@ -9,8 +9,10 @@ import PercolatorProtocol
     private static let panel = "https://github.com/orgs/acme/projects/3?pane=issue&issue=acme|widgets|42"
     private static let origin = [GitRemote(name: "origin", url: "git@github.com:Hub/Repo.git")]
 
-    private func key(_ prompt: String, references: [ReferenceConfig] = ResolvedAutoName.builtInReferences, remotes: [GitRemote] = origin) async -> String? {
-        await PromptWorkItem.item(in: prompt, references: references, remotes: remotes)?.key
+    private func key(
+        _ prompt: String, references: [ReferenceConfig] = ResolvedAutoName.builtInReferences, remotes: [GitRemote] = origin, projects: [Project] = []
+    ) async -> String? {
+        await PromptWorkItem.item(in: prompt, references: references, remotes: remotes, projects: projects)?.key
     }
 
     @Test(arguments: ["/ptr:issue 12", "/ptr:issue #12", "#12", "  #12\n", "/cmd 12. Proceed with your best guess", "/cmd #12, then run #7", "[Image #1] #12"])
@@ -56,9 +58,10 @@ import PercolatorProtocol
         #expect(await key("/cmd 12 as in \(Self.link)", remotes: []) == nil)
     }
 
-    @Test func aReferenceNeedsAGitHubRemote() async {
+    @Test func aReferenceNeedsARemoteWithIssues() async {
         #expect(await key("#12", remotes: []) == nil)
-        #expect(await key("#12", remotes: [GitRemote(name: "origin", url: "git@gitlab.com:g/r.git")]) == nil)
+        #expect(await key("#12", remotes: [GitRemote(name: "origin", url: "git@bitbucket.org:g/r.git")]) == nil)
+        #expect(await key("#12", remotes: [GitRemote(name: "origin", url: "work:g/r.git")]) == nil, "an ssh alias names no site")
         #expect(await key("#12", remotes: [GitRemote(name: "origin", url: "https://github.com/-bad/r")]) == nil)
         #expect(await key("#99999999999") == nil)
     }
@@ -71,6 +74,26 @@ import PercolatorProtocol
         #expect(await key("#1", remotes: [remote("fork"), remote("origin"), remote("github")]) == "o/github#1")
         #expect(await key("#1", remotes: [remote("fork"), remote("origin"), gitlab]) == "o/origin#1")
         #expect(await key("#1", remotes: [remote("work"), remote("alice")]) == "o/alice#1")
+    }
+
+    /// GitLab and Forejo (#1619): only without a GitHub remote, whose issue `gh` reads.
+    @Test(arguments: ["#12", "/work 12. Go"]) func aReferenceIsTheGitLabOrForejoRemotes(_ prompt: String) async {
+        func remote(_ name: String, _ host: String) -> GitRemote { GitRemote(name: name, url: "git@\(host):o/\(name).git") }
+        #expect(await key(prompt, remotes: [remote("origin", "gitlab.com")]) == "gitlab.com/o/origin#12")
+        #expect(await key(prompt, remotes: [remote("origin", "git.example.com")]) == "git.example.com/o/origin#12")
+        #expect(await key(prompt, remotes: [remote("alice", "codeberg.org"), remote("origin", "codeberg.org")]) == "codeberg.org/o/origin#12")
+        #expect(await key(prompt, remotes: [remote("origin", "codeberg.org"), remote("upstream", "gitlab.com")]) == "gitlab.com/o/upstream#12")
+        #expect(await key(prompt, remotes: [remote("upstream", "bitbucket.org"), remote("origin", "gitlab.com")]) == "gitlab.com/o/origin#12")
+        #expect(await key(prompt, remotes: [remote("upstream", "gitlab.com"), remote("mirror", "github.com")]) == "o/mirror#12")
+    }
+
+    @Test func aForejoLinkNeedsAProjectsRemote() async {
+        let host = HostID(rawValue: "h"), link = "https://git.example.com/o/r/issues/12"
+        var project = Project(id: ProjectID(host: host, local: "p"), name: "p", path: "/p", isGitRepository: true)
+        project.remotes = [GitRemote(name: "origin", url: "git@git.example.com:x/y.git")]
+        #expect(await key("Fix \(link).") == nil)
+        #expect(await key("Fix \(link).", projects: [project]) == "git.example.com/o/r#12")
+        #expect(await key("Fix https://gitlab.com/g/s/p/-/issues/3, now") == "gitlab.com/g/s/p#3")
     }
 
     /// A project whose numbers mean something else (or nothing) keeps only links.
@@ -121,6 +144,17 @@ import PercolatorProtocol
         let item = try #require(WorkItemRecognizer.item(for: "https://github.com/acme/widgets/issues/42"))
         #expect(try await create(f, project, prompt: "#12", item: item).workItem == item)
         #expect(try await create(f, project, name: "No prompt", prompt: nil, item: item).workItem == item)
+    }
+
+    /// #1619: `#12`, and a link to another repository on the remote's host.
+    @Test(arguments: [("#12", "git.example.com/hub/repo#12"), ("See https://git.example.com:3000/o/r/issues/3", "git.example.com/o/r#3")])
+    func aForejoRemoteMakesItsHostKnown(_ prompt: String, _ expected: String) async throws {
+        let (f, project) = try await fixture(remote: "ssh://git@git.example.com:2222/hub/repo.git")
+        defer { f.temp.remove() }
+        let session = try await create(f, project, prompt: prompt)
+        #expect(session.workItem?.key == expected)
+        await f.store.flush()
+        #expect(try StateRows.session(f.paths, session.id)?.workItem == session.workItem)
     }
 
     /// `gh repo set-default` decides which repository `gh` reads, so it decides the item too.

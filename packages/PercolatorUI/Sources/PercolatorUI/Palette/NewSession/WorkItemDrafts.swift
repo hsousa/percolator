@@ -7,8 +7,7 @@ import PercolatorProtocol
 @MainActor public final class WorkItemDrafts {
     private struct Key: Hashable {
         var host: HostRef
-        var tracker: WorkItemTracker
-        var item: String
+        var item: WorkItem.Identity
     }
 
     private var kept: [Key: NewSessionDraft] = [:]
@@ -26,7 +25,7 @@ import PercolatorProtocol
         for item: WorkItem, title: String?, on host: HostRef, source: any NewSessionSource, project: ProjectID
     ) -> NewSessionDraft? {
         guard source.projects.contains(where: { $0.id == project }) else { return nil }
-        let key = Key(host: host, tracker: item.tracker, item: item.key)
+        let key = Key(host: host, item: item.identity)
         // One being sent has an empty composer until it is refused and its message comes back.
         for (other, draft) in kept where other != key && !draft.isCreating && draft.holdsOnlyFilledPrompt { drop(other) }
         if let draft = kept[key], !draft.isCreating, draft.reads(source), draft.project != nil {
@@ -44,7 +43,7 @@ import PercolatorProtocol
 
     /// The project of the issue's kept draft the person wrote in: Start Session goes back to it without asking again.
     public func project(of item: WorkItem, on host: HostRef, source: any NewSessionSource) -> ProjectID? {
-        guard let draft = kept[Key(host: host, tracker: item.tracker, item: item.key)], !draft.isCreating, draft.reads(source),
+        guard let draft = kept[Key(host: host, item: item.identity)], !draft.isCreating, draft.reads(source),
               draft.project != nil, !draft.holdsOnlyFilledPrompt else { return nil }
         return draft.projectID
     }
@@ -95,14 +94,19 @@ import PercolatorProtocol
 
     /// The issue's title as a tab of `session` that shows it says it: only its own page does.
     public static func pageTitle(of item: WorkItem, in session: Session) -> String? {
-        session.browserTabs?.lazy.filter { WorkItemRecognizer.item(for: $0.url)?.isSameItem(as: item) == true }
-            .compactMap { $0.title.flatMap { issueTitle($0, of: item) } }.first
+        session.browserTabs?.lazy.compactMap { tab in
+            item.shown(at: tab.url).flatMap { shown in tab.title.flatMap { issueTitle($0, of: shown) } }
+        }.first
     }
 
     /// `page`'s title without the issue's key and the site's name (#1618): `[ENG-1] Crash - Jira`, `ENG-1 Crash`. Nil when
     /// it doesn't start with the key: a board's, or a page still loading. GitHub's is as is (never used, see `title`).
     private static func issueTitle(_ page: String, of item: WorkItem) -> String? {
-        guard item.tracker != .github else { return page }
+        switch item.tracker {
+        case .github: return page
+        case .gitlab, .forejo: return forgeTitle(page, of: item)
+        default: break
+        }
         var title = page[...]
         if title.hasPrefix("[\(item.reference)]") {
             title = title.dropFirst(item.reference.count + 2)
@@ -117,6 +121,26 @@ import PercolatorProtocol
             title = title[..<site.lowerBound] // Named by its administrator: `ASF Jira`.
         } else if item.tracker == .linear, let site = title.firstMatch(of: /\s[-–—|]\sLinear$/) {
             title = title[..<site.range.lowerBound]
+        }
+        let trimmed = title.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// GitLab's `Crash (#1) · Issues · group / project · GitLab` and Forejo's `#1 - Crash - repo - site` (#1619), whose site
+    /// is named by its administrator.
+    private static func forgeTitle(_ page: String, of item: WorkItem) -> String? {
+        var title = page[...]
+        if item.tracker == .gitlab {
+            guard let number = title.range(of: " (\(item.reference)) · ", options: .backwards) else { return nil }
+            title = title[..<number.lowerBound]
+        } else {
+            guard title.hasPrefix("\(item.reference) - ") else { return nil }
+            title = title.dropFirst(item.reference.count + 3)
+            let repository = item.repository ?? ""
+            let names = [repository, repository.split(separator: "/").last.map(String.init) ?? repository]
+            if let rest = names.lazy.compactMap({ title.range(of: " - \($0) - ", options: [.backwards, .caseInsensitive]) }).first {
+                title = title[..<rest.lowerBound]
+            }
         }
         let trimmed = title.trimmingCharacters(in: .whitespaces)
         return trimmed.isEmpty ? nil : trimmed

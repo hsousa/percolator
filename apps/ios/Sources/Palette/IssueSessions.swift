@@ -22,7 +22,7 @@ struct IssueMenuRows: View {
     @Environment(\.issueSessions) private var issues
 
     var body: some View {
-        if let issues, let item = tab.flatMap({ WorkItemRecognizer.item(for: $0.url) }) {
+        if let issues, let item = tab.flatMap({ WorkItemRecognizer.item(for: $0.url, projects: store.projects) }) {
             Divider()
             if let offer = WorkItemOffer(item, in: session, among: store.sessions) {
                 Button(offer.menuTitle, systemImage: offer.symbol) { issues.open(offer, session) }

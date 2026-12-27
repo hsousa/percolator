@@ -23,7 +23,10 @@ import SwiftUI
         self.session = session
     }
 
-    static func item(of tab: BrowserTab?) -> WorkItem? { tab.flatMap { WorkItemRecognizer.item(for: $0.url) } }
+    /// `store` = the tab's host's: its projects say which hosts run Forejo (read only for such an address).
+    static func item(of tab: BrowserTab?, in store: DaemonStore) -> WorkItem? {
+        tab.flatMap { WorkItemRecognizer.item(for: $0.url, projects: store.projects) }
+    }
 
     /// Reads the host's sessions only for an issue: other pages never wake on them.
     func offer(for item: WorkItem?) -> WorkItemOffer? {
@@ -62,7 +65,7 @@ import SwiftUI
 
     /// The link menu's rows for `link`: none for a link that is no issue's.
     func linkItems(for link: String) -> [BrowserLinkMenuItem] {
-        guard let item = WorkItemRecognizer.item(for: link) else { return [] }
+        guard let item = WorkItemRecognizer.item(for: link, projects: store.projects) else { return [] }
         var items: [BrowserLinkMenuItem] = []
         if let offer = offer(for: item) {
             items.append(BrowserLinkMenuItem(id: "browser-link-start-session", title: offer.menuTitle) { open(item) })
@@ -96,7 +99,7 @@ struct WorkItemButton: View {
     private var actions: WorkItemActions { WorkItemActions(host: host, scene: scene, session: session) }
 
     var body: some View {
-        let offer = actions.offer(for: WorkItemActions.item(of: tab))
+        let offer = actions.offer(for: WorkItemActions.item(of: tab, in: host.store))
         HStack(spacing: 0) {
             if let shown { button(shown).transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.9))) }
         }

@@ -212,6 +212,33 @@ import Testing
         #expect(title == expected)
     }
 
+    /// GitLab and Forejo (#1619): the page's title without the number, the repository and the site.
+    @Test(arguments: [
+        ("https://gitlab.com/g/p/-/issues/1", "Crash (#2) · fix (#1) · Issues · Group / p · GitLab", "Crash (#2) · fix"), ("https://gitlab.com/g/p/-/work_items/1", "Crash (#1) · Work items · g / p · Corp", "Crash"),
+        ("https://gitlab.com/g/p/-/issues/1", "Crash (#12) · Issues · g / p · GitLab", nil), ("https://gitlab.com/g/p/-/issues/1", "Issues · g / p · GitLab", nil), ("https://gitlab.com/g/p/-/issues/1", " (#1) · Issues", nil),
+        ("https://git.example.com/o/app/issues/1", "#1 - Crash - on launch - App - Forejo: Beyond - coding", "Crash - on launch"), ("https://git.example.com/o/app/issues/1", "#1 - Crash - o/app - Git", "Crash"),
+        ("https://git.example.com/o/app/issues/1", "#1 - Crash", "Crash"), ("https://git.example.com/o/app/issues/1", "#12 - Crash - app - Git", nil), ("https://git.example.com/o/app/issues/1", "Sign In - Git", nil),
+    ] as [(String, String, String?)])
+    func aForgesTitleIsThePages(_ address: String, _ page: String, _ expected: String?) throws {
+        var project = PaletteFixtures.project("p1", name: "App")
+        project.remotes = [GitRemote(name: "origin", url: "git@git.example.com:o/app.git")]
+        let item = try #require(WorkItemRecognizer.item(for: address, projects: [project]))
+        var session = PaletteFixtures.session("s", name: "S", project: "p1")
+        session.browserTabs = [BrowserTab(id: BrowserTabID(host: session.id.host, local: "t"), url: address, title: page)]
+        #expect(WorkItemStarter.pageTitle(of: item, in: session) == expected)
+    }
+
+    /// From an old link, whose tab shows the page it leads to.
+    @Test func aForgesTitleIsReadAsItsPagesAddressSays() throws {
+        var project = PaletteFixtures.project("p1", name: "App")
+        project.remotes = [GitRemote(name: "origin", url: "git@git.example.com:o/app.git")]
+        let link = try #require(WorkItemRecognizer.item(for: "https://git.example.com/o/app/issues/1", projects: [project]))
+        var session = PaletteFixtures.session("s", name: "S", project: "p1")
+        session.browserTabs = [BrowserTab(
+            id: BrowserTabID(host: session.id.host, local: "t"), url: "https://git.example.com/o/app/-/issues/1", title: "Crash (#1) · Issues · o / app · Corp")]
+        #expect(WorkItemStarter.pageTitle(of: link, in: session) == "Crash")
+    }
+
     @Test func aBoardTabBeforeTheIssuesOwnDoesNotHideItsTitle() throws {
         let item = try #require(WorkItemRecognizer.item(for: "https://acme.atlassian.net/browse/ENG-1"))
         var session = PaletteFixtures.session("s", name: "S", project: "p1")

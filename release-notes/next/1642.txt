@@ -1,0 +1,1 @@
+FIXED: Claude Code agents that start in bare mode or never answer now show a clear error. (#1642)

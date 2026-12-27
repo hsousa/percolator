@@ -3,8 +3,10 @@ import PercolatorProtocol
 
 /// How to start Claude Code for one agent: binary, flags, environment and working directory.
 enum ClaudeLaunch {
-    /// NDJSON in and out: what any structured `claude -p` needs (the catalog probe runs with these alone).
-    static let streamArguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+    /// NDJSON in and out: what any structured `claude` needs (the catalog probe runs with these alone). Never `-p` (#1642):
+    /// `--bare`, without the subscription login, is to become its default. Claude is non-interactive whenever stdout isn't a
+    /// terminal (its `--help`), and the Agent SDK launches it this way too.
+    static let streamArguments = ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
 
     /// Structured mode: NDJSON in and out, partial messages, permission prompts answered by the daemon over stdio.
     /// `--thinking-display summarized` (#1291): every thought carries a short summary; Claude Code's default ("updates")
@@ -104,7 +106,7 @@ enum ClaudeLaunch {
     }
 
     /// `--setting-sources user` unless the workspace's `.claude/settings.json` and `.mcp.json` are none or exactly the ones the
-    /// person approved for the project (#518, ADR 0007): `claude -p` has no trust dialog, so an unapproved repo's hooks, `env`
+    /// person approved for the project (#518, ADR 0007): a non-interactive `claude` has no trust dialog, so an unapproved repo's hooks, `env`
     /// and permissions would otherwise run. Judged on the workspace itself, so a worktree whose branch carries other files is
     /// untrusted even when the project root is trusted.
     static func settingSourcesArguments(config: ResolvedConfig, workspace: URL) -> [String] {
@@ -115,7 +117,7 @@ enum ClaudeLaunch {
         return current.isEmpty || approved ? [] : ["--setting-sources", "user"]
     }
 
-    /// Set unless something above them says otherwise. Headless `claude -p` only offers TaskCreate/TaskUpdate/TaskList
+    /// Set unless something above them says otherwise. A non-interactive `claude` only offers TaskCreate/TaskUpdate/TaskList
     /// (what the task strip reads) with `CLAUDE_CODE_ENABLE_TODO_TOOLS` on; the interactive CLI always has them.
     static let defaultVariables = ["CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"]
 
@@ -133,7 +135,7 @@ enum ClaudeLaunch {
     /// `claude.binaryPath` when set, else the first `claude` on `environment`'s PATH. Callers pass the agent's own
     /// environment (the shell's with trusted config `env` and `agent.env` on top), so a `PATH` set in config is what is searched.
     ///
-    /// Trust: `claude -p` reads the workspace's `.claude/settings.json` (hooks included) without Claude's own trust dialog.
+    /// Trust: a non-interactive `claude` reads the workspace's `.claude/settings.json` (hooks included) without Claude's own trust dialog.
     /// Percolator gates it: until the person approves the project's `.claude/settings.json` and `.mcp.json` (project trust,
     /// #37), a launch passes `--setting-sources user` (`settingSourcesArguments`, #518).
     static func resolveBinary(configured: String?, environment: [String: String]) -> URL? {

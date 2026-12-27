@@ -28,6 +28,14 @@ import Testing
         #expect(launch.currentDirectory.path == "/code/app")
     }
 
+    /// #1642: `--bare` is to become the default for `-p`; piped stdio is non-interactive without it, as the Agent SDK launches.
+    @Test func agentsAndProbesNeverAskForPrintMode() {
+        for arguments in [ClaudeLaunch.baseArguments, ClaudeLaunch.streamArguments] {
+            #expect(!arguments.contains("-p") && !arguments.contains("--print"))
+            #expect(arguments.starts(with: ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]))
+        }
+    }
+
     @Test func resumeAndConfiguredFlags() throws {
         let (config, temp) = try config(#"""
         {"agent": {"model": "opus", "permissionMode": "acceptEdits", "appendSystemPrompt": "be brief"},

@@ -135,7 +135,7 @@ public struct ConfigLoader: Sendable {
         func items(_ gate: LayerGate) -> [TrustItem] {
             layers.filter { $0.gate == gate }.flatMap { $0.config?.trustGatedItems(file: $0.name) ?? [] }
         }
-        // What `claude -p` loads from its folder on its own (#518): the asked workspace, else the repo root, else the non-git
+        // What `claude` loads from its folder on its own (#518): the asked workspace, else the repo root, else the non-git
         // project folder.
         let claudeItems = (claudeRoot ?? repositoryRoot ?? userSettingsRoot).map(ClaudeProjectFiles.items(root:)) ?? []
         let shared = Gate(items: items(.shared), approvedHash: approvedHash)

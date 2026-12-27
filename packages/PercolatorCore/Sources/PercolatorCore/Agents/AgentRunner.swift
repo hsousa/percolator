@@ -402,6 +402,19 @@ actor AgentRunner {
     private let controlTimeout: Duration
     /// How long after an acknowledged interrupt a turn may stay silent, without a result, before the runner ends it (#992).
     static let interruptGrace: Duration = .seconds(10)
+    /// How long a new process may print no protocol line at all before the runner gives up on it (#1642). Long: a
+    /// SessionStart hook holds back everything Claude says, the `initialize` answer included.
+    static let silenceLimit: Duration = .seconds(120)
+    static func silentMessage(_ name: String) -> String {
+        """
+        \(name) started but didn't answer for 2 minutes, so Percolator ended it. Send the message again to restart it. If this \
+        keeps happening, update \(name) and Percolator.
+        """
+    }
+    /// Its own clock, which stands still while the Mac sleeps: a process asleep with it isn't silent.
+    private let silenceClock: any Clock<Duration>
+    /// Runs until the process's first protocol line (`armSilenceLimit`).
+    private var silenceTimer: Task<Void, Never>?
     private let clock: any Clock<Duration>
     /// The idle timer's clock; apart from `clock` so a test drives one without the other's sleepers (#1160).
     private let idleClock: any Clock<Duration>
@@ -427,7 +440,7 @@ actor AgentRunner {
         agentID: AgentID, hub: ConversationHub, now: @escaping @Sendable () -> Date = { Date() },
         registry: ProcessGroupRegistry = .shared, tasks: TaskBook? = nil, retirementGrace: Duration = .seconds(3),
         controlTimeout: Duration = AgentRunner.defaultControlTimeout, clock: any Clock<Duration> = ContinuousClock(),
-        idleClock: any Clock<Duration> = ContinuousClock(),
+        idleClock: any Clock<Duration> = ContinuousClock(), silenceClock: any Clock<Duration> = SuspendingClock(),
         makeConnection: @escaping @Sendable () -> any ProviderConnection = { ClaudeConnection() },
         report: @escaping Reporter
     ) {
@@ -437,6 +450,7 @@ actor AgentRunner {
         self.controlTimeout = controlTimeout
         self.clock = clock
         self.idleClock = idleClock
+        self.silenceClock = silenceClock
         self.agentID = agentID
         self.hub = hub
         self.now = now
@@ -464,6 +478,8 @@ actor AgentRunner {
     var stopCount: Int { stopGeneration }
     /// Whether the runner still holds a provider process: false once it handled that process's exit (tests).
     var holdsProcess: Bool { process != nil }
+    /// What the live process wrote to stderr so far (tests).
+    var stderrText: String? { process?.stderrText }
     /// The live provider process's pid (port attribution, #257); nil when none runs or it has exited.
     var processID: Int32? {
         guard let process, process.termination == nil else { return nil }
@@ -819,6 +835,38 @@ actor AgentRunner {
         abandonedPrompt = abandoned
     }
 
+    private func armSilenceLimit(on source: ManagedProcess) {
+        cancelSilenceLimit()
+        let clock = silenceClock
+        silenceTimer = Task { [weak self] in
+            do { try await clock.sleep(for: Self.silenceLimit) } catch { return }
+            await self?.silenceLimitReached(on: source)
+        }
+    }
+
+    private func cancelSilenceLimit() {
+        silenceTimer?.cancel()
+        silenceTimer = nil
+    }
+
+    /// The process never spoke its protocol (#1642): its turn fails with a reason, and the next prompt launches another.
+    private func silenceLimitReached(on source: ManagedProcess) {
+        // A line that arrived as the limit passed has cleared the timer.
+        guard source === process, silenceTimer != nil else { return }
+        // A prompt on its way has no turn to end yet, and the process can't be retired under it: the limit runs again.
+        guard !starting else { return armSilenceLimit(on: source) }
+        silenceTimer = nil
+        let tail = source.stderrText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lastLine = tail.split(separator: "\n").last.map { " Its last error output: \($0)" } ?? ""
+        Self.logger.error("\(self.name, privacy: .public) printed nothing after starting for \(self.agentID.local, privacy: .public); ending it.\(lastLine, privacy: .public)")
+        if connection.isAuthFailure(stderr: tail) { enqueue(.authFailed) }
+        if inTurn {
+            let result = TurnResult(isError: true, subtype: "failed", text: Self.silentMessage(name) + lastLine, durationMs: nil, costUSD: nil)
+            apply(.event(.turnCompleted(result)), from: source)
+        }
+        retireNowIfIdle()
+    }
+
     /// Whether the ending result answers only a turn the runner already ended (`interruptGraceElapsed`). Never one that
     /// ends a woken turn: Claude ran that prompt after all, and this is the only result closing it.
     private var isAbandonedResult: Bool {
@@ -1096,6 +1144,7 @@ actor AgentRunner {
 
     /// The process is gone: its pending control requests fail at once, and a pending retirement is moot.
     private func detachControl() {
+        cancelSilenceLimit()
         retireWhenIdle = false
         processSettings = nil
         guard let control else { return }
@@ -1167,10 +1216,12 @@ actor AgentRunner {
         lastSettings = settings
         processCommands = []
         connection = makeConnection()
+        connection.launched(environment: configuration.environment)
         expectingExit = false
         let channel = ControlChannel(timeout: controlTimeout)
         control = channel
         retireWhenIdle = false
+        armSilenceLimit(on: process)
         reader = Task { [weak self] in
             // Race output EOF against the process's exit: a descendant that escaped the group (setsid) can hold
             // stdout open forever. Once the leader is gone, output gets `outputDrainGrace` to finish, then it is dropped.
@@ -1230,6 +1281,8 @@ actor AgentRunner {
         case .oversizedLine(let length):
             hub.publish(.unrecognized(.string("Skipped a \(length)-byte line from \(name)")), for: agentID)
         case .line(let line):
+            // Every provider speaks JSON objects; anything else (an interactive screen) is no answer.
+            if line.first == UInt8(ascii: "{") { cancelSilenceLimit() }
             for message in connection.decode(line: line) {
                 apply(message, from: source)
             }

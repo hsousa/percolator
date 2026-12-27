@@ -97,7 +97,7 @@ actor ProjectConfigWatcher {
         let name = url.lastPathComponent
         let parent = url.deletingLastPathComponent()
         func isRoot(_ url: URL) -> Bool { url.path == root || url.canonicalized.path == root }
-        // The files `claude -p` loads unprompted are trust items too (#518): `<root>/.mcp.json`, `<root>/.claude/settings.json`.
+        // The files `claude` loads unprompted are trust items too (#518): `<root>/.mcp.json`, `<root>/.claude/settings.json`.
         if name == "settings.json", parent.lastPathComponent == ".claude" { return isRoot(parent.deletingLastPathComponent()) }
         guard name == ConfigLoader.repositoryFileName || name == ConfigLoader.localFileName || name == ".mcp.json" else { return false }
         return isRoot(parent)

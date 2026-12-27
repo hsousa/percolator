@@ -73,7 +73,7 @@ cwd=${PWD:A}
 raw="$work/raw.jsonl"
 : > "$raw"
 
-args=(-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages
+args=(--input-format stream-json --output-format stream-json --verbose --include-partial-messages
       --permission-prompt-tool stdio --model "$model")
 [[ -n $mode ]] && args+=(--permission-mode "$mode")
 args+=("${extra[@]}")

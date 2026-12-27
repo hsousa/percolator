@@ -225,6 +225,9 @@ protocol ProviderConnection: Sendable {
     /// The provider's name in what the runner tells the person ("Claude exited with status 1").
     var displayName: String { get }
 
+    /// The process was spawned with `environment`; called once, before any line is decoded. The default does nothing.
+    mutating func launched(environment: [String: String])
+
     /// One output line (without its newline). Malformed and unknown lines decode as the provider decides (Claude: an
     /// `.unrecognized` event); state across lines (streaming messages) lives in the connection.
     mutating func decode(line: Data) -> [ProviderOutput]
@@ -297,6 +300,7 @@ protocol ProviderConnection: Sendable {
 }
 
 extension ProviderConnection {
+    mutating func launched(environment: [String: String]) {}
     mutating func processEnded(stopped: Bool) -> [AgentEvent] { [] }
     func interrupt(requestID: String) -> Data { interrupt() }
     func stillQueued(afterInterrupt answer: JSONValue) -> [String] { [] }

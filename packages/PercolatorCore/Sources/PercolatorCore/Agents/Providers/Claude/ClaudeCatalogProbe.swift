@@ -2,7 +2,7 @@ import Foundation
 import os
 import PercolatorProtocol
 
-/// A token-free look at what Claude offers: starts `claude -p` the way an agent's launch does (binary, environment with
+/// A token-free look at what Claude offers: starts `claude` the way an agent's launch does (binary, environment with
 /// the account overlay and config `env`), asks `initialize`, `get_usage` and `get_settings` (what it applies with no flag,
 /// #668), and ends the process. No prompt is ever written, so no turn
 /// runs and nothing is spent.

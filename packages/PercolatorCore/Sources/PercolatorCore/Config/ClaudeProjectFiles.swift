@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import PercolatorProtocol
 
-/// The files a repo commits that Claude Code loads on its own in `claude -p`, with no trust dialog: `.claude/settings.json`
+/// The files a repo commits that Claude Code loads on its own when non-interactive, with no trust dialog: `.claude/settings.json`
 /// (hooks, env, permissions) and `.mcp.json` (MCP servers). They are trust items of the project's shared gate (#518, ADR 0007).
 enum ClaudeProjectFiles {
     static let paths = TrustItem.claudeFiles

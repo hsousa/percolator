@@ -1,7 +1,7 @@
 import Foundation
 import PercolatorProtocol
 
-/// Claude Code's stream-json control protocol as a `ProviderConnection`: one per `claude -p` process. A thin wrapper
+/// Claude Code's stream-json control protocol as a `ProviderConnection`: one per `claude` process. A thin wrapper
 /// over `ClaudeAdapter` (stream mode), forwarding to its statics, so every message and decoded line is what the adapter
 /// gives.
 struct ClaudeConnection: ProviderConnection {
@@ -16,6 +16,10 @@ struct ClaudeConnection: ProviderConnection {
 
     /// Each Bash call (a subagent's too) runs as its own `zsh -c` child of the CLI.
     func isCommandCall(_ use: ToolUse) -> Bool { use.name == "Bash" }
+
+    mutating func launched(environment: [String: String]) {
+        adapter.choseBareMode = ClaudeBareMode.isChosen(in: environment)
+    }
 
     mutating func decode(line: Data) -> [ProviderOutput] {
         adapter.decode(line)
@@ -115,12 +119,13 @@ struct ClaudeConnection: ProviderConnection {
         ClaudeLaunch.isValidSessionID(id)
     }
 
+    /// Never in bare mode (#1642): it doesn't read the login, so signing in again wouldn't help.
     func isAuthFailure(resultText: String) -> Bool {
-        AuthFailureDetector.isAuthFailure(resultText)
+        !adapter.isBare && AuthFailureDetector.isAuthFailure(resultText)
     }
 
     func isAuthFailure(stderr: String) -> Bool {
-        AuthFailureDetector.isAuthFailure(stderr: stderr)
+        !adapter.isBare && AuthFailureDetector.isAuthFailure(stderr: stderr)
     }
 
     /// The id of a request nobody awaits (interrupt, stop task), as the runner minted them before the seam.

@@ -31,6 +31,8 @@ You pick the provider when you create a session, at the top of the settings chip
 
 Every account, the System one included, signs in inside Percolator and keeps its own sessions. They do not show up in the Claude or ChatGPT desktop apps or in `claude --resume` and `codex resume` in a terminal. Settings, instructions, skills and plugins still come from `~/.claude` and `~/.codex`. The first time, choose Sign In on the System row in Settings › Accounts. Until then, a System session's prompt fails and asks you to sign in. When you update, Percolator moves the conversations of your existing sessions out of `~/.claude` and `~/.codex` once, so they carry on where they were.
 
+If Claude Code starts in its bare mode, the conversation shows an error. Bare mode ignores your subscription login, hooks and `CLAUDE.md`, and signing in again does not help. You do not see the error if you set `CLAUDE_CODE_SIMPLE` yourself. If an agent starts but prints nothing for two minutes, Percolator ends it and the turn fails. Send the message again to restart it.
+
 ## Model, effort and permissions
 
 One chip under the message box shows the model, and any effort or mode that is not the default. Click it to open a menu with three submenus.

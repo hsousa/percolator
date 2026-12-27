@@ -6,7 +6,7 @@ import PercolatorProtocol
 /// the messages the daemon writes to Claude's stdin. The only code that knows Claude's wire format.
 struct ClaudeAdapter {
     enum Mode: Sendable {
-        /// `claude -p --output-format stream-json --include-partial-messages` stdout.
+        /// `claude --output-format stream-json --include-partial-messages` stdout.
         case stream
         /// `~/.claude/projects/<folder>/<session>.jsonl`: only conversation lines matter; bookkeeping is skipped.
         case transcript
@@ -59,6 +59,11 @@ struct ClaudeAdapter {
     /// The turn being decoded is the daemon's idle compaction (#449, `ClaudeConnection.beginTurn`): its compaction notice
     /// says "Compacted while idle".
     var idleCompaction = false
+
+    /// The person runs bare mode on purpose (`ClaudeBareMode.isChosen`): it isn't reported.
+    var choseBareMode = false
+    /// The process's init line said it runs in bare mode (#1642); reported once.
+    private(set) var isBare = false
 
     /// The time a compacting state begins at (`AgentEvent.compaction`); tests fix it.
     var now: @Sendable () -> Date = { Date() }
@@ -142,7 +147,7 @@ struct ClaudeAdapter {
         switch type {
         case "system":
             let subtype = json["subtype"]?.stringValue ?? ""
-            if subtype == "init" { return [.event(.sessionStarted(sessionInfo(json)))] }
+            if subtype == "init" { return [.event(.sessionStarted(sessionInfo(json)))] + bareStart(json) }
             if let output = Self.taskOutput(subtype: subtype, json) { return [output] }
             if subtype == "informational", let notice = Self.informationalNotice(json, sentAt: sentAt()) { return [.event(.notice(notice))] }
             if subtype == "compact_boundary" { return compactionEnd(parent: parent) + compactBoundary(json, parent: parent, sentAt: sentAt()) }
@@ -329,6 +334,13 @@ struct ClaudeAdapter {
         case "error": return .controlResponse(requestID: id, result: .failure(ProviderFailure(message: response["error"]?.stringValue ?? "")))
         default: return nil
         }
+    }
+
+    /// The error a process's first bare init line adds (Claude prints one per turn).
+    private mutating func bareStart(_ json: JSONValue) -> [ProviderOutput] {
+        guard !isBare, ClaudeBareMode.isBare(initLine: json) else { return [] }
+        isBare = true
+        return choseBareMode ? [] : [.event(.notice(AgentNotice(level: .error, text: ClaudeBareMode.notice, sentAt: now())))]
     }
 
     private func sessionInfo(_ json: JSONValue) -> AgentSessionInfo {
@@ -680,7 +692,7 @@ struct ClaudeAdapter {
     /// auto-compacted" (`trigger` "auto"), with "· 27k → 8.1k tokens" when its metadata has both counts, neither negative (stream
     /// `compact_metadata.pre_tokens`/`post_tokens`, transcript `compactMetadata.preTokens`/`postTokens`); the count left
     /// becomes the context usage. A subagent's compaction (`parent`) is its own context: nothing. Claude Code's own idle
-    /// compaction never reaches a `claude -p` agent (interactive sessions only); the daemon's (#449, `idleCompaction`)
+    /// compaction never reaches a non-interactive agent (interactive sessions only); the daemon's (#449, `idleCompaction`)
     /// says "Compacted while idle".
     private mutating func compactBoundary(_ json: JSONValue, parent: String?, sentAt: Date?) -> [ProviderOutput] {
         guard parent == nil else { return [] }

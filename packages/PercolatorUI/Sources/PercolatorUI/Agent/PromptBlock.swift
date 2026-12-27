@@ -9,7 +9,7 @@ import SwiftUI
 public struct PromptBlock: View {
     let message: UserMessage
     /// Used where no `TranscriptRowState` is in the environment.
-    @State private var localExpanded = false
+    @State private var localExpanded: Set<String> = []
     @Environment(\.transcriptRowState) private var rowState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The prose body size, following Dynamic Type: the text's line spacing scales with it.
@@ -17,21 +17,35 @@ public struct PromptBlock: View {
 
     public init(message: UserMessage) { self.message = message }
 
-    private var expanded: Bool {
-        rowState?.isExpanded(message.id, default: false) ?? localExpanded
+    private var expanded: Bool { isExpanded(message.id) }
+    private func toggle() { toggle(message.id) }
+
+    private func isExpanded(_ key: String) -> Bool {
+        rowState?.isExpanded(key, default: false) ?? localExpanded.contains(key)
     }
 
-    private func toggle() {
+    private func toggle(_ key: String) {
         withAnimation(Motion.toggle(reduceMotion: reduceMotion)) {
-            if let rowState { rowState.toggle(message.id, default: false) } else { localExpanded.toggle() }
+            if let rowState { rowState.toggle(key, default: false) } else { localExpanded.formSymmetricDifference([key]) }
+        }
+    }
+
+    /// A message made from notes (#1645).
+    private var card: PromptNotesCard? { PromptNotesCard(message: message) }
+
+    @ViewBuilder private var bubble: some View {
+        if let card {
+            PromptNotesCardView(card: card, messageID: message.id, isExpanded: isExpanded, toggle: toggle)
+        } else {
+            content
         }
     }
 
     public var body: some View {
         VStack(alignment: .trailing, spacing: PromptBubbleMetrics.attachmentRowSpacing) {
-            if !message.text.isEmpty {
+            if card != nil || !message.text.isEmpty {
                 TrailingFractionLayout(fraction: PromptBubbleMetrics.widthFraction) {
-                    content
+                    bubble
                         .padding(.horizontal, PromptBubbleMetrics.horizontalPadding)
                         .padding(.vertical, PromptBubbleMetrics.verticalPadding)
                         .background(.fill.secondary, in: .rect(cornerRadius: PromptBubbleMetrics.cornerRadius, style: .continuous))

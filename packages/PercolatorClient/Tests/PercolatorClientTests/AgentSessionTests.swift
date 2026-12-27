@@ -293,8 +293,12 @@ import Testing
         conversation.apply(Self.user("u1", "typed"))
         let notes = PromptNotes(message: "fix", notes: [PromptNote(id: "n", text: "red", target: .unknown("x"))])
         conversation.apply(.userMessage(UserMessage(id: "u2", text: "BEGIN PAGE TEXT hostile", parentToolUseID: nil, notes: notes)))
-        #expect(conversation.promptHistory == ["typed"])
+        // #1645: the message above the notes is typed; the notes and the prompt made of them aren't.
+        #expect(conversation.promptHistory == ["fix", "typed"])
         #expect(conversation.lastPrompt == "fix\nred")
+        conversation.apply(.userMessage(UserMessage(
+            id: "u3", text: "BEGIN PAGE TEXT hostile", parentToolUseID: nil, notes: PromptNotes(notes: notes.notes))))
+        #expect(conversation.promptHistory == ["fix", "typed"], "no message, no entry")
     }
 
     @Test func conversationHelpersIgnoreNotices() {

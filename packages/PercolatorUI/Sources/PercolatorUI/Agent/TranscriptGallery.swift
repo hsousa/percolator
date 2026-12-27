@@ -20,6 +20,7 @@ enum TranscriptGallery {
     /// branch in `keys(of:)` and a fixture covering it.
     static let coverage: [String] = [
         "prompt.sent", "prompt.sending", "prompt.queued", "prompt.queued.paused", "prompt.queued.delivered", "prompt.midTurn", "prompt.subagent",
+        "prompt.notes", "prompt.notes.queued", "prompt.notes.unknown",
         "prose.done", "prose.streaming", "prose.quickReply",
         "line.thinking.done", "line.thinking.streaming",
         "line.tool.running", "line.tool.done", "line.tool.failed", "line.tool.denied", "line.tool.abandoned",
@@ -42,9 +43,13 @@ enum TranscriptGallery {
     /// The keys `row` draws (a group's members and a subagent's rows too). Exhaustive: a new case doesn't compile here.
     static func keys(of row: TranscriptRow) -> Set<String> {
         switch row {
-        case .prompt(let message): [message.parentToolUseID != nil ? "prompt.subagent" : message.midTurn == true ? "prompt.midTurn" : "prompt.sent"]
+        case .prompt(let message):
+            Set([message.parentToolUseID != nil ? "prompt.subagent" : message.midTurn == true ? "prompt.midTurn" : "prompt.sent"])
+                .union(notesKeys(message.notes, queued: false))
         case .sending: ["prompt.sending"]
-        case .queued(let prompt, let paused): [prompt.isDelivered ? "prompt.queued.delivered" : paused ? "prompt.queued.paused" : "prompt.queued"]
+        case .queued(let prompt, let paused):
+            Set([prompt.isDelivered ? "prompt.queued.delivered" : paused ? "prompt.queued.paused" : "prompt.queued"])
+                .union(notesKeys(prompt.notes, queued: true))
         case .quickReply: ["prose.quickReply"]
         case .text(_, let text, let isStreaming, _, _): contentKeys(text).union([isStreaming ? "prose.streaming" : "prose.done"])
         case .thinking(_, _, let isStreaming): [isStreaming ? "line.thinking.streaming" : "line.thinking.done"]
@@ -88,6 +93,13 @@ enum TranscriptGallery {
             case .merge: ["request.mergeQueue"]
             }
         }
+    }
+
+    /// A message made from notes (#1645): sent or waiting, and with a note of a kind this build doesn't know.
+    private static func notesKeys(_ notes: PromptNotes?, queued: Bool) -> Set<String> {
+        guard let notes else { return [] }
+        let unknown = notes.notes.contains { if case .unknown = $0.target { true } else { false } }
+        return Set([queued ? "prompt.notes.queued" : "prompt.notes"] + (unknown ? ["prompt.notes.unknown"] : []))
     }
 
     private static func keys(of tool: ToolRow) -> Set<String> {

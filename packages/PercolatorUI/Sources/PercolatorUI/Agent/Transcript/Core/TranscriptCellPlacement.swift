@@ -137,8 +137,11 @@ struct TranscriptCellPlacement: Equatable {
             default: nil
             }
         }
-        if !prompt.isEmpty { return prompt }
         let geometry = FoldGeometry(folds: layout.folds, expansion: expansion)
+        // A notes card's bubble is a backdrop (#1645).
+        let bubbles = layout.backdrops.filter { $0.kind == .fill(.bubble) }
+            .map { Lift(rect: geometry.rect($0.rect).offsetBy(dx: x, dy: 0), radius: $0.radius) }
+        if !prompt.isEmpty || !bubbles.isEmpty { return bubbles + prompt }
         if let frame = cardFrame(layout) {
             return [Lift(rect: geometry.rect(frame.rect).offsetBy(dx: x, dy: 0), radius: frame.radius)]
         }

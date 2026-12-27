@@ -235,11 +235,12 @@ import Foundation
     }
 
     static func paint(_ backdrop: RowLayout.Backdrop, in rect: CGRect, palette: TranscriptPalette, context: CGContext) {
+        let colour = { TranscriptPalette.opacity(palette(.fill($0)), backdrop.opacity) }
         switch backdrop.kind {
         case .fill(let style):
-            fill(rect, radius: backdrop.radius, color: palette(.fill(style)), in: context)
+            fill(rect, radius: backdrop.radius, color: colour(style), in: context)
         case .border(let style):
-            stroke(rect, radius: backdrop.radius, color: palette(.fill(style)), in: context)
+            stroke(rect, radius: backdrop.radius, color: colour(style), in: context)
         }
     }
 

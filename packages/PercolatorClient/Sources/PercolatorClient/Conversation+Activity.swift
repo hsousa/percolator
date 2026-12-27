@@ -78,13 +78,14 @@ extension Conversation {
     /// The loaded top-level prompts' text, newest first, for the composer's ↑/↓ history (#613): every typed prompt (only
     /// the interrupt marker isn't), slash commands included, a repeat of the one before it collapsed. Text only: a
     /// sent prompt's attachment tokens are dropped (its attachments don't come back), and one that was only attachments
-    /// has no entry. One made from page notes (#1644) has none either: it wasn't typed here.
+    /// has no entry. One made from page notes (#1644) gives the message typed above them, nothing without one.
     public var promptHistory: [String] {
         var history: [String] = []
         for item in items.reversed() {
             guard case let .user(message) = item, message.parentToolUseID == nil else { continue }
-            guard !message.isInterruptMarker, message.notes == nil else { continue }
-            let text = (message.attachments ?? []).isEmpty ? message.text : Self.droppingTokens(message.text)
+            guard !message.isInterruptMarker else { continue }
+            let text = message.notes.map { $0.message ?? "" }
+                ?? ((message.attachments ?? []).isEmpty ? message.text : Self.droppingTokens(message.text))
             guard !text.isEmpty, history.last != text else { continue }
             history.append(text)
         }

@@ -86,6 +86,16 @@ public enum TranscriptGallerySamples {
                     QueuedPrompt(id: "q3", text: "And write a release note.", queuedAt: now),
                 ])),
             ]),
+            // Messages made from page notes (#1645): a sent one over two pages with a note of a later build's kind, a queued one.
+            Sample(name: "live: page notes", status: .running, events: [
+                .userMessage(UserMessage(
+                    id: "p", text: notesText, parentToolUseID: nil, sentAt: now, attachments: [screenshot(1), screenshot(2)], notes: pageNotes)),
+                say("m1", "Starting with the sign-up button."),
+                .queueChanged(PromptQueue(items: [
+                    QueuedPrompt(id: "q1", text: notesText, queuedAt: now, attachments: [screenshot(1)], notes: PromptNotes(
+                        notes: [note("n5", "Same blue here", signUp, page: "http://localhost:3000/pricing", image: 1)])),
+                ])),
+            ]),
             Sample(name: "waiting: approval", status: .waiting, pending: .approval, events: [
                 prompt("p", "Clean the build folder.", now),
                 use("m1", bash("a", "rm -rf .build", "Delete the build folder")),
@@ -229,6 +239,39 @@ public enum TranscriptGallerySamples {
         LandingSummary.Commit(id: "5b3b34863d20", title: "fix: say why the folder stays behind"),
         LandingSummary.Commit(id: "d9ed65b44e31", title: "docs: update the merge queue guide"),
     ]
+
+    /// Stands for the prompt the agent gets, which a client with the notes never shows.
+    private static let notesText = "Notes on a web page, which the person wrote in a browser tab of this session."
+
+    private static let signUp = PromptNoteTarget.element(PageElement(
+        selector: ["main > section.hero > button.cta"], tag: "button", role: "button", label: "Sign up", text: "Sign up",
+        html: "<button class=\"cta\" type=\"button\">Sign up</button>",
+        styles: ["color: rgb(255, 255, 255)", "background-color: rgb(20, 20, 20)", "padding: 12px 20px"],
+        x: 0.4, y: 0.3, width: 0.1, height: 0.05))
+
+    private static let pageNotes = PromptNotes(message: "Tidy up the pricing page before the launch.", notes: [
+        note("n1", "Make this blue", signUp, page: "http://localhost:3000/pricing", image: 1),
+        note("n2", "Too much space above this title", .element(PageElement(
+            selector: ["main > h2:nth-of-type(1)"], tag: "h2", role: "heading", label: "", text: "Plans for every team",
+            html: "<h2>Plans for every team</h2>", styles: ["margin-top: 96px", "font-size: 32px"],
+            x: 0.1, y: 0.5, width: 0.4, height: 0.06)), page: "http://localhost:3000/pricing", image: 1),
+        note("n3", "Link this to the new guide", .element(PageElement(
+            selector: ["footer a[href=\"/docs\"]"], tag: "a", role: "link", label: "Docs", html: "<a href=\"/docs\">Docs</a>",
+            styles: ["color: rgb(90, 90, 90)"], x: 0.1, y: 0.9, width: 0.05, height: 0.03)), page: "http://localhost:3000/about", image: 2),
+        note("n4", "A note this version can't place", .unknown("hologram"), page: "http://localhost:3000/about", image: nil),
+    ])
+
+    private static func note(_ id: String, _ text: String, _ target: PromptNoteTarget, page: String, image: Int?) -> PromptNote {
+        PromptNote(id: id, text: text, target: target, view: PageView(url: page, width: 1280, height: 800, scrollX: 0, scrollY: 0), image: image)
+    }
+
+    private static func screenshot(_ number: Int) -> PromptAttachment {
+        let picture = pictures[number - 1]
+        let data = Data(base64Encoded: picture.base64) ?? Data()
+        let id = AttachmentID(hashing: data)
+        return PromptAttachment(number: number, id: id, info: AttachmentInfo(
+            id: id, name: "Page \(number).png", kind: .image, mimeType: "image/png", size: Int64(data.count)))
+    }
 
     /// The merge queue's cards (#1607).
     private static func landed(_ now: Date) -> AgentNotice {

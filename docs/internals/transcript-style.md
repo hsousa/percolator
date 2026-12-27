@@ -41,6 +41,19 @@ Radii, opacities and hit targets never scale: radii are base tokens panels share
 - SwiftUI rows: `\.transcriptStyle`, set scaled to `@ScaledMetric(relativeTo: .body)` by `transcriptStyleEnvironment()`
   on `AgentSurfaceView` and on the Mac pending-question hosting root.
 
+## Prompt bubble
+
+- Shape: `PromptBubbleMetrics`. States: sent, sending (dimmed), queued, paused, delivered (dimmed + caption), read mid-turn.
+- Notes card (#1645, ADR 0069): a message with `UserMessage.notes` / `QueuedPrompt.notes` shows the pure `PromptNotesCard` in the
+  bubble, never its prompt text. Drawn by `PromptNotesLayout`, SwiftUI twin `PromptNotesCardView`. Anatomy: message (prose, clamped
+  like a prompt), then per run of notes on one page its address (metadata, secondary, one line, plain text: the page chose it) over
+  the notes. A note is a Line: its number as the mark, the person's words, under them the element's name and its screenshot's `#n`.
+- Show details / Hide details at the foot opens every note's selector, HTML and styles (caption mono) under it. Hugs what shows
+  closed, at least `card.minWidth` when it has details. All states of the bubble apply, dimmed as one.
+- An unknown target kind shows its words alone; with no details there is no toggle. Another source of notes (#1157) fills
+  `PromptNotesCard`'s sections and details, never a second card.
+- Keys `prompt.notes`, `prompt.notes.queued`, `prompt.notes.unknown`.
+
 ## Archetypes
 
 ### Line

@@ -719,6 +719,18 @@ enum ToolLayout {
         }
     }
 
+    /// Show more and Show less, as `clamp` draws them.
+    static func clampLabels(context: TranscriptLayoutContext) -> (more: TextLayout, less: TextLayout) {
+        let labelFont = TranscriptFonts.system(size: TranscriptType.size(.callout, bodySize: context.bodySize))
+        let label = { (string: String) in
+            TextLayout(TranscriptText.plain(string, font: labelFont, role: .secondary), x: 0,
+                       width: .greatestFiniteMagnitude, lineSpacing: 0)
+        }
+        let more = label(String(localized: "Show more", bundle: .module))
+        let less = label(String(localized: "Show less", bundle: .module))
+        return (more, less)
+    }
+
     /// `text` at (`x`, `top`); taller than `cap`: a fold cuts it at `cap` (faded) with Show more / Show less under
     /// it. Returns the bottom (all open).
     static func clamp(_ text: TextLayout, x: Double, top: Double, cap: Double, key: String, toggleID: String,
@@ -728,16 +740,10 @@ enum ToolLayout {
         build.regions.append(AccessibleRegion(id: nil, rect: CGRect(x: x, y: top, width: context.width - 2 * x,
                                                                    height: text.height), text: text.string.string))
         guard text.height > cap + 0.5 else { return top + text.height }
-        let labelFont = TranscriptFonts.system(size: TranscriptType.size(.callout, bodySize: context.bodySize))
-        let label = { (string: String) in
-            TextLayout(TranscriptText.plain(string, font: labelFont, role: .secondary), x: 0,
-                       width: .greatestFiniteMagnitude, lineSpacing: 0)
-        }
-        let more = label(String(localized: "Show more", bundle: .module))
-        let less = label(String(localized: "Show less", bundle: .module))
+        let (more, less) = clampLabels(context: context)
         let labelY = top + text.height + Double(Spacing.s)
         for (layout, expanded) in [(more, false), (less, true)] {
-            build.add(PieceLayout(texts: [.init(layout: layout, origin: .zero, role: .body)], quoteBar: nil,
+            build.add(PieceLayout(texts: [.init(layout: layout, origin: .zero, role: .chrome)], quoteBar: nil,
                                   height: layout.height),
                       at: CGPoint(x: x, y: labelY), shownWhen: FoldCondition(key: key, expanded: expanded))
         }

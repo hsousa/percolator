@@ -12,7 +12,7 @@ public final class TranscriptRowState {
     /// The row a key belongs to: `<id>#subagent` and `<id>#output` (`ToolLayout.outputSuffix`) live (and re-measure)
     /// with `<id>`.
     static func owner(ofKey key: String) -> String {
-        for suffix in [subagentSuffix, ToolLayout.outputSuffix, TodoCard.doneSuffix] where key.hasSuffix(suffix) {
+        for suffix in [subagentSuffix, ToolLayout.outputSuffix, TodoCard.doneSuffix, PromptNotesKeys.detailsSuffix, PromptNotesKeys.messageSuffix] where key.hasSuffix(suffix) {
             return String(key.dropLast(suffix.count))
         }
         if let row = CodeBlockOptions.row(ofKey: key) ?? TurnGallery.row(ofPickKey: key) { return row }
@@ -95,6 +95,8 @@ public final class TranscriptRowState {
         func visit(_ rows: some Sequence<TranscriptRow>) {
             for row in rows {
                 result.insert(row.id)
+                // A queued prompt's flags are keyed by the prompt, so they carry over once it is sent.
+                if case .queued(let prompt, _) = row { result.insert(prompt.id) }
                 if case .toolGroup(let group) = row {
                     result.formUnion(group.members.map(\.id))
                     result.insert(group.foldKey)

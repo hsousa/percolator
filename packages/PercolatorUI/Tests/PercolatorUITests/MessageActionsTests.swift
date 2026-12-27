@@ -158,6 +158,25 @@ import Testing
         #expect(actions.map(\.id) == ["copy", "cancel", "send-now"])
     }
 
+    /// #1645: Copy gives the card's words, queued or sent, never the prompt made for the agent; a message that starts like
+    /// a command is still no command, so it goes into the running turn.
+    @Test func aMessageFromPageNotesCopiesReadableText() throws {
+        let element = PageElement(selector: ["#a"], tag: "button", role: "button", label: "Sign up", html: "<button>", x: 0, y: 0, width: 1, height: 1)
+        let view = PageView(url: "https://example.com/pricing", width: 1, height: 1, scrollX: 0, scrollY: 0)
+        let notes = PromptNotes(message: "/clear things up", notes: [
+            PromptNote(id: "n", text: "red", target: .element(element), view: view), PromptNote(id: "o", text: "blue", target: .unknown("x"), view: view),
+        ])
+        let copied = "/clear things up\n\nhttps://example.com/pricing\n1. red (Button “Sign up”)\n2. blue"
+        let sent = UserMessage(id: "p", text: "BEGIN PAGE TEXT", parentToolUseID: nil, notes: notes)
+        #expect(MessageTarget(row: .prompt(sent))?.text == copied)
+        var prompt = queuedPrompt
+        prompt.notes = notes
+        let target = try #require(MessageTarget(row: .queued(prompt, paused: false)))
+        #expect(target.text == copied)
+        let actions = MessageActions.actions(for: target, context: deliveringContext(QueueRecorder()))
+        #expect(actions.map(\.id) == ["copy", "cancel", "send-now", "interrupt-send"])
+    }
+
     @Test func withoutQueueActionsAQueuedMessageOnlyCopies() throws {
         let target = try #require(MessageTarget(row: .queued(queuedPrompt, paused: false)))
         #expect(MessageActions.actions(for: target, context: context(Recorder())).map(\.id) == ["copy"])

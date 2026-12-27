@@ -13,7 +13,7 @@ public enum MessageKind: Hashable, Sendable {
 public struct MessageTarget: Hashable, Sendable {
     public var rowID: String
     public var kind: MessageKind
-    /// The prompt's text, or the reply's markdown source as Claude wrote it.
+    /// The prompt's text (one made from notes: its card's words, `PromptNotesCard.copyText`), or the reply's markdown source as Claude wrote it.
     public var text: String
     public var isStreaming: Bool
     /// When the message was sent; nil for old transcripts and while a reply streams. The toolbar shows it.
@@ -48,7 +48,10 @@ public struct MessageTarget: Hashable, Sendable {
     /// Nil for rows that aren't a prompt, a reply or a queued prompt.
     public init?(row: TranscriptRow) {
         switch row {
-        case .prompt(let message): self.init(rowID: message.id, kind: .prompt, text: message.text, isStreaming: false, sentAt: message.sentAt)
+        case .prompt(let message):
+            self.init(
+                rowID: message.id, kind: .prompt, text: PromptNotesCard(message: message)?.copyText ?? message.text,
+                isStreaming: false, sentAt: message.sentAt)
         case .text(let id, let text, let streaming, let sentAt, let forkable):
             self.init(
                 rowID: id, kind: .reply, text: text, isStreaming: streaming, sentAt: sentAt,
@@ -57,7 +60,8 @@ public struct MessageTarget: Hashable, Sendable {
         case .queued(let prompt, _):
             // Not sent yet, so no send time (the caption says it's queued).
             self.init(
-                rowID: row.id, kind: .queued, text: prompt.text, isStreaming: false, queuedID: prompt.id, delivered: prompt.isDelivered,
+                rowID: row.id, kind: .queued, text: prompt.notes.map { PromptNotesCard($0, pictures: []).copyText } ?? prompt.text,
+                isStreaming: false, queuedID: prompt.id, delivered: prompt.isDelivered,
                 isFromNotes: prompt.notes != nil)
         case .quickReply(let id, let text): self.init(rowID: id, kind: .reply, text: text, isStreaming: false)
         case .thinking, .tool, .toolGroup, .turn, .exit, .agentExit, .notice, .agentNotice, .activity, .todos, .pendingQuestion,
@@ -154,7 +158,8 @@ public enum MessageActions {
     /// its own action, the only one left to a message the turn already has; a slash command can't go into a turn.
     @MainActor
     private static func queueActions(_ target: MessageTarget, queuedID: String, queue: QueueActions) -> [MessageAction] {
-        let delivers = queue.deliversNow && PromptDelivery.takes(target.text)
+        // Notes' prompt never starts with the person's words, so it is never a command.
+        let delivers = queue.deliversNow && (target.isFromNotes || PromptDelivery.takes(target.text))
         let lockDetail: String? = switch queue.locked {
         case .providerUnavailable:
             String(localized: "This agent's provider isn't available on this host, so nothing can be sent.", bundle: #bundle)

@@ -115,6 +115,8 @@ struct PieceLayout: Sendable {
         case label(opacity: Double)
         /// The accent colour: a gallery's selected thumbnail.
         case accent
+        /// A prompt bubble's fill as a backdrop, so it follows the folds (a page notes card, #1645).
+        case bubble
     }
 
     enum Role: Sendable {
@@ -201,6 +203,8 @@ struct RowLayout: Sendable {
         /// Painted inside this rect's 1 pt border, rounded at `radius` (a card's header band takes the card's corners:
         /// its top ones, all four when the card is collapsed to it); the backdrop itself is then square. Follows folds.
         var clip: CGRect?
+        /// Drawn at this opacity (a queued prompt's dimmed card).
+        var opacity = 1.0
 
         /// Moved by `dx`, `dy` (its clip too): a nested row placed in its parent.
         func offsetBy(dx: Double, dy: Double) -> Backdrop {

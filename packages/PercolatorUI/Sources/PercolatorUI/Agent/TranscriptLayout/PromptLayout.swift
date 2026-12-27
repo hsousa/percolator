@@ -23,18 +23,16 @@ enum PromptLayout {
 
     static func make(id: String, message: UserMessage, queued: Queued? = nil, sending: Bool = false, version: Int,
                      context: TranscriptLayoutContext) -> RowLayout {
+        if let card = PromptNotesCard(message: message) {
+            return notes(card, id: id, message: message, queued: queued, sending: sending, version: version, context: context)
+        }
         var block = Block.make(message: message, context: context, top: 0)
         var regions = block.regions
         var height = block.bottom(expanded: true), collapsedHeight = block.bottom(expanded: false)
         if sending { block.dim(QueuedPromptView.opacity) }
         if let queued {
             block.dim(QueuedPromptView.opacity)
-            let caption = QueuedPromptView.caption(paused: queued.paused, delivered: queued.delivered)
-            let font = TranscriptFonts.system(size: TranscriptType.size(.caption, bodySize: context.bodySize))
-            let text = TextLayout(TranscriptText.plain(caption, font: font, role: .secondary), x: 0,
-                                  width: .greatestFiniteMagnitude, lineSpacing: 0)
-            let width = text.lines.first?.width ?? 0
-            let piece = PieceLayout(texts: [.init(layout: text, origin: .zero, role: .body)], quoteBar: nil, height: text.height)
+            let (piece, caption, width) = caption(queued, context: context)
             let x = context.width - width
             // Under the block in either state: placed once per state when the block's height differs.
             for expanded in block.isClamped ? [true, false] : [true] {
@@ -43,12 +41,12 @@ enum PromptLayout {
                                           expandedOnly: block.isClamped && expanded,
                                           collapsedOnly: block.isClamped && !expanded))
             }
-            let rect = CGRect(x: x, y: height + captionSpacing, width: width, height: text.height)
+            let rect = CGRect(x: x, y: height + captionSpacing, width: width, height: piece.height)
             regions.append(AccessibleRegion(
                 id: "queued-caption-\(queued.rowID)", rect: rect,
                 collapsedRect: rect.offsetBy(dx: 0, dy: collapsedHeight - height), text: caption))
-            height += captionSpacing + text.height
-            collapsedHeight += captionSpacing + text.height
+            height += captionSpacing + piece.height
+            collapsedHeight += captionSpacing + piece.height
         }
         var row = RowLayout(
             id: id, version: version, context: context, pieces: block.pieces, height: height,
@@ -60,11 +58,59 @@ enum PromptLayout {
         return row
     }
 
+    /// A queued prompt's caption, its words and its width.
+    private static func caption(_ queued: Queued, context: TranscriptLayoutContext) -> (PieceLayout, String, width: Double) {
+        let caption = QueuedPromptView.caption(paused: queued.paused, delivered: queued.delivered)
+        let font = TranscriptFonts.system(size: TranscriptType.size(.caption, bodySize: context.bodySize))
+        let text = TextLayout(TranscriptText.plain(caption, font: font, role: .secondary), x: 0, width: .greatestFiniteMagnitude,
+                              lineSpacing: 0)
+        return (PieceLayout(texts: [.init(layout: text, origin: .zero, role: .body)], quoteBar: nil, height: text.height), caption,
+                text.lines.first?.width ?? 0)
+    }
+
+    /// A message made from notes (#1645): its card as the bubble, then what any prompt has under it. Everything is placed
+    /// with the folds open, so tiles and caption follow them.
+    private static func notes(_ card: PromptNotesCard, id: String, message: UserMessage, queued: Queued?, sending: Bool, version: Int,
+                              context: TranscriptLayoutContext) -> RowLayout {
+        let maxWidth = context.width * PromptBubbleMetrics.widthFraction
+        let bubble = PromptNotesLayout.make(card, id: message.id, maxWidth: maxWidth, context: context)
+        let bubbleWidth = bubble.backdrops.map { Double($0.rect.width) }.max() ?? 0
+        var build = ToolLayout.Build(top: 0)
+        build.embed(bubble, at: CGPoint(x: context.width - bubbleWidth, y: 0))
+        var y = bubble.height
+        let items = PromptAttachmentRow.items(message.attachments)
+        if !items.isEmpty {
+            y += PromptBubbleMetrics.attachmentRowSpacing
+            let slot = attachmentRow(items, rowID: message.id, maxWidth: maxWidth, width: context.width)
+            build.add(PieceLayout(texts: [], quoteBar: nil, height: slot.rect.height, decorations: [.attachments(slot)]),
+                      at: CGPoint(x: 0, y: y))
+            y += slot.rect.height
+        }
+        if queued != nil || sending {
+            for index in build.pieces.indices { build.pieces[index].opacity = QueuedPromptView.opacity }
+            for index in build.backdrops.indices { build.backdrops[index].opacity = QueuedPromptView.opacity }
+        }
+        if let queued {
+            let (piece, words, width) = caption(queued, context: context)
+            y += captionSpacing
+            build.add(piece, at: CGPoint(x: context.width - width, y: y))
+            build.regions.append(AccessibleRegion(id: "queued-caption-\(queued.rowID)",
+                                                  rect: CGRect(x: context.width - width, y: y, width: width, height: piece.height), text: words))
+            y += piece.height
+        }
+        var row = build.row(id: id, version: version, context: context, height: y)
+        row.fadesIn = queued != nil
+        row.springsIn = queued == nil
+        row.expansionKey = message.id == id ? nil : message.id
+        return row
+    }
+
     /// A queued prompt's row (`TranscriptRow.queued`): the bubble dimmed, its caption; its actions are the table's strip.
     static func queued(_ prompt: QueuedPrompt, paused: Bool, rowID: String, version: Int,
                        context: TranscriptLayoutContext) -> RowLayout {
         make(id: rowID,
-             message: UserMessage(id: prompt.id, text: prompt.text.trimmingBlankLines, parentToolUseID: nil, attachments: prompt.attachments),
+             message: UserMessage(id: prompt.id, text: prompt.text.trimmingBlankLines, parentToolUseID: nil, attachments: prompt.attachments,
+                                  notes: prompt.notes),
              queued: .init(rowID: rowID, paused: paused, delivered: prompt.isDelivered), version: version, context: context)
     }
 
@@ -186,25 +232,25 @@ enum PromptLayout {
             block.collapsedBottom = y.collapsed
             return block
         }
+    }
 
-        /// The tiles in one 56 pt row (`PromptAttachmentRow`): images square, files `AttachmentTile.fileChipWidth`,
-        /// `Spacing.s` apart; against the trailing edge while they fit `maxWidth`, else the row is `maxWidth` wide and
-        /// scrolls from the first. Rects piece-relative (the row) and content-relative (the tiles).
-        static func attachmentRow(_ items: [PromptAttachment], rowID: String, maxWidth: Double,
-                                  width: Double) -> AttachmentRowSlot {
-            let side = PromptBubbleMetrics.attachmentRowHeight
-            var x = 0.0
-            var tiles: [AttachmentRowSlot.Tile] = []
-            for item in items {
-                if !tiles.isEmpty { x += Double(Spacing.s) }
-                let tileWidth = item.info?.kind == .file ? Double(AttachmentTile.fileChipWidth) : side
-                tiles.append(.init(attachment: item, rect: CGRect(x: x, y: 0, width: tileWidth, height: side)))
-                x += tileWidth
-            }
-            let rowWidth = min(x, maxWidth)
-            return AttachmentRowSlot(rect: CGRect(x: width - rowWidth, y: 0, width: rowWidth, height: side),
-                                     contentWidth: x, tiles: tiles, rowID: rowID)
+    /// The tiles in one 56 pt row (`PromptAttachmentRow`): images square, files `AttachmentTile.fileChipWidth`,
+    /// `Spacing.s` apart; against the trailing edge while they fit `maxWidth`, else the row is `maxWidth` wide and
+    /// scrolls from the first. Rects piece-relative (the row) and content-relative (the tiles).
+    static func attachmentRow(_ items: [PromptAttachment], rowID: String, maxWidth: Double,
+                              width: Double) -> AttachmentRowSlot {
+        let side = PromptBubbleMetrics.attachmentRowHeight
+        var x = 0.0
+        var tiles: [AttachmentRowSlot.Tile] = []
+        for item in items {
+            if !tiles.isEmpty { x += Double(Spacing.s) }
+            let tileWidth = item.info?.kind == .file ? Double(AttachmentTile.fileChipWidth) : side
+            tiles.append(.init(attachment: item, rect: CGRect(x: x, y: 0, width: tileWidth, height: side)))
+            x += tileWidth
         }
+        let rowWidth = min(x, maxWidth)
+        return AttachmentRowSlot(rect: CGRect(x: width - rowWidth, y: 0, width: rowWidth, height: side),
+                                 contentWidth: x, tiles: tiles, rowID: rowID)
     }
 
     /// The bubble's text: body prose, tokens as medium-weight accent runs on a wash (`PromptTokenRuns`).

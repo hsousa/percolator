@@ -66,7 +66,7 @@ struct TranscriptPalette {
         case .tint(let tint): Spec(base: base(tint))
         case .fill(let style): spec(style)
         case .rule: Spec(base: .separator)
-        case .bubble: Spec(base: .secondarySystemFill)
+        case .bubble: spec(PieceLayout.FillStyle.bubble)
         case .chip: Spec(base: .label, opacity: ChipRects.opacity)
         case .token: Spec(base: .label, opacity: PromptTokenRuns.chipBackgroundOpacity)
         case .quoteBar: Spec(base: .secondaryLabel, opacity: 0.5)
@@ -124,6 +124,7 @@ struct TranscriptPalette {
         // `Color.primary.opacity(_:)`: a card's hairline and header band.
         case .label(let opacity): Spec(base: .label, opacity: opacity)
         case .accent: Spec(base: .accent)
+        case .bubble: Spec(base: .secondarySystemFill)
         }
     }
 }

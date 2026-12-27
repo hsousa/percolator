@@ -1,0 +1,2 @@
+FIXED mac: The transcript scrolls smoothly while the Mac is busy. (#1651)
+INTERNAL ios: Mac transcript scrolling change in the shared UI package. (#1651)

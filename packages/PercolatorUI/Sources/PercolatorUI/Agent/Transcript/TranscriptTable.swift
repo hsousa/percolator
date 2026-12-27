@@ -256,6 +256,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         for name in names { center.removeObserver(self, name: name, object: nil) }
         stopObservingWindow()
         geometryCheck.afterSwitch?.cancel()
+        endChromeScroll()
         core.close()
         wheelRouter.stop()
         chrome.pointerInWindow = nil
@@ -421,6 +422,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     @objc private func boundsDidChange(_ notification: Notification) {
         // Every scroll, ours too: other rows in view (their strips), other rows under a still pointer.
+        if !core.isAdjusting { chromeScrolled() }
         scheduleChromeRefresh()
         core.scrolled()
         // Scrolled during a resize: rows coming into view lay out at its width (nothing else asks for them until it ends).

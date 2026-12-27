@@ -111,6 +111,10 @@ extension TranscriptTableCoordinator {
         let model = TranscriptChromeModel()
         var overlay: TranscriptChromeHostingView?
         var refreshScheduled = false
+        /// The person's scrolls so far, the task waiting for them to rest (nil: at rest) and its clock (tests).
+        var scrolls = 0
+        var scrollRest: Task<Void, Never>?
+        var clock: any Clock<Duration> = ContinuousClock()
         var pointerInWindow: NSPoint?
         var openSystemLink: @MainActor (URL) -> Void = { _ = NSWorkspace.shared.open($0) }
         var confirmLink: @MainActor (URL) async -> Bool = LinkOpener.ask
@@ -154,6 +158,7 @@ extension TranscriptTableCoordinator {
     /// one. The strips hide until the refresh the update schedules places the new rows', made anew (they report again,
     /// a row sharing an id too), and clears the hovered row (the model changes there, never inside an update).
     func resetChrome() {
+        endChromeScroll()
         chrome.pointerInWindow = nil
         chrome.heightAnimations = 0
         chrome.reports = [:]
@@ -173,8 +178,61 @@ extension TranscriptTableCoordinator {
         chrome.refreshScheduled = true
         onNextTurn { coordinator in
             coordinator.chrome.refreshScheduled = false
-            coordinator.refreshChrome()
+            if coordinator.scrollKeepsStrips { coordinator.updateHover(row: false) } else { coordinator.refreshChrome() }
         }
+    }
+
+    /// How long the rows stand still before a scroll counts as over.
+    static let chromeScrollRest: Duration = .milliseconds(100)
+
+    /// The person scrolled. The strips in the overlay scroll with their rows; those of rows coming into view, and the row
+    /// under a still pointer, wait for the scroll to rest. Placing strips renders SwiftUI, and AppKit answers with new
+    /// tooltips, tracking areas, cursor and window drag regions: per frame that cost four times the scroll itself.
+    func chromeScrolled() {
+        chrome.scrolls += 1
+        guard chrome.scrollRest == nil else { return }
+        chrome.scrollRest = Task { [weak self, clock = chrome.clock] in
+            var seen = 0
+            while let scrolls = self?.chrome.scrolls, scrolls != seen {
+                seen = scrolls
+                do { try await clock.sleep(for: Self.chromeScrollRest) } catch { return }
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.chrome.scrollRest = nil
+            self.refreshChrome()
+        }
+    }
+
+    func endChromeScroll() {
+        chrome.scrollRest?.cancel()
+        chrome.scrollRest = nil
+    }
+
+    /// Mid-scroll, with every strip in the overlay still right for its row: nothing to place before the scroll rests.
+    private var scrollKeepsStrips: Bool {
+        guard chrome.scrollRest != nil, keyboardFocus == nil, chrome.heightAnimations <= 0, chromeModel.agentEpoch == agentEpoch,
+              let tableView, let overlay = chromeOverlay, !overlay.isHidden, !chromeModel.strips.isEmpty else { return false }
+        let origin = tableView.convert(overlay.frame, from: overlay.superview).origin
+        return chromeModel.strips.allSatisfy { strip in
+            guard let row = tableRow(forID: strip.id), case .row(let item) = items[row - 1], let target = MessageTarget(row: item),
+                  // A streaming reply has no actions: its text growing changes nothing in its strip.
+                  target == strip.target || target.isStreaming && strip.target.isStreaming else { return false }
+            // Out of view (no cell): its strip shows nowhere, and coming back places it.
+            guard let frame = stripFrame(ofTableRow: row) else { return true }
+            let placed = strip.frame.offsetBy(dx: origin.x, dy: origin.y)
+            return abs(frame.minX - placed.minX) < 0.5 && abs(frame.minY - placed.minY) < 0.5 && abs(frame.width - placed.width) < 0.5
+        }
+    }
+
+    /// Where a drawn row's strip goes, in table coordinates; nil without a drawn cell.
+    private func stripFrame(ofTableRow row: Int) -> CGRect? {
+        guard let tableView, let layout = (tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? TranscriptDrawnCell)?.rowLayout
+        else { return nil }
+        let frame = tableView.rect(ofRow: row)
+        return MessageStripPlacement.rect(
+            rowFrame: frame, gapBelow: gap(ofTableRow: row), contentX: TranscriptDrawnCell.contentX(width: Double(frame.width)),
+            columnWidth: layout.context.width
+        )
     }
 
     /// The strips of the drawn message rows in view, placed from their rows' rects; the overlay is framed to their union
@@ -187,12 +245,8 @@ extension TranscriptTableCoordinator {
         var placed: [(MessageTarget, CGRect)] = []
         for row in shown.lowerBound ..< shown.upperBound where row > 0 && row <= items.count {
             guard case .row(let item) = items[row - 1], let target = MessageTarget(row: item),
-                  let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? TranscriptDrawnCell,
-                  let layout = cell.rowLayout else { continue }
-            let frame = tableView.rect(ofRow: row)
-            placed.append((target, MessageStripPlacement.rect(
-                rowFrame: frame, gapBelow: gap(ofTableRow: row), contentX: TranscriptDrawnCell.contentX(width: Double(frame.width)),
-                columnWidth: layout.context.width)))
+                  let frame = stripFrame(ofTableRow: row) else { continue }
+            placed.append((target, frame))
         }
         updateHover()
         let ids = Set(placed.map(\.0.rowID))
@@ -250,8 +304,9 @@ extension TranscriptTableCoordinator {
     }
 
     /// The row under the pointer (its strip shows) and, over a drawn row's link, the link the surface's bubble names
-    /// (`LinkHoverDestination`, #535). Asked again on scroll: the rows move under a still pointer.
-    func updateHover() {
+    /// (`LinkHoverDestination`, #535). Asked again on scroll: the rows move under a still pointer (`row` false: the
+    /// hovered row waits for the scroll to rest).
+    func updateHover(row updatesRow: Bool = true) {
         guard let tableView else { return }
         var hovered: String?
         var url: URL?
@@ -268,7 +323,7 @@ extension TranscriptTableCoordinator {
                 }
             }
         }
-        if chromeModel.hovered != hovered {
+        if updatesRow, chromeModel.hovered != hovered {
             chromeModel.hovered = hovered
             // #944 showed itself on hover: the rows are checked as the person sees them (drawn, so frames too).
             if hovered != nil { checkGeometry("hover", frames: true) }

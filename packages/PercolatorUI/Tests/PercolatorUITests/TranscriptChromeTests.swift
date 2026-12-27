@@ -101,6 +101,98 @@ import Testing
         #expect(overlays.count == 1)
     }
 
+    /// A scrolled transcript at its top with a manual clock: its strips placed, no scroll waiting to rest.
+    static func restingAtTop(_ rows: [TranscriptRow] = Rows.proseRows(30)) async throws -> (Probe, TranscriptTableCoordinator, ManualClock) {
+        let (probe, _) = await probe(rows)
+        let coordinator = try #require(probe.coordinator)
+        await probe.scrollToTop()
+        coordinator.endChromeScroll()
+        coordinator.refreshChrome()
+        let clock = ManualClock()
+        coordinator.chrome.clock = clock
+        return (probe, coordinator, clock)
+    }
+
+    /// Rows scrolled into view take their strips, and the row under a still pointer its hover, once the scroll rests: placed
+    /// per frame they cost several times the scroll itself and dropped frames on a busy Mac.
+    @Test func aScrollPlacesNewStripsOnceItRests() async throws {
+        let (probe, coordinator, clock) = try await Self.restingAtTop()
+        let table = try #require(probe.table)
+        let top = coordinator.chromeModel.strips
+        coordinator.pointerMoved(toWindow: Self.windowPoint(CGPoint(x: table.bounds.midX, y: table.visibleRect.midY), in: table))
+        let hovered = try #require(coordinator.chromeModel.hovered)
+
+        // Step by step: strips partly in view, then their rows gone.
+        let clip = try #require(probe.scrollView?.contentView)
+        for step in 1 ... 40 {
+            clip.scroll(to: NSPoint(x: 0, y: Double(step) * 40))
+            await runMainLoop(for: 0.01)
+            #expect(coordinator.chromeModel.strips == top, "step \(step)")
+        }
+        await probe.scrollToBottom()
+        #expect(coordinator.chromeModel.strips == top, "mid-scroll the strips stand")
+        #expect(coordinator.chromeModel.hovered == hovered)
+        await clock.waitForSleepers()
+        // Scrolled again before the rest: the wait starts over.
+        await probe.scroll(to: table.visibleRect.minY - 40)
+        clock.advance(by: TranscriptTableCoordinator.chromeScrollRest)
+        await clock.waitForSleepers()
+        #expect(coordinator.chromeModel.strips == top)
+
+        clock.advance(by: TranscriptTableCoordinator.chromeScrollRest)
+        #expect(await waitFor { coordinator.chromeModel.strips.last?.id == "row-29" })
+        #expect(coordinator.chromeModel.hovered != hovered, "the row now under the pointer")
+        #expect(coordinator.chrome.scrollRest == nil)
+    }
+
+    /// Every strip in the overlay lies where its drawn row's goes now.
+    static func stripsAreUnderTheirRows(_ probe: Probe) -> Bool {
+        guard let coordinator = probe.coordinator, let table = probe.table,
+              let frames = try? stripFrames(coordinator), !frames.isEmpty else { return false }
+        let cells = Rows.drawnCells(probe)
+        return frames.allSatisfy { id, frame in
+            guard let row = coordinator.tableRow(forID: id), let layout = cells[id]?.rowLayout else { return false }
+            let rect = table.rect(ofRow: row)
+            return abs(rect.maxY - coordinator.gap(ofTableRow: row) - frame.minY) < 0.5
+                && abs(rect.minX + TranscriptDrawnCell.contentX(width: Double(rect.width)) - frame.minX) < 0.5
+                && abs(layout.context.width - frame.width) < 0.5
+        }
+    }
+
+    /// Rows moving under the overlay mid-scroll (a page landing above) take their strips along at once.
+    @Test func rowsMovingMidScrollMoveTheirStripsAtOnce() async throws {
+        let (probe, coordinator, clock) = try await Self.restingAtTop()
+        await probe.scroll(to: 40)
+        await clock.waitForSleepers()
+        probe.model.rows = Rows.proseRows(3, from: 100) + probe.model.rows
+        #expect(await waitFor { coordinator.items.count >= 33 && Self.stripsAreUnderTheirRows(probe) })
+        #expect(coordinator.chrome.scrollRest != nil, "still waiting for the rest")
+    }
+
+    /// A narrower transcript mid-scroll whose rows keep their heights (short messages): the strips follow the new column.
+    @Test func aWidthChangeMidScrollMovesTheStripsAtOnce() async throws {
+        let (probe, coordinator, clock) = try await Self.restingAtTop((0 ..< 40).map { .prompt(UserMessage(id: "p-\($0)", text: "hi", parentToolUseID: nil)) })
+        let width = try #require(coordinator.chromeModel.strips.first?.frame.width)
+        await probe.scroll(to: 10)
+        await clock.waitForSleepers()
+        probe.model.width = 480
+        await probe.settle { (coordinator.chromeModel.strips.first?.frame.width ?? width) < width - 50 && Self.stripsAreUnderTheirRows(probe) }
+        #expect(coordinator.chrome.scrollRest != nil, "still waiting for the rest")
+        #expect(try #require(coordinator.chromeModel.strips.first?.frame.width) < width - 50)
+    }
+
+    /// A message changing mid-scroll (its turn ended: Fork is offered) changes its strip at once.
+    @Test func aMessageChangingMidScrollChangesItsStripAtOnce() async throws {
+        let (probe, coordinator, clock) = try await Self.restingAtTop()
+        await probe.scroll(to: 10)
+        await clock.waitForSleepers()
+        guard case .text(let id, let text, _, _, _) = probe.model.rows[0] else { Issue.record("no reply"); return }
+        #expect(coordinator.chromeModel.strips.first { $0.id == id }?.target.forkable == false)
+        probe.model.rows[0] = .text(id: id, text: text, isStreaming: false, sentAt: nil, forkable: true)
+        #expect(await waitFor { coordinator.chromeModel.strips.first { $0.id == id }?.target.forkable == true })
+        #expect(coordinator.chrome.scrollRest != nil, "still waiting for the rest")
+    }
+
     /// The overlay takes clicks over its shown strips only: a click on a row between two strips reaches the row.
     @Test func theOverlayHitTestsItsStripsOnly() async throws {
         let (probe, _) = await Self.probe()

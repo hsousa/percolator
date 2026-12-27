@@ -27,6 +27,8 @@ struct MergeQueueLink: Sendable {
 
     /// Whether work of the session is in the project's queue (#1591): its archive is refused.
     var hold: @Sendable (SessionID, ProjectID) async -> Hold
+    /// The submitting turn's news, told with how its work ends.
+    var news: LandingNews
     /// Takes the session's work out; false when its push has started.
     var withdraw: @Sendable (SessionID, ProjectID) async -> Bool
     /// How many entries are in the queue.

@@ -51,6 +51,8 @@ For each submission, Percolator:
 
 If the rebase or a check fails, nothing is pushed. The work goes back to its session with the output, and the agent can fix it and submit again. The next submission carries on.
 
+While the work waits or is being landed, the session's row in the sidebar shows the merge queue's icon, and the session isn't marked unread. You are notified when the work has landed.
+
 Once the work has landed, a card in the session's conversation says so, and the session shows as Done, or as Your turn when something is left for you.
 
 ## Approve it first

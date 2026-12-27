@@ -13,6 +13,8 @@ struct MergeQueueHost: Sendable {
     var returned: @Sendable (MergeQueueEntry) async -> MergeQueueDelivery = { _ in .later }
     /// After a landing, the session's checkout already moved: its outcome, its parent. Repeats only when a crash cut it short.
     var landed: @Sendable (MergeQueueEntry) async -> Void = { _ in }
+    /// An entry that `holdsNews` is no longer awaited (`MergeQueueEntry.isAwaited`): its submitting turn is news now.
+    var ended: @Sendable (MergeQueueEntry) async -> Void = { _ in }
     /// Says in the session's transcript that its work landed.
     var announced: @Sendable (MergeQueueEntry) async -> Void = { _ in }
     /// Archive When Landed, asked for: why it was skipped; nil once archived.
@@ -60,6 +62,10 @@ extension MergeQueueHost {
         }
         returned = { [weak manager] in await manager?.takeReturned($0) ?? .later }
         landed = { [weak manager] in await manager?.noteLanded($0) }
+        ended = { [weak manager] in 
+            guard let agent = $0.agentID else { return }
+            await manager?.agents.releaseLandingNews(of: agent, in: $0.sessionID)
+        }
         announced = { [weak manager] in await manager?.announceLanded($0) }
         archive = { [weak manager] in await manager?.archiveLanded($0) }
         notice = { [weak manager] in await manager?.noteMergeQueue($1, for: $0) }
@@ -211,6 +217,7 @@ actor MergeQueue {
                 Self.logger.error("The merge queue of \(project.id, privacy: .public) stays off: \(String(describing: error), privacy: .public)")
                 continue
             }
+            await tellNews(project.id)
             await refreshConsent(project.id)
             kick(project.id)
             checkFolder(project.id)
@@ -240,6 +247,10 @@ actor MergeQueue {
             removeCache: { [weak self] in await self?.removeCache(of: $0, onlyUnused: $1) ?? false },
             projectRemoval: { [weak self] in await self?.projectRemoval(of: $0, committed: $1) },
             hold: { [weak self] in await self?.hold($0, in: $1) ?? .none },
+            news: LandingNews(
+                isHeld: { [weak self] in await self?.isNewsHeld(of: $0, in: $1) ?? false },
+                hold: { [weak self] in await self?.holdNews(of: $0, in: $1) ?? false },
+                drop: { [weak self] in await self?.dropNews(of: $0, in: $1) }),
             withdraw: { [weak self] in await self?.withdraw($0, in: $1) ?? true },
             count: { [weak self] in await self?.count($0) ?? 0 },
             configChanged: { [weak self] in await self?.configChanged($0) },
@@ -256,9 +267,63 @@ actor MergeQueue {
         return mine.contains { $0.state == .pushing } ? .pushing : mine.isEmpty ? .none : .waiting
     }
 
+    // MARK: News
+
+    private func isNewsHeld(of agent: AgentID, in session: Session) -> Bool {
+        (try? loaded(session.projectID))?.entries.contains { $0.holdsNews == true && $0.sessionID == session.id && $0.agentID == agent } ?? false
+    }
+
+    /// Marks the agent's newest awaited entry to tell its turn's end; false without one, when that can't be stored, or in a
+    /// queue a problem has paused: nothing lands until the person looks, and only the pause's own session was told.
+    private func holdNews(of agent: AgentID, in session: Session) -> Bool {
+        let id = session.projectID
+        guard !isClosed, let queue = try? loaded(id), queue.record.pause.map({ $0.reason == .person }) ?? true, let entry = queue.entries
+            .filter({ $0.sessionID == session.id && $0.agentID == agent && $0.isAwaited }).max(by: { $0.submittedAt < $1.submittedAt }) else { return false }
+        do {
+            try change(id) { _, entries in
+                if let index = entries.firstIndex(where: { $0.id == entry.id }) { entries[index].holdsNews = true }
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func dropNews(of agent: AgentID?, in session: Session) {
+        let isIt = { (entry: MergeQueueEntry) -> Bool in
+            entry.holdsNews == true && entry.sessionID == session.id && (agent == nil || entry.agentID == agent)
+        }
+        guard !isClosed, (try? loaded(session.projectID))?.entries.contains(where: isIt) == true else { return }
+        try? change(session.projectID) { _, entries in
+            for index in entries.indices where isIt(entries[index]) { entries[index].holdsNews = nil }
+        }
+    }
+
+    /// Tells the news of entries no longer awaited, once each. What a stop leaves, the next `start` tells.
+    private func tellNews(_ id: ProjectID) async {
+        let ended = (queues[id]?.entries ?? []).filter { $0.holdsNews == true && !$0.isAwaited }
+        guard !ended.isEmpty, !isStopping else { return }
+        let ids = Set(ended.map(\.id))
+        do {
+            try change(id) { _, entries in
+                for index in entries.indices where ids.contains(entries[index].id) { entries[index].holdsNews = nil }
+            }
+        } catch {
+            Self.logger.error("Couldn't store that a landing was told: \(String(describing: error), privacy: .public)")
+        }
+        for entry in ended { await host.ended(entry) }
+    }
+
     /// Takes everything of the session out; false when its push has started.
     private func withdraw(_ session: SessionID, in id: ProjectID) async -> Bool {
         for entry in (try? loaded(id))?.entries ?? [] where entry.sessionID == session && entry.state.isLive {
+            guard entry.state != .pushing else { return false }
+            // For an archive: no news of a session on its way out.
+            if entry.holdsNews == true {
+                try? change(id) { _, entries in
+                    if let index = entries.firstIndex(where: { $0.id == entry.id }) { entries[index].holdsNews = nil }
+                }
+            }
             guard (try? await remove(entry.id, in: id)) == true else { return false }
         }
         return true
@@ -328,6 +393,7 @@ actor MergeQueue {
             await release(entry, repository: repository)
             throw error
         }
+        if let agent = entry.agentID { await manager.agents.noteSubmitted(agent) }
         if let replaced { await release(replaced, repository: repository) }
         // An archive marks its session before it asks the queue, this asks after the entry is in: one of the two sees the other.
         if await manager.isLeaving(submission.sessionID) {
@@ -469,6 +535,10 @@ actor MergeQueue {
         queues[id]?.record = record
         queues[id]?.entries = entries
         publish(id)
+        // Replaced by another agent's submission: gone with its mark.
+        let replaced = before.entries.filter { $0.holdsNews == true && deleted.contains($0.id) }
+        if !replaced.isEmpty { Task { [host] in for entry in replaced { await host.ended(entry) } } }
+        if entries.contains(where: { $0.holdsNews == true && !$0.isAwaited }) { Task { [weak self] in await self?.tellNews(id) } }
     }
 
     /// A run's change of its entry; throws `CancellationError` once somebody took the entry back.

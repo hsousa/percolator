@@ -107,6 +107,12 @@ actor AgentSupervisor {
     /// Whether the build/test queue holds a job of the session (#1366, `SlotMonitor.hasLiveJob`): a hold reaching
     /// `heldUnreadLimit` while one does holds on. nil (tests, no queue) = never.
     var liveSlotJob: (@Sendable (SessionID) async -> Bool)?
+    /// The merge queue's side of `+LandingNews`; nil = no queue.
+    var landingNews: LandingNews?
+    /// Agents whose running turn submitted its work, with nothing sent into it since.
+    var submittedTurns: Set<AgentID> = []
+    /// Agents whose next `.turnStarted` is a turn they start on their own.
+    var selfStartedTurns: Set<AgentID> = []
     /// Per agent: the timer that clears its stored usage limit once the limit resets, with the token that identifies it.
     private var limitTimers: [AgentID: (token: UUID, task: Task<Void, Never>)] = [:]
     /// Test seam: runs before a runner's update is recorded (a runner's `startTurn` waits for `.turnStarted` to be).
@@ -738,6 +744,8 @@ actor AgentSupervisor {
     func close(_ id: AgentID, dropsQueue: Bool = false) async {
         limitTimers.removeValue(forKey: id)?.task.cancel()
         dropHeldUnread(agent: id)
+        submittedTurns.remove(id)
+        selfStartedTurns.remove(id)
         await idleCompactor.cancel(id)
         cacheTTLs[id] = nil
         // A change in flight ends with the stop below (its control requests fail at once) and finds no runner after it.
@@ -875,6 +883,10 @@ actor AgentSupervisor {
             return
         }
         if await recordDelivery(update, agent: agentID, session: sessionID) { return }
+        if update == .selfStarted {
+            selfStartedTurns.insert(agentID)
+            return
+        }
         // Told to the handler once the store has it. A housekeeping turn's end, whatever its outcome, lets the prompts
         // queued behind it go (#449).
         let silent = silentTurns.contains(agentID)
@@ -893,6 +905,8 @@ actor AgentSupervisor {
         // #747: a turn that leaves background work running isn't news yet (`+HeldUnread`).
         let holdsUnread: Bool
         if case .turnEnded = update { holdsUnread = hasRunningBackgroundTasks(agentID) } else { holdsUnread = false }
+        // #1639: nor is one whose work waits to land (`+LandingNews`). Any other turn is its own news.
+        let isLanding = await holdsForLanding(update, submitted: settled != nil && submittedTurns.remove(agentID) != nil, agent: agentID, session: sessionID)
         do {
             let stored = try await store.updateSession(sessionID) { session in
                 guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
@@ -926,7 +940,7 @@ actor AgentSupervisor {
                     guard update != .quietTurnEnded else { return }
                     session.lastActivityAt = timestamp
                     session.agents[index].activeAt = timestamp
-                    if !holdsUnread { session.agents[index].unread = true }
+                    if !holdsUnread, !isLanding { session.agents[index].unread = true }
                 case .sessionIdentified(let id):
                     let current = session.agents[index].conversationID
                     guard current != id else { return }
@@ -951,7 +965,7 @@ actor AgentSupervisor {
                     guard session.agents[index].turn != nil || holdsTurn else { return }
                     session.agents[index].pendingRequest = summary
                 case .deliversMidTurn, .deliveryRead, .deliveryReplied, .deliveriesReturned,
-                     .quietTurnStarted, .authFailed, .limitReached, .modelUnavailable, .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .commandDetails, .plan, .effective,
+                     .quietTurnStarted, .selfStarted, .authFailed, .limitReached, .modelUnavailable, .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .commandDetails, .plan, .effective,
                      .cacheTTL, .housekeeping:
                     break
                 }
@@ -959,7 +973,7 @@ actor AgentSupervisor {
             // A new turn means the limit is gone (Claude would report it again), and so is its timer.
             if update == .turnStarted { limitTimers.removeValue(forKey: agentID)?.task.cancel() }
             if case .turnEnded = update {
-                if holdsUnread, stored.status != .archived {
+                if holdsUnread, !isLanding, stored.status != .archived {
                     holdUnread(agent: agentID, session: sessionID, for: Self.heldUnreadLimit)
                 } else {
                     dropHeldUnread(agent: agentID)

@@ -71,6 +71,7 @@ extension AgentSupervisor {
         guard let session = await store.session(sessionID), session.status != .archived else { return true }
         switch update {
         case .deliveryRead(let id):
+            noteSteered(agentID)
             // The stored queue loses it with its row's write; this is the memory's turn, and what it stores must not come first.
             await conversations.sync()
             _ = try? removeQueued(id, agent: agentID, in: session)

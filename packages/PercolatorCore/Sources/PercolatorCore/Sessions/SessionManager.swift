@@ -102,7 +102,10 @@ public actor SessionManager {
     /// Agents whose running turn (`turnsStarted`) tells them of a returned entry (`takeReturned`).
     var returnTurns: [AgentID: (project: ProjectID, entry: String, turn: Int)] = [:]
 
-    func setMergeQueue(_ link: MergeQueueLink?) { mergeQueue = link }
+    func setMergeQueue(_ link: MergeQueueLink) async {
+        mergeQueue = link
+        await agents.setLandingNews(link.news)
+    }
     /// Runs `worktrees.teardown.command` (#1374); tests inject a fake.
     var teardownRunner: any CommandRunning = ProcessRunner()
     /// How long a teardown command may run before it is killed (ADR 0047).
@@ -647,6 +650,7 @@ public actor SessionManager {
         if current.status == .archived { return current }
         // A turn's unread still held for its background work (#747) is seen too.
         await agents.dropHeldUnread(session: target.sessionID, seen: target.agentID)
+        await agents.dropLandingNews(of: target.agentID, in: target.sessionID)
         do {
             // Checked again inside the store: an archive may have committed since the read above.
             return try await store.updateSession(target.sessionID) { if $0.status != .archived { $0.markSeen(target.agentID) } }

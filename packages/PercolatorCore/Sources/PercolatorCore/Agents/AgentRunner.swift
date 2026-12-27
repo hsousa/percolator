@@ -8,6 +8,8 @@ import os
 /// What a runner tells its owner, in order, so the owner can keep session state in step.
 enum AgentRunnerUpdate: Equatable, Sendable {
     case turnStarted
+    /// The `.turnStarted` that follows is of a turn the idle agent started on its own.
+    case selfStarted
     /// A permission request is waiting for the user.
     case waitingForUser
     /// No permission requests are pending any more; the turn continues.
@@ -75,7 +77,7 @@ enum AgentRunnerUpdate: Equatable, Sendable {
         switch self {
         case .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .commandDetails, .plan, .effective, .cacheTTL, .deliversMidTurn: true
         case .turnStarted, .waitingForUser, .resumed, .turnEnded, .quietTurnStarted, .quietTurnEnded, .sessionIdentified, .exited, .authFailed, .limitReached, .runningTasks,
-             .pendingRequest, .housekeeping, .modelUnavailable, .deliveryRead, .deliveryReplied, .deliveriesReturned: false
+             .pendingRequest, .housekeeping, .modelUnavailable, .selfStarted, .deliveryRead, .deliveryReplied, .deliveriesReturned: false
         }
     }
 }
@@ -1571,6 +1573,7 @@ extension AgentRunner {
         turnCacheTTL = nil
         cancelIdleTimer()
         cancelInterruptGrace()
+        if wokenTurn == .shown { enqueue(.selfStarted) }
         enqueue(wokenTurn == .shown ? .turnStarted : .quietTurnStarted)
     }
 

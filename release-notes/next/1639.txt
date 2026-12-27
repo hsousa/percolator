@@ -1,0 +1,1 @@
+FIXED: Sessions waiting in the merge queue show as queued, not unread. (#1639)

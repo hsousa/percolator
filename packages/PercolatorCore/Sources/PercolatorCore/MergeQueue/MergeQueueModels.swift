@@ -216,6 +216,8 @@ struct MergeQueueEntry: Codable, Sendable, Equatable, Identifiable {
     var archives: Bool?
     /// The person had the submitting agent do something since: its session keeps its own word when this lands.
     var movedOn: Bool?
+    /// The submitting turn's end is told with how this ends (#1639), as nobody saw it and no turn began since.
+    var holdsNews: Bool?
     /// Returned, and the person was told its session can't take it.
     var undeliverable: Bool?
     /// Landed: the outcome was set and the parent told; `mergeQueue.landed` ran to its end. So a restart repeats neither.
@@ -231,6 +233,11 @@ struct MergeQueueEntry: Codable, Sendable, Equatable, Identifiable {
     var pushSeconds: Double?
     /// What its last run did (#1607).
     var activity: MergeQueueActivity?
+
+    /// How it ends is still to come: in the queue, or landed or returned and the session not told yet. Not when it can't be.
+    var isAwaited: Bool {
+        state.isLive || (unsettled && reported != true) || (undelivered && undeliverable != true)
+    }
 
     var waitSeconds: Double? { startedAt.map { $0.timeIntervalSince(submittedAt) } }
 

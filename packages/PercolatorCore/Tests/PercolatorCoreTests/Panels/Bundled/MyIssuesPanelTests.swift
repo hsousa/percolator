@@ -297,6 +297,104 @@ import Testing
         #expect(PrintedTree.action(row, verb: "composer.insert")?["text"] == .string("me/app#42 https://github.com/me/app/issues/42"))
     }
 
+    // MARK: - The session an issue has (#1649)
+
+    private static func onIssue(_ session: String, _ url: String) -> JSONValue {
+        .object(["session": .string(session), "tracker": .string("github"), "reference": .string("#42"), "url": .string(url)])
+    }
+
+    @Test func anIssueWithASessionShowsItInTheRowAndTheDetail() throws {
+        let gh = FakeCommands([(["search", "issues"], .json(Self.searchJSON)), (["issue", "view"], .json(Self.viewJSON))])
+        // The most recently active comes first; an item of another repository or tracker never matches.
+        let items = [
+            Self.onIssue("h:else", "https://github.com/me/other/issues/42"), Self.onIssue("h:new", "https://github.com/me/app/issues/42"),
+            Self.onIssue("h:old", "https://github.com/me/app/issues/42"),
+        ]
+        let event: JSONValue = .object(["kind": .string("detail"), "row": .string("me/app#42")])
+        let tree = try render(PrintedTree.input(event: event, workItems: items), gh)
+        #expect(try PrintedTree.problems(tree).isEmpty)
+        let row = try #require(PrintedTree.rows(tree).first)
+        let detail = try #require(row["detail"])
+        for owner in [row, detail] {
+            #expect(PrintedTree.action(owner, verb: "session.open")?["session"] == .string("h:new"))
+            #expect(PrintedTree.action(owner, verb: "session.create") == nil)
+            #expect(owner["actions"]?.arrayValue?.compactMap { $0["title"]?.stringValue }
+                == ["Open in Browser", "Show Session", "Ask Agent", "Insert Reference"])
+        }
+        #expect(row["badges"]?.arrayValue?.compactMap { $0["text"]?.stringValue } == ["Session", "bug", "mac"])
+        // The other issue has none.
+        let other = try #require(PrintedTree.rows(tree).last)
+        #expect(PrintedTree.action(other, verb: "session.create") != nil && PrintedTree.action(other, verb: "session.open") == nil)
+        #expect(other["badges"] == nil)
+    }
+
+    /// The script compares addresses only: they must agree with `isSameItem` for every address gh or a prompt can give.
+    @Test(arguments: ["https://github.com/me/app/issues/42", "https://github.com/ME/App/issues/42", "https://github.com/me/app/issues/4", "https://github.com/me/app2/issues/42"])
+    func theScriptMatchesAsIsSameItemDoes(address: String) throws {
+        let item = try #require(WorkItemRecognizer.item(for: address))
+        let listed = try #require(WorkItemRecognizer.item(for: "https://github.com/me/app/issues/42"))
+        let tree = try render(PrintedTree.input(workItems: [Self.onIssue("h:s", item.url)]), FakeCommands([(["search", "issues"], .json(Self.searchJSON))]))
+        let row = try #require(PrintedTree.rows(tree).first)
+        #expect((PrintedTree.action(row, verb: "session.open") != nil) == item.isSameItem(as: listed))
+    }
+
+    @Test func theToggleShowsOnlyIssuesWithASessionWithoutFetching() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let items = [Self.onIssue("h:s", "https://github.com/me/app/issues/42")]
+        let all = try render(PrintedTree.input(workItems: items), FakeCommands([(["search", "issues"], .json(Self.searchJSON))]), cache: temp.url)
+        #expect(PrintedTree.toolbar(all, "hasSession")?["kind"] == .string("toggle"))
+        #expect(PrintedTree.toolbar(all, "hasSession")?["value"] == .bool(false))
+        #expect(PrintedTree.rows(all).count == 2)
+
+        let gh = FakeCommands()
+        let state: JSONValue = .object(["kind": .string("state")])
+        let on = try render(PrintedTree.input(event: state, state: ["hasSession": .bool(true)], workItems: items), gh, cache: temp.url)
+        #expect(gh.calls.isEmpty)
+        #expect(PrintedTree.toolbar(on, "hasSession")?["value"] == .bool(true))
+        #expect(PrintedTree.rows(on).compactMap { $0["id"]?.stringValue } == ["me/app#42"])
+        #expect(on["badge"]?["text"] == .string("2"), "the badge counts what was fetched")
+
+        let none = try render(PrintedTree.input(event: state, state: ["hasSession": .bool(true)], workItems: []), gh, cache: temp.url)
+        #expect(none["body"]?["message"] == .string("No issues match these filters."))
+    }
+
+    @Test func aSessionChangeRedrawsWithoutAskingGitHub() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        _ = try render(PrintedTree.input(workItems: []), FakeCommands([(["search", "issues"], .json(Self.searchJSON))]), cache: temp.url)
+        // However old the list is.
+        let lists = temp.url.appending(path: "lists.json")
+        let text = try String(contentsOf: lists, encoding: .utf8)
+        try Data(text.replacing(/"at":[0-9]+/, with: #""at":1"#).utf8).write(to: lists)
+
+        let items = [Self.onIssue("h:s", "https://github.com/me/app/issues/42")]
+        let changed: JSONValue = .object(["kind": .string("refresh"), "on": .array([.string("workItems")])])
+        let gh = FakeCommands()
+        let shown = try render(PrintedTree.input(event: changed, workItems: items), gh, cache: temp.url)
+        #expect(PrintedTree.rows(shown).first.flatMap { PrintedTree.action($0, verb: "session.open") } != nil)
+        let gone = try render(PrintedTree.input(event: changed, workItems: []), gh, cache: temp.url)
+        #expect(PrintedTree.rows(gone).first.flatMap { PrintedTree.action($0, verb: "session.create") } != nil)
+        #expect(gh.calls.isEmpty)
+
+        // Any other refresh asks, and so does a session change with no list to redraw.
+        for event in [JSONValue.object(["kind": .string("refresh")]), .object(["kind": .string("refresh"), "on": .array([.string("git"), .string("workItems")])])] {
+            let timer = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
+            _ = try render(PrintedTree.input(event: event, workItems: items), timer, cache: temp.url)
+            #expect(timer.calls.count == 1)
+        }
+        let bare = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
+        _ = try render(PrintedTree.input(event: changed, workItems: items), bare)
+        #expect(bare.calls.count == 1)
+    }
+
+    @Test func startSessionNamesTheIssueWhateverThePromptSays() throws {
+        let tree = try render(PrintedTree.input(props: ["prompt": .string("Do it")]), FakeCommands([(["search", "issues"], .json(Self.searchJSON))]))
+        let row = try #require(PrintedTree.rows(tree).first)
+        let start = try #require(PrintedTree.action(row, verb: "session.create"))
+        #expect(start["prompt"] == .string("Do it") && start["issue"] == .string("https://github.com/me/app/issues/42"))
+    }
+
     @Test func thePromptPropsFillTheirPlaceholders() async throws {
         let gh = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
         let tree = try render(PrintedTree.input(props: [
@@ -358,7 +456,7 @@ import Testing
         #expect(PrintedTree.toolbar(tree, "query") != nil)
         // The filter sits at the trailing edge (#1494).
         let kinds = tree["toolbar"]?.arrayValue?.compactMap { $0["kind"]?.stringValue }
-        #expect(kinds == ["segmented", "picker", "picker", "picker", "spacer", "search"])
+        #expect(kinds == ["segmented", "picker", "picker", "picker", "toggle", "spacer", "search"])
     }
 
     @Test func badStdinStillPrintsTheDefaultView() async throws {

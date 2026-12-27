@@ -49,7 +49,9 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   to `gh`. Details stay in `details.json` (newest 50, shared
   by every tab) while the issue's `updatedAt` is unchanged (loaded ones only, stored without
   `actions`, which each run rebuilds from its own props); a list that fails to refetch is dropped; a tree inlines at most 256 KiB of them besides the asked
-  one, the rest stay lazy.
+  one, the rest stay lazy. A run whose `event.on` is only `workItems` reuses the list however old (#1649); it doesn't restart the interval (`keepsInterval`), or sessions coming and going would hold the fetch off. A row's session is the
+  first `context.workItems` entry with its address, compared in lower case: the runner can't reach `isSameItem` (ADR 0053),
+  so the daemon filters and orders and `MyIssuesPanelTests` holds the comparison to it.
 - Discovery (`PanelCatalog`): bundled < `<home>/panels` < `<checkout>/.percolator/panels`; a later
   source wins by folder name. Host and bundled panels exist in every session, a project panel only in sessions whose
   checkout holds it. A panel is a real directory (not a symlink) with a valid name; its `panel.json` is read with
@@ -62,10 +64,11 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   checkout, so programs find their own files through `PERCOLATOR_PANEL_DIR`.
 - Stdin: one JSON object `{event: {kind}, state, props, context}`; `kind` is `open` (first view or open), `state`
   (`panel.setState` changed the values), `reload` (a file changed under a watched panels folder, or the person approved
-  the panel) or `refresh` (the panel's own `refresh`: timer, watched path, session event). `context`: `host`, `project {id, name, path}`, `session {id, name}`, `path` (checkout), `branch`,
+  the panel) or `refresh` (the panel's own `refresh`: timer, watched path, session event; `on`: the sorted event names when they alone caused it, `PanelRefreshCause`, #1649). `context`: `host`, `project {id, name, path}`, `session {id, name}`, `path` (checkout), `branch`,
   `repo` (the `origin` remote's URL, else the first); with `panel.json` `context` (#1479, `PanelContextState`, unknown
   names ignored and warned): `sessions` (non-archived, newest `lastActivityAt` first, <= 200 + `sessionsTruncated`) and
-  `tabs` (effective layout, main/bottom/side, <= 100 + `tabsTruncated`; no selection: per client), stdin only, no env. Environment: the daemon's base environment plus `PERCOLATOR_HOST`,
+  `tabs` (effective layout, main/bottom/side, <= 100 + `tabsTruncated`; no selection: per client) and `workItems` (#1649: `Sequence.onWorkItems` of every
+  project, `{session, tracker, reference, url}` only, <= 200 + `workItemsTruncated`), stdin only, no env. Environment: the daemon's base environment plus `PERCOLATOR_HOST`,
   `PERCOLATOR_PROJECT`, `PERCOLATOR_PROJECT_ID`, `PERCOLATOR_PROJECT_PATH`, `PERCOLATOR_SESSION_ID`, `PERCOLATOR_PATH`,
   `PERCOLATOR_BRANCH`, `PERCOLATOR_REPO`, `PERCOLATOR_PANEL`, `PERCOLATOR_PANEL_DIR`, `PERCOLATOR_PANEL_CACHE` (the
   panel's own writable folder, `<home>/panel-cache/host|project-<id>/<name>`, 0700). A program never writes into its
@@ -114,7 +117,8 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   session's `GitSummary` changed), `agent` (an agent's turn left `running`), `tabs` (the session's `context.tabs` entries
   changed) and `sessions` (a session of the project differs from its `PanelContextState.digest` as this
   tab's last run was given it, `PanelSessionsGiven`, `lastActivity` excluded; `session.removed` counts, as does any
-  change while a run reads them; an archived one it wasn't given is no change); a `context` field
+  change while a run reads them; an archived one it wasn't given is no change), `workItems` (a session's entry differs from what this tab's last run was
+  given, `PanelWorkItemsGiven`, in any project; a removed project's count; order alone doesn't); a `context` field
   implies its event; unknown event names are ignored. Any
   other mistake is the manifest's error. No `refresh`: the tab reruns only on open, toolbar changes and panel edits.
 - Mode and interval in force (#1429): the nearest layer that sets each (order under Settings below), else the manifest's
@@ -214,7 +218,8 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
 - Verbs (`PanelCommand.parse`, strict fields; an unknown verb fails "can't run the panel verb"): `session.create`
   (`project` id, else `remote` resolved among the panel host's projects only, else the panel's project; `name`,
   `prompt`, `worktree` (unset: a worktree with `branch`, else the project's default workspace; false with a `branch` is
-  refused), `branch`, `provider`, `autoName` default true for a prompt alone; no settings; an existing branch is reused:
+  refused), `branch`, `provider`, `issue` (an address `WorkItemRecognizer` makes the session's work item, before the prompt's;
+  any other is refused before a pick), `autoName` default true for a prompt alone; no settings; an existing branch is reused:
   its live session is shown, else a worktree checks it out), `session.open` (`session`, else `branch`: its most recently
   active live session, else a new worktree on it, made when missing), `open.url` (http(s) only; a browser tab under the
   agent gate: the program chose the URL), `open.file` (`path`, `line`, `column` 1-based, column needs line;

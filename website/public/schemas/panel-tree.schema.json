@@ -1393,6 +1393,13 @@
           ],
           "type" : "string"
         },
+        "issue" : {
+          "description" : "The address of the issue it is about, whatever the prompt says.",
+          "examples" : [
+            "https://github.com/me/app/issues/42"
+          ],
+          "type" : "string"
+        },
         "name" : {
           "type" : "string"
         },

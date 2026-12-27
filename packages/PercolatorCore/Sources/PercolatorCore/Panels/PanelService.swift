@@ -13,7 +13,7 @@ import PercolatorProtocol
 /// callbacks of a tab run one at a time in click order, and any other run asked for meanwhile waits for them (`held`).
 actor PanelService {
     /// What a run is for; the program reads it as `event.kind`.
-    enum Trigger: String, Sendable {
+    enum Trigger: Equatable, Sendable {
         /// The tab was opened or first viewed.
         case open
         /// The toolbar's values changed (`panel.setState`).
@@ -21,7 +21,26 @@ actor PanelService {
         /// A file in a panels folder changed, or the person approved the panel.
         case reload
         /// The panel's own `refresh`: its timer, a watched path or a session event (#1418).
-        case refresh
+        case refresh(PanelRefreshCause)
+
+        /// The program's `event`: its `kind`, and for a refresh only session events asked for, their names (`on`, #1649).
+        var event: JSONValue {
+            switch self {
+            case .open: .object(["kind": .string("open")])
+            case .state: .object(["kind": .string("state")])
+            case .reload: .object(["kind": .string("reload")])
+            case .refresh(.other): .object(["kind": .string("refresh")])
+            case .refresh(.events(let events)):
+                .object(["kind": .string("refresh"), "on": .array(events.map(\.rawValue).sorted().map { .string($0) })])
+            }
+        }
+
+        /// The one run for this and an earlier trigger still waiting: a background refresh never names it.
+        func replacing(_ earlier: Trigger?) -> Trigger {
+            guard case .refresh(let cause) = self, let earlier else { return self }
+            guard case .refresh(let waiting) = earlier else { return earlier }
+            return .refresh(cause.merged(with: waiting))
+        }
     }
 
     /// What one run of a tab came to.
@@ -58,7 +77,7 @@ actor PanelService {
         /// A run of this tab hasn't answered yet.
         var inFlight = false
         /// A background refresh came while a run was in flight: one more run once it is over.
-        var dirty = false
+        var dirty: PanelRefreshCause?
         /// The panel's name and `refresh` at its last run that got as far as running the program.
         var panel: String?
         var refresh: PanelRefreshSpec?
@@ -70,6 +89,8 @@ actor PanelService {
         var projectID: ProjectID?
         /// The project's sessions as its last run was given them, for a tab listening to `sessions`.
         var sessionsGiven = PanelSessionsGiven()
+        /// The host's sessions on an issue as its last run was given them, for a tab listening to `workItems`.
+        var workItemsGiven = PanelWorkItemsGiven()
         /// The watch on the manifest's `refresh.watch` paths, and what it covers (canonical checkout + paths).
         var pathWatch: (any FileWatchHandle)?
         var pathWatchKey: [String] = []
@@ -128,7 +149,7 @@ actor PanelService {
         self.now = now
         self.clock = clock
         scheduler = PanelRefreshScheduler(clock: clock, coalesce: coalesce)
-        scheduler.onFire { [weak self] tab in await self?.refreshInBackground(tab) }
+        scheduler.onFire { [weak self] tab, cause in await self?.refreshInBackground(tab, cause: cause) }
     }
 
     /// Follows the shown panel tabs, changes of the host's and the projects' panel settings and session changes (git, agent turns).
@@ -148,6 +169,7 @@ actor PanelService {
                     switch sequenced.event {
                     case .sessionUpserted(let session): await self?.sessionChanged(session)
                     case .sessionRemoved(let removed): await self?.sessionRemoved(removed)
+                    case .projectRemoved(let removed): await self?.projectRemoved(removed.projectID)
                     case .hostSettingsUpdated(let settings): await self?.setOverrides(settings: settings)
                     case .projectUpserted(let project): await self?.projectChanged(project.id)
                     default: break
@@ -313,7 +335,7 @@ actor PanelService {
         guard !stopped else { return }
         if var entry = entries[target.tabID], entry.callbacks > 0 {
             // Runs once the callbacks are over, reading the newest state then; a background refresh never names it.
-            if entry.held == nil || trigger != .refresh { entry.held = trigger }
+            entry.held = trigger.replacing(entry.held)
             entries[target.tabID] = entry
             return
         }
@@ -321,7 +343,7 @@ actor PanelService {
         entry.task?.cancel()
         entry.generation += 1
         entry.inFlight = true
-        entry.dirty = false
+        entry.dirty = nil
         let generation = entry.generation
         entry.task = Task { await self.perform(target, trigger: trigger, generation: generation) }
         entries[target.tabID] = entry
@@ -329,16 +351,17 @@ actor PanelService {
 
     private func perform(_ target: PanelTabTarget, trigger: Trigger, generation: Int) async {
         scheduler.started(target.tabID)
-        _ = await run(target, event: .object(["kind": .string(trigger.rawValue)]), generation: generation)
+        _ = await run(target, event: trigger.event, generation: generation)
         guard isCurrent(target.tabID, generation), var entry = entries[target.tabID] else { return }
         entry.inFlight = false
         let again = entry.dirty
-        entry.dirty = false
+        entry.dirty = nil
         entries[target.tabID] = entry
         // Read now, not when the run began: an override set during the run holds.
         let plan = entry.panel.flatMap { panel in entry.refresh.map { plan(panel: panel, scope: entry.scope, project: entry.projectID, spec: $0) } } ?? .none
-        scheduler.ran(target.tabID, plan: plan)
-        if again { schedule(target, trigger: .refresh) }
+        // Not when a full refresh follows at once: that one starts the interval over.
+        scheduler.ran(target.tabID, plan: plan, keepsInterval: trigger == .refresh(.events([.workItems])) && again != .other)
+        if let again { schedule(target, trigger: .refresh(again)) }
     }
 
     /// One run of the tab with `event` on stdin. It records the panel's `refresh` (`setRefresh`; nil when it can't run or
@@ -402,6 +425,7 @@ actor PanelService {
         let scope = PanelScope(definition, in: project.id)
         entries[target.tabID]?.projectID = project.id
         entries[target.tabID]?.sessionsGiven.reset()
+        entries[target.tabID]?.workItemsGiven.reset()
         entries[target.tabID]?.declared = manifest
         setRefresh(target.tabID, panel: definition.name, scope: scope, spec: manifest.refresh, checkout: checkout)
         await update(target.tabID) { $0.approval = nil; $0.running = true }
@@ -411,6 +435,11 @@ actor PanelService {
             let sessions = if let given = context.sessions { given } else { await store.sessions(in: project.id) }
             guard isCurrent(target.tabID, generation) else { return .notRun(Self.superseded) }
             entries[target.tabID]?.sessionsGiven.record(sessions, in: project)
+        }
+        if manifest.refresh.on.contains(.workItems) {
+            let sessions = if let given = context.workItems { given } else { await store.sessionsOnWorkItems }
+            guard isCurrent(target.tabID, generation) else { return .notRun(Self.superseded) }
+            entries[target.tabID]?.workItemsGiven.record(sessions)
         }
         let started = Self.instant(clock)
         do {
@@ -692,9 +721,9 @@ actor PanelService {
             return
         }
         entry.callbackTail = nil
-        let held = entry.held ?? (entry.dirty ? .refresh : nil)
+        let held = entry.dirty.map { Trigger.refresh($0).replacing(entry.held) } ?? entry.held
         entry.held = nil
-        entry.dirty = false
+        entry.dirty = nil
         entries[target.tabID] = entry
         let plan = entry.panel.flatMap { panel in entry.refresh.map { plan(panel: panel, scope: entry.scope, project: entry.projectID, spec: $0) } } ?? .none
         scheduler.ran(target.tabID, plan: plan)
@@ -791,6 +820,7 @@ actor PanelService {
     /// what their last run was given (`PanelSessionsGiven`).
     func sessionChanged(_ session: Session) {
         sessionsChanged(in: session.projectID, session.id, to: session)
+        workItemsChanged { $0.changed(session.id, to: session) }
         let now = Seen(session)
         let last = lastSeen[session.id]
         let followed = session.status != .archived && entries.values.contains { $0.view.sessionID == session.id }
@@ -802,19 +832,36 @@ actor PanelService {
         if last.tabs != now.tabs { events.insert(.tabs) }
         guard !events.isEmpty else { return }
         for (id, entry) in entries where entry.view.sessionID == session.id {
-            if let spec = entry.refresh, !spec.on.isDisjoint(with: events) { scheduler.trigger(id) }
+            let heard = events.intersection(entry.refresh?.on ?? [])
+            if !heard.isEmpty { scheduler.trigger(id, cause: .events(heard)) }
         }
     }
 
     /// A session whose creation failed is gone without an upsert: tabs listening to `sessions` rerun if they were given it.
     func sessionRemoved(_ removed: SessionRemoved) {
         sessionsChanged(in: removed.projectID, removed.sessionID, to: nil)
+        workItemsChanged { $0.changed(removed.sessionID, to: nil) }
+    }
+
+    /// A removed project's sessions are gone without an event of their own.
+    func projectRemoved(_ id: ProjectID) {
+        workItemsChanged { $0.removed(id) }
+    }
+
+    /// The `workItems` event (#1649), for each tab of the host listening to it whose last run was given something else.
+    private func workItemsChanged(_ changed: (inout PanelWorkItemsGiven) -> Bool) {
+        for (tab, entry) in entries where entry.refresh?.on.contains(.workItems) == true {
+            var given = entry.workItemsGiven
+            guard changed(&given) else { continue }
+            entries[tab]?.workItemsGiven = given
+            scheduler.trigger(tab, cause: .events([.workItems]))
+        }
     }
 
     /// The `sessions` event (#1479), for each tab of the project listening to it that was given something else.
     private func sessionsChanged(in project: ProjectID, _ id: SessionID, to session: Session?) {
         for (tab, entry) in entries where entry.projectID == project && entry.refresh?.on.contains(.sessions) == true {
-            if entries[tab]?.sessionsGiven.changed(id, to: session) == true { scheduler.trigger(tab) }
+            if entries[tab]?.sessionsGiven.changed(id, to: session) == true { scheduler.trigger(tab, cause: .events([.sessions])) }
         }
     }
 
@@ -824,6 +871,7 @@ actor PanelService {
         var context = PanelContext(host: hostID, project: project, session: session, checkout: checkout, branch: session.flatMap(Self.branch(of:)))
         let fields = manifest.contextFields
         if fields.contains(.sessions), let project { context.sessions = await store.sessions(in: project.id) }
+        if fields.contains(.workItems) { context.workItems = await store.sessionsOnWorkItems }
         if fields.contains(.tabs), let session {
             context.tabs = true
             context.session = await store.session(session.id) ?? session
@@ -838,14 +886,14 @@ actor PanelService {
     }
 
     /// The scheduler asks for a run: now, or once the run in flight is over.
-    private func refreshInBackground(_ tab: PanelTabID) {
+    private func refreshInBackground(_ tab: PanelTabID, cause: PanelRefreshCause) {
         guard !stopped, var entry = entries[tab] else { return }
         guard !entry.inFlight else {
-            entry.dirty = true
+            entry.dirty = cause.merged(with: entry.dirty)
             entries[tab] = entry
             return
         }
-        schedule(PanelTabTarget(sessionID: entry.view.sessionID, tabID: tab), trigger: .refresh)
+        schedule(PanelTabTarget(sessionID: entry.view.sessionID, tabID: tab), trigger: .refresh(cause))
     }
 
     /// The interval and mode in force for `panel` of `scope`: its scope's override, else the manifest's.

@@ -130,12 +130,13 @@
         "on" : {
           "description" : "Session events that rerun the tab.",
           "items" : {
-            "description" : "git: the session's git state changed; agent: an agent finished a turn; sessions: a session of the project changed; tabs: the session's tabs changed.",
+            "description" : "git: the session's git state changed; agent: an agent finished a turn; sessions: a session of the project changed; tabs: the session's tabs changed; workItems: a session on an issue came or went, in any project.",
             "enum" : [
               "git",
               "agent",
               "sessions",
-              "tabs"
+              "tabs",
+              "workItems"
             ],
             "type" : "string"
           },
@@ -186,10 +187,11 @@
     "context" : {
       "description" : "Percolator state the program reads on stdin; each reruns the tab when it changes. Read-only.",
       "items" : {
-        "description" : "sessions: the project's sessions (context.sessions); tabs: the session's open tabs (context.tabs).",
+        "description" : "sessions: the project's sessions (context.sessions); tabs: the session's open tabs (context.tabs); workItems: the host's sessions on an issue, in every project (context.workItems).",
         "enum" : [
           "sessions",
-          "tabs"
+          "tabs",
+          "workItems"
         ],
         "type" : "string"
       },

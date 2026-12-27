@@ -39,11 +39,11 @@ import PercolatorProtocol
         #expect(try parse("session.open", ["session": .string("h:s")]) == .sessionOpen(session: SessionID(host: Self.host, local: "s"), branch: nil))
         let create = try parse("session.create", [
             "project": .string("h:p"), "name": .string("N"), "prompt": .string("P"), "worktree": .bool(true), "branch": .string("b"),
-            "provider": .string("codex"), "autoName": .bool(true), "unknown": .number(1),
+            "provider": .string("codex"), "autoName": .bool(true), "issue": .string("u"), "unknown": .number(1),
         ])
         #expect(create == .sessionCreate(PanelSessionCreate(
             remote: nil, project: ProjectID(host: Self.host, local: "p"), name: "N", prompt: "P", worktree: true, branch: "b",
-            provider: "codex", autoName: true)))
+            provider: "codex", autoName: true, issue: "u")))
         #expect(try parse("session.create") == .sessionCreate(PanelSessionCreate()))
     }
 

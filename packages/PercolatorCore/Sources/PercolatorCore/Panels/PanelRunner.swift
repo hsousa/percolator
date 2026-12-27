@@ -3,7 +3,7 @@ import PercolatorProtocol
 
 /// Where a panel runs: the session and checkout its tab is in. A `choices` run (#1569) from a project's Settings page has no
 /// session, one from the host's page no project either (its working directory is then `checkout`, told to nobody). Goes to the program as `context` on stdin and as
-/// `PERCOLATOR_*` environment variables. `sessions` and `tabs` (#1479) are on stdin only, and only when the manifest's
+/// `PERCOLATOR_*` environment variables. `sessions`, `tabs` (#1479) and `workItems` (#1649) are on stdin only, and only when the manifest's
 /// `context` declares them.
 struct PanelContext: Sendable, Equatable {
     var host: HostID
@@ -15,6 +15,8 @@ struct PanelContext: Sendable, Equatable {
     var sessions: [Session]?
     /// `PanelContextField.tabs` is declared: the session's open tabs go in.
     var tabs = false
+    /// The host's sessions on an issue (`PanelContextField.workItems`); nil when not declared.
+    var workItems: [Session]?
 
     /// The project's `origin` remote, else its first.
     var repo: String? {
@@ -40,6 +42,11 @@ struct PanelContext: Sendable, Equatable {
             let listed = PanelContextState.tabs(of: session)
             object["tabs"] = .array(listed.entries)
             if listed.truncated { object["tabsTruncated"] = .bool(true) }
+        }
+        if let workItems {
+            let listed = PanelContextState.workItems(workItems)
+            object["workItems"] = .array(listed.entries)
+            if listed.truncated { object["workItemsTruncated"] = .bool(true) }
         }
         return .object(object)
     }

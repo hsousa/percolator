@@ -81,7 +81,8 @@ enum PanelSchema {
                 "context": list(
                     enumeration(
                         PanelContextField.allCases.map(\.rawValue),
-                        "sessions: the project's sessions (context.sessions); tabs: the session's open tabs (context.tabs)."),
+                        "sessions: the project's sessions (context.sessions); tabs: the session's open tabs (context.tabs); "
+                            + "workItems: the host's sessions on an issue, in every project (context.workItems)."),
                     "Percolator state the program reads on stdin; each reruns the tab when it changes. Read-only.", maxItems: 16),
             ],
             required: ["panelAPI", "title", "run", "capabilities"])
@@ -104,7 +105,8 @@ enum PanelSchema {
                     enumeration(
                         PanelRefreshSpec.Event.allCases.map(\.rawValue),
                         "git: the session's git state changed; agent: an agent finished a turn; "
-                            + "sessions: a session of the project changed; tabs: the session's tabs changed."),
+                            + "sessions: a session of the project changed; tabs: the session's tabs changed; "
+                            + "workItems: a session on an issue came or went, in any project."),
                     "Session events that rerun the tab."),
             ]),
             "prop": object(
@@ -367,6 +369,8 @@ enum PanelSchema {
                 "worktree": boolean("A new worktree (true) or the project folder (false); default: a worktree when branch is set."),
                 "branch": string("Its branch; an existing one is reused.", example: "fix-login"),
                 "provider": string("The agent, e.g. claude or codex.", example: "codex"),
+                "issue": string(
+                    "The address of the issue it is about, whatever the prompt says.", example: "https://github.com/me/app/issues/42"),
                 "autoName": boolean("Name it from the prompt (default for a prompt alone)."),
             ]
             extra["not"] = ["required": ["project", "remote"]]

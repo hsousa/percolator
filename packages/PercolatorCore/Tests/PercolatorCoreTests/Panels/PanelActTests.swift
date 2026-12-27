@@ -340,6 +340,44 @@ import PercolatorProtocol
         #expect(await rig.f.store.session(made)?.projectID == rig.session.projectID)
     }
 
+    /// #1649: the item comes from `issue`, whatever the prompt says, and through a pick too.
+    @Test func sessionCreatesIssueIsTheSessionsWorkItem() async throws {
+        let remote = "https://example.com/a/repo.git"
+        let (rig, tab) = try await opened { _ in
+            #"""
+            {"panelAPI":1,"body":{"kind":"detail","fields":[],"actions":[
+              {"title":"Here","action":{"verb":"session.create","worktree":false,"prompt":"See https://github.com/me/app/issues/7",
+                "issue":"https://github.com/me/app/issues/42#top"}},
+              {"title":"Pick","action":{"verb":"session.create","worktree":false,"name":"P","remote":"\#(remote)","issue":"https://github.com/me/app/issues/9"}},
+              {"title":"Page","action":{"verb":"session.create","worktree":false,"remote":"\#(remote)","issue":"https://github.com/me/app/pull/42"}}]}}
+            """#
+        }
+        defer { rig.f.temp.remove() }
+        let here = Self.verb("session.create", [
+            "worktree": .bool(false), "prompt": .string("See https://github.com/me/app/issues/7"),
+            "issue": .string("https://github.com/me/app/issues/42#top"),
+        ])
+        guard case .show(let made)? = try effect(await click(rig, tab, here)) else { Issue.record("no session shown"); return }
+        #expect(await rig.f.store.session(made)?.workItem?.url == "https://github.com/me/app/issues/42")
+
+        let pick = Self.verb("session.create", [
+            "worktree": .bool(false), "name": .string("P"), "remote": .string(remote), "issue": .string("https://github.com/me/app/issues/9"),
+        ])
+        guard case .pickProject(let token, _, _)? = try effect(await click(rig, tab, pick)) else { Issue.record("no pick"); return }
+        guard case .show(let picked)? = try effect(await act(rig, tab, .pick(token: token, project: rig.session.projectID))) else {
+            Issue.record("no session shown"); return
+        }
+        #expect(await rig.f.store.session(picked)?.workItem?.reference == "#9")
+
+        // Refused before the person is asked to pick a project.
+        let page = Self.verb("session.create", [
+            "worktree": .bool(false), "remote": .string(remote), "issue": .string("https://github.com/me/app/pull/42"),
+        ])
+        let before = await rig.f.allSessions().count
+        #expect(code(await click(rig, tab, page)) == .invalidRequest)
+        #expect(await rig.f.allSessions().count == before)
+    }
+
     /// A host panel showing `tree(rig)`: for trees naming the rig's own ids.
     private func opened(_ tree: (Rig) -> String) async throws -> (Rig, PanelTab) {
         let rig = try await Rig.make()

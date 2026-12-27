@@ -14,6 +14,14 @@ import Testing
         #expect(item.url == "https://github.com/Acme/Widgets/issues/42")
     }
 
+    /// Accounts a company manages (Enterprise Managed Users) end in `_` and its short code (#1649).
+    @Test func aManagedAccountsIssueIsAWorkItem() {
+        #expect(WorkItemRecognizer.item(for: "https://github.com/jane-doe_acme/app/issues/3")?.key == "jane-doe_acme/app#3")
+        let long = String(repeating: "a", count: 35)
+        #expect(WorkItemRecognizer.item(for: "https://github.com/\(long)_acm/app/issues/3") != nil)
+        #expect(WorkItemRecognizer.item(for: "https://github.com/\(long)_acme/app/issues/3") == nil)
+    }
+
     /// Every address of one issue gives the same key.
     @Test(arguments: [
         direct, "https://www.github.com/acme/widgets/issues/42", "HTTPS://GitHub.COM/ACME/Widgets/issues/42", "https://github.com:443/acme/widgets/issues/42",
@@ -52,7 +60,7 @@ import Testing
         "https://github%2Ecom/a/b/issues/1", "https://gіthub.com/a/b/issues/1", "https://github.com:444/a/b/issues/1", "https://github.com./a/b/issues/1",
         "ftp://github.com/a/b/issues/1", "github.com/a/b/issues/1", "", "not a link",
         // Hostile owners, repositories and numbers.
-        "https://github.com/-a/b/issues/1", "https://github.com/a_b/c/issues/1", "https://github.com/a%2Fb/c/issues/1", "https://github.com/a/b%2Fc/issues/1",
+        "https://github.com/-a/b/issues/1", "https://github.com/_a/c/issues/1", "https://github.com/a_/c/issues/1", "https://github.com/a_b_c/c/issues/1", "https://github.com/a%2Fb/c/issues/1", "https://github.com/a/b%2Fc/issues/1",
         "https://github.com/a/../issues/1", "https://github.com/a/%2E%2E/issues/1", "https://github.com/a/b;rm/issues/1", "https://github.com/a/.git/issues/1",
         "https://github.com/a/b/issues/0", "https://github.com/a/b/issues/01", "https://github.com/a/b/issues/-1", "https://github.com/a/b/issues/1x",
         "https://github.com/a/b/issues/12345678901", "https://github.com/a/b/issues/١", "https://github.com/a/b/issues/%31",
@@ -165,5 +173,19 @@ import Testing
         #expect(item.isSameItem(as: try decode(WorkItem.self, raw)))
         let elsewhere = raw.replacingOccurrences(of: "youtrack\"", with: "shortcut\"")
         #expect(!item.isSameItem(as: try decode(WorkItem.self, elsewhere)))
+    }
+
+    /// #1649: the sessions an issue can be shown in, the one to show first.
+    @Test func liveSessionsOnWorkItemsAreMostRecentlyActiveFirst() throws {
+        let host = HostID(rawValue: "h"), item = try #require(WorkItemRecognizer.item(for: "https://github.com/a/b/issues/1"))
+        func session(_ id: String, _ activity: TimeInterval, _ item: WorkItem?, _ status: SessionStatus = .idle) -> Session {
+            Session(
+                id: SessionID(host: host, local: id), projectID: ProjectID(host: host, local: "p"), name: id, workspace: .root, status: status,
+                agents: [], createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: activity), workItem: item)
+        }
+        let sessions = [
+            session("c", 5, item), session("a", 5, item), session("new", 9, item), session("archived", 20, item, .archived), session("none", 20, nil),
+        ]
+        #expect(sessions.onWorkItems.map(\.name) == ["new", "a", "c"])
     }
 }

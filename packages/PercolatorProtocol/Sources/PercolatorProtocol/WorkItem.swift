@@ -101,6 +101,16 @@ public struct WorkItem: Codable, Hashable, Sendable {
     }
 }
 
+extension Sequence where Element == Session {
+    /// THE sessions an issue can be shown in (ADR 0066, #1649): on a work item and not archived, most recently active first
+    /// (ties by id). The first one on an issue is the one shown for it.
+    public var onWorkItems: [Session] {
+        filter { $0.status != .archived && $0.workItem != nil }.sorted {
+            $0.lastActivityAt == $1.lastActivityAt ? $0.id.description < $1.id.description : $0.lastActivityAt > $1.lastActivityAt
+        }
+    }
+}
+
 /// THE recogniser of issue addresses (ADR 0066), for the daemon and both apps: reads only the address, never the page,
 /// an account or the network. A new tracker is an entry in `trackers` with its tests.
 public enum WorkItemRecognizer {

@@ -73,7 +73,8 @@ enum PanelCommand: Equatable, Sendable {
             return .sessionCreate(PanelSessionCreate(
                 remote: remote, project: projectID, name: try fields.string("name"), prompt: try fields.string("prompt"),
                 worktree: worktree, branch: branch,
-                provider: try fields.string("provider").map(ProviderID.init(rawValue:)), autoName: try fields.bool("autoName")))
+                provider: try fields.string("provider").map(ProviderID.init(rawValue:)), autoName: try fields.bool("autoName"),
+                issue: try fields.string("issue")))
         case .sessionOpen:
             let session = try fields.string("session").map { text throws(ProtocolError) -> SessionID in
                 guard let id = SessionID(string: text) else { throw fields.bad("session", "isn't a session id") }
@@ -227,11 +228,13 @@ struct PanelSessionCreate: Equatable, Sendable {
     var branch: String?
     var provider: ProviderID?
     var autoName: Bool?
+    /// The address of the issue the session is about (#1649); one that isn't an issue's is refused (`WorkItemRecognizer`).
+    var issue: String?
 
     /// The create in `project`: a new worktree on `branch` (or the daemon's own name), the root, or the project's default.
     /// The name is `name`, else `branch`, else the first line of the prompt, else "Panel session" (`autoName` renames it
     /// from the prompt).
-    func params(in project: ProjectID) -> SessionCreateParams {
+    func params(in project: ProjectID, workItem: WorkItem? = nil) -> SessionCreateParams {
         let firstLine = prompt?.split(whereSeparator: \.isNewline).first.map { String($0.prefix(80)) }
         let title = name ?? branch ?? firstLine ?? "Panel session"
         let workspace: WorkspaceRequest? = switch worktree {
@@ -241,6 +244,6 @@ struct PanelSessionCreate: Equatable, Sendable {
         }
         return SessionCreateParams(
             projectID: project, name: title, workspace: workspace, prompt: prompt,
-            autoName: autoName ?? (name == nil && branch == nil && prompt != nil ? true : nil), provider: provider)
+            autoName: autoName ?? (name == nil && branch == nil && prompt != nil ? true : nil), provider: provider, workItem: workItem)
     }
 }

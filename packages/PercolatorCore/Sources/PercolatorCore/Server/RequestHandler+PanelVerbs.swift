@@ -89,25 +89,33 @@ extension RequestHandler {
     /// `session.create`: in `project`, else the one project `remote` resolves to on this host (several or none: the
     /// person picks), else the panel's own project.
     private func createSession(_ create: PanelSessionCreate, from target: PanelTabTarget) async throws -> PanelService.VerbOutcome {
+        let projects = await store.projects
+        // Before anything is asked of the person or made.
+        let workItem = try create.issue.map { address throws(ProtocolError) -> WorkItem in
+            guard let item = WorkItemRecognizer.item(for: address, projects: projects) else {
+                throw ProtocolError(code: .invalidRequest, message: "session.create's issue isn't an issue's address: \(address)")
+            }
+            return item
+        }
         if let project = create.project {
             guard await store.project(project) != nil else { throw ProtocolError(code: .notFound, message: "No such project \(project)") }
-            return try await created(create, in: project)
+            return try await created(create, on: workItem, in: project)
         }
         if let remote = create.remote {
             guard let key = RemoteKey(parsing: remote) else {
                 throw ProtocolError(code: .invalidRequest, message: "session.create's remote isn't a git remote: \(remote)")
             }
-            let matches = ProjectResolver.matches(key, in: await store.projects)
-            if matches.count == 1 { return try await created(create, in: matches[0].id) }
+            let matches = ProjectResolver.matches(key, in: projects)
+            if matches.count == 1 { return try await created(create, on: workItem, in: matches[0].id) }
             return .pick(remote: remote, projects: matches.map(\.id), create: create)
         }
-        return try await created(create, in: try await panelProject(of: target))
+        return try await created(create, on: workItem, in: try await panelProject(of: target))
     }
 
     /// A branch that already exists is reused: its live session (the most recently active) is shown, else a new worktree
     /// checks it out (git refuses `-b` on it).
-    private func created(_ create: PanelSessionCreate, in project: ProjectID) async throws -> PanelService.VerbOutcome {
-        var params = create.params(in: project)
+    private func created(_ create: PanelSessionCreate, on workItem: WorkItem?, in project: ProjectID) async throws -> PanelService.VerbOutcome {
+        var params = create.params(in: project, workItem: workItem)
         if let branch = create.branch, await branchExists(branch, in: project) {
             if let live = await liveSession(on: branch, in: project) { return .done(.show(live.id)) }
             params.workspace = .existingBranch(name: branch)

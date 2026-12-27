@@ -8,9 +8,10 @@ import Testing
 /// gap while hidden (capped at 30 min), `always` and `paused`, coalesced triggers, stale hidden tabs, and showing a tab.
 @Suite(.timeLimit(.minutes(1))) struct PanelRefreshSchedulerTests {
     final class Fired: Sendable {
-        private let ids = Mutex<[PanelTabID]>([])
-        func append(_ id: PanelTabID) { ids.withLock { $0.append(id) } }
-        var all: [PanelTabID] { ids.withLock { $0 } }
+        private let runs = Mutex<[(PanelTabID, PanelRefreshCause)]>([])
+        func append(_ id: PanelTabID, _ cause: PanelRefreshCause) { runs.withLock { $0.append((id, cause)) } }
+        var all: [PanelTabID] { runs.withLock { $0.map(\.0) } }
+        var causes: [PanelRefreshCause] { runs.withLock { $0.map(\.1) } }
         var count: Int { all.count }
     }
 
@@ -22,7 +23,7 @@ import Testing
 
         init() {
             scheduler = PanelRefreshScheduler(clock: clock)
-            scheduler.onFire { [fired] in fired.append($0) }
+            scheduler.onFire { [fired] in fired.append($0, $1) }
         }
 
         func plan(_ seconds: Int?, _ mode: PanelRefreshMode = .backoff) -> PanelRefreshScheduler.Plan {
@@ -172,6 +173,67 @@ import Testing
         await rig.clock.waitForSleeper(dueWithin: PanelRefreshScheduler.defaultCoalesce)
         rig.clock.advance(by: PanelRefreshScheduler.defaultCoalesce)
         #expect(await waitFor { rig.fired.all == [rig.tab, other] })
+    }
+
+    /// #1649: a run says it is for session events only when nothing else asked for it.
+    @Test func aRunNamesItsEventsOnlyWhenTheyAloneAskedForIt() async throws {
+        let rig = Rig()
+        func coalesced(_ causes: [PanelRefreshCause]) async {
+            let before = rig.fired.count
+            for cause in causes { rig.scheduler.trigger(rig.tab, cause: cause) }
+            await rig.clock.waitForSleeper(dueWithin: PanelRefreshScheduler.defaultCoalesce)
+            rig.clock.advance(by: PanelRefreshScheduler.defaultCoalesce)
+            #expect(await waitFor { rig.fired.count == before + 1 })
+        }
+        rig.scheduler.setVisible([rig.tab])
+        rig.scheduler.ran(rig.tab, plan: rig.plan(nil))
+        await coalesced([.events([.workItems]), .events([.git])])
+        await coalesced([.events([.workItems]), .other])
+        await coalesced([.events([.workItems])])
+        #expect(rig.fired.causes == [.events([.workItems, .git]), .other, .events([.workItems])])
+    }
+
+    @Test func showingAStaleTabNamesItsEventsUnlessItIsOldToo() async throws {
+        let rig = Rig()
+        rig.scheduler.ran(rig.tab, plan: rig.plan(60))
+        rig.scheduler.trigger(rig.tab, cause: .other)
+        rig.scheduler.started(rig.tab) // covers it: it is no cause of the next run
+        rig.scheduler.trigger(rig.tab, cause: .events([.workItems]))
+        rig.scheduler.setVisible([rig.tab])
+        #expect(await waitFor { rig.fired.causes == [.events([.workItems])] })
+
+        let old = Rig()
+        old.scheduler.ran(old.tab, plan: old.plan(3600))
+        old.scheduler.trigger(old.tab, cause: .events([.workItems]))
+        try await old.fireTimer(after: .seconds(3600))
+        old.scheduler.setVisible([old.tab])
+        #expect(await waitFor { old.fired.causes == [.other, .other] })
+    }
+
+    @Test func aRunThatKeepsTheIntervalWaitsForWhatIsLeftOfIt() async throws {
+        let rig = Rig()
+        rig.scheduler.ran(rig.tab, plan: rig.plan(60))
+        await rig.clock.waitForSleepers(1)
+        rig.clock.advance(by: .seconds(40))
+        // Showing the stale tab ended its timer.
+        rig.scheduler.trigger(rig.tab, cause: .events([.workItems]))
+        rig.scheduler.setVisible([rig.tab])
+        #expect(await waitFor { rig.fired.count == 1 })
+        rig.scheduler.started(rig.tab)
+        rig.scheduler.ran(rig.tab, plan: rig.plan(60), keepsInterval: true)
+        #expect(rig.scheduler.armedGap(rig.tab) == .seconds(20))
+        // Its timer still armed: left alone. A first run has nothing to keep.
+        rig.scheduler.ran(rig.tab, plan: rig.plan(60), keepsInterval: true)
+        #expect(rig.scheduler.armedGap(rig.tab) == .seconds(20))
+        rig.scheduler.setVisible([])
+        rig.scheduler.setVisible([rig.tab])
+        #expect(rig.scheduler.armedGap(rig.tab) == .seconds(20))
+        let other = PanelTabID(host: HostID(rawValue: "h"), local: "o")
+        rig.scheduler.ran(other, plan: rig.plan(60), keepsInterval: true)
+        #expect(rig.scheduler.armedGap(other) == .seconds(60))
+        // An ordinary run starts it over.
+        rig.scheduler.ran(rig.tab, plan: rig.plan(60))
+        #expect(rig.scheduler.armedGap(rig.tab) == .seconds(60))
     }
 
     @Test func aTriggerOnAHiddenAlwaysTabRuns() async throws {

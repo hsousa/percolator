@@ -3,7 +3,8 @@
   "title": "My issues",
   "symbol": "smallcircle.filled.circle",
   "run": ["percolator-panels", "my-issues.js"],
-  "capabilities": ["open.url", "terminal.run", "session.create", "agent.prompt", "composer.insert"],
+  "capabilities": ["open.url", "terminal.run", "session.create", "session.open", "agent.prompt", "composer.insert"],
+  "context": ["workItems"],
   "timeout": 60,
   "refresh": { "every": 300, "hidden": "backoff" },
   "props": {

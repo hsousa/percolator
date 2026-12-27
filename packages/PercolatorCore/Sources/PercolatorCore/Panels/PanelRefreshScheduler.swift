@@ -2,6 +2,22 @@ import Foundation
 import PercolatorProtocol
 import Synchronization
 
+/// Why a background refresh runs: `events` alone (the program is told them, `event.on`, #1649), or anything else (its timer, a
+/// watched path) with or without them.
+enum PanelRefreshCause: Sendable, Equatable {
+    case events(Set<PanelRefreshSpec.Event>)
+    case other
+
+    /// One run for both.
+    func merged(with cause: PanelRefreshCause?) -> PanelRefreshCause {
+        switch (self, cause) {
+        case (_, nil): self
+        case (.events(let mine), .events(let theirs)?): .events(mine.union(theirs))
+        default: .other
+        }
+    }
+}
+
 /// Times panel tabs' background refreshes (#1418, ADR 0050) on an injected clock (tests: `ManualClock`). It only says
 /// when: `fire` asks `PanelService` for a run, which tells it back with `ran` once that run is over (any outcome).
 ///
@@ -25,6 +41,8 @@ final class PanelRefreshScheduler: Sendable {
         static let none = Plan(every: nil, mode: .paused)
     }
 
+    typealias Fire = @Sendable (PanelTabID, PanelRefreshCause) async -> Void
+
     private struct Tab {
         var plan: Plan = .none
         /// Timer gaps taken in a row while hidden: the next is `every * 2^hiddenRuns`.
@@ -35,6 +53,8 @@ final class PanelRefreshScheduler: Sendable {
         var timer: Task<Void, Never>?
         var timerGeneration = 0
         var pending: Task<Void, Never>?
+        /// Why the pending run or the stale tab's next one is wanted.
+        var cause: PanelRefreshCause?
         /// The gap the armed timer waits (tests).
         var armedGap: Duration?
     }
@@ -43,7 +63,7 @@ final class PanelRefreshScheduler: Sendable {
         var tabs: [PanelTabID: Tab] = [:]
         var visible: Set<PanelTabID> = []
         var stopped = false
-        var fire: (@Sendable (PanelTabID) async -> Void)?
+        var fire: Fire?
     }
 
     private let state = Mutex(State())
@@ -56,15 +76,25 @@ final class PanelRefreshScheduler: Sendable {
     }
 
     /// Where runs are asked for; set once by the owner.
-    func onFire(_ fire: @escaping @Sendable (PanelTabID) async -> Void) {
+    func onFire(_ fire: @escaping Fire) {
         state.withLock { $0.fire = fire }
     }
 
     /// The tab's run is over: its timer starts from now under `plan`. A trigger that came during the run stays.
-    func ran(_ id: PanelTabID, plan: Plan) {
+    /// `keepsInterval` (a run for `workItems` alone, #1649: the program may have fetched nothing): the interval still counts from
+    /// the run before, so such runs never hold it off.
+    func ran(_ id: PanelTabID, plan: Plan, keepsInterval: Bool = false) {
         state.withLock { state in
             guard !state.stopped else { return }
             var tab = state.tabs[id] ?? Tab()
+            if keepsInterval, tab.plan == plan, let sinceRun = tab.sinceRun {
+                guard tab.timer == nil else { return }
+                let gap = nextGap(&tab, visible: state.visible.contains(id))
+                let elapsed = sinceRun()
+                arm(&tab, id: id, after: gap.map { max($0 - elapsed, .zero) }, fire: state.fire)
+                state.tabs[id] = tab
+                return
+            }
             tab.plan = plan
             tab.sinceRun = clock.stopwatch()
             let gap = nextGap(&tab, visible: state.visible.contains(id))
@@ -99,24 +129,30 @@ final class PanelRefreshScheduler: Sendable {
 
     /// A run of the tab begins: it covers every trigger before it (a trigger during it keeps the tab stale).
     func started(_ id: PanelTabID) {
-        state.withLock { $0.tabs[id]?.stale = false }
+        state.withLock { state in
+            state.tabs[id]?.stale = false
+            if state.tabs[id]?.pending == nil { state.tabs[id]?.cause = nil }
+        }
     }
 
     /// A watched file changed or a session event the panel listens to happened.
-    func trigger(_ id: PanelTabID) {
+    func trigger(_ id: PanelTabID, cause: PanelRefreshCause = .other) {
         state.withLock { state in
             guard !state.stopped, var tab = state.tabs[id] else { return }
             switch tab.plan.mode {
             case .paused: return
             case .backoff where !state.visible.contains(id):
                 tab.stale = true
+                tab.cause = cause.merged(with: tab.cause)
             case .backoff, .always:
-                guard tab.pending == nil, let fire = state.fire else { return }
+                guard let fire = state.fire else { return }
+                tab.cause = cause.merged(with: tab.cause)
+                guard tab.pending == nil else { break }
                 let coalesce = coalesce
                 tab.pending = Task { [clock, weak self] in
                     do { try await clock.sleep(for: coalesce) } catch { return }
-                    guard self?.claimPending(id) == true else { return }
-                    await fire(id)
+                    guard let cause = self?.claimPending(id) else { return }
+                    await fire(id, cause)
                 }
             }
             state.tabs[id] = tab
@@ -125,8 +161,8 @@ final class PanelRefreshScheduler: Sendable {
 
     /// The tabs some client shows now (replaces the last set).
     func setVisible(_ ids: Set<PanelTabID>) {
-        var due: [PanelTabID] = []
-        let fire = state.withLock { state -> (@Sendable (PanelTabID) async -> Void)? in
+        var due: [(PanelTabID, PanelRefreshCause)] = []
+        let fire = state.withLock { state -> Fire? in
             guard !state.stopped else { return nil }
             let shown = ids.subtracting(state.visible)
             state.visible = ids
@@ -134,10 +170,12 @@ final class PanelRefreshScheduler: Sendable {
                 guard var tab = state.tabs[id], tab.plan.mode != .paused else { continue }
                 tab.hiddenRuns = 0
                 let elapsed = tab.sinceRun?() ?? .zero
-                if tab.stale || (tab.plan.every.map { elapsed >= $0 } ?? false) {
+                let isOld = tab.plan.every.map { elapsed >= $0 } ?? false
+                if tab.stale || isOld {
+                    due.append((id, isOld ? .other : tab.cause ?? .other))
                     tab.stale = false
+                    if tab.pending == nil { tab.cause = nil }
                     cancelTimer(&tab)
-                    due.append(id)
                 } else if let every = tab.plan.every {
                     arm(&tab, id: id, after: every - elapsed, fire: state.fire)
                 }
@@ -146,7 +184,7 @@ final class PanelRefreshScheduler: Sendable {
             return state.fire
         }
         guard let fire, !due.isEmpty else { return }
-        Task { for id in due { await fire(id) } }
+        Task { for (id, cause) in due { await fire(id, cause) } }
     }
 
     /// The tab is gone: its timer and pending trigger stop.
@@ -192,7 +230,7 @@ final class PanelRefreshScheduler: Sendable {
         return min(gap, ceiling)
     }
 
-    private func arm(_ tab: inout Tab, id: PanelTabID, after gap: Duration?, fire: (@Sendable (PanelTabID) async -> Void)?) {
+    private func arm(_ tab: inout Tab, id: PanelTabID, after gap: Duration?, fire: Fire?) {
         cancelTimer(&tab)
         guard let gap, let fire else { return }
         tab.timerGeneration += 1
@@ -201,7 +239,7 @@ final class PanelRefreshScheduler: Sendable {
         tab.timer = Task { [clock, weak self] in
             do { try await clock.sleep(for: gap) } catch { return }
             guard self?.claimTimer(id, generation) == true else { return }
-            await fire(id)
+            await fire(id, .other)
         }
     }
 
@@ -221,11 +259,14 @@ final class PanelRefreshScheduler: Sendable {
         }
     }
 
-    private func claimPending(_ id: PanelTabID) -> Bool {
+    /// Why the pending run is wanted, which is then no longer pending; nil when it isn't.
+    private func claimPending(_ id: PanelTabID) -> PanelRefreshCause? {
         state.withLock { state in
-            guard !state.stopped, state.tabs[id]?.pending != nil else { return false }
+            guard !state.stopped, state.tabs[id]?.pending != nil else { return nil }
+            let cause = state.tabs[id]?.cause ?? .other
             state.tabs[id]?.pending = nil
-            return true
+            state.tabs[id]?.cause = nil
+            return cause
         }
     }
 }

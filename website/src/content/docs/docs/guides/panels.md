@@ -55,7 +55,8 @@ Saving any file in a panel's folder reruns its open tabs at once, so you can edi
 **My issues** lists your GitHub issues through the GitHub CLI (`gh`). Its toolbar picks the issues **Assigned** to
 you, **Created** by you or that **Mentioned** you anywhere on GitHub, grouped by repository, or **This Repo**: the
 session's own repository's issues, when its remote is on GitHub. Filter by state (open, closed, all), by label and by
-text (the filter field sits at the toolbar's trailing edge). **Sort** orders the list by when issues were last **Updated** (the default) or **Created**, by **Number**, or by
+text (the filter field sits at the toolbar's trailing edge). **With Session** shows only the
+issues that have a session. **Sort** orders the list by when issues were last **Updated** (the default) or **Created**, by **Number**, or by
 **Comments** (not in This Repo), newest or highest first; each repository's group sits where its first issue falls.
 Changing the sort never fetches again. Labels keep their GitHub colours, and the tab's badge counts the open issues
 shown.
@@ -63,6 +64,10 @@ shown.
 Select an issue to read it. Its buttons and context menu open it in a browser tab, **Start Session** on it in the
 project with that repository (you pick the project when several match), **Ask Agent** about it, or **Insert
 Reference** (`owner/repo#42` and its link) in the agent's message field. Double-click opens it in the browser.
+
+An issue that already has a session, in any project on the same Mac, is marked **Session** and offers **Show Session** in
+place of Start Session. With several, it shows the most recently active one. The row changes by itself when you start or
+archive a session.
 
 Without `gh` the tab offers to install it; signed out, **Sign In** runs `gh auth login` in a terminal. It refreshes
 every five minutes while shown.
@@ -136,7 +141,7 @@ Open **Hello** from the palette. If the program fails, the tab says why and show
 | `props` | no | Inputs and their defaults, such as `{"state": "open"}`; see [Props](#props). |
 | `refresh` | no | When an open tab reruns on its own; see [Refresh](#refresh). |
 | `words` | no | Extra words the palette matches, up to 32. |
-| `context` | no | Percolator state the program reads: `["sessions"]`, `["tabs"]` or both; see [Sessions and tabs](#sessions-and-tabs). |
+| `context` | no | Percolator state the program reads: any of `"sessions"`, `"tabs"` and `"workItems"`; see [Sessions, tabs and issues](#sessions-tabs-and-issues). |
 
 Unknown keys are ignored, so `$schema` is free for your editor. The program runs in the session's folder (its
 checkout); find your own files through `PERCOLATOR_PANEL_DIR`.
@@ -271,7 +276,7 @@ Standard input is one JSON object:
 - `props` are the manifest's defaults, then the values set in Settings, then the tab's own; see [Props](#props).
 - `context` describes where the tab is. `repo` is the `origin` remote, else the first one.
 
-### Sessions and tabs
+### Sessions, tabs and issues
 
 A panel such as "My sessions" or an agent dashboard can read Percolator's own state instead of working it out. List
 what it needs in `panel.json`'s `context`, and only those fields are added to `context`:
@@ -293,10 +298,14 @@ what it needs in `panel.json`'s `context`, and only those fields are added to `c
 - `tabs`: the session's open tabs in order, at most 100 (past that, `tabsTruncated` is `true`). Each has `id`, `kind`
   (`agent`, `terminal`, `browser`, `preview`, `panel`, `diff`, `files`, …), `region` (`main`, `bottom` or `side`) and,
   when it has one, `title`. Which tab is selected differs per device, so it isn't there.
+- `workItems`: the sessions started on an issue, in every project of the Mac, that aren't archived, most recently active
+  first, at most 200 (past that, `workItemsTruncated` is `true`). Each has `session` (its id, for `session.open`),
+  `tracker` (`github`, `gitlab`, `forejo`, `linear` or `jira`), `reference` (`#42`, `ENG-12`) and `url`, the issue's
+  address. When several sessions are on one issue, the first is the one to show. Compare addresses ignoring case.
 
 Each one also reruns the tab when it changes: `sessions` when a session of the project is added, archived or renamed, or
 its branch, status or an agent's status changes (not for activity alone); `tabs` when a tab opens, closes, moves or
-changes its title. These follow the same rules for hidden tabs as `on` in [Refresh](#refresh). The state is read-only:
+changes its title; `workItems` when a session on an issue starts, is archived or goes away. These follow the same rules for hidden tabs as `on` in [Refresh](#refresh). The state is read-only:
 a panel still acts only through its buttons.
 
 The same facts are in the environment: `PERCOLATOR_HOST`, `PERCOLATOR_PROJECT`, `PERCOLATOR_PROJECT_ID`,
@@ -415,7 +424,7 @@ A button's `action` is a verb Percolator runs when a person clicks. A panel's ou
 | --- | --- | --- |
 | `open.url` | `url` | Opens an http(s) link in a browser tab of the session. |
 | `open.file` | `path`, `line`, `column` | Opens a file of the session in a preview tab, at a line and column (1-based). |
-| `session.create` | `project` or `remote`, `name`, `prompt`, `branch`, `worktree`, `provider`, `autoName` | Starts a session: in `project`, else in the project whose git remote matches `remote` (you pick when several match), else in the panel's project. With `branch` it gets a worktree on that branch, reusing one that exists. |
+| `session.create` | `project` or `remote`, `name`, `prompt`, `branch`, `worktree`, `provider`, `autoName`, `issue` | Starts a session: in `project`, else in the project whose git remote matches `remote` (you pick when several match), else in the panel's project. With `branch` it gets a worktree on that branch, reusing one that exists. `issue` is the address of the issue the session is about, whatever the prompt says; an address that isn't an issue's fails. |
 | `session.open` | `session` or `branch` | Shows a session, or the newest session on a branch (a new worktree on it when there is none). |
 | `panel.open` | `panel`, `props`, `region` | Opens a panel's tab (the same panel and props reuse one). `region` is `main`, `bottom` or `side`. |
 | `terminal.run` | `command`, `terminal`, `cwd`, `close` | Runs a command in a terminal tab of the session, by the login shell. A click on the same button reruns it in the same terminal once it exited. `close: "onSuccess"` closes the terminal when the command succeeds. |
@@ -495,8 +504,12 @@ of:
 default; the wait doubles up to 30 minutes, and showing the tab reruns it at once if it is stale), `always` or `paused`.
 `watch` lists up to 16 paths in the session's folder whose changes rerun the tab (`.` is the whole folder). `on` reruns
 the tab when the session's git state changes (`git`), an agent finishes a turn (`agent`), a session of the project
-changes (`sessions`) or the session's tabs change (`tabs`); the last two come with `context`
-([Sessions and tabs](#sessions-and-tabs)).
+changes (`sessions`), the session's tabs change (`tabs`) or a session on an issue comes or goes in any project
+(`workItems`); the last three come with `context` ([Sessions, tabs and issues](#sessions-tabs-and-issues)).
+
+When only such events caused a run, `event.on` lists them: `{"kind": "refresh", "on": ["workItems"]}`. A panel over a
+slow or rate-limited tool can then redraw what it fetched last instead of asking again. A run for `workItems`
+alone leaves the interval as it was; any other run starts it over.
 
 While a panel first loads, or a rerun you caused (a toolbar change, **Refresh** or **Retry**) takes more than a moment,
 the tab's icon becomes a spinner. On iPhone and iPad it is the icon in the title. Reruns on their own show none.

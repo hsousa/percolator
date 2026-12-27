@@ -63,10 +63,11 @@ enum PrintedTree {
     /// A panel's stdin.
     static func input(
         event: JSONValue = .object(["kind": .string("open")]), state: [String: JSONValue] = [:], props: [String: JSONValue] = [:],
-        repo: String? = nil
+        repo: String? = nil, workItems: [JSONValue]? = nil
     ) -> Data {
         var context: [String: JSONValue] = ["host": .string("studio")]
         if let repo { context["repo"] = .string(repo) }
+        if let workItems { context["workItems"] = .array(workItems) }
         let object: JSONValue = .object(["event": event, "state": .object(state), "props": .object(props), "context": .object(context)])
         return (try? JSONEncoder().encode(object)) ?? Data()
     }

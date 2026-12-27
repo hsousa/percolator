@@ -11,7 +11,9 @@ public enum GitHubAddress {
         public init?(owner: String, name: String) {
             var name = name
             if name.hasSuffix(".git") { name.removeLast(4) } // `.git` alone leaves "" and fails the regex below
-            guard !GitHubAddress.reservedOwners.contains(owner.lowercased()), owner.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9-]{0,38}/) != nil,
+            // `_` and a short code end the name of an account its company manages (`jane_acme`).
+            guard !GitHubAddress.reservedOwners.contains(owner.lowercased()), owner.utf8.count <= 39,
+                  owner.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9-]*(_[A-Za-z0-9]+)?/) != nil,
                   name.wholeMatch(of: /[A-Za-z0-9._-]{1,100}/) != nil, name != ".", name != ".." else { return nil }
             self.owner = owner
             self.name = name

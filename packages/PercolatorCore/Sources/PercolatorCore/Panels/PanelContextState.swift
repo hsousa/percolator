@@ -8,12 +8,15 @@ enum PanelContextField: String, Sendable, CaseIterable {
     case sessions
     /// `context.tabs`: the current session's open tabs.
     case tabs
+    /// `context.workItems`: the host's live sessions on an issue, in every project (#1649).
+    case workItems
 
     /// The refresh event a panel reading this field reruns on.
     var event: PanelRefreshSpec.Event {
         switch self {
         case .sessions: .sessions
         case .tabs: .tabs
+        case .workItems: .workItems
         }
     }
 }
@@ -24,6 +27,8 @@ enum PanelContextState {
     static let maxSessions = 200
     /// At most this many tabs; past it `tabsTruncated` is true.
     static let maxTabs = 100
+    /// At most this many sessions on an issue (the most recently active); past it `workItemsTruncated` is true.
+    static let maxWorkItems = 200
 
     /// The non-archived `sessions` but the project's workspace (no session list shows it, ADR 0067), most recently active first (ties by id), at most `maxSessions`.
     static func sessions(_ sessions: [Session], current: SessionID?, in project: Project) -> (entries: [JSONValue], truncated: Bool) {
@@ -61,6 +66,23 @@ enum PanelContextState {
         ]
         if let branch = PanelService.branch(of: session) { entry["branch"] = .string(branch) }
         return entry
+    }
+
+    /// The `workItems` of `sessions` (`Sequence.onWorkItems`: the first entry with an issue is the session to show), at most
+    /// `maxWorkItems`.
+    static func workItems(_ sessions: some Sequence<Session>) -> (entries: [JSONValue], truncated: Bool) {
+        let live = sessions.onWorkItems
+        return (live.prefix(maxWorkItems).compactMap(workItem), live.count > maxWorkItems)
+    }
+
+    /// A session's `workItems` entry; nil without an issue or archived. Other projects' sessions are among them: nothing else
+    /// of the session goes in.
+    static func workItem(_ session: Session) -> JSONValue? {
+        guard session.status != .archived, let item = session.workItem else { return nil }
+        return .object([
+            "session": .string(session.id.description), "tracker": .string(item.tracker.rawValue), "reference": .string(item.reference),
+            "url": .string(item.url),
+        ])
     }
 
     /// The session's tabs in its layout, region by region (main, bottom, side) in their order, at most `maxTabs`. Which
@@ -127,5 +149,36 @@ struct PanelSessionsGiven: Sendable {
         guard digests[id] != digest else { return false }
         digests[id] = digest
         return true
+    }
+}
+
+/// What a tab's last run was given of the host's sessions on an issue (#1649), to tell its `workItems` event, as
+/// `PanelSessionsGiven` does for `sessions`. An entry alone counts: which session is the most recently active doesn't.
+struct PanelWorkItemsGiven: Sendable {
+    private var entries: [SessionID: (project: ProjectID, entry: JSONValue)]?
+
+    /// A run is about to read them: until `record`, every change counts.
+    mutating func reset() { entries = nil }
+
+    mutating func record(_ sessions: [Session]) {
+        entries = [:]
+        for session in sessions { entries?[session.id] = PanelContextState.workItem(session).map { (session.projectID, $0) } }
+    }
+
+    /// Notes that session `id` is now `session` (nil: gone); whether its entry differs from before.
+    mutating func changed(_ id: SessionID, to session: Session?) -> Bool {
+        guard let entries else { return true }
+        let entry = session.flatMap(PanelContextState.workItem)
+        guard entries[id]?.entry != entry else { return false }
+        self.entries?[id] = session.flatMap { session in entry.map { (session.projectID, $0) } }
+        return true
+    }
+
+    /// The project is gone, with its sessions; whether any was given.
+    mutating func removed(_ project: ProjectID) -> Bool {
+        guard let entries else { return true }
+        let kept = entries.filter { $0.value.project != project }
+        self.entries = kept
+        return kept.count != entries.count
     }
 }

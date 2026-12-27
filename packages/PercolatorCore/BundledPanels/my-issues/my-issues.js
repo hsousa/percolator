@@ -1,5 +1,5 @@
 // My issues: GitHub issues assigned to you, created by you or mentioning you across GitHub, or the session's own
-// repository's, read with the gh command. Rows open the issue, start a session on it, ask the session's agent about it
+// repository's, read with the gh command. Rows open the issue, start a session on it or show the one it has, ask the session's agent about it
 // or insert a reference; selecting a row loads the issue's body.
 //
 // Runs on Percolator's script runner (`percolator-panels`): `render(input)` gets the panel's stdin and returns the view
@@ -59,7 +59,9 @@ function render(input) {
   const fresh = cached && typeof cached.at === "number" && Date.now() - cached.at < LIST_FRESH_MS;
   // Only the filter text changed (the last run asked for the same list): it is filtered here, never fetched, however old.
   const sameList = percolator.cache.read(LAST_FILE) === key;
-  const listed = asked || (event.kind === "state" && (fresh || sameList)) ? cached : undefined;
+  // Only which issues have a session changed: the list is drawn again, however old.
+  const onlySessions = event.kind === "refresh" && Array.isArray(event.on) && event.on.length === 1 && event.on[0] === "workItems";
+  const listed = asked || onlySessions || (event.kind === "state" && (fresh || sameList)) ? cached : undefined;
   percolator.cache.write(LAST_FILE, key);
   const commands = [];
   if (!listed) {
@@ -111,7 +113,7 @@ function render(input) {
   }
   saveCache(DETAILS_FILE, "entries", details, MAX_CACHED_DETAILS);
   // Cached details of unchanged issues, while they fit: the rest load again when selected.
-  const matching = issues.filter((issue) => matches(issue, query.text));
+  const matching = issues.filter((issue) => matches(issue, query.text) && (!query.hasSession || sessionOn(issue, query)));
   let budget = DETAIL_BUDGET;
   for (const issue of matching) {
     const entry = details.entries[issue.id];
@@ -154,8 +156,26 @@ function readQuery(input) {
     state: STATES.some((s) => s.value === state.state) ? state.state : "open",
     label: typeof state.label === "string" && state.label !== "" ? state.label : null,
     text: typeof state.query === "string" && state.query.trim() !== "" ? state.query : null,
+    hasSession: state.hasSession === true,
+    sessions: sessionsByIssue(object(input.context).workItems),
     props: object(input.props),
   };
+}
+
+// The session to show for each issue, by the issue's address in lower case (GitHub ignores case; Percolator already made
+// the addresses canonical). Percolator lists live sessions only, most recently active first: the first of an issue is its.
+function sessionsByIssue(workItems) {
+  const sessions = new Map();
+  for (const entry of Array.isArray(workItems) ? workItems : []) {
+    const { url, session } = object(entry);
+    if (typeof url !== "string" || typeof session !== "string") continue;
+    if (!sessions.has(url.toLowerCase())) sessions.set(url.toLowerCase(), session);
+  }
+  return sessions;
+}
+
+function sessionOn(issue, query) {
+  return query.sessions.get(issue.url.toLowerCase());
 }
 
 function sortsFor(scope) {
@@ -279,13 +299,14 @@ function toolbar(query, labels) {
       options: [{ value: "", title: "All Labels" }, ...names.map((n) => ({ value: n, title: n }))] },
     { kind: "picker", id: "sort", title: "Sort", value: query.sort,
       options: sortsFor(query.scope).map((s) => ({ value: s.value, title: s.title })) },
+    { kind: "toggle", id: "hasSession", title: "With Session", symbol: "bubble.left.and.bubble.right", value: query.hasSession },
     { kind: "spacer" },
     { kind: "search", id: "query", placeholder: "Filter", ...(query.text ? { value: query.text } : {}) },
   ];
 }
 
 function emptyMessage(query) {
-  if (query.label || query.text) return "No issues match these filters.";
+  if (query.label || query.text || query.hasSession) return "No issues match these filters.";
   const state = query.state === "all" ? "" : `${query.state} `;
   return SCOPES.find((s) => s.value === query.scope).empty.replace("{state}", state);
 }
@@ -315,6 +336,7 @@ function row(issue, query, details) {
     actions: actions(issue, query),
   };
   const badges = issue.labels.slice(0, MAX_BADGES).map((l) => (tint(l.color) ? { text: l.name, tint: tint(l.color) } : { text: l.name }));
+  if (sessionOn(issue, query)) badges.unshift({ text: "Session", role: "info" });
   if (badges.length) result.badges = badges;
   const accessories = [];
   // The date the list is sorted by: created under Created, else updated.
@@ -333,9 +355,14 @@ function row(issue, query, details) {
 function actions(issue, query) {
   const prompt = typeof query.props.prompt === "string" && query.props.prompt !== "" ? query.props.prompt : DEFAULT_PROMPT;
   const ask = typeof query.props.askPrompt === "string" && query.props.askPrompt !== "" ? query.props.askPrompt : DEFAULT_ASK_PROMPT;
+  const session = sessionOn(issue, query);
   return [
     button("Open in Browser", "safari", { verb: "open.url", url: issue.url }),
-    button("Start Session", "plus.bubble", { verb: "session.create", remote: `https://${HOST}/${issue.repo}`, prompt: fill(prompt, issue), autoName: true }),
+    session
+      ? button("Show Session", "arrow.right.circle", { verb: "session.open", session })
+      : button("Start Session", "plus.bubble", {
+        verb: "session.create", remote: `https://${HOST}/${issue.repo}`, prompt: fill(prompt, issue), autoName: true, issue: issue.url,
+      }),
     button("Ask Agent", "bubble.left", { verb: "agent.prompt", text: fill(ask, issue) }),
     button("Insert Reference", "text.insert", { verb: "composer.insert", text: `${issue.repo}#${issue.number} ${issue.url}` }),
   ];

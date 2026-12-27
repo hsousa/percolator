@@ -431,6 +431,9 @@ public actor StateStore {
         lhs.createdAt == rhs.createdAt ? lhs.id.description < rhs.id.description : lhs.createdAt < rhs.createdAt
     }
 
+    /// Every project's live sessions on a work item (`Sequence.onWorkItems`).
+    var sessionsOnWorkItems: [Session] { sessionsByID.values.onWorkItems }
+
     public func sessions(in projectID: ProjectID) -> [Session] {
         sessionsByID.values.filter { $0.projectID == projectID }.sorted(by: Self.createdFirst)
     }

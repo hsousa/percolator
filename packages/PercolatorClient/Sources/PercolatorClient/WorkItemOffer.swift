@@ -10,9 +10,7 @@ public enum WorkItemOffer: Hashable, Sendable {
     /// count; several matches give the most recently active.
     public init?(_ item: WorkItem?, in session: Session?, among sessions: some Sequence<Session>) {
         guard let item, session?.workItem?.isSameItem(as: item) != true else { return nil }
-        let match = sessions
-            .filter { $0.status != .archived && $0.workItem?.isSameItem(as: item) == true }
-            .max { ($0.lastActivityAt, $1.id.description) < ($1.lastActivityAt, $0.id.description) }
+        let match = sessions.filter { $0.workItem?.isSameItem(as: item) == true }.onWorkItems.first
         self = match.map { .show(item, $0.id) } ?? .start(item)
     }
 

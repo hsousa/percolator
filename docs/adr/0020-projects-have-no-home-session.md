@@ -1,6 +1,6 @@
 # 0020. Projects have no home session
 
-- Status: Accepted
+- Status: Accepted; no project workspace and the client-side project page superseded by 0067
 - Issue: #703
 
 ## Context

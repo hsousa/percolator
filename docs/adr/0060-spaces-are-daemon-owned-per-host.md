@@ -1,6 +1,6 @@
 # 0060. Spaces are owned by the daemon, one set per host
 
-- Status: Accepted
+- Status: Accepted; the workspace per space superseded by 0067
 - Issue: #1578
 
 ## Context

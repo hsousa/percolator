@@ -23,6 +23,14 @@ import SwiftUI
         """#)
     }
 
+    /// A lazy column (#1654) needs ids of their own; the daemon lets a repeat without a detail through.
+    @Test func aCardIDRepeatedInAColumnDrawsOnce() throws {
+        let column = try PanelPresentationTests.decode(PanelColumn.self, #"""
+        {"id":"a","title":"A","cards":[{"id":"x","title":"1"},{"id":"y","title":"2"},{"id":"x","title":"3"}]}
+        """#)
+        #expect(PanelBoardRules.cardIDs(column) == ["x", "y"])
+    }
+
     @Test func gridColumnsFollowTheWidthAndNeverDropBelowOne() {
         let geometry = PanelGeometry.mac
         #expect(PanelGridRules.columns(width: 0, geometry: geometry) == 1)

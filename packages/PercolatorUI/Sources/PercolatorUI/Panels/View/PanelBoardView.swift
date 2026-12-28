@@ -163,7 +163,7 @@ struct PanelBoardView: View {
     /// `width` nil: the page's full width.
     private func columnView(_ column: PanelColumn, width: CGFloat?) -> some View {
         let count = PanelBoardRules.count(column)
-        let payloads = column.cards.map { PanelCardDrag(tab: tab, card: $0.id) }
+        let payloads = PanelBoardRules.cardIDs(column).map { PanelCardDrag(tab: tab, card: $0) }
         let cards = Dictionary(column.cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return VStack(alignment: .leading, spacing: geometry.cardSpacing) {
             VStack(alignment: .leading, spacing: Spacing.xs) {
@@ -187,7 +187,10 @@ struct PanelBoardView: View {
             if column.cards.isEmpty {
                 emptyDropArea(column)
             }
-            cardList(payloads, cards: cards, column: column.id)
+            // Lazy (#1654): SwiftUI updates every card built on each scrolled frame.
+            LazyVStack(alignment: .leading, spacing: geometry.cardSpacing) {
+                cardList(payloads, cards: cards, column: column.id)
+            }
         }
         .frame(width: width, alignment: .topLeading)
         .frame(maxWidth: width == nil ? .infinity : nil, alignment: .topLeading)

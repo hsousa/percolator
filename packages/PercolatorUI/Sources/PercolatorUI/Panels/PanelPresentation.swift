@@ -338,14 +338,30 @@ public enum PanelListRules {
         row.body?.isEmpty == false ? .stacked : geometry.rowLayout(width: width)
     }
 
-    /// How many badges a row tries to draw whole, most first; the first count that fits its line wins and "+N" takes the
-    /// rest. Without a subtitle one badge always draws (a bare "+N" says nothing). `width` bounds the tries: no more
-    /// badges than could ever fit, however many the program sent.
-    public static func badgeFolds(count: Int, hasSubtitle: Bool, width: CGFloat, geometry: PanelGeometry) -> [Int] {
-        guard count > 0 else { return [] }
+    /// The most badges that could ever fit a line, however many the program sent: a row builds no more. Always one.
+    public static func badgeLimit(count: Int, width: CGFloat, geometry: PanelGeometry) -> Int {
         let narrowest = geometry.badgeHorizontalPadding * 2 + Spacing.xs
-        let most = min(count, max(1, Int(width / narrowest)))
-        return Array(((hasSubtitle ? 0 : 1)...most).reversed())
+        return min(count, max(1, Int(width / narrowest)))
+    }
+
+    /// How many badges a row draws whole, most first: the first count that fits its line wins and "+N" takes the rest
+    /// (`overflow(shown)`: that badge's width). A subtitle keeps `subtitleMinWidth`, or its own width when shorter;
+    /// without one, one badge always draws (a bare "+N" says nothing). `badges`: the widths up to `badgeLimit`.
+    static func badgesShown(
+        of count: Int, badges: [CGFloat], overflow: (Int) -> CGFloat, subtitle: CGFloat?, width: CGFloat, geometry: PanelGeometry
+    ) -> Int {
+        let least = subtitle.map { min($0, geometry.subtitleMinWidth) + Spacing.s } ?? 0
+        let fewest = subtitle == nil ? 1 : 0
+        var shown = min(count, badges.count)
+        // Rounding: a line given exactly its own width fits.
+        while shown > fewest, least + badgesWidth(badges, shown: shown, of: count, overflow: overflow) > width + 0.01 { shown -= 1 }
+        return shown
+    }
+
+    /// The width of a line's first `shown` badges and its "+N".
+    static func badgesWidth(_ badges: [CGFloat], shown: Int, of count: Int, overflow: (Int) -> CGFloat) -> CGFloat {
+        let drawn = badges.prefix(shown) + (shown < count ? [overflow(shown)] : [])
+        return drawn.reduce(0, +) + Spacing.xs * CGFloat(max(0, drawn.count - 1))
     }
 
     /// A stacked row's first-line date accessory and the rest (spec "Layout by row width").

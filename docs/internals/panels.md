@@ -494,8 +494,9 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   the action mark stays trailing, centred.
 - Subtitle line (#1658, `PanelSubtitleLine`): the subtitle, then the badges right after it, never beside the title;
   without a subtitle, the badges alone. The subtitle shortens to `subtitleMinWidth`, then badges fold into `+N` from the
-  end (`PanelListRules.badgeFolds`, bounded by the row's width). Badges never truncate, but one alone on its line that is
-  wider than it.
+  end (`PanelListRules.badgesShown`; built up to `badgeLimit`, bounded by the row's width). Badges never truncate, but one
+  alone on its line that is wider than it. One `Layout` measures each badge once and stands the undrawn ones far past the clipped
+  end (clipping doesn't stop their tooltips); never a `ViewThatFits` over the folds (#1654: a line per fold tried, half a scrolled row's cost).
 - Truncation order as width shrinks, either layout: subtitle, then badges fold; the title only on its own
   line. The icon and accessories never shrink; a
   text accessory stops at `accessoryTextMaxWidth`.
@@ -620,7 +621,7 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
 
 - Columns side by side (Mac `boardColumnWidth`, `boardColumnSpacing`, scrolling sideways); each: an accent bar
   (`columnAccentHeight`, the column tint's accent), title + card count, `limit` shown as "3/2" in `attention` when over,
-  cards stacked (`cardSpacing`). Empty column: `emptyText` in secondary in a dashed drop area.
+  cards stacked (`cardSpacing`) in a `LazyVStack` (#1654: SwiftUI updates every built card on each scrolled frame). Empty column: `emptyText` in secondary in a dashed drop area.
 - Card: like a tile but full column width, `cardPadding`, `cardCornerRadius`: icon, title (three lines), subtitle,
   badges, accessories.
 - Detail (234, #1566): a card takes `detail`/`lazyDetail` as a row (the `detail` event's `row` is the card's id; a grid
@@ -629,7 +630,8 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   returns to the same page and card). Space hides and shows it. Selection and detail survive a move (both go by card id).
   The board's keys sit on the board alone, never on the detail beside it (its form types). `PanelClosedDetail`: a click
   on the card or another selection opens a detail Space closed; where details push, arrows only select (Space or a tap
-  opens) and Back gives the board its keys again. A repeated card id fails the run when one of the cards has a detail.
+  opens) and Back gives the board its keys again. A repeated card id fails the run when one of the cards has a detail;
+  without one, a repeat in the same column draws once.
 - Moving: drag a card onto a column (or between cards) sends the board's `move` callback with card, from, to and index;
   the card moves at once and snaps back if the run fails. `droppable: false` columns refuse drops (the card stays; a lock in the header).
   Keyboard: arrows between cards, ⌥⌘←/→ move to the next droppable column; every card has "Move to…" in its menu.

@@ -44,7 +44,7 @@ public struct PanelGeometry: Equatable, Sendable {
     public var badgeVerticalPadding: CGFloat
     /// The least a row's subtitle shortens to before a badge folds (its own width when shorter).
     public var subtitleMinWidth: CGFloat = 80
-    /// Badges a tile or card draws before a "+N" badge takes the rest (a row's fold by width: `PanelListRules.badgeFolds`).
+    /// Badges a tile or card draws before a "+N" badge takes the rest (a row's fold by width: `PanelListRules.badgesShown`).
     public var maxBadges: Int
     /// The widest a text accessory draws before it truncates; the other kinds always draw whole.
     public var accessoryTextMaxWidth: CGFloat

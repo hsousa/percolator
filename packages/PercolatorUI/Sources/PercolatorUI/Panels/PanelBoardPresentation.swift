@@ -52,6 +52,12 @@ public enum PanelBoardRules {
         }
     }
 
+    /// The ids a column draws, in order: a repeated one once (its first card), as a lazy stack needs each child's own.
+    static func cardIDs(_ column: PanelColumn) -> [String] {
+        var seen: Set<String> = []
+        return column.cards.map(\.id).filter { seen.insert($0).inserted }
+    }
+
     /// "3", or "3/2" with a limit; `over` when past it (drawn in `attention`).
     public static func count(_ column: PanelColumn) -> (text: String, over: Bool) {
         guard let limit = column.limit else { return ("\(column.cards.count)", false) }

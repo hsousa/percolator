@@ -156,6 +156,8 @@ struct PanelBadges: View {
 }
 
 /// A row's subtitle, then its badges (#1658): the subtitle shortens to `subtitleMinWidth`, then badges fold into "+N".
+/// Every badge is built and measured once (#1654): a `ViewThatFits` over the folds built a line per fold tried, half a
+/// row's cost as it scrolls into view.
 struct PanelSubtitleLine: View {
     let subtitle: String?
     let badges: [PanelBadge]
@@ -168,48 +170,98 @@ struct PanelSubtitleLine: View {
         if badges.isEmpty {
             subtitleText
         } else {
-            ViewThatFits(in: .horizontal) {
-                ForEach(PanelListRules.badgeFolds(count: badges.count, hasSubtitle: text != nil, width: rowWidth, geometry: geometry), id: \.self) { line(shown: $0) }
+            let limit = PanelListRules.badgeLimit(count: badges.count, width: rowWidth, geometry: geometry)
+            let fewest = text == nil ? 1 : 0
+            PanelBadgeLine(hasSubtitle: text != nil, count: badges.count, built: limit, geometry: geometry) {
+                subtitleText
+                // Hidden from accessibility: the row's own label reads them, drawn or not.
+                ForEach(0..<limit, id: \.self) { PanelBadgeView(badges[$0]).accessibilityHidden(true) }
+                // The "+N" of every fold: which one draws is known only once the line has its width.
+                ForEach(fewest..<max(fewest, min(limit + 1, badges.count)), id: \.self) { shown in
+                    PanelBadgeView(overflow: badges.count - shown, help: PanelText.overflowHelp(badges, shown: shown))
+                        .accessibilityHidden(true)
+                }
             }
+            // The badges it doesn't draw stand far past its end: clipping hides them but not their tooltips.
+            .clipped()
         }
     }
 
     @ViewBuilder private var subtitleText: some View {
         if let text { Text(text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
     }
-
-    private func line(shown: Int) -> some View {
-        // Alone on the line, the last badge left truncates rather than run past the edge.
-        let truncates = text == nil && shown == 1
-        return HStack(spacing: Spacing.s) {
-            if text != nil { PanelShorteningWidth(idealMaxWidth: geometry.subtitleMinWidth) { subtitleText } }
-            HStack(spacing: Spacing.xs) {
-                ForEach(Array(badges.prefix(shown).enumerated()), id: \.offset) { _, badge in
-                    PanelBadgeView(badge).fixedSize(horizontal: !truncates, vertical: false)
-                }
-                if shown < badges.count {
-                    PanelBadgeView(overflow: badges.count - shown, help: PanelText.overflowHelp(badges, shown: shown))
-                        .fixedSize()
-                        .layoutPriority(1)
-                }
-            }
-            .layoutPriority(1)
-        }
-    }
 }
 
-/// Its child at its own width or what it is offered, asking for no more than `idealMaxWidth` when measured for fit.
-private struct PanelShorteningWidth: Layout {
-    var idealMaxWidth: CGFloat
+/// `PanelSubtitleLine`'s layout: [subtitle] the `built` first badges, then a "+N" for each fold from the fewest shown.
+private struct PanelBadgeLine: Layout {
+    var hasSubtitle: Bool
+    /// All the row's badges, also those past `built`.
+    var count: Int
+    var built: Int
+    var geometry: PanelGeometry
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard let child = subviews.first else { return .zero }
-        let width = min(child.sizeThatFits(.unspecified).width, proposal.width ?? idealMaxWidth)
-        return CGSize(width: width, height: child.sizeThatFits(ProposedViewSize(width: width, height: nil)).height)
+    /// Past any window's edge: a pointer never reaches an undrawn badge.
+    private static let undrawnOffset: CGFloat = 100_000
+
+    /// The subviews' own sizes.
+    struct Cache {
+        var subtitle: CGFloat?
+        var badges: [CGFloat]
+        var overflow: [CGFloat]
+        var height: CGFloat
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    private var firstBadge: Int { hasSubtitle ? 1 : 0 }
+    private var fewest: Int { hasSubtitle ? 0 : 1 }
+
+    func makeCache(subviews: Subviews) -> Cache {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let widths = sizes.map(\.width)
+        return Cache(
+            subtitle: hasSubtitle ? widths.first : nil,
+            badges: Array(widths.dropFirst(firstBadge).prefix(built)),
+            overflow: Array(widths.dropFirst(firstBadge + built)),
+            height: sizes.map(\.height).max() ?? 0)
+    }
+
+    private func line(width: CGFloat, _ cache: Cache) -> (shown: Int, badges: CGFloat) {
+        let overflow = { (shown: Int) in cache.overflow[shown - fewest] }
+        let shown = PanelListRules.badgesShown(
+            of: count, badges: cache.badges, overflow: overflow, subtitle: cache.subtitle, width: width, geometry: geometry)
+        return (shown, PanelListRules.badgesWidth(cache.badges, shown: shown, of: count, overflow: overflow))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        let width = proposal.width ?? .infinity
+        let own = (cache.subtitle.map { $0 + Spacing.s } ?? 0) + line(width: width, cache).badges
+        return CGSize(width: min(own, width), height: cache.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        let (shown, badges) = line(width: bounds.width, cache)
+        var x = bounds.minX
+        func place(_ index: Int, width: CGFloat) {
+            subviews[index].place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: width, height: nil))
+            x += width
+        }
+        if let subtitle = cache.subtitle {
+            place(0, width: max(0, min(subtitle, bounds.width - Spacing.s - badges)))
+            x += Spacing.s
+        }
+        for index in 0..<shown {
+            // Alone on the line, the last badge left truncates rather than run past the edge.
+            let room = !hasSubtitle && shown == 1 ? max(0, bounds.width - (badges - cache.badges[0])) : .infinity
+            let whole = cache.badges[index] <= room
+            // Truncated text is narrower than the room it was given: "+N" follows it.
+            place(firstBadge + index, width: whole
+                ? cache.badges[index] : subviews[firstBadge + index].sizeThatFits(ProposedViewSize(width: room, height: nil)).width)
+            x += Spacing.xs
+        }
+        let drawnOverflow = shown < count ? shown - fewest : nil
+        if let drawnOverflow { place(firstBadge + built + drawnOverflow, width: cache.overflow[drawnOverflow]) }
+        for index in subviews.indices where index >= firstBadge + shown && index != drawnOverflow.map({ firstBadge + built + $0 }) {
+            subviews[index].place(at: CGPoint(x: bounds.maxX + Self.undrawnOffset, y: bounds.midY), anchor: .leading, proposal: .unspecified)
+        }
     }
 }
 

@@ -40,17 +40,33 @@ import Testing
         #expect(geometry.visibleBadges(max + 5) == (max - 1, 6))
     }
 
-    /// A row tries every badge first, then fewer; one stays without a subtitle; a flood of badges is bounded by the width.
-    @Test(arguments: [PanelGeometry.mac, .touch]) func aRowsBadgesFoldFromAllToNone(geometry: PanelGeometry) {
-        func folds(_ count: Int, subtitle: Bool, width: CGFloat = 640) -> [Int] {
-            PanelListRules.badgeFolds(count: count, hasSubtitle: subtitle, width: width, geometry: geometry)
+    /// A row draws every badge that fits, then folds from the end; one stays without a subtitle.
+    @Test(arguments: [PanelGeometry.mac, .touch]) func aRowsBadgesFoldAtTheExactWidth(geometry: PanelGeometry) {
+        func shown(_ badges: [CGFloat], of count: Int? = nil, subtitle: CGFloat?, width: CGFloat) -> Int {
+            PanelListRules.badgesShown(of: count ?? badges.count, badges: badges, overflow: { _ in 20 }, subtitle: subtitle, width: width, geometry: geometry)
         }
-        #expect(folds(0, subtitle: true).isEmpty)
-        #expect(folds(0, subtitle: false).isEmpty)
-        #expect(folds(5, subtitle: true) == [5, 4, 3, 2, 1, 0])
-        #expect(folds(3, subtitle: false) == [3, 2, 1])
-        #expect(folds(10_000, subtitle: true).count < 50)
-        #expect(folds(4, subtitle: false, width: 0) == [1], "a list not measured yet")
+        let three: [CGFloat] = [50, 50, 50]
+        let all = 150 + 2 * Spacing.xs
+        #expect(shown(three, subtitle: nil, width: all) == 3)
+        #expect(shown(three, subtitle: nil, width: all - 1) == 2)
+        #expect(shown(three, subtitle: nil, width: 0) == 1, "never a bare +N")
+        // A long subtitle keeps its least width, a short one its own.
+        let least = geometry.subtitleMinWidth + Spacing.s
+        #expect(shown(three, subtitle: 500, width: least + all) == 3)
+        #expect(shown(three, subtitle: 500, width: least + all - 1) == 2)
+        #expect(shown(three, subtitle: 30, width: 30 + Spacing.s + all) == 3)
+        #expect(shown(three, subtitle: 500, width: least + 50 + Spacing.xs + 20) == 1)
+        #expect(shown(three, subtitle: 500, width: least + 50 + Spacing.xs + 19) == 0)
+        // Badges the row didn't build always leave room for "+N".
+        #expect(shown(three, of: 9, subtitle: nil, width: all) == 2)
+        #expect(shown(three, of: 9, subtitle: nil, width: all + Spacing.xs + 20) == 3)
+    }
+
+    /// A flood of badges is bounded by the width.
+    @Test(arguments: [PanelGeometry.mac, .touch]) func aRowBuildsNoMoreBadgesThanCouldFit(geometry: PanelGeometry) {
+        #expect(PanelListRules.badgeLimit(count: 3, width: 640, geometry: geometry) == 3)
+        #expect(PanelListRules.badgeLimit(count: 10_000, width: 640, geometry: geometry) < 50)
+        #expect(PanelListRules.badgeLimit(count: 4, width: 0, geometry: geometry) == 1, "a list not measured yet")
     }
 
     /// Panels and the transcript share the base tokens (#1438): the Mac icon slot is the transcript's mark slot, and

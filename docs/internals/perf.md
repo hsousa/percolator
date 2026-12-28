@@ -34,6 +34,13 @@
 - Two sessions of 120 changed files (12-380 changed lines), optimized dev build, M5 Pro, before and after alternated; idle 3 runs, one busy loop per core 2 runs. Stall = how late the main thread answers a ping sent every ms from another thread. Worst stall of a switch, median of 10: idle 405-547 to 108-116 ms, load 419-457 to 103-107 ms. Worst stall in 1200 scroll steps of 40 pt / 8 ms: idle 318-479 to 20-29 ms, load 325-357 to 18-25 ms.
 - What is left: a scrolled block costs one frame of ~10-15 ms at that speed (~190 in 12 s); a switch between sessions whose diff never loaded still stalls 36-66 ms (the workspace, not the cards).
 
+## Panel lists, boards, grids (Mac, #1654)
+
+- The components, not `List` nor the panel's data. List: `PanelSubtitleLine` picked its fold with `ViewThatFits`, a whole line per fold tried: about 45 % of a row's cost as it came into view; no other part (date, count, icon, actions) showed above the noise. Board: columns weren't lazy, so SwiftUI updated all 400 cards on every scrolled frame. Now one `Layout` measuring each badge once, and a `LazyVStack` per column.
+- App: 400 items (0-5 badges, count, date, icon, three actions), optimized dev build, 1461 x 993 pt panel, 2500 pt/s for 8 s on a 120 Hz screen, before and after alternated, three runs each, the Mac busy with other builds (load average 14-740): list 69-80 to 83-97 frames/s, main-thread CPU p95 18.6-27.7 to 13.0-13.5 ms a frame, frames over 16.7 ms 63-125 to 11-32; board 15-16 to 56-66 frames/s, p50 60-66 to 14-17 ms. Grid, unchanged (already lazy): 58-76 frames/s, p50 12-15 ms.
+- What is left on boards and grids is spread out: building the tiles that come into view, SwiftUI's hover hit test and the window's structural regions after each scroll.
+- `PanelScrollBenchmark` (opt-in, off-screen, CPU per frame) splits a row's cost by part; it misses the window's own work.
+
 ## Load (`PerfLoad`, UI test Support)
 
 - One zsh busy loop per active core (default priority) that ends when the test runner's pid is gone (a runner killed by a failed assertion skips teardown), started after the build below produces its first `.o`; also stopped by a teardown block.

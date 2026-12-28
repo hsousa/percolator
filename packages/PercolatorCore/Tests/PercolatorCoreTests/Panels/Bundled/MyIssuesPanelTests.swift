@@ -557,41 +557,50 @@ import Testing
         #expect(row["detail"]?["kind"] == .string("error"))
     }
 
-    @Test func aFetchedDetailSurvivesARefreshUntilTheIssueChanges() async throws {
+    /// Setting an issue field leaves the issue's `updatedAt` as it was: a detail is kept only until its list is fetched again.
+    @Test func aFetchedDetailIsKeptUntilTheNextRefresh() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let gh = FakeCommands([(["search", "issues"], .json(Self.searchJSON)), (["issue", "view"], .json(Self.viewJSON))])
         let event: JSONValue = .object(["kind": .string("detail"), "row": .string("me/app#42")])
-        _ = try render(PrintedTree.input(event: event), gh, cache: temp.url)
+        func first(_ event: JSONValue, _ gh: FakeCommands) throws -> JSONValue? {
+            try PrintedTree.rows(render(PrintedTree.input(event: event), gh, cache: temp.url)).first
+        }
+        let offline = FakeCommands(fallback: .failed("no network"))
+        let state: JSONValue = .object(["kind": .string("state")])
+        let refresh: JSONValue = .object(["kind": .string("refresh")])
+        _ = try first(event, gh)
+        #expect(try first(state, offline)?["detail"]?["text"] == .string("Tapping Sign In does nothing."))
+        #expect(offline.calls.isEmpty)
+        // A refresh that failed keeps its list, and the details with it.
+        #expect(try first(refresh, offline)?["detail"] != nil)
 
-        let refresh = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
-        let again = try render(PrintedTree.input(event: .object(["kind": .string("refresh")])), refresh, cache: temp.url)
-        #expect(PrintedTree.rows(again).first?["detail"]?["text"] == .string("Tapping Sign In does nothing."))
-        #expect(!refresh.calls.contains { $0.starts(with: ["issue", "view"]) })
-
-        let updated = Self.searchJSON.replacingOccurrences(of: "2026-12-18T09:30:00Z", with: "2026-12-19T09:30:00Z")
-        let changed = try render(PrintedTree.input(event: .object(["kind": .string("refresh")])), FakeCommands([(["search", "issues"], .json(updated))]), cache: temp.url)
-        #expect(PrintedTree.rows(changed).first?["detail"] == nil)
-        #expect(PrintedTree.rows(changed).first?["lazyDetail"] == .bool(true))
+        let list = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
+        let refreshed = try first(refresh, list)
+        #expect(refreshed?["detail"] == nil && refreshed?["lazyDetail"] == .bool(true))
+        #expect(try first(state, offline)?["detail"] == nil)
+        // Loaded again, it is kept again.
+        #expect(try first(event, gh)?["detail"] != nil)
+        #expect(try first(state, offline)?["detail"] != nil)
     }
 
-    /// #1659: a detail an earlier version kept (no `markdown`) draws as Markdown too.
-    @Test func aDetailKeptBeforeMarkdownIsMarkdownToo() async throws {
+    /// A detail an earlier version kept has no comments: it loads again.
+    @Test func aDetailKeptByAnEarlierVersionLoadsAgain() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let gh = FakeCommands([(["search", "issues"], .json(Self.searchJSON)), (["issue", "view"], .json(Self.viewJSON))])
         let event: JSONValue = .object(["kind": .string("detail"), "row": .string("me/app#42")])
         _ = try render(PrintedTree.input(event: event), gh, cache: temp.url)
         let file = temp.url.appending(path: "details.json")
-        let kept = try String(contentsOf: file, encoding: .utf8).replacing(#/,"markdown":true/#, with: "")
-        #expect(!kept.contains("markdown"))
+        let text = try String(contentsOf: file, encoding: .utf8)
+        let kept = text.replacing(#/"version":\d+,/#, with: "")
+        #expect(kept != text)
         try Data(kept.utf8).write(to: file)
 
         let refresh = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
-        let again = try render(PrintedTree.input(event: .object(["kind": .string("refresh")])), refresh, cache: temp.url)
-        let detail = try #require(PrintedTree.rows(again).first?["detail"])
-        #expect(detail["text"] == .string("Tapping Sign In does nothing."))
-        #expect(detail["markdown"] == .bool(true))
+        let again = try render(PrintedTree.input(event: .object(["kind": .string("state")])), refresh, cache: temp.url)
+        #expect(PrintedTree.rows(again).first?["detail"] == nil)
+        #expect(PrintedTree.rows(again).first?["lazyDetail"] == .bool(true))
     }
 
     @Test func selectingARowReusesTheListedIssuesInsteadOfSearchingAgain() async throws {
@@ -601,7 +610,7 @@ import Testing
         let gh = FakeCommands([(["issue", "view"], .json(Self.viewJSON))], fallback: .failed("API rate limit exceeded"))
         let event: JSONValue = .object(["kind": .string("detail"), "row": .string("me/app#42")])
         let tree = try render(PrintedTree.input(event: event), gh, cache: temp.url)
-        #expect(gh.calls.map { Array($0.prefix(2)) } == [["issue", "view"]])
+        #expect(gh.calls.map { Array($0.prefix(2)) } == [["issue", "view"], ["api", "graphql"], ["api", "graphql"]])
         #expect(PrintedTree.rows(tree).count == 2)
         #expect(PrintedTree.rows(tree).first?["detail"]?["text"] == .string("Tapping Sign In does nothing."))
         // Another query's list is never reused for it.
@@ -619,7 +628,7 @@ import Testing
         // Another tab, another scope: none of those rows.
         _ = try render(PrintedTree.input(state: ["scope": .string("repo")], repo: Self.repo),
                          FakeCommands([(["issue", "list"], .json("[]")), (["label", "list"], .json("[]"))]), cache: temp.url)
-        let again = try render(PrintedTree.input(event: .object(["kind": .string("refresh")])),
+        let again = try render(PrintedTree.input(event: .object(["kind": .string("state")])),
                                  FakeCommands([(["search", "issues"], .json(Self.searchJSON))]), cache: temp.url)
         #expect(PrintedTree.rows(again).first?["detail"]?["text"] == .string("Tapping Sign In does nothing."))
     }
@@ -654,7 +663,7 @@ import Testing
         let custom: [String: JSONValue] = ["prompt": .string("Fix {repo}#{n}"), "askPrompt": .string("Explain {n}")]
         _ = try render(PrintedTree.input(event: event, props: custom),
                        FakeCommands([(["search", "issues"], .json(Self.searchJSON)), (["issue", "view"], .json(Self.viewJSON))]), cache: temp.url)
-        let other = try render(PrintedTree.input(event: .object(["kind": .string("refresh")])),
+        let other = try render(PrintedTree.input(event: .object(["kind": .string("state")])),
                                FakeCommands([(["search", "issues"], .json(Self.searchJSON))]), cache: temp.url)
         let detail = try #require(PrintedTree.rows(other).first?["detail"])
         #expect(detail["text"] == .string("Tapping Sign In does nothing."))

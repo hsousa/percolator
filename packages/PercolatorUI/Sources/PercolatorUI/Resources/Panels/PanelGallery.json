@@ -255,6 +255,32 @@
       }
     },
     {
+      "id": "detail-sections",
+      "title": "Detail with sections",
+      "covers": [ "detail.sections" ],
+      "tree": {
+        "panelAPI": 1,
+        "body": {
+          "kind": "detail", "title": "Keep the scroll position", "subtitle": "me/app#1420",
+          "fields": [ { "label": "State", "value": "In review", "role": "info" } ],
+          "text": "Restores the list's offset after a refresh.",
+          "sections": [
+            { "id": "reviews", "title": "Reviews", "note": "3 earlier reviews aren't shown.", "entries": [
+              { "id": "r1", "title": "kim", "date": "2026-12-15T08:00:00.000Z", "badges": [ { "text": "Changes requested", "role": "attention" } ],
+                "markdown": true, "text": "The offset is lost when the list is **shorter** than before:\n\n```swift\noffset = min(offset, max)\n```\n\nSee [the report](https://example.com/issues/1412)." },
+              { "id": "r2", "title": "sam", "date": "2026-12-16T10:30:00.000Z", "badges": [ { "text": "Approved", "role": "success" } ], "text": "Works for me." }
+            ] },
+            { "id": "checks", "title": "Checks", "entries": [
+              { "id": "c1", "title": "Build", "icon": { "symbol": "checkmark.circle", "role": "success" } },
+              { "id": "c2", "title": "Unit tests on the oldest supported system, in debug and release", "icon": { "symbol": "xmark.circle", "role": "error" },
+                "date": "2026-12-16T10:41:00.000Z", "monospaced": true, "text": "ListTests.swift:42: Expectation failed: (offset → 0) == 120" }
+            ] },
+            { "id": "deploys", "title": "Deploys", "note": "Couldn't load the deploys.", "entries": [] }
+          ]
+        }
+      }
+    },
+    {
       "id": "form",
       "title": "Form",
       "covers": [ "form.text", "form.textarea", "form.picker", "form.segmented", "form.toggle", "form.required", "form.error",

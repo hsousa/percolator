@@ -512,7 +512,19 @@ import PercolatorProtocol
         #expect(await rig.f.store.session(rig.session.id)?.browserTabs?.map(\.url) == ["https://example.com/docs"])
     }
 
-    @Test(arguments: [#","text":"[docs](https://example.com/docs)""#, #","markdown":true"#, #","text":"","markdown":true"#])
+    /// #1661: an entry's Markdown has links too, whatever the detail's own text is.
+    @Test func aLinkInASectionsEntryOpensABrowserTab() async throws {
+        let entry = #"{"id":"e","title":"kim","text":"[docs](https://example.com/docs)","markdown":true}"#
+        let (rig, tab) = try await Self.opened(Self.detailTree(#","text":"plain","sections":[{"id":"s","entries":[\#(entry)]}]"#))
+        defer { rig.f.temp.remove() }
+        #expect(try effect(await act(rig, tab, .link(url: "https://example.com/docs"))) == nil)
+        #expect(await rig.f.store.session(rig.session.id)?.browserTabs?.map(\.url) == ["https://example.com/docs"])
+    }
+
+    @Test(arguments: [
+        #","text":"[docs](https://example.com/docs)""#, #","markdown":true"#, #","text":"","markdown":true"#,
+        #","sections":[{"id":"s","entries":[{"id":"e","title":"E","text":"[docs](https://example.com/docs)"},{"id":"f","title":"F","markdown":true}]}]"#,
+    ])
     func aLinkWithoutMarkdownTextInTheTreeIsRefused(fields: String) async throws {
         let (rig, tab) = try await Self.opened(Self.detailTree(fields))
         defer { rig.f.temp.remove() }

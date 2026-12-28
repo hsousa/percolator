@@ -59,6 +59,13 @@
 - AppKit reference: recycled layer-backed cells drawing the same item once into a bitmap, no interaction. M instructions per item with CoreText / with `NSAttributedString` / drawing nothing: list 15.7 / 20.5 / 13.6, grid 12.6 / 18.2 / 8.4, board 21.2 / 26.5 / 14.0. A frame where nothing comes into view: 0.9, SwiftUI 2.0-3.0. Cells no cheaper than the drawn SwiftUI ones: a rewrite would gain 1-2 M a frame at most.
 - What is left: a grid's tiles come into view a whole line at once, and a board's cards of all columns nearly so, so their p95 frame holds 4 to 7 of them.
 
+### A detail's sections (#1661)
+
+- `PanelScrollBenchmark/scrollingADetailsSections` (off-screen, 640 pt wide, 20 pt a frame, main-thread CPU), entries all built at once against
+  a `LazyVStack`. 30 Markdown comments: opening 178 to 32-37 ms, p95 frame 3.7-4.0 to 9.1-9.6 ms, worst 6.6 to 21 ms (31 ms the first time, before their Markdown is parsed). 400 entries without text: opening
+  155-160 to 18-19 ms, median frame 9.2 to 1.7 M instructions, p95 3.3-3.8 to 2.7-3.2 ms.
+- So up to 30 entries are built at once, more lazily (`PanelListRules.buildsLazily`). One drawing per entry doesn't fit: its text wraps, is selectable and has links.
+
 ## Load (`PerfLoad`, UI test Support)
 
 - One zsh busy loop per active core (default priority) that ends when the test runner's pid is gone (a runner killed by a failed assertion skips teardown), started after the build below produces its first `.o`; also stopped by a teardown block.

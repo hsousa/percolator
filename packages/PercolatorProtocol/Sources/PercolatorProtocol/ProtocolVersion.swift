@@ -417,7 +417,9 @@ public enum ProtocolVersion {
     /// 254: hidden browser tabs sleep (#1666, ADR 0070): `BrowserTab.asleep` (live) and `keepAwake`, both optional,
     ///      `browser.setKeepAwake` -> `accepted`, `browser.sleepPicture` -> `browserSleepPicture` (both person only),
     ///      `browser.sleepTabs` as `HostSettingKey` and `HostSettings.browserSleepTabs` (optional)
-    public static let current = 254
+    /// 255: sections in a panel's detail (#1661): `PanelDetail.sections` (`PanelDetailSection` of `PanelDetailEntry`), optional,
+    ///      malformed reads nil (an older app shows the detail without them)
+    public static let current = 255
     /// The first version whose hidden browser tabs sleep (#1666).
     public static let browserSleep = 254
     /// The first version whose simulator tabs take notes (#1648).

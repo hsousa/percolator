@@ -334,7 +334,8 @@ import PercolatorProtocol
             "action": codec(PanelAction.self), "option": codec(PanelOption.self), "section": codec(PanelSection.self),
             "row": codec(PanelRow.self), "check": codec(PanelCheck.self), "field": codec(PanelField.self),
             "cancel": codec(PanelCancel.self), "input": codec(PanelFormField.self), "tile": codec(PanelTile.self),
-            "column": codec(PanelColumn.self), "sheetForm": codec(PanelForm.self),
+            "column": codec(PanelColumn.self), "detailSection": codec(PanelDetailSection.self), "detailEntry": codec(PanelDetailEntry.self),
+            "sheetForm": codec(PanelForm.self),
         ]
         for kind in ["segmented", "picker", "search", "toggle", "button", "spacer"] { codecs["toolbar.\(kind)"] = codec(PanelToolbarItem.self) }
         for kind in PanelSchema.nodeKinds { codecs[kind] = codec(PanelNode.self) }

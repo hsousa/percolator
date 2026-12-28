@@ -33,10 +33,15 @@ final class FakeCommands: ScriptCommands {
     private let answers: [(prefix: [String], answer: GhAnswer)]
     private let fallback: GhAnswer
     private let project: FakeProject?
+    private let issue: FakeIssue
     private let recorded = Mutex<[ScriptCommand]>([])
 
-    /// `project` answers the GraphQL calls no prefix matches.
-    init(_ answers: [(prefix: [String], answer: GhAnswer)] = [], project: FakeProject? = nil, fallback: GhAnswer = .json("[]")) {
+    /// `issue` and `project` answer the GraphQL calls no prefix matches.
+    init(
+        _ answers: [(prefix: [String], answer: GhAnswer)] = [], project: FakeProject? = nil, issue: FakeIssue = FakeIssue(),
+        fallback: GhAnswer = .json("[]")
+    ) {
+        self.issue = issue
         self.answers = answers
         self.project = project
         self.fallback = fallback
@@ -50,7 +55,7 @@ final class FakeCommands: ScriptCommands {
         return requests.map { request in
             guard request.arguments.first == "gh" else { return ScriptCommandResult(status: 127) }
             let arguments = Array(request.arguments.dropFirst())
-            return (answers.first { arguments.starts(with: $0.prefix) }?.answer ?? project?.answer(arguments) ?? fallback).result
+            return (answers.first { arguments.starts(with: $0.prefix) }?.answer ?? issue.answer(arguments) ?? project?.answer(arguments) ?? fallback).result
         }
     }
 }

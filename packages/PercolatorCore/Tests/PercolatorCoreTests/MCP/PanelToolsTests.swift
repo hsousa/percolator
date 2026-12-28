@@ -300,6 +300,16 @@ import PercolatorProtocol
         #expect(PanelOutline.lines(others) == [
             "panelAPI 1", "board (move callback \"mv\")", "  column \"c\" \"Todo\" (1 card)", "    card \"k\" \"K\"",
         ])
+        // #1661: a detail's sections.
+        let sections = try Self.tree(#"""
+        {"panelAPI":1,"body":{"kind":"detail","text":"body","sections":[{"id":"c","title":"Comments","note":"2 more.","entries":[
+          {"id":"1","title":"kim","date":"2026-12-05T12:00:00Z","badges":[{"text":"Approved","role":"success"}],"text":"Hi\nthere"}]},
+          {"id":"n","entries":[]}]}}
+        """#)
+        #expect(PanelOutline.lines(sections) == [
+            "panelAPI 1", "detail", "  text \"body\"", "  section \"c\" \"Comments\"", "    note \"2 more.\"",
+            "    entry \"1\" \"kim\" [\"Approved\" success] \"2026-12-05T12:00:00Z\"", "      text \"Hi there\"", "  section \"n\" (empty)",
+        ])
         let details = try Self.tree(#"""
             {"panelAPI":1,"body":{"kind":"board","columns":[{"id":"c","title":"Todo","cards":[
               {"id":"k","title":"K","detail":{"kind":"detail","text":"body"}},{"id":"l","title":"L","lazyDetail":true}]}]}}

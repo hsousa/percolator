@@ -1,6 +1,6 @@
 // My issues: GitHub issues assigned to you, created by you or mentioning you across GitHub, the session's own
 // repository's, or those a saved GitHub Project view shows, read with the gh command. Rows open the issue, start a session on it or show the one it has, ask the session's agent about it
-// or insert a reference; selecting a row loads the issue's body.
+// or insert a reference; selecting a row loads the issue's body, status, fields and comments.
 //
 // Runs on Percolator's script runner (`percolator-panels`): `render(input)` gets the panel's stdin and returns the view
 // tree. Customize copies this folder; edit it freely.
@@ -11,6 +11,10 @@ const PAGE = 100; // items, GitHub's largest page
 const PROJECT_PAGES = 3;
 const MAX_BADGES = 6;
 const MAX_BODY = 20000; // characters of an issue's body shown
+const MAX_COMMENTS = 30; // an issue's latest comments shown
+const MAX_COMMENT = 4000; // characters of one comment shown
+const MAX_THREAD = 80 * 1024; // bytes of a body with its comments: earlier comments that don't fit are left out
+const DETAIL_VERSION = 3; // of a cached detail: raise it when a detail says more, so kept ones load again
 const MAX_MESSAGE = 300; // characters of a gh error shown
 const MAX_CACHED_DETAILS = 50;
 const DETAIL_BUDGET = 256 * 1024; // bytes of cached details one tree carries beyond the selected row's
@@ -103,30 +107,33 @@ function render(input) {
     }
     return loaded.tree;
   }
+  // Only details loaded since the list was fetched are reused, so a refresh loads them again: setting an issue field
+  // doesn't change the issue's `updatedAt`, so nothing in the list says that a detail is out of date.
+  const details = loadCache(DETAILS_FILE, "entries");
+  const since = loaded.entry ? details.next : listed.detailsSince;
   if (loaded.entry) {
-    store(lists, key, { ...loaded.entry, at: Date.now() });
+    store(lists, key, { ...loaded.entry, at: Date.now(), detailsSince: since });
     saveCache(LISTS_FILE, "lists", lists, MAX_CACHED_LISTS);
   }
-  const { issues, labels, detailResult, project } = loaded;
+  const { issues, labels, detailRuns, project } = loaded;
   if (project) notes.push(...project.notes);
 
-  const details = loadCache(DETAILS_FILE, "entries");
   const shown = {};
   const selected = asked && issues.find((issue) => issue.id === asked.id);
-  if (selected && detailResult) {
-    const made = detail(detailResult, selected);
-    // Only a loaded detail is kept: a failed one asks again next time.
-    if (made.kind === "detail") store(details, selected.id, { updatedAt: selected.updatedAt || "", detail: made });
-    shown[selected.id] = made;
+  if (selected && detailRuns) {
+    const made = detail(detailRuns, selected);
+    // Only a detail loaded whole is kept: any other asks again next time.
+    if (made.isWhole) store(details, selected.id, { version: DETAIL_VERSION, detail: made.node });
+    shown[selected.id] = made.node;
   }
   saveCache(DETAILS_FILE, "entries", details, MAX_CACHED_DETAILS);
-  // Cached details of unchanged issues, while they fit: the rest load again when selected.
+  // Cached details, while they fit: the rest load when selected.
   let matching = issues.filter((issue) => matches(issue, query.text) && (!project || hasLabel(issue, query.label)) && (!query.hasSession || sessionOn(issue, query)));
   let budget = DETAIL_BUDGET;
   if (project) {
     // A long prompt is in every row: a long list keeps the rows that fit.
     let used = 0;
-    const fitting = matching.findIndex((issue) => (used += utf8Length(JSON.stringify(row(issue, query, {})))) > TREE_BUDGET);
+    const fitting = matching.findIndex((issue) => (used += printedSize(row(issue, query, {}))) > TREE_BUDGET);
     if (fitting >= 0) {
       notes.push(`Only the first ${fitting} of ${matching.length} issues fit, because of the length of this panel's prompts.`);
       matching = matching.slice(0, fitting);
@@ -135,13 +142,11 @@ function render(input) {
   }
   for (const issue of matching) {
     const entry = details.entries[issue.id];
-    if (shown[issue.id] || !entry || entry.updatedAt !== (issue.updatedAt || "") || !entry.detail) continue;
-    // One kept by an earlier version doesn't say it is Markdown.
-    const kept = { ...entry.detail, markdown: true };
-    const size = utf8Length(JSON.stringify(project ? { ...kept, actions: actions(issue, query) } : kept));
+    if (shown[issue.id] || !entry || entry.version !== DETAIL_VERSION || !(entry.seq >= since) || !entry.detail) continue;
+    const size = printedSize(shownDetail(entry.detail, issue, query));
     if (size > budget) continue;
     budget -= size;
-    shown[issue.id] = kept;
+    shown[issue.id] = entry.detail;
   }
 
   const bar = toolbar(query, labels, project);
@@ -159,7 +164,7 @@ function render(input) {
   return result;
 }
 
-// The issues of a search or a repository: `{issues, labels, detailResult, entry}` (`entry` when fetched), or `{tree}` when
+// The issues of a search or a repository: `{issues, labels, detailRuns, entry}` (`entry` when fetched), or `{tree}` when
 // there is nothing to list (`failed`: why, when asking again may work).
 function loadIssues(query, asked, listed) {
   const commands = [];
@@ -167,11 +172,11 @@ function loadIssues(query, asked, listed) {
     commands.push(["gh", ...issuesArguments(query)]);
     if (labelArguments(query)) commands.push(["gh", ...labelArguments(query)]);
   }
-  if (asked) commands.push(["gh", ...viewArguments(query, asked)]);
+  if (asked) commands.push(...detailCommands(asked));
   const results = percolator.runAll(commands);
   const issuesResult = listed ? { output: listed.issues } : gh(results.shift());
   const labelsResult = listed ? (listed.labels == null ? null : { output: listed.labels }) : labelArguments(query) ? gh(results.shift()) : null;
-  const detailResult = asked ? gh(results.shift()) : null;
+  const detailRuns = asked ? results : null; // what is left
   if (issuesResult.output == null) return failed(issuesResult, toolbar(query, []));
   const parsed = parseIssues(issuesResult.output, query.scope === "repo" ? query.repo : null);
   if (!parsed) return { tree: tree(toolbar(query, []), null, error("Couldn't Load Issues", "gh printed something that isn't a list of issues.")) };
@@ -179,7 +184,7 @@ function loadIssues(query, asked, listed) {
   const issues = parsed.sort((a, b) => compare(sort.key(b), sort.key(a)) || compare(b.updatedAt || "", a.updatedAt || "") || compare(a.id, b.id));
   const labelsText = labelsResult && labelsResult.output != null ? labelsResult.output : null;
   const labels = parseLabels(labelsText) || issues.flatMap((issue) => issue.labels);
-  return { issues, labels, detailResult, entry: listed ? null : { issues: issuesResult.output, labels: labelsText } };
+  return { issues, labels, detailRuns, entry: listed ? null : { issues: issuesResult.output, labels: labelsText } };
 }
 
 // A load that gave no list.
@@ -295,8 +300,25 @@ function labelArguments(query) {
   return query.scope === "repo" ? ["label", "list", "-R", `${HOST}/${query.repo}`, "--limit", `${LIMIT}`, "--json", "name,color"] : null;
 }
 
-function viewArguments(query, ref) {
-  return ["issue", "view", `${ref.number}`, "-R", `${HOST}/${ref.repo}`, "--json", VIEW_FIELDS];
+// The calls for one issue's detail, run at once: the issue, its comments, and its status and issue fields. Those two are in
+// GitHub's public preview: in a call of their own, a change to them never costs the rest.
+function detailCommands(ref) {
+  const [owner, name] = ref.repo.split("/");
+  const ask = (selection) => graphqlCommand({ owner, name }, `query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { issue(number: ${ref.number}) { ${selection} } }
+}`);
+  const field = "field { ... on IssueFieldCommon { name } }";
+  return [
+    ["gh", "issue", "view", `${ref.number}`, "-R", `${HOST}/${ref.repo}`, "--json", VIEW_FIELDS],
+    ask(`comments(last: ${MAX_COMMENTS}) { totalCount nodes { id author { login } createdAt body isMinimized minimizedReason } }`),
+    ask(`status { name } issueFieldValues(first: 50) { nodes {
+      ... on IssueFieldSingleSelectValue { option: value ${field} }
+      ... on IssueFieldMultiSelectValue { options { name } ${field} }
+      ... on IssueFieldNumberValue { number: value ${field} }
+      ... on IssueFieldDateValue { date: value ${field} }
+      ... on IssueFieldTextValue { text: value ${field} }
+    } }`),
+  ];
 }
 
 // `owner/repo` of a github.com remote (https, ssh or scp-style), else null.
@@ -509,8 +531,8 @@ function loadProject(query, asked, listed, previous) {
     if (!made.issues) return failed(made, bar);
     project = { views, view: view.id, title: view.title, ...made };
   }
-  const detailResult = asked ? gh(percolator.run(["gh", ...viewArguments(query, asked)])) : null;
-  return { issues: project.issues, labels: project.issues.flatMap((i) => i.labels), detailResult, project, entry: fetched ? { project } : null };
+  const detailRuns = asked ? percolator.runAll(detailCommands(asked)) : null;
+  return { issues: project.issues, labels: project.issues.flatMap((i) => i.labels), detailRuns, project, entry: fetched ? { project } : null };
 }
 
 // A cached plan, when it is one and of the chosen view (any, until one is chosen).
@@ -595,8 +617,8 @@ function fetchView(view, ends, runs) {
   }
   const entries = [...byID.values()].map(({ issue, item }) => {
     const value = group && fieldValue(group, item);
-    const fields = badgeFields.map((f) => fieldValue(f, item)).filter(Boolean)
-      .map((v) => (OPTION_TINTS[v.color] ? { text: v.text, tint: OPTION_TINTS[v.color] } : { text: v.text }));
+    const fields = badgeFields.map((f) => ({ ...fieldValue(f, item), name: f.name })).filter((v) => v.text)
+      .map((v) => (OPTION_TINTS[v.color] ? { name: v.name, text: v.text, tint: OPTION_TINTS[v.color] } : { name: v.name, text: v.text }));
     return {
       issue: { ...issue, fields, ...(group ? { group: value ? value.text : null } : {}) },
       groupKey: value ? (value.day || value.key) : null,
@@ -797,7 +819,8 @@ function row(issue, query, details) {
     actions: actions(issue, query),
   };
   const labels = issue.labels.map((l) => (tint(l.color) ? { text: l.name, tint: tint(l.color) } : { text: l.name }));
-  const badges = [...(issue.fields || []), ...labels].slice(0, MAX_BADGES);
+  const fields = (issue.fields || []).map(({ name, ...badge }) => badge);
+  const badges = [...fields, ...labels].slice(0, MAX_BADGES);
   if (sessionOn(issue, query)) badges.unshift({ text: "Session", role: "info" });
   if (badges.length) result.badges = badges;
   const accessories = [];
@@ -806,9 +829,8 @@ function row(issue, query, details) {
   if (date) accessories.push({ kind: "date", value: date });
   if (issue.comments > 0) accessories.push({ kind: "count", value: issue.comments, symbol: "bubble.left" });
   if (accessories.length) result.accessories = accessories;
-  // A detail is cached without its buttons: they carry this tab's props, never the tab's that fetched it.
   const shown = details[issue.id];
-  if (shown) result.detail = shown.kind === "detail" ? { ...shown, actions: actions(issue, query) } : shown;
+  if (shown) result.detail = shown.kind === "detail" ? shownDetail(shown, issue, query) : shown;
   else result.lazyDetail = true;
   return result;
 }
@@ -836,13 +858,31 @@ function fill(template, issue) {
   return template.replace(/\{(n|repo|title|url)\}/g, (_, name) => values[name]);
 }
 
-function detail(result, issue) {
+// A detail as this tab shows it. It is cached without its buttons, which carry this tab's props, never the tab's that
+// fetched it, and without the project view's fields, which another scope doesn't show.
+function shownDetail(kept, issue, query) {
+  const [state, ...rest] = kept.fields;
+  const names = new Set(rest.map((f) => f.label.toLowerCase()));
+  // An issue field the view shows is already there. A list an earlier version cached doesn't name its fields.
+  const own = (issue.fields || []).filter((f) => f.name && !names.has(f.name.toLowerCase())).map((f) => ({ label: f.name, value: f.text }));
+  return { ...kept, fields: [state, ...own, ...rest], actions: actions(issue, query) };
+}
+
+// The detail from the answers to `detailCommands`: `{node, isWhole}`; not whole when the issue, its comments or its fields
+// didn't load.
+function detail([viewRun, commentsRun, fieldsRun], issue) {
+  const result = gh(viewRun);
   const view = result.output != null ? parse(result.output) : null;
   if (!view || typeof view !== "object" || Array.isArray(view)) {
-    return error("Couldn't Load the Issue", result.failed || "gh couldn't show this issue.");
+    return { node: error("Couldn't Load the Issue", result.failed || "gh couldn't show this issue."), isWhole: false };
   }
+  const extras = askedIssue(fieldsRun);
+  const thread = askedIssue(commentsRun);
+  const hasThread = Array.isArray(object(thread.issue.comments).nodes);
   const isOpen = String(view.state).toLowerCase() !== "closed";
-  const fields = [{ label: "State", value: isOpen ? "Open" : "Closed", role: isOpen ? "success" : "merged" }];
+  const status = words(object(extras.issue.status).name);
+  const fields = [{ label: "State", value: status ? status.text : isOpen ? "Open" : "Closed", role: isOpen ? "success" : "merged" }];
+  fields.push(...nodes(extras.issue.issueFieldValues).map(issueField).filter(Boolean));
   if (typeof object(view.author).login === "string") fields.push({ label: "Author", value: view.author.login });
   const assignees = (Array.isArray(view.assignees) ? view.assignees : []).map((a) => object(a).login).filter((l) => typeof l === "string");
   fields.push({ label: "Assignees", value: assignees.length ? assignees.join(", ") : "None" });
@@ -850,17 +890,79 @@ function detail(result, issue) {
   if (typeof milestone === "string" && milestone !== "") fields.push({ label: "Milestone", value: milestone });
   if (typeof view.createdAt === "string") fields.push({ label: "Created", value: view.createdAt, format: "date" });
   if (typeof view.updatedAt === "string") fields.push({ label: "Updated", value: view.updatedAt, format: "date" });
-  const body = (typeof view.body === "string" ? view.body : "").trim();
-  const characters = Array.from(body);
-  const text = body === "" ? "No description." : characters.length > MAX_BODY ? characters.slice(0, MAX_BODY).join("") + "…" : body;
+  const body = cut((typeof view.body === "string" ? view.body : "").trim(), MAX_BODY).text || "No description.";
+  const comments = hasThread ? commentsSection(thread.issue.comments, MAX_THREAD - printedSize(body))
+    : { ...COMMENTS, note: `Couldn't load the comments: ${thread.failed || UNREADABLE}`, entries: [] };
   return {
-    kind: "detail",
-    title: typeof view.title === "string" ? view.title : issue.title,
-    subtitle: issue.id,
-    fields,
-    text,
-    markdown: true,
+    node: {
+      kind: "detail",
+      title: typeof view.title === "string" ? view.title : issue.title,
+      subtitle: issue.id,
+      fields,
+      text: body,
+      markdown: true,
+      ...(comments ? { sections: [comments] } : {}),
+    },
+    isWhole: hasThread && !thread.failed && !extras.failed,
   };
+}
+
+const UNREADABLE = "gh couldn't read this issue.";
+
+// The issue a GraphQL call of `detailCommands` answered with: `{issue, failed}`, both when GitHub answered in part.
+function askedIssue(run) {
+  const answer = graphqlAnswer(run);
+  const issue = object(object(answer.data).repository).issue;
+  const failed = answer.error || (issue ? null : (run.status !== 0 && answer.failed) || UNREADABLE);
+  return { issue: object(issue), failed };
+}
+
+// An issue field's value as a field of the detail, whatever its type; null when empty.
+function issueField(value) {
+  const label = object(value.field).name;
+  const options = Array.isArray(value.options) ? value.options.map((o) => object(o).name).join(", ") : null;
+  const shown = [value.option, options, value.number, value.date, value.text].find((v) => v != null && v !== "");
+  return typeof label === "string" && shown !== undefined ? { label, value: `${shown}` } : null;
+}
+
+const COMMENTS = { id: "comments", title: "Comments" };
+
+// An issue's comments as a section of its detail, oldest first: the latest that fit `room` bytes, with a note saying how
+// many earlier ones are left out. Null without comments.
+function commentsSection(connection, room) {
+  const latest = nodes(connection);
+  const entries = [];
+  for (const comment of latest.reverse()) {
+    const entry = { id: `${comment.id}`, title: object(comment.author).login || "ghost" }; // ghost: GitHub's name for a deleted account
+    if (typeof comment.createdAt === "string") entry.date = comment.createdAt;
+    if (comment.isMinimized === true) {
+      // Hidden on GitHub, as spam or off-topic: it says so, never what it holds.
+      const reason = words(comment.minimizedReason);
+      entry.badges = [{ text: reason ? `Hidden as ${reason.text.toLowerCase().replace(/_/g, "-")}` : "Hidden", role: "neutral" }];
+    } else {
+      const { text, isCut } = cut((typeof comment.body === "string" ? comment.body : "").trim(), MAX_COMMENT);
+      Object.assign(entry, { text, markdown: true });
+      if (isCut) entry.badges = [{ text: "Shortened", role: "neutral" }];
+    }
+    room -= printedSize(entry);
+    if (room < 0) break;
+    entries.unshift(entry);
+  }
+  const total = object(connection).totalCount;
+  const missing = Math.max(Number.isInteger(total) ? total : 0, latest.length) - entries.length;
+  if (missing <= 0 && !entries.length) return null;
+  if (missing <= 0) return { ...COMMENTS, entries };
+  return { ...COMMENTS, note: missing === 1 ? "1 earlier comment isn't shown." : `${missing} earlier comments aren't shown.`, entries };
+}
+
+function cut(text, length) {
+  const characters = Array.from(text);
+  return characters.length > length ? { text: `${characters.slice(0, length).join("")}…`, isCut: true } : { text, isCut: false };
+}
+
+// Bytes of a value in the printed tree.
+function printedSize(value) {
+  return utf8Length(JSON.stringify(value));
 }
 
 function button(title, symbol, action) {

@@ -304,11 +304,39 @@ import Testing
         let view = FakeCommands([(["issue", "view"], .json(MyIssuesPanelTests.viewJSON))], fallback: .failed("rate limited"))
         let event: JSONValue = .object(["kind": .string("detail"), "row": .string("me/app#42")])
         let tree = try render(view, event: event, cache: temp.url)
-        #expect(view.calls.count == 1)
+        #expect(view.calls.count == 3 && !view.calls.contains(where: Self.isItems))
         #expect(PrintedTree.rows(tree).first?["detail"]?["text"] == .string("Tapping Sign In does nothing."))
         // Nothing cached: the list, then the issue.
         let fresh = FakeCommands([(["issue", "view"], .json(MyIssuesPanelTests.viewJSON))], project: try Self.page([Self.issue(42)]))
         #expect(PrintedTree.rows(try render(fresh, event: event)).first?["detail"]?["kind"] == .string("detail"))
+    }
+
+    /// The view's visible single-select fields join the detail by name; one the issue has itself is listed once. They are
+    /// the row's, never kept with the detail another scope shows.
+    @Test func aDetailListsTheViewsFieldsByName() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let row = Self.issue(42, values: [Self.stageValue("Doing", "o2", "YELLOW"), Self.urgencyValue("High", "RED")])
+        let issue = FakeIssue(status: "In progress", values: #"[{"option":"High","field":{"name":"Urgency"}}]"#)
+        let answers: [(prefix: [String], answer: GhAnswer)] = [
+            (["issue", "view"], .json(MyIssuesPanelTests.viewJSON)), (["search", "issues"], .json(MyIssuesPanelTests.searchJSON)),
+        ]
+        let commands = FakeCommands(answers, project: try Self.page([row], fields: [Self.stage, Self.urgency]), issue: issue)
+        let event: JSONValue = .object(["kind": .string("detail"), "row": .string("me/app#42")])
+        func fields(_ tree: JSONValue) -> [String] {
+            (PrintedTree.rows(tree).first?["detail"]?["fields"]?.arrayValue ?? []).prefix(4)
+                .map { "\($0["label"]?.stringValue ?? "")=\($0["value"]?.stringValue ?? "")" }
+        }
+        let tree = try render(commands, event: event, cache: temp.url)
+        #expect(fields(tree) == ["State=In progress", "Stage=Doing", "Urgency=High", "Author=sam"])
+        #expect(badges(PrintedTree.rows(tree).first) == ["Doing", "High", "bug"])
+        // Kept, it reads the same here; in another scope it has the issue's own fields only.
+        #expect(fields(try render(commands, event: Self.stateEvent, cache: temp.url)) == ["State=In progress", "Stage=Doing", "Urgency=High", "Author=sam"])
+        let view = try MyIssuesPanelTests().render(
+            PrintedTree.input(event: event, state: ["scope": .string("assigned")]), commands, cache: temp.url)
+        #expect(try PrintedTree.problems(view).isEmpty)
+        let assigned = try MyIssuesPanelTests().render(PrintedTree.input(event: Self.stateEvent), FakeCommands(answers), cache: temp.url)
+        #expect(fields(assigned) == ["State=In progress", "Urgency=High", "Author=sam", "Assignees=me"])
     }
 
     // MARK: - Filters
@@ -569,10 +597,11 @@ import Testing
         let state: [String: JSONValue] = ["scope": .string("project")]
         let view = MyIssuesPanelTests.viewJSON.replacingOccurrences(of: "Tapping", with: String(repeating: "log ", count: 5000))
         let project = try paged(300)
+        let issue = FakeIssue(comments: Array(repeating: FakeIssue.comment(String(repeating: "\u{1F41B}", count: 5000)), count: 40))
         var tree = JSONValue.null
         for number in 1...15 {
             let event: JSONValue = .object(["kind": .string("detail"), "row": .string("me/app#\(number)")])
-            tree = try MyIssuesPanelTests().render(PrintedTree.input(event: event, state: state, props: props), FakeCommands([(["issue", "view"], .json(view))], project: project), cache: temp.url)
+            tree = try MyIssuesPanelTests().render(PrintedTree.input(event: event, state: state, props: props), FakeCommands([(["issue", "view"], .json(view))], project: project, issue: issue), cache: temp.url)
         }
         #expect(try JSONEncoder().encode(tree).count < PanelRunner.outputLimit)
         #expect(PrintedTree.rows(tree).first { $0["id"] == .string("me/app#15") }?["detail"] != nil)

@@ -88,6 +88,8 @@ private struct Clickable {
         case .detail(let detail):
             add(detail.actions)
             if detail.markdown == true, detail.text?.isEmpty == false { markdown = true }
+            let entries = (detail.sections ?? []).flatMap(\.entries)
+            if entries.contains(where: { $0.markdown == true && $0.text?.isEmpty == false }) { markdown = true }
         case .empty(let empty):
             if let action = empty.action { add(action) }
         case .loading, .error, .unknown:

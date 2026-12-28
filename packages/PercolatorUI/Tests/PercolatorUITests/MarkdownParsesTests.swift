@@ -125,6 +125,31 @@ import Testing
         #expect(parses.cache.mainThreadParses == 0)
     }
 
+    /// The cache drops texts by count while their views are on screen (#1661): they stay drawn, whatever lands next.
+    @Test func aTextTheCacheDroppedWhileShownStaysDrawn() async throws {
+        let parses = MarkdownParses(cache: MarkdownBlockCache(countLimit: 1))
+        parses.holdsParses = true
+        let text = (1...30).map { "- item \($0)" }.joined(separator: "\n")  // Taller than its skeleton.
+        let host = NSHostingController(rootView: MarkdownBlock(text: text, isStreaming: false).environment(\.markdownParses, parses))
+        let window = Self.window(host)
+        defer { window.close() }
+        func height() -> Double { Double(host.sizeThatFits(in: CGSize(width: 500, height: 0)).height) }
+        #expect(await HostFixtures.eventually { parses.inFlight == 1 })
+        parses.holdsParses = false
+        let rendered = NSHostingController(rootView: AgentMarkdownBlocks(blocks: AgentMarkdown.parse(text, imageScheme: nil), fileRow: nil))
+        let expected = Double(rendered.sizeThatFits(in: CGSize(width: 500, height: 0)).height)
+        let skeleton = Double(MarkdownSkeletonLayout(text: text).sizeThatFits(width: 500).height)
+        try #require(abs(expected - skeleton) > 1)
+        #expect(await HostFixtures.eventually { abs(height() - expected) < 0.5 })
+
+        let landed = parses.landed
+        for other in ["one", "two"] { parses.request(other, linkingFiles: false) }
+        #expect(await HostFixtures.eventually { parses.landed == landed + 2 })
+        try #require(parses.cache.cached(text, linkingFiles: false) == nil)
+        host.view.layoutSubtreeIfNeeded()
+        #expect(abs(height() - expected) < 0.5)
+    }
+
     @Test func aHostThatParsesOnAMissDrawsTheTextAtOnce() {
         let parses = Self.parses()
         let text = "Intro.\n\n```swift\nlet a = 1\n```"

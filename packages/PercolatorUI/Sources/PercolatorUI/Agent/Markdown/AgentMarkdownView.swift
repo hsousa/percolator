@@ -49,6 +49,7 @@ struct PendingMarkdown: View {
     let fileRow: String?
     let streamed: [AgentMarkdownBlock]?
     let parses: MarkdownParses
+    @State private var kept = PendingMarkdownKept()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -69,10 +70,32 @@ struct PendingMarkdown: View {
     /// Only the opacity animates: the row's height change is the table's, never animated (measurement).
     private var fade: AnyTransition { .opacity.animation(Motion.toggle(reduceMotion: reduceMotion)) }
 
-    /// Reads `landed`, so a landing redraws this view (and only views still pending).
+    /// Reads `landed` until its own parse is in, so a landing redraws only views still pending.
     private var shown: PendingMarkdownShown {
+        let linkingFiles = fileRow != nil
+        if let blocks = kept.blocks(of: text, linkingFiles: linkingFiles) { return .blocks(blocks, finished: true) }
         _ = parses.landed
-        return PendingMarkdownShown.choose(cached: parses.cache.cached(text, linkingFiles: fileRow != nil), streamed: streamed)
+        let cached = parses.cache.cached(text, linkingFiles: linkingFiles)
+        if let cached { kept.keep(cached, of: text, linkingFiles: linkingFiles) }
+        return PendingMarkdownShown.choose(cached: cached, streamed: streamed)
+    }
+}
+
+/// The parsed blocks a view shows, for as long as it shows that text: the cache may drop them while they are on screen
+/// (many texts elsewhere, #1661). A cache, not view state (as `PanelMarkdownPrevious`).
+@MainActor final class PendingMarkdownKept {
+    private var text: String?
+    private var linkingFiles = false
+    private var blocks: [AgentMarkdownBlock] = []
+
+    func blocks(of text: String, linkingFiles: Bool) -> [AgentMarkdownBlock]? {
+        self.text == text && self.linkingFiles == linkingFiles ? blocks : nil
+    }
+
+    func keep(_ blocks: [AgentMarkdownBlock], of text: String, linkingFiles: Bool) {
+        self.text = text
+        self.linkingFiles = linkingFiles
+        self.blocks = blocks
     }
 }
 

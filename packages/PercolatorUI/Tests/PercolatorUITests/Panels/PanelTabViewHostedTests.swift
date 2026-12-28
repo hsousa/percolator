@@ -158,6 +158,15 @@ import Testing
         #expect(await waitUntil { model.actionError == "Not yet" })
     }
 
+    /// #1661: a few entries (My issues shows at most 30 comments) are all built at once, many as they scroll into view.
+    @Test(arguments: [(30, false), (31, true)]) func aSectionOfManyEntriesIsBuiltLazily(count: Int, lazy: Bool) async throws {
+        #expect(PanelListRules.buildsLazily(entries: count) == lazy)
+        let entries = (0 ..< count).map { #"{"id":"e\#($0)","title":"Step \#($0)"}"# }.joined(separator: ",")
+        let tree = try PercolatorJSON.decoder().decode(PanelTree.self, from: Data(
+            #"{"panelAPI":1,"body":{"kind":"detail","sections":[{"id":"s","entries":[\#(entries)]}]}}"#.utf8))
+        await host(view { $0.tree = tree }, width: 360)
+    }
+
     /// #1566: a card's detail that didn't load (Retry) and one that is an empty state with a button, beside and below.
     @Test(arguments: [900.0, 360.0]) func aCardsFailedAndEmptyDetailsDraw(width: Double) async throws {
         let tree = try PercolatorJSON.decoder().decode(PanelTree.self, from: Data(#"""

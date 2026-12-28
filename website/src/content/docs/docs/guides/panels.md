@@ -62,7 +62,13 @@ issues that have a session. **Sort** orders the list by when issues were last **
 Changing the sort never fetches again. Labels keep their GitHub colours, and the tab's badge counts the open issues
 shown.
 
-Select an issue to read it, with its Markdown formatted; images show as links. Its buttons and context menu open it in a browser tab, **Start Session** on it in the
+Select an issue to read it, with its Markdown formatted; images show as links. Above the text are its status (Open or
+Closed when it has none), its issue fields, such as Priority, and who it is assigned to. Below it are the comments,
+oldest first: the latest 30 at most, fewer when they are long. The panel says when earlier comments are
+left out, marks a very long one **Shortened**, and shows a comment hidden on GitHub without its text, such as
+**Hidden as spam**. Refresh the tab to load the selected issue again.
+
+Its buttons and context menu open it in a browser tab, **Start Session** on it in the
 project with that repository (you pick the project when several match), **Ask Agent** about it, or **Insert
 Reference** (`owner/repo#42` and its link) in the agent's message field. Double-click opens it in the browser.
 
@@ -89,7 +95,7 @@ tab it is under **…**, as **Project View**. Until you pick one, the panel show
 the session's repository, else of the project with the repository's name, else of your newest project. The panel follows the view: its
 filter, its sort order, its grouping (one section per value, or per
 column of a board) and, as coloured badges, its visible single-select fields
-such as Status or Priority. To change any of these, edit the view on GitHub. The State and Sort pickers don't apply here
+such as Status or Priority, which an issue's details list too. To change any of these, edit the view on GitHub. The State and Sort pickers don't apply here
 and are hidden; Label, With Session and the text filter narrow the list without fetching again.
 
 The list holds up to 300 of the view's items (fewer when this panel's prompts are very long) and says when there are more. Draft items and pull requests are left out.
@@ -408,6 +414,11 @@ Every component draws with the platform's own controls; a panel never sets fonts
   Markdown) and `actions`. Markdown draws headings, lists, task lists, quotes, tables and code blocks, and keeps your line breaks. HTML shows as
   text, and an image shows as a link to it. A web link opens in a browser tab of the session, so declare `open.url` in
   `capabilities`; other links do nothing.
+  `sections` adds groups of entries under the text, such as comments, reviews or the steps of a run. A section has an `id`,
+  a `title`, an optional `note` (say here when you left some out) and `entries`; an entry has an `id`, a `title`, and optional `icon`, `badges`, `date` (ISO
+  8601) and `text`, with `markdown` or `monospaced` as above. Each entry is drawn as its own card. Section ids must be unique in
+  a detail and entry ids in their section; a repeated one fails the run. Percolator
+  apps from before sections leave them out.
   The title and actions stay at the top while the rest scrolls. A selected row's or card's detail closes with its Close
   button or `Esc` (Back on iPhone). If it is a form with typed values, Percolator asks before discarding them.
 - **form**: `id`, `title`, `fields`, `submit` (a button with an action) and an optional `cancel`. Fields have a `kind`
@@ -423,6 +434,19 @@ Every component draws with the platform's own controls; a panel never sets fonts
 - **empty**, **loading** and **error**: a full-tab state. Empty has `symbol`, `title`, `message` and an `action`;
   loading a `title`; error a `title`, `message` and `retry` (shows Retry, which reruns the last event). An error you
   draw is your own message; a failed run is shown by Percolator.
+
+A detail with a section:
+
+```json
+{
+  "kind": "detail", "title": "Login fails", "text": "Tapping **Sign In** does nothing.", "markdown": true,
+  "sections": [
+    { "id": "comments", "title": "Comments", "entries": [
+      { "id": "1", "title": "kim", "date": "2026-12-05T12:00:00Z", "text": "Same here." }
+    ] }
+  ]
+}
+```
 
 Toolbar controls: `segmented` and `picker` (`id`, `title`, `value`, `options`), `search` (`id`, `placeholder`,
 `value`), `toggle` (`id`, `title`, `symbol`, `value`), `button` (an action with an `id`) and `spacer` (no fields).

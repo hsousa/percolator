@@ -212,6 +212,37 @@ import Synchronization
         }
     }
 
+    /// #1661: sections and entries draw by id, so a repeat is named wherever the detail is; two sections may share entry ids.
+    @Test func aRepeatedSectionOrEntryIdInADetailIsNamed() throws {
+        let manifest = try PanelManifest.parse(Data(PanelFake.manifest.utf8))
+        func section(_ id: String, _ entries: String...) -> String {
+            #"{"id":"\#(id)","entries":[\#(entries.map { #"{"id":"\#($0)","title":"T"}"# }.joined(separator: ","))]}"#
+        }
+        let details: [(String, String?)] = [
+            ("\(section("a", "x", "y")),\(section("b", "x"))", nil),
+            ("\(section("a", "x")),\(section("a", "y"))", #"sections with id "a""#),
+            ("\(section("a")),\(section("b", "test", "test"))", #"entries with id "test" in section "b""#),
+        ]
+        for (sections, repeated) in details {
+            let detail = #"{"kind":"detail","sections":[\#(sections)]}"#
+            let bodies = [
+                detail,
+                #"{"kind":"list","sections":[{"id":"s","rows":[{"id":"r","title":"R"},{"id":"q","title":"Q","detail":\#(detail)}]}]}"#,
+                #"{"kind":"board","columns":[{"id":"c","title":"C","cards":[{"id":"k","title":"K","detail":\#(detail)}]}]}"#,
+            ]
+            for body in bodies {
+                let output = Data(#"{"panelAPI":1,"body":\#(body)}"#.utf8)
+                if let repeated {
+                    #expect(throws: PanelRunFailure(message: "The view tree has a detail with two \(repeated)", exitCode: 0)) {
+                        try PanelRunner.tree(from: output, manifest: manifest, stderr: nil)
+                    }
+                } else {
+                    _ = try PanelRunner.tree(from: output, manifest: manifest, stderr: nil)
+                }
+            }
+        }
+    }
+
     @Test func anUnknownKindAnywhereInTheTreeIsNamed() throws {
         let manifest = try PanelManifest.parse(Data(PanelFake.manifest.utf8))
         let cases: [(String, String?)] = [

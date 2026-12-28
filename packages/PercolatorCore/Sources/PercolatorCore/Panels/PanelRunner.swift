@@ -207,6 +207,9 @@ struct PanelRunner: Sendable {
             throw PanelRunFailure(
                 message: "The view tree has two cards with id \"\(repeated)\", and one has a detail", stderr: stderr, exitCode: 0)
         }
+        if let repeated = PanelTreeCheck.firstRepeatedDetailId(in: tree.body) {
+            throw PanelRunFailure(message: "The view tree has a detail with two \(repeated)", stderr: stderr, exitCode: 0)
+        }
         return tree
     }
 
@@ -310,6 +313,26 @@ enum PanelTreeCheck {
         let detailed = Set(cards.filter { $0.detail != nil || $0.lazyDetail == true }.map(\.id))
         var seen: Set<String> = []
         return cards.first { !seen.insert($0.id).inserted && detailed.contains($0.id) }?.id
+    }
+
+    /// The first section id a detail repeats, or entry id a section repeats (#1661): `entries with id "x" in section "y"`.
+    static func firstRepeatedDetailId(in node: PanelNode) -> String? {
+        switch node {
+        case .detail(let detail):
+            let sections = detail.sections ?? []
+            if let id = firstRepeated(sections.map(\.id)) { return "sections with id \"\(id)\"" }
+            return sections.lazy.compactMap { section in
+                firstRepeated(section.entries.map(\.id)).map { "entries with id \"\($0)\" in section \"\(section.id)\"" }
+            }.first
+        case .list(let list): return list.allRows.lazy.compactMap { $0.detail.flatMap(firstRepeatedDetailId(in:)) }.first
+        case .board(let board): return board.columns.lazy.flatMap(\.cards).compactMap { $0.detail.flatMap(firstRepeatedDetailId(in:)) }.first
+        case .form, .grid, .empty, .loading, .error, .unknown: return nil
+        }
+    }
+
+    private static func firstRepeated(_ ids: [String]) -> String? {
+        var seen: Set<String> = []
+        return ids.first { !seen.insert($0).inserted }
     }
 
     static func firstUnknown(in node: PanelNode) -> String? {

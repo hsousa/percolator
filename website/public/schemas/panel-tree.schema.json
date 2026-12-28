@@ -368,6 +368,13 @@
           "description" : "text in the monospaced font, scrolling sideways.",
           "type" : "boolean"
         },
+        "sections" : {
+          "description" : "Titled groups of entries under the text; ids unique in the detail; not drawn in a list's header.",
+          "items" : {
+            "$ref" : "#/$defs/detailSection"
+          },
+          "type" : "array"
+        },
         "subtitle" : {
           "type" : "string"
         },
@@ -381,6 +388,79 @@
       },
       "required" : [
         "kind"
+      ],
+      "type" : "object"
+    },
+    "detailEntry" : {
+      "additionalProperties" : false,
+      "description" : "One entry of a detail's section: who or what, when, and its text.",
+      "properties" : {
+        "badges" : {
+          "items" : {
+            "$ref" : "#/$defs/badge"
+          },
+          "type" : "array"
+        },
+        "date" : {
+          "description" : "An ISO 8601 date.",
+          "examples" : [
+            "2026-12-01T09:30:00Z"
+          ],
+          "type" : "string"
+        },
+        "icon" : {
+          "$ref" : "#/$defs/icon"
+        },
+        "id" : {
+          "type" : "string"
+        },
+        "markdown" : {
+          "description" : "text is Markdown; monospaced is then ignored. Its web links need open.url in capabilities.",
+          "type" : "boolean"
+        },
+        "monospaced" : {
+          "description" : "text in the monospaced font, scrolling sideways.",
+          "type" : "boolean"
+        },
+        "text" : {
+          "description" : "A plain-text paragraph, or Markdown with markdown.",
+          "type" : "string"
+        },
+        "title" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "id",
+        "title"
+      ],
+      "type" : "object"
+    },
+    "detailSection" : {
+      "additionalProperties" : false,
+      "description" : "A titled group of a detail's entries, such as comments, reviews or steps.",
+      "properties" : {
+        "entries" : {
+          "description" : "Drawn in order; ids unique in the section.",
+          "items" : {
+            "$ref" : "#/$defs/detailEntry"
+          },
+          "type" : "array"
+        },
+        "id" : {
+          "type" : "string"
+        },
+        "note" : {
+          "description" : "Plain text under the title, such as how many entries are left out.",
+          "type" : "string"
+        },
+        "title" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "id",
+        "entries"
       ],
       "type" : "object"
     },

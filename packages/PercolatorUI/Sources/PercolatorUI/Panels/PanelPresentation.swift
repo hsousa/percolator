@@ -50,6 +50,8 @@ public enum PanelIDs {
         summary ? "panel-header-field-\(index)" : "panel-detail-field-\(index)"
     }
     public static func detailAction(_ index: Int, summary: Bool = false) -> String { action(summary ? "header" : "detail", index) }
+    public static func detailSection(_ id: String) -> String { "panel-detail-section-\(id)" }
+    public static func detailEntry(_ id: String) -> String { "panel-detail-entry-\(id)" }
     /// The act key of a button in `owner`'s detail (a row's or card's id): its accessibility id names only its place, which
     /// the next item's button shares. nil = a body's or header's button, its id alone.
     public static func actKey(_ id: String, owner: String?) -> String { owner.map { "\(id)@\($0)" } ?? id }
@@ -277,6 +279,10 @@ public enum PanelRowTap: Equatable, Sendable {
 
 /// List rules a renderer follows: the row a click or keyboard acts on (spec "Click and tap", "Keyboard").
 public enum PanelListRules {
+    /// Whether a detail section's entries are built as they scroll into view (#1661). Not a few: a Markdown entry built in
+    /// the middle of a scroll drops frames, all of them at once only slow the opening. Many would slow it too much.
+    static func buildsLazily(entries: Int) -> Bool { entries > 30 }
+
     /// Beside from `detailSplitMinWidth`; narrower, pushed on touch and below on the Mac.
     public static func detailPlacement(width: CGFloat, geometry: PanelGeometry) -> PanelDetailPlacement {
         if width >= geometry.detailSplitMinWidth { return .beside }

@@ -219,6 +219,34 @@ final class PanelTabUITests: PercolatorUITestCase {
         XCTAssertEqual(opened.url, "https://example.invalid/report")
     }
 
+    /// #1661: a detail's sections draw their heading, note and entries, each with its title, badge and text.
+    func testADetailsSectionsDrawTheirEntries() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        _ = try installPanel(tree: #"""
+            {"panelAPI":1,"body":{"kind":"detail","title":"Issue","text":"The body.","sections":[
+              {"id":"comments","title":"Comments","note":"2 earlier comments aren't shown.","entries":[
+                {"id":"c1","title":"kim","date":"2026-12-05T12:00:00Z","text":"**Same** here","markdown":true},
+                {"id":"c2","title":"sam","badges":[{"text":"Shortened"}],"text":"Fixed."}]}]}}
+            """#)
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        let tab = try await openPanel(in: seed.root.id)
+        let tabElement = element("tab-\(Surface.panel(tab.id).id)")
+        XCTAssertTrue(tabElement.waitForExistence(timeout: 10), "the panel tab never showed")
+        tabElement.click()
+        let section = element("panel-detail-section-comments")
+        XCTAssertTrue(section.waitForExistence(timeout: 15), "the section never drew")
+        XCTAssertTrue(text("2 earlier comments aren't shown.", in: section).exists, "no note")
+        let first = element("panel-detail-entry-c1")
+        XCTAssertTrue(text("Same here", in: first).waitForExistence(timeout: 10), "the entry's Markdown never drew")
+        XCTAssertTrue(text("kim", in: first).exists, "the entry has no title")
+        XCTAssertTrue(text("Shortened", in: element("panel-detail-entry-c2")).exists, "the entry has no badge")
+        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     /// A toolbar picker draws its value only (#1493); its title is still what VoiceOver reads.
     func testAToolbarPickerKeepsItsTitleAsTheAccessibilityLabel() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])

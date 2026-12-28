@@ -1,0 +1,1 @@
+NEW: My issues shows an issue's status, fields and comments. (#1661)

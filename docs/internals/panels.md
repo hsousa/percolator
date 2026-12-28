@@ -47,9 +47,13 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   (`lists.json`, newest 8, no new search: GitHub allows ~30 a minute); a toolbar change reuses a list under 5 minutes
   old, and a filter-only change (same list as the last run, `last-list`) any list. The text filter is local, never sent
   to `gh`. Details stay in `details.json` (newest 50, shared
-  by every tab) while the issue's `updatedAt` is unchanged (loaded ones only, stored without
+  by every tab) and are reused only when loaded since the list was last fetched (`detailsSince`, compared with the entry's `seq`): setting an issue field doesn't move `updatedAt`, so a refresh loads the selected one again while the client keeps showing it (loaded ones only, stored without
   `actions`, which each run rebuilds from its own props); a list that fails to refetch is dropped; a tree inlines at most 256 KiB of them besides the asked
-  one, the rest stay lazy. A run whose `event.on` is only `workItems` reuses the list however old (#1649); it doesn't restart the interval (`keepsInterval`), or sessions coming and going would hold the fetch off. A row's session is the
+  one, the rest stay lazy. A detail (#1661) is three calls at once (`detailCommands`): `gh issue view`, the comments, and the
+  status with the issue fields (public preview, so alone: a schema change there costs only them, and State says Open or Closed). One of
+  them failing shows the rest and isn't cached; `DETAIL_VERSION` drops details an earlier script cached. The comments are a
+  detail section; body and comments share `MAX_THREAD` bytes, the latest comments first; one hidden on GitHub (`isMinimized`) shows its reason, never its text. The
+  Project view's single-select fields are added per run (`shownDetail`), never cached: other scopes share the detail. A run whose `event.on` is only `workItems` reuses the list however old (#1649); it doesn't restart the interval (`keepsInterval`), or sessions coming and going would hold the fetch off. A row's session is the
   first `context.workItems` entry with its address, compared in lower case: the runner can't reach `isSameItem` (ADR 0053),
   so the daemon filters and orders and `MyIssuesPanelTests` holds the comparison to it.
 - My issues, Project scope (#1650): GraphQL only (`gh project` lists no views and omits issue field values). Speed (#1655):
@@ -570,13 +574,16 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   linked to it, never fetched (ADR 0007). A text cut anywhere draws: an open code block ends at the end, half a table is
   a table or its source. An older app shows the source.
 - A link click is `panel.act` `link(url)`, never the system's open: web addresses only (the client sends no other, the
-  daemon refuses it), only while the last good tree has a detail with Markdown text, and then exactly the panel's own
+  daemon refuses it), only while the last good tree has a detail with Markdown text (its own or an entry's), and then exactly the panel's own
   `open.url` (its capability, a browser tab behind the agent gate). The daemon has no Markdown parser, so it doesn't check that the
   text holds that link; `panel.act` is person only. On the Mac a hovered link's address shows in the detail's bubble.
+- `sections` (255, #1661) under the paragraph, for anything a detail lists: comments, reviews, steps. A section: title (`.headline`),
+  `note` (secondary, plain), then a bordered card per entry: icon, title and absolute date on a line, badges, and its text drawn as the
+  detail's (`PanelParagraph`: Markdown, monospaced or plain). An entry has no actions. Section ids unique in the detail, entry ids in the section: a repeat fails the run (`PanelTreeCheck.firstRepeatedDetailId`). Past 30 entries a section is lazy (`perf.md`). A list header draws none; an older app leaves them out.
 - Pictures parse Markdown at once (`markdownParsesOnMiss`), so none is taken of the skeleton.
 - Padding `detailPadding`; content capped at `ContentWidth.statePanel` × 2 and leading-aligned in wide panes.
 - States: loading (the loading node in its place), error (error node with Retry).
-- Ids `panel-detail`, `panel-detail-field-<n>`, `panel-action-detail-<n>`.
+- Ids `panel-detail`, `panel-detail-field-<n>`, `panel-detail-section-<id>`, `panel-detail-entry-<id>`, `panel-action-detail-<n>`.
 
 ## Form
 

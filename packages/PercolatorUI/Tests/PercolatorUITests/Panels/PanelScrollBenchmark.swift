@@ -71,6 +71,23 @@ struct PanelScrollBenchmark {
         return try tree(["kind": "board", "columns": columns])
     }
 
+    /// A detail's section (#1661): `count` entries as comments (Markdown with a list and a code block) or as a run's steps.
+    static func detail(comments: Bool, count: Int) throws -> PanelTree {
+        let entries = (0 ..< count).map { index -> [String: Any] in
+            var entry: [String: Any] = ["id": "e\(index)", "title": "someone\(index)", "date": "2026-12-05T12:00:00Z"]
+            entry["badges"] = [["text": "Approved", "role": "success"]]
+            if comments {
+                entry["markdown"] = true
+                entry["text"] = "Comment \(index): the window **loses its place** when `reload()` runs.\n\n- one\n- two\n\n```swift\nlet offset = \(index)\nrestore(offset)\n```\n\n"
+                    + String(repeating: "It happens with a long download still running. ", count: 6)
+            } else {
+                entry["icon"] = ["symbol": "checkmark.circle", "role": "success"]
+            }
+            return entry
+        }
+        return try tree(["kind": "detail", "title": "Issue", "text": "Body", "sections": [["id": "s", "title": "Section", "entries": entries]]])
+    }
+
     private typealias Result = (show: Double, rows: Double, frames: DiffScrollBenchmark.Frames, instructions: Double, still: Double)
 
     private func scrollViews(in view: NSView) -> [NSScrollView] {
@@ -163,6 +180,14 @@ struct PanelScrollBenchmark {
         try await rounds([("text", { try await measure(text, width: 640) })]
             + parts.map { name, parts in (name, { try await measure(Self.list(parts), width: 640) }) }
             + [("narrow", { try await measure(Self.list(.all), width: 360) })])
+    }
+
+    /// The per-row numbers count 400 entries: read the per-frame ones.
+    @Test func scrollingADetailsSections() async throws {
+        try await rounds([
+            ("comments", { try await measure(Self.detail(comments: true, count: 30), width: 640) }),
+            ("steps", { try await measure(Self.detail(comments: false, count: 400), width: 640) }),
+        ])
     }
 
     @Test func scrollingAGridAndABoard() async throws {

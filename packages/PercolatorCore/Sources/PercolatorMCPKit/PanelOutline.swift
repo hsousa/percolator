@@ -39,6 +39,7 @@ enum PanelOutline {
             for field in detail.fields ?? [] { out.add(depth + 1, "\(quoted(field.label)): \(quoted(field.value))") }
             if let text = detail.text { out.add(depth + 1, "text \(quoted(text))") }
             actions(detail.actions, depth: depth + 1, into: &out)
+            for section in detail.sections ?? [] { self.section(section, depth: depth + 1, into: &out) }
         case .form(let form):
             self.form(form, depth: depth, into: &out)
         case .grid(let grid):
@@ -60,6 +61,17 @@ enum PanelOutline {
             out.add(depth, "error \(quoted(error.title))" + (error.message.map { " - \(quoted($0))" } ?? "") + (error.retry == true ? " (retry)" : ""))
         case .unknown(let kind, _):
             out.add(depth, "unknown node \(quoted(kind))")
+        }
+    }
+
+    private static func section(_ section: PanelDetailSection, depth: Int, into out: inout Builder) {
+        out.add(depth, "section \(quoted(section.id))" + (section.title.map { " \(quoted($0))" } ?? "")
+            + (section.entries.isEmpty ? empty(nil) : ""))
+        if let note = section.note { out.add(depth + 1, "note \(quoted(note))") }
+        for entry in section.entries {
+            out.add(depth + 1, "entry \(quoted(entry.id)) \(quoted(entry.title))"
+                + decorations(entry.badges, entry.date.map { [.date($0)] }))
+            if let text = entry.text { out.add(depth + 2, "text \(quoted(text))") }
         }
     }
 

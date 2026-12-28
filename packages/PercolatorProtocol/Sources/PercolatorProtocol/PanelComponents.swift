@@ -304,8 +304,10 @@ public struct PanelDetail: Codable, Hashable, Sendable {
     /// `text` is Markdown. Added in 253 (#1659).
     public var markdown: Bool?
     public var actions: [PanelAction]?
+    /// Titled groups of entries under the text. Added in 255 (#1661).
+    public var sections: [PanelDetailSection]?
 
-    private enum CodingKeys: String, CodingKey { case title, subtitle, fields, text, monospaced, markdown, actions }
+    private enum CodingKeys: String, CodingKey { case title, subtitle, fields, text, monospaced, markdown, actions, sections }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -316,6 +318,7 @@ public struct PanelDetail: Codable, Hashable, Sendable {
         monospaced = container.lossy(forKey: .monospaced)
         markdown = container.lossy(forKey: .markdown)
         actions = container.decodeLossyList(PanelAction.self, forKey: .actions)
+        sections = container.decodeLossyList(PanelDetailSection.self, forKey: .sections)
     }
 }
 

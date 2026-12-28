@@ -23,7 +23,7 @@ struct FakeProject: Sendable {
 
     /// The call as `failures` names it; nil for one that isn't GraphQL.
     static func name(_ call: [String]) -> String? {
-        guard call.starts(with: ["api", "graphql"]), let query = value("query", in: call) else { return nil }
+        guard call.starts(with: ["api", "graphql"]), let query = value("query", in: call), !FakeIssue.isIssue(call) else { return nil }
         guard value("project", in: call) != nil else { return query.contains("viewer {") ? "views" : "config" }
         let end = value("after", in: call) ?? (query.contains("items(last:") ? "last" : "first")
         return end + (query.contains("fieldValues(") ? ".values" : ".content")

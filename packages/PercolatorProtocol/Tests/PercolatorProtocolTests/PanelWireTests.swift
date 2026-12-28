@@ -64,7 +64,10 @@ import Testing
             { "id": "r2", "title": "Detail", "detail": {
               "kind": "detail", "title": "T", "subtitle": "S", "text": "Trace", "monospaced": true, "markdown": true,
               "fields": [ { "label": "When", "value": "2026-12-15T08:00:00.000Z", "format": "date", "role": "info", "monospaced": false } ],
-              "actions": [ { "title": "Delete", "style": "destructive", "action": { "verb": "callback", "id": "delete" } } ] } },
+              "actions": [ { "title": "Delete", "style": "destructive", "action": { "verb": "callback", "id": "delete" } } ],
+              "sections": [ { "id": "log", "title": "Log", "note": "2 more.", "entries": [
+                { "id": "e1", "title": "kim", "icon": { "symbol": "person" }, "badges": [ { "text": "Approved", "role": "success" } ],
+                  "date": "2026-12-15T08:00:00.000Z", "text": "**Hi**", "markdown": true, "monospaced": false } ] } ] } },
             { "id": "r3", "title": "Empty", "detail": { "kind": "empty", "symbol": "tray", "title": "No items", "message": "None.",
               "action": { "title": "Clear", "action": { "verb": "refresh" } } } },
             { "id": "r4", "title": "Loading", "detail": { "kind": "loading", "title": "Fetching" } },
@@ -381,6 +384,21 @@ import Testing
     static func containsUnknown(_ tree: PanelTree) -> Bool {
         let toolbar = (tree.toolbar ?? []).contains { if case .unknown = $0 { true } else { false } }
         return toolbar || containsUnknown(tree.body)
+    }
+
+    /// #1661: a bad entry is dropped, a bad optional field reads nil, and sections that are no list leave the detail whole.
+    @Test func malformedDetailSectionsNeverCostTheDetail() throws {
+        let detail = try decode(PanelDetail.self, #"""
+        {"text":"t","sections":[{"title":"no id"},7,{"id":"s","note":3,"entries":[{"id":"e"},{"title":"no id"},
+          {"id":"ok","title":"kim","date":5,"markdown":"yes","badges":[{"text":"a"},{}],"later":1}]},{"id":"bare"}]}
+        """#)
+        let sections = try #require(detail.sections)
+        #expect(sections.map(\.id) == ["s", "bare"] && sections[0].note == nil && sections[1].entries.isEmpty)
+        let entry = try #require(sections[0].entries.first)
+        #expect(sections[0].entries.count == 1 && entry.title == "kim" && entry.date == nil && entry.markdown == nil)
+        #expect(entry.badges?.map(\.text) == ["a"])
+        let bad = try decode(PanelDetail.self, #"{"text":"t","sections":{"id":"s"}}"#)
+        #expect(bad.sections == nil && bad.text == "t")
     }
 
     static func containsUnknown(_ node: PanelNode) -> Bool {

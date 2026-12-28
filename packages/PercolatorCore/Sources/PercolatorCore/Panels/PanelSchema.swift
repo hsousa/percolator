@@ -251,8 +251,26 @@ enum PanelSchema {
                     "monospaced": boolean("text in the monospaced font, scrolling sideways."),
                     "markdown": boolean("text is Markdown; monospaced is then ignored. Its web links need open.url in capabilities."),
                     "actions": list(ref("action")),
+                    "sections": list(ref("detailSection"), "Titled groups of entries under the text; ids unique in the detail; not drawn in a list's header."),
                 ],
                 kind: "detail"),
+            "detailSection": object(
+                "A titled group of a detail's entries, such as comments, reviews or steps.",
+                [
+                    "id": string(), "title": string(), "note": string("Plain text under the title, such as how many entries are left out."),
+                    "entries": list(ref("detailEntry"), "Drawn in order; ids unique in the section."),
+                ],
+                required: ["id", "entries"]),
+            "detailEntry": object(
+                "One entry of a detail's section: who or what, when, and its text.",
+                [
+                    "id": string(), "title": string(), "icon": ref("icon"), "badges": list(ref("badge")),
+                    "date": string("An ISO 8601 date.", example: "2026-12-01T09:30:00Z"),
+                    "text": string("A plain-text paragraph, or Markdown with markdown."),
+                    "monospaced": boolean("text in the monospaced font, scrolling sideways."),
+                    "markdown": boolean("text is Markdown; monospaced is then ignored. Its web links need open.url in capabilities."),
+                ],
+                required: ["id", "title"]),
             "field": object(
                 "A label/value line of a detail.",
                 [

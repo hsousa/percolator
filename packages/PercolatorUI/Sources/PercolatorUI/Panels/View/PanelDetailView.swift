@@ -114,8 +114,8 @@ struct PanelLoadingContent: View {
     }
 }
 
-/// A detail's content: title, subtitle, actions wrapping onto lines, label/value fields, a paragraph (plain, Markdown, or
-/// monospaced scrolling sideways on a fill).
+/// A detail's content: title, subtitle, actions wrapping onto lines, label/value fields, a paragraph and sections of
+/// entries.
 struct PanelDetailContent: View {
     let detail: PanelDetail
     var owner: String?
@@ -125,9 +125,9 @@ struct PanelDetailContent: View {
     enum Part {
         /// Title, subtitle and actions: what stays on top.
         case header
-        /// Fields and paragraph: what scrolls.
+        /// Fields, paragraph and sections: what scrolls.
         case body
-        /// A list header's strip: everything but the paragraph.
+        /// A list header's strip: everything but the paragraph and sections.
         case summary
     }
 
@@ -148,7 +148,12 @@ struct PanelDetailContent: View {
             }
             if part != .header {
                 if let fields = detail.fields, !fields.isEmpty { fieldGrid(fields) }
-                if !summary, let text = detail.text, !text.isEmpty { paragraph(text) }
+                if !summary {
+                    if let text = detail.text, !text.isEmpty {
+                        PanelParagraph(text: text, markdown: detail.markdown == true, monospaced: detail.monospaced == true, runner: runner)
+                    }
+                    ForEach(detail.sections ?? []) { PanelDetailSectionView(section: $0, runner: runner) }
+                }
                 if summary { actionButtons }
             }
         }
@@ -215,24 +220,6 @@ struct PanelDetailContent: View {
             .font(field.monospaced == true ? .body.monospaced() : .body)
             .foregroundStyle(field.role.map { AnyShapeStyle(PanelTint.colors(role: $0, tint: nil).text) } ?? AnyShapeStyle(.primary))
             .textSelection(.enabled)
-    }
-
-    @ViewBuilder private func paragraph(_ text: String) -> some View {
-        if detail.markdown == true {
-            // Raw HTML stays text and images stay links (ADR 0007). A link opens through the daemon, never the system.
-            PanelMarkdown(text: text)
-                .environment(\.openURL, OpenURLAction { url in
-                    runner.openLink(url)
-                    return .handled
-                })
-        } else if detail.monospaced == true {
-            ScrollView(.horizontal) {
-                Text(text).font(.body.monospaced()).fixedSize().textSelection(.enabled).padding(Spacing.m)
-            }
-            .background(.quinary, in: RoundedRectangle(cornerRadius: geometry.cardCornerRadius))
-        } else {
-            Text(text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-        }
     }
 }
 

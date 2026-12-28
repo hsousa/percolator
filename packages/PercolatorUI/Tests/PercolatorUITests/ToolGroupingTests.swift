@@ -209,6 +209,18 @@ import Testing
         #expect(done.failedCount == 0)
     }
 
+    /// #1669: a message's calls run in order, so its oldest unfinished one runs; a later message's call is newer work.
+    @Test func theOldestUnfinishedCallOfTheNewestMessageRuns() {
+        func call(_ id: String, sent: TimeInterval?, done: Bool = false) -> ToolRow {
+            ToolRow(id: id, name: "Bash", input: .object([:]), result: done ? Self.result(id) : nil, children: [],
+                    startedAt: sent.map { Date(timeIntervalSince1970: $0) })
+        }
+        #expect(ToolGroup(tools: [call("bench", sent: 5), call("read", sent: 5)]).runningTool?.id == "bench")
+        #expect(ToolGroup(tools: [call("bench", sent: 5, done: true), call("read", sent: 5)]).runningTool?.id == "read")
+        #expect(ToolGroup(tools: [call("server", sent: 1), call("a", sent: 5), call("b", sent: 5)]).runningTool?.id == "a")
+        #expect(ToolGroup(tools: [call("a", sent: nil), call("b", sent: nil)]).runningTool?.id == "b", "times unknown: the newest")
+    }
+
     @Test func aRunGrowsFromACallIntoAGroupKeepingItsID() {
         var items: [ConversationItem] = [TranscriptBuilderTests.user("u", "go"), Self.assistant("m1", [Self.tool("a")])]
         #expect(Self.grouped(Conversation(items: items)).map(\.id) == ["u", "a"])

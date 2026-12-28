@@ -56,6 +56,47 @@ import Testing
         #expect(ids == ["xcode:1": "A", "xcode:2": "B"])
     }
 
+    // MARK: Calls of one message run in order (#1669)
+
+    /// The job of the shell started at `shell`, among one message's `calls`.
+    static func jobCall(shell: TimeInterval, _ calls: [CommandCall]) -> String? {
+        SlotCallMatcher.toolUseIDs(jobs: [("xcode:1", 20000)], agents: [AgentCommandCalls(processID: agent, calls: calls)],
+                                   tree: tree(shells: [200: shell]))["xcode:1"]
+    }
+
+    static func call(_ id: String, _ seen: TimeInterval, background: Bool = false, ended: TimeInterval? = nil) -> CommandCall {
+        CommandCall(toolUseID: id, seenAt: at(seen), messageID: "m", isBackground: background, endedAt: ended.map(at))
+    }
+
+    @Test func aCallQueuedBehindTheRunningOneTakesNoJob() {
+        // The benchmark's shell runs the job; the read, seen 0.8 s after it, waits its turn without a shell.
+        #expect(Self.jobCall(shell: 0.1, [Self.call("bench", 0), Self.call("read", 0.8)]) == "bench")
+        // Another message's older call is no candidate.
+        let older = CommandCall(toolUseID: "old", seenAt: Self.at(-9), messageID: "m0")
+        #expect(Self.jobCall(shell: 0.1, [older, Self.call("bench", 0), Self.call("read", 0.8)]) == "bench")
+    }
+
+    @Test func theNextCallTakesTheJobOnceTheOneBeforeItEnded() {
+        // The first call's result was read just after the second's shell started.
+        #expect(Self.jobCall(shell: 5, [Self.call("read", 0, ended: 5.2), Self.call("bench", 0.8)]) == "bench")
+        // A background call returned at once: the next call's shell started after that.
+        #expect(Self.jobCall(shell: 0.6, [Self.call("server", 0, background: true, ended: 0.3), Self.call("bench", 0.2)]) == "bench")
+    }
+
+    @Test func aBackgroundCallsOwnShellStillMatchesIt() {
+        // Its result came just after its shell started, within the tolerance.
+        #expect(Self.jobCall(shell: 0.1, [Self.call("bench", 0, background: true, ended: 0.2), Self.call("read", 0.3)]) == "bench")
+    }
+
+    @Test func theLogKeepsACallsFirstResult() {
+        var log = CommandCallLog()
+        log.record("a", message: "m", isBackground: true, at: Self.at(0))
+        log.end("a", at: Self.at(1))
+        log.end("a", at: Self.at(2))
+        log.end("other", at: Self.at(2))
+        #expect(log.calls == [Self.call("a", 0, background: true, ended: 1)])
+    }
+
     @Test func aShellSlightlyAheadOfItsCallStillMatches() {
         // The block's line reached the daemon just after the CLI spawned the shell (within the tolerance).
         let tree = Self.tree(shells: [200: 9.6])

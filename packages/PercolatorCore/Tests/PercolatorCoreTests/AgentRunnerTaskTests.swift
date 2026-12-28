@@ -57,6 +57,7 @@ import PercolatorProtocol
             "#await", FakeLine.initialize(sessionID: Self.session),
             FakeLine.toolUse(id: "toolu_1", command: "scripts/test.sh"),
             FakeLine.toolUse(id: "toolu_1", command: "scripts/test.sh"),
+            FakeLine.toolResult(toolUseID: "toolu_1", content: "done"),
             FakeLine.toolUse(id: "toolu_2", name: "Read", input: #"{"file_path":"/x"}"#),
             FakeLine.toolUse(id: "toolu_3", command: "swift build", messageID: "msg_2"),
             FakeLine.result("ok"),
@@ -65,7 +66,11 @@ import PercolatorProtocol
         try await f.start()
         #expect(await TerminalProbe.eventually { await f.runner.commandCalls()?.calls.count == 2 })
         let calls = try #require(await f.runner.commandCalls())
-        #expect(calls.calls == [CommandCall(toolUseID: "toolu_1", seenAt: Self.stamp), CommandCall(toolUseID: "toolu_3", seenAt: Self.stamp)])
+        #expect(calls.calls.map(\.toolUseID) == ["toolu_1", "toolu_3"])
+        #expect(calls.calls.map(\.seenAt) == [Self.stamp, Self.stamp])
+        // #1669: each call's message and whether its result came.
+        #expect(calls.calls.last?.messageID == "msg_2" && calls.calls.first?.messageID != "msg_2")
+        #expect(calls.calls.map(\.endedAt) == [Self.stamp, nil])
         #expect(calls.processID == (await f.runner.processID))
         await f.runner.stop()
         #expect(await f.runner.commandCalls() == nil, "no process, no calls")

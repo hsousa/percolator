@@ -496,7 +496,7 @@ actor AgentRunner {
     private func recordCommandCalls(_ blocks: AssistantBlocks, from source: ManagedProcess) {
         for case .toolUse(let use) in blocks.blocks where connection.isCommandCall(use) {
             if commandLogOwner !== source { (commandLog, commandLogOwner) = (CommandCallLog(), source) }
-            commandLog.record(use.id, at: now())
+            commandLog.record(use.id, message: blocks.messageID, isBackground: connection.isBackgroundCommand(use), at: now())
         }
     }
 
@@ -1318,6 +1318,7 @@ actor AgentRunner {
             if silentTurn, case .turnCompleted = event {} else { hub.publish(stamped(event), for: agentID) }
             if silentTurn, silentNotice == nil, case let .notice(notice) = event, notice.id != nil { silentNotice = notice }
             if case .assistantBlocks(let blocks) = event { recordCommandCalls(blocks, from: source) }
+            if case .toolResult(let result) = event, commandLogOwner === source { commandLog.end(result.toolUseID, at: now()) }
             switch event {
             case .sessionStarted(let info):
                 if connection.isValidConversationID(info.conversationID) { enqueue(.sessionIdentified(info.conversationID)) }

@@ -16,6 +16,7 @@ struct ClaudeConnection: ProviderConnection {
 
     /// Each Bash call (a subagent's too) runs as its own `zsh -c` child of the CLI.
     func isCommandCall(_ use: ToolUse) -> Bool { use.name == "Bash" }
+    func isBackgroundCommand(_ use: ToolUse) -> Bool { use.input["run_in_background"] == .bool(true) }
 
     mutating func launched(environment: [String: String]) {
         adapter.choseBareMode = ClaudeBareMode.isChosen(in: environment)

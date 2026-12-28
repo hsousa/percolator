@@ -297,6 +297,8 @@ protocol ProviderConnection: Sendable {
     /// Whether `use` runs a shell command in its own child process of the provider's (#1101: a slot job is matched to
     /// it, `SlotCallMatcher`). The default: none (Codex runs its commands under the app-server).
     func isCommandCall(_ use: ToolUse) -> Bool
+    /// Whether such a call was told to run in the background: its result comes while its process runs (#1669).
+    func isBackgroundCommand(_ use: ToolUse) -> Bool
 }
 
 extension ProviderConnection {
@@ -306,6 +308,7 @@ extension ProviderConnection {
     func stillQueued(afterInterrupt answer: JSONValue) -> [String] { [] }
     mutating func beginTurn(idleCompaction: Bool) {}
     func isCommandCall(_ use: ToolUse) -> Bool { false }
+    func isBackgroundCommand(_ use: ToolUse) -> Bool { false }
     var hasAccountCheck: Bool { false }
     func delivery(_ turn: TurnRequest) -> Data? { nil }
     func takesDeliveries(initialized response: ProviderResponse) -> Bool { false }

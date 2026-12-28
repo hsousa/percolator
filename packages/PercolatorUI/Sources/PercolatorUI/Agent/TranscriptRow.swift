@@ -154,9 +154,13 @@ public struct ToolGroup: Equatable, Identifiable, Sendable {
     }
     /// Members that ended badly (an error result or a denial).
     public var failedCount: Int { tools.count(where: \.isFailed) }
-    /// The newest member still running (a live group shows it unless another carries the job, `ToolJobRules.liveMember`);
-    /// nil once all have ended.
-    public var runningTool: ToolRow? { tools.last(where: \.isRunning) }
+    /// The member that runs (a live group shows it unless another carries the job, `ToolJobRules.liveMember`): of the
+    /// newest message with calls still running, its oldest (#1669: a message's calls run in order, the later ones wait).
+    /// `startedAt` is the message's `sentAt`, so equal times = one message. nil once all have ended.
+    public var runningTool: ToolRow? {
+        guard let newest = tools.last(where: \.isRunning), let sent = newest.startedAt else { return tools.last(where: \.isRunning) }
+        return tools.first { $0.isRunning && $0.startedAt == sent }
+    }
     /// What its newest thought that says something on one line says (`ThoughtText.summary`, as the activity row reads
     /// it); nil without one.
     public var latestThought: String? {

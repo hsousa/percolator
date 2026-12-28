@@ -67,6 +67,17 @@ public enum DiffPresentation {
         return columns
     }
 
+    /// About how many rows `file` has before its hunks are here (#1653): its changed lines and, unless one side is
+    /// missing, a hunk's header and context. More hunks have more; nil when it shows no lines.
+    static func estimatedRows(_ file: DiffFileSummary) -> Int? {
+        let changed = file.additions + file.deletions
+        guard changed > 0, !file.isBinary else { return nil }
+        return switch file.status {
+        case .added, .untracked, .deleted: changed + 1
+        case .modified, .renamed: changed + 7
+        }
+    }
+
     private static func isWide(_ scalar: Unicode.Scalar) -> Bool {
         if scalar.properties.isEmojiPresentation { return true }
         return switch scalar.value {

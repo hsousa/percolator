@@ -1,0 +1,2 @@
+FIXED mac: The Diff tab no longer hangs with many changed files, when you switch sessions or scroll a file into view. (#1653)
+INTERNAL ios: Mac Diff tab performance change in the shared UI package. (#1653)

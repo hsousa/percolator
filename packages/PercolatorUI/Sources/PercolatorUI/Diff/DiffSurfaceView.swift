@@ -198,12 +198,13 @@ public struct DiffSurfaceView: View {
     }
 
     private func cards(order: [String], byPath: [String: DiffFileSummary]) -> some View {
-        ScrollViewReader { proxy in
+        let ordered = order.compactMap { byPath[$0] }
+        return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
                     ForEach(order, id: \.self) { path in
                         if let file = byPath[path] {
-                            card(file, all: order.compactMap { byPath[$0] })
+                            card(file, all: ordered)
                         }
                     }
                     if source.summary?.truncated == true {

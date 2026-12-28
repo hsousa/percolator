@@ -28,6 +28,12 @@
 - The drag preview's bitmap is drawn by the preview's body, so for a drag only: SwiftUI asks for the preview as it builds the row.
 - One run says little: the same build read 70 and 117 minutes apart. Alternate the builds, several runs each.
 
+## Diff tab (Mac, #1653)
+
+- Both hangs (switching sessions, a card scrolling in) were SwiftUI resolving, laying out and drawing whole files as one `Text` on the main thread, twice (plain, then highlighted); a switch did it for ~12 cards, most of them pushed off screen as the first ones grew.
+- Two sessions of 120 changed files (12-380 changed lines), optimized dev build, M5 Pro, before and after alternated; idle 3 runs, one busy loop per core 2 runs. Stall = how late the main thread answers a ping sent every ms from another thread. Worst stall of a switch, median of 10: idle 405-547 to 108-116 ms, load 419-457 to 103-107 ms. Worst stall in 1200 scroll steps of 40 pt / 8 ms: idle 318-479 to 20-29 ms, load 325-357 to 18-25 ms.
+- What is left: a scrolled block costs one frame of ~10-15 ms at that speed (~190 in 12 s); a switch between sessions whose diff never loaded still stalls 36-66 ms (the workspace, not the cards).
+
 ## Load (`PerfLoad`, UI test Support)
 
 - One zsh busy loop per active core (default priority) that ends when the test runner's pid is gone (a runner killed by a failed assertion skips teardown), started after the build below produces its first `.o`; also stopped by a teardown block.

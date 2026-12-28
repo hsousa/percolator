@@ -198,6 +198,11 @@ struct DiffCardBody: View {
         }
     }
 
+    /// About the height the hunks will take: cards a spinner high would all fit on screen and load at once (#1653).
+    private var placeholderHeight: CGFloat? {
+        DiffPresentation.estimatedRows(summary).map { CGFloat($0) * DiffFileView.lineHeight }
+    }
+
     private var hunks: some View {
         Group {
             if let file = source.files[summary.path], file.hash == summary.hash {
@@ -213,6 +218,7 @@ struct DiffCardBody: View {
                     .controlSize(.small)
                     .padding(Spacing.m)
                     .frame(maxWidth: .infinity)
+                    .frame(minHeight: placeholderHeight, alignment: .top)
             }
         }
         .task(id: "\(summary.path)|\(summary.hash)") { await source.load(summary.path) }

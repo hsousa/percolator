@@ -62,7 +62,7 @@ issues that have a session. **Sort** orders the list by when issues were last **
 Changing the sort never fetches again. Labels keep their GitHub colours, and the tab's badge counts the open issues
 shown.
 
-Select an issue to read it. Its buttons and context menu open it in a browser tab, **Start Session** on it in the
+Select an issue to read it, with its Markdown formatted; images show as links. Its buttons and context menu open it in a browser tab, **Start Session** on it in the
 project with that repository (you pick the project when several match), **Ask Agent** about it, or **Insert
 Reference** (`owner/repo#42` and its link) in the agent's message field. Double-click opens it in the browser.
 
@@ -404,7 +404,10 @@ Every component draws with the platform's own controls; a panel never sets fonts
   - Badges follow the subtitle on its line. When space runs out the subtitle shortens first, then the badges that
     don't fit fold into a `+N` badge.
 - **detail**: `title`, `subtitle`, `fields` (label/value lines, each with an optional `role`, `monospaced`, or
-  `format: "date"`), `text` (a plain paragraph; `monospaced: true` for logs and stack traces) and `actions`.
+  `format: "date"`), `text` (a plain paragraph; `monospaced: true` for logs and stack traces, `markdown: true` for
+  Markdown) and `actions`. Markdown draws headings, lists, task lists, quotes, tables and code blocks, and keeps your line breaks. HTML shows as
+  text, and an image shows as a link to it. A web link opens in a browser tab of the session, so declare `open.url` in
+  `capabilities`; other links do nothing.
 - **form**: `id`, `title`, `fields`, `submit` (a button with an action) and an optional `cancel`. Fields have a `kind`
   (`text`, `textarea`, `picker`, `segmented`, `toggle`, `date`), `id`, `label`, `placeholder`, `value`, `options`
   (picker and segmented), `required`, `disabled`, `help` and `error`. A date's value is `yyyy-MM-dd`, or a full ISO

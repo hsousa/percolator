@@ -186,6 +186,39 @@ final class PanelTabUITests: PercolatorUITestCase {
         XCTAssertEqual(event["rows"] as? [String], ["b"])
     }
 
+    /// #1659: a detail's Markdown draws, its raw HTML as text, and a click on its link opens a browser tab of the session.
+    func testAMarkdownDetailDrawsAndItsLinkOpensABrowserTab() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let home = seed.root.id
+        _ = try installPanel(tree: #"""
+            {"panelAPI":1,"body":{"kind":"detail","title":"Issue","markdown":true,
+              "text":"## Steps\n\n- [x] Reproduced\n\n[Report](https://example.invalid/report)\n\n<b>raw</b>\n\n```swift\nlet cut = 1"}}
+            """#)
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        let tab = try await openPanel(in: home)
+        let tabElement = element("tab-\(Surface.panel(tab.id).id)")
+        XCTAssertTrue(tabElement.waitForExistence(timeout: 10), "the panel tab never showed")
+        tabElement.click()
+        let detail = element("panel-detail")
+        XCTAssertTrue(detail.waitForExistence(timeout: 15), "the detail never drew")
+        XCTAssertTrue(text("Reproduced", in: detail).waitForExistence(timeout: 10), "the Markdown never drew")
+        XCTAssertFalse(text("## Steps", in: detail).exists, "the heading shows its source")
+        XCTAssertTrue(text("<b>raw</b>", in: detail).exists, "raw HTML isn't text")
+        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        // A `Text` link run is a link element reported not hittable (`PreviewTabUITests`): click its centre.
+        let link = detail.links["Report"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 5), "the link isn't a link")
+        link.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        let opened = try await daemon.poll("the link opened a browser tab", timeout: .seconds(10)) {
+            try await self.daemon.sessions().first { $0.id == home }?.browserTabs?.first
+        }
+        XCTAssertEqual(opened.url, "https://example.invalid/report")
+    }
+
     /// A toolbar picker draws its value only (#1493); its title is still what VoiceOver reads.
     func testAToolbarPickerKeepsItsTitleAsTheAccessibilityLabel() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])

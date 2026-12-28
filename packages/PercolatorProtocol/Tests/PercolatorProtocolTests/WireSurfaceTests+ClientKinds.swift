@@ -202,6 +202,7 @@ extension WireSurfaceTests {
         250: ["mac", "ios", "cli", "test", "tool"],
         251: ["mac", "ios", "cli", "test", "tool"],
         252: ["mac", "ios", "cli", "test", "tool"],
+        253: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     /// `NotificationKind` raw values (`notifications.subscribe` kinds, `notification` events) per version (#177).
@@ -400,5 +401,6 @@ extension WireSurfaceTests {
         250: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "mergeQueueConsent", "mergeQueuePaused", "mergeQueueReturned", "test"],
         251: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "mergeQueueConsent", "mergeQueuePaused", "mergeQueueReturned", "test"],
         252: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "mergeQueueConsent", "mergeQueuePaused", "mergeQueueReturned", "test"],
+        253: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "mergeQueueConsent", "mergeQueuePaused", "mergeQueueReturned", "test"],
     ]
 }

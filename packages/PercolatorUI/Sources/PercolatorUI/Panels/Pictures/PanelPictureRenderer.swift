@@ -47,6 +47,8 @@ public enum PanelPictureRenderer {
         window.appearance = NSAppearance(named: render.appearance == .dark ? .darkAqua : .aqua)
         let content = PanelTabView(model: model, onRemove: nil)
             .environment(\.panelGeometry, .mac)
+            // The picture is taken once: Markdown must not be a skeleton in it.
+            .environment(\.markdownParsesOnMiss, true)
             .allowsHitTesting(false)
             .frame(width: size.width, height: size.height)
             .background(.background)

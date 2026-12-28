@@ -61,6 +61,12 @@ final class PanelActionRunner {
         model.select([])
     }
 
+    /// A link clicked in a detail's Markdown (#1659).
+    func openLink(_ url: URL) {
+        claimModel()
+        model.openLink(url)
+    }
+
     func perform(_ action: PanelAction, id: String, rows: [String]?) {
         guard action.disabled != true, !model.isBusy(id) else { return }
         claimModel()

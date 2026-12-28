@@ -360,6 +360,10 @@
         "kind" : {
           "const" : "detail"
         },
+        "markdown" : {
+          "description" : "text is Markdown; monospaced is then ignored. Its web links need open.url in capabilities.",
+          "type" : "boolean"
+        },
         "monospaced" : {
           "description" : "text in the monospaced font, scrolling sideways.",
           "type" : "boolean"
@@ -368,7 +372,7 @@
           "type" : "string"
         },
         "text" : {
-          "description" : "A plain-text paragraph.",
+          "description" : "A plain-text paragraph, or Markdown with markdown.",
           "type" : "string"
         },
         "title" : {

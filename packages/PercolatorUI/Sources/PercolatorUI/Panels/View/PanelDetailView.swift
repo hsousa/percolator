@@ -8,6 +8,8 @@ struct PanelDetailNode: View {
     /// The row or card whose detail this is; nil = the body.
     var owner: String?
     let runner: PanelActionRunner
+    /// The Markdown link under the pointer, for the bubble at the detail's bottom.
+    @State private var hover = LinkHoverDestination()
 
     var body: some View {
         switch node {
@@ -18,6 +20,8 @@ struct PanelDetailNode: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .accessibilityIdentifier(PanelIDs.detail)
+            .environment(\.linkHoverDestination, hover)
+            .overlay { LinkHoverBubbleLayer(hover: hover) }
         case .form(let form): PanelFormView(form: form, runner: runner)
         case .empty, .loading, .error: PanelStateView(node: node, owner: owner, runner: runner)
         case .list, .grid, .board, .unknown: PanelUnknownPlaceholder()
@@ -34,8 +38,8 @@ struct PanelLoadingContent: View {
     }
 }
 
-/// A detail's content: title, subtitle, label/value fields, a plain paragraph (monospaced scrolls sideways on a fill),
-/// actions wrapping onto lines. `summary` (a list header): no paragraph.
+/// A detail's content: title, subtitle, label/value fields, a paragraph (plain, Markdown, or monospaced scrolling
+/// sideways on a fill), actions wrapping onto lines. `summary` (a list header): no paragraph.
 struct PanelDetailContent: View {
     let detail: PanelDetail
     var owner: String?
@@ -114,7 +118,14 @@ struct PanelDetailContent: View {
     }
 
     @ViewBuilder private func paragraph(_ text: String) -> some View {
-        if detail.monospaced == true {
+        if detail.markdown == true {
+            // Raw HTML stays text and images stay links (ADR 0007). A link opens through the daemon, never the system.
+            PanelMarkdown(text: text)
+                .environment(\.openURL, OpenURLAction { url in
+                    runner.openLink(url)
+                    return .handled
+                })
+        } else if detail.monospaced == true {
             ScrollView(.horizontal) {
                 Text(text).font(.body.monospaced()).fixedSize().textSelection(.enabled).padding(Spacing.m)
             }

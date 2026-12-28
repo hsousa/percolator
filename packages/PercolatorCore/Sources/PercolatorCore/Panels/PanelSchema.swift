@@ -247,8 +247,9 @@ enum PanelSchema {
                 "Label/value fields, a paragraph and actions.",
                 [
                     "title": string(), "subtitle": string(), "fields": list(ref("field")),
-                    "text": string("A plain-text paragraph."),
+                    "text": string("A plain-text paragraph, or Markdown with markdown."),
                     "monospaced": boolean("text in the monospaced font, scrolling sideways."),
+                    "markdown": boolean("text is Markdown; monospaced is then ignored. Its web links need open.url in capabilities."),
                     "actions": list(ref("action")),
                 ],
                 kind: "detail"),

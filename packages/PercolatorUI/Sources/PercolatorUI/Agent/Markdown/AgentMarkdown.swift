@@ -127,17 +127,30 @@ enum AgentMarkdown {
         return head.dropLast() + [.prose(rows + next)] + tail.dropFirst()
     }
 
-    static func parse(_ text: String, imageScheme: String?) -> [AgentMarkdownBlock] {
-        var builder = Builder(imageScheme: imageScheme)
-        for child in Document(parsing: text).children { builder.block(child, depth: 0, at: Place()) }
-        builder.flush()
-        return builder.out
+    /// How the source's own characters read.
+    enum Style: Sendable {
+        /// Agent text: a line break in a paragraph is a space, `--` and quotes become typographic.
+        case prose
+        /// A panel's text (#1659), as issue trackers draw it: a line break stays, punctuation stays as written (a bare URL
+        /// or a flag keeps its `--`).
+        case verbatim
+    }
+
+    /// Text nested too deep to parse (`MarkdownNesting`) is one plain paragraph.
+    static func parse(_ text: String, imageScheme: String?, style: Style = .prose) -> [AgentMarkdownBlock] {
+        MarkdownNesting.parse(text) {
+            var builder = Builder(imageScheme: imageScheme, softBreak: style == .verbatim ? "\n" : " ")
+            let document = Document(parsing: text, options: style == .verbatim ? [.disableSmartOpts] : [])
+            for child in document.children { builder.block(child, depth: 0, at: Place()) }
+            builder.flush()
+            return builder.out
+        } ?? [.prose([ProseRow(AttributedString(text))])]
     }
 
     /// Inline markup as attributes SwiftUI `Text` draws: emphasis and strikethrough as presentation intents, links as
     /// links, code spans per `codeSpans`.
     static func appendInline(
-        _ markup: any Markup, intent: InlinePresentationIntent = [], link: URL? = nil, codeSpans: CodeSpans,
+        _ markup: any Markup, intent: InlinePresentationIntent = [], link: URL? = nil, codeSpans: CodeSpans, softBreak: String = " ",
         to text: inout AttributedString
     ) {
         func run(_ string: String, _ intent: InlinePresentationIntent, code: Bool = false) {
@@ -164,7 +177,7 @@ enum AgentMarkdown {
             case .intent: run(code.code, intent.union(.code))
             case .chip: run(chipPad + code.code + chipPad, intent, code: true)
             }
-        case is SoftBreak: run(" ", intent)
+        case is SoftBreak: run(softBreak, intent)
         case is LineBreak: run("\n", intent)
         case let html as InlineHTML: run(html.rawHTML, intent)
         default:
@@ -184,7 +197,9 @@ enum AgentMarkdown {
                 }
             default: break  // any other image shows its alt text (its children); one inside a link keeps that link
             }
-            for child in markup.children { appendInline(child, intent: intent, link: link, codeSpans: codeSpans, to: &text) }
+            for child in markup.children {
+                appendInline(child, intent: intent, link: link, codeSpans: codeSpans, softBreak: softBreak, to: &text)
+            }
             if let remoteHost, let image = markup as? Markdown.Image {
                 var label = AttributedString(image.plainText.allSatisfy(\.isWhitespace) ? remoteHost : " (\(remoteHost))")
                 if !intent.isEmpty { label.inlinePresentationIntent = intent }
@@ -237,6 +252,7 @@ enum AgentMarkdown {
 
     private struct Builder {
         let imageScheme: String?
+        let softBreak: String
         var out: [AgentMarkdownBlock] = []
         var rows: [ProseRow] = []
 
@@ -346,7 +362,7 @@ enum AgentMarkdown {
                     flush()
                     out.append(image)
                 } else {
-                    AgentMarkdown.appendInline(child, codeSpans: .chip, to: &segment)
+                    AgentMarkdown.appendInline(child, codeSpans: .chip, softBreak: softBreak, to: &segment)
                 }
             }
             addSegment(segment, at: place)
@@ -369,7 +385,7 @@ enum AgentMarkdown {
 
         func inline(_ children: MarkupChildren) -> AttributedString {
             var text = AttributedString()
-            for child in children { AgentMarkdown.appendInline(child, codeSpans: .chip, to: &text) }
+            for child in children { AgentMarkdown.appendInline(child, codeSpans: .chip, softBreak: softBreak, to: &text) }
             return text
         }
     }
@@ -383,6 +399,8 @@ final class MarkdownBlockCache: @unchecked Sendable {  // NSCache is thread-safe
     /// Cost = text UTF-8 bytes × `costPerByte` (text + attributed runs), so a long session of big replies stays
     /// bounded.
     static let shared = MarkdownBlockCache(countLimit: 2000, totalCostLimit: 64 << 20)
+    /// Panel details (#1659): their own, as the same text parses differently.
+    static let panels = MarkdownBlockCache(countLimit: 200, totalCostLimit: 16 << 20, style: .verbatim)
     static let costPerByte = 8
 
     /// A text's entry: a hash of its UTF-8 bytes, its length and whether its files link. Built per lookup without
@@ -426,7 +444,10 @@ final class MarkdownBlockCache: @unchecked Sendable {  // NSCache is thread-safe
     private let cache = NSCache<Key, Box>()
     private let counts = Mutex((parses: 0, onMain: 0))
 
-    init(countLimit: Int, totalCostLimit: Int = 0) {
+    private let style: AgentMarkdown.Style
+
+    init(countLimit: Int, totalCostLimit: Int = 0, style: AgentMarkdown.Style = .prose) {
+        self.style = style
         cache.countLimit = countLimit
         cache.totalCostLimit = totalCostLimit
     }
@@ -454,8 +475,8 @@ final class MarkdownBlockCache: @unchecked Sendable {  // NSCache is thread-safe
         let signpost = Perf.transcript.beginInterval(Perf.Name.markdownParse, id: Perf.transcript.makeSignpostID(),
                                                       "\(onMain ? "main" : "background")")
         let blocks = linkingFiles
-            ? AgentMarkdown.parse(TranscriptFileLinks.rewrite(text), imageScheme: TranscriptFileLinks.scheme)
-            : AgentMarkdown.parse(text, imageScheme: nil)
+            ? AgentMarkdown.parse(TranscriptFileLinks.rewrite(text), imageScheme: TranscriptFileLinks.scheme, style: style)
+            : AgentMarkdown.parse(text, imageScheme: nil, style: style)
         Perf.transcript.endInterval(Perf.Name.markdownParse, signpost)
         counts.withLock {
             $0.parses += 1

@@ -223,10 +223,12 @@ public enum PanelUserInput: Hashable, Sendable {
     case reloadDetail(row: String)
     /// The person's project for a `session.create` the daemon answered `pickProject` (`token`). Added in 207 (#1424).
     case pick(token: String, project: ProjectID)
+    /// A click on a link in a detail's Markdown: the daemon opens it as `open.url`. Added in 253 (#1659).
+    case link(url: String)
 }
 
 extension PanelUserInput: Codable {
-    private enum CodingKeys: String, CodingKey { case kind, action, rows, form, values, row, value, move, token, project }
+    private enum CodingKeys: String, CodingKey { case kind, action, rows, form, values, row, value, move, token, project, url }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -251,6 +253,8 @@ extension PanelUserInput: Codable {
             self = .reloadDetail(row: try container.decode(String.self, forKey: .row))
         case "pick":
             self = .pick(token: try container.decode(String.self, forKey: .token), project: try container.decode(ProjectID.self, forKey: .project))
+        case "link":
+            self = .link(url: try container.decode(String.self, forKey: .url))
         default:
             throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "Unknown panel input \(kind)")
         }
@@ -286,6 +290,9 @@ extension PanelUserInput: Codable {
             try container.encode("pick", forKey: .kind)
             try container.encode(token, forKey: .token)
             try container.encode(project, forKey: .project)
+        case .link(let url):
+            try container.encode("link", forKey: .kind)
+            try container.encode(url, forKey: .url)
         }
     }
 }

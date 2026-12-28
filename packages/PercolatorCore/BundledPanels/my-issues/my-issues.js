@@ -136,10 +136,12 @@ function render(input) {
   for (const issue of matching) {
     const entry = details.entries[issue.id];
     if (shown[issue.id] || !entry || entry.updatedAt !== (issue.updatedAt || "") || !entry.detail) continue;
-    const size = utf8Length(JSON.stringify(project ? { ...entry.detail, actions: actions(issue, query) } : entry.detail));
+    // One kept by an earlier version doesn't say it is Markdown.
+    const kept = { ...entry.detail, markdown: true };
+    const size = utf8Length(JSON.stringify(project ? { ...kept, actions: actions(issue, query) } : kept));
     if (size > budget) continue;
     budget -= size;
-    shown[issue.id] = entry.detail;
+    shown[issue.id] = kept;
   }
 
   const bar = toolbar(query, labels, project);
@@ -857,6 +859,7 @@ function detail(result, issue) {
     subtitle: issue.id,
     fields,
     text,
+    markdown: true,
   };
 }
 

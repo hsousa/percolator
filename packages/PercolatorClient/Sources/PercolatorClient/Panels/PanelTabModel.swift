@@ -449,6 +449,14 @@ public final class PanelTabModel {
         }
     }
 
+    /// A click on a link in a detail's Markdown (#1659): the daemon opens a web one as `open.url`; any other does nothing.
+    public func openLink(_ url: URL) {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
+        send(.link(url: url.absoluteString)) { [weak self] error in
+            if let error { self?.actionError = Self.message(error) }
+        }
+    }
+
     public func flipCheck(_ row: PanelRow) {
         guard let check = row.check, row.disabled != true, !checksInFlight.contains(row.id) else { return }
         let value = !(checks[row.id] ?? check.value)

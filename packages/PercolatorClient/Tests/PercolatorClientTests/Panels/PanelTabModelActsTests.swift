@@ -42,6 +42,24 @@ import PercolatorProtocol
         await model.stop()
     }
 
+    /// #1659: a web link in Markdown goes to the daemon; any other is never sent, and a refusal shows.
+    @Test func onlyAWebLinkIsSentAndItsRefusalShows() async throws {
+        let source = FakeSource()
+        source.answer = .success(PanelTabModelTests.view(try PanelTabModelTests.listTree()))
+        let model = await started(source)
+        for other in ["mailto:a@b.c", "file:///etc/hosts", "docs/x.md", "#top", "javascript:alert(1)"] {
+            model.openLink(try #require(URL(string: other)))
+        }
+        #expect(!model.hasActInFlight)
+        model.openLink(try #require(URL(string: "HTTPS://example.com/a?b=c#d")))
+        await waitUntil { !model.hasActInFlight && source.acts.count == 1 }
+        #expect(source.acts == [.link(url: "HTTPS://example.com/a?b=c#d")] && model.actionError == nil)
+        source.actResult = .failure(ProtocolError(code: .invalidRequest, message: "Not declared"))
+        model.openLink(try #require(URL(string: "https://example.com")))
+        await waitUntil { model.actionError == "Not declared" }
+        await model.stop()
+    }
+
     @Test func copyAndShowAreCarriedOutByTheHostsEffects() async throws {
         let source = FakeSource()
         source.answer = .success(PanelTabModelTests.view(try PanelTabModelTests.listTree()))

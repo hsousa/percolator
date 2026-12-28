@@ -240,6 +240,21 @@
       }
     },
     {
+      "id": "detail-markdown",
+      "title": "Markdown detail",
+      "covers": [ "detail.text.markdown" ],
+      "tree": {
+        "panelAPI": 1,
+        "body": {
+          "kind": "detail", "title": "List jumps after a refresh", "subtitle": "me/app#1412",
+          "fields": [ { "label": "State", "value": "Open", "role": "success" } ],
+          "markdown": true,
+          "text": "## What happens\n\nThe list **jumps to the top** after a refresh, see [the report](https://example.com/issues/1412) and `ListModel.refresh()`.\n\n- [x] Reproduced on Mac\n- [ ] Fixed\n  1. Keep the offset\n  2. Restore it after the reload\n\n> It only happens with more than one page.\n\n| Platform | Affected |\n| --- | :---: |\n| Mac | Yes |\n| iPhone | No |\n\n![Screenshot](https://example.com/shot.png)\n\n<details>Raw HTML stays text</details>\n\n---\n\n```swift\nfunc refresh() async {\n    offset = 0 // cut here",
+          "actions": [ { "title": "Open", "symbol": "safari", "action": { "verb": "open.url", "url": "https://example.com/issues/1412" } } ]
+        }
+      }
+    },
+    {
       "id": "form",
       "title": "Form",
       "covers": [ "form.text", "form.textarea", "form.picker", "form.segmented", "form.toggle", "form.required", "form.error",

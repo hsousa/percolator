@@ -7,6 +7,7 @@ import SwiftUI
 /// `cache`. `landed` moves on every landing, so a view waiting on a parse (`PendingMarkdown`) redraws.
 @MainActor @Observable final class MarkdownParses {
     static let shared = MarkdownParses(cache: .shared)
+    static let panels = MarkdownParses(cache: .panels)
 
     @ObservationIgnored let cache: MarkdownBlockCache
     /// Bumped when a requested parse or a prewarm batch lands.

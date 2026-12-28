@@ -551,11 +551,22 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
 ## Detail
 
 - Anatomy: title (`.title3`), subtitle, label/value fields in a two-column grid (labels trailing-aligned secondary on
-  Mac, stacked on iPhone), a plain-text paragraph (selectable, wraps, never Markdown or links beyond detected URLs),
-  actions as buttons in a row (style primary = prominent, destructive = destructive button role), wrapping to lines.
+  Mac, stacked on iPhone), a paragraph (selectable, wraps; plain text unless `markdown` says otherwise), actions as buttons in a row (style primary = prominent, destructive = destructive button role), wrapping to lines.
 - Field value may carry a role (coloured text via `PanelTint`, plus its text), `monospaced`, or `format: date`.
 - `monospaced: true` draws the paragraph in the monospaced system font, no wrapping, scrolling sideways, on a
   secondary fill (stack traces, a diff hunk, a short log tail). Long logs belong in `terminal.run` or a browser tab.
+- Panel Markdown is `AgentMarkdown.Style.verbatim`, parsed into its own cache (`MarkdownParses.panels`): a line break in a
+  paragraph stays, `--`, `...` and quotes stay as written (a bare URL would break). A redrawn text keeps the previous
+  blocks until it is parsed (`PanelMarkdownPrevious`): no skeleton, no lost scroll position.
+- `markdown: true` (253, #1659) draws the paragraph with `PanelMarkdown` (it wins over `monospaced`; ignored in a list
+  header, which has no paragraph). The text is other people's: raw HTML is text, a remote image is its alt text and host
+  linked to it, never fetched (ADR 0007). A text cut anywhere draws: an open code block ends at the end, half a table is
+  a table or its source. An older app shows the source.
+- A link click is `panel.act` `link(url)`, never the system's open: web addresses only (the client sends no other, the
+  daemon refuses it), only while the last good tree has a detail with Markdown text, and then exactly the panel's own
+  `open.url` (its capability, a browser tab behind the agent gate). The daemon has no Markdown parser, so it doesn't check that the
+  text holds that link; `panel.act` is person only. On the Mac a hovered link's address shows in the detail's bubble.
+- Pictures parse Markdown at once (`markdownParsesOnMiss`), so none is taken of the skeleton.
 - Padding `detailPadding`; content capped at `ContentWidth.statePanel` × 2 and leading-aligned in wide panes.
 - States: loading (the loading node in its place), error (error node with Retry).
 - Ids `panel-detail`, `panel-detail-field-<n>`, `panel-action-detail-<n>`.

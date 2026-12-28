@@ -467,6 +467,31 @@ import PercolatorProtocol
         #expect(code(await act(rig, tab, .reloadDetail(row: "r1"), key: nil)) == .panelActionGone, "r1's detail is here already")
     }
 
+    /// `row`'s detail with `fields` added, in a list.
+    private static func detailTree(_ fields: String) -> String {
+        #"{"panelAPI":1,"body":{"kind":"list","sections":[{"id":"s","rows":[{"id":"r","title":"R","detail":{"kind":"detail"\#(fields)}}]}]}}"#
+    }
+
+    /// #1659: a link in a detail's Markdown opens as `open.url`: a browser tab of the session, web addresses only.
+    @Test func aMarkdownLinkOpensABrowserTabAndOnlyForAWebAddress() async throws {
+        let (rig, tab) = try await Self.opened(Self.detailTree(#","text":"[docs](https://example.com/docs)","markdown":true"#))
+        defer { rig.f.temp.remove() }
+        for bad in ["file:///etc/passwd", "javascript:alert(1)", "mailto:a@b.c", "docs/x.md", "#top", ""] {
+            #expect(code(await act(rig, tab, .link(url: bad))) == .invalidRequest, "\(bad)")
+        }
+        #expect(await rig.f.store.session(rig.session.id)?.browserTabs?.isEmpty != false)
+        #expect(try effect(await act(rig, tab, .link(url: "https://example.com/docs"))) == nil)
+        #expect(await rig.f.store.session(rig.session.id)?.browserTabs?.map(\.url) == ["https://example.com/docs"])
+    }
+
+    @Test(arguments: [#","text":"[docs](https://example.com/docs)""#, #","markdown":true"#, #","text":"","markdown":true"#])
+    func aLinkWithoutMarkdownTextInTheTreeIsRefused(fields: String) async throws {
+        let (rig, tab) = try await Self.opened(Self.detailTree(fields))
+        defer { rig.f.temp.remove() }
+        #expect(code(await act(rig, tab, .link(url: "https://example.com/docs"))) == .panelActionGone)
+        #expect(await rig.f.store.session(rig.session.id)?.browserTabs?.isEmpty != false)
+    }
+
     @Test func aDisabledRowsLazyDetailStillLoads() async throws {
         let (rig, tab) = try await opened { _ in
             #"{"panelAPI":1,"body":{"kind":"list","sections":[{"id":"s","rows":[{"id":"r","title":"R","disabled":true,"lazyDetail":true}]}]}}"#

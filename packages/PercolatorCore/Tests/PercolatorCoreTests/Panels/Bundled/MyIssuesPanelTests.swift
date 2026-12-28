@@ -531,6 +531,7 @@ import Testing
         let detail = try #require(row["detail"])
         #expect(detail["kind"] == .string("detail"))
         #expect(detail["text"] == .string("Tapping Sign In does nothing."))
+        #expect(detail["markdown"] == .bool(true))
         let labels = detail["fields"]?.arrayValue?.compactMap { $0["label"]?.stringValue } ?? []
         #expect(labels.contains("Assignees") && labels.contains("Milestone"))
         #expect(detail["actions"]?.arrayValue?.isEmpty == false)
@@ -572,6 +573,25 @@ import Testing
         let changed = try render(PrintedTree.input(event: .object(["kind": .string("refresh")])), FakeCommands([(["search", "issues"], .json(updated))]), cache: temp.url)
         #expect(PrintedTree.rows(changed).first?["detail"] == nil)
         #expect(PrintedTree.rows(changed).first?["lazyDetail"] == .bool(true))
+    }
+
+    /// #1659: a detail an earlier version kept (no `markdown`) draws as Markdown too.
+    @Test func aDetailKeptBeforeMarkdownIsMarkdownToo() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let gh = FakeCommands([(["search", "issues"], .json(Self.searchJSON)), (["issue", "view"], .json(Self.viewJSON))])
+        let event: JSONValue = .object(["kind": .string("detail"), "row": .string("me/app#42")])
+        _ = try render(PrintedTree.input(event: event), gh, cache: temp.url)
+        let file = temp.url.appending(path: "details.json")
+        let kept = try String(contentsOf: file, encoding: .utf8).replacing(#/,"markdown":true/#, with: "")
+        #expect(!kept.contains("markdown"))
+        try Data(kept.utf8).write(to: file)
+
+        let refresh = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
+        let again = try render(PrintedTree.input(event: .object(["kind": .string("refresh")])), refresh, cache: temp.url)
+        let detail = try #require(PrintedTree.rows(again).first?["detail"])
+        #expect(detail["text"] == .string("Tapping Sign In does nothing."))
+        #expect(detail["markdown"] == .bool(true))
     }
 
     @Test func selectingARowReusesTheListedIssuesInsteadOfSearchingAgain() async throws {

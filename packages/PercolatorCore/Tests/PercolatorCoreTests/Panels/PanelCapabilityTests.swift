@@ -22,6 +22,25 @@ import PercolatorProtocol
         {"title":"Go","action":{"verb":"callback","id":"go"}}]}]}]}}
     """#
 
+    /// #1659: a link in Markdown needs what `open.url` needs.
+    @Test(arguments: [("[]", false), (#"["open.url"]"#, true)])
+    func aMarkdownLinkNeedsOpenURLDeclared(capabilities: String, opens: Bool) async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        try PanelFake.install(at: rig.hostFolder, manifest: Self.manifest(capabilities))
+        try rig.write(#"{"panelAPI":1,"body":{"kind":"detail","text":"https://a.example","markdown":true}}"#, "out.json")
+        let tab = try await rig.open()
+        _ = try await rig.view(tab) { $0.tree != nil && !$0.running }
+        let answer = await rig.handler.handle(.panelAct(PanelActParams(
+            sessionID: rig.session.id, tabID: tab.id, input: .link(url: "https://a.example"), key: nil)))
+        if opens {
+            guard case .panelActed = answer else { Issue.record("refused: \(answer)"); return }
+        } else {
+            guard case .failure(let error) = answer else { Issue.record("opened: \(answer)"); return }
+            #expect(error.message == "This panel doesn't declare open.url in panel.json's capabilities")
+        }
+    }
+
     static let web = PanelVerb(verb: "open.url", arguments: ["url": .string("https://example.com/1")])
     static let terminal = PanelVerb(verb: "terminal.run", arguments: ["command": .string("true")])
     static let go = PanelVerb(verb: "callback", arguments: ["id": .string("go")])

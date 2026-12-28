@@ -125,6 +125,39 @@ import Testing
         }
     }
 
+    static func markdownTree(_ text: String) throws -> PanelTree {
+        let body: JSONValue = .object(["kind": .string("detail"), "title": .string("T"), "text": .string(text), "markdown": .bool(true)])
+        let tree: JSONValue = .object(["panelAPI": .number(1), "body": body])
+        return try PercolatorJSON.decoder().decode(PanelTree.self, from: PercolatorJSON.encoder().encode(tree))
+    }
+
+    /// #1659: a body cut at the panel's length limit still draws: an open code block, half a table, an open link.
+    @Test(arguments: [
+        ("Intro\n\n```swift\nlet a = 1 // cu…", "code"), ("Intro\n\n| A | B |\n| --- | --- |\n| 1 | hal…", "table"),
+        ("Intro\n\n| A | B |\n| --…", "prose"), ("Intro\n\nSee [the rep…", "prose"), ("Intro\n\n<details><summary>Lo…", "prose"),
+    ])
+    func aCutMarkdownDetailDraws(text: String, last: String) async throws {
+        let kind = switch AgentMarkdown.parse(text, imageScheme: nil).last {
+        case .prose?: "prose"
+        case .code?: "code"
+        case .table?: "table"
+        default: "other"
+        }
+        #expect(kind == last)
+        let tree = try Self.markdownTree(text)
+        await host(view { $0.tree = tree }, width: 360)
+    }
+
+    /// #1659: a link goes through the panel's daemon (this source refuses), never the system's open.
+    @Test func aMarkdownLinkIsAskedOfTheDaemon() async throws {
+        let tree = try Self.markdownTree("[a](https://a.example)")
+        let model = PanelTabModel(key: PanelTabKey(session: Self.session, tab: Self.tab), source: Source(view { $0.tree = tree }))
+        let runner = PanelActionRunner(model: model)
+        runner.openLink(try #require(URL(string: "mailto:a@b.c")))
+        runner.openLink(try #require(URL(string: "https://a.example")))
+        #expect(await waitUntil { model.actionError == "Not yet" })
+    }
+
     /// #1566: a card's detail that didn't load (Retry) and one that is an empty state with a button, beside and below.
     @Test(arguments: [900.0, 360.0]) func aCardsFailedAndEmptyDetailsDraw(width: Double) async throws {
         let tree = try PercolatorJSON.decoder().decode(PanelTree.self, from: Data(#"""

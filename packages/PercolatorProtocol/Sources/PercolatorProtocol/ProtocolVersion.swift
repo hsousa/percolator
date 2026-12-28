@@ -412,7 +412,9 @@ public enum ProtocolVersion {
     ///      (person only, results `simulatorNotes|simulatorNote`), the event `simulator.notes` (session topic), the note target
     ///      `control` (`AppControl`; an older app shows the note's text), `PromptNote.screen`, `SimulatorUITree.app`,
     ///      `SimulatorTab.openedBy|notesAgent|noteCount`, all optional, malformed reads nil
-    public static let current = 252
+    /// 253: Markdown in a panel's detail (#1659): `PanelDetail.markdown` (optional, malformed reads nil; an older app shows the
+    ///      source); `PanelUserInput.link` (`url`, person only), a click on one of its links
+    public static let current = 253
     /// The first version whose simulator tabs take notes (#1648).
     public static let simulatorNotes = 252
     /// The first version whose browser tabs take notes (#1644).

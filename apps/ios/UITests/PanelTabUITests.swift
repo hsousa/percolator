@@ -82,6 +82,31 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
         return events[count - 1]
     }
 
+    /// #1659: a pushed detail draws its Markdown, and its link opens a browser tab of the session, not the system browser.
+    func testAMarkdownDetailDrawsAndItsLinkStaysInTheApp() async throws {
+        let (app, _) = try await openPanel(tree: #"""
+            {"panelAPI":1,"badge":{"text":"3"},"body":{"kind":"list","selection":"single","sections":[{"id":"s","rows":[
+              {"id":"r1","title":"Issue","detail":{"kind":"detail","title":"Issue","markdown":true,
+               "text":"## Steps\n\n- [x] Reproduced\n\n[Report](https://example.invalid/report)\n\n```swift\nlet cut = 1"}}]}]}}
+            """#)
+        element(app, "panel-row-r1").tap()
+        XCTAssertTrue(element(app, "panel-detail-back").waitForExistence(timeout: 10), "the detail didn't push: \(app.debugDescription)")
+        let words = NSPredicate(format: "label CONTAINS %@", "Reproduced")
+        XCTAssertTrue(app.staticTexts.matching(words).firstMatch.waitForExistence(timeout: 10), "the Markdown never drew: \(app.debugDescription)")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "## Steps")).firstMatch.exists, "the heading shows its source")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        let link = app.links["Report"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 5), "the link isn't a link: \(app.debugDescription)")
+        link.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        // One pane keeps what it shows: the new browser tab waits in the title menu.
+        let revealed = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "workspace.tabs", "new tab revealed")).firstMatch
+        XCTAssertTrue(revealed.waitForExistence(timeout: 15), "no browser tab opened: \(app.debugDescription)")
+        XCTAssertFalse(element(app, "panel-notice").exists, "a link that opened showed a notice")
+        XCTAssertEqual(app.state, .runningForeground, "the link left the app")
+    }
+
     func testAnIPhonePanelSplitsItsToolbarPushesADetailAndRunsActions() async throws {
         let (app, fixture) = try await openPanel()
 

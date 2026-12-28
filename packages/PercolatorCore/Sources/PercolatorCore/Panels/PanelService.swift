@@ -639,6 +639,9 @@ actor PanelService {
             return nil
         case .pick:
             return nil
+        case .link(let url):
+            // Whoever wrote the text chose the address: checked, declared and opened as the panel's own `open.url`.
+            return try await run(PanelVerb(verb: PanelCommand.Verb.openURL.rawValue, arguments: ["url": .string(url)]), extra: [:], on: target, perform: perform)
         }
     }
 

@@ -62,7 +62,7 @@ import Testing
                 "cancel": { "title": "Clear" }
               } },
             { "id": "r2", "title": "Detail", "detail": {
-              "kind": "detail", "title": "T", "subtitle": "S", "text": "Trace", "monospaced": true,
+              "kind": "detail", "title": "T", "subtitle": "S", "text": "Trace", "monospaced": true, "markdown": true,
               "fields": [ { "label": "When", "value": "2026-12-15T08:00:00.000Z", "format": "date", "role": "info", "monospaced": false } ],
               "actions": [ { "title": "Delete", "style": "destructive", "action": { "verb": "callback", "id": "delete" } } ] } },
             { "id": "r3", "title": "Empty", "detail": { "kind": "empty", "symbol": "tray", "title": "No items", "message": "None.",
@@ -341,12 +341,14 @@ import Testing
              #"{"kind":"move","move":{"callback":"move-card","card":"c","from":"todo","index":0,"to":"done"}}"#),
             (.detail(row: "r"), #"{"kind":"detail","row":"r"}"#),
             (.reloadDetail(row: "r"), #"{"kind":"reloadDetail","row":"r"}"#),
+            (.link(url: "https://a.b/c"), #"{"kind":"link","url":"https://a.b/c"}"#),
         ]
         for (input, pinned) in inputs {
             #expect(try json(input) == pinned)
             #expect(try roundTrip(input) == input)
         }
         #expect(throws: DecodingError.self) { try decode(PanelUserInput.self, #"{"kind":"drag","row":"r"}"#) }
+        #expect(throws: DecodingError.self) { try decode(PanelUserInput.self, #"{"kind":"link"}"#) }
         #expect(throws: DecodingError.self) { try decode(PanelUserInput.self, #"{"kind":"check","row":"r","value":true}"#) }
     }
 

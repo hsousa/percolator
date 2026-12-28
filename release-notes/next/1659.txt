@@ -1,0 +1,1 @@
+NEW: My issues shows an issue's text formatted instead of as Markdown source, and any panel can do the same in its details. (#1659)

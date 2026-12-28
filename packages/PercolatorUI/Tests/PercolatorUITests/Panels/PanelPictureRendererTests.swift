@@ -60,6 +60,15 @@ import Testing
         #expect(try Self.brightness(dark) + 0.3 < Self.brightness(light))
     }
 
+    /// #1659: a picture is taken once, so its Markdown is parsed as it draws, never a skeleton.
+    @Test func markdownIsParsedForThePicture() async throws {
+        let text = "# Title \(UUID().uuidString)\n\n- one\n- two"
+        let before = MarkdownBlockCache.panels.mainThreadParses
+        #expect(await PanelPictureRenderer.picture(Self.render(try PanelTabViewHostedTests.markdownTree(text)), clock: ContinuousClock()).png != nil)
+        #expect(MarkdownBlockCache.panels.mainThreadParses > before)
+        #expect(MarkdownBlockCache.panels.cached(text, linkingFiles: false)?.isEmpty == false)
+    }
+
     @Test func theAnswerCarriesTheTokenAndThePNG() async throws {
         let answer = await PanelPictureRenderer.draw(Self.render(try Self.listTree()))
         #expect(answer.token == "t" && answer.error == nil)

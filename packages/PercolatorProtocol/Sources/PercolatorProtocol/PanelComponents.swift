@@ -297,13 +297,15 @@ public struct PanelDetail: Codable, Hashable, Sendable {
     public var title: String?
     public var subtitle: String?
     public var fields: [PanelField]?
-    /// A plain-text paragraph.
+    /// A plain-text paragraph, or Markdown with `markdown`.
     public var text: String?
-    /// `text` in the monospaced font, scrolling sideways.
+    /// `text` in the monospaced font, scrolling sideways. Ignored with `markdown`.
     public var monospaced: Bool?
+    /// `text` is Markdown. Added in 253 (#1659).
+    public var markdown: Bool?
     public var actions: [PanelAction]?
 
-    private enum CodingKeys: String, CodingKey { case title, subtitle, fields, text, monospaced, actions }
+    private enum CodingKeys: String, CodingKey { case title, subtitle, fields, text, monospaced, markdown, actions }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -312,6 +314,7 @@ public struct PanelDetail: Codable, Hashable, Sendable {
         fields = container.decodeLossyList(PanelField.self, forKey: .fields)
         text = container.lossy(forKey: .text)
         monospaced = container.lossy(forKey: .monospaced)
+        markdown = container.lossy(forKey: .markdown)
         actions = container.decodeLossyList(PanelAction.self, forKey: .actions)
     }
 }

@@ -15,6 +15,7 @@ extension PanelTreeCheck {
             return found.moves.contains(move.callback) && found.cards.contains(move.card) && found.dropTargets.contains(move.to)
         case .detail(let row), .reloadDetail(let row): return found.lazyRows.contains(row)
         case .pick: return false
+        case .link: return found.markdown
         }
     }
 
@@ -46,6 +47,8 @@ private struct Clickable {
     var dropTargets: Set<String> = []
     /// Rows and cards with a lazy detail.
     var lazyRows: Set<String> = []
+    /// A detail draws Markdown (#1659), whose links can be clicked. Which ones it holds is for the client's parser.
+    var markdown = false
 
     mutating func add(_ tree: PanelTree) {
         for case .button(let button) in tree.toolbar ?? [] { add(button) }
@@ -84,6 +87,7 @@ private struct Clickable {
             }
         case .detail(let detail):
             add(detail.actions)
+            if detail.markdown == true, detail.text?.isEmpty == false { markdown = true }
         case .empty(let empty):
             if let action = empty.action { add(action) }
         case .loading, .error, .unknown:

@@ -1,0 +1,1 @@
+FIXED mac: The sidebar scrolls smoothly on 120 Hz screens. (#1652)

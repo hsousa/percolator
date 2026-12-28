@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
@@ -77,6 +78,25 @@ import Testing
         tracking.list = CGRect(x: 0, y: 50, width: 200, height: 400)
         tracking.setFrame(CGRect(x: 0, y: 60, width: 100, height: 20), of: row)
         #expect(tracking.hit(CGPoint(x: 5, y: 15), rows: slots) == SidebarDrop.Hit(row: row, fraction: 0.25))
+    }
+
+    /// #1652: SwiftUI asks for a row's drag preview as it builds the row; the bitmap is drawn for a drag only.
+    @MainActor @Test func aRowComingIntoViewDrawsNoDragPreview() async throws {
+        var drawn = 0, shown = 0
+        let tracking = SidebarDragTracking()
+        let window = TestWindow(size: NSSize(width: 260, height: 300))
+        window.contentView = NSHostingView(rootView: List(0..<5, id: \.self) { index in
+            Text("row \(index)")
+                .modifier(SidebarDragSource(id: .session(Self.d1), disabledHelp: nil, tracking: tracking) {
+                    drawn += 1
+                    return AnyView(Text("preview"))
+                })
+                .onAppear { shown += 1 }
+        })
+        window.show()
+        defer { window.close() }
+        while shown < 5 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(drawn == 0)
     }
 
     /// Ring outside the header outline outside the glyph, for a hovered header stacked 4pt between two others (the

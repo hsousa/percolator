@@ -38,6 +38,65 @@ import Testing
         try await until { scroll.visibleRows?.contains(3) == true }
     }
 
+    /// #1652: an update of what follows the visible rows, per row that comes and goes, halved the frames of a scroll.
+    @MainActor @Test func aScrollCountsItsRowsOnceItRests() async throws {
+        let clock = ManualClock()
+        let scroll = SidebarScroll(clock: clock)
+        let window = TestWindow(size: NSSize(width: 260, height: 300))
+        window.contentView = NSHostingView(rootView: Fixture(scroll: scroll))
+        window.show()
+        defer { window.close() }
+        try await until { scroll.visibleRows != nil }
+        // The List settling its insets may have moved it.
+        try await Task.sleep(for: .milliseconds(100))
+        clock.advance(by: SidebarScroll.scrollRest)
+        try await until { scroll.visibleRows?.lowerBound == 0 }
+        let top = scroll.visibleRows
+        let clip = try #require(tables(in: window.contentView!).first?.enclosingScrollView?.contentView)
+
+        for step in 1...20 {
+            clip.scroll(to: NSPoint(x: 0, y: Double(step) * 30))
+            try await Task.sleep(for: .milliseconds(5))
+            #expect(scroll.visibleRows == top, "step \(step)")
+        }
+        await clock.waitForSleepers()
+        // Moved again before the rest: the wait starts over.
+        clip.scroll(to: NSPoint(x: 0, y: 700))
+        clock.advance(by: SidebarScroll.scrollRest)
+        await clock.waitForSleepers()
+        #expect(scroll.visibleRows == top)
+        clock.advance(by: SidebarScroll.scrollRest)
+        try await until { scroll.visibleRows != top }
+        #expect(scroll.visibleRows?.contains(0) == false)
+    }
+
+    /// Another space shown mid-scroll counts at once, and the scroll left behind never does.
+    @MainActor @Test func aSwitchMidScrollDoesNotWaitForTheRest() async throws {
+        let next = SpaceID(host: HostID(rawValue: "h"), local: "next")
+        let clock = ManualClock()
+        let scroll = SidebarScroll(clock: clock)
+        let window = TestWindow(size: NSSize(width: 520, height: 300))
+        window.contentView = NSHostingView(rootView: HStack(spacing: 0) {
+            Fixture(scroll: scroll)
+            GrowingFixture(scroll: scroll, rows: Rows()).environment(\.sidebarPage, next)
+        })
+        window.show()
+        defer { window.close() }
+        try await until { scroll.visibleRows != nil && scroll.hasRows(next) }
+        let table = try #require(tables(in: window.contentView!).first { $0.numberOfRows == 60 })
+        table.enclosingScrollView?.contentView.scroll(to: NSPoint(x: 0, y: 700))
+        await clock.waitForSleepers()
+        scroll.show(next)
+        try await until { scroll.visibleRows == 0..<3 }
+        clock.advance(by: SidebarScroll.scrollRest)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(scroll.visibleRows == 0..<3)
+    }
+
+    @MainActor private func tables(in view: NSView) -> [NSTableView] {
+        (view as? NSTableView).map { [$0] } ?? view.subviews.flatMap { tables(in: $0) }
+    }
+
     /// #1581: the space sliding out is no longer what a reveal scrolls.
     @MainActor @Test func aPageThatIsLeavingIsForgotten() async throws {
         let scroll = SidebarScroll()

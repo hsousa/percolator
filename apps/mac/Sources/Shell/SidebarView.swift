@@ -115,42 +115,6 @@ private func providerBadge(for session: Session?, store: DaemonStore, modeRaw: S
     return ProviderBadge.label(for: provider, info: store.providerInfo(for: provider))
 }
 
-/// A sidebar row's drag source (#304): a plain `.draggable` whose payload SwiftUI asks for when a drag begins (noted
-/// in `tracking.source`); while the row's kind can't move (`SidebarDrop.disabledHelp` non-nil) no `.draggable`, only
-/// that help line. Not `.draggable(containerItemID:)` nor the `Identifiable` item form: inside `List(selection:)` either
-/// stops a click selecting the row (VM-bisected, macOS 27), as does `.reorderable()`.
-///
-/// The two branches swap the row's identity when a sort mode changes (hover state restarts; sheets, popovers and
-/// selection live outside the row). Kept: the plain `.draggable` has no `isEnabled:` form in the macOS 27 SDK and the
-/// forms that can decline a drag (an optional `Identifiable` item) break click selection.
-private struct SidebarDragSource: ViewModifier {
-    let id: SidebarRowID
-    /// Why this row can't be dragged now; nil = draggable.
-    let disabledHelp: String?
-    let tracking: SidebarDragTracking
-    /// The drag preview of a session row: the row drawn again without its tree lines (a lone connector under the pointer
-    /// looks broken). Not the modifier's `content`, which draws nothing when reused as a preview, and never the
-    /// List-row wrappers (an AppKit-backed view in a preview shows as a yellow placeholder). Nil = the system's snapshot.
-    let preview: (() -> AnyView)?
-
-    func body(content: Content) -> some View {
-        if let disabledHelp {
-            content.help(disabledHelp)
-        } else {
-            if let preview {
-                content.draggable(payload(), preview: preview)
-            } else {
-                content.draggable(payload())
-            }
-        }
-    }
-
-    private func payload() -> SidebarDragPayload {
-        tracking.source = id
-        return SidebarDragPayload(id: id)
-    }
-}
-
 /// Records a sidebar row's frame in the window (`.global`) while it is on screen, from its background: an
 /// `onGeometryChange` on the row itself stops a click selecting it (VM-bisected, macOS 27); a background doesn't.
 /// Appearances are counted, frames never dropped: a List moving a row to a new cell (same state) may report the new

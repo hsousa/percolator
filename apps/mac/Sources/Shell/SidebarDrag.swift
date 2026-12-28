@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import PercolatorClient
 import PercolatorUI
+import SwiftUI
 
 /// One List row of the sidebar `ForEach`: a `SidebarRow`, or a run of group headers right under one another (collapsed,
 /// or expanded with no members) sharing ONE List row so they sit `Spacing.xs` apart: a macOS 27 sidebar List pads every
@@ -98,5 +99,47 @@ enum SidebarListRow: Identifiable, Equatable {
     /// The row under `location` (the List's space); see `SidebarDrop.hit`.
     func hit(_ location: CGPoint, rows slots: [SidebarDrop.Slot]) -> SidebarDrop.Hit? {
         SidebarDrop.hit(list.minY + location.y, frames: frames, rows: slots)
+    }
+}
+
+/// A sidebar row's drag source (#304): a plain `.draggable` whose payload SwiftUI asks for when a drag begins (noted
+/// in `tracking.source`); while the row's kind can't move (`SidebarDrop.disabledHelp` non-nil) no `.draggable`, only
+/// that help line. Not `.draggable(containerItemID:)` nor the `Identifiable` item form: inside `List(selection:)` either
+/// stops a click selecting the row (VM-bisected, macOS 27), as does `.reorderable()`.
+///
+/// The two branches swap the row's identity when a sort mode changes (hover state restarts; sheets, popovers and
+/// selection live outside the row). Kept: the plain `.draggable` has no `isEnabled:` form in the macOS 27 SDK and the
+/// forms that can decline a drag (an optional `Identifiable` item) break click selection.
+struct SidebarDragSource: ViewModifier {
+    let id: SidebarRowID
+    /// Why this row can't be dragged now; nil = draggable.
+    let disabledHelp: String?
+    let tracking: SidebarDragTracking
+    /// The drag preview of a session row: the row drawn again without its tree lines (a lone connector under the pointer
+    /// looks broken). Not the modifier's `content`, which draws nothing when reused as a preview, and never the
+    /// List-row wrappers (an AppKit-backed view in a preview shows as a yellow placeholder). Nil = the system's snapshot.
+    let preview: (() -> AnyView)?
+
+    /// SwiftUI asks for the preview as it builds the row; this body, which draws the bitmap, runs once a drag shows it.
+    private struct Preview: View {
+        let draw: () -> AnyView
+        var body: some View { draw() }
+    }
+
+    func body(content: Content) -> some View {
+        if let disabledHelp {
+            content.help(disabledHelp)
+        } else {
+            if let preview {
+                content.draggable(payload()) { Preview(draw: preview) }
+            } else {
+                content.draggable(payload())
+            }
+        }
+    }
+
+    private func payload() -> SidebarDragPayload {
+        tracking.source = id
+        return SidebarDragPayload(id: id)
     }
 }

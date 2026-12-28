@@ -18,7 +18,15 @@
 - Hence the message strips (`TranscriptChromeOverlay`) stand while the person scrolls and are placed once it rests (`chromeScrolled`, 100 ms). A change to a hosting view's content mid-scroll also makes AppKit redo tooltips, tracking areas, the cursor (a synchronous WindowServer call) and the window's drag regions (a walk of every SwiftUI view). One `yes` per core and more, 453 rows: 58-63 to 118 frames/s, 455-492 to 11-13 missed frames in 8 s.
 - Measure in the app, frontmost, started with `open` (main thread at priority 47; started from a shell it runs at 25 and starves under load). A benchmark that only draws the table misses all of this. XCTest's hitch metric has only ever read 0 here.
 - Tried in the app without a measurable gain: row backgrounds as layers, spinners capped at 30 fps.
-- The sidebar's `List` still scrolls at ~50 frames/s: per row coming into view SwiftUI builds and lays it out, no single culprit.
+
+## Sidebar scroll (Mac, #1652)
+
+- The update hints (`SidebarUpdateHints`) followed `SidebarScroll.visibleRows`, which changed per row that came and went: the window's hosting view updated, and AppKit answered with a window layout (~29 % of the main thread) and new drag regions (~25 %). Now `visibleRows` stands while the List scrolls and is measured once it rests (`SidebarScroll.scrollRest`). Nothing drawn in the window's hosting view may follow a scroll per frame.
+- Demo sidebar (85 rows, most with news), optimized dev build, M5 Pro at 120 Hz, 2500 pt/s, before and after alternated, three runs each: 61-72 to 112-118 frames/s, main-thread CPU p50 11.5-14.1 to 6.7-8.7 ms a frame.
+- What is left is SwiftUI building and laying out each row that comes into view (~7 ms a frame). The floor, plain one-line `Text` rows in the same `List`: 120 frames/s, 3.4 ms.
+- No measurable gain once the hints stand (four alternated runs each): one AppKit probe for the List instead of two per row, rows reporting their frames only during a drag. Nor, before it, one run each: no tooltips, no context menus, no selection fill, no `TimelineView`s.
+- The drag preview's bitmap is drawn by the preview's body, so for a drag only: SwiftUI asks for the preview as it builds the row.
+- One run says little: the same build read 70 and 117 minutes apart. Alternate the builds, several runs each.
 
 ## Load (`PerfLoad`, UI test Support)
 

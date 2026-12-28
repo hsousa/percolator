@@ -7,13 +7,20 @@ import SwiftUI
 /// List's `ScrollViewReader` doesn't animate on macOS and no SwiftUI API reports its visible rows. A table row is a
 /// List row, by index.
 @MainActor @Observable final class SidebarScroll {
-    /// The rows whose middle is clear of the toolbar and the footer; nil until the table is known.
+    /// The rows whose middle is clear of the toolbar and the footer; nil until the table is known. During a scroll, those
+    /// from before it, until it rests: what follows them draws in the window's hosting view, and AppKit answers an update
+    /// there with a layout and new drag regions (a walk of every view), which halved the frames (#1652).
     private(set) var visibleRows: Range<Int>?
     @ObservationIgnored private weak var table: NSTableView?
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     /// A reveal asked for before the table was known (a restored selection).
     @ObservationIgnored private var pending: Int?
     @ObservationIgnored private var measureScheduled = false
+    /// Waits for the scroll in progress to rest; nil at rest.
+    @ObservationIgnored private var rest: Task<Void, Never>?
+    /// Counts the scroll's moves: one during the wait starts it over.
+    @ObservationIgnored private var moves = 0
+    @ObservationIgnored private let clock: any Clock<Duration>
     /// The space whose List this is about: another that is there too (`SpacePager`, a swipe) doesn't count.
     @ObservationIgnored private(set) var page: SpaceID?
     /// Every page's table while it lives: one that was there before it is shown has no new row to say so.
@@ -23,6 +30,10 @@ import SwiftUI
 
     /// Room left around a revealed row, so an update hint doesn't cover it.
     private static let margin: CGFloat = 32
+    /// How long the List stands still before the scroll counts as over (the transcript's `chromeScrollRest`).
+    static let scrollRest: Duration = .milliseconds(100)
+
+    init(clock: any Clock<Duration> = ContinuousClock()) { self.clock = clock }
 
     /// `page`'s List shows from now on.
     func show(_ page: SpaceID?) {
@@ -31,6 +42,8 @@ import SwiftUI
         self.page = page
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers = []
+        rest?.cancel()
+        rest = nil
         table = nil
         pending = nil
         if let known = tables[page]?.table { attach(known, page: page) }
@@ -52,12 +65,14 @@ import SwiftUI
         self.table = table
         clip.postsBoundsChangedNotifications = true
         table.postsFrameChangedNotifications = true
-        observers = [(NSView.boundsDidChangeNotification, clip as NSView), (NSView.frameDidChangeNotification, table)]
-            .map { name, view in
-                NotificationCenter.default.addObserver(forName: name, object: view, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.measureSoon() }
-                }
-            }
+        observers = [
+            NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.scrolled() }
+            },
+            NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: table, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.measureSoon() }
+            },
+        ]
         if let row = pending { reveal(row, animated: false) }
         measureSoon()
     }
@@ -92,9 +107,25 @@ import SwiftUI
         scrollView.reflectScrolledClipView(clip)
     }
 
-    /// After the current layout pass: a notification may arrive from inside a SwiftUI update.
+    private func scrolled() {
+        moves += 1
+        guard rest == nil else { return }
+        rest = Task { [weak self, clock] in
+            var seen = 0
+            while let moves = self?.moves, moves != seen {
+                seen = moves
+                do { try await clock.sleep(for: Self.scrollRest) } catch { return }
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.rest = nil
+            self.measure()
+        }
+    }
+
+    /// After the current layout pass: a notification may arrive from inside a SwiftUI update. A scroll in progress
+    /// measures once it rests.
     private func measureSoon() {
-        guard !measureScheduled else { return }
+        guard !measureScheduled, rest == nil else { return }
         measureScheduled = true
         Task { @MainActor [weak self] in
             self?.measureScheduled = false

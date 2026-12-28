@@ -72,7 +72,7 @@ extension PercolatorConfig: ConfigTable {
         case .xcslot: XcslotConfig.schema
         case .attachments: AttachmentsConfig.schema
         case .disk: DiskConfig.schema
-        // Retired keys only (#1240): any value is accepted and ignored.
+        // Never an unknown key: a retired one (#1240) is accepted with any value, `sleepTabs` is checked by `ConfigLoader`.
         case .browser: .userKeyed
         case .host: HostConfig.schema
         case .push: PushConfig.schema

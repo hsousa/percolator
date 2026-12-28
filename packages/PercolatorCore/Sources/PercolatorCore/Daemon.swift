@@ -429,7 +429,7 @@ public final class Daemon: Sendable {
         // Under this daemon's home (never `PercolatorHome.root()`): its reap must never reach another home's host.
         // One video stream id space per connection for simulator lanes and browser media (#317).
         let videoStreams = lanes.ids
-        let browser = await BrowserService.make(store: store, hub: hub, home: paths.root, appURL: browserApp(), mediaIDs: videoStreams)
+        let browser = await BrowserService.make(store: store, hub: hub, home: paths.root, appURL: browserApp(), mediaIDs: videoStreams, sleep: (database, loader))
         let browserMedia = await browser.media
         let (browserNotes, simulatorNotes) = Self.makeNotes(
             database, paths, store: store, hub: hub, browser: browser, simulators: simulators, attachments: attachmentService, manager: manager)

@@ -289,7 +289,7 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.unarchiveSession(target))
             case .layoutApply(let params): return .session(try await applyLayout(params, byAgent: tool != nil || unverified))
             case .layoutReveal(let params): return .session(try await manager.revealTab(params))
-            case .browserOpen, .browserSetAppearance, .browserNavigate, .browserBack, .browserForward, .browserReload, .browserGeometry,
+            case .browserOpen, .browserSetAppearance, .browserSetKeepAwake, .browserSleepPicture, .browserNavigate, .browserBack, .browserForward, .browserReload, .browserGeometry,
                 .browserInput, .browserZoom, .browserControl, .browserViewerAttach, .browserNativeAnswer,
                 .browserMediaAttach, .browserMediaDetach, .browserCdp, .browserInspectorOpen, .browserInspectorClose,
                 .browserNotesLookup, .browserNotesList, .browserNotesAdd, .browserNotesEdit, .browserNotesRemove, .browserNotesClear,
@@ -1037,6 +1037,7 @@ public struct RequestHandler: RequestHandling {
         _ request: Request, tool: ToolScope?, unverified: Bool, connection: UUID?, isRemote: Bool
     ) async throws -> Response {
         let isTool = tool != nil
+        if request.isBrowserSleep { return try await handleBrowserSleep(request, isTool: isTool, unverified: unverified) }
         if request.isBrowserNotes { return try await handleBrowserNotes(request, isTool: isTool, unverified: unverified) }
         switch request {
         case .browserOpen(var params):
@@ -1054,6 +1055,21 @@ public struct RequestHandler: RequestHandling {
             return .accepted
         default:
             return try await handleBrowserLive(request, isTool: isTool, unverified: unverified, connection: connection, isRemote: isRemote)
+        }
+    }
+
+    /// `browser.setKeepAwake|sleepPicture` (#1666): the person's (as `handleBrowserNotes`).
+    private func handleBrowserSleep(_ request: Request, isTool: Bool, unverified: Bool) async throws -> Response {
+        if isTool { return .failure(Self.personOnly(request)) }
+        if unverified { return .failure(Self.personRequired(request)) }
+        switch request {
+        case .browserSetKeepAwake(let params):
+            try await store.setBrowserKeepAwake(params)
+            return .accepted
+        case .browserSleepPicture(let target):
+            guard let browser else { return .failure(BrowserService.unavailable) }
+            return .browserSleepPicture(BrowserSleepPicture(data: try await browser.sleepPicture(target.tabID)))
+        default: return .failure(Self.personOnly(request))
         }
     }
 

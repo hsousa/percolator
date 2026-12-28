@@ -25,7 +25,7 @@ import PercolatorProtocol
 
         static func make(
             url: String = "https://a.test/", hubCapacity: Int = EventHub.defaultCapacity, clock: any Clock<Duration> = ContinuousClock(),
-            hostClock: any Clock<Duration> = ContinuousClock()
+            hostClock: any Clock<Duration> = ContinuousClock(), sleeping: ((URL) throws -> BrowserService.Sleeping)? = nil
         ) async throws -> Rig {
             let temp = try TempDir()
             let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
@@ -42,7 +42,8 @@ import PercolatorProtocol
             let tab = try await store.openBrowserTab(url: url, region: .side, in: session.id, newID: BrowserTabID(host: host, local: "b"))
             let fake = FakeBrowserHost()
             let client = BrowserHostClient(launcher: fake, bundledBuild: "build-1", restartDelay: restartDelay, clock: hostClock)
-            let service = BrowserService(store: store, hub: hub, client: client, hubCapacity: hubCapacity, clock: clock)
+            let service = BrowserService(store: store, hub: hub, client: client, hubCapacity: hubCapacity, clock: clock,
+                                         sleeping: try sleeping?(paths.root))
             await service.start()
             return Rig(temp: temp, hub: hub, store: store, fake: fake, client: client, service: service, session: session, tab: tab)
         }
@@ -307,7 +308,7 @@ import PercolatorProtocol
 
     @Test func theTabLimitFailsEveryWaiterOfTheSharedCreate() async throws {
         try await withRig { rig in
-            for index in 1...8 {
+            for index in 1...BrowserHostClient.maxTabs {
                 try await rig.client.createTab(id: "other\(index)", url: "https://o.test/", width: 10, height: 10)
             }
             let service = rig.service, target = rig.target
@@ -458,16 +459,17 @@ import PercolatorProtocol
         await service.stop()
     }
 
-    @Test func theNinthLiveTabIsBrowserUnavailable() async throws {
+    @Test func aTabPastTheHostsLimitIsBrowserUnavailable() async throws {
         try await withRig { rig in
+            let limit = BrowserHostClient.maxTabs
             var tabs = [rig.tab]
-            for index in 1..<9 {
+            for index in 1...limit {
                 tabs.append(try await rig.store.openBrowserTab(url: "https://t\(index).test/", region: .side, in: rig.session.id,
                                                                newID: BrowserTabID(host: Self.host, local: "b\(index)")))
             }
-            for tab in tabs.prefix(8) { try await rig.service.reload(BrowserTabTarget(tabID: tab), origin: .person) }
-            await expectCode(.browserUnavailable) { try await rig.service.reload(BrowserTabTarget(tabID: tabs[8]), origin: .person) }
-            #expect(await rig.service.hostTabCount == 8)
+            for tab in tabs.prefix(limit) { try await rig.service.reload(BrowserTabTarget(tabID: tab), origin: .person) }
+            await expectCode(.browserUnavailable) { try await rig.service.reload(BrowserTabTarget(tabID: tabs[limit]), origin: .person) }
+            #expect(await rig.service.hostTabCount == limit)
         }
     }
 

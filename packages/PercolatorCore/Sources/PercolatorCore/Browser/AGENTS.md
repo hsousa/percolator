@@ -14,9 +14,10 @@ Host client (`BrowserHostClient`, `UnixSocketHostLauncher`), `BrowserMedia`, `Br
 - Private hosts (ADR 0024) and local file pages (ADR 0022): host isolation / http(s)->`file://` block is never relaxed.
 - Native prompt refusals answer `dismiss`, NEVER `allow:false`; a crashed host is never relaunched for a refusal/answer.
 - Page notes (#1644, ADR 0069; service shared with simulators in `Notes/`) are the person's: never a tool's, never a takeover, removed only after their prompt was accepted. Page text reaches a prompt only through `PageNotesPrompt`/`PageText`. Read `docs/internals/browser-daemon.md` Page notes before changing them.
+- Sleeping tabs (#1666, ADR 0070): a new way to use a host tab counts as a use (`perform`, `touch`, `isShown`); any doubt keeps a tab awake; NO await between the last `candidate` and `forget(asleep:)`. Saved history and pictures are private: never logged, history never on the wire, pictures never on disk. Rules only in `BrowserSleepPolicy`.
 - Favicons: never a daemon-side fetch. `clearSiteData` never for a tool call.
 - `PublicSuffixData.swift` (PercolatorProtocol) is GENERATED, never edit.
 - `browserSites.list|revoke|answer` stay as 26.1-client shims until the protocol floor passes them; only `browserSites.clear` is live.
 - Tests: rig launchers use a frozen `TestNow`, never short timeouts; `UnixSocketHostLauncherTests` share ONE fake script (`Rig.script`); `RealLaunchAgentTests` never touch `~/.percolator*`.
 
-Read `docs/internals/browser-daemon.md` before changing: launcher (socket probe, token pipe, reaper, deadlines); `BrowserHostClient` states; media sessions; service control/takeover, native UI, agent CDP lanes, appearance, inspector folding, favicon; `browserSites.*` (26.1 shims), site clear, public suffix regeneration; `BrowserServiceTests`/`UnixSocketHostLauncherTests` rigs and the opt-in real-host / `RealLaunchAgent` suites.
+Read `docs/internals/browser-daemon.md` before changing: launcher (socket probe, token pipe, reaper, deadlines); `BrowserHostClient` states; media sessions; service control/takeover, native UI, agent CDP lanes, appearance, inspector folding, favicon; sleeping tabs; `browserSites.*` (26.1 shims), site clear, public suffix regeneration; `BrowserServiceTests`/`UnixSocketHostLauncherTests` rigs and the opt-in real-host / `RealLaunchAgent` suites.

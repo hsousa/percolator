@@ -157,7 +157,7 @@ extension BrowserHostRequest {
         BrowserHostRequest(op: BrowserHostOp.element, tab: tab, args: lookup.hostArgs())
     }
 
-    static func capture(tab: String) -> BrowserHostRequest {
-        BrowserHostRequest(op: BrowserHostOp.capture, tab: tab)
+    static func capture(tab: String, jpeg: Bool = false) -> BrowserHostRequest {
+        BrowserHostRequest(op: BrowserHostOp.capture, tab: tab, args: jpeg ? ["format": "jpeg"] : [:])
     }
 }

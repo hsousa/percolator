@@ -35,7 +35,8 @@ import Foundation
 /// `stop()` is final and idempotent: pending fail `.unavailable("stopped")`, the host is terminated, event streams end,
 /// every later call throws `.unavailable("stopped")`, and so does one waiting out `restartDelay`, at once (#669).
 actor BrowserHostClient {
-    static let maxTabs = 8
+    /// Host `kMaxTabs`. How many stay loaded is `BrowserSleepPolicy.loadedTabs` (#1666).
+    static let maxTabs = 16
     /// Newest events kept per `events` subscriber that is not keeping up.
     static let eventBuffer = 256
 
@@ -152,6 +153,11 @@ actor BrowserHostClient {
     // MARK: Requests
 
     func createTab(id: String, url: String, width: Int, height: Int, origin: BrowserNavigationOrigin = .person) async throws {
+        try await createTab(id: id, page: BrowserPageHistory(url: url, origin: origin), width: width, height: height)
+    }
+
+    /// `page`: the address, its history and origin (#1666).
+    func createTab(id: String, page: BrowserPageHistory, width: Int, height: Int) async throws {
         try precheck()
         if tracked.contains(where: { $0.id == id }) || reserved.contains(id) {
             throw BrowserHostError.host(code: "tabExists", message: "Tab \(id) already exists")
@@ -160,11 +166,11 @@ actor BrowserHostClient {
         idleTask?.cancel()
         idleTask = nil
         reserved.insert(id)
-        let tab = BrowserHostTabInfo(id: id, url: url, width: width, height: height, origin: origin)
+        let tab = BrowserHostTabInfo(
+            id: id, url: page.url, width: width, height: height, origin: page.origin, back: page.back, forward: page.forward)
         do {
             try await ensureRunning()
-            let mine = generation
-            _ = try await perform(Self.tabCreate(tab))
+            let mine = try await createOnHost(tab)
             reserved.remove(id)
             tracked.append(tab)
             if mine == generation { live.insert(id) }
@@ -174,6 +180,27 @@ actor BrowserHostClient {
             throw error
         }
     }
+
+    /// The host counts a tab until its browser has closed, a moment after it answered `tab.destroy`: at the limit a create
+    /// that has room by this client's count asks again.
+    /// The host (`generation`) that made it.
+    private func createOnHost(_ tab: BrowserHostTabInfo) async throws -> Int {
+        for _ in 0..<Self.closingRetries {
+            let mine = generation
+            do {
+                _ = try await perform(Self.tabCreate(tab))
+                return mine
+            } catch BrowserHostError.host(code: "tabLimit", _) {
+                try await clock.sleep(for: Self.closingRetryDelay)
+                try precheck()
+                try await ensureRunning()
+            }
+        }
+        throw BrowserHostError.tabLimit
+    }
+
+    static let closingRetries = 30
+    static let closingRetryDelay: Duration = .milliseconds(100)
 
     /// Unknown id → `.unknownTab`, no I/O. The tab is forgotten whatever the host answers; with no running host it is
     /// forgotten without launching one. Forgotten at once (an in-flight replay skips it), then waits out an in-flight
@@ -611,6 +638,8 @@ actor BrowserHostClient {
         var args = ["id": tab.id, "url": tab.url, "w": String(tab.width), "h": String(tab.height),
                     "origin": tab.origin.rawValue]
         if restore { args["restore"] = "true" }
+        if tab.back != BrowserPageHistory.none { args["back"] = tab.back }
+        if tab.forward != BrowserPageHistory.none { args["forward"] = tab.forward }
         return BrowserHostRequest(op: BrowserHostOp.tabCreate, args: args)
     }
 
@@ -677,6 +706,9 @@ actor BrowserHostClient {
             } else if event.event == BrowserHostEventName.url, let tab = event.tab, let url = event.data["url"],
                       let index = tracked.firstIndex(where: { $0.id == tab }) {
                 tracked[index].url = url
+            } else if event.event == BrowserHostEventName.history, let tab = event.tab, let index = tracked.firstIndex(where: { $0.id == tab }) {
+                tracked[index].back = event.data["back"] ?? BrowserPageHistory.none
+                tracked[index].forward = event.data["forward"] ?? BrowserPageHistory.none
             }
             publish(event)
         }

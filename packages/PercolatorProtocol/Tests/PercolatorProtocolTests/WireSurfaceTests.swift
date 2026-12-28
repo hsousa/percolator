@@ -74,6 +74,8 @@ import Testing
         case .sessionVisible: "session.visible"
         case .browserOpen: "browser.open"
         case .browserSetAppearance: "browser.setAppearance"
+        case .browserSetKeepAwake: "browser.setKeepAwake"
+        case .browserSleepPicture: "browser.sleepPicture"
         case .browserNotesLookup: "browser.notes.lookup"
         case .browserNotesList: "browser.notes.list"
         case .browserNotesAdd: "browser.notes.add"
@@ -301,6 +303,7 @@ import Testing
         case .browserNoteFound: "browserNoteFound"
         case .simulatorNotes: "simulatorNotes"
         case .simulatorNote: "simulatorNote"
+        case .browserSleepPicture: "browserSleepPicture"
         case .simulators: "simulators"
         case .simulatorDevice: "simulatorDevice"
         case .simulatorScreenshot: "simulatorScreenshot"
@@ -728,6 +731,7 @@ import Testing
         251: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         252: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         253: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        254: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -811,6 +815,8 @@ import Testing
             .sessionVisible(SessionVisibleParams(sessionIDs: [session.id])),
             .browserOpen(BrowserOpenParams(sessionID: session.id, url: "")),
             .browserSetAppearance(BrowserSetAppearanceParams(tabID: browserTab, appearance: .dark)),
+            .browserSetKeepAwake(BrowserSetKeepAwakeParams(tabID: browserTab, keepAwake: true)),
+            .browserSleepPicture(BrowserTabTarget(tabID: browserTab)),
             .browserNotesLookup(BrowserNoteLookupParams(tabID: browserTab, query: PageElementQuery(x: 0, y: 0))),
             .browserNotesList(BrowserTabTarget(tabID: browserTab)),
             .browserNotesAdd(BrowserNoteAddParams(tabID: browserTab, query: PageElementQuery(selector: ["a"]), text: "t")),
@@ -1026,6 +1032,7 @@ import Testing
             .browserNoteFound(BrowserNoteFound(view: nil)),
             .simulatorNotes(SimulatorNotes(sessionID: session.id, tabID: simulatorTab, notes: [])),
             .simulatorNote(PromptNote(id: "n", text: "t", target: .unknown("k"))),
+            .browserSleepPicture(BrowserSleepPicture(data: nil)),
             .simulators([SimulatorDevice(udid: "U", name: "n", runtime: "r", state: .booted, isAvailable: true)]),
             .simulatorDevice(SimulatorDevice(udid: "U", name: "n", runtime: "r", state: .shutdown, isAvailable: true, ownedBySession: true)),
             .simulatorScreenshot(SimulatorScreenshot(png: Data([1]), attachmentID: nil)),
@@ -1429,6 +1436,7 @@ import Testing
         251: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         252: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         253: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        254: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1708,6 +1716,7 @@ extension WireSurfaceTests {
         251: [64, 96, 96],
         252: [64, 96, 96],
         253: [64, 96, 96],
+        254: [64, 96, 96],
     ]
 }
 

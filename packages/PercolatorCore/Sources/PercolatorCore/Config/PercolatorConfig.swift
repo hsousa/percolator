@@ -124,18 +124,25 @@ public struct SessionsConfig: Codable, Sendable, Equatable {
     }
 }
 
-/// Global only. Holds only retired keys: `publicSites` (#962) is accepted and ignored since #1240 (agents use every
-/// site without asking, ADR 0039), so an older config file reads without an issue.
+/// Global only. `publicSites` (#962) is retired: accepted and ignored since #1240 (agents use every site without asking,
+/// ADR 0039), so an older config file reads without an issue.
 public struct BrowserConfig: Codable, Sendable, Equatable {
-    enum CodingKeys: String, CodingKey, CaseIterable { case publicSites }
+    /// Hidden tabs sleep (#1666, default on).
+    public var sleepTabs: Bool?
 
-    public init() {}
+    enum CodingKeys: String, CodingKey, CaseIterable { case publicSites, sleepTabs }
 
-    /// Never fails the layer: whatever the table holds is ignored.
-    public init(from decoder: any Decoder) throws { self.init() }
+    public init(sleepTabs: Bool? = nil) { self.sleepTabs = sleepTabs }
+
+    /// Never fails the layer: a mistaken value reads as unset (`ConfigLoader` reports it).
+    public init(from decoder: any Decoder) throws {
+        let container = try? decoder.container(keyedBy: CodingKeys.self)
+        sleepTabs = (try? container?.decodeIfPresent(Bool.self, forKey: .sleepTabs)) ?? nil
+    }
 
     public func encode(to encoder: any Encoder) throws {
-        _ = encoder.container(keyedBy: CodingKeys.self)
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(sleepTabs, forKey: .sleepTabs)
     }
 }
 
@@ -839,7 +846,7 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             ),
             attachments: AttachmentsConfig(imageSize: overlay.attachments?.imageSize ?? attachments?.imageSize),
             disk: DiskConfig(disposable: overlay.disk?.disposable ?? disk?.disposable, lowSpace: overlay.disk?.lowSpace ?? disk?.lowSpace),
-            browser: overlay.browser ?? browser,
+            browser: BrowserConfig(sleepTabs: overlay.browser?.sleepTabs ?? browser?.sleepTabs),
             host: HostConfig(name: overlay.host?.name ?? host?.name, keepAwake: overlay.host?.keepAwake ?? host?.keepAwake),
             push: PushConfig(
                 relays: overlay.push?.relays ?? push?.relays,

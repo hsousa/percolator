@@ -215,6 +215,14 @@ To change these in the app, choose Edit Project… in the project's menu in the 
 | `simIdleShutdownMinutes` | number, 0 to 1440 | Minutes a booted session simulator may sit unused before it shuts down. Default 20. 0 turns it off. |
 | `simBootCap` | number, 0 to 64 | How many booted simulators to keep. Unset is automatic: one per 8 GB of memory, at least 4. 0 turns the cap off. |
 
+## Browser
+
+`browser`: global only.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `sleepTabs` | boolean | Put hidden [browser tabs](/percolator/docs/guides/browser-and-simulator/#sleeping-tabs) to sleep to free memory. Default `true`. Change it in Settings > Agents. |
+
 ## Simulators
 
 `simulators`

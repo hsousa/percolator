@@ -31,6 +31,7 @@
 # window during the run.
 # Page notes (#1643, PBH_NOTES=1 alone): `element` (shadow roots, frames, fields, hostile page, scroll, zoom, hover, hung
 # page, navigation and close during a lookup) and `capture`; the tab stays the person's.
+# Sleep (#1666, PBH_SLEEP=1 alone): saved Back/Forward, `sleep.check`, `capture` as JPEG.
 # Links (#1228): link context menu (Open Link in New Tab -> background popup, Copy Link -> nothing host-side), middle
 # click / Cmd-click (background) and Shift-Cmd-click (foreground) popups, the page never navigates.
 # Review (#344): scroll on a parked page, context menu + permission timeout and detach, second select refused in the
@@ -69,6 +70,10 @@ outp = os.path.join(base, "stdout.log"); out = open(outp, "w")
 hits = []
 class H(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers()
+        self.wfile.write(b"<!doctype html><title>posted</title>ok")
     def do_GET(self):
         hits.append(self.path)
         if self.path.startswith("/hit/"):
@@ -587,6 +592,90 @@ def notes_block():
     check(len(out) == 12 and all(v is not None for v in out.values()), "every lookup is answered through a navigation and a close %s" % {k: v and v.get("code", "ok") for k, v in out.items()})
     req("tab.destroy", "nt")
 
+# Sleep (#1666, page_history.h, page_sleep.h): a tab made again with saved history walks it both ways as one list, a new link
+# drops the saved forward entries, a refused saved address moves nothing; `sleep.check` on tests/page/sleep.html (typed and
+# untouched fields, rich text, playing and muted sound, form result, loading page); `capture` as JPEG.
+# PBH_SLEEP=1: only ready + t1 + this block.
+SLEEP_ONLY = os.environ.get("PBH_SLEEP") == "1"
+def sleep_block():
+    page = lambda n: ORIGIN + "/sleep.html?" + n
+    def last(name, tab):
+        with cv: es = [e["data"] for e in allev if e["event"] == name and e.get("tab") == tab]
+        return es[-1] if es else {}
+    def state(tab):
+        h, l = last("history", tab), last("loading", tab)
+        names = lambda j: "".join(u.split("?")[-1] for u in json.loads(j)[::2])
+        return names(h.get("back", "[]")), last("url", tab).get("url", "").split("?")[-1], names(h.get("forward", "[]")), l.get("back"), l.get("forward"), l.get("loading")
+    def settles(tab, want, what):
+        end = time.time() + 8
+        while time.time() < end and state(tab) != want: time.sleep(0.05)
+        time.sleep(0.4)
+        check(state(tab) == want, "%s: %s, want %s" % (what, state(tab), want))
+    saved = lambda names: json.dumps([x for n in names for x in (page(n), n)])
+    req("tab.create", id="sl", url=page("c"), w=800, h=600, back=saved("ab"), forward=saved("de"))
+    settles("sl", ("ab", "c", "de", "true", "true", "false"), "sleep: made again with its history")
+    req("back", "sl", origin="person"); settles("sl", ("a", "b", "cde", "true", "true", "false"), "sleep: saved back")
+    req("back", "sl", origin="person"); settles("sl", ("", "a", "bcde", "false", "true", "false"), "sleep: saved back to the first")
+    req("back", "sl", origin="person"); settles("sl", ("", "a", "bcde", "false", "true", "false"), "sleep: nothing before the first")
+    for i, w in enumerate((("a", "b", "cde"), ("ab", "c", "de"), ("abc", "d", "e"))):
+        req("forward", "sl", origin="person"); settles("sl", w + ("true", "true", "false"), "sleep: saved forward %d" % i)
+    cdp("sl", "Runtime.evaluate", expression="1")
+    time.sleep(1.2)
+    check(last("history", "sl").get("origin") == "agent", "sleep: an agent's call puts the saved tab under its rules")
+    req("nav", "sl", url=page("x")); settles("sl", ("abcd", "x", "", "true", "false", "false"), "sleep: a new page drops forward")
+    req("back", "sl", origin="person"); settles("sl", ("abc", "d", "x", "true", "true", "false"), "sleep: Chromium's own back")
+    req("back", "sl", origin="person"); settles("sl", ("ab", "c", "dx", "true", "true", "false"), "sleep: saved back past Chromium's first")
+    check(last("history", "sl").get("origin") == "person", "sleep: the person's again after their step %s" % last("history", "sl").get("origin"))
+    req("tab.destroy", "sl")
+    req("tab.create", id="sl", url=page("c"), w=800, h=600, back=saved("ab"))
+    req("back", "sl", origin="person"); settles("sl", ("a", "b", "c", "true", "true", "false"), "sleep: back before the woken page is there")
+    req("tab.destroy", "sl")
+    req("tab.create", id="sl", url=page("c"), w=800, h=600, back=saved("ab"))
+    settles("sl", ("ab", "c", "", "true", "false", "false"), "sleep: awake again")
+    req("back", "sl", origin="person"); req("back", "sl", origin="person")
+    settles("sl", ("", "a", "bc", "false", "true", "false"), "sleep: back pressed twice goes two pages")
+    req("tab.destroy", "sl")
+    req("tab.create", id="sb", url=page("b"), w=800, h=600, back=json.dumps(["http://169.254.1.1/", "", ]))
+    settles("sb", ("http://169.254.1.1/", "b", "", "true", "false", "false"), "sleep: link-local entry kept")
+    req("back", "sb", origin="person"); settles("sb", ("http://169.254.1.1/", "b", "", "true", "false", "false"), "sleep: a refused saved address moves nothing")
+    req("tab.destroy", "sb")
+    req("tab.create", id="sm", url=page("m"), w=800, h=600, back="[1]")
+    settles("sm", ("", "m", "", "false", "false", "false"), "sleep: a malformed list costs only the history")
+
+    def ask(tab="sm"):
+        r = req("sleep.check", tab)
+        return r["result"] if r and r.get("ok") else {"error": r}
+    none = {"input": "0", "media": "0", "post": "0"}
+    check(ask() == none, "sleep.check: an untouched page with prefilled fields %s" % ask())
+    def click(x, y):
+        for p in ("down", "up"): req("remoteinput", "sm", type="mouse", x=x / 800, y=y / 600, phase=p, button="left", clicks="1", mods="0")
+    def fresh(q):
+        m = mark(); req("nav", "sm", url=page(q))
+        wait_event(ev("loading", "sm", loading="false"), m); time.sleep(0.4)
+    click(100, 30); req("remoteinput", "sm", type="text", text="draft"); time.sleep(0.3)
+    check(ask().get("input") == "1", "sleep.check: typed, still focused %s" % ask())
+    click(700, 500); time.sleep(0.3)
+    check(ask().get("input") == "1", "sleep.check: typed and left %s" % ask())
+    fresh("n"); check(ask() == none, "sleep.check: gone with the page %s" % ask())
+    click(100, 130); req("remoteinput", "sm", type="text", text="rich"); click(700, 500); time.sleep(0.3)
+    check(ask().get("input") == "1", "sleep.check: rich text left %s" % ask())
+    fresh("o"); click(100, 230); time.sleep(0.8)
+    check(ask() == dict(none, media="1"), "sleep.check: sound playing %s" % ask())
+    click(300, 230); time.sleep(0.3)
+    check(ask() == none, "sleep.check: muted sound %s" % ask())
+    fresh("loose"); click(100, 230); time.sleep(1.5)
+    check(ask() == dict(none, media="1"), "sleep.check: sound from an element outside the page %s" % ask())
+    fresh("q"); check(ask() == none, "sleep.check: that sound went with its page %s" % ask())
+    fresh("shadow"); click(60, 430); req("remoteinput", "sm", type="text", text="deep"); time.sleep(0.3)
+    check(ask().get("input") == "1", "sleep.check: a web component's field in a frame, still focused %s" % ask())
+    fresh("p"); m = mark(); click(100, 330); wait_event(ev("loading", "sm", loading="false"), m); time.sleep(0.4)
+    check(ask() == dict(none, post="1") and last("history", "sm").get("post") == "1", "sleep.check: a form's result %s" % ask())
+    check(not req("sleep.check", "sm", x="1")["ok"], "sleep.check takes no args")
+    r = req("capture", "sm", format="jpeg")
+    check(r["ok"] and r["result"]["type"] == "image/jpeg" and base64.b64decode(r["result"]["data"])[:2] == b"\xff\xd8", "capture as JPEG")
+    check(not req("capture", "sm", format="png")["ok"], "capture refuses another format")
+    req("tab.destroy", "sm")
+
 # Two-finger history swipe (#374, swipe_nav.h). PBH_SWIPE=1: only ready + t1 + this block. Tab sw: tall.html?first then
 # tall.html (no horizontal scroll). A phased horizontal gesture (begin 8 + 12 x 30 pt, 16 ms apart, end, then momentum)
 # at the left edge goes back; the mirror one right after goes forward (url events). After each history step (swipes and
@@ -981,8 +1070,10 @@ try:
     if REMOTE_KEYS:
         remote_keys()
         raise StressDone()
-    if not SWIPE_ONLY and not INSPECTOR_ONLY: notes_block()
+    if not SWIPE_ONLY and not INSPECTOR_ONLY and not SLEEP_ONLY: notes_block()
     if NOTES_ONLY: raise StressDone()
+    if not SWIPE_ONLY and not INSPECTOR_ONLY: sleep_block()
+    if SLEEP_ONLY: raise StressDone()
     swipe_block()
     if SWIPE_ONLY: raise StressDone()
     inspector_block()

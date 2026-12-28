@@ -50,6 +50,11 @@ enum BrowserHostReaper {
         return record.pid
     }
 
+    /// The recorded host while it runs.
+    static func runningHost(pidFile url: URL) -> pid_t? {
+        read(url).flatMap { isTarget($0) ? $0.pid : nil }
+    }
+
     private static func read(_ url: URL) -> Record? {
         var info = stat()
         guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),

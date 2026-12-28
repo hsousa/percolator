@@ -414,7 +414,12 @@ public enum ProtocolVersion {
     ///      `SimulatorTab.openedBy|notesAgent|noteCount`, all optional, malformed reads nil
     /// 253: Markdown in a panel's detail (#1659): `PanelDetail.markdown` (optional, malformed reads nil; an older app shows the
     ///      source); `PanelUserInput.link` (`url`, person only), a click on one of its links
-    public static let current = 253
+    /// 254: hidden browser tabs sleep (#1666, ADR 0070): `BrowserTab.asleep` (live) and `keepAwake`, both optional,
+    ///      `browser.setKeepAwake` -> `accepted`, `browser.sleepPicture` -> `browserSleepPicture` (both person only),
+    ///      `browser.sleepTabs` as `HostSettingKey` and `HostSettings.browserSleepTabs` (optional)
+    public static let current = 254
+    /// The first version whose hidden browser tabs sleep (#1666).
+    public static let browserSleep = 254
     /// The first version whose simulator tabs take notes (#1648).
     public static let simulatorNotes = 252
     /// The first version whose browser tabs take notes (#1644).

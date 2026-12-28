@@ -19,6 +19,21 @@ extension DaemonStore {
         try await sendAccepted(.browserSetAppearance(BrowserSetAppearanceParams(tabID: tab, appearance: appearance)), tab: tab)
     }
 
+    /// Whether the connected daemon puts hidden tabs to sleep (#1666): UI hides Keep Awake otherwise.
+    public var supportsBrowserSleep: Bool { supports(method: "browser.setKeepAwake") }
+
+    /// `browser.setKeepAwake` (#1666): the tab never sleeps while on; comes back as `BrowserTab.keepAwake`.
+    public func setBrowserKeepAwake(tab: BrowserTabID, keepAwake: Bool) async throws {
+        try await sendAccepted(.browserSetKeepAwake(BrowserSetKeepAwakeParams(tabID: tab, keepAwake: keepAwake)), tab: tab)
+    }
+
+    /// `browser.sleepPicture` (#1666): the last view of a sleeping tab, nil when the daemon has none. Never wakes it.
+    public func browserSleepPicture(of tab: BrowserTabID) async throws -> Data? {
+        let response = try await sendBrowser(.browserSleepPicture(BrowserTabTarget(tabID: tab)), session: browserSession(of: tab))
+        guard case .browserSleepPicture(let picture) = response else { throw ClientError.unexpectedResponse }
+        return picture.data
+    }
+
     /// Browser host tab requests (#319). Plain requests: state comes back as `browser.tabState` / `session.upserted`.
     public func navigateBrowser(_ tab: BrowserTabID, to url: String) async throws {
         try await sendAccepted(.browserNavigate(BrowserNavigateParams(tabID: tab, url: url)), tab: tab)

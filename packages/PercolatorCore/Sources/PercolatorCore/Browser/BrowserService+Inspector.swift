@@ -150,6 +150,7 @@ extension BrowserService {
             if surfaceViewers[id]?.isEmpty == true { surfaceViewers[id] = nil }
         }
         guard before != (surfaceViewers[id] != nil) else { return }
+        touch(id)
         syncSurfaceViewer(id)
     }
 

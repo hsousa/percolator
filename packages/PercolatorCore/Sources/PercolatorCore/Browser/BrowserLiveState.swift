@@ -11,8 +11,16 @@ struct BrowserLiveState: Hashable, Sendable {
     var agentActive: Bool?
     /// The open inspector (#416).
     var inspector: BrowserInspector?
+    /// Unloaded while hidden (#1666, `BrowserService+Sleep`).
+    var asleep: Bool?
 
     static let none = BrowserLiveState()
+
+    /// This tab once its page sleeps: Back and Forward still say what they can do, its size is kept for the wake, and
+    /// who drives it for the takeover (the agent hears `browserTaken` though the person took a woken page).
+    func asleep(on page: BrowserPageHistory) -> BrowserLiveState {
+        BrowserLiveState(canGoBack: page.hasBack, canGoForward: page.hasForward, viewport: viewport, agentActive: agentActive, asleep: true)
+    }
 }
 
 extension BrowserTab {
@@ -20,7 +28,7 @@ extension BrowserTab {
         get {
             BrowserLiveState(
                 loading: loading, canGoBack: canGoBack, canGoForward: canGoForward, contextID: contextID,
-                viewport: viewport, agentActive: agentActive, inspector: inspector
+                viewport: viewport, agentActive: agentActive, inspector: inspector, asleep: asleep
             )
         }
         set {
@@ -31,6 +39,7 @@ extension BrowserTab {
             viewport = newValue.viewport
             agentActive = newValue.agentActive
             inspector = newValue.inspector
+            asleep = newValue.asleep
         }
     }
 

@@ -197,6 +197,19 @@ final class HostSettingsPublished: Sendable {
         #expect(configText()?.contains("muteDuringTests") != true)
     }
 
+    /// #1666.
+    @Test func sleepTabsWritesPublishesAndRefusesNonBools() async throws {
+        let key = HostSettingKey.browserSleepTabs
+        #expect(await service.current().browserSleepTabs == true)
+        try await set(key, .bool(false))
+        #expect(published.last?.browserSleepTabs == false)
+        #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.browserSleepTabs == false)
+        try await set(key, .unset)
+        #expect(published.last?.browserSleepTabs == true)
+        for value: HostSettingValue in [.int(1), .string("true"), .strings(["1"])] { await expectInvalid(key, value) }
+        #expect(configText()?.contains("sleepTabs") != true)
+    }
+
     /// #1617: published resolved, so a client can tell a daemon that knows the setting.
     @Test func issuePromptWritesPublishesAndABlankOneIsRemoved() async throws {
         let key = HostSettingKey.issuePrompt

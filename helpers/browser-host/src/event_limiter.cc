@@ -12,6 +12,7 @@ std::optional<EventLimiter::Rule> EventLimiter::RuleFor(const std::string& event
   if (event == "cdp") return Rule{1000, 500, false};
   if (event == "text" || event == "cursor" || event == "status") return Rule{30, 30, true};
   if (event == "title" || event == "url" || event == "favicon") return Rule{10, 5, true};
+  if (event == "history") return Rule{5, 1, true};
   if (event == "loading") return Rule{20, 10, true};
   return std::nullopt;
 }

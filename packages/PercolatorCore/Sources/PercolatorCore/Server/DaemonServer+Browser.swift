@@ -13,6 +13,8 @@ extension Request {
         switch self {
         case .browserOpen(let params): .session(params.sessionID)
         case .browserSetAppearance(let params): .tab(params.tabID)
+        case .browserSetKeepAwake(let params): .tab(params.tabID)
+        case .browserSleepPicture(let target): .tab(target.tabID)
         case .browserNavigate(let params): .tab(params.tabID)
         case .browserBack(let target), .browserForward(let target), .browserReload(let target), .browserControl(let target):
             .tab(target.tabID)
@@ -54,11 +56,19 @@ extension Request {
         }
     }
 
+    /// `browser.setKeepAwake|sleepPicture` (#1666): the person's, never a tool connection's.
+    var isBrowserSleep: Bool {
+        switch self {
+        case .browserSetKeepAwake, .browserSleepPicture: true
+        default: false
+        }
+    }
+
     /// Refused to an unverified local caller (ADR 0007, #520): the inspector (DevTools on the person's signed-in tabs) and
     /// anything aimed at its surface (input, video, viewing), answers to a page's prompts (permissions, file choosers),
-    /// `browser.control` (the person taking a tab over from the agent) and notes on a page (#1644).
+    /// `browser.control` (the person taking a tab over from the agent), notes on a page (#1644) and what a tab's sleep holds (#1666).
     var isBrowserPersonsAlone: Bool {
-        if isBrowserNotes { return true }
+        if isBrowserNotes || isBrowserSleep { return true }
         return switch self {
         case .browserInspectorOpen, .browserInspectorClose, .browserNativeAnswer, .browserControl: true
         case .browserInput(let params): params.surface == .inspector

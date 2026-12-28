@@ -65,7 +65,7 @@ import PercolatorProtocol
         defer { rig.f.temp.remove() }
         let samples = Self.samples(rig)
         let browser = samples.filter { $0.method.hasPrefix("browser.") }
-        #expect(browser.count == 27)
+        #expect(browser.count == 29)
         for request in browser { #expect(request.browserTarget != nil, "\(request.method)") }
         for request in samples where !request.method.hasPrefix("browser.") { #expect(request.browserTarget == nil, "\(request.method)") }
     }
@@ -692,7 +692,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 241
+    static let kindCount = 243
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -708,6 +708,7 @@ import PercolatorProtocol
             .browserMediaDetach(BrowserMediaDetachParams(tabID: tab)),
             .browserCdp(BrowserCdpParams(tabID: tab, method: "Runtime.evaluate", params: .object(["expression": .string("1")]))),
             .browserSetAppearance(BrowserSetAppearanceParams(tabID: tab, appearance: .dark)),
+            .browserSetKeepAwake(BrowserSetKeepAwakeParams(tabID: tab, keepAwake: true)), .browserSleepPicture(target),
         ] + browserNotesSamples(tab) + [
             // #416: the inspector and its surface are the person's.
             .browserInspectorOpen(target), .browserInspectorClose(target),
@@ -780,6 +781,8 @@ import PercolatorProtocol
         case .sessionMarkSeen: 21
         case .browserOpen: 22
         case .browserSetAppearance: 23
+        case .browserSetKeepAwake: 241
+        case .browserSleepPicture: 242
         case .browserNotesLookup: 226
         case .browserNotesList: 227
         case .browserNotesAdd: 228

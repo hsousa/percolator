@@ -240,7 +240,10 @@ bool PageClient::OnBeforeBrowse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFram
   Verdict v = main || IsHttpScheme(url) ? ClassifyUrl(url, o, allowed) : Verdict::Allow;
   // Inspector surface: the bundled frontend is its only main-frame document (ClassifyUrl refuses devtools: for tabs).
   if (inspector_) v = main ? InspectorNavVerdict(url) : (IsHttpScheme(url) ? ClassifyUrl(url, Origin::Person) : Verdict::Allow);
-  if (v == Verdict::Allow) return false;
+  if (v == Verdict::Allow) {
+    if (main && !is_redirect && observer_) observer_->OnNavigationStarted(url);
+    return false;
+  }
   Log("tab %s: %s%s navigation blocked (%s, origin %s)", tab_id_.c_str(), main ? "main-frame" : "sub-frame",
       is_redirect ? " redirect" : "", VerdictReason(v), OriginName(o));
   if (observer_) observer_->OnNavigationBlocked(browser, url, v, is_redirect);
@@ -379,11 +382,24 @@ bool PageClient::OnCursorChange(CefRefPtr<CefBrowser> browser, CefCursorHandle, 
 }
 
 // Main-frame commit: the origin of the navigation that committed becomes the tab's.
-void PageClient::OnLoadStart(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, TransitionType) {
+void PageClient::OnLoadStart(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, TransitionType transition) {
   if (!frame || !frame->IsMain()) return;
   std::string url = Str(frame->GetURL());
-  std::lock_guard<std::mutex> lock(origin_mutex_);
-  origin_.OnCommit(url);
+  {
+    std::lock_guard<std::mutex> lock(origin_mutex_);
+    origin_.OnCommit(url);
+  }
+  if (observer_) observer_->OnCommitted((static_cast<unsigned>(transition) & TT_FORWARD_BACK_FLAG) != 0);
+}
+
+// A failed load commits an error page without an OnLoadStart. ERR_ABORTED commits nothing.
+void PageClient::OnLoadError(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, ErrorCode code, const CefString&, const CefString&) {
+  if (frame && frame->IsMain() && code != ERR_ABORTED && observer_) observer_->OnCommitted(false);
+}
+
+bool PageClient::GetAudioParameters(CefRefPtr<CefBrowser>, CefAudioParameters&) {
+  if (observer_) observer_->OnAudible();
+  return false;
 }
 
 void PageClient::OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool is_loading, bool can_go_back,

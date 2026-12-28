@@ -58,11 +58,13 @@
 #include "nav_policy.h"
 #include "native_ui.h"
 #include "page_element.h"
+#include "page_history.h"
 #include "page_rules.h"
 #include "policy.h"
 #include "rate_limiter.h"
 #include "remote_input.h"
 #include "site_clear.h"
+#include "page_sleep.h"
 #include "swipe_nav.h"
 #import "shadow_window.h"
 #import "select_hook.h"
@@ -650,6 +652,14 @@ struct Tab final : PageObserver {
   // candidate list or the tab's end (the pointer goes with the Tab) drops the older answer.
   std::shared_ptr<uint64_t> faviconGen = std::make_shared<uint64_t>(0);
   std::shared_ptr<HoverLookups> hovers = std::make_shared<HoverLookups>();
+  // #1666: saved Back/Forward around Chromium's own; `historySent` = the last `history` event.
+  PageHistory history;
+  StringMap historySent, loadingSent;
+  bool loading = false;
+  std::optional<std::pair<bool, Origin>> queuedStep;  // a Back (else Forward) asked while Chromium's list is pruned
+  bool typed = false;      // text was typed into the shown document
+  bool everTyped = false;  // into any: a page Back/Forward restores may still hold it
+  bool heard = false;      // the shown document became audible
   // #415 inspector. A surface is a Tab too (id `<owner>#inspector`, its own window, browser, DevTools channel, cast),
   // never in tabs_: held by its page tab while open, then in the manager's inspectorsClosing_ until OnBeforeClose.
   bool isInspector = false;
@@ -667,7 +677,15 @@ struct Tab final : PageObserver {
   void OnFaviconURLChange(CefRefPtr<CefBrowser> b, const std::vector<std::string>& urls) override;
   void FaviconDone(const std::string& page, CefRefPtr<CefImage> image);
   void OnAddressChange(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, const CefString& url) override;
-  void OnLoadingStateChange(CefRefPtr<CefBrowser>, bool loading, bool back, bool forward) override;
+  void OnLoadingStateChange(CefRefPtr<CefBrowser>, bool now, bool back, bool forward) override;
+  void OnNavigationStarted(const std::string& url) override;
+  void OnCommitted(bool restored) override;
+  void OnAudible() override { heard = true; }
+  void DropStep() {
+    history.Cancel();
+    queuedStep.reset();
+  }
+  void Typed() { typed = everTyped = true; }
   bool OnCursorChange(CefRefPtr<CefBrowser>, cef_cursor_type_t type) override;
   void OnStatusMessage(CefRefPtr<CefBrowser>, const CefString& value) override;
   bool OnKeyEvent(CefRefPtr<CefBrowser> b, const CefKeyEvent& event, CefEventHandle os) override;
@@ -723,6 +741,10 @@ struct Tab final : PageObserver {
   void Replay(const StringMap& args, OpReply* r);
   void ScheduleSwipe(SwipeNav nav);
   void SwipeNavigate(SwipeNav nav);
+  void SyncHistory();
+  void SendHistory();
+  void SendLoading();
+  void GoHistory(bool back, Origin origin);
 };
 
 #pragma mark - site.clear (#321)
@@ -876,6 +898,8 @@ class TabManagerImpl final : public TabManager {
     if (req.op == "appearance") return AppearanceOp(t, a, std::move(reply));
     // Page notes (#1643, ADR 0069): the person points at the page. Never agent control, origin untouched.
     if (req.op == "element") return ElementOp(t, a, std::move(reply));
+    // #1666: the daemon asks before it puts the tab to sleep.
+    if (req.op == "sleep.check") return SleepCheckOp(t, a, std::move(reply));
     if (req.op == "capture") return CaptureOp(t, a, std::move(reply));
     // #415 the person's inspector: never agent control, origin untouched.
     if (req.op == "inspector.open") return InspectorOpen(t, a, std::move(reply));
@@ -885,7 +909,10 @@ class TabManagerImpl final : public TabManager {
       return reply(OpReply::Ok());
     }
     // An agent drives the page over cdp: Agent from now on, whatever the call (refused, malformed, queued).
-    if (GivesAgentControl(req.op)) t->client->AgentControl();
+    if (GivesAgentControl(req.op)) {
+      t->client->AgentControl();
+      if (t->historySent["origin"] != "agent") t->SendHistory();
+    }
     if (req.op == "tab.destroy") {
       Log("tab %s: destroy", t->id.c_str());
       CloseInspector(t, nullptr);
@@ -1530,6 +1557,8 @@ class TabManagerImpl final : public TabManager {
     PBHShadowWindow* win = MakeParkedWindow(parked, w, h);
     t->window = win;
     t->client = new PageClient(id, origin, sink_, t.get());
+    // A malformed list costs the tab its history, never the tab.
+    if (!t->history.Restore(a, url)) Log("tab %s: saved history ignored (malformed)", id.c_str());
     if (url == "about:blank") {
       t->client->AllowInitialBlank();
     } else if (origin == Origin::Agent) {
@@ -1566,6 +1595,7 @@ class TabManagerImpl final : public TabManager {
     // Agent now; Person from the next main-frame navigation (page_rules.h).
     std::string u = *url;
     t->client->RequestOrigin(origin, u);
+    t->DropStep();
     t->WhenReady(nullptr, [t, u] { t->browser->GetMainFrame()->LoadURL(u); });
     reply(OpReply::Ok());
   }
@@ -1574,13 +1604,13 @@ class TabManagerImpl final : public TabManager {
     Origin origin;
     if (!OriginArg(a, t->client->origin(), &origin)) return reply(OpReply::Error(kCodeInvalidRequest, "bad origin"));
     if (!t->CanQueue()) return reply(OpReply::Error(kCodeBusy, "too many ops before the page exists"));
-    if (op == "reload") t->client->RequestReload(origin);
-    else t->client->RequestOrigin(origin);
-    t->WhenReady(nullptr, [t, op] {
-      if (op == "back") t->browser->GoBack();
-      else if (op == "forward") t->browser->GoForward();
-      else t->browser->Reload();
-    });
+    if (op != "reload") {
+      t->WhenReady(nullptr, [t, op, origin] { t->GoHistory(op == "back", origin); });
+      return reply(OpReply::Ok());
+    }
+    t->client->RequestReload(origin);
+    t->DropStep();
+    t->WhenReady(nullptr, [t] { t->browser->Reload(); });
     reply(OpReply::Ok());
   }
 
@@ -1774,6 +1804,7 @@ class TabManagerImpl final : public TabManager {
       Log("tab %s: cdp %s refused (%s)", t->id.c_str(), call.method.c_str(), err->message.c_str());
       return CdpReplyJson(reply, @{@"code" : @(err->code), @"message" : NS(err->message)});
     }
+    if (call.method.starts_with("Input.") && !call.method.starts_with("Input.dispatchMouse")) t->Typed();
     Send(t, method, params, session, std::move(reply));
   }
 
@@ -1797,6 +1828,7 @@ class TabManagerImpl final : public TabManager {
         return reply(OpReply::Error(kCodeInvalidRequest, "remote input failed"));
       }
       using K = RemoteInputDesc::Kind;
+      if (d->kind == K::Key || d->kind == K::Text || d->kind == K::Compose) t->Typed();
       NSString* method = nil;
       NSMutableDictionary* p = [NSMutableDictionary dictionary];
       auto str = [](const std::string& s) {
@@ -1926,30 +1958,35 @@ class TabManagerImpl final : public TabManager {
     }
   }
 
-  // The lookup in the page's isolated world. The world is asked for each time: Chromium gives the same one back for its
-  // name, and a new one after a navigation. A navigation or close in between fails the call.
-  static void LookUp(PBHDevTools* dt, const ElementLookup& lookup, ReplyFn reply) {
-    ReplyFn done = Deadline(std::move(reply), kElementTimeoutSeconds, "element lookup timed out");
-    NSString* script = NS(ElementScript(lookup));
+  // The string `script` answers in the page's isolated world, nil when it failed. The world is asked for each time:
+  // Chromium gives the same one back for its name, and a new one after a navigation. A navigation or close in between
+  // fails the call.
+  static void Evaluate(PBHDevTools* dt, NSString* script, void (^then)(NSString*)) {
     Ask(dt, @"Page.getFrameTree", @{}, ^(NSDictionary* tree) {
       NSDictionary* node = JDict(tree[@"frameTree"]);
       NSString* frame = JStr(JDict(node[@"frame"])[@"id"]);
-      if (!frame.length) return done(OpReply::Error(kCodeInvalidRequest, "element lookup failed"));
+      if (!frame.length) return then(nil);
       Ask(dt, @"Page.createIsolatedWorld", @{@"frameId" : frame, @"worldName" : NS(kElementWorld)}, ^(NSDictionary* world) {
         NSNumber* context = [world[@"executionContextId"] isKindOfClass:NSNumber.class] ? world[@"executionContextId"] : nil;
-        if (!context) return done(OpReply::Error(kCodeInvalidRequest, "element lookup failed"));
+        if (!context) return then(nil);
         NSDictionary* call = @{
           @"expression" : script, @"contextId" : context, @"returnByValue" : @YES, @"silent" : @YES, @"disableBreaks" : @YES,
           @"timeout" : @(kElementScriptMs)
         };
         Ask(dt, @"Runtime.evaluate", call, ^(NSDictionary* answer) {
-          NSString* value = answer[@"exceptionDetails"] ? nil : JStr(JDict(answer[@"result"])[@"value"]);
-          NSData* utf8 = [value dataUsingEncoding:NSUTF8StringEncoding];
-          std::optional<ArgMap> clean;
-          if (utf8) clean = CleanElement(std::string(static_cast<const char*>(utf8.bytes), utf8.length));
-          done(clean ? OpReply::Ok(std::move(*clean)) : OpReply::Error(kCodeInvalidRequest, "element lookup failed"));
+          then(answer[@"exceptionDetails"] ? nil : JStr(JDict(answer[@"result"])[@"value"]));
         });
       });
+    });
+  }
+
+  static void LookUp(PBHDevTools* dt, const ElementLookup& lookup, ReplyFn reply) {
+    ReplyFn done = Deadline(std::move(reply), kElementTimeoutSeconds, "element lookup timed out");
+    Evaluate(dt, NS(ElementScript(lookup)), ^(NSString* value) {
+      NSData* utf8 = [value dataUsingEncoding:NSUTF8StringEncoding];
+      std::optional<ArgMap> clean;
+      if (utf8) clean = CleanElement(std::string(static_cast<const char*>(utf8.bytes), utf8.length));
+      done(clean ? OpReply::Ok(std::move(*clean)) : OpReply::Error(kCodeInvalidRequest, "element lookup failed"));
     });
   }
 
@@ -1984,12 +2021,40 @@ class TabManagerImpl final : public TabManager {
     if (step.start) RunHover(t->devtools, t->hovers, *step.start);
   }
 
+  // What the page would lose by a sleep (page_sleep.h): `input`, `media`, `post` "1"|"0". Fails on a page that is loading,
+  // hung or gone.
+  void SleepCheckOp(Tab* t, const StringMap& a, ReplyFn reply) {
+    if (!a.empty()) return reply(OpReply::Error(kCodeInvalidRequest, "sleep.check takes no args"));
+    if (!t->browser || !t->devtools) return reply(OpReply::Error(kCodeInvalidRequest, "tab has no page yet"));
+    if (t->loading) return reply(OpReply::Error(kCodeBusy, "the page is loading"));
+    const std::string post = t->history.ShowsPost() ? "1" : "0";
+    ReplyFn done = Deadline(std::move(reply), kElementTimeoutSeconds, "sleep check timed out");
+    Evaluate(t->devtools, NS(SleepScript(t->typed, t->heard)), ^(NSString* value) {
+      std::optional<ArgMap> clean;
+      if (value) clean = CleanSleep(Std(value));
+      if (!clean) return done(OpReply::Error(kCodeInvalidRequest, "sleep check failed"));
+      (*clean)["post"] = post;
+      done(OpReply::Ok(std::move(*clean)));
+    });
+  }
+
   // The view as shown, at the page's device pixels: PNG, or JPEG when the PNG is over the DevTools reply limit.
   void CaptureOp(Tab* t, const StringMap& a, ReplyFn reply) {
-    if (!a.empty()) return reply(OpReply::Error(kCodeInvalidRequest, "capture takes no args"));
+    // `format: jpeg` (#1666): a small one, for the picture a sleeping tab shows while it wakes.
+    const std::string* format = Arg(a, "format");
+    if (a.size() > (format ? 1 : 0) || (format && *format != "jpeg")) {
+      return reply(OpReply::Error(kCodeInvalidRequest, "capture takes only format: jpeg"));
+    }
     if (!t->browser || !t->devtools) return reply(OpReply::Error(kCodeInvalidRequest, "tab has no page yet"));
     PBHDevTools* dt = t->devtools;
     ReplyFn done = Deadline(std::move(reply), kCaptureTimeoutSeconds, "capture timed out");
+    if (format) {
+      return Ask(dt, @"Page.captureScreenshot", @{@"format" : @"jpeg", @"quality" : @60}, ^(NSDictionary* small) {
+        NSString* data = JStr(small[@"data"]);
+        if (!data.length) return done(OpReply::Error(kCodeInvalidRequest, "capture failed"));
+        done(OpReply::Ok({{"type", "image/jpeg"}, {"data", data.UTF8String}}));
+      });
+    }
     Ask(dt, @"Page.captureScreenshot", @{@"format" : @"png"}, ^(NSDictionary* png) {
       NSString* data = JStr(png[@"data"]);
       if (data.length) return done(OpReply::Ok({{"type", "image/png"}, {"data", data.UTF8String}}));
@@ -2277,7 +2342,8 @@ void Tab::OnBeforeClose(CefRefPtr<CefBrowser>) {
 // #415: an inspector surface reports only ctx, cursor, text, key.unhandled and inspector.closed (+ PageClient's popup,
 // dialog, download.cancelled); never the page events a tab's daemon state is built from.
 void Tab::OnTitleChange(CefRefPtr<CefBrowser>, const CefString& title) {
-  if (!closing && !isInspector) Emit("title", {{"title", ClipEventTitle(Str(title))}});
+  if (closing || isInspector) return;
+  Emit("title", {{"title", ClipEventTitle(Str(title))}});
 }
 
 namespace {
@@ -2338,14 +2404,27 @@ void Tab::FaviconDone(const std::string& page, CefRefPtr<CefImage> image) {
 
 void Tab::OnAddressChange(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, const CefString& url) {
   // A surface's url holds its bridge secret: never an event.
-  if (!closing && !isInspector && frame && frame->IsMain()) Emit("url", {{"url", ClipEventUrl(Str(url))}});
+  if (!closing && !isInspector && frame && frame->IsMain()) {
+    Emit("url", {{"url", ClipEventUrl(Str(url))}});
+    SyncHistory();
+  }
 }
 
-void Tab::OnLoadingStateChange(CefRefPtr<CefBrowser>, bool loading, bool back, bool forward) {
+void Tab::OnLoadingStateChange(CefRefPtr<CefBrowser>, bool now, bool, bool) {
   if (closing || isInspector) return;
-  Emit("loading", {{"loading", loading ? "true" : "false"},
-                   {"back", back ? "true" : "false"},
-                   {"forward", forward ? "true" : "false"}});
+  loading = now;
+  loadingSent.clear();
+  SyncHistory();
+}
+
+// Back and forward as the person has them: with the saved entries. Sent on every load state change, else when one moved.
+void Tab::SendLoading() {
+  StringMap now = {{"loading", loading ? "true" : "false"},
+                   {"back", history.CanBack() ? "true" : "false"},
+                   {"forward", history.CanForward() ? "true" : "false"}};
+  if (now == loadingSent) return;
+  loadingSent = now;
+  Emit("loading", now);
 }
 
 // The viewer draws the status bar. Not an inspector surface's.
@@ -2428,6 +2507,7 @@ void Tab::OnRenderProcessTerminated(CefRefPtr<CefBrowser>, cef_termination_statu
 }
 
 void Tab::OnNavigationBlocked(CefRefPtr<CefBrowser>, const std::string& url, Verdict v, bool redirect) {
+  history.Refused(url);
   if (!closing && !isInspector) Emit("nav.blocked", {{"url", ClipEventUrl(url)},{"reason", VerdictReason(v)}, {"redirect", redirect ? "true" : "false"}});
 }
 
@@ -2523,14 +2603,87 @@ void Tab::ScheduleSwipe(SwipeNav nav) {
 void Tab::SwipeNavigate(SwipeNav nav) {
   if (!browser) return;
   const bool back = nav == SwipeNav::Back;
-  if (back ? !browser->CanGoBack() : !browser->CanGoForward()) return;
+  if (back ? !history.CanBack() : !history.CanForward()) return;
   Log("tab %s: swipe %s", id.c_str(), back ? "back" : "forward");
-  client->RequestOrigin(Origin::Person);
-  if (back) {
-    browser->GoBack();
-  } else {
-    browser->GoForward();
+  GoHistory(back, Origin::Person);
+}
+
+// Back/Forward (toolbar, shortcuts, swipe): Chromium's own entry, else the saved one past it, loaded.
+void Tab::GoHistory(bool back, Origin origin) {
+  if (!browser) return;
+  if (history.Busy()) {
+    queuedStep = {back, origin};
+    return;
   }
+  PageHistory::Step step = history.Go(back);
+  // Asked even with nowhere to go: an agent's op puts the tab under agent rules either way.
+  client->RequestOrigin(origin);
+  if (step.kind == PageHistory::Step::Kind::Native) {
+    if (back) browser->GoBack();
+    else browser->GoForward();
+  } else if (step.kind == PageHistory::Step::Kind::Load) {
+    Log("tab %s: saved %s", id.c_str(), back ? "back" : "forward");
+    browser->GetMainFrame()->LoadURL(step.url);
+  }
+}
+
+namespace {
+class HistoryReader final : public CefNavigationEntryVisitor {
+ public:
+  bool Visit(CefRefPtr<CefNavigationEntry> entry, bool current, int, int) override {
+    if (current) live.index = live.items.size();
+    live.items.push_back({Str(entry->GetURL()), Str(entry->GetTitle()), entry->HasPostData()});
+    return true;
+  }
+  LiveHistory live;
+
+ private:
+  IMPLEMENT_REFCOUNTING(HistoryReader);
+};
+}  // namespace
+
+// Reads Chromium's list (synchronous on the UI thread) and reports what changed. A saved step that committed prunes it.
+void Tab::SyncHistory() {
+  if (closing || isInspector || !browser) return;
+  CefRefPtr<HistoryReader> reader = new HistoryReader;
+  browser->GetHost()->GetNavigationEntries(reader, false);
+  if (history.Update(std::move(reader->live))) {
+    std::string tab = id;
+    const uint64_t self = serial;
+    void (^pruned)(BOOL) = ^(BOOL ok) {
+      // Next turn: reading the list from inside CEF's DevTools observer re-enters it.
+      dispatch_async(dispatch_get_main_queue(), ^{
+        Tab* t = gManager ? gManager->PageTab(tab) : nullptr;
+        if (!t || t->serial != self) return;
+        if (!ok) Log("tab %s: history not pruned", tab.c_str());
+        t->history.Pruned(ok);
+        t->SyncHistory();
+        if (auto step = std::exchange(t->queuedStep, std::nullopt)) t->GoHistory(step->first, step->second);
+      });
+    };
+    int mid = [devtools send:@"Page.resetNavigationHistory" params:@{} sessionId:nil then:^(BOOL ok, NSData*) { pruned(ok); }];
+    if (!mid) pruned(NO);
+  }
+  SendLoading();
+  SendHistory();
+}
+
+// `history{back,forward,origin,post}`: what the daemon needs to load this page again as it is.
+void Tab::SendHistory() {
+  StringMap now = {{"back", history.BackJson()},
+                   {"forward", history.ForwardJson()},
+                   {"origin", client->origin() == Origin::Agent ? "agent" : "person"},
+                   {"post", history.ShowsPost() ? "1" : "0"}};
+  if (now == historySent) return;
+  historySent = now;
+  Emit("history", now);
+}
+
+void Tab::OnNavigationStarted(const std::string& url) { history.Started(url); }
+void Tab::OnCommitted(bool restored) {
+  history.Committed();
+  typed = restored && everTyped;
+  heard = false;
 }
 
 void Tab::Place() {
@@ -2725,6 +2878,7 @@ void Tab::Replay(const StringMap& a, OpReply* r) {
     return true;
   };
   NSArray* calls = nil;
+  if (type == "text" || type == "key") Typed();
   if (type == "text") {
     if (!parseCalls(&calls)) return;
     // Text input outside a key press (IME candidate picked with the mouse, Press-and-Hold accent menu, dictation).

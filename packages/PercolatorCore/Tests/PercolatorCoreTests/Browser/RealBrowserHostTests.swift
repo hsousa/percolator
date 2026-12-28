@@ -198,14 +198,14 @@ struct RealBrowserHostTests {
     }
 
     // 7
-    @Test func ninthTabIsRefusedBeforeTheHost() async throws {
+    @Test func aTabPastTheLimitIsRefusedBeforeTheHost() async throws {
         try await withHost { host in
             let client = host.client
             for index in 1...BrowserHostClient.maxTabs {
                 try await client.createTab(id: "t\(index)", url: "", width: 320, height: 240)
             }
-            let ninth = await hostError { try await client.createTab(id: "t9", url: "", width: 320, height: 240) }
-            #expect(ninth == .tabLimit)
+            let refused = await hostError { try await client.createTab(id: "extra", url: "", width: 320, height: 240) }
+            #expect(refused == .tabLimit)
             let stats = try await client.send(BrowserHostRequest(op: "stats"))
             #expect(stats.result?["tabs"] == String(BrowserHostClient.maxTabs))
             #expect(await client.tabs.count == BrowserHostClient.maxTabs)

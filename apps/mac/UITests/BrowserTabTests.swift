@@ -228,6 +228,23 @@ final class BrowserTabTests: PercolatorUITestCase {
         XCTAssertEqual(stored.appearance, .dark)
     }
 
+    /// #1666: ⋯ > Keep Awake turns on and off for the tab, and the daemon keeps it.
+    func testTheMenuKeepsATabAwake() async throws {
+        let server = try FixtureHTTPServer(html: "<!doctype html><title>Awake Fixture</title>awake")
+        try await server.start()
+        addTeardownBlock { server.stop() }
+        try await openTab(on: server)
+        for on in [true, false] {
+            element("browser-menu").click()
+            let item = element("browser-menu-keep-awake")
+            XCTAssertTrue(item.waitForExistence(timeout: 5), "the ⋯ menu has no Keep Awake")
+            item.click()
+            _ = try await daemon.poll("keepAwake \(on)", timeout: .seconds(10)) {
+                try await self.daemon.sessions().first { $0.name == "work" }?.browserTabs?.first { ($0.keepAwake == true) == on }
+            }
+        }
+    }
+
     /// #320: ⋯ > Clear Cookies and Storage for <site>… asks first, naming the site and saying it applies to every
     /// project; Cancel changes nothing, Clear reports the outcome inline.
     func testClearingASitesCookiesAndStorageAsksFirstNamingTheSite() async throws {

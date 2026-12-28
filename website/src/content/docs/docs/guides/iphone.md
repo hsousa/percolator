@@ -59,7 +59,7 @@ Everything runs on the Mac. The phone is a thin client for it.
 - **Use the command palette.** Open it from the bottom bar to change an agent's model, effort and mode or run other actions.
 - **Follow the merge queue.** Allow a project's first landing, see where a session's work is, read the log, and pause, resume or remove work on the project's Overview. Once the work has landed, archive the session from its card. When the project folder is behind, Overview says why and can update it. See [Merge queue](/percolator/docs/guides/merge-queue/).
 - **Watch the build queue.** The bottom bar opens the queue of builds and simulators on the host.
-- **Change settings.** A host's settings and each project's settings hold what the Mac exposes for them.
+- **Change settings.** A host's settings and each project's settings hold what the Mac exposes for them, such as whether [hidden browser tabs sleep](/percolator/docs/guides/browser-and-simulator/#sleeping-tabs).
 
 Some Mac features are not on the phone. The merge queue's commands are set on the Mac. There is no file browser, and a tab menu picks what shows instead of regions with tab bars.
 

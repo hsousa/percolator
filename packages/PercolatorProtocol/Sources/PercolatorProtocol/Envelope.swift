@@ -97,6 +97,11 @@ public enum Request: Sendable, Equatable {
     case browserOpen(BrowserOpenParams)
     /// `browser.setAppearance`: set or clear (nil = follow the system) the tab page's light/dark override; answered `.accepted`. Added in 82.
     case browserSetAppearance(BrowserSetAppearanceParams)
+    /// `browser.setKeepAwake`: keeps the tab from sleeping, or lets it (#1666); `.accepted`. Person only. Added in 254.
+    case browserSetKeepAwake(BrowserSetKeepAwakeParams)
+    /// `browser.sleepPicture`: the last view of a sleeping tab (#1666): `.browserSleepPicture`. Never wakes it. Person only.
+    /// Added in 254.
+    case browserSleepPicture(BrowserTabTarget)
     /// The page element a query names, for a note (#1644): `.browserNoteFound`. Never takes the tab over from an agent.
     case browserNotesLookup(BrowserNoteLookupParams)
     /// The tab's unsent notes: `.browserNotes`; changes arrive as the event `browser.notes`.
@@ -491,6 +496,8 @@ public enum Request: Sendable, Equatable {
         case .sessionVisible: "session.visible"
         case .browserOpen: "browser.open"
         case .browserSetAppearance: "browser.setAppearance"
+        case .browserSetKeepAwake: "browser.setKeepAwake"
+        case .browserSleepPicture: "browser.sleepPicture"
         case .browserNotesLookup: "browser.notes.lookup"
         case .browserNotesList: "browser.notes.list"
         case .browserNotesAdd: "browser.notes.add"
@@ -742,6 +749,8 @@ public enum Request: Sendable, Equatable {
         case .sessionVisible(let params): try container.encode(params, forKey: key)
         case .browserOpen(let params): try container.encode(params, forKey: key)
         case .browserSetAppearance(let params): try container.encode(params, forKey: key)
+        case .browserSetKeepAwake(let params): try container.encode(params, forKey: key)
+        case .browserSleepPicture(let params): try container.encode(params, forKey: key)
         case .browserNotesLookup(let params): try container.encode(params, forKey: key)
         case .browserNotesList(let params): try container.encode(params, forKey: key)
         case .browserNotesAdd(let params): try container.encode(params, forKey: key)
@@ -964,6 +973,8 @@ public enum Request: Sendable, Equatable {
         case "session.visible": .sessionVisible(try container.decode(SessionVisibleParams.self, forKey: key))
         case "browser.open": .browserOpen(try container.decode(BrowserOpenParams.self, forKey: key))
         case "browser.setAppearance": .browserSetAppearance(try container.decode(BrowserSetAppearanceParams.self, forKey: key))
+        case "browser.setKeepAwake": .browserSetKeepAwake(try container.decode(BrowserSetKeepAwakeParams.self, forKey: key))
+        case "browser.sleepPicture": .browserSleepPicture(try container.decode(BrowserTabTarget.self, forKey: key))
         case "browser.notes.lookup": .browserNotesLookup(try container.decode(BrowserNoteLookupParams.self, forKey: key))
         case "browser.notes.list": .browserNotesList(try container.decode(BrowserTabTarget.self, forKey: key))
         case "browser.notes.add": .browserNotesAdd(try container.decode(BrowserNoteAddParams.self, forKey: key))
@@ -1214,6 +1225,7 @@ public enum Response: Sendable, Equatable {
     case browserNoteFound(BrowserNoteFound)
     case simulatorNotes(SimulatorNotes)
     case simulatorNote(PromptNote)
+    case browserSleepPicture(BrowserSleepPicture)
     /// `simulator.list`'s answer. Added in 60 (#24).
     case simulators([SimulatorDevice])
     /// `simulator.ensure`'s answer. Added in 145 (#1017).
@@ -1371,6 +1383,7 @@ public enum Response: Sendable, Equatable {
         case .browserNoteFound(let value): try put("browserNoteFound", value)
         case .simulatorNotes(let value): try put("simulatorNotes", value)
         case .simulatorNote(let value): try put("simulatorNote", value)
+        case .browserSleepPicture(let value): try put("browserSleepPicture", value)
         case .simulators(let value): try put("simulators", value)
         case .simulatorDevice(let value): try put("simulatorDevice", value)
         case .simulatorScreenshot(let value): try put("simulatorScreenshot", value)
@@ -1476,6 +1489,7 @@ public enum Response: Sendable, Equatable {
         case "browserNoteFound": .browserNoteFound(try container.decode(BrowserNoteFound.self, forKey: key))
         case "simulatorNotes": .simulatorNotes(try container.decode(SimulatorNotes.self, forKey: key))
         case "simulatorNote": .simulatorNote(try container.decode(PromptNote.self, forKey: key))
+        case "browserSleepPicture": .browserSleepPicture(try container.decode(BrowserSleepPicture.self, forKey: key))
         case "simulators": .simulators(try container.decode([SimulatorDevice].self, forKey: key))
         case "simulatorDevice": .simulatorDevice(try container.decode(SimulatorDevice.self, forKey: key))
         case "simulatorScreenshot": .simulatorScreenshot(try container.decode(SimulatorScreenshot.self, forKey: key))

@@ -69,6 +69,12 @@ class PageObserver {
   virtual bool OnKeyEvent(CefRefPtr<CefBrowser>, const CefKeyEvent&, CefEventHandle) { return false; }
   virtual void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, cef_termination_status_t, int /*error_code*/,
                                          const CefString& /*error*/) {}
+  // A main-frame navigation was allowed to start (not a redirect); one committed.
+  virtual void OnNavigationStarted(const std::string& /*url*/) {}
+  // A new main-frame document (an error page too). `restored`: by Back/Forward, maybe with its state.
+  virtual void OnCommitted(bool /*restored*/) {}
+  // The page became audible.
+  virtual void OnAudible() {}
   // A navigation the policy cancelled after it started (link click, redirect, canonical form of a nav request).
   virtual void OnNavigationBlocked(CefRefPtr<CefBrowser>, const std::string& /*url*/, Verdict, bool /*redirect*/) {}
   // Native UI (#344). true: the observer took the request and answers it later through the callback; false: the
@@ -104,6 +110,7 @@ class PageClient : public CefClient,
                    public CefContextMenuHandler,
                    public CefDisplayHandler,
                    public CefLoadHandler,
+                   public CefAudioHandler,
                    public CefKeyboardHandler {
  public:
   // `sink` must outlive the client; `observer` may be null and is cleared with DetachObserver().
@@ -160,6 +167,7 @@ class PageClient : public CefClient,
   CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override { return this; }
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+  CefRefPtr<CefAudioHandler> GetAudioHandler() override { return this; }
   CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
 
   // CefLifeSpanHandler
@@ -235,6 +243,16 @@ class PageClient : public CefClient,
   void OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, TransitionType transition_type) override;
   void OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool is_loading, bool can_go_back,
                             bool can_go_forward) override;
+
+  void OnLoadError(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, ErrorCode code, const CefString& text,
+                   const CefString& url) override;
+
+  // CefAudioHandler: only asked when the page becomes audible. Always refuses the capture, which would mute the page.
+  bool GetAudioParameters(CefRefPtr<CefBrowser> browser, CefAudioParameters& params) override;
+  void OnAudioStreamStarted(CefRefPtr<CefBrowser>, const CefAudioParameters&, int) override {}
+  void OnAudioStreamPacket(CefRefPtr<CefBrowser>, const float**, int, int64_t) override {}
+  void OnAudioStreamStopped(CefRefPtr<CefBrowser>) override {}
+  void OnAudioStreamError(CefRefPtr<CefBrowser>, const CefString&) override {}
 
   // CefKeyboardHandler
   bool OnKeyEvent(CefRefPtr<CefBrowser> browser, const CefKeyEvent& event, CefEventHandle os_event) override;

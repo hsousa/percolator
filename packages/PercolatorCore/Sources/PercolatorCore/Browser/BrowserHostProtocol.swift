@@ -131,7 +131,11 @@ public enum BrowserHostOp {
     public static let element = "element"
     public static let superseded = "superseded"
     /// `capture{}` (#1643): the view as shown, `{type: image/png|image/jpeg, data: base64}` (`BrowserPageCapture`). Person path.
+    /// `format: jpeg` (#1666): a smaller picture (quality 60), for a tab about to sleep.
     public static let capture = "capture"
+    /// `sleep.check{}` (#1666, ADR 0070): whether unloading the page would lose something: `{input, media, post}`, each "1"
+    /// or "0" (typed input, an audio or video element playing, a form's result). Fails while the page loads. Person path.
+    public static let sleepCheck = "sleep.check"
 }
 
 /// Inspector surface ids (#415) = host `inspector_secret.h`: `<tab>#inspector`; a host tab id never contains `#` (host
@@ -173,6 +177,9 @@ public enum BrowserHostEventName {
     public static let favicon = "favicon"
     public static let url = "url"
     public static let loading = "loading"
+    /// `history{back,forward,origin,post}` (#1666): what is behind and ahead of the shown page (flat JSON arrays, `[url,
+    /// title, …]`, oldest first), as `tab.create` takes it back in `back`/`forward`. On every change.
+    public static let history = "history"
     public static let dialog = "dialog"
     public static let popup = "popup"
     public static let downloadCancelled = "download.cancelled"
@@ -205,6 +212,8 @@ public enum BrowserHostEventName {
 }
 
 extension BrowserHostRequest {
+    public static func sleepCheck(tab: String) -> BrowserHostRequest { BrowserHostRequest(op: BrowserHostOp.sleepCheck, tab: tab) }
+
     /// `viewer{attached}` (#344) for `tab`.
     public static func viewer(tab: String, attached: Bool) -> BrowserHostRequest {
         BrowserHostRequest(op: BrowserHostOp.viewer, tab: tab, args: ["attached": attached ? "true" : "false"])

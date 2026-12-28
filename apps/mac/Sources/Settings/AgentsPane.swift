@@ -45,6 +45,7 @@ struct AgentsPane: View {
                     IssuePromptHostSection(host: host, editor: editor, readOnly: readOnly)
                     SpawnPlanHostSection(host: host, editor: editor, readOnly: readOnly)
                     KeepAwakeHostSection(host: host, editor: editor, readOnly: readOnly)
+                    BrowserSleepHostSection(host: host, editor: editor, readOnly: readOnly)
                 }
                 .formStyle(.grouped)
                 .onAppear { reveal(proxy) }

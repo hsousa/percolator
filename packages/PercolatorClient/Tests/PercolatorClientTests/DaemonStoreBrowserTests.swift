@@ -35,6 +35,29 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    /// #1666: Keep Awake and the sleeping tab's picture; a wrong answer throws.
+    @Test(.timeLimit(.minutes(1)))
+    func keepAwakeAndTheSleepPictureSendTheirRequests() async throws {
+        let (project, session, tab) = Self.sessionWithTab()
+        let picture = Data([1, 2, 3])
+        let (store, link) = await connected(Fixtures.welcome(projects: [project], sessions: [session])) { request in
+            if case .browserSleepPicture = request { return .browserSleepPicture(BrowserSleepPicture(data: picture)) }
+            return .accepted
+        }
+        #expect(store.supportsBrowserSleep)
+        try await store.setBrowserKeepAwake(tab: tab, keepAwake: true)
+        #expect(try await store.browserSleepPicture(of: tab) == picture)
+        #expect(link.intents.filter { $0.method.hasPrefix("browser.") } == [
+            .browserSetKeepAwake(BrowserSetKeepAwakeParams(tabID: tab, keepAwake: true)),
+            .browserSleepPicture(BrowserTabTarget(tabID: tab)),
+        ])
+        await store.stop()
+
+        let (other, _) = await connected(Fixtures.welcome(projects: [project], sessions: [session])) { _ in .accepted }
+        await #expect(throws: ClientError.self) { try await other.browserSleepPicture(of: tab) }
+        await other.stop()
+    }
+
     /// #931: the address bar's local path rides `browser.navigate` `path` with an empty url; a refusal is thrown.
     @Test(.timeLimit(.minutes(1)))
     func navigatingToAPathSendsItAndThrowsARefusal() async throws {

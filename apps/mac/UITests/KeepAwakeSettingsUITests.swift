@@ -21,4 +21,22 @@ final class KeepAwakeSettingsUITests: PercolatorUITestCase {
         toggle.click()
         _ = try await daemon.poll("host.keepAwake on", timeout: .seconds(10)) { try await self.keepAwake() == true ? true : nil }
     }
+
+    /// #1666: Settings > Agents > Sleep hidden tabs writes `browser.sleepTabs`; on by default, off and back on.
+    func testTheToggleTurnsSleepingTabsOffAndOn() async throws {
+        func sleeps() async throws -> Bool? {
+            try await daemon.withConnection { _, welcome in welcome.snapshot.hostSettings?.browserSleepTabs }
+        }
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        openSettings(tab: "Agents", pane: "agents-pane")
+        let toggle = element("agents-browser-sleep")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10), "no sleep toggle")
+        XCTAssertEqual("\(toggle.value ?? "")", "1", "on by default")
+
+        toggle.click()
+        _ = try await daemon.poll("browser.sleepTabs off", timeout: .seconds(10)) { try await sleeps() == false ? true : nil }
+        toggle.click()
+        _ = try await daemon.poll("browser.sleepTabs on", timeout: .seconds(10)) { try await sleeps() == true ? true : nil }
+    }
 }

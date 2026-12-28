@@ -46,6 +46,7 @@ struct BrowserHostTabView: View {
                             notes: notes.isActive ? PageNotesInput(model: notes) { notesFocus.message += 1 } : nil,
                             focusRequests: notesFocus.page)
                         .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { pageSize = $0 })
+                        BrowserHostSleepPicture(model: model, store: host.store)
                         BrowserHostOverlay(model: model) { BrowserHostToolbar.reload(tabID, host: host, scene: scene) }
                         BrowserStatusBar(model: model)
                     } else {
@@ -250,6 +251,13 @@ struct BrowserHostToolbar: View {
                     }
                 }
                 .accessibilityIdentifier("browser-menu-appearance")
+                if host.store.supportsBrowserSleep {
+                    Toggle(BrowserSleepSetting.keepAwakeTitle, isOn: Binding(
+                        get: { tab?.keepAwake == true },
+                        set: { on in perform { [tabID] store in try await store.setBrowserKeepAwake(tab: tabID, keepAwake: on) } }
+                    ))
+                    .accessibilityIdentifier("browser-menu-keep-awake")
+                }
                 Divider()
                 Button(BrowserSiteClear.menuTitle(site: site)) { confirmingClear = true }
                     .disabled(!BrowserSiteClear.isEnabled(
@@ -464,6 +472,19 @@ private struct BrowserHostOverlay: View {
                     .accessibilityIdentifier("browser-host-agent")
             }
         }
+    }
+}
+
+/// The woken tab's last view under the overlay (#1666). A leaf view, like the overlay.
+private struct BrowserHostSleepPicture: View {
+    let model: BrowserTabModel
+    let store: DaemonStore
+
+    var body: some View {
+        BrowserSleepPicture(
+            tabID: model.key.tab, tab: model.tab, store: store, pageShows: model.contextID != nil,
+            failed: BrowserHostOverlayContent.of(failure: model.failure, contextID: model.contextID, hadContext: model.hadContext).isFailure,
+            fits: false)
     }
 }
 

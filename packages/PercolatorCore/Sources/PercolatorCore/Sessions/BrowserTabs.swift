@@ -160,6 +160,18 @@ enum BrowserTabs {
         return result
     }
 
+    /// The tab kept from sleeping, or not (#1666; stored nil). Unknown tab `notFound`; the same value returns `session` unchanged.
+    static func setKeepAwake(_ keepAwake: Bool, of tabID: BrowserTabID, in session: Session) throws -> Session {
+        guard var tabs = session.browserTabs, let index = tabs.firstIndex(where: { $0.id == tabID }) else {
+            throw ProtocolError(code: .notFound, message: "No such browser tab \(tabID)")
+        }
+        guard (tabs[index].keepAwake ?? false) != keepAwake else { return session }
+        tabs[index].keepAwake = keepAwake ? true : nil
+        var result = session
+        result.browserTabs = tabs
+        return result
+    }
+
     /// `invalidRequest` when `ops` would close a tab with unsent notes (#1644): the person's words go with the tab.
     static func refuseClosingNotes(by ops: [LayoutOp], from session: Session, layout: SessionLayout) throws {
         let kept = Set((removingClosed(by: ops, from: session, layout: layout) ?? []).map(\.id))

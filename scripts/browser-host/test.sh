@@ -5,6 +5,7 @@
 #   units     args, page_rules, cdp_policy, event_limiter, output_budget, nav_policy, rate_limiter, input_policy, launch_switches, activity_counter, stall_watch, shutdown_children, native_ui, remote_input, site_clear, favicon, swipe_nav, tab_manager (+ policy, protocol, log)   tests/units_tests.cc
 #   inspector devtools_router, ws_codec, inspector_secret, page_rules InspectorNavVerdict, tab op list (#415)   tests/inspector_tests.cc
 #   page_element  src/page_element.cc (+ protocol, args, policy, page_rules, tab_manager, log)  tests/page_element_tests.cc
+#   page_sleep  src/page_history.cc, src/page_sleep.cc (+ protocol, page_rules, policy)  tests/page_sleep_tests.cc
 #   media     src/media_channel.cc (+ protocol, args, policy, log)  tests/media_tests.cc
 #   socket    src/socket_server.mm (+ media_channel.cc, args.cc for SocketDirIsOurs; Foundation + dispatch, real sockets; fake PeerVerifier, never peer_verify.mm) tests/socket_server_tests.mm
 #   inspector_bridge  src/inspector_bridge.mm (+ ws_codec, inspector_secret, log; Foundation + dispatch, real loopback TCP) tests/inspector_bridge_tests.mm
@@ -41,6 +42,8 @@ build inspector "$src/devtools_router.cc" "$src/ws_codec.cc" "$src/inspector_sec
   "$src/policy.cc" "$src/tab_manager.cc" "$host/tests/inspector_tests.cc" && run inspector
 build page_element "$src/page_element.cc" "$src/protocol.cc" "$src/args.cc" "$src/policy.cc" "$src/page_rules.cc" \
   "$src/tab_manager.cc" "$src/log.cc" "$host/tests/page_element_tests.cc" && run page_element
+build page_sleep "$src/page_history.cc" "$src/page_sleep.cc" "$src/protocol.cc" "$src/page_rules.cc" "$src/policy.cc" \
+  "$host/tests/page_sleep_tests.cc" && run page_sleep
 build media "$src/media_channel.cc" "$src/protocol.cc" "$src/args.cc" "$src/policy.cc" "$src/log.cc" "$host/tests/media_tests.cc" && run media
 # Objective-C++ (ARC, blocks), Foundation only.
 build socket -fobjc-arc -x objective-c++ "$src/socket_server.mm" "$host/tests/socket_server_tests.mm" -x none \

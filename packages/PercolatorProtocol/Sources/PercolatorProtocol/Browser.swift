@@ -33,13 +33,19 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
     public var notesAgent: AgentID?
     /// How many unsent notes the tab holds (250); nil = none.
     public var noteCount: Int?
+    /// The daemon unloaded the hidden page to free memory (254, #1666; live): it loads again when shown or used. nil = not.
+    public var asleep: Bool?
+    /// The person keeps this tab from sleeping (254); nil = no.
+    public var keepAwake: Bool?
 
     public init(
         id: BrowserTabID, url: String, title: String? = nil, loading: Bool? = nil, canGoBack: Bool? = nil,
         canGoForward: Bool? = nil, contextID: UInt32? = nil, viewport: BrowserViewport? = nil, agentActive: Bool? = nil,
         appearance: BrowserAppearance? = nil, favicon: Data? = nil, inspector: BrowserInspector? = nil,
-        openedBy: AgentID? = nil, notesAgent: AgentID? = nil, noteCount: Int? = nil
+        openedBy: AgentID? = nil, notesAgent: AgentID? = nil, noteCount: Int? = nil, asleep: Bool? = nil, keepAwake: Bool? = nil
     ) {
+        self.asleep = asleep
+        self.keepAwake = keepAwake
         self.openedBy = openedBy
         self.notesAgent = notesAgent
         self.noteCount = noteCount
@@ -59,7 +65,7 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, url, title, loading, canGoBack, canGoForward, contextID, viewport, agentActive, appearance, favicon, inspector
-        case openedBy, notesAgent, noteCount
+        case openedBy, notesAgent, noteCount, asleep, keepAwake
     }
 
     /// `id`/`url` required as before; a malformed live field reads as nil (never fails the tab).
@@ -80,6 +86,8 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
         openedBy = (try? container.decodeIfPresent(AgentID.self, forKey: .openedBy)) ?? nil
         notesAgent = (try? container.decodeIfPresent(AgentID.self, forKey: .notesAgent)) ?? nil
         noteCount = ((try? container.decodeIfPresent(Int.self, forKey: .noteCount)) ?? nil).flatMap { $0 > 0 ? $0 : nil }
+        asleep = (try? container.decodeIfPresent(Bool.self, forKey: .asleep)) ?? nil
+        keepAwake = (try? container.decodeIfPresent(Bool.self, forKey: .keepAwake)) ?? nil
     }
 }
 
@@ -263,6 +271,25 @@ public struct BrowserSetAppearanceParams: Codable, Hashable, Sendable {
         self.tabID = tabID
         self.appearance = appearance
     }
+}
+
+/// `browser.setKeepAwake` (254, #1666): whether the tab may sleep while hidden. Answered `.accepted`; persisted.
+public struct BrowserSetKeepAwakeParams: Codable, Hashable, Sendable {
+    public var tabID: BrowserTabID
+    public var keepAwake: Bool
+
+    public init(tabID: BrowserTabID, keepAwake: Bool) {
+        self.tabID = tabID
+        self.keepAwake = keepAwake
+    }
+}
+
+/// `browser.sleepPicture` (254, #1666): the view as it was when the tab fell asleep, shown while its page loads again.
+/// `data` nil: none kept (the daemon restarted, or the page is back).
+public struct BrowserSleepPicture: Codable, Hashable, Sendable {
+    public var data: Data?
+
+    public init(data: Data?) { self.data = data }
 }
 
 /// A range in the focused editable's text (UTF-16 units) (#323).

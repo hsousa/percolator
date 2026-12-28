@@ -404,6 +404,15 @@ private struct BrowserTabCapsule: View {
             }
             .pickerStyle(.menu)
             .accessibilityIdentifier("browser-menu-appearance")
+            if store.supportsBrowserSleep {
+                Toggle(isOn: Binding(
+                    get: { tab?.keepAwake == true },
+                    set: { on in perform { [tabID] store in try await store.setBrowserKeepAwake(tab: tabID, keepAwake: on) } }
+                )) {
+                    Label(BrowserSleepSetting.keepAwakeTitle, systemImage: "cup.and.saucer")
+                }
+                .accessibilityIdentifier("browser-menu-keep-awake")
+            }
             Divider()
             Button(BrowserSiteClear.menuTitle(site: site), systemImage: "trash") { confirmingClear = true }
                 .disabled(!BrowserSiteClear.isEnabled(
@@ -658,6 +667,7 @@ private struct BrowserTabMedia: View {
                 BrowserRemotePage(media: media, decoder: decoder, viewport: viewport, keyboardShown: $keyboardShown,
                                   notes: notes?.input, onInput: onInput)
                     .modifier(BrowserTabNotesPlacement(notes: notes, viewport: viewport))
+                BrowserTabSleepPicture(media: media, key: key, store: scope.store)
                 BrowserTabOverlay(media: media, restarts: restarts, tabExists: tab != nil)
                 if BrowserDaemonTabURL.showsEmptyState(
                     tab, overlayShowsFailure: BrowserRemoteOverlayContent.of(phase: media.phase, hasVideo: media.hasPicture).isFailure) {
@@ -701,6 +711,20 @@ private struct BrowserTabMedia: View {
         guard lease == nil, grace?.live ?? true, size.width > 0, size.height > 0 else { return }
         scope.browserMediaDecoders.setBudget(BrowserMediaDecoders.maxPixels(size: size, scale: displayScale), for: key)
         lease = SessionLease.acquire(key, from: scope.browserMedia)
+    }
+}
+
+/// The woken tab's last view until its video shows the loaded page (#1666). A leaf view, like the overlay.
+private struct BrowserTabSleepPicture: View {
+    let media: BrowserMediaSession
+    let key: BrowserTabKey
+    let store: DaemonStore
+
+    var body: some View {
+        BrowserSleepPicture(
+            tabID: key.tab, tab: store.session(key.session)?.browserTabs?.first { $0.id == key.tab }, store: store,
+            pageShows: media.hasPicture,
+            failed: BrowserRemoteOverlayContent.of(phase: media.phase, hasVideo: media.hasPicture).isFailure, fits: true)
     }
 }
 

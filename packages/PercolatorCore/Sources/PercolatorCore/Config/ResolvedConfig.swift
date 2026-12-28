@@ -230,6 +230,9 @@ public struct ResolvedConfig: Sendable, Equatable {
     /// `simulators.muteDuringTests` (#1612): a session's simulators are silent while a test run holds them. Default on.
     public var simulatorsMuteDuringTests: Bool
     public static let defaultSimulatorsMuteDuringTests = true
+    /// `browser.sleepTabs` (#1666): hidden browser tabs sleep. Default on.
+    public var browserSleepTabs: Bool
+    public static let defaultBrowserSleepTabs = true
     /// `sessions.issuePrompt` (#1617), else the built-in template.
     public var issuePrompt: String
     /// `panels` (ADR 0058) merged over the layers read, by panel name. A project's own layers are `ProjectSettings.panels`:
@@ -243,6 +246,7 @@ public struct ResolvedConfig: Sendable, Equatable {
         disposable = config.disk?.disposable ?? []
         simulatorServices = config.simulators?.services ?? [:]
         simulatorsMuteDuringTests = config.simulators?.muteDuringTests ?? Self.defaultSimulatorsMuteDuringTests
+        browserSleepTabs = config.browser?.sleepTabs ?? Self.defaultBrowserSleepTabs
         issuePrompt = config.sessions?.issuePrompt ?? IssuePrompt.defaultTemplate
         panels = config.panels?.byName ?? [:]
         lowSpaceGB = config.disk?.lowSpace

@@ -6,10 +6,10 @@
 namespace pbh {
 
 bool IsTabOp(const std::string& op) {
-  static constexpr std::array<std::string_view, 20> kOps = {
+  static constexpr std::array<std::string_view, 21> kOps = {
       "tab.create", "tab.destroy", "nav", "back", "forward", "reload", "geometry", "input", "zoom", "screencast", "cdp",
       "viewer", "answer", "remoteinput", "site.clear", "appearance", "inspector.open", "inspector.close",
-      "element", "capture"};
+      "element", "capture", "sleep.check"};
   for (std::string_view o : kOps) {
     if (op == o) return true;
   }

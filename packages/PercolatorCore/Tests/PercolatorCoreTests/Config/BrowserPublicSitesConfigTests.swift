@@ -30,6 +30,15 @@ import Testing
         #expect(loaded.config.maxLiveChildren == 7, "the rest of the layer applies")
     }
 
+    /// #1666: the table's one live key.
+    @Test(arguments: [("true", true, 0), ("false", false, 0), ("null", true, 0), ("\"no\"", true, 1), ("1", true, 1)])
+    func sleepTabsIsABoolAndOnByDefault(_ value: String, isOn: Bool, issues: Int) throws {
+        try Data(#"{"browser":{"sleepTabs":\#(value)}}"#.utf8).write(to: paths.configFile)
+        let loaded = ConfigLoader(paths: paths).load(repositoryRoot: nil)
+        #expect(loaded.config.browserSleepTabs == isOn)
+        #expect(loaded.issues.map(\.message) == Array(repeating: ConfigLoader.sleepTabsInvalid, count: issues))
+    }
+
     @Test(arguments: [ConfigLoader.repositoryFileName, ConfigLoader.localFileName])
     func aRepositoryFileStillCannotHoldIt(_ name: String) throws {
         let repository = temp.url.appending(path: "repo", directoryHint: .isDirectory)

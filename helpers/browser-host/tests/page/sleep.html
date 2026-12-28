@@ -1,0 +1,31 @@
+<!doctype html><title>sleep</title>
+<style>body{margin:0}body>*{position:absolute;left:20px;width:160px;height:40px;box-sizing:border-box;margin:0}</style>
+<input style="top:10px" value="prefilled">
+<textarea style="top:60px;left:300px">prefilled</textarea>
+<div style="top:110px" contenteditable>Rich</div>
+<button style="top:210px" id="play">Play</button><button style="top:210px;left:220px" id="mute">Mute</button>
+<form style="top:310px" method="post" action="/post"><button style="width:160px;height:40px">Send</button></form>
+<script>
+const rate = 8000, n = rate * 2, b = new DataView(new ArrayBuffer(44 + n));
+const s = (o, t) => [...t].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+s(0, 'RIFF'); b.setUint32(4, 36 + n, true); s(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true);
+b.setUint32(24, rate, true); b.setUint32(28, rate, true); b.setUint16(32, 1, true); b.setUint16(34, 8, true); s(36, 'data'); b.setUint32(40, n, true);
+for (let i = 0; i < n; i++) b.setUint8(44 + i, 128);
+const a = document.body.appendChild(new Audio(URL.createObjectURL(new Blob([b.buffer], { type: 'audio/wav' }))));
+a.loop = true;
+play.onclick = () => a.play();
+mute.onclick = () => { a.muted = true; };
+// ?loose: quiet noise from an element never added to the page. ?shadow: a field in a web component inside a frame.
+if (location.search === '?loose') {
+  for (let i = 0; i < n; i++) b.setUint8(44 + i, i % 8 < 4 ? 126 : 130);
+  window.loose = new Audio(URL.createObjectURL(new Blob([b.buffer], { type: 'audio/wav' })));
+  play.onclick = () => loose.play();
+  mute.onclick = () => loose.pause();
+}
+if (location.search === '?shadow') {
+  const f = document.createElement('iframe');
+  f.style = 'position:absolute;top:410px;left:20px;width:300px;height:100px;border:0';
+  f.srcdoc = '<body style="margin:0"><div></div><script>document.querySelector("div").attachShadow({mode:"open"}).innerHTML="<input style=\'width:200px;height:40px\'>"<\/script>';
+  document.body.append(f);
+}
+</script>

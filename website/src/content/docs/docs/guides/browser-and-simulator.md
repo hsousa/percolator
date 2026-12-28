@@ -9,6 +9,8 @@ covers:
   - packages/PercolatorCore/Sources/PercolatorCore/Browser/BrowserHostTransport.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Simulator/SimulatorPointerInput.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Browser/BrowserStillSender.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Browser/BrowserSleepPolicy.swift
+  - packages/PercolatorClient/Sources/PercolatorClient/BrowserSleepSetting.swift
   - packages/PercolatorClient/Sources/PercolatorClient/WorkItemOffer.swift
   - packages/PercolatorProtocol/Sources/PercolatorProtocol/KeyedIssueAddress.swift
   - apps/mac/Sources/Browser/WorkItemActions.swift
@@ -93,6 +95,21 @@ Notes don't show in full screen. They are back when you leave it.
 3. Write what you expected, such as "This button should line up with the title", and press Return. Add a note for anything else on the page.
 4. Click the send button, then **Show** to follow the agent as it works.
 5. Go back to the browser tab and check the result. If something is still off, add another note.
+
+### Sleeping tabs
+
+A page uses memory even when nobody looks at it, so Percolator puts hidden browser tabs to sleep. The tab stays where it was, with its title, icon and notes. When you or an agent use it again, the page loads again, and you see its last picture meanwhile. Back and Forward still work.
+
+The tab you looked at longest ago goes first. Tabs sleep when:
+
+- more than 8 are loaded,
+- pages use more than 2 GB of memory together,
+- the Mac runs low on memory, or
+- a tab was hidden for 4 hours.
+
+A tab stays awake while you see it on any device, for 30 minutes after an agent used it, while it plays sound, with Web Inspector or a prompt open, and when it holds text you typed or the result of a form. Pages on `localhost` sleep only when the Mac runs low on memory.
+
+A page that wakes up starts from the top. To keep one loaded, such as a call or a page that works in the background, turn on **Keep Awake** in the tab's **⋯** menu. To turn sleeping off for all tabs, use **Sleep hidden tabs** in Settings > Agents, or in the host's settings on iPhone and iPad.
 
 ### Tabs on another Mac
 

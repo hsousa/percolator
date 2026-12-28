@@ -74,17 +74,62 @@ struct BrowserHostClientTests {
         await client.stop()
     }
 
+    /// #1666: a page's history goes out with its create, follows the host's reports, and comes back after a crash.
+    @Test func aReplayRestoresTheHistoryTheHostLastReported() async throws {
+        let fake = FakeBrowserHost()
+        let client = makeClient(fake)
+        let page = BrowserPageHistory(url: "https://b.example", back: #"["https://a.example","A"]"#, origin: .agent)
+        try await client.createTab(id: "t1", page: page, width: 100, height: 100)
+        let created = try #require(fake.requests(op: BrowserHostOp.tabCreate).first)
+        #expect(created.args["back"] == page.back && created.args["forward"] == nil && created.args["origin"] == "agent")
+        let forward = #"["https://c.example","C"]"#
+        fake.emit(BrowserHostEvent(event: BrowserHostEventName.history, tab: "t1", data: ["back": "[]", "forward": forward]))
+        #expect(await eventually { await client.tabs.first?.forward == forward })
+        fake.crash()
+        #expect(await eventually { await client.status == .restarting })
+        try await client.ensureHost()
+        let replayed = try #require(fake.requests(op: BrowserHostOp.tabCreate).last)
+        #expect(replayed.args["back"] == nil && replayed.args["forward"] == forward && replayed.args["restore"] == "true")
+        await client.stop()
+    }
+
     // 2
-    @Test func ninthTabIsRefusedWithoutIO() async throws {
+    @Test func aTabPastTheHostsLimitIsRefusedWithoutIO() async throws {
         let fake = FakeBrowserHost()
         let client = makeClient(fake)
         for index in 1...BrowserHostClient.maxTabs {
             try await client.createTab(id: "t\(index)", url: "https://x.example", width: 100, height: 100)
         }
-        let refused = await hostError { try await client.createTab(id: "t9", url: "https://x.example", width: 100, height: 100) }
+        let refused = await hostError { try await client.createTab(id: "one more", url: "https://x.example", width: 100, height: 100) }
         #expect(refused == .tabLimit)
-        #expect(fake.requests(op: BrowserHostOp.tabCreate).count == 8)
-        #expect(await client.tabs.count == 8)
+        #expect(fake.requests(op: BrowserHostOp.tabCreate).count == 16)
+        #expect(await client.tabs.count == 16)
+        await client.stop()
+    }
+
+    /// #1666: the host still counts a tab that is closing: the create asks again, and ends as the limit if room never comes.
+    @Test func aCreateWaitsForAClosingTab() async throws {
+        let fake = FakeBrowserHost()
+        let clock = ManualClock()
+        let client = BrowserHostClient(launcher: fake, bundledBuild: nil, restartDelay: .seconds(1), clock: clock)
+        fake.refuseTabCreate("t", code: "tabLimit")
+        let create = Task { try await client.createTab(id: "t", url: "https://x.example", width: 100, height: 100) }
+        #expect(await waitFor { fake.requests(op: BrowserHostOp.tabCreate).count == 1 })
+        fake.allowTabCreate("t")
+        #expect(await waitFor {
+            clock.advance(by: BrowserHostClient.closingRetryDelay)
+            return await client.tabs.map(\.id) == ["t"]
+        })
+        try await create.value
+        fake.refuseTabCreate("u", code: "tabLimit")
+        let refused = Task { await hostError { try await client.createTab(id: "u", url: "https://x.example", width: 100, height: 100) } }
+        #expect(await waitFor {
+            clock.advance(by: BrowserHostClient.closingRetryDelay)
+            return fake.requests(op: BrowserHostOp.tabCreate).filter { $0.args["id"] == "u" }.count == BrowserHostClient.closingRetries
+        })
+        clock.advance(by: BrowserHostClient.closingRetryDelay)
+        #expect(await waitFor { clock.advance(by: BrowserHostClient.closingRetryDelay); return await client.tabs.count == 1 })
+        #expect(await refused.value == .tabLimit)
         await client.stop()
     }
 
@@ -212,7 +257,7 @@ struct BrowserHostClientTests {
         // The dropped tabs free their slots and ids.
         let unknown = await hostError { try await client.navigate(tab: "t1", url: "https://x.example", origin: .person) }
         #expect(unknown == .unknownTab("t1"))
-        for index in 4...10 {
+        for index in 4..<(3 + BrowserHostClient.maxTabs) {
             try await client.createTab(id: "t\(index)", url: "https://x.example", width: 100, height: 100)
         }
         #expect(await client.tabs.count == BrowserHostClient.maxTabs)

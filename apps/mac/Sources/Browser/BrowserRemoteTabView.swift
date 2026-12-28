@@ -78,6 +78,7 @@ struct BrowserRemoteMediaView<Accessory: View>: View {
                 BrowserRemoteSurfaceHost(
                     viewport: viewport, actions: Self.actions(media), onFocus: focusHandler(), surface: key.surface,
                     onHistory: historyHandler(), notes: notesInput, focusRequests: notesFocus.page)
+                if isPage { BrowserRemoteSleepPicture(media: media, key: key, store: host.store) }
                 BrowserRemoteOverlay(media: media, restarts: restarts, tabExists: surfaceExists, surface: key.surface)
             } else {
                 Color.clear
@@ -174,6 +175,20 @@ private struct BrowserRemotePicture: View {
                 if viewport.mapping.videoSize != videoSize { viewport.mapping.videoSize = videoSize }
             }
             .accessibilityHidden(true)
+    }
+}
+
+/// The woken tab's last view until its video shows the loaded page (#1666). A leaf view, like the overlay.
+private struct BrowserRemoteSleepPicture: View {
+    let media: BrowserMediaSession
+    let key: BrowserTabKey
+    let store: DaemonStore
+
+    var body: some View {
+        BrowserSleepPicture(
+            tabID: key.tab, tab: store.session(key.session)?.browserTabs?.first { $0.id == key.tab }, store: store,
+            pageShows: media.hasPicture,
+            failed: BrowserRemoteOverlayContent.of(phase: media.phase, hasVideo: media.hasPicture).isFailure, fits: true)
     }
 }
 

@@ -316,6 +316,7 @@ public struct ConfigLoader: Sendable {
     static let remotePortOutOfRange = #""remote.port" isn't a port (1-65535); ignored"#
 
     static let issuePromptInvalid = #""sessions.issuePrompt" is text of at most \#(IssuePrompt.maxTemplateBytes) bytes; ignored"#
+    static let sleepTabsInvalid = #""browser.sleepTabs" is true or false; ignored"#
     static let muteDuringTestsInvalid = #""simulators.muteDuringTests" is true or false; ignored"#
 
     /// What `SimulatorsConfig` drops from a raw `simulators.services` value: one issue per unknown id or non-bool value, or
@@ -463,6 +464,9 @@ public struct ConfigLoader: Sendable {
                 }
                 if config.simulators?.muteDuringTests == nil, let raw = (object["simulators"] as? [String: Any])?["muteDuringTests"], !(raw is NSNull) {
                     issues.append(ConfigIssue(file: url.path, message: Self.muteDuringTestsInvalid))
+                }
+                if config.browser?.sleepTabs == nil, let raw = (object["browser"] as? [String: Any])?["sleepTabs"], !(raw is NSNull) {
+                    issues.append(ConfigIssue(file: url.path, message: Self.sleepTabsInvalid))
                 }
                 if config.sessions?.issuePrompt == nil, let raw = (object["sessions"] as? [String: Any])?["issuePrompt"], !(raw is NSNull),
                    (raw as? String).map({ $0.utf8.count > IssuePrompt.maxTemplateBytes }) ?? true {

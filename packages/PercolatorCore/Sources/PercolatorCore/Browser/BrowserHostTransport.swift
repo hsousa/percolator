@@ -66,10 +66,13 @@ struct BrowserHostTabInfo: Sendable, Equatable {
     var origin: BrowserNavigationOrigin = .person
     /// A local viewer shows the tab (#344): replayed as `viewer{attached:true}` after the tab's `tab.create`.
     var viewer = false
+    /// What is behind and ahead of the page (#1666), as the host last said: a replay restores it.
+    var back = BrowserPageHistory.none
+    var forward = BrowserPageHistory.none
 }
 
 /// Who asked for a navigation: the host blocks loopback/LAN targets only for `agent`.
-enum BrowserNavigationOrigin: String, Sendable, Equatable {
+enum BrowserNavigationOrigin: String, Codable, Sendable, Equatable {
     case agent, person
 }
 

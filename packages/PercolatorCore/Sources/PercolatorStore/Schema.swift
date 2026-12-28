@@ -16,6 +16,7 @@ enum Schema {
         migrator.registerMigration("8-merge-queue", migrate: mergeQueue)
         migrator.registerMigration("9-browser-notes", migrate: browserNotes)
         migrator.registerMigration("10-simulator-notes", migrate: simulatorNotes)
+        migrator.registerMigration("11-browser-history", migrate: browserHistory)
         return migrator
     }
 
@@ -180,6 +181,18 @@ enum Schema {
                 json BLOB NOT NULL
             );
             CREATE INDEX simulatorNote_session ON simulatorNote(sessionID);
+            """)
+    }
+
+    /// Back/Forward of browser tabs (#1666, ADR 0070): one JSON payload per tab, gone with its session.
+    private static func browserHistory(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE browserHistory (
+                tabID TEXT PRIMARY KEY NOT NULL,
+                sessionID TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+                json BLOB NOT NULL
+            );
+            CREATE INDEX browserHistory_session ON browserHistory(sessionID);
             """)
     }
 

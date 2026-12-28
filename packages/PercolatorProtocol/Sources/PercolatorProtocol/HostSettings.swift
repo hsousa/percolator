@@ -124,6 +124,8 @@ public struct HostSettings: Codable, Hashable, Sendable {
     /// The global config's `sessions.issuePrompt` as resolved (`IssuePrompt.defaultTemplate` when unset): what New Session on
     /// an issue starts with. Nil from an older daemon. Added in 248 (#1617).
     public var issuePrompt: String?
+    /// The global config's `browser.sleepTabs` as resolved (default on): hidden browser tabs sleep (#1666).
+    public var browserSleepTabs: Bool?
 
     public init(
         autoName: AutoName, xcslotShims: Bool, userShimsInstalled: Bool? = nil, appleModelAvailable: Bool? = nil,
@@ -137,7 +139,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         simulatorServices: [SimulatorServicesState.Service]? = nil, keepAwake: Bool? = nil,
         panelRefresh: [String: PanelRefreshMode]? = nil, panelEvery: [String: Int]? = nil, projectPanels: [String: PanelOverrides]? = nil,
         panelProps: [String: [String: JSONValue]]? = nil, simulatorsMuteDuringTests: Bool? = nil,
-        issuePrompt: String? = nil
+        issuePrompt: String? = nil, browserSleepTabs: Bool? = nil
     ) {
         self.autoName = autoName
         self.xcslotShims = xcslotShims
@@ -169,13 +171,14 @@ public struct HostSettings: Codable, Hashable, Sendable {
         self.panelProps = panelProps
         self.simulatorsMuteDuringTests = simulatorsMuteDuringTests
         self.issuePrompt = issuePrompt
+        self.browserSleepTabs = browserSleepTabs
     }
 
     private enum CodingKeys: String, CodingKey {
         case autoName, xcslotShims, xcslotSimIsolation, xcslotSimIdleShutdownMinutes, userShimsInstalled, appleModelAvailable, binaryPaths, agentDefaults, cliDefaults, legacyAgentDefaults
         case autoCompactAfter, idleCompaction, autoResumeOnLimit, planApproval, maxLiveChildren, unavailableModels, browserPublicSites, name
         case pushAwayAfterMinutes, pushLockCountsAsAway, xcslotSimBootCap, xcslotSimBootCapAuto, simulatorServices, keepAwake, panelRefresh
-        case panelEvery, projectPanels, panelProps, simulatorsMuteDuringTests, issuePrompt
+        case panelEvery, projectPanels, panelProps, simulatorsMuteDuringTests, issuePrompt, browserSleepTabs
     }
 
     public init(from decoder: any Decoder) throws {
@@ -212,6 +215,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         panelProps = (try? container.decodeIfPresent([String: PanelOverrides.LossyProps].self, forKey: .panelProps))?.map { $0.compactMapValues(\.value) }
         simulatorsMuteDuringTests = (try? container.decodeIfPresent(Bool.self, forKey: .simulatorsMuteDuringTests)) ?? nil
         issuePrompt = (try? container.decodeIfPresent(String.self, forKey: .issuePrompt)) ?? nil
+        browserSleepTabs = (try? container.decodeIfPresent(Bool.self, forKey: .browserSleepTabs)) ?? nil
     }
 
     /// A `panelRefresh` value that may be a mode this build doesn't know (nil then).
@@ -252,6 +256,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         try container.encodeIfPresent(panelProps, forKey: .panelProps)
         try container.encodeIfPresent(simulatorsMuteDuringTests, forKey: .simulatorsMuteDuringTests)
         try container.encodeIfPresent(issuePrompt, forKey: .issuePrompt)
+        try container.encodeIfPresent(browserSleepTabs, forKey: .browserSleepTabs)
     }
 }
 
@@ -341,6 +346,8 @@ public enum HostSettingKey {
     public static let simulatorsMuteDuringTests = "simulators.muteDuringTests"
     /// `sessions.issuePrompt`: a string (`IssuePrompt.template`; blank removes it), or unset (the built-in). Added in 248 (#1617).
     public static let issuePrompt = "sessions.issuePrompt"
+    /// `browser.sleepTabs`: a bool, or unset (on). Added in 254 (#1666).
+    public static let browserSleepTabs = "browser.sleepTabs"
     /// `sessions.planApproval`: a `PlanApproval` raw value, or unset (`ask`). Added in 152 (#1069).
     public static let planApproval = "sessions.planApproval"
     /// `sessions.maxLiveChildren`: an int in `LiveChildrenCap.range`, or unset (8). Added in 152 (#1069).

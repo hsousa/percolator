@@ -211,6 +211,11 @@ actor BrowserMedia {
     /// A relaunch kick is scheduled or running (test seam).
     var relaunchPending: Bool { relaunching != nil }
 
+    /// Some connection watches the tab's page or inspector, or is about to (#1666).
+    func isWatched(_ tab: BrowserTabID) -> Bool {
+        sessions.keys.contains { $0.tab == tab } || attaching.keys.contains { $0.tab == tab }
+    }
+
     // MARK: Requests
 
     func attach(_ params: BrowserMediaAttachParams, connection: UUID, session: SessionID) async throws -> BrowserMediaAttached {

@@ -2,18 +2,23 @@ import Observation
 import PercolatorClient
 import PercolatorProtocol
 
-/// Page notes of one window's browser tabs (#1646): a notes mode per tab, and the agent last viewed per session, who a
+/// Notes of one window's browser (#1646) and simulator tabs (#1648): a notes mode per tab, and the agent last viewed per session, who a
 /// tab's notes go to when nobody was picked. Memory only, for the shown host.
 @MainActor @Observable
 public final class PageNotesModels {
     private struct Entry {
-        let model: BrowserNotesModel
+        let model: TabNotesModel
         /// The model asks it: another one (re-paired, a new route) needs another model.
         let store: DaemonStore
     }
 
+    /// A tab that can hold notes.
+    private enum Tab: Hashable {
+        case browser(BrowserTabID), simulator(SimulatorTabID)
+    }
+
     /// By tab, the newest store's last. The one before stays: a view on its way out still asks for it.
-    @ObservationIgnored private var models: [BrowserTabID: [Entry]] = [:]
+    @ObservationIgnored private var models: [Tab: [Entry]] = [:]
     /// +1 when models go: a view that shows one asks again.
     private var drops = 0
     private var viewed: [String: AgentID] = [:]
@@ -23,13 +28,25 @@ public final class PageNotesModels {
     public var isEmpty: Bool { models.isEmpty }
 
     /// Notes mode of a tab in this window, kept (its message too) while the tab lives.
-    public func model(for key: BrowserTabKey, store: DaemonStore) -> BrowserNotesModel {
+    public func model(for key: BrowserTabKey, store: DaemonStore) -> TabNotesModel {
+        model(of: .browser(key.tab), store: store) {
+            TabNotesModel(key: key, source: store, topic: SessionTopic(store, session: key.session))
+        }
+    }
+
+    public func model(for key: SimulatorTabKey, store: DaemonStore) -> TabNotesModel {
+        model(of: .simulator(key.tab), store: store) {
+            TabNotesModel(key: key, source: store, topic: SessionTopic(store, session: key.session))
+        }
+    }
+
+    private func model(of tab: Tab, store: DaemonStore, make: () -> TabNotesModel) -> TabNotesModel {
         _ = drops
-        let known = models[key.tab] ?? []
+        let known = models[tab] ?? []
         if let entry = known.first(where: { $0.store === store }) { return entry.model }
-        let model = BrowserNotesModel(key: key, source: store, topic: SessionTopic(store, session: key.session))
+        let model = make()
         if let old = known.last { model.message = old.model.message }
-        models[key.tab] = known.suffix(1) + [Entry(model: model, store: store)]
+        models[tab] = known.suffix(1) + [Entry(model: model, store: store)]
         return model
     }
 
@@ -55,8 +72,14 @@ public final class PageNotesModels {
         }
     }
 
-    /// Drops the modes of tabs that are gone. A dropped one saves what was typed first.
-    public func retain(tabs: Set<BrowserTabID>) {
+    /// Drops the modes of tabs that are in none of `sessions`. A dropped one saves what was typed first.
+    public func retain(sessions: [Session]) {
+        retain(Set(sessions.flatMap { session in
+            (session.browserTabs ?? []).map { .browser($0.id) } + (session.simulatorTabs ?? []).map { .simulator($0.id) }
+        }))
+    }
+
+    private func retain(_ tabs: Set<Tab>) {
         let gone = models.filter { !tabs.contains($0.key) }
         guard !gone.isEmpty else { return }
         for (tab, entries) in gone {
@@ -68,7 +91,7 @@ public final class PageNotesModels {
 
     /// Another host: its ids are another daemon's.
     public func removeAll() {
-        retain(tabs: [])
+        retain([])
         viewed.removeAll()
     }
 }

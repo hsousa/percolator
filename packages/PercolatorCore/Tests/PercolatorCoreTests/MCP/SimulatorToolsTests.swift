@@ -284,6 +284,26 @@ import PercolatorProtocol
         #expect(layout.isCollapsed(.side))
     }
 
+    /// #1648: the person's unsent notes go with their tab, so the device shuts down and the tab stays.
+    @Test(.timeLimit(.minutes(1)))
+    func closeKeepsATabWithUnsentNotes() async throws {
+        let context = await Self.context()
+        try await context.place([Self.tab("s1"), Self.tab("s2")], in: .side)
+        var session = try await context.session()
+        session.simulatorTabs = ["s1", "s2"].map {
+            SimulatorTab(id: SimulatorTabID(host: FakeToolContext.host, local: $0), udid: "AAAA-1", noteCount: $0 == "s1" ? 2 : nil)
+        }
+        await context.setSession(session)
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "simulator_close", arguments: #"{"udid": "AAAA-1"}"#)
+        await harness.finish()
+        #expect(result.isError == false)
+        #expect(result.text == "Shut down AAAA-1. Closed its tab (simulator:s2). "
+            + "Its tab (simulator:s1) stayed open: it holds notes the person hasn't sent. Leave it open.")
+        #expect(await context.deviceCalls == [.close("AAAA-1")])
+        #expect(try await context.session().effectiveLayout.region(of: Self.tab("s1")) == .side)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func closeWithoutATabOfThatDeviceSaysOnlyThatItShutDown() async throws {
         for tabs: [(String, String?)] in [[], [("s2", "BBBB-2"), ("s3", nil)]] {

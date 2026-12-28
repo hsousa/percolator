@@ -34,20 +34,25 @@ public struct UITreeSnapshot: Equatable, Sendable {
     public var width: Int
     public var height: Int
     public var elements: [UIElementSnapshot]
+    /// The app's name (its root's label); nil when it has none.
+    public var app: String?
 
-    public init(width: Int, height: Int, elements: [UIElementSnapshot]) {
+    public init(width: Int, height: Int, elements: [UIElementSnapshot], app: String? = nil) {
         self.width = width
         self.height = height
         self.elements = elements
+        self.app = app
     }
 
-    /// The reply's `result`: `{width, height, elements: JSON array string}` (sorted keys, no escaped slashes).
+    /// The reply's `result`: `{width, height, app?, elements: JSON array string}` (sorted keys, no escaped slashes).
     public var result: [String: String] {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         // Plain strings, finite doubles and bools only (the builder drops non-finite frames): cannot fail.
         let json = (try? encoder.encode(elements)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-        return ["width": String(width), "height": String(height), "elements": json]
+        var result = ["width": String(width), "height": String(height), "elements": json]
+        result["app"] = app
+        return result
     }
 }
 
@@ -163,7 +168,8 @@ enum UITreeBuilder {
             if depth < limits.maxDepth { stack.append(contentsOf: node.children.reversed().map { ($0, depth + 1) }) }
         }
         let size = geometry.displayedSize
-        return UITreeSnapshot(width: Int(size.width.rounded()), height: Int(size.height.rounded()), elements: elements)
+        return UITreeSnapshot(width: Int(size.width.rounded()), height: Int(size.height.rounded()), elements: elements,
+                              app: text(root.label, limits))
     }
 
     private static func element<Node: AXNodeReading>(_ node: Node, geometry: ScreenGeometry, limits: UITreeLimits)

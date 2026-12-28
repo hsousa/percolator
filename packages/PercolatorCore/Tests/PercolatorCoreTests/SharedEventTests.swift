@@ -76,8 +76,11 @@ import PercolatorProtocol
     }
 
     /// #1644: what the person wrote and the page's text. A remote connection needs the session's topic for them.
-    @Test func notesNeedAKnownPersonAndTheSessionsTopic() throws {
-        let notes = Event.browserNotes(BrowserNotes(sessionID: Self.session.id, tabID: Self.tabID, notes: []))
+    @Test(arguments: [
+        Event.browserNotes(BrowserNotes(sessionID: session.id, tabID: tabID, notes: [])),
+        .simulatorNotes(SimulatorNotes(sessionID: session.id, tabID: SimulatorTabID(host: session.id.host, local: "m"), notes: [])),
+    ])
+    func notesNeedAKnownPersonAndTheSessionsTopic(notes: Event) throws {
         let shared = SharedEvent(SequencedEvent(seq: 1, event: notes))
         #expect(DaemonServer.showsBrowserPage(notes))
         #expect(try Self.frame(shared, unverifiedLocal: true) == nil)

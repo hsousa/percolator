@@ -4,9 +4,10 @@ import SwiftUI
 import UIKit
 
 /// UIKit twin of the Mac `SimulatorInputLayer` (#294): fingers over the picture go through `TouchGestureTracker` (one
-/// finger = the device's touch, two = zoom/pan of the picture). Mapping is `SimulatorInputMapping`'s, or `hitMap`'s
-/// (zoom, turn, fold) when given. No hardware keyboard yet (`sendText`/`onZoomKey` kept for the shared
-/// call site). Hidden from accessibility (the toolbar is the a11y surface).
+/// finger = the device's touch, two = zoom/pan of the picture). In notes mode (#1648) a tap, the pointer and a hardware
+/// keyboard pick controls and one finger only drags (`SimulatorNotesTouch`). Mapping is `SimulatorInputMapping`'s, or `hitMap`'s
+/// (zoom, turn, fold) when given. No hardware keyboard for the device yet (`sendText`/`onZoomKey` kept for the
+/// shared call site). Hidden from accessibility (the toolbar is the a11y surface).
 struct SimulatorInputLayer: UIViewRepresentable {
     let pixelSize: CGSize
     let orientationDegrees: Int
@@ -21,6 +22,7 @@ struct SimulatorInputLayer: UIViewRepresentable {
     var onPan: @MainActor (CGSize) -> Void = { _ in }
     var onMagnify: @MainActor (CGFloat, CGPoint) -> Void = { _, _ in }
     var onZoomKey: @MainActor (SimulatorZoomKey) -> Void = { _ in }
+    var notes: PageNotesTouchInput?
 
     init(pixelSize: CGSize, orientationDegrees: Int, isEnabled: Bool, isSettling: Bool = false,
          send: @escaping @MainActor (SimulatorTouch) -> Void,
@@ -47,6 +49,12 @@ struct SimulatorInputLayer: UIViewRepresentable {
         return copy
     }
 
+    func noting(_ input: PageNotesTouchInput?) -> Self {
+        var copy = self
+        copy.notes = input
+        return copy
+    }
+
     func makeUIView(context: Context) -> SimulatorTouchView {
         let view = SimulatorTouchView()
         updateUIView(view, context: context)
@@ -62,6 +70,8 @@ struct SimulatorInputLayer: UIViewRepresentable {
         view.areaOrigin = areaOrigin
         view.onPan = onPan
         view.onMagnify = onMagnify
+        // One turn later: the first responder never moves inside SwiftUI's update.
+        if view.setNotes(notes) { Task { @MainActor [weak view] in view?.takeNotesKeys() } }
     }
 
     static func dismantleUIView(_ view: SimulatorTouchView, coordinator: ()) {
@@ -82,11 +92,20 @@ final class SimulatorTouchView: UIView {
         self?.mapped(point, clamping: clamping)
     }
     private var trackpadPinch: TrackpadPinch?
+    private var notes: PageNotesTouchInput?
+    private var notesTouch = SimulatorNotesTouch()
+    private let notesFocus = PageNotesFocusFollower()
+    /// The touch is a pointer's click: it adds at once, with the main button only, as on the Mac.
+    private var isPointerTouch = false
+    private var isSecondaryClick = false
+    private lazy var hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isMultipleTouchEnabled = true
         isAccessibilityElement = false
+        hover.isEnabled = false
+        addGestureRecognizer(hover)
         trackpadPinch = TrackpadPinch(on: self) { [weak self] factor, anchor in
             guard let self, tracker.isEnabled, !tracker.isSettling else { return }
             route([.magnify(factor, anchor)])
@@ -101,7 +120,63 @@ final class SimulatorTouchView: UIView {
         tracker.isSettling = settling
     }
 
+    // MARK: Notes
+
+    /// Whether the keys should come here now.
+    func setNotes(_ notes: PageNotesTouchInput?) -> Bool {
+        let entered = self.notes == nil && notes != nil
+        // A finger down when the mode changes is lifted by the rules it went down with.
+        if (self.notes == nil) != (notes == nil) { liftAll() }
+        self.notes = notes
+        hover.isEnabled = notes != nil
+        guard let notes else { return false }
+        return notesFocus.takes(notes.focusRequests, entered: entered)
+    }
+
+    func takeNotesKeys() {
+        guard let notes, notes.model.editing == nil, window != nil, !notes.isTypingElsewhere(than: self) else { return }
+        _ = becomeFirstResponder()
+    }
+
+    override var canBecomeFirstResponder: Bool { notes != nil }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let rest = presses.filter { press in
+            guard let notes, let key = press.key else { return true }
+            return !notes.press(key.keyCode, modifiers: key.modifierFlags)
+        }
+        if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+    }
+
+    @objc private func hovered(_ recognizer: UIHoverGestureRecognizer) {
+        let isOver = recognizer.state == .began || recognizer.state == .changed
+        notes?.model.pointerMoved(to: isOver && !tracker.isSettling ? mapped(recognizer.location(in: self), clamping: false) : nil)
+    }
+
+    private func pick(at point: CGPoint) {
+        guard let notes, !isSecondaryClick else { return }
+        if isPointerTouch { notes.model.click(at: point) } else { notes.model.tap(at: point) }
+        // The message's keyboard goes.
+        _ = becomeFirstResponder()
+    }
+
+    private func routeNotes(_ phase: TouchGestureTracker.Phase, at point: CGPoint) {
+        notesTouch.size = hitMap?.screenRect.size ?? bounds.size
+        for output in notesTouch.pointer(phase, at: point) {
+            switch output {
+            case let .touch(phase, point):
+                send(SimulatorTouch(phase: phase, x: Double(point.x), y: Double(point.y), pointer: 0))
+                notes?.model.contentMoved()
+            case .pick(let point): pick(at: point)
+            }
+        }
+    }
+
+    // MARK: Touches
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        isPointerTouch = touches.first?.type == .indirectPointer
+        isSecondaryClick = isPointerTouch && event?.buttonMask.contains(.secondary) == true
         route(tracker.began(points(touches)))
     }
 
@@ -135,6 +210,8 @@ final class SimulatorTouchView: UIView {
     private func route(_ outputs: [TouchGestureTracker.Output]) {
         for output in outputs {
             switch output {
+            case let .pointer(phase, point) where notes != nil:
+                routeNotes(phase, at: point)
             case let .pointer(phase, point):
                 send(SimulatorTouch(phase: Self.phase(phase), x: Double(point.x), y: Double(point.y), pointer: 0))
             case let .pan(delta):

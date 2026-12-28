@@ -408,7 +408,13 @@ public enum ProtocolVersion {
     ///      optional, malformed reads nil (an older app shows the message's text)
     /// 251: a panel tree's `stale` (#1655): what the program printed is old, so the daemon runs it once more at once. Optional,
     ///      malformed reads nil; only `panel.check` answers carry it (the daemon drops it from a tab's view)
-    public static let current = 251
+    /// 252: notes on an app's controls in a simulator tab (#1648, ADR 0069): `simulator.notes.list|add|edit|remove|clear|setAgent|send`
+    ///      (person only, results `simulatorNotes|simulatorNote`), the event `simulator.notes` (session topic), the note target
+    ///      `control` (`AppControl`; an older app shows the note's text), `PromptNote.screen`, `SimulatorUITree.app`,
+    ///      `SimulatorTab.openedBy|notesAgent|noteCount`, all optional, malformed reads nil
+    public static let current = 252
+    /// The first version whose simulator tabs take notes (#1648).
+    public static let simulatorNotes = 252
     /// The first version whose browser tabs take notes (#1644).
     public static let pageNotes = 250
     /// The first version whose projects have a workspace (#1634, ADR 0067).

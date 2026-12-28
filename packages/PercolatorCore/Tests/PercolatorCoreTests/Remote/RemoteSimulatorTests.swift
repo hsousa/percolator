@@ -67,7 +67,7 @@ import PercolatorProtocol
                 .simulatorRotate(SimulatorRotateParams(sessionID: device.sessionID, udid: device.udid)), .simulatorErase(device), .simulatorOpenTab(SimulatorOpenTabParams(sessionID: session, udid: "B2")),
                 .simulatorSetTabDevice(SimulatorTabDeviceParams(sessionID: session, tabID: SimulatorTabID(host: Self.host, local: "tab"), udid: "B2")),
                 .simulatorSetSound(SimulatorSoundParams(sessionID: session, udid: "B2", on: true)),
-            ]
+            ] + ToolScopeRoutingTests.simulatorNotesSamples(session)
         }
     }
 
@@ -96,7 +96,7 @@ import PercolatorProtocol
             for request in rig.requests(for: rig.session) {
                 #expect(try await peer.request(request) == .accepted, "\(request.method)")
             }
-            #expect(await simulatorMethods(rig).count == 17)
+            #expect(await simulatorMethods(rig).count == 24)
         }
     }
 

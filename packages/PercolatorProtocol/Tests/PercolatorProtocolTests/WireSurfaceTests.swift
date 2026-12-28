@@ -237,6 +237,13 @@ import Testing
         case .simulatorKeep: "simulator.keep"
         case .simulatorServices: "simulator.services"
         case .simulatorSetSound: "simulator.setSound"
+        case .simulatorNotesList: "simulator.notes.list"
+        case .simulatorNotesAdd: "simulator.notes.add"
+        case .simulatorNotesEdit: "simulator.notes.edit"
+        case .simulatorNotesRemove: "simulator.notes.remove"
+        case .simulatorNotesClear: "simulator.notes.clear"
+        case .simulatorNotesSetAgent: "simulator.notes.setAgent"
+        case .simulatorNotesSend: "simulator.notes.send"
         case .projectSimulatorServices: "project.simulatorServices"
         case .projectSettings: "project.settings"
         case .simulatorUITree: "simulator.uiTree"
@@ -292,6 +299,8 @@ import Testing
         case .browserNotes: "browserNotes"
         case .browserNote: "browserNote"
         case .browserNoteFound: "browserNoteFound"
+        case .simulatorNotes: "simulatorNotes"
+        case .simulatorNote: "simulatorNote"
         case .simulators: "simulators"
         case .simulatorDevice: "simulatorDevice"
         case .simulatorScreenshot: "simulatorScreenshot"
@@ -392,6 +401,7 @@ import Testing
         case .hostSettingsUpdated: "host.settings"
         case .browserTabState: "browser.tabState"
         case .browserNotes: "browser.notes"
+        case .simulatorNotes: "simulator.notes"
         case .browserViewer: "browser.viewer"
         case .browserApprovalRequested: "browser.approval"
         case .browserApprovalResolved: "browser.approval.resolved"
@@ -716,6 +726,7 @@ import Testing
         249: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         250: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         251: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        252: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -969,6 +980,13 @@ import Testing
             .personApprovalAnswer(PersonApprovalAnswerParams(id: "r", allow: true)),
             .simulatorKeep(SimulatorKeepParams(sessionID: session.id, udid: "U", minutes: 30)),
             .simulatorSetSound(SimulatorSoundParams(sessionID: session.id, udid: "U", on: true)),
+            .simulatorNotesList(SimulatorNotesTarget(sessionID: session.id, tabID: simulatorTab)),
+            .simulatorNotesAdd(SimulatorNoteAddParams(sessionID: session.id, tabID: simulatorTab, udid: "U", x: 0, y: 0, text: "t")),
+            .simulatorNotesEdit(SimulatorNoteEditParams(sessionID: session.id, tabID: simulatorTab, id: "n", text: "t")),
+            .simulatorNotesRemove(SimulatorNoteTarget(sessionID: session.id, tabID: simulatorTab, id: "n")),
+            .simulatorNotesClear(SimulatorNotesTarget(sessionID: session.id, tabID: simulatorTab)),
+            .simulatorNotesSetAgent(SimulatorNoteAgentParams(sessionID: session.id, tabID: simulatorTab, agentID: nil)),
+            .simulatorNotesSend(SimulatorNoteSendParams(sessionID: session.id, tabID: simulatorTab)),
             .simulatorServices(SimulatorServicesParams(sessionID: session.id, set: ["x": true], unset: ["y"])),
             .projectSimulatorServices(ProjectSimulatorServicesParams(projectID: project.id, set: ["x": true], unset: ["y"])),
             .projectSettings(ProjectSettingsParams(sessionID: session.id, changes: [.setupWait: .set(.bool(true))], shared: true)),
@@ -1005,6 +1023,8 @@ import Testing
             .browserNotes(BrowserNotes(sessionID: session.id, tabID: browserTab, notes: [])),
             .browserNote(PromptNote(id: "n", text: "t", target: .unknown("k"))),
             .browserNoteFound(BrowserNoteFound(view: nil)),
+            .simulatorNotes(SimulatorNotes(sessionID: session.id, tabID: simulatorTab, notes: [])),
+            .simulatorNote(PromptNote(id: "n", text: "t", target: .unknown("k"))),
             .simulators([SimulatorDevice(udid: "U", name: "n", runtime: "r", state: .booted, isAvailable: true)]),
             .simulatorDevice(SimulatorDevice(udid: "U", name: "n", runtime: "r", state: .shutdown, isAvailable: true, ownedBySession: true)),
             .simulatorScreenshot(SimulatorScreenshot(png: Data([1]), attachmentID: nil)),
@@ -1088,6 +1108,7 @@ import Testing
             .hostSettingsUpdated(HostSettingsWireTests.sample),
             .browserTabState(BrowserTabState(sessionID: session.id, tab: BrowserTab(id: browserTab, url: ""))),
             .browserNotes(BrowserNotes(sessionID: session.id, tabID: browserTab, notes: [])),
+            .simulatorNotes(SimulatorNotes(sessionID: session.id, tabID: simulatorTab, notes: [])),
             .browserViewer(BrowserViewerEvent(sessionID: session.id, tabID: browserTab, kind: .cursor(2))),
             .browserApprovalRequested(BrowserApprovalRequest(id: "r", sessionID: session.id, tabID: browserTab, project: "/p", site: "example.com", url: "https://example.com/", firstGrant: true)),
             .browserApprovalResolved("r"),
@@ -1405,6 +1426,7 @@ import Testing
         249: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         250: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         251: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        252: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1682,6 +1704,7 @@ extension WireSurfaceTests {
         249: [64, 96, 96],
         250: [64, 96, 96],
         251: [64, 96, 96],
+        252: [64, 96, 96],
     ]
 }
 

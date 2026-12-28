@@ -137,6 +137,7 @@ public final class Daemon: Sendable {
     /// Internal for tests. The browser service (#319); the drain stops it.
     let browser: BrowserService
     let browserNotes: BrowserNotesService
+    let simulatorNotes: SimulatorNotesService
     /// Lands sessions' branches (#1590); the manager holds it weakly.
     let mergeQueue: MergeQueue
     /// Panel tabs' runs (#1417, ADR 0050).
@@ -430,8 +431,8 @@ public final class Daemon: Sendable {
         let videoStreams = lanes.ids
         let browser = await BrowserService.make(store: store, hub: hub, home: paths.root, appURL: browserApp(), mediaIDs: videoStreams)
         let browserMedia = await browser.media
-        let browserNotes = Self.makeBrowserNotes(
-            database: database, paths: paths, store: store, hub: hub, browser: browser, attachments: attachmentService, manager: manager)
+        let (browserNotes, simulatorNotes) = Self.makeNotes(
+            database, paths, store: store, hub: hub, browser: browser, simulators: simulators, attachments: attachmentService, manager: manager)
         let portDiscovery = Self.makePorts(agents: agents, terminals: terminals)
         let notifier = Self.makeNotifier(store: store, hub: hub, terminals: terminals)
         // Away routing (#1127): fed by `client.activity` on every connection; the settings are read per push.
@@ -465,10 +466,10 @@ public final class Daemon: Sendable {
             simulatorSamples: { [booted = pieces.booted] in await booted.samples(udid: $0) },
             simulatorShutdown: { [simulators] in try await simulators.personShutdown(udid: $0) }, simulatorKeeper: pieces.keeper,
             simulatorServices: pieces.services, simulatorMuter: muter, panels: panels, attachments: attachmentService, mergeQueue: mergeQueue,
-            browserNotes: browserNotes
+            browserNotes: browserNotes, simulatorNotes: simulatorNotes
         )
         (self.hostSettings, self.vmImages, self.browser, self.panels) = (hostSettings, vmImages, browser, panels)
-        (self.browserNotes, self.simulators, self.simulatorLanes) = (browserNotes, simulators, lanes)
+        (self.browserNotes, self.simulatorNotes, self.simulators, self.simulatorLanes) = (browserNotes, simulatorNotes, simulators, lanes)
         self.simulatorStates = simulatorStates
         self.simulatorUses = simulatorUses
         self.bootedSimulators = pieces.booted
@@ -517,15 +518,24 @@ public final class Daemon: Sendable {
     }
 
     // swiftlint:disable function_parameter_count - composition root: the init's own parts, split out to keep it short
-    /// Unsent notes on pages (ADR 0069), sent through the session side's ordinary prompt path.
-    private static func makeBrowserNotes(
-        database: DaemonDatabase?, paths: PercolatorPaths, store: StateStore, hub: EventHub, browser: BrowserService,
-        attachments: AttachmentService, manager: SessionManager
-    ) -> BrowserNotesService {
-        BrowserNotesService(
+    /// Unsent notes on pages and on apps in simulators (ADR 0069), sent through the session side's ordinary prompt path.
+    private static func makeNotes(
+        _ database: DaemonDatabase?, _ paths: PercolatorPaths, store: StateStore, hub: EventHub, browser: BrowserService,
+        simulators: SimulatorService, attachments: AttachmentService, manager: SessionManager
+    ) -> (BrowserNotesService, SimulatorNotesService) {
+        let attach: @Sendable (Data, String, String, AgentID) async throws -> AttachmentInfo = {
+            try await attachments.ingest(data: $0, name: $1, mimeType: $2, agent: $3)
+        }
+        let prompt: @Sendable (AgentPromptParams, PromptNotes) async throws -> Void = {
+            try await manager.prompt($0, origin: nil, next: nil, notes: $1)
+        }
+        let onPages = BrowserNotesService(
             disk: BrowserNotesStore(database: database, root: paths.browserNotesRoot), store: store, hub: hub, browser: browser,
-            attach: { try await attachments.ingest(data: $0, name: $1, mimeType: $2, agent: $3) },
-            prompt: { try await manager.prompt($0, origin: nil, next: nil, notes: $1) })
+            attach: attach, prompt: prompt)
+        let onApps = SimulatorNotesService(
+            disk: SimulatorNotesStore(database: database, root: paths.simulatorNotesRoot), store: store, hub: hub, simulators: simulators,
+            attach: attach, prompt: prompt)
+        return (onPages, onApps)
     }
 
     /// The merge queue (ADR 0061), known to the session side before anything is served; it runs nothing until `start`.
@@ -1141,6 +1151,7 @@ public final class Daemon: Sendable {
             // Before serving: an orphaned browser host is reaped and host events are followed before the first browser request.
             await browser.start()
             await browserNotes.start()
+            await simulatorNotes.start()
             #if DEBUG
             await startHook.withLock { $0 }?(.beforeServe)
             #endif
@@ -1355,6 +1366,7 @@ public final class Daemon: Sendable {
         // Before the server drains: the browser host and its tabs stop, so no request reaches it.
         await browser.stop()
         await browserNotes.stop()
+        await simulatorNotes.stop()
         await panels.stop()
         async let drained: Void = server.stop()
         async let agentsDone: Void = agents.shutdown()

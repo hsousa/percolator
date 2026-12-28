@@ -234,14 +234,8 @@ final class BrowserTouchView: UIView, UIKeyInput {
 
     func takeNotesKeys(_ keys: NotesKeys) {
         guard let notes, notes.model.editing == nil, window != nil else { return }
-        if keys == .unlessTypingElsewhere, isTypingElsewhere(than: notes.model) { return }
+        if keys == .unlessTypingElsewhere, notes.isTypingElsewhere(than: self) { return }
         if isFirstResponder { reloadInputViews() } else { _ = becomeFirstResponder() }
-    }
-
-    /// The keys are in a field that isn't one of these notes' (the agent's composer beside the page).
-    private func isTypingElsewhere(than model: BrowserNotesModel) -> Bool {
-        guard let current = FirstResponder.current(), current !== self, !(current is UIWindow) else { return false }
-        return ((current as? UITextView)?.delegate as? ComposerTextView.Coordinator)?.owner !== model
     }
 
     override var inputView: UIView? { notes == nil ? nil : noKeyboard }
@@ -349,7 +343,7 @@ final class BrowserTouchView: UIView, UIKeyInput {
     private func sendAll(_ inputs: [BrowserRemoteInput]) {
         for input in inputs {
             send(input)
-            if case .wheel = input { notes?.model.pageMoved() }
+            if case .wheel = input { notes?.model.contentMoved() }
         }
     }
 

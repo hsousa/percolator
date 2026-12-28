@@ -191,11 +191,16 @@ struct SceneActions {
         BrowserInspectorCommand.toggle(tab, store: store, scene: scene)
     }
 
-    /// Notes mode in the focused browser tab (#1646), as its toolbar offers it.
-    private var focusedNotes: (model: BrowserNotesModel, offer: PageNotesOffer)? {
-        guard let id = current?.id, let tab = focusedTab else { return nil }
-        let model = scene.notesModel(for: BrowserTabKey(session: id, tab: tab.id), store: store)
-        return PageNotesOffer(tab: tab, isSupported: store.supportsBrowserNotes, isActive: model.isActive).map { (model, $0) }
+    /// Notes mode in the focused browser (#1646) or simulator tab (#1648), as its toolbar offers it.
+    private var focusedNotes: (model: TabNotesModel, offer: PageNotesOffer)? {
+        guard let session = current else { return nil }
+        if let tab = focusedTab {
+            let model = scene.notesModel(for: BrowserTabKey(session: session.id, tab: tab.id), store: store)
+            return PageNotesOffer(tab: tab, isSupported: store.supportsBrowserNotes, isActive: model.isActive).map { (model, $0) }
+        }
+        guard case .simulator(let id)? = scene.focusedSurface(in: session), let tab = SimulatorTab.record(id, in: session) else { return nil }
+        let model = scene.notesModel(for: SimulatorTabKey(session: session.id, tab: id), store: store)
+        return PageNotesOffer(tab: tab, isSupported: store.supportsSimulatorNotes, isActive: model.isActive).map { (model, $0) }
     }
 
     func togglePageNotes() {

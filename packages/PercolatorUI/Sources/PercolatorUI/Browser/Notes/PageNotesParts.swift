@@ -2,14 +2,15 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-// What both platforms' notes modes draw: `PageNotesOverlay` (macOS), `PageNotesMarks` and `PageNotesPanel` (iOS).
+// What both platforms' notes modes draw: `PageNotesOverlay` (a page, macOS), `PageNotesMarks` (a device, and iOS) and
+// `PageNotesPanel` (iOS).
 
 /// The element a click, a second tap or Return would take, with its name; on iOS also the one whose note is open.
 struct PageNotesHighlight: View {
-    let model: BrowserNotesModel
+    let model: TabNotesModel
     let geometry: PageNotesGeometry
 
-    private var element: PageElement? {
+    private var element: PromptNoteTarget? {
         #if os(iOS)
         model.candidate ?? model.editing.flatMap { model.pins[$0.id] }
         #else
@@ -18,8 +19,9 @@ struct PageNotesHighlight: View {
     }
 
     var body: some View {
-        if let element, let frame = geometry.frame(of: element) {
-            let name = PromptNotesCard.name(of: .element(element)) ?? ""
+        if let element, let place = geometry.frame(of: element) {
+            let frame = place.size == .zero ? place.insetBy(dx: -Self.spotSide / 2, dy: -Self.spotSide / 2) : place
+            let name = PromptNotesCard.name(of: element) ?? ""
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 3)
                     .fill(Color.accentColor.opacity(0.12))
@@ -44,11 +46,13 @@ struct PageNotesHighlight: View {
             .accessibilityLabel(name)
             .accessibilityIdentifier("browser-notes-highlight")
             // What the keys picked is heard; a moving pointer is quiet.
-            .onChange(of: element.selector) { if model.isPicked { AccessibilityNotification.Announcement(name).post() } }
+            .onChange(of: element.spokenKey) { if model.isPicked { AccessibilityNotification.Announcement(name).post() } }
         }
     }
 
     private static let labelHeight: CGFloat = 18
+    /// A spot has no size: its mark's.
+    private static let spotSide: CGFloat = 24
 
     /// Over the element, else (no room) inside its top edge.
     private func labelY(_ frame: CGRect) -> CGFloat {
@@ -58,7 +62,7 @@ struct PageNotesHighlight: View {
 }
 
 struct PageNotesPins: View {
-    let model: BrowserNotesModel
+    let model: TabNotesModel
     let items: [PageNoteItem]
     let geometry: PageNotesGeometry
 
@@ -96,7 +100,7 @@ struct PageNoteNumber: View {
 
 /// The open editor beside its pin. Reads the pins, which move with every scroll, apart from the editor itself.
 struct PageNoteEditorPlacement: View {
-    let model: BrowserNotesModel
+    let model: TabNotesModel
     let item: PageNoteItem
     let geometry: PageNotesGeometry
     let composerHeight: CGFloat
@@ -113,7 +117,7 @@ struct PageNoteEditorPlacement: View {
 }
 
 struct PageNoteEditor: View {
-    let model: BrowserNotesModel
+    let model: TabNotesModel
     let item: PageNoteItem
     @State private var selection = ComposerSelection.end(of: "")
     @State private var focused = false
@@ -167,7 +171,7 @@ struct PageNoteEditor: View {
 /// The notes as chips, a message above them, who gets them, and Send. `layout`: a docked one gives the message its own
 /// line when a picker sits beside the buttons.
 struct PageNotesComposer: View {
-    let model: BrowserNotesModel
+    let model: TabNotesModel
     let items: [PageNoteItem]
     let agents: [PageNotesAgent]
     let lastViewed: AgentID?
@@ -180,11 +184,15 @@ struct PageNotesComposer: View {
     private var canSend: Bool { model.canSend && recipient != nil }
 
     private var showsPicker: Bool { PageNotesAgent.showsPicker(agents, recipient: recipient) }
-    private var hint: Text {
+    @ViewBuilder private var hint: some View {
         #if os(iOS)
-        Text("Tap an element to add a note.", bundle: #bundle)
+        if model.isOnApp { Text("Tap a control to add a note.", bundle: #bundle) } else { Text("Tap an element to add a note.", bundle: #bundle) }
         #else
-        Text("Click an element to add a note. ↑ and ↓ pick what is around or inside it.", bundle: #bundle)
+        if model.isOnApp {
+            Text("Click a control to add a note. ↑ and ↓ pick what is around or inside it.", bundle: #bundle)
+        } else {
+            Text("Click an element to add a note. ↑ and ↓ pick what is around or inside it.", bundle: #bundle)
+        }
         #endif
     }
 
@@ -293,8 +301,8 @@ struct PageNotesComposer: View {
     private var closeButton: some View {
         Button { model.deactivate() } label: { Image(systemName: "xmark").composerCircle() }
             .buttonStyle(.plain)
-            .help(PageNotesOffer.close.title)
-            .accessibilityLabel(PageNotesOffer.close.title)
+            .help(PageNotesOffer.close(model.subject).title)
+            .accessibilityLabel(PageNotesOffer.close(model.subject).title)
             .accessibilityIdentifier("browser-notes-close")
     }
 
@@ -350,6 +358,17 @@ private struct PageNoteChip: View {
     }
 }
 
+private extension PromptNoteTarget {
+    /// Changes with what VoiceOver is told, not with its place.
+    var spokenKey: [String] {
+        switch self {
+        case .element(let element): element.selector
+        case .control(let control): [control.role, control.label, control.identifier]
+        case .unknown: []
+        }
+    }
+}
+
 private extension View {
     /// Room for a finger around a small mark, without making it larger. `leading`: 0 beside another button.
     @ViewBuilder func touchTarget(leading: CGFloat = 10) -> some View {
@@ -370,3 +389,46 @@ private struct TouchTarget: Shape {
     }
 }
 #endif
+
+/// A bar's button for notes mode, with the notes not sent yet.
+public struct PageNotesButton: View {
+    let model: TabNotesModel
+    let count: Int
+    let offer: PageNotesOffer
+    let id: String
+
+    public init(model: TabNotesModel, count: Int, offer: PageNotesOffer, id: String) {
+        self.model = model
+        self.count = count
+        self.offer = offer
+        self.id = id
+    }
+
+    public var body: some View {
+        Button { model.toggle() } label: {
+            #if os(iOS)
+            HStack(spacing: 0) {
+                PaneBarIcon(systemImage: symbol)
+                if count > 0 { number.font(.callout.weight(.semibold).monospacedDigit()).padding(.trailing, Spacing.s) }
+            }
+            .contentShape(.rect)
+            #else
+            HStack(spacing: Spacing.xxs) {
+                Image(systemName: symbol)
+                    .font(BarSymbol.font)
+                    .foregroundStyle(model.isActive ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                if count > 0 { number.font(.caption.weight(.semibold).monospacedDigit()) }
+            }
+            .contentShape(.rect)
+            #endif
+        }
+        .buttonStyle(.plain)
+        .disabled(!offer.isEnabled)
+        .help(offer.title)
+        .accessibilityLabel(offer.accessibilityLabel(count: count))
+        .accessibilityIdentifier(id)
+    }
+
+    private var symbol: String { model.isActive ? "text.bubble.fill" : "text.bubble" }
+    private var number: Text { Text(verbatim: "\(count)") }
+}

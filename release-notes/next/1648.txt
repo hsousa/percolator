@@ -1,0 +1,1 @@
+INTERNAL: Add notes to the controls of an app in a simulator tab and send them to an agent. (#1648)

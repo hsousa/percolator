@@ -2,7 +2,7 @@ import Foundation
 import PercolatorClient
 import PercolatorProtocol
 
-extension BrowserNotesModel.Outcome {
+extension TabNotesModel.Outcome {
     public static let show = "browser-notes-show"
 
     /// What became of the notes. `agent`: the recipient's name, when its session has others.
@@ -27,7 +27,7 @@ extension BrowserNotesModel.Outcome {
     }
 }
 
-extension BrowserNotesModel {
+extension TabNotesModel {
     /// The tab's notice about its notes. `show`: opens the agent that got them.
     public func notice(in session: Session, providers: [ProviderInfo], show: @escaping @MainActor (AgentID) -> Void) -> NoticeItem? {
         guard let outcome else { return nil }

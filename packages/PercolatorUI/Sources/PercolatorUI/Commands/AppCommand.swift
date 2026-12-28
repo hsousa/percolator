@@ -109,7 +109,7 @@ public struct CommandContext: Hashable, Sendable {
     public var sidebarCollapsed = false
     /// "Show/Hide Web Inspector" for the focused tab; nil = the default title.
     public var webInspectorTitle: String?
-    /// What notes mode offers the focused browser tab (#1646); nil: no such tab, or its daemon keeps no notes.
+    /// What notes mode offers the focused browser (#1646) or simulator tab (#1648); nil: no such tab, or its daemon keeps none.
     public var pageNotes: PageNotesOffer?
     /// What the focused browser tab's issue page offers (#1617), and the issue itself; nil = no issue page, or (the offer)
     /// its own session's.
@@ -192,7 +192,7 @@ public struct CommandContext: Hashable, Sendable {
     func copyPageURL()
     func openPageInDefaultBrowser()
     func toggleWebInspector()
-    /// Opens or closes notes mode in the focused browser tab (#1646).
+    /// Opens or closes notes mode in the focused browser or simulator tab (#1646, #1648).
     func togglePageNotes()
     /// Start or Show Session for the focused browser tab's issue, and its reference into the message field (#1617).
     func openWorkItemSession()

@@ -85,10 +85,10 @@ extension DaemonServer {
 
     /// Events that show a browser page (#520): `contextID` carriers and `browser.viewer`. An unverified local client gets
     /// the first without `contextID` (it could host the page's pixels) and never the second (keys, menus, prompts), nor
-    /// `browser.notes` (what the person wrote and the page's text).
+    /// `browser.notes` and `simulator.notes` (what the person wrote and the page's or app's text).
     static func showsBrowserPage(_ event: Event) -> Bool {
         switch event {
-        case .sessionUpserted, .browserTabState, .browserViewer, .browserNotes: true
+        case .sessionUpserted, .browserTabState, .browserViewer, .browserNotes, .simulatorNotes: true
         default: false
         }
     }
@@ -105,6 +105,7 @@ extension DaemonServer {
         switch event {
         case .panelView(let view): view.sessionID
         case .browserNotes(let notes): notes.sessionID
+        case .simulatorNotes(let notes): notes.sessionID
         default: nil
         }
     }
@@ -116,7 +117,7 @@ extension DaemonServer {
         let unverifiedPage = unverifiedLocal && showsBrowserPage(event)
         if unverifiedPage {
             switch event {
-            case .browserViewer, .browserNotes: return nil
+            case .browserViewer, .browserNotes, .simulatorNotes: return nil
             default: break
             }
         }
@@ -475,7 +476,22 @@ extension Request {
         case .simulatorKeep(let params): params.sessionID
         case .simulatorServices(let params): params.sessionID
         case .simulatorSetSound(let params): params.sessionID
+        case .simulatorNotesList(let target), .simulatorNotesClear(let target): target.sessionID
+        case .simulatorNotesAdd(let params): params.sessionID
+        case .simulatorNotesEdit(let params): params.sessionID
+        case .simulatorNotesRemove(let target): target.sessionID
+        case .simulatorNotesSetAgent(let params): params.sessionID
+        case .simulatorNotesSend(let params): params.sessionID
         default: nil
+        }
+    }
+
+    /// `simulator.notes.*` (#1648, ADR 0069): the person's, never a tool connection's nor an unverified local caller's.
+    var isSimulatorNotes: Bool {
+        switch self {
+        case .simulatorNotesList, .simulatorNotesAdd, .simulatorNotesEdit, .simulatorNotesRemove, .simulatorNotesClear, .simulatorNotesSetAgent,
+             .simulatorNotesSend: true
+        default: false
         }
     }
 

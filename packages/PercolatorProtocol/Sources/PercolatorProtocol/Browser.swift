@@ -29,7 +29,7 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
     public var inspector: BrowserInspector?
     /// The agent that opened the tab (250, #1644); nil: the person did.
     public var openedBy: AgentID?
-    /// The agent the person picked for the tab's notes (250); nil = the default (`noteRecipient`).
+    /// The agent the person picked for the tab's notes (250); nil = the default (`NotedTab.noteRecipient`).
     public var notesAgent: AgentID?
     /// How many unsent notes the tab holds (250); nil = none.
     public var noteCount: Int?

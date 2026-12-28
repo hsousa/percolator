@@ -97,7 +97,7 @@ import Testing
         func files() -> [String] {
             (try? FileManager.default.contentsOfDirectory(atPath: Self.root(browser).appending(path: tab.local).path)) ?? []
         }
-        func rows() throws -> Int { try #require(browser.store.database).read { try $0.browserNotes().count } }
+        func rows() throws -> Int { try #require(browser.store.database).read { try $0.notes(in: .browser).count } }
         func send(_ message: String? = nil, lastViewed: AgentID? = nil) async throws {
             try await service.send(BrowserNoteSendParams(tabID: tab, message: message, lastViewed: lastViewed ?? agents[0]))
         }
@@ -224,13 +224,13 @@ import Testing
             try await rig.add("good")
             await rig.service.stop()
             let database = try #require(rig.browser.store.database)
-            let row = try #require(try database.read { try $0.browserNotes().first })
+            let row = try #require(try database.read { try $0.notes(in: .browser).first })
             var json = try #require(JSONSerialization.jsonObject(with: row.json) as? [String: Any])
             json["notes"] = [["note": 5], "x"] + (json["notes"] as? [Any] ?? [])
             let data = try JSONSerialization.data(withJSONObject: json)
             try database.write { tx in
-                try tx.upsertBrowserNotes(tabID: row.tabID, sessionID: row.sessionID, json: data)
-                try tx.upsertBrowserNotes(tabID: "junk", sessionID: row.sessionID, json: Data("{".utf8))
+                try tx.upsertNotes(in: .browser, tabID: row.tabID, sessionID: row.sessionID, json: data)
+                try tx.upsertNotes(in: .browser, tabID: "junk", sessionID: row.sessionID, json: Data("{".utf8))
             }
             let next = Rig.service(rig.browser, rig.outbox)
             await next.start()
@@ -285,7 +285,7 @@ import Testing
             await rig.service.stop()
             let database = try #require(rig.browser.store.database)
             let session = rig.browser.session.id.description
-            try database.write { try $0.upsertBrowserNotes(tabID: rig.tab.description, sessionID: session, json: Data("{".utf8)) }
+            try database.write { try $0.upsertNotes(in: .browser, tabID: rig.tab.description, sessionID: session, json: Data("{".utf8)) }
             let next = Rig.service(rig.browser, rig.outbox)
             await next.start()
             await expect(.internalError) {
@@ -293,7 +293,7 @@ import Testing
             }
             #expect(rig.files().count == 1)
             #expect(await rig.browser.tabNow()?.noteCount == 1)
-            #expect(try database.read { try $0.browserNotes().map(\.json) } == [Data("{".utf8)])
+            #expect(try database.read { try $0.notes(in: .browser).map(\.json) } == [Data("{".utf8)])
             await next.stop()
         }
     }

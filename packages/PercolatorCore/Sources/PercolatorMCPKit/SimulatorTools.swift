@@ -82,7 +82,8 @@ public enum SimulatorTools {
         name: "simulator_close",
         description: """
             Shut an iOS simulator down and close this session's tabs showing it. udid is required (from simulator_list): \
-            a simulator is never shut down by guess. Returns a confirmation line naming the tabs it closed.
+            a simulator is never shut down by guess. A tab holding notes the person hasn't sent stays open. Returns a \
+            confirmation line naming the tabs it closed.
             """,
         inputSchema: schema(["udid": closeUDIDProperty], required: ["udid"])
     ) { arguments, context in
@@ -101,7 +102,10 @@ public enum SimulatorTools {
     /// a note, never a failure. Only this tool closes tabs: idle, over-cap and the person's shutdowns keep them.
     private static func closeTabs(udid: String, context: any ToolContext) async -> String {
         guard let session = try? await context.session() else { return "" }
-        let surfaces = (session.simulatorTabs ?? []).filter { $0.udid == udid }.map { Surface.simulator($0.id) }
+        let tabs = (session.simulatorTabs ?? []).filter { $0.udid == udid }
+        // #1648: the daemon refuses closing these; the person's words would go with the tab.
+        let noted = tabs.filter { $0.noteCount != nil }.map { WorkspaceTab.reference(.simulator($0.id)) }
+        let surfaces = tabs.filter { $0.noteCount == nil }.map { Surface.simulator($0.id) }
         var closed: [String] = []
         var left: [String] = []
         var failure = ""
@@ -118,15 +122,19 @@ public enum SimulatorTools {
                 if failure.isEmpty { failure = ToolResult.failure(error).text }
             }
         }
-        var note = closed.isEmpty ? "" : " Closed its \(tabs(closed))."
+        var note = closed.isEmpty ? "" : " Closed its \(named(closed))."
+        if !noted.isEmpty {
+            note += " Its \(named(noted)) stayed open: \(noted.count == 1 ? "it holds" : "they hold") notes the person hasn't sent. "
+                + "Leave \(noted.count == 1 ? "it" : "them") open."
+        }
         if !left.isEmpty {
-            note += " Its \(tabs(left)) stayed open (\(failure)): close \(left.count == 1 ? "it" : "them") with workspace_close."
+            note += " Its \(named(left)) stayed open (\(failure)): close \(left.count == 1 ? "it" : "them") with workspace_close."
         }
         return note
     }
 
     /// "tab (simulator:a)" or "tabs (simulator:a, simulator:b)".
-    private static func tabs(_ references: [String]) -> String {
+    private static func named(_ references: [String]) -> String {
         "\(references.count == 1 ? "tab" : "tabs") (\(references.joined(separator: ", ")))"
     }
 

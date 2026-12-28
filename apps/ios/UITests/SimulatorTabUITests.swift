@@ -170,4 +170,65 @@ final class SimulatorTabUITests: PercolatorCompanionUITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: shown, evaluatedWith: cover)], timeout: 5), .completed,
                        "the top edge summons the controls")
     }
+
+    /// Notes mode (#1648): its composer comes under the device and goes again, the message stays, and full screen has none.
+    /// Picking a control needs a picture, which a remote lane can't show of a fake device: `SimulatorNotesTests`,
+    /// `SimulatorNotesModelTests` and the Mac's `SimulatorNotesUITests`.
+    func testNotesModePutsItsComposerUnderTheDeviceAndKeepsItsMessage() async throws {
+        let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main", "feature"]))
+        let app = launchApp(pairedWith: fixture)
+        let row = element(app, "session-row-feature")
+        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        row.tap()
+        XCTAssertTrue(element(app, "session.detail").waitForExistence(timeout: 10))
+        openTabsMenu(app)
+        openNewTab(app, "Simulator")
+        let deviceButton = element(app, "simulator-device-button")
+        XCTAssertTrue(deviceButton.waitForExistence(timeout: 15), app.debugDescription)
+        deviceButton.tap()
+        let device = element(app, "simulator-picker-device-\(Self.booted)")
+        XCTAssertTrue(device.waitForExistence(timeout: 10))
+        device.tap()
+        XCTAssertTrue(device.waitForNonExistence(timeout: 10))
+
+        openNotes(app)
+        let message = element(app, "browser-notes-message")
+        XCTAssertTrue(message.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(element(app, "browser-notes-hint").exists)
+        XCTAssertFalse(element(app, "browser-notes-send").isEnabled, "no notes yet")
+        XCTAssertTrue(element(app, "simulator-surface").exists)
+        message.tap()
+        app.typeText("All of it")
+        attach(app, "message")
+
+        element(app, "browser-notes-close").tap()
+        XCTAssertTrue(message.waitForNonExistence(timeout: 5))
+        openNotes(app)
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        XCTAssertEqual(message.value as? String, "All of it", "the message stays")
+
+        openTabsMenu(app)
+        tabsMenuItem(app, "Full Screen").tap()
+        XCTAssertTrue(element(app, "workspace.fullScreen").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(message.exists, "no notes in full screen")
+        element(app, "workspace.fullScreen.exit").tap()
+        XCTAssertTrue(message.waitForExistence(timeout: 10), "as it was: \(app.debugDescription)")
+    }
+
+    private func attach(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    /// From the bar's button when it is there, else ⋯.
+    private func openNotes(_ app: XCUIApplication) {
+        let button = element(app, "simulator-notes-button")
+        if button.waitForExistence(timeout: 2) { return button.tap() }
+        element(app, "simulator-controls").tap()
+        let notes = app.buttons["Add Notes to Simulator"].firstMatch
+        XCTAssertTrue(notes.waitForExistence(timeout: 5), app.debugDescription)
+        notes.tap()
+    }
 }

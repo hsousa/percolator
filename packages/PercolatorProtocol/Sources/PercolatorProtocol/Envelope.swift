@@ -390,6 +390,15 @@ public enum Request: Sendable, Equatable {
     /// `simulator.setSound`: whether a simulator a test run holds plays its sound until that run ends; answered `.accepted`.
     /// Person-only (tools denied). Added in 243 (#1612).
     case simulatorSetSound(SimulatorSoundParams)
+    /// Notes on an app's controls (#1648, ADR 0069), the person's alone. List: `.simulatorNotes`, changes arrive as the event
+    /// `simulator.notes`; add takes a picture of the screen: `.simulatorNote`; the others `.accepted`. Added in 252.
+    case simulatorNotesList(SimulatorNotesTarget)
+    case simulatorNotesAdd(SimulatorNoteAddParams)
+    case simulatorNotesEdit(SimulatorNoteEditParams)
+    case simulatorNotesRemove(SimulatorNoteTarget)
+    case simulatorNotesClear(SimulatorNotesTarget)
+    case simulatorNotesSetAgent(SimulatorNoteAgentParams)
+    case simulatorNotesSend(SimulatorNoteSendParams)
     /// `project.simulatorServices`: the project root checkout's slimmed simulator services, after writing `set`/`unset`
     /// into the project's `.percolator.json`; answers `.simulatorServices`. Person only. Added in 186 (#1323).
     case projectSimulatorServices(ProjectSimulatorServicesParams)
@@ -651,6 +660,13 @@ public enum Request: Sendable, Equatable {
         case .simulatorSetTabDevice: "simulator.setTabDevice"
         case .simulatorKeep: "simulator.keep"
         case .simulatorSetSound: "simulator.setSound"
+        case .simulatorNotesList: "simulator.notes.list"
+        case .simulatorNotesAdd: "simulator.notes.add"
+        case .simulatorNotesEdit: "simulator.notes.edit"
+        case .simulatorNotesRemove: "simulator.notes.remove"
+        case .simulatorNotesClear: "simulator.notes.clear"
+        case .simulatorNotesSetAgent: "simulator.notes.setAgent"
+        case .simulatorNotesSend: "simulator.notes.send"
         case .simulatorServices: "simulator.services"
         case .projectSimulatorServices: "project.simulatorServices"
         case .projectSettings: "project.settings"
@@ -850,6 +866,13 @@ public enum Request: Sendable, Equatable {
         case .slotsSimulatorKeep(let params): try container.encode(params, forKey: key)
         case .simulatorKeep(let params): try container.encode(params, forKey: key)
         case .simulatorSetSound(let params): try container.encode(params, forKey: key)
+        case .simulatorNotesList(let params): try container.encode(params, forKey: key)
+        case .simulatorNotesAdd(let params): try container.encode(params, forKey: key)
+        case .simulatorNotesEdit(let params): try container.encode(params, forKey: key)
+        case .simulatorNotesRemove(let params): try container.encode(params, forKey: key)
+        case .simulatorNotesClear(let params): try container.encode(params, forKey: key)
+        case .simulatorNotesSetAgent(let params): try container.encode(params, forKey: key)
+        case .simulatorNotesSend(let params): try container.encode(params, forKey: key)
         case .simulatorServices(let params): try container.encode(params, forKey: key)
         case .projectSimulatorServices(let params): try container.encode(params, forKey: key)
         case .projectSettings(let params): try container.encode(params, forKey: key)
@@ -1121,6 +1144,13 @@ public enum Request: Sendable, Equatable {
         case "slots.simulatorScreenshot": .slotsSimulatorScreenshot(try container.decode(SlotSimulatorParams.self, forKey: key))
         case "simulator.keep": .simulatorKeep(try container.decode(SimulatorKeepParams.self, forKey: key))
         case "simulator.setSound": .simulatorSetSound(try container.decode(SimulatorSoundParams.self, forKey: key))
+        case "simulator.notes.list": .simulatorNotesList(try container.decode(SimulatorNotesTarget.self, forKey: key))
+        case "simulator.notes.add": .simulatorNotesAdd(try container.decode(SimulatorNoteAddParams.self, forKey: key))
+        case "simulator.notes.edit": .simulatorNotesEdit(try container.decode(SimulatorNoteEditParams.self, forKey: key))
+        case "simulator.notes.remove": .simulatorNotesRemove(try container.decode(SimulatorNoteTarget.self, forKey: key))
+        case "simulator.notes.clear": .simulatorNotesClear(try container.decode(SimulatorNotesTarget.self, forKey: key))
+        case "simulator.notes.setAgent": .simulatorNotesSetAgent(try container.decode(SimulatorNoteAgentParams.self, forKey: key))
+        case "simulator.notes.send": .simulatorNotesSend(try container.decode(SimulatorNoteSendParams.self, forKey: key))
         case "simulator.services": .simulatorServices(try container.decode(SimulatorServicesParams.self, forKey: key))
         case "project.simulatorServices": .projectSimulatorServices(try container.decode(ProjectSimulatorServicesParams.self, forKey: key))
         case "project.settings": .projectSettings(try container.decode(ProjectSettingsParams.self, forKey: key))
@@ -1182,6 +1212,8 @@ public enum Response: Sendable, Equatable {
     case browserNotes(BrowserNotes)
     case browserNote(PromptNote)
     case browserNoteFound(BrowserNoteFound)
+    case simulatorNotes(SimulatorNotes)
+    case simulatorNote(PromptNote)
     /// `simulator.list`'s answer. Added in 60 (#24).
     case simulators([SimulatorDevice])
     /// `simulator.ensure`'s answer. Added in 145 (#1017).
@@ -1337,6 +1369,8 @@ public enum Response: Sendable, Equatable {
         case .browserNotes(let value): try put("browserNotes", value)
         case .browserNote(let value): try put("browserNote", value)
         case .browserNoteFound(let value): try put("browserNoteFound", value)
+        case .simulatorNotes(let value): try put("simulatorNotes", value)
+        case .simulatorNote(let value): try put("simulatorNote", value)
         case .simulators(let value): try put("simulators", value)
         case .simulatorDevice(let value): try put("simulatorDevice", value)
         case .simulatorScreenshot(let value): try put("simulatorScreenshot", value)
@@ -1440,6 +1474,8 @@ public enum Response: Sendable, Equatable {
         case "browserNotes": .browserNotes(try container.decode(BrowserNotes.self, forKey: key))
         case "browserNote": .browserNote(try container.decode(PromptNote.self, forKey: key))
         case "browserNoteFound": .browserNoteFound(try container.decode(BrowserNoteFound.self, forKey: key))
+        case "simulatorNotes": .simulatorNotes(try container.decode(SimulatorNotes.self, forKey: key))
+        case "simulatorNote": .simulatorNote(try container.decode(PromptNote.self, forKey: key))
         case "simulators": .simulators(try container.decode([SimulatorDevice].self, forKey: key))
         case "simulatorDevice": .simulatorDevice(try container.decode(SimulatorDevice.self, forKey: key))
         case "simulatorScreenshot": .simulatorScreenshot(try container.decode(SimulatorScreenshot.self, forKey: key))
@@ -1569,6 +1605,8 @@ public enum Event: Sendable, Equatable {
     case browserTabState(BrowserTabState)
     /// A tab's unsent notes changed (#1644). Remote connections need the session's topic; tools never get it.
     case browserNotes(BrowserNotes)
+    /// A simulator tab's unsent notes (#1648), to its session's viewers. Added in 252.
+    case simulatorNotes(SimulatorNotes)
     /// The browser host's cursor, caret or unhandled command-key for one tab's viewer. Carries no state; local, non-tool
     /// connections only. Added in 71 (#323).
     case browserViewer(BrowserViewerEvent)
@@ -1633,6 +1671,7 @@ public enum Event: Sendable, Equatable {
         case .hostSettingsUpdated: "host.settings"
         case .browserTabState: "browser.tabState"
         case .browserNotes: "browser.notes"
+        case .simulatorNotes: "simulator.notes"
         case .browserViewer: "browser.viewer"
         case .browserApprovalRequested: "browser.approval"
         case .browserApprovalResolved: "browser.approval.resolved"
@@ -1681,6 +1720,7 @@ public enum Event: Sendable, Equatable {
         case .hostSettingsUpdated(let settings): try container.encode(settings, forKey: key)
         case .browserTabState(let state): try container.encode(state, forKey: key)
         case .browserNotes(let notes): try container.encode(notes, forKey: key)
+        case .simulatorNotes(let notes): try container.encode(notes, forKey: key)
         case .browserViewer(let event): try container.encode(event, forKey: key)
         case .browserApprovalRequested(let request): try container.encode(request, forKey: key)
         case .browserApprovalResolved(let id): try container.encode(id, forKey: key)
@@ -1727,6 +1767,7 @@ public enum Event: Sendable, Equatable {
         case "host.settings": .hostSettingsUpdated(try container.decode(HostSettings.self, forKey: key))
         case "browser.tabState": .browserTabState(try container.decode(BrowserTabState.self, forKey: key))
         case "browser.notes": .browserNotes(try container.decode(BrowserNotes.self, forKey: key))
+        case "simulator.notes": .simulatorNotes(try container.decode(SimulatorNotes.self, forKey: key))
         case "browser.viewer": .browserViewer(try container.decode(BrowserViewerEvent.self, forKey: key))
         case "browser.approval": .browserApprovalRequested(try container.decode(BrowserApprovalRequest.self, forKey: key))
         case "browser.approval.resolved": .browserApprovalResolved(try container.decode(String.self, forKey: key))

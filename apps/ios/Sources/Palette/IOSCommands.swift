@@ -60,15 +60,25 @@ import UIKit
             multipleScenes: UIApplication.shared.supportsMultipleScenes)
     }
 
-    /// Notes mode (#1647) of the browser tab in front; none while a tab is full screen.
-    private var frontNotes: (model: BrowserNotesModel, offer: PageNotesOffer)? {
+    /// Notes mode of the browser (#1647) or simulator tab (#1648) in front; none while a tab is full screen.
+    private var frontNotes: (model: TabNotesModel, offer: PageNotesOffer)? {
         guard let shown, let connection = shell.connection(shown.host), let session = connection.store.session(shown.session),
               shell.memory.workspace(for: session.id).fullScreen == nil,
-              let id = shell.workspace(session, on: connection).presentation().frontBrowser else { return nil }
-        let model = shell.memory.notes.model(for: PercolatorClient.BrowserTabKey(session: session.id, tab: id), store: connection.store)
-        return PageNotesOffer(
-            tab: session.browserTabs?.first { $0.id == id }, isSupported: connection.store.supportsBrowserNotes, isActive: model.isActive)
-            .map { (model, $0) }
+              let front = shell.workspace(session, on: connection).presentation().frontNoted(simulators: connection.store.supportsSimulatorNotes) else { return nil }
+        let (store, notes) = (connection.store, shell.memory.notes)
+        switch front {
+        case .browser(let id):
+            let model = notes.model(for: PercolatorClient.BrowserTabKey(session: session.id, tab: id), store: store)
+            return PageNotesOffer(
+                tab: session.browserTabs?.first { $0.id == id }, isSupported: store.supportsBrowserNotes, isActive: model.isActive)
+                .map { (model, $0) }
+        case .simulator(let id):
+            let model = notes.model(for: PercolatorClient.SimulatorTabKey(session: session.id, tab: id), store: store)
+            return PageNotesOffer(
+                tab: session.simulatorTabs?.first { $0.id == id }, isSupported: store.supportsSimulatorNotes, isActive: model.isActive)
+                .map { (model, $0) }
+        default: return nil
+        }
     }
 
     func togglePageNotes() {

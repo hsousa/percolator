@@ -37,7 +37,20 @@ private struct SimulatorTabContent: View {
     let host: HostScope
     @State private var controller: SimulatorTabController?
     @State private var flashOpacity = 0.0
+    @State private var notesFocus = PageNotesFocus()
+    @State private var notesShown = PageNotesShown()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var notes: TabNotesModel { scene.notesModel(for: SimulatorTabKey(session: sessionID, tab: tabID), store: host.store) }
+
+    private var surfaceNotes: SimulatorSurfaceNotes {
+        SimulatorSurfaceNotes(
+            model: notes, tab: tabID, store: host.store, lastViewed: { [scene] in scene.lastViewedAgent(in: $0) },
+            showAgent: { [host, scene, sessionID] agent in
+                guard let session = host.store.session(sessionID) else { return }
+                Task { await WorkspaceActions(store: host.store, scene: scene).openAgentTab(agent, in: session) }
+            }, focus: $notesFocus)
+    }
 
     var body: some View {
         // A stable container: the lifecycle modifiers must sit on a view that exists before the controller does.
@@ -47,7 +60,7 @@ private struct SimulatorTabContent: View {
                 SimulatorSurface(session: lease.session, stream: stream, decoder: controller.decoder, toast: controller.toast,
                                  isLocalHost: controller.isLocal, showsFrame: scene.simulatorShowsFrame,
                                  frameImage: { [controller] frame in await controller.frameImage(for: frame) },
-                                 actions: controller.actions)
+                                 actions: controller.actions, notes: surfaceNotes)
                     .id(lease.session.key)
                 Color.white
                     .opacity(flashOpacity)
@@ -59,9 +72,14 @@ private struct SimulatorTabContent: View {
             let made = controller ?? makeController()
             controller = made
             made.show(udid: udid)
+            notesShown.tell(notes, shown: true)
         }
         .onChange(of: udid) { _, new in controller?.show(udid: new) }
-        .onDisappear { controller?.hide() }
+        .onChange(of: ObjectIdentifier(notes)) { notesShown.tell(notes, shown: true) }
+        .onDisappear {
+            controller?.hide()
+            notesShown.tell(notes, shown: false)
+        }
         .onChange(of: controller?.flashes) { _, _ in
             guard !reduceMotion else { return }
             flashOpacity = 1

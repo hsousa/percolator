@@ -17,6 +17,7 @@ covers:
   - packages/PercolatorUI/Sources/PercolatorUI/Browser/Notes/PageNotesOverlay+iOS.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Browser/Notes/PageNotesParts.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Browser/Notes/PageNotesPresentation.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/Simulator/SimulatorNotes.swift
 ---
 
 Every session has tabs. Besides the conversation, a session can show a browser, an iOS simulator, files, a diff and terminals. You and your agents share the browser and the simulator. What the agent sees is what you see, and either of you can drive.
@@ -123,6 +124,17 @@ Each checkout gets its own simulators, so two sessions never boot, install on or
 
 Private simulators run slimmed down. Background services such as iCloud, Siri and HealthKit stay off to save memory. A service your app declares an entitlement for, such as iCloud, HealthKit or Siri, turns on by itself for that project; push notifications are the exception. To turn on another one, or to turn one off, use Settings > Simulators > **Simulator services** for every project, or a single project's settings. Your own setting always wins over an entitlement. Agents can also ask whether a project's simulators support a feature, such as push notifications or HealthKit, and which service to keep on.
 
+### Notes on an app
+
+Point at what should change in an app and tell an agent, as with [notes on a page](#notes-on-a-page). On the Mac, click the **Add Notes to Simulator** button in the simulator toolbar. It is also in the Session menu and the command palette, and only there while the tab is too narrow for the button. On iPhone and iPad, it is in the tab's **⋯** menu and the command palette, and in the bar when there is room or the tab has unsent notes.
+
+- **Pick a control**: click it on the Mac, or tap it and then **Add Note** on iPhone and iPad. On the Mac, ↑ and ↓ pick a larger or a smaller control. Where the app names no control, the note is about that spot.
+- **Move around**: scrolling still moves the app. Clicks, taps and typing don't reach it until you close notes, and an iPad simulator's pointer pauses.
+- **Follow the pins**: a pin stays with its control when you scroll, rotate or fold the device. It hides while the control isn't on the screen. A pin on a spot, or on one of several controls with the same name, shows only while the screen is as it was.
+- **Send**: the agent gets your notes, a picture of each screen and each control's app, type, label, accessibility identifier and position. Percolator never adds what is typed in a text field, but the pictures show the screen as it is.
+
+Notes stay with the tab when it shows another simulator, and when the simulator shuts down. Closing the tab deletes them, so Percolator asks first. Notes don't show in full screen.
+
 ### Sound during test runs
 
 While a test run uses a checkout's private simulator, the simulator makes no sound on the Mac it runs on. The copies Xcode makes of it for parallel testing are silent too. Simulators you open yourself, and simulators outside a test run, keep their sound.
@@ -135,7 +147,7 @@ To keep the sound on, turn off **Mute simulators during test runs** in Settings 
 
 Agents can open a simulator of a specific device, like an iPhone Duo or an iPad, tap, type, swipe, press the hardware buttons, rotate it, take screenshots and read the screen's elements. They can run a whole flow in one step and find elements by label or accessibility identifier. They can also erase the session's own simulators.
 
-When an agent switches to another device, it reuses the session's simulator tab. When an agent shuts a simulator down, its tab closes too.
+When an agent switches to another device, it reuses the session's simulator tab. When an agent shuts a simulator down, its tab closes too, unless it has notes you haven't sent.
 
 ### Memory and shutdown
 

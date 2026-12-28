@@ -9,11 +9,11 @@ import Testing
     static let host = HostID(rawValue: "h")
     static func agent(_ local: String) -> AgentID { AgentID(host: host, local: local) }
 
-    private func element(_ x: Double, _ y: Double, _ width: Double = 0.2, _ height: Double = 0.1, shown: Bool = true) -> PageElement {
-        PageElement(selector: ["#a"], tag: "button", role: "button", label: "Sign up", x: x, y: y, width: width, height: height, isShown: shown)
+    private func element(_ x: Double, _ y: Double, _ width: Double = 0.2, _ height: Double = 0.1, shown: Bool = true) -> PromptNoteTarget {
+        .element(PageElement(selector: ["#a"], tag: "button", role: "button", label: "Sign up", x: x, y: y, width: width, height: height, isShown: shown))
     }
 
-    private func note(_ id: String, _ text: String = "") -> PromptNote { PromptNote(id: id, text: text, target: .element(element(0, 0))) }
+    private func note(_ id: String, _ text: String = "") -> PromptNote { PromptNote(id: id, text: text, target: element(0, 0)) }
 
     // MARK: Placement
 
@@ -77,15 +77,15 @@ import Testing
     }
 
     @Test func theAddressBarShowsTheButtonWithRoomOrWithUnsentNotes() {
-        #expect(!PageNotesOffer.open.showsInBar(count: 0, layout: .docked))
-        #expect(PageNotesOffer.open.showsInBar(count: 1, layout: .docked))
-        #expect(PageNotesOffer.open.showsInBar(count: 0, layout: .floating))
+        #expect(!PageNotesOffer.open(.page).showsInBar(count: 0, layout: .docked))
+        #expect(PageNotesOffer.open(.page).showsInBar(count: 1, layout: .docked))
+        #expect(PageNotesOffer.open(.page).showsInBar(count: 0, layout: .floating))
     }
 
     // MARK: Notes and agents
 
     @Test func notesAreNumberedOverEveryPage() {
-        let items = PageNoteItem.items([note("a", " Bigger \n"), note("b"), PromptNote(id: "c", text: "", target: .unknown("x"))], onShownPage: ["b"])
+        let items = PageNoteItem.items([note("a", " Bigger \n"), note("b"), PromptNote(id: "c", text: "", target: .unknown("x"))], here: ["b"])
         #expect(items.map(\.number) == [1, 2, 3])
         #expect(items.map(\.title) == ["Bigger", "Button “Sign up”", "Element"])
         #expect(items[0].accessibilityLabel == "Note 1, Button “Sign up”: Bigger. On another page")
@@ -117,13 +117,13 @@ import Testing
         var page = blank
         page.url = "https://a.test/"
         #expect(PageNotesOffer(tab: page, isSupported: false, isActive: false) == nil, "an older daemon")
-        #expect(PageNotesOffer(tab: nil, isSupported: true, isActive: false) == nil)
+        #expect(PageNotesOffer(tab: nil as BrowserTab?, isSupported: true, isActive: false) == nil)
         #expect(PageNotesOffer(tab: blank, isSupported: true, isActive: false)?.isEnabled == false)
-        #expect(PageNotesOffer(tab: page, isSupported: true, isActive: false) == .open)
-        #expect(PageNotesOffer(tab: page, isSupported: true, isActive: true) == .close)
-        #expect(PageNotesOffer.open.accessibilityLabel(count: 0) == "Add Notes to Page")
-        #expect(PageNotesOffer.open.accessibilityLabel(count: 1) == "Add Notes to Page, 1 unsent note")
-        #expect(PageNotesOffer.open.accessibilityLabel(count: 2) == "Add Notes to Page, 2 unsent notes")
+        #expect(PageNotesOffer(tab: page, isSupported: true, isActive: false) == .open(.page))
+        #expect(PageNotesOffer(tab: page, isSupported: true, isActive: true) == .close(.page))
+        #expect(PageNotesOffer.open(.page).accessibilityLabel(count: 0) == "Add Notes to Page")
+        #expect(PageNotesOffer.open(.page).accessibilityLabel(count: 1) == "Add Notes to Page, 1 unsent note")
+        #expect(PageNotesOffer.open(.page).accessibilityLabel(count: 2) == "Add Notes to Page, 2 unsent notes")
     }
 
     @Test func theCommandFollowsTheOffer() throws {
@@ -131,11 +131,11 @@ import Testing
         var context = CommandContext(hasWindow: true, hasSession: true, browserFocused: true)
         let listed = { AppCommandRegistry.builtIn.menu(.session, in: context).joined().contains { $0.id == command.id } }
         #expect(!command.isAvailable(in: context) && !listed())
-        context.pageNotes = .unavailable
+        context.pageNotes = .unavailable(.page)
         #expect(!command.isAvailable(in: context))
-        context.pageNotes = .open
+        context.pageNotes = .open(.page)
         #expect(command.isAvailable(in: context) && listed() && command.title(context) == "Add Notes to Page")
-        context.pageNotes = .close
+        context.pageNotes = .close(.page)
         #expect(command.title(context) == "Close Page Notes")
         #expect(command.shortcut == nil && command.inPalette)
     }
@@ -143,13 +143,13 @@ import Testing
     // MARK: Notices
 
     @Test func theNoticesSayWhatBecameOfTheNotes() {
-        let sent = BrowserNotesModel.Outcome.sent(to: Self.agent("a"))
+        let sent = TabNotesModel.Outcome.sent(to: Self.agent("a"))
         #expect(sent.card(agent: "Fixer").title == "Notes sent to Fixer.")
         let alone = sent.card(agent: nil)
         #expect(alone.title == "Notes sent to the agent." && alone.severity == .info && alone.isEvent)
-        #expect(alone.actions.map(\.id) == [BrowserNotesModel.Outcome.show])
-        let failed = BrowserNotesModel.Outcome.failed(ProtocolError(code: .invalidRequest, message: "No")).card(agent: nil)
+        #expect(alone.actions.map(\.id) == [TabNotesModel.Outcome.show])
+        let failed = TabNotesModel.Outcome.failed(ProtocolError(code: .invalidRequest, message: "No")).card(agent: nil)
         #expect(failed.severity == .error && failed.actions.isEmpty && failed.kind == .browserNotes)
-        #expect(BrowserNotesModel.Outcome.full.card(agent: nil).title.contains("\(PromptNotes.maxNotes)"))
+        #expect(TabNotesModel.Outcome.full.card(agent: nil).title.contains("\(PromptNotes.maxNotes)"))
     }
 }

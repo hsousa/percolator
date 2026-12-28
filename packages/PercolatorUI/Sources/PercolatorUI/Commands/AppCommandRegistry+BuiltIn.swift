@@ -210,10 +210,10 @@ extension AppCommandRegistry {
 
     static func spaceCommandID(_ number: Int) -> String { "switch-space-\(number)" }
 
-    /// No item at all without a browser tab that could take notes: an older daemon has none.
+    /// No item at all without a tab that could take notes: an older daemon has none.
     private static var pageNotes: AppCommand {
         var command = AppCommand(
-            id: "toggle-page-notes", title: { ($0.pageNotes ?? .open).title }, keywords: ["annotate", "comment", "element", "feedback"],
+            id: "toggle-page-notes", title: { ($0.pageNotes ?? .open(.page)).title }, keywords: ["annotate", "comment", "element", "control", "feedback"],
             symbol: "text.bubble", menu: MenuPlacement(.session, group: 2), accessibilityID: "menu-page-notes",
             isEnabled: { $0.pageNotes?.isEnabled ?? false }, run: { $0.togglePageNotes() })
         command.hidesWhenUnavailable = true

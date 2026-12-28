@@ -24,6 +24,8 @@ struct SimulatorPaneBarModel: Equatable, Sendable {
 
     enum MoreItem: Equatable, Sendable {
         case screenshot(enabled: Bool), home(enabled: Bool), rotate(enabled: Bool)
+        /// Notes mode (#1648).
+        case notes(PageNotesOffer)
         case controls(enabled: Bool)
         case lock(enabled: Bool)
         /// Only while a test run that mutes holds the device (#1612).
@@ -37,6 +39,7 @@ struct SimulatorPaneBarModel: Equatable, Sendable {
             case .screenshot(let on), .home(let on), .rotate(let on), .controls(let on), .lock(let on), .pose(_, let on, _), .hinge(let on), .zoomIn(let on), .zoomOut(let on),
                  .fit(let on), .actualSize(let on): on
             case .sound: true
+            case .notes(let offer): offer.isEnabled
             }
         }
     }
@@ -60,9 +63,12 @@ struct SimulatorPaneBarModel: Equatable, Sendable {
 
     /// The device chip (the picker) leads the first group; never in full screen (#1266: the pill has no picker).
     var showsChip = true
+    /// Notes mode's button beside its ⋯ item: with room for it, or with notes not sent yet. Never in full screen.
+    var notes: SimulatorNotesItem?
 
     /// `fullScreen` (#1266): the cover's pill, at any width Home, Rotate and Screenshot together, no device chip.
-    static func make(state: SimulatorToolbarState, zoom: SimulatorZoomButtons, paneWidth: Double, fullScreen: Bool = false) -> Self {
+    static func make(state: SimulatorToolbarState, zoom: SimulatorZoomButtons, paneWidth: Double, fullScreen: Bool = false,
+                     notes: SimulatorNotesItem? = nil) -> Self {
         let wide = fullScreen || chipShowsName(paneWidth: paneWidth)
         // Unmeasured (0, NaN) is not tight: the first bar stays the one a measured phone pane gets.
         let tight = !fullScreen && paneWidth.isFinite && paneWidth > 0 && paneWidth < screenshotMinWidth
@@ -72,6 +78,7 @@ struct SimulatorPaneBarModel: Equatable, Sendable {
             : tight ? [] : [screenshot]
         var more: [MoreItem] = tight ? [.screenshot(enabled: state.screenshot)] : []
         if !wide { more += [.home(enabled: state.home), .rotate(enabled: state.rotate)] }
+        if let notes, !fullScreen { more.append(.notes(notes.offer)) }
         more += [.controls(enabled: state.controls), .lock(enabled: state.lock)]
         if let sound = state.sound { more.append(.sound(sound)) }
         if state.foldable {
@@ -81,7 +88,8 @@ struct SimulatorPaneBarModel: Equatable, Sendable {
         }
         more += [.zoomIn(enabled: zoom.zoomIn), .zoomOut(enabled: zoom.zoomOut), .fit(enabled: zoom.fit),
                  .actualSize(enabled: zoom.actualSize)]
-        return Self(actions: actions, more: more, showsChip: !fullScreen)
+        return Self(actions: actions, more: more, showsChip: !fullScreen,
+                    notes: notes.flatMap { !fullScreen && (wide || ($0.count > 0 && !tight)) ? $0 : nil })
     }
 
     static func chipShowsName(paneWidth: Double) -> Bool { paneWidth.isFinite && paneWidth >= wideMinWidth }
@@ -114,6 +122,7 @@ struct SimulatorPaneBar: View {
     @Binding var controls: SimulatorControlsState
     let zoom: SimulatorZoomActions
     let paneWidth: Double
+    var notes: SimulatorSurfaceNotes?
     /// The full-screen pill (#1266): no device chip, the actions together.
     var fullScreen = false
     let actions: SimulatorSurfaceActions
@@ -125,7 +134,8 @@ struct SimulatorPaneBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let bar = SimulatorPaneBarModel.make(state: model.toolbar, zoom: zoom.buttons, paneWidth: paneWidth, fullScreen: fullScreen)
+        let bar = SimulatorPaneBarModel.make(state: model.toolbar, zoom: zoom.buttons, paneWidth: paneWidth, fullScreen: fullScreen,
+                                              notes: notes?.item)
         GlassEffectContainer(spacing: Spacing.s) {
             HStack(spacing: Spacing.s) {
                 PaneBarGroup {
@@ -137,6 +147,9 @@ struct SimulatorPaneBar: View {
                     ForEach(bar.actions, id: \.action) { item in
                         PaneBarButton(systemImage: item.action.systemImage, title: item.action.title, id: item.action.identifier,
                                       enabled: item.enabled) { perform(item.action) }
+                    }
+                    if let notes, let item = bar.notes {
+                        PageNotesButton(model: notes.model, count: item.count, offer: item.offer, id: "simulator-notes-button")
                     }
                 }
                 PaneBarGroup { more(bar) }
@@ -186,6 +199,12 @@ struct SimulatorPaneBar: View {
                 Label { SimulatorPaneBarModel.Action.rotate.title } icon: { Image(systemName: SimulatorPaneBarModel.Action.rotate.systemImage) }
             }
             .disabled(!enabled)
+        case .notes(let offer):
+            Button { notes?.model.toggle() } label: {
+                Label { Text(verbatim: offer.title) } icon: { Image(systemName: "text.bubble") }
+            }
+            .disabled(!offer.isEnabled)
+            .accessibilityIdentifier("simulator-menu-notes")
         case .controls(let enabled):
             Button {
                 withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { controls = .popover }

@@ -35,7 +35,7 @@ public struct ToolScope: Hashable, Sendable {
         case .sessionUpserted(let session): session.id == sessionID
         case .browserTabState(let state): state.sessionID == sessionID
         case .browserViewer: false // #323: viewer-only, the agent reads pages over cdp
-        case .browserNotes: false // #1644: the person's until they send them
+        case .browserNotes, .simulatorNotes: false // #1644, #1648: the person's until they send them
         case .layoutRevealed: false // #67: a UI hint for windows; the tool shows nothing
         case .hostSettingsUpdated: true
         default: false

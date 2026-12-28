@@ -22,7 +22,7 @@ final class BrowserRemoteSurfaceView: NSView, @preconcurrency NSTextInputClient 
     var onFocus: (@MainActor () -> Void)?
     var onHistory: (@MainActor (BrowserHistoryStep) -> Void)?
     /// Notes mode is on (#1646), as `BrowserSurfaceView.notes`; what the page still holds is let go first.
-    var notes: BrowserNotesInput? {
+    var notes: PageNotesInput? {
         willSet { if notes == nil, newValue != nil { dropFocus() } }
         didSet {
             guard (notes == nil) != (oldValue == nil) else { return }
@@ -187,7 +187,7 @@ final class BrowserRemoteSurfaceView: NSView, @preconcurrency NSTextInputClient 
         let delta = mapping.fractionDelta(CGSize(width: event.scrollingDeltaX * scale, height: event.scrollingDeltaY * scale))
         guard let wheel = BrowserRemoteInputMapping.wheel(at: fraction, delta: delta, flags: event.modifierFlags) else { return }
         actions.send(wheel)
-        notes?.model.pageMoved()
+        notes?.model.contentMoved()
     }
 
     /// Pinch zooms the video in this view (never the page).
@@ -391,7 +391,7 @@ struct BrowserRemoteSurfaceHost: NSViewRepresentable {
     /// A mouse's back/forward button (#374); nil (the inspector) ignores them.
     var onHistory: (@MainActor (BrowserHistoryStep) -> Void)?
     /// As `BrowserSurfaceHost`'s.
-    var notes: BrowserNotesInput?
+    var notes: PageNotesInput?
     var focusRequests = 0
 
     func makeCoordinator() -> PageNotesFocusFollower { PageNotesFocusFollower() }

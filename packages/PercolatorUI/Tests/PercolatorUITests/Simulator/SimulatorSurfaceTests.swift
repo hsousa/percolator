@@ -539,14 +539,14 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
         NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: width, height: 2000)).width
     }
 
-    private func toolbar(_ layout: SimulatorToolbarLayout, title: String, foldable: Bool = false, sound: SimulatorSound? = nil, showsZoom: Bool = true) -> some View {
+    private func toolbar(_ layout: SimulatorToolbarLayout, title: String, foldable: Bool = false, sound: SimulatorSound? = nil, width: CGFloat = .infinity) -> some View {
         let devices = [Self.device(.booted)]
         return SimulatorToolbar(
             label: .init(title: title, subtitle: "iOS 27.0"),
             state: .init(home: true, lock: true, rotate: true, screenshot: true, controls: true,
                          foldable: foldable, pose: foldable, hinge: foldable ? 90 : nil, sound: sound), layout: layout,
             sections: .make(devices: devices, current: Self.udid), current: Self.udid, controls: .constant(.hidden),
-            controlsModel: .make(state: nil), values: SimulatorSettingValues(), actions: Self.inert, onConfirmErase: {}, showsZoom: showsZoom)
+            controlsModel: .make(state: nil), values: SimulatorSettingValues(), actions: Self.inert, onConfirmErase: {}, width: Double(width))
     }
 
     /// Down to a 200 pt pane (toolbar padding 8 each side) the compact toolbar fits, even with a long device name; the wide
@@ -559,7 +559,7 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
                 // With the speaker (#1612) the zoom menu gives way where it wouldn't fit.
                 let zoom = SimulatorToolbarLayout.showsZoom(width: Double(width) + 16, besideSound: true)
                 #expect(zoom == (width >= 252))
-                #expect(settledWidth(toolbar(.compact, title: title, foldable: foldable, sound: .muted, showsZoom: zoom), offered: width) <= width)
+                #expect(settledWidth(toolbar(.compact, title: title, foldable: foldable, sound: .muted, width: width + 16), offered: width) <= width)
             }
         }
     }

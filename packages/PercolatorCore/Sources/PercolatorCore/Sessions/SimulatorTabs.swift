@@ -20,7 +20,7 @@ enum SimulatorTabs {
     /// `udid` set and a tab already on it → that tab (placed at the end of the `openingRegion` for `named` if the layout lacks it); else a new
     /// tab `newID` (≤ `maxTabs`). The tab's region is un-collapsed.
     static func open(
-        udid: String?, region named: LayoutRegion?, in session: Session, newID: SimulatorTabID
+        udid: String?, region named: LayoutRegion?, in session: Session, newID: SimulatorTabID, openedBy agent: AgentID? = nil
     ) throws -> (session: Session, tab: SimulatorTabID) {
         let udid = try udid.map(canonical)
         var result = session
@@ -33,7 +33,7 @@ enum SimulatorTabs {
                 throw ProtocolError(code: .invalidRequest, message: "A session holds at most \(maxTabs) simulator tabs")
             }
             id = newID
-            tabs.append(SimulatorTab(id: newID, udid: udid))
+            tabs.append(SimulatorTab(id: newID, udid: udid, openedBy: agent))
             result.simulatorTabs = tabs
         }
         let surface = Surface.simulator(id)
@@ -64,6 +64,16 @@ enum SimulatorTabs {
         var result = session
         result.simulatorTabs = tabs
         return result
+    }
+
+    /// `invalidRequest` when `ops` would close a tab with unsent notes (#1648), as `BrowserTabs.refuseClosingNotes`.
+    static func refuseClosingNotes(by ops: [LayoutOp], from session: Session, layout: SessionLayout) throws {
+        let kept = Set((removingClosed(by: ops, from: session, layout: layout) ?? []).map(\.id))
+        guard let tab = session.simulatorTabs?.first(where: { $0.noteCount != nil && !kept.contains($0.id) }) else { return }
+        let count = tab.noteCount ?? 0
+        throw ProtocolError(
+            code: .invalidRequest,
+            message: "Simulator tab \(tab.id) holds \(count) note\(count == 1 ? "" : "s") the person hasn't sent: only they can close it. Leave it open.")
     }
 
     /// The tabs left after `ops`: one a `closeTab` closed is removed unless the batch's resulting `layout` shows it

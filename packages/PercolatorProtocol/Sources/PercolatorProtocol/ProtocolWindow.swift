@@ -102,6 +102,13 @@ public struct ProtocolFeature: Hashable, Sendable {
         ProtocolFeature(method: "browser.notes.clear", since: ProtocolVersion.pageNotes),
         ProtocolFeature(method: "browser.notes.setAgent", since: ProtocolVersion.pageNotes),
         ProtocolFeature(method: "browser.notes.send", since: ProtocolVersion.pageNotes),
+        ProtocolFeature(method: "simulator.notes.list", since: ProtocolVersion.simulatorNotes),
+        ProtocolFeature(method: "simulator.notes.add", since: ProtocolVersion.simulatorNotes),
+        ProtocolFeature(method: "simulator.notes.edit", since: ProtocolVersion.simulatorNotes),
+        ProtocolFeature(method: "simulator.notes.remove", since: ProtocolVersion.simulatorNotes),
+        ProtocolFeature(method: "simulator.notes.clear", since: ProtocolVersion.simulatorNotes),
+        ProtocolFeature(method: "simulator.notes.setAgent", since: ProtocolVersion.simulatorNotes),
+        ProtocolFeature(method: "simulator.notes.send", since: ProtocolVersion.simulatorNotes),
     ]
 
     /// Whether a peer speaking `peerVersion` knows `method`: true for any method without an entry in `table`.

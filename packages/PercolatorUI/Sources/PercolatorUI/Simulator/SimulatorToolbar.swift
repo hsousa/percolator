@@ -26,7 +26,10 @@ struct SimulatorToolbar: View {
     /// Zoom (#292): its own capsule, four buttons when `inlineZoom` else one menu.
     let zoom: SimulatorZoomActions
     let inlineZoom: Bool
-    let showsZoom: Bool
+    /// Its own: what gives way in a narrow one.
+    let width: Double
+    /// Notes mode's button (#1648); nil: no notes here.
+    let notes: SimulatorSurfaceNotes?
     /// The pin button was pressed in the popover: the popover's coming close means "pinned", not "dismissed".
     @State private var pinRequested = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -34,7 +37,8 @@ struct SimulatorToolbar: View {
     init(label: SimulatorDeviceLabel, state: SimulatorToolbarState, layout: SimulatorToolbarLayout, sections: SimulatorPickerSections,
          current: String?, controls: Binding<SimulatorControlsState>, controlsModel: SimulatorControlsModel,
          values: SimulatorSettingValues, showsFrame: Bool = true, actions: SimulatorSurfaceActions,
-         onConfirmErase: @escaping @MainActor () -> Void, onShowPicker: @escaping @MainActor () -> Void = {}, zoom: SimulatorZoomActions = .none, inlineZoom: Bool = false, showsZoom: Bool = true) {
+         onConfirmErase: @escaping @MainActor () -> Void, onShowPicker: @escaping @MainActor () -> Void = {}, zoom: SimulatorZoomActions = .none, inlineZoom: Bool = false, width: Double = .infinity,
+         notes: SimulatorSurfaceNotes? = nil) {
         self.label = label
         self.state = state
         self.layout = layout
@@ -49,17 +53,23 @@ struct SimulatorToolbar: View {
         self.onShowPicker = onShowPicker
         self.zoom = zoom
         self.inlineZoom = inlineZoom
-        self.showsZoom = showsZoom
+        self.width = width
+        self.notes = notes
     }
 
     private var compact: Bool { layout == .compact }
+    private var hasSound: Bool { state.sound != nil }
+    private var showsNotes: Bool {
+        guard let notes, let item = notes.item else { return false }
+        return SimulatorToolbarLayout.showsNotes(width: width, besideSound: hasSound, inUse: item.count > 0 || notes.model.isActive)
+    }
 
     var body: some View {
         GlassEffectContainer(spacing: Spacing.m) {
             HStack(spacing: compact ? Spacing.s : Spacing.m) {
                 deviceButton
                 Spacer(minLength: compact ? Spacing.s : Spacing.m)
-                if showsZoom {
+                if SimulatorToolbarLayout.showsZoom(width: width, besideSound: hasSound, besideNotes: showsNotes) {
                     SimulatorZoomGroup(zoom: zoom, inline: inlineZoom)
                         .padding(.horizontal, Spacing.s)
                         .padding(.vertical, Spacing.xs)
@@ -73,6 +83,7 @@ struct SimulatorToolbar: View {
                             actions.setSound(sound.turnsOn)
                         }
                     }
+                    if showsNotes, let notes { SimulatorNotesButton(notes: notes) }
                     SimulatorIconButton(systemImage: "camera", title: Text("Screenshot", bundle: #bundle), id: "simulator-screenshot",
                                         enabled: state.screenshot,
                                         help: Text("Screenshot (Option-click to save to a file)", bundle: #bundle)) {

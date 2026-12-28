@@ -675,17 +675,27 @@ import Testing
         #expect(p.rows.map(\.surface) == [home, .agent(Self.core)])
     }
 
-    // MARK: Front browser tab (#1647)
+    // MARK: Front tab with notes (#1647, #1648)
 
-    @Test func aCommandActsOnTheBrowserTabInFront() {
+    @Test func addNotesActsOnTheTabInFront() {
         let a = BrowserTabID(host: Self.host, local: "a"), b = BrowserTabID(host: Self.host, local: "b")
         let layout = SessionLayout(main: [.agent(Self.core), .browser(a)], side: [.browser(b)], sideCollapsed: false)
-        #expect(Self.presentation(layout, selection: SurfaceSelection(main: .agent(Self.core)), focus: .agent(Self.core)).frontBrowser == nil)
-        #expect(Self.presentation(layout, selection: SurfaceSelection(main: .browser(a)), focus: .browser(a)).frontBrowser == a)
+        #expect(Self.presentation(layout, selection: SurfaceSelection(main: .agent(Self.core)), focus: .agent(Self.core)).frontNoted(simulators: true) == nil)
+        #expect(Self.presentation(layout, selection: SurfaceSelection(main: .browser(a)), focus: .browser(a)).frontNoted(simulators: true) == .browser(a))
 
         let both = SessionSplit(left: .browser(a), right: .browser(b))
-        #expect(Self.presentation(layout, focus: .browser(b), split: both, width: Self.wide).frontBrowser == b)
+        #expect(Self.presentation(layout, focus: .browser(b), split: both, width: Self.wide).frontNoted(simulators: true) == .browser(b))
         let one = SessionSplit(left: .agent(Self.core), right: .browser(b))
-        #expect(Self.presentation(layout, focus: .agent(Self.core), split: one, width: Self.wide).frontBrowser == b, "the only one on screen")
+        #expect(Self.presentation(layout, focus: .agent(Self.core), split: one, width: Self.wide).frontNoted(simulators: true) == .browser(b), "the only one on screen")
+
+        let device = SimulatorTabID(host: Self.host, local: "d")
+        let mixed = SessionLayout(main: [.simulator(device)], side: [.browser(b)], sideCollapsed: false)
+        let pair = SessionSplit(left: .simulator(device), right: .browser(b))
+        #expect(Self.presentation(mixed, focus: .simulator(device), split: pair, width: Self.wide).frontNoted(simulators: true) == .simulator(device))
+        #expect(Self.presentation(mixed, selection: SurfaceSelection(main: .simulator(device))).frontNoted(simulators: true) == .simulator(device))
+        #expect(Self.presentation(mixed, split: pair, width: Self.wide).frontNoted(simulators: true) == .browser(b), "none focused")
+        // An older host: only the page can be noted.
+        #expect(Self.presentation(mixed, focus: .simulator(device), split: pair, width: Self.wide).frontNoted(simulators: false) == .browser(b))
+        #expect(Self.presentation(mixed, selection: SurfaceSelection(main: .simulator(device))).frontNoted(simulators: false) == nil)
     }
 }

@@ -4,8 +4,8 @@ import PercolatorProtocol
 extension SessionManager {
     /// `simulator.openTab` (#290): a new tab, or the session's tab already on `udid`, in `SessionLayout.openingRegion` (#666: siblings, else `region`, else side). The id is
     /// this daemon's (`hostID`).
-    public func openSimulatorTab(_ params: SimulatorOpenTabParams) async throws -> SimulatorTabID {
-        try await store.openSimulatorTab(udid: params.udid, region: params.region, in: params.sessionID, newID: SimulatorTabID(host: hostID))
+    public func openSimulatorTab(_ params: SimulatorOpenTabParams, openedBy agent: AgentID? = nil) async throws -> SimulatorTabID {
+        try await store.openSimulatorTab(udid: params.udid, region: params.region, in: params.sessionID, newID: SimulatorTabID(host: hostID), openedBy: agent)
     }
 
     /// `preview.open` (#475): a new tab, or the session's tab already on `path` (the read scope's stored form,

@@ -26,12 +26,21 @@ extension SimulatorToolbarLayout {
 
     static func showsInlineZoom(width: Double) -> Bool { width.isFinite && width >= inlineZoomMinWidth }
 
-    /// The toolbar width from which the zoom menu fits beside the speaker button (#1612). Narrower, it gives way for as
-    /// long as the speaker shows: zoom keeps its shortcuts and the pinch.
-    static let zoomBesideSoundMinWidth: Double = 268
+    /// The toolbar width from which the zoom menu fits beside one more button: the speaker's (#1612) or notes mode's (#1648).
+    /// Narrower, it gives way for as long as the speaker or a notes button in use shows: zoom keeps its shortcuts and the
+    /// pinch.
+    static let zoomBesideButtonMinWidth: Double = 268
+    static let buttonWidth: Double = 32
 
-    static func showsZoom(width: Double, besideSound: Bool) -> Bool {
-        !besideSound || (width.isFinite && width >= zoomBesideSoundMinWidth)
+    static func showsZoom(width: Double, besideSound: Bool, besideNotes: Bool = false) -> Bool {
+        let buttons = (besideSound ? 1 : 0) + (besideNotes ? 1 : 0)
+        return buttons == 0 || (width.isFinite && width >= zoomBesideButtonMinWidth + Double(buttons - 1) * buttonWidth)
+    }
+
+    /// Notes mode's button gives way to the zoom menu (the Session menu and the palette have it too), unless the mode is on or
+    /// notes wait to be sent (`inUse`).
+    static func showsNotes(width: Double, besideSound: Bool, inUse: Bool) -> Bool {
+        inUse || showsZoom(width: width, besideSound: besideSound, besideNotes: true)
     }
 }
 

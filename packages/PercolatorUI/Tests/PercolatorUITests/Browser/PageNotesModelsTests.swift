@@ -54,7 +54,7 @@ import Testing
         let a = models.model(for: Self.key("a"), store: store), b = models.model(for: Self.key("b"), store: store)
         #expect(a !== b && models.model(for: Self.key("a"), store: store) === a)
         a.message = "typed"
-        models.retain(tabs: [Self.key("a").tab])
+        models.retain(sessions: [Self.session(tabs: ["a"])])
         #expect(models.model(for: Self.key("a"), store: store) === a && a.message == "typed")
         #expect(models.model(for: Self.key("b"), store: store) !== b)
         models.removeAll()
@@ -70,6 +70,21 @@ import Testing
         #expect(new !== old && new.message == "typed")
         #expect(models.model(for: Self.key("a"), store: store) === old, "a view on its way out")
         #expect(models.model(for: Self.key("a"), store: other) === new)
+    }
+
+    /// Simulator tabs keep theirs beside the pages' (#1648).
+    @Test func aSimulatorTabKeepsItsModeUntilItIsGone() {
+        let models = PageNotesModels(), tab = SimulatorTabID(host: Self.host, local: "b")
+        var session = Self.session()
+        session.simulatorTabs = [SimulatorTab(id: tab, udid: "U")]
+        let key = SimulatorTabKey(session: session.id, tab: tab)
+        let model = models.model(for: key, store: store)
+        #expect(model !== models.model(for: Self.key("b"), store: store))
+        models.retain(sessions: [session])
+        #expect(models.model(for: key, store: store) === model)
+        session.simulatorTabs = []
+        models.retain(sessions: [session])
+        #expect(models.model(for: key, store: store) !== model)
     }
 
     @Test func theAgentLastShownOrFocusedGetsTheNotes() {
@@ -119,7 +134,7 @@ import Testing
     @Test func theNoticeShowsTheAgentThatGotTheNotes() async throws {
         let source = OneNoteSource()
         source.sessions[Self.key("b").session] = Self.session()
-        let model = BrowserNotesModel(key: Self.key("b"), source: source)
+        let model = TabNotesModel(key: Self.key("b"), source: source)
         model.setShown(true)
         model.activate()
         #expect(await waitUntil { !model.notes.isEmpty })
@@ -145,7 +160,7 @@ import Testing
         let sent = model.notice(in: Self.session(), providers: [], show: { shown.append($0) })
         let named = try #require(sent)
         #expect(named.notice.title != "Notes sent to the agent.")
-        named.perform(BrowserNotesModel.Outcome.show, nil)
+        named.perform(TabNotesModel.Outcome.show, nil)
         #expect(shown == [Self.agent("a1")] && model.outcome == nil)
     }
 }

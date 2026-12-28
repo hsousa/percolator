@@ -51,8 +51,8 @@ extension RequestHandling {
     }
     public func handle(_ request: Request, connection: UUID, isRemote: Bool, scope: ToolScope?, unverified: Bool) async -> Response {
         // Fails closed like an unknown scope: a handler that can't tell an unverified caller from the person refuses it the
-        // browser (#520).
-        if unverified, request.browserTarget != nil { return .failure(RequestHandler.personRequired(request)) }
+        // browser (#520) and the notes on simulators (#1648).
+        if unverified, request.browserTarget != nil || request.isSimulatorNotes { return .failure(RequestHandler.personRequired(request)) }
         return await handle(request, connection: connection, isRemote: isRemote, scope: scope)
     }
     public func pendingNotices(scope: ToolScope?) async -> [Event] { [] }
@@ -117,6 +117,8 @@ public struct RequestHandler: RequestHandling {
     let mergeQueue: MergeQueue?
     /// Nil (bare test handlers): `browser.notes.*` answers browserUnavailable.
     let browserNotes: BrowserNotesService?
+    /// Nil (bare test handlers): `simulator.notes.*` answers simulatorUnavailable.
+    let simulatorNotes: SimulatorNotesService?
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
@@ -130,9 +132,11 @@ public struct RequestHandler: RequestHandling {
         simulatorSamples: @escaping @Sendable (String) async -> [SlotTimelineSample] = { _ in [] },
         simulatorShutdown: (@Sendable (String) async throws -> Void)? = nil,
         simulatorKeeper: SimulatorKeeper? = nil, simulatorServices: SimulatorServicesSync? = nil, simulatorMuter: SimulatorMuter? = nil, panels: PanelService? = nil,
-        attachments: AttachmentService? = nil, mergeQueue: MergeQueue? = nil, browserNotes: BrowserNotesService? = nil
+        attachments: AttachmentService? = nil, mergeQueue: MergeQueue? = nil, browserNotes: BrowserNotesService? = nil,
+        simulatorNotes: SimulatorNotesService? = nil
     ) {
         self.browserNotes = browserNotes
+        self.simulatorNotes = simulatorNotes
         self.mergeQueue = mergeQueue
         self.panels = panels
         self.attachments = attachments
@@ -322,13 +326,11 @@ public struct RequestHandler: RequestHandling {
                 .simulatorErase, .simulatorUITree, .simulatorApp, .simulatorText, .simulatorFold, .simulatorFrameImage, .simulatorEnsure,
                 .simulatorKeep, .simulatorServices, .simulatorSetSound:
                 return try await handleSimulator(request, connection: connection, isRemote: isRemote, isTool: tool != nil)
-            case .simulatorOpenTab, .simulatorSetTabDevice: return try await handleSimulatorTab(request)
-            case .previewOpen(let params):
-                // #475: the read scope decides, and answers the stored form (one file, one tab). A tool's own open touches
-                // its path (#478, ADR 0004).
-                guard let files else { return .failure(ProtocolError(code: .invalidRequest, message: "File previews aren't available")) }
-                let path = try await files.previewPath(params.sessionID, path: params.path, touchedByCaller: (tool != nil))
-                return .previewTab(try await manager.openPreviewTab(path: path, region: params.region, in: params.sessionID))
+            case .simulatorOpenTab, .simulatorSetTabDevice: return try await handleSimulatorTab(request, tool: tool)
+            case .simulatorNotesList, .simulatorNotesAdd, .simulatorNotesEdit, .simulatorNotesRemove, .simulatorNotesClear,
+                .simulatorNotesSetAgent, .simulatorNotesSend:
+                return try await handleSimulatorNotes(request, isTool: tool != nil, unverified: unverified, connection: connection)
+            case .previewOpen(let params): return try await openPreview(params, isTool: tool != nil)
             case .panelOpen, .panelSetState, .panelView, .panelAct, .panelTrust, .panelRefresh, .panelList, .panelCheck, .panelChoices, .panelRenderAnswer, .panelCatalog,
                  .panelCustomize, .panelCompare, .panelKeepCustomized, .panelResetToBundled:
                 return try await handlePanel(request, connection: connection)
@@ -688,7 +690,7 @@ public struct RequestHandler: RequestHandling {
     /// Erase only a device the session's checkout owns (#1286: it wipes the device). Keep (#1306): none named passes (the
     /// session's own devices); a named one only when its checkout owns it or its tools used it in the last 30 min. Subscribe/unsubscribe (server
     /// streams) and `screenshot.read` (full-resolution bytes are for UI clients; a tool gets the inline copy
-    /// and the attachment) and `setSound` (#1612: the person's speakers) stay denied.
+    /// and the attachment), `setSound` (#1612: the person's speakers) and the person's notes (#1648) stay denied.
     private func allowsSimulator(_ request: Request, for scope: ToolScope) async -> Bool {
         guard request.simulatorSessionID == scope.sessionID else { return false }
         switch request {
@@ -953,11 +955,19 @@ public struct RequestHandler: RequestHandling {
         }
     }
 
+    /// #475: the read scope decides, and answers the stored form (one file, one tab). A tool's own open touches its path
+    /// (#478, ADR 0004).
+    private func openPreview(_ params: PreviewOpenParams, isTool: Bool) async throws -> Response {
+        guard let files else { return .failure(ProtocolError(code: .invalidRequest, message: "File previews aren't available")) }
+        let path = try await files.previewPath(params.sessionID, path: params.path, touchedByCaller: isTool)
+        return .previewTab(try await manager.openPreviewTab(path: path, region: params.region, in: params.sessionID))
+    }
+
     /// `simulator.openTab`/`setTabDevice`: tab records only (StateStore), no simulator service. Remote devices may send them
     /// once subscribed to the session (gate in `DaemonServer`).
-    private func handleSimulatorTab(_ request: Request) async throws -> Response {
+    private func handleSimulatorTab(_ request: Request, tool: ToolScope?) async throws -> Response {
         switch request {
-        case .simulatorOpenTab(let params): return .simulatorTab(try await manager.openSimulatorTab(params))
+        case .simulatorOpenTab(let params): return .simulatorTab(try await manager.openSimulatorTab(params, openedBy: tool?.agentID))
         case .simulatorSetTabDevice(let params):
             try await manager.setSimulatorTabDevice(params)
             return .accepted
@@ -1062,6 +1072,25 @@ public struct RequestHandler: RequestHandling {
         case .browserNotesClear(let target): try await browserNotes.clear(target.tabID)
         case .browserNotesSetAgent(let params): try await browserNotes.setAgent(params)
         case .browserNotesSend(let params): try await browserNotes.send(params)
+        default: return .failure(Self.personOnly(request))
+        }
+        return .accepted
+    }
+
+    /// `simulator.notes.*` (#1648), as `handleBrowserNotes`.
+    private func handleSimulatorNotes(_ request: Request, isTool: Bool, unverified: Bool, connection: UUID?) async throws -> Response {
+        if isTool { return .failure(Self.personOnly(request)) }
+        if unverified { return .failure(Self.personRequired(request)) }
+        guard let simulatorNotes else { return .failure(ProtocolError(code: .simulatorUnavailable, message: "Simulators aren't available")) }
+        switch request {
+        case .simulatorNotesList(let target): return .simulatorNotes(try await simulatorNotes.list(target))
+        case .simulatorNotesAdd(let params):
+            return .simulatorNote(try await simulatorNotes.add(params, connection: connection ?? SimulatorService.noConnection))
+        case .simulatorNotesEdit(let params): try await simulatorNotes.edit(params)
+        case .simulatorNotesRemove(let target): try await simulatorNotes.remove(target)
+        case .simulatorNotesClear(let target): try await simulatorNotes.clear(target)
+        case .simulatorNotesSetAgent(let params): try await simulatorNotes.setAgent(params)
+        case .simulatorNotesSend(let params): try await simulatorNotes.send(params)
         default: return .failure(Self.personOnly(request))
         }
         return .accepted

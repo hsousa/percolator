@@ -13,7 +13,7 @@ struct BrowserTab: View {
     let session: Session
     let scope: HostScope
     /// The window's notes mode of this tab (`SceneViewMemory.notes`), and the agent it last viewed here.
-    let notes: BrowserNotesModel
+    let notes: TabNotesModel
     let lastViewed: AgentID?
     /// Opens an agent's tab: the one the notes went to.
     let showAgent: @MainActor (AgentID) -> Void
@@ -40,7 +40,7 @@ private struct BrowserTabContent: View {
     let tabID: BrowserTabID
     let session: Session
     let scope: HostScope
-    let notes: BrowserNotesModel
+    let notes: TabNotesModel
     let lastViewed: AgentID?
     let showAgent: @MainActor (AgentID) -> Void
     @Binding var fullScreen: Bool
@@ -52,8 +52,7 @@ private struct BrowserTabContent: View {
     @State private var capsule = BrowserCapsuleState()
     @State private var paneWidth: CGFloat = 0
     @State private var inWindow = false
-    /// The notes told they are shown: `setShown` counts, and a replaced store or host brings others.
-    @State private var shownNotes: BrowserNotesModel?
+    @State private var shownNotes = PageNotesShown()
     @State private var notesFocus = PageNotesFocus()
     /// Where the notes panel starts, in the pane.
     @State private var panelTop = CGFloat.infinity
@@ -135,18 +134,12 @@ private struct BrowserTabContent: View {
             }
     }
 
-    private func tellNotes(shown: Bool) {
-        let next = shown ? notes : nil
-        guard next !== shownNotes else { return }
-        shownNotes?.setShown(false)
-        next?.setShown(true)
-        shownNotes = next
-    }
+    private func tellNotes(shown: Bool) { shownNotes.tell(notes, shown: shown) }
 }
 
 /// Notes mode (#1647) as the page's view needs it.
 private struct BrowserTabNotes {
-    let model: BrowserNotesModel
+    let model: TabNotesModel
     let layout: PageNotesLayout
     let panelTop: CGFloat
     @Binding var focus: PageNotesFocus
@@ -216,7 +209,7 @@ private struct BrowserTabCapsule: View {
     let session: Session
     let scope: HostScope
     let capsule: BrowserCapsuleState
-    let notes: BrowserNotesModel
+    let notes: TabNotesModel
     let layout: PageNotesLayout
     @Binding var keyboardShown: Bool
     let report: @MainActor (String) -> Void
@@ -363,20 +356,7 @@ private struct BrowserTabCapsule: View {
     @ViewBuilder private var notesButton: some View {
         let count = tab?.noteCount ?? 0
         if let notesOffer, notesOffer.showsInBar(count: count, layout: layout) {
-            Button { notes.toggle() } label: {
-                HStack(spacing: 0) {
-                    PaneBarIcon(systemImage: "text.bubble")
-                    if count > 0 {
-                        Text(verbatim: "\(count)").font(.callout.weight(.semibold).monospacedDigit()).padding(.trailing, Spacing.s)
-                    }
-                }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .disabled(!notesOffer.isEnabled)
-            .help(Text(verbatim: notesOffer.title))
-            .accessibilityLabel(notesOffer.accessibilityLabel(count: count))
-            .accessibilityIdentifier("browser-notes-button")
+            PageNotesButton(model: notes, count: count, offer: notesOffer, id: "browser-notes-button")
         }
     }
 

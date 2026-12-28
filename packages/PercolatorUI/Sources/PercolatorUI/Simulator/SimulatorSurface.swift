@@ -359,6 +359,8 @@ public struct SimulatorSurface: View {
     /// A frame's PNG (`SimulatorSession.frameImage(for:)`); nil = draw the fallback bezel.
     private let frameImage: @MainActor (SimulatorFrame) async -> Data?
     private let chrome: Chrome
+    /// Notes mode (#1648); nil: not here (full screen).
+    private let notes: SimulatorSurfaceNotes?
     @State private var controls: SimulatorControlsState
     @State private var confirmErase = false
     @State private var toolbarHeight: CGFloat = 0
@@ -397,15 +399,16 @@ public struct SimulatorSurface: View {
 
     public init(session: SimulatorSession, stream: SimulatorStream, decoder: LaneDecoder?, toast: SimulatorScreenshotToastModel,
                 isLocalHost: Bool, showsFrame: Bool, frameImage: @escaping @MainActor (SimulatorFrame) async -> Data?,
-                actions: SimulatorSurfaceActions, chrome: Chrome = .inPane) {
+                actions: SimulatorSurfaceActions, chrome: Chrome = .inPane, notes: SimulatorSurfaceNotes? = nil) {
         self.init(session: session, stream: stream, decoder: decoder, toast: toast, isLocalHost: isLocalHost, actions: actions,
-                  controls: .hidden, showsFrame: showsFrame, frameImage: frameImage, chrome: chrome)
+                  controls: .hidden, showsFrame: showsFrame, frameImage: frameImage, chrome: chrome, notes: notes)
     }
 
     /// `controls`: the panel's starting state (tests).
     init(session: SimulatorSession, stream: SimulatorStream, decoder: LaneDecoder?, toast: SimulatorScreenshotToastModel,
          isLocalHost: Bool, actions: SimulatorSurfaceActions, controls: SimulatorControlsState, showsFrame: Bool = true,
-         frameImage: @escaping @MainActor (SimulatorFrame) async -> Data? = { _ in nil }, chrome: Chrome = .inPane) {
+         frameImage: @escaping @MainActor (SimulatorFrame) async -> Data? = { _ in nil }, chrome: Chrome = .inPane,
+         notes: SimulatorSurfaceNotes? = nil) {
         self.session = session
         self.stream = stream
         self.decoder = decoder
@@ -416,7 +419,12 @@ public struct SimulatorSurface: View {
         self.showsFrame = showsFrame
         self.frameImage = frameImage
         self.chrome = chrome
+        self.notes = notes
     }
+
+    private var isNoting: Bool { notes?.model.isActive == true }
+    /// What the picture leaves free at the bottom.
+    private var bottomHeight: CGFloat { chrome == .inPane ? bottomBarHeight : isNoting ? notes?.panelHeight ?? 0 : 0 }
 
     /// The device frame is drawn: never in the nav-bar chrome (iOS inline is the bare screen, its corners kept).
     private var drawsFrame: Bool { chrome == .inPane && showsFrame }
@@ -439,10 +447,14 @@ public struct SimulatorSurface: View {
                 ZStack(alignment: .top) {
                     framedPicture(model.overlay)
                         .opacity(SimulatorSurfaceModel.dimmed(model.overlay, sheetOpen: placement == .sheet) ? 0.4 : 1)
-                        .padding(SimulatorSurfaceModel.pictureInsets(toolbarHeight: toolbarHeight, bottomBarHeight: bottomBarHeight))
+                        .padding(SimulatorSurfaceModel.pictureInsets(toolbarHeight: toolbarHeight, bottomBarHeight: bottomHeight))
                         // Without bars in the pane (the nav bar holds them), a margin keeps the screen off its edges.
                         .padding(chrome == .navigationBar ? Spacing.m : 0)
                         .overlay { if let content = model.content { SimulatorOverlayView(content: content, actions: actions) } }
+                        .overlay { if let notes, !isShown(model.overlay) {
+                            SimulatorNoteWithoutPicture(notes: notes)
+                                .padding(SimulatorSurfaceModel.pictureInsets(toolbarHeight: toolbarHeight, bottomBarHeight: bottomHeight))
+                        } }
                     if chrome != .inPane {
                         // Without the bars the overlay would be the surface's only element, and SwiftUI would merge its
                         // id (`simulator-no-picture`, …) into `simulator-surface`.
@@ -450,26 +462,29 @@ public struct SimulatorSurface: View {
                     }
                     // Before the top bar's column, so an open controls sheet draws over it.
                     if chrome == .inPane {
-                        SimulatorBottomBar(state: model.toolbar,
-                                           layout: .make(width: barWidth, foldable: model.toolbar.foldable), actions: actions,
-                                           usesPointer: pointerToggle)
+                        bottomBar(model, width: barWidth)
+                            .animation(Motion.toggle(reduceMotion: reduceMotion), value: isNoting)
                             .padding(Spacing.m)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomBarHeight = $0 }
                             .frame(maxHeight: .infinity, alignment: .bottom)
                     }
                     VStack(spacing: 0) {
                         if chrome == .inPane {
-                            SimulatorToolbar(label: model.label, state: model.toolbar,
-                                             layout: .make(width: barWidth),
-                                             sections: model.sections,
-                                             current: session.key.udid, controls: $controls, controlsModel: model.controls,
-                                             values: model.values, showsFrame: showsFrame, actions: actions,
-                                             onConfirmErase: { confirmErase = true },
-                                             onShowPicker: { Task { await session.refreshOwnership() } },
-                                             zoom: zoomActions(enabled: zoomEnabled(model.overlay)),
-                                             inlineZoom: SimulatorToolbarLayout.showsInlineZoom(width: barWidth),
-                                             showsZoom: SimulatorToolbarLayout.showsZoom(width: barWidth, besideSound: model.toolbar.sound != nil))
-                            .padding(Spacing.m)
+                            VStack(spacing: 0) {
+                                SimulatorToolbar(label: model.label, state: model.toolbar,
+                                                 layout: .make(width: barWidth),
+                                                 sections: model.sections,
+                                                 current: session.key.udid, controls: $controls, controlsModel: model.controls,
+                                                 values: model.values, showsFrame: showsFrame, actions: actions,
+                                                 onConfirmErase: { confirmErase = true },
+                                                 onShowPicker: { Task { await session.refreshOwnership() } },
+                                                 zoom: zoomActions(enabled: zoomEnabled(model.overlay)),
+                                                 inlineZoom: SimulatorToolbarLayout.showsInlineZoom(width: barWidth),
+                                                 width: barWidth,
+                                                 notes: notes)
+                                .padding(Spacing.m)
+                                if let notes { SimulatorNotesNotice(notes: notes) }
+                            }
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { toolbarHeight = $0 }
                         }
                         if placement == .sheet {
@@ -492,7 +507,7 @@ public struct SimulatorSurface: View {
                     if zoom.pans && !zoomHintDismissed && toast.toast == nil {
                         SimulatorZoomHint { withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { zoomHintDismissed = true } }
                             .frame(maxHeight: .infinity, alignment: .bottom)
-                            .padding(.bottom, SimulatorSurfaceModel.toastBottomInset(bottomBarHeight: bottomBarHeight))
+                            .padding(.bottom, SimulatorSurfaceModel.toastBottomInset(bottomBarHeight: bottomHeight))
                             // Its own animation: a container `.animation(value: pans)` would ease the zoom step that
                             // crossed fit too (a pinch must follow the fingers).
                             .transition(.opacity.animation(Motion.toggle(reduceMotion: reduceMotion)))
@@ -503,7 +518,7 @@ public struct SimulatorSurface: View {
                             actions: actions, onDismiss: { toast.dismiss() })
                             .frame(maxHeight: .infinity, alignment: .bottom)
                             .padding([.horizontal, .top], Spacing.m)
-                            .padding(.bottom, SimulatorSurfaceModel.toastBottomInset(bottomBarHeight: bottomBarHeight))
+                            .padding(.bottom, SimulatorSurfaceModel.toastBottomInset(bottomBarHeight: bottomHeight))
                             .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
                 }
@@ -525,7 +540,7 @@ public struct SimulatorSurface: View {
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: toast.toast?.id)
             .modifier(NavigationBarChrome(
                 chrome: chrome, session: session, model: model, controls: $controls, zoom: zoomActions(enabled: zoomEnabled(model.overlay)),
-                paneWidth: Double(proxy.size.width), actions: actions,
+                paneWidth: Double(proxy.size.width), notes: notes, actions: actions,
                 onConfirmErase: { confirmErase = true }, onShowPicker: { Task { await session.refreshOwnership() } }))
         }
         // Another device: back to fit.
@@ -568,6 +583,7 @@ public struct SimulatorSurface: View {
         @Binding var controls: SimulatorControlsState
         let zoom: SimulatorZoomActions
         let paneWidth: Double
+        let notes: SimulatorSurfaceNotes?
         let actions: SimulatorSurfaceActions
         let onConfirmErase: @MainActor () -> Void
         let onShowPicker: @MainActor () -> Void
@@ -576,7 +592,7 @@ public struct SimulatorSurface: View {
             if chrome != .inPane {
                 // The device under the pane's title (#1262).
                 content.paneBar(id: ObjectIdentifier(session), key: key, subtitle: model.label.title) {
-                    SimulatorPaneBar(model: model, current: session.key.udid, controls: $controls, zoom: zoom, paneWidth: paneWidth,
+                    SimulatorPaneBar(model: model, current: session.key.udid, controls: $controls, zoom: zoom, paneWidth: paneWidth, notes: notes,
                                      fullScreen: chrome == .fullScreen, actions: actions, onConfirmErase: onConfirmErase,
                                      onShowPicker: onShowPicker)
                 }
@@ -587,7 +603,8 @@ public struct SimulatorSurface: View {
 
         private var key: SimulatorPaneBarKey {
             SimulatorPaneBarKey(label: model.label, sections: model.sections, current: session.key.udid,
-                                bar: .make(state: model.toolbar, zoom: zoom.buttons, paneWidth: paneWidth, fullScreen: chrome == .fullScreen),
+                                bar: .make(state: model.toolbar, zoom: zoom.buttons, paneWidth: paneWidth, fullScreen: chrome == .fullScreen,
+                                           notes: notes?.item),
                                 controls: model.controls,
                                 values: model.values, controlsState: controls, hinge: model.toolbar.hinge,
                                 paneWidthIsWide: SimulatorPaneBarModel.chipShowsName(paneWidth: paneWidth))
@@ -601,8 +618,10 @@ public struct SimulatorSurface: View {
         let devices: [String]
     }
 
-    /// Zoom works over a shown picture with nothing covering it.
-    private func zoomEnabled(_ overlay: SimulatorOverlay) -> Bool {
+    /// Zoom works, and notes lie, over a shown picture with nothing covering it.
+    private func zoomEnabled(_ overlay: SimulatorOverlay) -> Bool { isShown(overlay) }
+
+    private func isShown(_ overlay: SimulatorOverlay) -> Bool {
         SimulatorSurfaceModel.inputPixelSize(overlay: overlay, mode: stream.mode, attachment: session.attachment) != nil
     }
 
@@ -663,6 +682,9 @@ public struct SimulatorSurface: View {
                     isEnabled: model.toolbar.lock && session.canSendInput && !isSettling
                         && SimulatorSurfaceModel.inputPixelSize(overlay: overlay, mode: stream.mode, attachment: session.attachment) != nil,
                     press: actions.press)
+                if let notes, isShown(overlay) {
+                    SimulatorNotesMarks(notes: notes, hitMap: scene.hitMap, panelTop: panelTop(notes, area), isSettling: isSettling)
+                }
             }
             .frame(width: area.size.width, height: area.size.height, alignment: .topLeading)
             .clipped()
@@ -671,6 +693,7 @@ public struct SimulatorSurface: View {
             .gesture(pinch(frame, screen: visible))
             .simultaneousGesture(pan(frame, screen: visible))
             #endif
+            .modifier(NotesLift(notes: notes, hitMap: scene.hitMap, panelTop: notes.map { panelTop($0, area) } ?? .infinity))
             .onAppear { settledPose = pose }
             .onChange(of: pose) { old, new in
                 settling.poseChanged(from: old, to: new, reduceMotion: reduceMotion)
@@ -678,6 +701,7 @@ public struct SimulatorSurface: View {
             }
             .onChange(of: session.deviceState, initial: true) { _, state in
                 screenDegrees = SimulatorFold.remember(screenDegrees, state)
+                notes?.model.contentMoved()
             }
             .onChange(of: SimulatorFold.target(session.deviceState), initial: true) { _, target in
                 foldDriver.update(to: target, reduceMotion: reduceMotion)
@@ -687,6 +711,42 @@ public struct SimulatorSurface: View {
                 zoom = zoom.clamped(content: frame.content, area: frame.area)
             }
         }
+    }
+
+    /// The panel's top in the area's coordinates.
+    private func panelTop(_ notes: SimulatorSurfaceNotes, _ area: GeometryProxy) -> CGFloat {
+        notes.panelTop - area.frame(in: .named(SimulatorSurfaceNotes.space)).minY
+    }
+
+    /// Its own body: pins never re-run the surface's.
+    private struct NotesLift: ViewModifier {
+        let notes: SimulatorSurfaceNotes?
+        let hitMap: SimulatorHitMap
+        let panelTop: CGFloat
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        func body(content: Content) -> some View {
+            let lift = notes.map { SimulatorNotesMarks.lift($0, hitMap: hitMap, panelTop: panelTop) } ?? 0
+            content.offset(y: -lift).animation(Motion.toggle(reduceMotion: reduceMotion), value: lift)
+        }
+    }
+
+    /// The device's buttons, or the notes' composer in their place.
+    @ViewBuilder private func bottomBar(_ model: SimulatorSurfaceModel, width: Double) -> some View {
+        #if os(macOS)
+        if let notes, isNoting {
+            SimulatorNotesBar(notes: notes, width: width).transition(.opacity)
+        } else {
+            deviceBar(model, width: width).transition(.opacity)
+        }
+        #else
+        deviceBar(model, width: width)
+        #endif
+    }
+
+    private func deviceBar(_ model: SimulatorSurfaceModel, width: Double) -> some View {
+        SimulatorBottomBar(state: model.toolbar, layout: .make(width: width, foldable: model.toolbar.foldable), actions: actions,
+                           usesPointer: pointerToggle)
     }
 
     /// Trackpad pinch over the area around the screen: zooms about where it started. Over the screen the touch layer
@@ -730,6 +790,13 @@ public struct SimulatorSurface: View {
                      onZoomKey: { key in zoomKey(key) })
             #if os(macOS)
             .pointing(usesPointer) { [session] event in session.send(event) }
+            .noting(notes.flatMap { notes in notes.model.isActive ? PageNotesInput(model: notes.model) { notes.focus.message += 1 } : nil },
+                    focusRequests: notes?.focus.page ?? 0)
+            #else
+            .noting(notes.flatMap { notes in
+                notes.model.isActive
+                    ? PageNotesTouchInput(model: notes.model, focusRequests: notes.focus.page) { notes.focus.message += 1 } : nil
+            })
             #endif
             .accessibilityHidden(true)
         }

@@ -898,7 +898,7 @@ final class SceneModel {
         if let pending = confirmingAccountSwitch, !sessionIDs.contains(pending.sessionID) { confirmingAccountSwitch = nil }
         if let pending = closeConfirmation, !sessionIDs.contains(pending.sessionID) { closeConfirmation = nil }
         if let fork = forkRequest, !sessionIDs.contains(fork.sessionID) || !agentIDs.contains(fork.agentID) { forkRequest = nil }
-        pageNotes.retain(tabs: Set(sessions.flatMap { $0.browserTabs ?? [] }.map(\.id)))
+        pageNotes.retain(sessions: sessions)
         tasksModels = tasksModels.filter { agentIDs.contains($0.key) }
         composerDrafts = composerDrafts.filter { agentIDs.contains($0.key) }
         surfaceStates.retain(agents: agentIDs)

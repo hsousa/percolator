@@ -3,47 +3,10 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// Notes mode over a browser tab's page on iOS (#1647): the element taken, the pins and, in a wide pane, the open note
-/// beside its pin. Catches nothing in its empty parts: the page's touch view reports taps, pointer and keys to `model`.
-public struct PageNotesMarks: View {
-    private let model: BrowserNotesModel
-    private let geometry: PageNotesGeometry
-    private let layout: PageNotesLayout
-    private let panelTop: CGFloat
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    /// `panelTop`: where `PageNotesPanel` starts, in the page view's coordinates.
-    public init(model: BrowserNotesModel, geometry: PageNotesGeometry, layout: PageNotesLayout, panelTop: CGFloat) {
-        self.model = model
-        self.geometry = geometry
-        self.layout = layout
-        self.panelTop = panelTop
-    }
-
-    public var body: some View {
-        let items = PageNoteItem.items(of: model)
-        ZStack(alignment: .topLeading) {
-            Color.clear.allowsHitTesting(false)
-            PageNotesHighlight(model: model, geometry: geometry)
-            PageNotesPins(model: model, items: items, geometry: geometry)
-            if layout == .floating, let editing = model.editing, let item = items.first(where: { $0.id == editing.id }) {
-                PageNoteEditorPlacement(
-                    model: model, item: item, geometry: geometry, composerHeight: max(0, geometry.clip.maxY - panelTop))
-                    .id(editing.id)
-                    .transition(.opacity)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.editing?.id)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("browser-notes")
-    }
-}
-
-/// What notes mode puts in the address bar's place: the composer; what a tap took, with Add Note; in a narrow pane, the open
+/// What notes mode puts in the address bar's place, or under a device: the composer; what a tap took, with Add Note; in a narrow pane, the open
 /// note's editor.
 public struct PageNotesPanel: View {
-    private let model: BrowserNotesModel
+    private let model: TabNotesModel
     private let session: Session
     private let providers: [ProviderInfo]
     private let lastViewed: AgentID?
@@ -53,7 +16,7 @@ public struct PageNotesPanel: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
-        model: BrowserNotesModel, session: Session, providers: [ProviderInfo], lastViewed: AgentID?, layout: PageNotesLayout,
+        model: TabNotesModel, session: Session, providers: [ProviderInfo], lastViewed: AgentID?, layout: PageNotesLayout,
         focus: Binding<PageNotesFocus>
     ) {
         self.model = model
@@ -90,22 +53,32 @@ public struct PageNotesPanel: View {
 
 /// The element a tap took: a larger or smaller one instead, Add Note, or none.
 private struct PageNotePick: View {
-    let model: BrowserNotesModel
-    let element: PageElement
+    let model: TabNotesModel
+    let element: PromptNoteTarget
+
+    private var larger: String {
+        model.isOnApp ? String(localized: "Larger Control", bundle: #bundle) : String(localized: "Larger Element", bundle: #bundle)
+    }
+    private var smaller: String {
+        model.isOnApp ? String(localized: "Smaller Control", bundle: #bundle) : String(localized: "Smaller Element", bundle: #bundle)
+    }
+    private var deselect: String {
+        model.isOnApp ? String(localized: "Deselect Control", bundle: #bundle) : String(localized: "Deselect Element", bundle: #bundle)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
-            Text(verbatim: PromptNotesCard.name(of: .element(element)) ?? "")
+            Text(verbatim: PromptNotesCard.name(of: element) ?? "")
                 .font(.callout)
                 .lineLimit(1)
                 .accessibilityIdentifier("browser-notes-pick")
             HStack(spacing: Spacing.m) {
-                step("arrow.up.left.and.arrow.down.right", String(localized: "Larger Element", bundle: #bundle), id: "larger", .parent)
-                step("arrow.down.right.and.arrow.up.left", String(localized: "Smaller Element", bundle: #bundle), id: "smaller", .child)
+                step("arrow.up.left.and.arrow.down.right", larger, id: "larger", .parent)
+                step("arrow.down.right.and.arrow.up.left", smaller, id: "smaller", .child)
                 Spacer(minLength: 0)
                 Button { model.dropPick() } label: { Image(systemName: "xmark").composerCircle() }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(String(localized: "Deselect Element", bundle: #bundle))
+                    .accessibilityLabel(deselect)
                     .accessibilityIdentifier("browser-notes-deselect")
                 Button { model.addCandidate() } label: {
                     Text("Add Note", bundle: #bundle)
@@ -124,7 +97,7 @@ private struct PageNotePick: View {
         .disabled(model.isAdding)
     }
 
-    private func step(_ symbol: String, _ title: String, id: String, _ move: PageElementQuery.Move) -> some View {
+    private func step(_ symbol: String, _ title: String, id: String, _ move: NoteMove) -> some View {
         Button { model.move(move) } label: { Image(systemName: symbol).composerCircle() }
             .buttonStyle(.plain)
             .help(title)
@@ -133,19 +106,25 @@ private struct PageNotePick: View {
     }
 }
 
-/// What a page's touch view does with input while notes mode is on: taps, the pointer and keys go to `model`, never to the
-/// page, which only scrolls. ⌘-keys are the app's.
+/// What a page's or a device's touch view does with input while notes mode is on: taps, the pointer and keys go to `model`,
+/// never to the page or app, which only scrolls. ⌘-keys are the app's.
 public struct PageNotesTouchInput {
-    let model: BrowserNotesModel
+    let model: TabNotesModel
     /// Each change: the page takes the keys.
     let focusRequests: Int
     /// Tab: the keys go to the message.
     let focusMessage: @MainActor () -> Void
 
-    public init(model: BrowserNotesModel, focusRequests: Int, focusMessage: @escaping @MainActor () -> Void) {
+    public init(model: TabNotesModel, focusRequests: Int, focusMessage: @escaping @MainActor () -> Void) {
         self.model = model
         self.focusRequests = focusRequests
         self.focusMessage = focusMessage
+    }
+
+    /// The keys are in a field that isn't one of these notes' (the agent's composer beside `view`).
+    @MainActor func isTypingElsewhere(than view: UIView) -> Bool {
+        guard let current = FirstResponder.current(), current !== view, !(current is UIWindow) else { return false }
+        return ((current as? UITextView)?.delegate as? ComposerTextView.Coordinator)?.owner !== model
     }
 
     /// False: not a key of notes mode.

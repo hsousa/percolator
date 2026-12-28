@@ -4,9 +4,11 @@ import os
 import PercolatorProtocol
 internal import PercolatorStore
 
-/// Unsent page notes on disk (#1644): a `browserNote` row per tab and its pictures as files, `browser-notes/<tab>/<hash>`
-/// (0600, dirs 0700). Synchronous: called on `BrowserNotesService`'s own queue.
-struct BrowserNotesStore: Sendable {
+/// Unsent notes of one kind of tab on disk (#1644): a `table` row per tab and its pictures as files, `<root>/<tab>/<hash>`
+/// (0600, dirs 0700). Synchronous: called on `TabNotesService`'s own queue.
+struct TabNotesStore<Tag>: Sendable {
+    typealias ID = QualifiedID<Tag>
+
     struct Picture: Codable, Hashable, Sendable {
         /// SHA-256 of the bytes: the file's name, so two notes on one view share a file.
         var hash: String
@@ -37,23 +39,24 @@ struct BrowserNotesStore: Sendable {
         func encode(to encoder: any Encoder) throws { try entry?.encode(to: encoder) }
     }
 
-    private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "browser-notes")
-    static let maxReadBytes = 4 * 1024 * 1024
+    private var logger: Logger { Logger(subsystem: "dev.percolator.daemon", category: "tab-notes") }
+    static var maxReadBytes: Int { 4 * 1024 * 1024 }
 
+    let table: NoteTable
     let database: DaemonDatabase?
     let root: URL
 
     /// Throws when the rows can't be read (then nothing on disk may be swept or replaced). An unreadable row stays in place,
     /// its tab named in `unreadable`.
-    func load() throws -> (tabs: [BrowserTabID: Tab], unreadable: Set<BrowserTabID>) {
+    func load() throws -> (tabs: [ID: Tab], unreadable: Set<ID>) {
         guard let database else { return ([:], []) }
-        var tabs: [BrowserTabID: Tab] = [:]
-        var unreadable: Set<BrowserTabID> = []
-        for row in try database.read({ try $0.browserNotes() }) {
-            guard let id = BrowserTabID(string: row.tabID) else { continue }
+        var tabs: [ID: Tab] = [:]
+        var unreadable: Set<ID> = []
+        for row in try database.read({ try $0.notes(in: table) }) {
+            guard let id = ID(string: row.tabID) else { continue }
             guard let session = SessionID(string: row.sessionID), row.json.count <= Self.maxReadBytes,
                   let decoded = try? PercolatorJSON.decoder().decode(Row.self, from: row.json) else {
-                Self.logger.error("Skipped unreadable notes of browser tab \(row.tabID, privacy: .public)")
+                logger.error("Skipped unreadable notes of \(table.rawValue, privacy: .public) \(row.tabID, privacy: .public)")
                 unreadable.insert(id)
                 continue
             }
@@ -62,29 +65,29 @@ struct BrowserNotesStore: Sendable {
         return (tabs, unreadable)
     }
 
-    func save(_ tab: Tab, of id: BrowserTabID) throws {
+    func save(_ tab: Tab, of id: ID) throws {
         guard let database else { return }
-        guard !tab.entries.isEmpty else { return try database.write { try $0.deleteBrowserNotes(tabID: id.description) } }
+        guard !tab.entries.isEmpty else { return try database.write { try $0.deleteNotes(in: table, tabID: id.description) } }
         let json = try PercolatorJSON.encoder().encode(Row(notes: tab.entries.map(Lossy.init)))
-        try database.write { try $0.upsertBrowserNotes(tabID: id.description, sessionID: tab.session.description, json: json) }
+        try database.write { try $0.upsertNotes(in: table, tabID: id.description, sessionID: tab.session.description, json: json) }
     }
 
-    func remove(_ id: BrowserTabID) {
-        do { try database?.write { try $0.deleteBrowserNotes(tabID: id.description) } } catch {
-            Self.logger.error("Couldn't remove the notes of \(id.description, privacy: .public): \(String(describing: error), privacy: .public)")
+    func remove(_ id: ID) {
+        do { try database?.write { try $0.deleteNotes(in: table, tabID: id.description) } } catch {
+            logger.error("Couldn't remove the notes of \(id.description, privacy: .public): \(String(describing: error), privacy: .public)")
         }
         keepPictures([], of: id)
     }
 
     // MARK: Pictures
 
-    private func directory(_ id: BrowserTabID) -> URL? {
+    private func directory(_ id: ID) -> URL? {
         guard PercolatorPaths.isSafeFileName(id.local) else { return nil }
         return root.appending(path: id.local, directoryHint: .isDirectory)
     }
 
-    func writePicture(_ data: Data, type: String, of id: BrowserTabID) throws -> Picture {
-        guard let directory = directory(id) else { throw ProtocolError(code: .invalidRequest, message: "No notes for browser tab \(id)") }
+    func writePicture(_ data: Data, type: String, of id: ID) throws -> Picture {
+        guard let directory = directory(id) else { throw ProtocolError(code: .invalidRequest, message: "No notes for tab \(id)") }
         let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         let file = directory.appending(path: hash, directoryHint: .notDirectory)
         let manager = FileManager.default
@@ -97,13 +100,13 @@ struct BrowserNotesStore: Sendable {
     }
 
     /// Nil: gone from disk, or a row naming no hash of ours.
-    func picture(_ picture: Picture, of id: BrowserTabID) -> Data? {
+    func picture(_ picture: Picture, of id: ID) -> Data? {
         guard AttachmentID(rawValue: picture.hash) != nil, let directory = directory(id) else { return nil }
         return try? Data(contentsOf: directory.appending(path: picture.hash, directoryHint: .notDirectory))
     }
 
     /// Removes the tab's picture files not in `hashes`; its folder too when none is left.
-    func keepPictures(_ hashes: Set<String>, of id: BrowserTabID) {
+    func keepPictures(_ hashes: Set<String>, of id: ID) {
         guard let directory = directory(id) else { return }
         let manager = FileManager.default
         guard !hashes.isEmpty else {
@@ -116,7 +119,7 @@ struct BrowserNotesStore: Sendable {
     }
 
     /// Removes the folders of tabs without notes. Only after a `load` that worked.
-    func sweep(keeping tabs: Set<BrowserTabID>) {
+    func sweep(keeping tabs: Set<ID>) {
         guard database != nil else { return }
         let kept = Set(tabs.map(\.local))
         let manager = FileManager.default

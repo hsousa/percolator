@@ -7,7 +7,7 @@ import SwiftUI
 /// Lies over the page view and catches nothing in its empty parts: the page view itself reports pointer and keys to
 /// `model`. iOS: `PageNotesMarks` and `PageNotesPanel`.
 public struct PageNotesOverlay: View {
-    private let model: BrowserNotesModel
+    private let model: TabNotesModel
     private let session: Session
     private let providers: [ProviderInfo]
     private let lastViewed: AgentID?
@@ -20,7 +20,7 @@ public struct PageNotesOverlay: View {
 
     /// `messageFocusRequests`: each change moves the keys to the message (Tab on the page). `focusPage` gives them back.
     public init(
-        model: BrowserNotesModel, session: Session, providers: [ProviderInfo], lastViewed: AgentID?, geometry: PageNotesGeometry,
+        model: TabNotesModel, session: Session, providers: [ProviderInfo], lastViewed: AgentID?, geometry: PageNotesGeometry,
         messageFocusRequests: Int = 0, focusPage: @escaping @MainActor () -> Void
     ) {
         self.model = model

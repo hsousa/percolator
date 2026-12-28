@@ -15,6 +15,7 @@ enum Schema {
         migrator.registerMigration("7-agent-notes", migrate: agentNotes)
         migrator.registerMigration("8-merge-queue", migrate: mergeQueue)
         migrator.registerMigration("9-browser-notes", migrate: browserNotes)
+        migrator.registerMigration("10-simulator-notes", migrate: simulatorNotes)
         return migrator
     }
 
@@ -167,6 +168,18 @@ enum Schema {
                 json BLOB NOT NULL
             );
             CREATE INDEX browserNote_session ON browserNote(sessionID);
+            """)
+    }
+
+    /// Unsent notes on apps in simulator tabs (#1648), as `browserNote`.
+    private static func simulatorNotes(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE simulatorNote (
+                tabID TEXT PRIMARY KEY NOT NULL,
+                sessionID TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+                json BLOB NOT NULL
+            );
+            CREATE INDEX simulatorNote_session ON simulatorNote(sessionID);
             """)
     }
 

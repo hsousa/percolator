@@ -21,6 +21,8 @@ import Foundation
 /// `<udid>.text`; `touch` appends `<phase> <x> <y>` (normalised, 6 decimals) per event to `<udid>.touch`; no `axSettings`:
 /// the controls show the reason below), `pointer` (offered only with `<udid>.pointer-on`, `TestDaemon.enableFakePointer`)
 /// appends `<kind> <buttons>` per event to `<udid>.pointer` and `<x> <y>` per move to `<udid>.pointer-at`, `button` appends its name per press to `<udid>.button`,
+/// `uiTree` (offered with `framebuffer`) the frontmost app "Shop" with one button "Buy" (x 0.2...0.8, y from
+/// `<udid>.tree-y`, default 0.3, 0.1 high),
 /// `rotate` landscapeRight/90, `fold` records the last angle in `<home>/fake-sim/<udid>.fold` and echoes it with the
 /// lit screen (`cover` below 20°, else `inner`: the worker's close threshold), `foldStatus` echoes the current angle and
 /// screen (180, inner at start), `ringStart` ok:false (a ring when framebuffer is enabled), `ringStop` ok, everything else ok:false "unknown op".
@@ -115,7 +117,7 @@ enum FakeSimulator {
         screen=inner
         caps="hid,rotation,keyboard"
         [[ "$udid" == '\(duo)' ]] && caps="$caps,fold"
-        [[ -e "$dir/$udid.framebuffer" ]] && caps="$caps,framebuffer"
+        [[ -e "$dir/$udid.framebuffer" ]] && caps="$caps,framebuffer,accessibility"
         [[ -e "$dir/$udid.pointer-on" ]] && caps="$caps,pointer"
         while IFS= read -r line; do
           id=${${line#*\\"id\\":}%%[,\\}]*}
@@ -144,6 +146,10 @@ enum FakeSimulator {
               print -r -- "${${line#*\\"kind\\":\\"}%%\\"*} $held" >> "$dir/$udid.pointer"
               [[ "$line" == *\\"kind\\":\\"move* ]] && print -r -- "${${line#*\\"x\\":\\"}%%\\"*} ${${line#*\\"y\\":\\"}%%\\"*}" >> "$dir/$udid.pointer-at"
               print -r -- "{\\"id\\":$id,\\"ok\\":true}" ;;
+            uiTree)
+              [[ -r "$dir/$udid.tree-y" ]] && y="$(<"$dir/$udid.tree-y")" || y=0.3
+              items='[{\\"role\\":\\"Button\\",\\"label\\":\\"Buy\\",\\"identifier\\":\\"buy\\",\\"x\\":0.2,\\"y\\":'$y',\\"w\\":0.6,\\"h\\":0.1,\\"enabled\\":true}]'
+              print -r -- "{\\"id\\":$id,\\"ok\\":true,\\"result\\":{\\"width\\":\\"390\\",\\"height\\":\\"844\\",\\"app\\":\\"Shop\\",\\"elements\\":\\"$items\\"}}" ;;
             rotate) print -r -- "{\\"id\\":$id,\\"ok\\":true,\\"result\\":{\\"orientation\\":\\"landscapeRight\\",\\"degrees\\":\\"90\\"}}" ;;
             text)
               t=""; k=""

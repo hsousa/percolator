@@ -5,7 +5,32 @@ public struct SimulatorTab: Codable, Hashable, Sendable, Identifiable {
     public var id: SimulatorTabID
     /// The device the tab shows; nil = no device chosen yet.
     public var udid: String?
-    public init(id: SimulatorTabID, udid: String? = nil) { self.id = id; self.udid = udid }
+    /// The agent that opened the tab; nil: the person did. Added in 252 (#1648), as the next two.
+    public var openedBy: AgentID?
+    /// The agent the person picked for the tab's notes; nil = the default (`NotedTab.noteRecipient`).
+    public var notesAgent: AgentID?
+    /// How many unsent notes the tab holds; nil = none.
+    public var noteCount: Int?
+
+    public init(id: SimulatorTabID, udid: String? = nil, openedBy: AgentID? = nil, notesAgent: AgentID? = nil, noteCount: Int? = nil) {
+        self.id = id
+        self.udid = udid
+        self.openedBy = openedBy
+        self.notesAgent = notesAgent
+        self.noteCount = noteCount
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, udid, openedBy, notesAgent, noteCount }
+
+    /// A malformed note field reads as nil (never fails the tab).
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(SimulatorTabID.self, forKey: .id)
+        udid = try container.decodeIfPresent(String.self, forKey: .udid)
+        openedBy = (try? container.decodeIfPresent(AgentID.self, forKey: .openedBy)) ?? nil
+        notesAgent = (try? container.decodeIfPresent(AgentID.self, forKey: .notesAgent)) ?? nil
+        noteCount = ((try? container.decodeIfPresent(Int.self, forKey: .noteCount)) ?? nil).flatMap { $0 > 0 ? $0 : nil }
+    }
 }
 
 /// `simulator.openTab`'s params; answered `.simulatorTab(id)`. Added in 67 (#290).
@@ -345,8 +370,10 @@ public struct SimulatorUITree: Codable, Hashable, Sendable {
     public var width: Int
     public var height: Int
     public var elements: [SimulatorUIElement]
-    public init(width: Int, height: Int, elements: [SimulatorUIElement]) {
-        self.width = width; self.height = height; self.elements = elements
+    /// The name of the app in front; nil: unknown (or an older daemon). Added in 252 (#1648).
+    public var app: String?
+    public init(width: Int, height: Int, elements: [SimulatorUIElement], app: String? = nil) {
+        self.width = width; self.height = height; self.elements = elements; self.app = app
     }
 }
 

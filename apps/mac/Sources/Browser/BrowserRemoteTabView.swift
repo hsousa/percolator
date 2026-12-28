@@ -61,12 +61,12 @@ struct BrowserRemoteMediaView<Accessory: View>: View {
     @State private var notesFocus = PageNotesFocus()
 
     /// The page's notes mode (#1646); the inspector has none.
-    private var notes: BrowserNotesModel? {
+    private var notes: TabNotesModel? {
         isPage ? scene.notesModel(for: BrowserTabKey(session: key.session, tab: key.tab), store: host.store) : nil
     }
-    private var notesInput: BrowserNotesInput? {
+    private var notesInput: PageNotesInput? {
         guard let notes, notes.isActive else { return nil }
-        return BrowserNotesInput(model: notes) { notesFocus.message += 1 }
+        return PageNotesInput(model: notes) { notesFocus.message += 1 }
     }
 
     private var isPage: Bool { key.surface == .page }
@@ -147,7 +147,7 @@ struct BrowserRemoteMediaView<Accessory: View>: View {
 
 /// The notes over the video, placed by its mapping (a leaf: zooming and size changes never re-run the tab body).
 private struct BrowserRemoteNotesLayer: View {
-    let model: BrowserNotesModel
+    let model: TabNotesModel
     let scene: SceneModel
     let host: HostScope
     let viewport: BrowserRemoteViewport

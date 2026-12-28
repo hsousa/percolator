@@ -56,10 +56,10 @@ private final class NotesSource: BrowserTabSource, BrowserNotesSource {
         return session
     }
 
-    private func notes() -> (NotesSource, BrowserNotesModel) {
+    private func notes() -> (NotesSource, TabNotesModel) {
         let source = NotesSource()
         source.sessions[Self.key.session] = Self.session()
-        let model = BrowserNotesModel(key: Self.key, source: source)
+        let model = TabNotesModel(key: Self.key, source: source)
         model.setShown(true)
         model.activate()
         return (source, model)
@@ -97,7 +97,7 @@ private final class NotesSource: BrowserTabSource, BrowserNotesSource {
         window.contentView = view
         #expect(await waitFor { view.hostedContext == 2 })
         var messageRequests = 0
-        view.notes = BrowserNotesInput(model: notes) { messageRequests += 1 }
+        view.notes = PageNotesInput(model: notes) { messageRequests += 1 }
         window.makeFirstResponder(view)
 
         view.mouseMoved(with: try mouse(.mouseMoved, 30, 150, in: window))
@@ -142,7 +142,7 @@ private final class NotesSource: BrowserTabSource, BrowserNotesSource {
         // A button held when the mode begins is let go.
         view.mouseDown(with: try mouse(.leftMouseDown, 200, 100, in: window))
         #expect(sent.count == 1)
-        view.notes = BrowserNotesInput(model: notes) {}
+        view.notes = PageNotesInput(model: notes) {}
         #expect(sent.count == 2 && view.heldButton == nil)
 
         view.mouseDown(with: try mouse(.leftMouseDown, 20, 100, in: window))
@@ -171,7 +171,7 @@ private final class NotesSource: BrowserTabSource, BrowserNotesSource {
         view.keyDown(with: try press(0, "a", in: window))
         view.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
         #expect(await waitFor { source.sent("key") && view.hasMarkedText() })
-        view.notes = BrowserNotesInput(model: notes) {}
+        view.notes = PageNotesInput(model: notes) {}
         #expect(!view.hasMarkedText())
         #expect(await waitFor { source.inputs.contains { $0["type"] == "key" && $0["phase"] == "up" } })
 

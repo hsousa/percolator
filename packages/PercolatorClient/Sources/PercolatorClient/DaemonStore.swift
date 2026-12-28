@@ -253,7 +253,9 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     /// `browser.viewer` streams per tab (#323, `DaemonStore+Browser.swift`; internal for that extension). Not observed.
     @ObservationIgnored var browserViewerStreams: [BrowserTabID: [UUID: BrowserViewerStream]] = [:]
     /// `browser.notes` streams per tab (`DaemonStore+BrowserNotes.swift`). Not observed.
-    @ObservationIgnored var browserNotesStreams: [BrowserTabID: [UUID: AsyncStream<BrowserNotes>.Continuation]] = [:]
+    @ObservationIgnored let browserNotesStreams = NotesStreams<BrowserTabTag, BrowserNotes>()
+    /// `simulator.notes`, the same (`DaemonStore+SimulatorNotes.swift`).
+    @ObservationIgnored let simulatorNotesStreams = NotesStreams<SimulatorTabTag, SimulatorNotes>()
     /// `layout.revealed` streams (#67, `DaemonStore+LayoutReveal.swift`). Not observed, not state.
     @ObservationIgnored let layoutRevealFanOut = EventFanOut<LayoutRevealParams>(buffer: 16)
     /// Backs `lowSpaceReports()` (`DaemonStore+LowSpace.swift`, #806).
@@ -861,7 +863,8 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         case .diskLowSpaceState(let state): lowSpaceVolumes = state.volumes
         case .diskUsageProgress(let progress): diskScanProgress[progress.projectID] = progress
         case .panelView(let view): panelViewFanOut.yield(view)  // not mirrored: panel models follow `panelViews()`
-        case .browserNotes(let notes): deliverBrowserNotes(notes)  // not mirrored: `BrowserNotesModel` follows its tab's
+        case .simulatorNotes(let notes): simulatorNotesStreams.deliver(notes, to: notes.tabID)
+        case .browserNotes(let notes): browserNotesStreams.deliver(notes, to: notes.tabID)  // not mirrored: `TabNotesModel` follows its tab's
         case .daemonStopping(let notice):
             // A quit: the daemon won't come back by itself, so the loop ends once the link does. A restart takes the
             // ordinary reconnect path.

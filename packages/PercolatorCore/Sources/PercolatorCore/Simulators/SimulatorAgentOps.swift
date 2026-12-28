@@ -109,7 +109,8 @@ extension SimulatorService {
               elements.allSatisfy({ [$0.x, $0.y, $0.w, $0.h].allSatisfy { $0.isFinite && (0...1).contains($0) } }) else {
             throw ProtocolError(code: .simulatorUnavailable, message: "The simulator returned an invalid accessibility tree")
         }
-        return SimulatorUITree(width: width, height: height, elements: elements)
+        let app = ForeignText.line(result["app"] ?? "", max: AppControl.maxNameBytes).trimmingCharacters(in: .whitespaces)
+        return SimulatorUITree(width: width, height: height, elements: elements, app: app.isEmpty ? nil : app)
     }
 
     /// Most elements a worker tree may carry; more is refused whole.

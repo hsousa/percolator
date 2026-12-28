@@ -36,7 +36,10 @@ import PercolatorProtocol
     /// #1644: page notes sent from the phone are a prompt from it; reading them isn't.
     @Test func notesSentFromThePhoneAreUsingIt() async throws {
         let tab = BrowserTabID(host: HostID(rawValue: "t"), local: "b")
-        for (request, isAway) in [(Request.browserNotesSend(BrowserNoteSendParams(tabID: tab)), true), (.browserNotesList(BrowserTabTarget(tabID: tab)), false)] {
+        let (session, simulator) = (SessionID(host: tab.host, local: "s"), SimulatorTabID(host: tab.host, local: "m"))
+        for (request, isAway) in [(Request.browserNotesSend(BrowserNoteSendParams(tabID: tab)), true), (.browserNotesList(BrowserTabTarget(tabID: tab)), false),
+                                  (.simulatorNotesSend(SimulatorNoteSendParams(sessionID: session, tabID: simulator)), true),
+                                  (.simulatorNotesList(SimulatorNotesTarget(sessionID: session, tabID: simulator)), false)] {
             let gate = Self.gate()
             gate.heard(ClientActivityParams(state: .active), kind: .mac, connection: UUID())
             let (temp, server) = try await Self.start(gate)

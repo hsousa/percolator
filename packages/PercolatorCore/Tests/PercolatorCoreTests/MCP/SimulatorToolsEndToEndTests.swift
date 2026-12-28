@@ -252,7 +252,7 @@ import Testing
 
             let second = await harness.callTool(id: 2, "simulator_open", arguments: #"{"udid": "\#(Self.other)", "reveal": false}"#)
             #expect(second.text?.contains("(simulator:\(tab.local)). It showed \(Self.udid) before, still booted") == true, "\(second.text ?? "")")
-            #expect(await rig.daemon.manager.store.session(rig.session)?.simulatorTabs == [SimulatorTab(id: tab, udid: Self.other)])
+            #expect(await rig.daemon.manager.store.session(rig.session)?.simulatorTabs?.map { [$0.id.local, $0.udid] } == [[tab.local, Self.other]])
             #expect(await session.heldSimulators().keys.sorted() == [Self.other])
 
             let third = await harness.callTool(id: 3, "simulator_open", arguments: #"{"udid": "\#(Self.udid)", "reveal": false, "new_tab": true}"#)

@@ -41,13 +41,14 @@ import Testing
         let snapshot = UITreeSnapshot(width: 874, height: 402, elements: [
             UIElementSnapshot(role: "Button", label: "Back / Home", value: nil, identifier: "nav.back", x: 0.0125, y: 0.5, w: 0.25, h: 0.1, enabled: true),
             UIElementSnapshot(role: "TextField", label: nil, value: "héllo \"x\"", x: 0, y: 0, w: 1, h: 1, enabled: false),
-        ])
+        ], app: "My\nApp")
         let tree = try SimulatorService.uiTree(from: snapshot.result)
         #expect(tree == SimulatorUITree(width: 874, height: 402, elements: [
             SimulatorUIElement(role: "Button", label: "Back / Home", identifier: "nav.back", x: 0.0125, y: 0.5, w: 0.25, h: 0.1, enabled: true),
             SimulatorUIElement(role: "TextField", value: "héllo \"x\"", x: 0, y: 0, w: 1, h: 1, enabled: false),
-        ]))
-        #expect(try SimulatorService.uiTree(from: UITreeSnapshot(width: 1, height: 2, elements: []).result).elements.isEmpty)
+        ], app: "My App"))
+        let bare = try SimulatorService.uiTree(from: UITreeSnapshot(width: 1, height: 2, elements: []).result)
+        #expect(bare.elements.isEmpty && bare.app == nil)
     }
 
     /// `text` (#291): every text/keys pair the daemon accepts is one the worker accepts, in the daemon's argument shape.

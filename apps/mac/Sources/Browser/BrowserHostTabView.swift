@@ -26,7 +26,7 @@ struct BrowserHostTabView: View {
     /// collapses the split.
     private var showsInspector: Bool { BrowserInspectorCommand.isOpen(session.browserTabs?.first { $0.id == tabID }) }
 
-    private var notes: BrowserNotesModel { scene.notesModel(for: BrowserTabKey(session: session.id, tab: tabID), store: host.store) }
+    private var notes: TabNotesModel { scene.notesModel(for: BrowserTabKey(session: session.id, tab: tabID), store: host.store) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -43,7 +43,7 @@ struct BrowserHostTabView: View {
                             linkItems: { [id = session.id, host, scene] link in
                                 WorkItemActions(host: host, scene: scene, session: id).linkItems(for: link)
                             },
-                            notes: notes.isActive ? BrowserNotesInput(model: notes) { notesFocus.message += 1 } : nil,
+                            notes: notes.isActive ? PageNotesInput(model: notes) { notesFocus.message += 1 } : nil,
                             focusRequests: notesFocus.page)
                         .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { pageSize = $0 })
                         BrowserHostOverlay(model: model) { BrowserHostToolbar.reload(tabID, host: host, scene: scene) }
@@ -138,7 +138,7 @@ struct BrowserHostToolbar: View {
         }
     }
 
-    private var notes: BrowserNotesModel { scene.notesModel(for: BrowserTabKey(session: session.id, tab: tabID), store: host.store) }
+    private var notes: TabNotesModel { scene.notesModel(for: BrowserTabKey(session: session.id, tab: tabID), store: host.store) }
     /// Nil: this host's daemon keeps no page notes.
     private var notesOffer: PageNotesOffer? {
         PageNotesOffer(tab: tab, isSupported: host.store.supportsBrowserNotes, isActive: notes.isActive)
@@ -205,7 +205,7 @@ struct BrowserHostToolbar: View {
                     Self.open(url, tabID: tabID, host: host, scene: scene)
                 }
             }
-            if let notesOffer { BrowserNotesButton(model: notes, tab: tab, offer: notesOffer) }
+            if let notesOffer { PageNotesButton(model: notes, count: tab?.noteCount ?? 0, offer: notesOffer, id: "browser-notes-button") }
             Button("Open in Default Browser", systemImage: "safari") { openExternally() }
                 .disabled(externalURL == nil)
                 .accessibilityIdentifier("browser-open-external")

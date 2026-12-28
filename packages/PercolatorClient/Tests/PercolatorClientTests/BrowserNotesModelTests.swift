@@ -136,6 +136,13 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
     }
 }
 
+extension TabNotesModel {
+    /// `candidate` and `pins` of a page.
+    var element: PageElement? { candidate.flatMap(Self.element) }
+    var elements: [String: PageElement] { pins.compactMapValues(Self.element) }
+    private static func element(_ target: PromptNoteTarget) -> PageElement? { if case .element(let element) = target { element } else { nil } }
+}
+
 @MainActor @Suite(.timeLimit(.minutes(1))) struct BrowserNotesModelTests {
     static let tab = BrowserTabID(host: Fixtures.host, local: "b")
     static func agent(_ name: String) -> AgentID { AgentID(host: Fixtures.host, local: name) }
@@ -150,7 +157,7 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
             view: PageView(url: url, width: 1000, height: 500, scrollX: 0, scrollY: 0))
     }
 
-    private func fixture(_ notes: [PromptNote] = [], agents: [String] = ["a1"]) -> (FakeBrowserNotesSource, BrowserNotesModel, ManualClock) {
+    private func fixture(_ notes: [PromptNote] = [], agents: [String] = ["a1"]) -> (FakeBrowserNotesSource, TabNotesModel, ManualClock) {
         let source = FakeBrowserNotesSource()
         var session = Fixtures.session("main", in: Fixtures.project())
         session.agents = agents.map { Agent(id: Self.agent($0), conversationID: nil, previousConversationIDs: []) }
@@ -158,12 +165,12 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         source.sessions[session.id] = session
         source.stored = notes
         let clock = ManualClock()
-        let model = BrowserNotesModel(key: BrowserTabKey(session: session.id, tab: Self.tab), source: source, clock: clock)
+        let model = TabNotesModel(key: BrowserTabKey(session: session.id, tab: Self.tab), source: source, clock: clock)
         return (source, model, clock)
     }
 
     /// Turned on and shown, with its notes loaded.
-    private func open(_ notes: [PromptNote] = [], agents: [String] = ["a1"]) async -> (FakeBrowserNotesSource, BrowserNotesModel, ManualClock) {
+    private func open(_ notes: [PromptNote] = [], agents: [String] = ["a1"]) async -> (FakeBrowserNotesSource, TabNotesModel, ManualClock) {
         let made = fixture(notes, agents: agents)
         made.1.setShown(true)
         made.1.activate()
@@ -194,7 +201,7 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         model.setShown(false)
         #expect(await waitFor { clock.sleeperCount == 0 })
         #expect(model.isActive)
-        #expect(model.candidate == nil)
+        #expect(model.element == nil)
     }
 
     /// Dragged to another region, the tab's new view appears before the old one goes.
@@ -250,7 +257,7 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         #expect(source.hovers.count == 1)
         source.holds = []
         source.release("hover")
-        #expect(await waitFor { model.candidate?.x == 0.3 })
+        #expect(await waitFor { model.element?.x == 0.3 })
         #expect(source.hovers.compactMap(\.x) == [0.1, 0.3])
     }
 
@@ -259,13 +266,13 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         let (source, model, _) = await open()
         source.find = { _ in Self.element("e") }
         model.pointerMoved(to: CGPoint(x: 0.1, y: 0.5))
-        #expect(await waitFor { model.candidate != nil })
+        #expect(await waitFor { model.element != nil })
         source.supersedesHover = true
         model.pointerMoved(to: CGPoint(x: 0.5, y: 0.5))
         #expect(await waitFor { source.hovers.count == 2 })
         await drain()
         #expect(source.hovers.count == 2)
-        #expect(model.candidate == Self.element("e"))
+        #expect(model.element == Self.element("e"))
     }
 
     @Test func aPointerThatLeavesClearsTheHighlightAlsoForAnAnswerOnItsWay() async {
@@ -277,7 +284,7 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         model.pointerMoved(to: nil)
         source.release("hover")
         await drain()
-        #expect(model.candidate == nil)
+        #expect(model.element == nil)
     }
 
     // MARK: Parent and child
@@ -292,16 +299,16 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
             }
         }
         model.pointerMoved(to: CGPoint(x: 0.4, y: 0.6))
-        #expect(await waitFor { model.candidate?.label == "e" })
+        #expect(await waitFor { model.element?.label == "e" })
         model.move(.parent)
-        #expect(await waitFor { model.candidate?.label == "parent" })
+        #expect(await waitFor { model.element?.label == "parent" })
         model.move(.parent)
         let asked = source.lookups.count
         #expect(await waitFor { source.lookups.filter { $0.query.move == .parent }.count == 2 && source.lookups.count >= asked })
         await drain()
-        #expect(model.candidate?.label == "parent")
+        #expect(model.element?.label == "parent")
         model.move(.child)
-        #expect(await waitFor { model.candidate?.label == "child" })
+        #expect(await waitFor { model.element?.label == "child" })
         #expect(source.lookups.last { $0.query.move == .child }?.query == PageElementQuery(x: 0.4, y: 0.6, selector: ["#parent"], move: .child))
     }
 
@@ -310,21 +317,21 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         let (source, model, _) = await open()
         source.find = { $0.move == .parent ? Self.element("parent") : Self.element("e") }
         model.pointerMoved(to: CGPoint(x: 0.4, y: 0.6))
-        #expect(await waitFor { model.candidate?.label == "e" })
+        #expect(await waitFor { model.element?.label == "e" })
         model.move(.parent)
-        #expect(await waitFor { model.candidate?.label == "parent" })
+        #expect(await waitFor { model.element?.label == "parent" })
         model.pointerMoved(to: CGPoint(x: 0.41, y: 0.6))
         await drain()
-        #expect(model.candidate?.label == "parent")
+        #expect(model.element?.label == "parent")
         model.pointerMoved(to: CGPoint(x: 0.5, y: 0.6))
-        #expect(await waitFor { model.candidate?.label == "e" })
+        #expect(await waitFor { model.element?.label == "e" })
     }
 
     @Test func theKeysAloneStartAtTheCentre() async {
         let (source, model, _) = await open()
         source.find = { _ in Self.element("e") }
         model.move(.child)
-        #expect(await waitFor { model.candidate?.label == "e" })
+        #expect(await waitFor { model.element?.label == "e" })
         #expect(source.lookups.last?.query == PageElementQuery(x: 0.5, y: 0.5))
         model.addCandidate()
         #expect(await waitFor { model.editing?.id == "n1" })
@@ -337,24 +344,24 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         let (source, model, _) = await open()
         source.find = { _ in Self.element("e") }
         model.tap(at: CGPoint(x: 0.4, y: 0.6))
-        #expect(await waitFor { model.isTapped && model.candidate?.label == "e" })
+        #expect(await waitFor { model.isTapped && model.element?.label == "e" })
         #expect(source.adds.isEmpty)
         model.tap(at: CGPoint(x: 0.42, y: 0.6))
         #expect(await waitFor { model.editing?.id == "n1" })
         #expect(source.adds.map(\.query) == [PageElementQuery(selector: ["#e"])])
-        #expect(!model.isTapped && model.candidate == nil, "no pointer keeps it highlighted")
+        #expect(!model.isTapped && model.element == nil, "no pointer keeps it highlighted")
     }
 
     @Test func aTapElsewhereTakesThatElementInstead() async {
         let (source, model, _) = await open()
         source.find = { ($0.x ?? 0) < 0.5 ? Self.element("left") : Self.element("right") }
         model.tap(at: CGPoint(x: 0.4, y: 0.6))
-        #expect(await waitFor { model.candidate?.label == "left" })
+        #expect(await waitFor { model.element?.label == "left" })
         model.tap(at: CGPoint(x: 0.6, y: 0.6))
-        #expect(await waitFor { model.candidate?.label == "right" })
+        #expect(await waitFor { model.element?.label == "right" })
         source.find = { _ in nil }
         model.tap(at: CGPoint(x: 0.9, y: 0.9))
-        #expect(await waitFor { model.candidate == nil })
+        #expect(await waitFor { model.element == nil })
         #expect(source.adds.isEmpty && !model.isTapped)
     }
 
@@ -368,12 +375,12 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         model.tap(at: CGPoint(x: 0.4, y: 0.6))
         #expect(await waitFor { model.isTapped })
         model.move(.parent)
-        #expect(await waitFor { model.candidate?.label == "parent" })
+        #expect(await waitFor { model.element?.label == "parent" })
         model.tap(at: CGPoint(x: 0.6, y: 0.6))
-        #expect(await waitFor { model.candidate?.label == "right" })
+        #expect(await waitFor { model.element?.label == "right" })
         #expect(source.adds.isEmpty)
         model.move(.parent)
-        #expect(await waitFor { model.candidate?.label == "parent" })
+        #expect(await waitFor { model.element?.label == "parent" })
         model.tap(at: CGPoint(x: 0.6, y: 0.6))
         #expect(await waitFor { source.adds.count == 1 })
         #expect(source.adds.map(\.query) == [PageElementQuery(selector: ["#parent"])])
@@ -388,9 +395,9 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         #expect(await waitFor { source.lookups.count == 2 })
         source.holds = []
         source.release("lookup")
-        #expect(await waitFor { model.candidate?.label == "right" })
+        #expect(await waitFor { model.element?.label == "right" })
         await drain()
-        #expect(model.candidate?.label == "right" && source.adds.isEmpty)
+        #expect(model.element?.label == "right" && source.adds.isEmpty)
     }
 
     /// A quick double tap over a slow link: the second one comes before the first's answer.
@@ -420,8 +427,8 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         model.tap(at: CGPoint(x: 0.2, y: 0.75))
         #expect(await waitFor { model.isTapped })
         source.find = { _ in Self.element("e", y: 0.25) }
-        model.pageMoved()
-        #expect(await waitFor { model.candidate?.y == 0.25 })
+        model.contentMoved()
+        #expect(await waitFor { model.element?.y == 0.25 })
         model.move(.child)
         #expect(await waitFor { source.lookups.contains { $0.query.move == .child } })
         #expect(source.lookups.last { $0.query.move == .child }?.query == PageElementQuery(x: 0.2, y: 0.5, selector: ["#e"], move: .child))
@@ -432,8 +439,8 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         source.find = { _ in Self.element("e", selector: []) }
         model.tap(at: CGPoint(x: 0.2, y: 0.15))
         #expect(await waitFor { model.isTapped })
-        model.pageMoved()
-        #expect(await waitFor { model.candidate == nil })
+        model.contentMoved()
+        #expect(await waitFor { model.element == nil })
         model.tap(at: CGPoint(x: 0.2, y: 0.15))
         #expect(await waitFor { model.isTapped })
         model.tap(at: CGPoint(x: 0.21, y: 0.15))
@@ -467,7 +474,7 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         model.tap(at: CGPoint(x: 0.4, y: 0.6))
         #expect(await waitFor { model.isTapped })
         model.escape()
-        #expect(model.candidate == nil && model.isActive)
+        #expect(model.element == nil && model.isActive)
         model.escape()
         #expect(!model.isActive)
     }
@@ -481,7 +488,7 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         model.tap(at: CGPoint(x: 0.4, y: 0.6))
         #expect(model.outcome == nil)
         await drain()
-        #expect(model.outcome == nil && model.candidate == nil)
+        #expect(model.outcome == nil && model.element == nil)
     }
 
     /// On an iPad the pointer takes over from a tap as it does from the keys.
@@ -493,7 +500,7 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         model.pointerMoved(to: CGPoint(x: 0.6, y: 0.6))
         #expect(model.isTapped)
         model.pointerMoved(to: CGPoint(x: 0.7, y: 0.6))
-        #expect(await waitFor { model.candidate?.label == "right" })
+        #expect(await waitFor { model.element?.label == "right" })
         #expect(!model.isTapped)
     }
 
@@ -521,7 +528,7 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         #expect(source.adds.map(\.query) == [PageElementQuery(x: 0.4, y: 0.6)])
         #expect(source.adds.map(\.text) == [""])
         #expect(model.notes.map(\.id) == ["n1"])
-        #expect(model.pins["n1"]?.label == "added")
+        #expect(model.elements["n1"]?.label == "added")
         #expect(!model.isAdding)
         source.publish()
         await drain()
@@ -532,9 +539,9 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         let (source, model, _) = await open()
         source.find = { $0.move == .parent ? Self.element("parent") : Self.element("e") }
         model.pointerMoved(to: CGPoint(x: 0.4, y: 0.6))
-        #expect(await waitFor { model.candidate?.label == "e" })
+        #expect(await waitFor { model.element?.label == "e" })
         model.move(.parent)
-        #expect(await waitFor { model.candidate?.label == "parent" })
+        #expect(await waitFor { model.element?.label == "parent" })
         model.click(at: CGPoint(x: 0.405, y: 0.6))
         #expect(await waitFor { source.adds.count == 1 })
         #expect(source.adds.map(\.query) == [PageElementQuery(selector: ["#parent"])])
@@ -703,7 +710,7 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         source.publish()
         #expect(await waitFor { model.editing == nil })
         #expect(model.notes.map(\.id) == ["b"])
-        #expect(model.pins["a"] == nil)
+        #expect(model.elements["a"] == nil)
     }
 
     @Test func removingANoteAlreadyGoneIsNoFailure() async {
@@ -749,29 +756,29 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         source.find = { $0.selector == ["#a"] ? Self.element("a", y: 0.7) : nil }
         model.setShown(true)
         model.activate()
-        #expect(await waitFor { model.pins["a"]?.y == 0.7 })
-        #expect(Set(model.pins.keys) == ["a"])
-        #expect(model.pageNotes.map(\.id) == ["a", "b"])
+        #expect(await waitFor { model.elements["a"]?.y == 0.7 })
+        #expect(Set(model.elements.keys) == ["a"])
+        #expect(model.notesHere.map(\.id) == ["a", "b"])
         #expect(!source.lookups.contains { $0.query.selector == ["#c"] })
         await clockReady(clock)
         source.find = { $0.selector == ["#a"] ? Self.element("a", y: 0.2) : nil }
-        clock.advance(by: BrowserNotesModel.idlePause)
-        #expect(await waitFor { model.pins["a"]?.y == 0.2 })
+        clock.advance(by: TabNotesModel.idlePause)
+        #expect(await waitFor { model.elements["a"]?.y == 0.2 })
     }
 
     /// Scrolling looks again at once, then often, and settles back to the slow pace.
     @Test func aMovingPageIsFollowedClosely() async {
         let (source, model, clock) = await open([Self.note("a")])
         source.find = { _ in Self.element("a", y: 0.3) }
-        model.pageMoved()
-        #expect(await waitFor { model.pins["a"]?.y == 0.3 })
-        for _ in 0..<BrowserNotesModel.movingPasses {
-            await clock.waitForSleeper(dueWithin: BrowserNotesModel.movingPause)
-            clock.advance(by: BrowserNotesModel.movingPause)
+        model.contentMoved()
+        #expect(await waitFor { model.elements["a"]?.y == 0.3 })
+        for _ in 0..<TabNotesModel.movingPasses {
+            await clock.waitForSleeper(dueWithin: TabNotesModel.movingPause)
+            clock.advance(by: TabNotesModel.movingPause)
         }
         await clockReady(clock)
         let asked = source.lookups.count
-        clock.advance(by: BrowserNotesModel.movingPause)
+        clock.advance(by: TabNotesModel.movingPause)
         await drain()
         #expect(source.lookups.count == asked)
     }
@@ -781,14 +788,14 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         source.find = { _ in Self.element("a") }
         model.setShown(true)
         model.activate()
-        #expect(await waitFor { model.pins["a"] != nil })
+        #expect(await waitFor { model.elements["a"] != nil })
         await clockReady(clock)
         source.lookupError = FakeBrowserNotesSource.Failure()
         let asked = source.lookups.count
-        clock.advance(by: BrowserNotesModel.idlePause)
+        clock.advance(by: TabNotesModel.idlePause)
         #expect(await waitFor { source.lookups.count > asked })
         await clockReady(clock)
-        #expect(model.pins["a"] != nil)
+        #expect(model.elements["a"] != nil)
     }
 
     /// An element without a selector can't be asked for: its pin moves with the scroll position.
@@ -797,8 +804,8 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         source.view.scrollY = 100
         model.setShown(true)
         model.activate()
-        #expect(await waitFor { model.pins["a"] != nil })
-        let pin = try #require(model.pins["a"])
+        #expect(await waitFor { model.elements["a"] != nil })
+        let pin = try #require(model.elements["a"])
         #expect(abs(pin.y - 0.3) < 0.0001)
         #expect(pin.isShown)
     }
@@ -809,16 +816,16 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         model.setShown(true)
         model.activate()
         model.pointerMoved(to: CGPoint(x: 0.5, y: 0.5))
-        #expect(await waitFor { model.pins["a"] != nil && model.candidate != nil })
+        #expect(await waitFor { model.elements["a"] != nil && model.element != nil })
         await clockReady(clock)
         source.find = { _ in nil }
         source.updateTab { $0.url = "https://b.test/" }
-        #expect(await waitFor { model.pins.isEmpty && model.candidate == nil })
-        #expect(model.pageNotes.isEmpty)
+        #expect(await waitFor { model.elements.isEmpty && model.element == nil })
+        #expect(model.notesHere.isEmpty)
         #expect(model.notes.map(\.id) == ["a"])
         source.find = { _ in Self.element("a") }
         source.updateTab { $0.url = "https://a.test/#section" }
-        #expect(await waitFor { model.pins["a"] != nil })
+        #expect(await waitFor { model.elements["a"] != nil })
     }
 
     /// Refused, the list says so; without a connection the next one lists again.
@@ -842,13 +849,13 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         let (source, model, _) = await open()
         source.find = { _ in Self.element("a", y: 0.5) }
         model.move(.parent)
-        #expect(await waitFor { model.candidate?.y == 0.5 })
+        #expect(await waitFor { model.element?.y == 0.5 })
         #expect(model.isPicked)
         model.pointerMoved(to: CGPoint(x: 0.9, y: 0.9))
         #expect(model.isPicked && source.hovers.isEmpty)
         source.find = { _ in Self.element("a", y: 0.2) }
-        model.pageMoved()
-        #expect(await waitFor { model.candidate?.y == 0.2 })
+        model.contentMoved()
+        #expect(await waitFor { model.element?.y == 0.2 })
     }
 
     /// An element without a selector is added by the place that found it.
@@ -856,7 +863,7 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         let (source, model, _) = await open()
         source.find = { _ in Self.element("a", selector: []) }
         model.pointerMoved(to: CGPoint(x: 0.5, y: 0.25))
-        #expect(await waitFor { model.candidate != nil })
+        #expect(await waitFor { model.element != nil })
         model.addCandidate()
         #expect(await waitFor { source.adds.map(\.query) == [PageElementQuery(x: 0.5, y: 0.25)] })
     }
@@ -868,18 +875,18 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         model.setShown(true)
         model.activate()
         model.pointerMoved(to: CGPoint(x: 0.5, y: 0.5))
-        #expect(await waitFor { model.pins["a"] != nil && model.candidate != nil })
+        #expect(await waitFor { model.elements["a"] != nil && model.element != nil })
         await clockReady(clock)
         source.holds = ["lookup"]
         let asked = source.lookups.count
-        clock.advance(by: BrowserNotesModel.idlePause)
+        clock.advance(by: TabNotesModel.idlePause)
         #expect(await waitFor { source.lookups.count > asked })
         source.find = { $0.selector == nil ? nil : Self.element("b") }
         source.updateTab { $0.url = "https://b.test/" }
-        #expect(await waitFor { model.pins.isEmpty && model.candidate == nil })
+        #expect(await waitFor { model.elements.isEmpty && model.element == nil })
         source.holds = []
         source.release("lookup")
-        #expect(await waitFor { model.pins["b"] != nil })
+        #expect(await waitFor { model.elements["b"] != nil })
     }
 
     // MARK: Sending

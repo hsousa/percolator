@@ -1,7 +1,7 @@
 import Foundation
 import PercolatorProtocol
 
-/// What a `BrowserNotesModel` asks of its daemon (`DaemonStore`; a fake in tests).
+/// What notes on a page ask of the daemon (`DaemonStore`; a fake in tests).
 @MainActor
 public protocol BrowserNotesSource: AnyObject {
     func session(_ id: SessionID) -> Session?
@@ -56,29 +56,8 @@ extension DaemonStore: BrowserNotesSource {
         try await sendAcceptedNotes(.browserNotesSend(params), tab: params.tabID)
     }
 
-    /// `tab`'s notes, each time they change: only the newest waits. Nothing is replayed (`browserNotes(of:)` after a
-    /// reconnect); ends when its consumer stops iterating.
-    public func browserNotesEvents(for tab: BrowserTabID) -> AsyncStream<BrowserNotes> {
-        let (stream, continuation) = AsyncStream.makeStream(of: BrowserNotes.self, bufferingPolicy: .bufferingNewest(1))
-        let id = UUID()
-        browserNotesStreams[tab, default: [:]][id] = continuation
-        continuation.onTermination = { [weak self] _ in
-            Task { @MainActor in self?.dropBrowserNotesStream(tab, id) }
-        }
-        return stream
-    }
-
-    /// Test seam: live note streams over every tab.
-    var browserNotesStreamCount: Int { browserNotesStreams.values.reduce(0) { $0 + $1.count } }
-
-    func deliverBrowserNotes(_ notes: BrowserNotes) {
-        for stream in (browserNotesStreams[notes.tabID] ?? [:]).values { stream.yield(notes) }
-    }
-
-    private func dropBrowserNotesStream(_ tab: BrowserTabID, _ id: UUID) {
-        browserNotesStreams[tab]?[id] = nil
-        if browserNotesStreams[tab]?.isEmpty == true { browserNotesStreams[tab] = nil }
-    }
+    /// `tab`'s notes, each time they change (`NotesStreams`).
+    public func browserNotesEvents(for tab: BrowserTabID) -> AsyncStream<BrowserNotes> { browserNotesStreams.stream(for: tab) }
 
     private func sendNotes(_ request: Request, tab: BrowserTabID) async throws -> Response {
         try await send(request, holdingTopicOf: browserSession(of: tab))
@@ -86,5 +65,33 @@ extension DaemonStore: BrowserNotesSource {
 
     private func sendAcceptedNotes(_ request: Request, tab: BrowserTabID) async throws {
         guard case .accepted = try await sendNotes(request, tab: tab) else { throw ClientError.unexpectedResponse }
+    }
+}
+
+/// The streams of one kind of tab's notes, by tab: only the newest waits. Nothing is replayed (list again after a reconnect);
+/// one ends when its consumer stops iterating.
+@MainActor
+final class NotesStreams<Tag, Notes: Sendable> {
+    private var streams: [QualifiedID<Tag>: [UUID: AsyncStream<Notes>.Continuation]] = [:]
+
+    var count: Int { streams.values.reduce(0) { $0 + $1.count } }
+
+    func stream(for tab: QualifiedID<Tag>) -> AsyncStream<Notes> {
+        let (stream, continuation) = AsyncStream.makeStream(of: Notes.self, bufferingPolicy: .bufferingNewest(1))
+        let id = UUID()
+        streams[tab, default: [:]][id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { @MainActor in self?.drop(tab, id) }
+        }
+        return stream
+    }
+
+    func deliver(_ notes: Notes, to tab: QualifiedID<Tag>) {
+        for stream in (streams[tab] ?? [:]).values { stream.yield(notes) }
+    }
+
+    private func drop(_ tab: QualifiedID<Tag>, _ id: UUID) {
+        streams[tab]?[id] = nil
+        if streams[tab]?.isEmpty == true { streams[tab] = nil }
     }
 }

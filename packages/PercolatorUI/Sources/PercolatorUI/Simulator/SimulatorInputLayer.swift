@@ -25,6 +25,10 @@ struct SimulatorInputLayer: NSViewRepresentable {
     /// The bottom bar's Pointer is on (#1544): the device's own pointer follows the mouse, which is never a finger.
     var usesPointer = false
     var sendPointer: @MainActor (SimulatorPointerEvent) -> Void = { _ in }
+    /// Notes mode's input while it is on (#1648).
+    var notes: PageNotesInput?
+    /// Each change gives the picture the keys.
+    var focusRequests = 0
 
     init(pixelSize: CGSize, orientationDegrees: Int, isEnabled: Bool, isSettling: Bool = false,
          send: @escaping @MainActor (SimulatorTouch) -> Void,
@@ -59,13 +63,36 @@ struct SimulatorInputLayer: NSViewRepresentable {
         return copy
     }
 
+    /// While `input` is set, pointer and keys pick controls; the device gets scrolling only.
+    func noting(_ input: PageNotesInput?, focusRequests: Int) -> Self {
+        var copy = self
+        copy.notes = input
+        copy.focusRequests = focusRequests
+        return copy
+    }
+
+    func makeCoordinator() -> PageNotesFocusFollower { PageNotesFocusFollower() }
+
     func makeNSView(context: Context) -> SimulatorInputView {
         let view = SimulatorInputView()
+        view.notes = notes
+        context.coordinator.start(at: focusRequests)
         updateNSView(view, context: context)
         return view
     }
 
     func updateNSView(_ view: SimulatorInputView, context: Context) {
+        let entered = view.notes == nil && notes != nil
+        let left = view.notes != nil && notes == nil
+        view.notes = notes
+        let takes = context.coordinator.takes(focusRequests, entered: entered)
+        if takes || left {
+            // After this update: focus changes state other views read.
+            Task { @MainActor [weak view] in
+                guard let view, view.isEnabled, takes || view.keysLieOver else { return }
+                view.window?.makeFirstResponder(view)
+            }
+        }
         view.pixelSize = pixelSize
         view.orientationDegrees = orientationDegrees
         view.pointer.send = sendPointer
@@ -82,7 +109,7 @@ struct SimulatorInputLayer: NSViewRepresentable {
         view.onZoomKey = onZoomKey
     }
 
-    static func dismantleNSView(_ view: SimulatorInputView, coordinator: ()) {
+    static func dismantleNSView(_ view: SimulatorInputView, coordinator: PageNotesFocusFollower) {
         view.liftAll()
     }
 }
@@ -128,6 +155,16 @@ final class SimulatorInputView: NSView {
         }
     }
     var pointer = SimulatorPointerInput()
+    /// Notes mode is on (#1648): clicks, movement and keys are its; what the device still holds is let go first.
+    var notes: PageNotesInput? {
+        willSet { if notes == nil, newValue != nil { liftAll() } }
+        didSet {
+            guard (notes == nil) != (oldValue == nil) else { return }
+            notesPressed = false
+            updatePointer()
+        }
+    }
+    private var notesPressed = false
     private var tracked: (area: NSTrackingArea, view: NSView)?
     /// The mouse is over something drawn on the picture (controls sheet, toast, zoom hint): it is the Mac's there.
     private var isCovered = false {
@@ -158,7 +195,7 @@ final class SimulatorInputView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard tracked == nil, let content = window?.contentView else { return }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self)
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
         content.addTrackingArea(area)
         tracked = (area, content)
     }
@@ -169,7 +206,7 @@ final class SimulatorInputView: NSView {
     }
 
     private func updatePointer() {
-        pointer.isOn = usesPointer && isEnabled
+        pointer.isOn = usesPointer && isEnabled && notes == nil
         window?.invalidateCursorRects(for: self)
     }
 
@@ -181,6 +218,7 @@ final class SimulatorInputView: NSView {
     }
 
     override func resetCursorRects() {
+        if notes != nil, isEnabled { addCursorRect(bounds, cursor: .crosshair) }
         if let pointerRect { addCursorRect(pointerRect, cursor: SimulatorPointerInput.cursor) }
     }
 
@@ -192,13 +230,13 @@ final class SimulatorInputView: NSView {
     }
 
     /// Tracking areas see through what lies above them.
-    private func isCovered(at event: NSEvent) -> Bool {
-        guard let content = window?.contentView else { return false }
-        let point = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
-        return content.hitTest(point) !== self
-    }
+    private func isCovered(at event: NSEvent) -> Bool { !isUncovered(at: event) }
+
+    /// Where notes mode's pointer is on the screen; nil off it or mid-animation.
+    private func notesPoint(_ event: NSEvent) -> CGPoint? { isEnabled && !isSettling ? normalized(event, clamping: false) : nil }
 
     override func keyDown(with event: NSEvent) {
+        if let notes { return notes.keyDown(event.keyCode) }
         switch disposition(for: event) {
         case .send(let actions): sendText(actions)
         case .dropped: break                       // recognized, nothing to forward: no system beep
@@ -218,7 +256,7 @@ final class SimulatorInputView: NSView {
                 return true
             }
             let plain = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command
-            guard plain, isEnabled, window?.firstResponder === self,
+            guard plain, isEnabled, notes == nil, window?.firstResponder === self,
                   event.charactersIgnoringModifiers?.lowercased() == "v" else { return false }
             paste(nil)
             return true
@@ -227,7 +265,7 @@ final class SimulatorInputView: NSView {
     }
 
     @objc func paste(_ sender: Any?) {
-        guard isEnabled else { return }
+        guard isEnabled, notes == nil else { return }
         let actions = SimulatorKeyMapping.pasteActions(pasteboard.string(forType: .string))
         if !actions.isEmpty { sendText(actions) }
     }
@@ -240,6 +278,10 @@ final class SimulatorInputView: NSView {
             panning = convert(event.locationInWindow, from: nil)
             return
         }
+        if notes != nil {
+            notesPressed = notesPoint(event) != nil
+            return
+        }
         if usesPointer {
             return pointer.button(SimulatorPointerEvent.primaryButton, down: true, at: pointerPoint(event))
         }
@@ -249,10 +291,13 @@ final class SimulatorInputView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         // The whole window's movement arrives here.
+        if let notes { return notes.model.pointerMoved(to: isCovered(at: event) ? nil : notesPoint(event)) }
         guard pointer.isOn, normalized(event, clamping: false) != nil else { return }
         isCovered = isCovered(at: event)
         pointer.move(to: pointerPoint(event))
     }
+
+    override func mouseExited(with event: NSEvent) { notes?.model.pointerMoved(to: nil) }
 
     override func rightMouseDown(with event: NSEvent) {
         guard pointer.isOn else { return super.rightMouseDown(with: event) }
@@ -277,6 +322,7 @@ final class SimulatorInputView: NSView {
             onPan(CGSize(width: location.x - last.x, height: location.y - last.y))
             return
         }
+        if let notes { return notes.model.pointerMoved(to: notesPoint(event)) }
         if usesPointer { return pointer.move(to: pointerPoint(event)) }
         guard dragging != nil, let point = normalized(event, clamping: true) else { return }
         emit(.move, at: point)
@@ -285,6 +331,12 @@ final class SimulatorInputView: NSView {
     override func mouseUp(with event: NSEvent) {
         if panning != nil {
             panning = nil
+            return
+        }
+        if let notes {
+            guard notesPressed else { return }
+            notesPressed = false
+            if let point = notesPoint(event) { notes.model.click(at: point) }
             return
         }
         if usesPointer { return pointer.button(SimulatorPointerEvent.primaryButton, down: false, at: pointerPoint(event)) }
@@ -322,6 +374,7 @@ final class SimulatorInputView: NSView {
         let size = hitMap?.screenRect.size
             ?? SimulatorInputMapping.contentRect(viewSize: bounds.size, pixelSize: pixelSize, orientationDegrees: orientationDegrees).size
         scroll.scroll(at: start ?? .zero, delta: delta, contentSize: size, ended: ended).forEach(send)
+        notes?.model.contentMoved()
         if scroll.isActive { armIdle() } else { cancelIdle() }
     }
 

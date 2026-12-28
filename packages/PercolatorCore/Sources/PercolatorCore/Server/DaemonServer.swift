@@ -990,6 +990,8 @@ public final class DaemonServer: @unchecked Sendable {
                             try await send(.failure(refusal), id: id, on: connection)
                             continue
                         }
+                        // As `browser.notes.send` below.
+                        if case .simulatorNotesSend = request, clientKind == .ios { served.activity?.phoneUsed() }
                     case .diffBlob(let params):
                         // #1153: a remote reads a diff card's bytes only once it holds that session's topic.
                         if kind.isRemote, !topics.contains(params.sessionID) {

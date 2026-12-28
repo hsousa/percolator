@@ -27,6 +27,37 @@ struct SimulatorHitMap: Equatable {
         return visible.isNull ? .zero : visible
     }
 
+    var isBent: Bool { (fold?.bend ?? 0) > 0 }
+
+    /// Where a rect of the screen (normalised, displayed orientation) is drawn in the pane: `devicePoint`'s inverse. On a bent
+    /// foldable the box around it on its tilted halves; nil behind the viewer.
+    func drawnRect(of rect: CGRect) -> CGRect? {
+        let corners = [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
+                       CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.maxY)].compactMap(drawnPoint)
+        guard corners.count == 4 else { return nil }
+        let xs = corners.map(\.x).sorted(), ys = corners.map(\.y).sorted()
+        return CGRect(x: xs[0], y: ys[0], width: xs[3] - xs[0], height: ys[3] - ys[0])
+    }
+
+    private func drawnPoint(_ point: CGPoint) -> CGPoint? {
+        let (u, v): (CGFloat, CGFloat) = switch SimulatorInputMapping.quarterTurns(group.degrees) {
+        case 1: (point.y, 1 - point.x)
+        case 2: (1 - point.x, 1 - point.y)
+        case 3: (1 - point.y, point.x)
+        default: (point.x, point.y)
+        }
+        let screen = group.upright.screen
+        var upright = CGPoint(x: screen.minX + u * screen.width, y: screen.minY + v * screen.height)
+        if let fold, fold.bend > 0 {
+            let half = fold.geometry.half(of: upright)
+            let bends = SimulatorFold.bends(fold.bend)
+            let transform = SimulatorFold.transform(fold.geometry, bend: half == .moving ? bends.moving : bends.stationary, half: half)
+            guard let tilted = SimulatorFold.project(upright, transform) else { return nil }
+            upright = tilted
+        }
+        return zoom.apply(group.displayed(CGRect(origin: upright, size: .zero)), area: area).origin
+    }
+
     /// The frame's pressable buttons as drawn in the pane (#1371), each cut to the pane (one zoomed out of it is left
     /// out). None while the inner screen is drawn bent: its halves tilt, so the flat rects would miss the drawn buttons.
     var buttons: [SimulatorFrameLayout.Button] {

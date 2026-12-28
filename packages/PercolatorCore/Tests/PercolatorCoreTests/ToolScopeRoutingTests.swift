@@ -123,6 +123,44 @@ import PercolatorProtocol
         #expect(await rig.f.store.session(rig.mine.id)?.browserTabs == nil)
     }
 
+    /// #1648: the same for a simulator tab, and the agent whose tool opened one.
+    @Test func aSimulatorTabsNotesAndOpenerFollowTheSameRules() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        let persons = try await rig.f.manager.openSimulatorTab(SimulatorOpenTabParams(sessionID: rig.mine.id))
+        guard case .simulatorTab(let agents) = await scoped(rig, .simulatorOpenTab(SimulatorOpenTabParams(sessionID: rig.mine.id))) else {
+            Issue.record("not opened"); return
+        }
+        let tabs = await rig.f.store.session(rig.mine.id)?.simulatorTabs
+        #expect(tabs?.first { $0.id == persons }?.openedBy == nil)
+        #expect(tabs?.first { $0.id == agents }?.openedBy == rig.scope.agentID)
+
+        #expect(await rig.f.store.setSimulatorNoteCount(1, of: agents))
+        let close = Request.layoutApply(LayoutApplyParams(sessionID: rig.mine.id, ops: [.closeTab(.simulator(agents))]))
+        guard case .failure(let error) = await scoped(rig, close) else { Issue.record("closed"); return }
+        #expect(error.code == .invalidRequest && error.message.contains("holds 1 note the person"))
+        guard case .session = await scoped(rig, .layoutApply(LayoutApplyParams(sessionID: rig.mine.id, ops: [.closeTab(.simulator(persons))]))) else {
+            Issue.record("a tab without notes stayed"); return
+        }
+        _ = await rig.handler.handle(close)
+        #expect(await rig.f.store.session(rig.mine.id)?.simulatorTabs == nil)
+    }
+
+    /// #1648: an unverified local caller is no more the person here than on a page.
+    @Test func anUnverifiedCallerReachesNoSimulatorNotes() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        for request in Self.simulatorNotesSamples(rig.mine.id) {
+            let answer = await rig.handler.handle(request, connection: UUID(), isRemote: false, scope: nil, unverified: true)
+            guard case .failure(let error) = answer else { Issue.record("\(request.method) passed"); continue }
+            #expect(error.code == .personRequired, "\(request.method)")
+            guard case .failure(let absent) = await rig.handler.handle(request) else { Issue.record("\(request.method) without simulators"); continue }
+            #expect(absent.code == .simulatorUnavailable, "\(request.method)")
+        }
+        let tab = SimulatorTabID(host: ManagerFixture.host, local: "t")
+        #expect(!rig.scope.admits(.simulatorNotes(SimulatorNotes(sessionID: rig.mine.id, tabID: tab, notes: []))))
+    }
+
     /// #1644: the agent whose tool opened a tab is the one its notes go to; a tab that was there keeps what it had.
     @Test func aToolsNewTabNamesItsAgent() async throws {
         let rig = try await Self.rig()
@@ -307,7 +345,7 @@ import PercolatorProtocol
         let rig = try await Self.rig()
         defer { rig.f.temp.remove() }
         let simulatorSamples = Self.simulatorSamples(rig.mine.id, agent: nil)
-        #expect(simulatorSamples.count == 27)
+        #expect(simulatorSamples.count == 34)
         // Every simulator kind of `samples` is among them (none missed).
         let kinds = Set(Self.samples(rig).filter { $0.method.hasPrefix("simulator.") }.map(Self.kind(of:)))
         #expect(kinds == Set(simulatorSamples.map(Self.kind(of:))))
@@ -642,7 +680,7 @@ import PercolatorProtocol
             .simulatorKeep(SimulatorKeepParams(sessionID: session)),
             .simulatorServices(SimulatorServicesParams(sessionID: session, set: ["icloud": true])),
             .simulatorSetSound(SimulatorSoundParams(sessionID: session, udid: "UDID", on: true)),
-        ]
+        ] + simulatorNotesSamples(session)
     }
 
     /// The `simulator.*` kinds a tool may send for its own session (spec #291); the rest stay denied.
@@ -654,7 +692,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 234
+    static let kindCount = 241
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -675,6 +713,19 @@ import PercolatorProtocol
             .browserInspectorOpen(target), .browserInspectorClose(target),
             .browserGeometry(BrowserGeometryParams(tabID: tab, w: 800, h: 600, surface: .inspector)),
             .browserInput(BrowserInputParams(tabID: tab, args: ["type": "mouse", "phase": "move", "x": "1", "y": "1"], surface: .inspector)),
+        ]
+    }
+
+    /// Every `simulator.notes.*` request once (#1648).
+    static func simulatorNotesSamples(_ session: SessionID, tab local: String = "t") -> [Request] {
+        let tab = SimulatorTabID(host: session.host, local: local)
+        let target = SimulatorNotesTarget(sessionID: session, tabID: tab)
+        return [
+            .simulatorNotesList(target), .simulatorNotesAdd(SimulatorNoteAddParams(sessionID: session, tabID: tab, udid: "UDID", x: 0, y: 0, text: "n")),
+            .simulatorNotesEdit(SimulatorNoteEditParams(sessionID: session, tabID: tab, id: "n", text: "n")),
+            .simulatorNotesRemove(SimulatorNoteTarget(sessionID: session, tabID: tab, id: "n")), .simulatorNotesClear(target),
+            .simulatorNotesSetAgent(SimulatorNoteAgentParams(sessionID: session, tabID: tab, agentID: nil)),
+            .simulatorNotesSend(SimulatorNoteSendParams(sessionID: session, tabID: tab)),
         ]
     }
 
@@ -942,6 +993,13 @@ import PercolatorProtocol
         case .panelChoices: 223
         case .simulatorSetSound: 224
         case .projectOpenWorkspace: 225
+        case .simulatorNotesList: 234
+        case .simulatorNotesAdd: 235
+        case .simulatorNotesEdit: 236
+        case .simulatorNotesRemove: 237
+        case .simulatorNotesClear: 238
+        case .simulatorNotesSetAgent: 239
+        case .simulatorNotesSend: 240
         }
     }
 }

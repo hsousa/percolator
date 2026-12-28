@@ -26,13 +26,14 @@ struct PromptNotesCard: Equatable, Sendable {
 
     /// Notes in a row on the same place.
     struct Section: Equatable, Sendable {
-        /// The page's address, whole; nil: not known.
+        /// The page's address, whole, or the app and its device; nil: not known.
         let address: String?
         var notes: [Note]
+        var isPage = true
 
         /// The address without its scheme and closing slash.
         var title: String? {
-            guard let address else { return nil }
+            guard let address, isPage else { return address }
             var title = address
             for scheme in ["https://", "http://"] where title.hasPrefix(scheme) { title.removeFirst(scheme.count) }
             if title.hasSuffix("/") { title.removeLast() }
@@ -52,14 +53,14 @@ struct PromptNotesCard: Equatable, Sendable {
         message = trimmed.isEmpty ? nil : trimmed
         var sections: [Section] = []
         for (index, note) in sent.notes.enumerated() {
-            let address = note.view.flatMap { $0.url.isEmpty ? nil : $0.url }
+            let address = note.view.flatMap { $0.url.isEmpty ? nil : $0.url } ?? Self.place(of: note)
             let shown = Note(
                 number: index + 1, text: note.text.trimmingBlankLines, name: Self.name(of: note.target),
                 picture: note.image.flatMap { pictures.contains($0) ? $0 : nil }, details: Self.details(of: note.target))
             if let last = sections.indices.last, sections[last].address == address {
                 sections[last].notes.append(shown)
             } else {
-                sections.append(Section(address: address, notes: [shown]))
+                sections.append(Section(address: address, notes: [shown], isPage: note.view != nil))
             }
         }
         self.sections = sections
@@ -93,28 +94,70 @@ struct PromptNotesCard: Equatable, Sendable {
         return (["\(note.number)."] + words).joined(separator: " ")
     }
 
+    /// "Shop · iPhone 17 Pro".
+    private static func place(of note: PromptNote) -> String? {
+        guard case .control(let control) = note.target else { return nil }
+        let names = [control.app, note.screen?.name ?? ""].map(DeviceName.cleaned).filter { !$0.isEmpty }
+        return names.isEmpty ? nil : names.joined(separator: " · ")
+    }
+
     // MARK: Element names
 
     static func name(of target: PromptNoteTarget) -> String? {
-        guard case .element(let element) = target else { return nil }
+        switch target {
+        case .element(let element): name(of: element)
+        case .control(let control): name(of: control)
+        case .unknown: nil
+        }
+    }
+
+    private static func name(of control: AppControl) -> String {
+        if control.isSpot { return String(localized: "Spot on the screen", bundle: #bundle) }
+        let label = DeviceName.cleaned(control.label)
+        return named(DeviceName.cleaned(control.role), label.isEmpty ? DeviceName.cleaned(control.identifier) : label)
+            ?? String(localized: "Control", bundle: #bundle)
+    }
+
+    private static func name(of element: PageElement) -> String {
         if element.isForeignFrame { return String(localized: "Frame of another site", bundle: #bundle) }
         let role = DeviceName.cleaned(element.role), tag = DeviceName.cleaned(element.tag)
         // A role is a word ("button"); without one the tag as written ("div").
         let kind = role.isEmpty ? tag : role.prefix(1).uppercased() + role.dropFirst()
         let label = DeviceName.cleaned(element.label)
         let words = label.isEmpty ? DeviceName.cleaned(element.text) : label
-        guard !words.isEmpty else { return kind.isEmpty ? String(localized: "Element", bundle: #bundle) : kind }
+        return named(String(kind), words) ?? String(localized: "Element", bundle: #bundle)
+    }
+
+    /// "Button “Sign up”"; nil: nothing is known.
+    private static func named(_ kind: String, _ words: String) -> String? {
+        guard !words.isEmpty else { return kind.isEmpty ? nil : kind }
         let quoted = "“" + words.prefix(maxNameWords) + (words.count > maxNameWords ? "…" : "") + "”"
         return kind.isEmpty ? quoted : "\(kind) \(quoted)"
     }
 
     private static func details(of target: PromptNoteTarget) -> [Detail] {
-        guard case .element(let element) = target else { return [] }
-        return [
+        let details = switch target {
+        case .element(let element): details(of: element)
+        case .control(let control): details(of: control)
+        case .unknown: [Detail]()
+        }
+        return details.filter { !$0.text.isEmpty }
+    }
+
+    private static func details(of control: AppControl) -> [Detail] {
+        [
+            Detail(name: String(localized: "Type", bundle: #bundle), text: control.role),
+            Detail(name: String(localized: "Label", bundle: #bundle), text: control.label),
+            Detail(name: String(localized: "Identifier", bundle: #bundle), text: control.identifier),
+        ]
+    }
+
+    private static func details(of element: PageElement) -> [Detail] {
+        [
             Detail(name: String(localized: "Selector", bundle: #bundle), text: element.selector.joined(separator: " >>> ")),
             Detail(name: String(localized: "HTML", bundle: #bundle), text: element.html),
             Detail(name: String(localized: "Styles", bundle: #bundle), text: element.styles.joined(separator: "; ")),
-        ].filter { !$0.text.isEmpty }
+        ]
     }
 }
 

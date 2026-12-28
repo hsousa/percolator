@@ -81,7 +81,7 @@ public final class WorkspaceViewState {
 @MainActor
 public final class SceneViewMemory {
     public let surfaces = AgentSurfaceStates()
-    /// Notes mode per browser tab (#1647).
+    /// Notes mode per browser (#1647) and simulator tab (#1648).
     public let notes = PageNotesModels()
     private var workspaces: [SessionID: WorkspaceViewState] = [:]
     private var host: HostRef?
@@ -197,7 +197,7 @@ public final class SceneViewMemory {
         let agents = Set(sessions.flatMap(\.ownedAgents).map(\.id))
         surfaces.retain(agents: agents)
         tasksModels = tasksModels.filter { agents.contains($0.key) }
-        notes.retain(tabs: Set(sessions.flatMap { $0.browserTabs ?? [] }.map(\.id)))
+        notes.retain(sessions: sessions)
         let tabs = Set(sessions.flatMap { $0.previewTabs ?? [] }.map(\.id))
         pendingEditorReveals = pendingEditorReveals.filter { tabs.contains($0.key) }
     }

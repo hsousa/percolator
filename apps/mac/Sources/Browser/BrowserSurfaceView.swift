@@ -34,7 +34,7 @@ final class BrowserSurfaceView: NSView {
     var onFocus: (@MainActor () -> Void)?
     var onHistory: (@MainActor (BrowserHistoryStep) -> Void)?
     /// Notes mode is on (#1646): pointer and keys pick elements, the page gets scrolling and zooming only.
-    var notes: BrowserNotesInput? {
+    var notes: PageNotesInput? {
         willSet { if notes == nil, newValue != nil { letGoOfPage() } }
         didSet {
             guard (notes == nil) != (oldValue == nil) else { return }
@@ -325,7 +325,7 @@ final class BrowserSurfaceView: NSView {
 
     /// A left click adds a note where it ends; other buttons do nothing.
     private func notesMouse(
-        _ event: NSEvent, _ phase: BrowserHostInput.MousePhase, _ button: BrowserHostInput.MouseButton, at point: NSPoint, _ notes: BrowserNotesModel
+        _ event: NSEvent, _ phase: BrowserHostInput.MousePhase, _ button: BrowserHostInput.MouseButton, at point: NSPoint, _ notes: TabNotesModel
     ) {
         guard button == .left, bounds.width > 0, bounds.height > 0 else { return }
         let place = CGPoint(x: point.x / bounds.width, y: 1 - point.y / bounds.height)
@@ -390,7 +390,7 @@ final class BrowserSurfaceView: NSView {
             phase: event.phase, momentum: event.momentumPhase, flags: event.modifierFlags
         ) else { return }
         model.send(input)
-        notes?.model.pageMoved()
+        notes?.model.contentMoved()
     }
 
     override func magnify(with event: NSEvent) {
@@ -399,7 +399,7 @@ final class BrowserSurfaceView: NSView {
             at: point, in: bounds.size, magnification: event.magnification, phase: event.phase, flags: event.modifierFlags
         ) else { return }
         model.send(input)
-        notes?.model.pageMoved()
+        notes?.model.contentMoved()
     }
 
     // MARK: Keys
@@ -546,7 +546,7 @@ struct BrowserSurfaceHost: NSViewRepresentable {
     /// The app's own rows for a link's menu (#1617); nil (the inspector) adds none.
     var linkItems: (@MainActor (String) -> [BrowserLinkMenuItem])?
     /// Notes mode's input while it is on (#1646).
-    var notes: BrowserNotesInput?
+    var notes: PageNotesInput?
     /// Each change gives the page the keys.
     var focusRequests = 0
 

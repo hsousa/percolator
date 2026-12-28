@@ -65,6 +65,17 @@ import Testing
         #expect(TabCloseConfirmation(closing: .browser(tab), in: session)?.message.contains("3 notes") == true)
     }
 
+    /// #1648
+    @Test func aSimulatorTabAsksOnlyWithUnsentNotes() throws {
+        let tab = SimulatorTabID(host: Self.host, local: "d")
+        var session = Self.session()
+        session.simulatorTabs = [SimulatorTab(id: tab, udid: "u")]
+        #expect(TabCloseConfirmation(closing: .simulator(tab), in: session) == nil)
+        session.simulatorTabs?[0].noteCount = 1
+        let one = try #require(TabCloseConfirmation(closing: .simulator(tab), in: session))
+        #expect(one.title == "Close “Simulator”?" && one.confirmLabel == "Delete Notes and Close")
+    }
+
     @Test func itSaysWhatStopsAndNamesTheAgentAmongOthers() {
         var session = Self.session()
         let alone = TabCloseConfirmation(stopping: Self.agent, in: session)

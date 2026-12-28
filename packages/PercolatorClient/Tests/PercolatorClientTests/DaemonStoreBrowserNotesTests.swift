@@ -38,10 +38,10 @@ import PercolatorProtocol
     @Test func anEndedStreamIsDropped() async {
         let (store, _, _) = await connected()
         let task = Task { for await _ in store.browserNotesEvents(for: Self.tab) {} }
-        #expect(await waitFor { store.browserNotesStreamCount == 1 })
+        #expect(await waitFor { store.browserNotesStreams.count == 1 })
         task.cancel()
         await task.value
-        #expect(await waitFor { store.browserNotesStreamCount == 0 })
+        #expect(await waitFor { store.browserNotesStreams.count == 0 })
         await store.stop()
     }
 

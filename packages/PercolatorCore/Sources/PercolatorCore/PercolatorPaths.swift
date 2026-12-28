@@ -26,8 +26,10 @@ public struct PercolatorPaths: Sendable, Equatable {
     public var worktreeTrashRoot: URL { root.appending(path: "worktree-trash", directoryHint: .isDirectory) }
     /// The merge queue's own worktrees and run logs (#1590, ADR 0061), one folder per project.
     public var mergeQueueRoot: URL { root.appending(path: "merge-queue", directoryHint: .isDirectory) }
-    /// Pictures of unsent page notes (#1644), one folder per browser tab (`BrowserNotesStore`).
+    /// Pictures of unsent page notes (#1644), one folder per browser tab (`TabNotesStore`).
     public var browserNotesRoot: URL { root.appending(path: "browser-notes", directoryHint: .isDirectory) }
+    /// The same for simulator tabs (#1648).
+    public var simulatorNotesRoot: URL { root.appending(path: "simulator-notes", directoryHint: .isDirectory) }
     public var accountsRoot: URL { root.appending(path: "accounts", directoryHint: .isDirectory) }
     /// The daemon database (ADR 0026); its WAL companions sit beside it.
     public var databaseFile: URL { root.appending(path: "daemon.sqlite") }

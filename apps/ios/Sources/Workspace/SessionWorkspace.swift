@@ -254,6 +254,9 @@ struct SessionWorkspace: View {
             if let scope, scope.store === host.store {
                 SimulatorTab(tabID: id, session: session, scope: scope, drafts: drafts, scene: $scene,
                              fullScreen: fullScreen(.simulator(id)),
+                             notes: memory.notes.model(for: PercolatorClient.SimulatorTabKey(session: session.id, tab: id), store: host.store),
+                             lastViewed: memory.notes.lastViewedAgent(in: session, selection: scene.selection(in: session)),
+                             showAgent: { agent in Task { await actions.openAgentTab(agent) } },
                              revealAgent: { agent in actions.show(.agent(agent)) })
                     .id(SimulatorTabKey(scope: ObjectIdentifier(scope), tab: id))
                     .paneBarSurface(.simulator(id))

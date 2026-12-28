@@ -3,11 +3,12 @@ import Foundation
 import Observation
 import PercolatorProtocol
 
-/// Notes mode of one browser tab in one window (#1646): the element under the pointer or taken by a tap, the tab's notes with where their
-/// elements are now, the open editor and the message. Points are fractions of the page's view (`PageElement`). Follows the
+/// Notes mode of one tab in one window (#1646), on a page or on an app in a simulator (#1648): the element under the pointer
+/// or taken by a tap, the tab's notes with where their elements are now, the open editor and the message. What is particular
+/// to a page or an app is its `NotesTab`'s. Points are fractions of what the tab shows (`PageElement`, `AppControl`). Follows the
 /// tab only while the mode is on and its tab shown. The notes are the daemon's; the message is this window's.
 @MainActor @Observable
-public final class BrowserNotesModel {
+public final class TabNotesModel {
     /// The open note editor.
     public struct Editing: Equatable, Sendable {
         public let id: String
@@ -27,18 +28,20 @@ public final class BrowserNotesModel {
     static let idlePause: Duration = .seconds(1)
     static let movingPause: Duration = .milliseconds(50)
     static let movingPasses = 20
+    /// The same for a device: a look reads its whole screen, and its touches wait meanwhile. None before it rests this long.
+    static let restPause: Duration = .milliseconds(200)
+    static let restPasses = 10
     /// How far the pointer moves (of the view) before it takes over from the keys.
     static let pickTolerance = 0.02
     private static let maxPendingMoves = 8
 
-    public let key: BrowserTabKey
     public private(set) var isActive = false
-    /// Every unsent note of the tab, whatever its page.
+    /// Every unsent note of the tab, whatever its page or device.
     public private(set) var notes: [PromptNote] = []
     /// The element a click or Return would add.
-    public private(set) var candidate: PageElement?
-    /// Where the notes of the shown page are now, by note.
-    public private(set) var pins: [String: PageElement] = [:]
+    public private(set) var candidate: PromptNoteTarget?
+    /// Where the notes of the shown page or device are now, by note.
+    public private(set) var pins: [String: PromptNoteTarget] = [:]
     public private(set) var editing: Editing?
     public private(set) var isAdding = false
     public private(set) var isSending = false
@@ -53,7 +56,7 @@ public final class BrowserNotesModel {
     /// Picked here and not in the mirror yet.
     private var pickedAgent: AgentID?
 
-    @ObservationIgnored private let source: any BrowserNotesSource
+    @ObservationIgnored private let source: any NotesTab
     @ObservationIgnored private let topic: SessionTopic?
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private var follow: Follow?
@@ -73,10 +76,12 @@ public final class BrowserNotesModel {
     @ObservationIgnored private var pickSerial = 0
     /// The tap whose element is being looked up.
     @ObservationIgnored private var asked: AskedTap?
-    @ObservationIgnored private var pendingMoves: [PageElementQuery.Move] = []
+    @ObservationIgnored private var pendingMoves: [NoteMove] = []
     @ObservationIgnored private var moveTask: Task<Void, Never>?
 
     @ObservationIgnored private var movingLeft = 0
+    /// It moved during the pause: another one before the next look.
+    @ObservationIgnored private var movedAgain = false
     @ObservationIgnored private var pinPause: Task<Void, Never>?
     /// Something changed since the last look began.
     @ObservationIgnored private var looksAgain = false
@@ -96,7 +101,7 @@ public final class BrowserNotesModel {
         /// Where, moving with the page.
         var point: CGPoint
         /// What was there, whatever `move` made of it since.
-        let element: PageElement
+        let element: PromptNoteTarget
     }
 
     private struct AskedTap {
@@ -112,19 +117,32 @@ public final class BrowserNotesModel {
         let tasks: [Task<Void, Never>]
     }
 
-    public init(
-        key: BrowserTabKey, source: any BrowserNotesSource, topic: SessionTopic? = nil, clock: any Clock<Duration> = ContinuousClock()
-    ) {
-        self.key = key
+    init(source: any NotesTab, topic: SessionTopic?, clock: any Clock<Duration>) {
         self.source = source
         self.topic = topic
         self.clock = clock
     }
 
+    public convenience init(
+        key: BrowserTabKey, source: any BrowserNotesSource, topic: SessionTopic? = nil, clock: any Clock<Duration> = ContinuousClock()
+    ) {
+        self.init(source: BrowserNotesTab(key: key, source: source), topic: topic, clock: clock)
+    }
+
+    public convenience init(
+        key: SimulatorTabKey, source: any SimulatorNotesSource, topic: SessionTopic? = nil, clock: any Clock<Duration> = ContinuousClock()
+    ) {
+        self.init(source: SimulatorNotesTab(key: key, source: source), topic: topic, clock: clock)
+    }
+
     isolated deinit { stopFollowing() }
 
-    private var session: Session? { source.session(key.session) }
-    private var tab: BrowserTab? { session?.browserTabs?.first { $0.id == key.tab } }
+    public var sessionID: SessionID { source.sessionID }
+    /// Whether the notes are on an app in a simulator, not on a page.
+    public var isOnApp: Bool { source.isOnApp }
+
+    private var session: Session? { source.session }
+    private var tab: (any NotedTab)? { source.tab }
 
     // MARK: The mode
 
@@ -169,12 +187,12 @@ public final class BrowserNotesModel {
         guard follow == nil else { return }
         saveFailed()
         let hold = TopicHold(topic)
-        let events = source.browserNotesEvents(for: key.tab)
+        let events = source.changes()
         let source = source
         let links = Observations { @MainActor in source.linkGeneration }
         var link = source.linkGeneration
-        let pages = Observations { @MainActor [weak self] in self?.tab?.url }
-        var page = tab?.url
+        let places = Observations { @MainActor in source.place }
+        var place = source.place
         follow = Follow(hold: hold, tasks: [
             Task { [weak self] in
                 guard !Task.isCancelled else { return }
@@ -183,7 +201,7 @@ public final class BrowserNotesModel {
                 self?.list()
                 for await notes in events {
                     guard let self, !Task.isCancelled else { return }
-                    self.receive(notes.notes)
+                    self.receive(notes)
                 }
             },
             Task { [weak self] in
@@ -196,18 +214,20 @@ public final class BrowserNotesModel {
                 }
             },
             Task { [weak self] in
-                for await url in pages {
+                for await now in places {
                     guard let self, !Task.isCancelled else { return }
-                    guard let url else { return self.deactivate() }
-                    defer { page = url }
-                    if let page, !BrowserURL.isSameDocument(page, url) { self.pageChanged() }
+                    guard let now else { return self.deactivate() }
+                    defer { place = now }
+                    if let place, !source.isSamePlace(place, now) { self.placeChanged() }
                 }
             },
             Task { [weak self] in
                 while !Task.isCancelled {
                     await self?.lookAtPins()
-                    guard !Task.isCancelled, let pause = self?.pauseBeforePins() else { return }
-                    await withTaskCancellationHandler { await pause.value } onCancel: { pause.cancel() }
+                    repeat {
+                        guard !Task.isCancelled, let pause = self?.pauseBeforePins() else { return }
+                        await withTaskCancellationHandler { await pause.value } onCancel: { pause.cancel() }
+                    } while self?.movedAgain == true
                 }
             },
         ])
@@ -221,18 +241,18 @@ public final class BrowserNotesModel {
         pinPause?.cancel()
         pointer = nil
         editorAwaits = nil
-        forgetPage()
+        forgetPlace()
         Task { await follow.hold.leave() }
     }
 
-    private func pageChanged() {
-        forgetPage()
+    private func placeChanged() {
+        forgetPlace()
         hoverWanted = pointer
         pumpHover()
         lookSoon()
     }
 
-    private func forgetPage() {
+    private func forgetPlace() {
         epoch += 1
         endPick()
         candidate = nil
@@ -247,11 +267,11 @@ public final class BrowserNotesModel {
     private func list() {
         listTask?.cancel()
         let version = notesVersion
-        listTask = Task { [weak self, source, key] in
+        listTask = Task { [weak self, source] in
             do {
-                let answer = try await source.browserNotes(of: key.tab)
+                let answer = try await source.list()
                 guard let self, !Task.isCancelled, version == self.notesVersion else { return }
-                self.receive(answer.notes)
+                self.receive(answer)
             } catch let error as ProtocolError {
                 guard let self, !Task.isCancelled else { return }
                 self.outcome = .failed(error)
@@ -304,19 +324,23 @@ public final class BrowserNotesModel {
         guard hoverTask == nil, let point = hoverWanted, follow != nil else { return }
         hoverWanted = nil
         let (epoch, serial) = (epoch, pickSerial)
-        let params = BrowserNoteLookupParams(tabID: key.tab, query: PageElementQuery(x: point.x, y: point.y), hover: true)
         hoverTask = Task { [weak self, source] in
-            let found = try? await source.lookUpPageElement(params)
+            let found = try? await source.find(.point(point), for: .hover)
             guard let self else { return }
             self.hoverTask = nil
-            if let found, found.superseded != true, epoch == self.epoch, serial == self.pickSerial, self.pointer != nil {
-                self.candidate = found.element
+            if let found, !found.isSuperseded, epoch == self.epoch, serial == self.pickSerial, self.pointer != nil {
+                self.show(found.target)
             }
             self.pumpHover()
         }
     }
 
-    private static func isNear(_ a: CGPoint, _ b: CGPoint) -> Bool {
+    /// Only a change wakes the views.
+    private func show(_ target: PromptNoteTarget?) {
+        if candidate != target { candidate = target }
+    }
+
+    static func isNear(_ a: CGPoint, _ b: CGPoint) -> Bool {
         abs(a.x - b.x) <= pickTolerance && abs(a.y - b.y) <= pickTolerance
     }
 
@@ -324,7 +348,7 @@ public final class BrowserNotesModel {
 
     /// Goes to the parent of the highlighted element, or to its child under the pointer (or the tap). Nothing there keeps it; without an
     /// element, the one under the pointer (or in the middle) is taken.
-    public func move(_ move: PageElementQuery.Move) {
+    public func move(_ move: NoteMove) {
         guard follow != nil, pendingMoves.count < Self.maxPendingMoves else { return }
         pendingMoves.append(move)
         pumpMoves()
@@ -334,11 +358,10 @@ public final class BrowserNotesModel {
         guard moveTask == nil, !pendingMoves.isEmpty, follow != nil else { return }
         let move = pendingMoves.removeFirst()
         let aim = tapped?.point ?? pointer
-        var query = PageElementQuery(x: aim?.x ?? 0.5, y: aim?.y ?? 0.5)
-        if let candidate, !candidate.selector.isEmpty {
-            query = PageElementQuery(
-                x: move == .child ? aim.map { Double($0.x) } : nil, y: move == .child ? aim.map { Double($0.y) } : nil,
-                selector: candidate.selector, move: move)
+        let query: NoteQuery = if let candidate, candidate.canBeFound {
+            .move(move, from: candidate, under: aim)
+        } else {
+            .point(aim ?? CGPoint(x: 0.5, y: 0.5))
         }
         if !isPicked {
             isPicked = true
@@ -347,13 +370,12 @@ public final class BrowserNotesModel {
             hoverWanted = nil
         }
         let (epoch, serial) = (epoch, pickSerial)
-        let params = BrowserNoteLookupParams(tabID: key.tab, query: query)
         moveTask = Task { [weak self, source] in
-            let found = try? await source.lookUpPageElement(params)
+            let found = try? await source.find(query, for: .keys)
             guard let self else { return }
             self.moveTask = nil
             if epoch == self.epoch, serial == self.pickSerial {
-                if let element = found?.element { self.candidate = element }
+                if let target = found?.target { self.candidate = target }
                 if self.candidate == nil { self.endPick() }
             }
             self.pumpMoves()
@@ -389,7 +411,7 @@ public final class BrowserNotesModel {
         pickSerial += 1
         let (epoch, serial) = (epoch, pickSerial)
         asked = AskedTap(point: point, serial: serial)
-        let lookup = look(PageElementQuery(x: point.x, y: point.y))
+        let lookup = Task { [source] in try await source.find(.point(point), for: .tap) }
         Task { [weak self] in
             let answer = await lookup.result
             guard let self, epoch == self.epoch, serial == self.pickSerial else { return }
@@ -397,7 +419,7 @@ public final class BrowserNotesModel {
             self.asked = nil
             switch answer {
             case .success(let found):
-                self.tapFound(found.element, at: point)
+                self.tapFound(found.target, at: point)
                 if addsNote, self.isTapped { self.addCandidate() }
             case .failure(let error as ProtocolError) where error.code == .notFound: self.dropPick()
             case .failure(let error): self.outcome = .failed(error)
@@ -405,9 +427,9 @@ public final class BrowserNotesModel {
         }
     }
 
-    private func tapFound(_ element: PageElement?, at point: CGPoint) {
+    private func tapFound(_ element: PromptNoteTarget?, at point: CGPoint) {
         guard let element else { return dropPick() }
-        if let tapped, let candidate, Self.isSame(element, tapped.element) || Self.isSame(element, candidate) { return addCandidate() }
+        if let tapped, let candidate, element.isSame(as: tapped.element) || element.isSame(as: candidate) { return addCandidate() }
         isPicked = true
         pickOrigin = nil
         candidate = element
@@ -421,12 +443,6 @@ public final class BrowserNotesModel {
         candidate = nil
     }
 
-    private static func isSame(_ a: PageElement, _ b: PageElement) -> Bool {
-        guard a.selector.isEmpty, b.selector.isEmpty else { return a.selector == b.selector }
-        return a.tag == b.tag && isNear(CGPoint(x: a.x, y: a.y), CGPoint(x: b.x, y: b.y))
-            && isNear(CGPoint(x: a.width, y: a.height), CGPoint(x: b.width, y: b.height))
-    }
-
     // MARK: Adding
 
     /// Adds a note to the element at `point`, or to the one picked with the keys while the pointer stayed (never what a
@@ -434,24 +450,24 @@ public final class BrowserNotesModel {
     public func click(at point: CGPoint) {
         guard follow != nil else { return }
         pointer = point
-        if isPicked, tapped == nil, pickOrigin.map({ Self.isNear($0, point) }) ?? true, let picked = candidate?.selector, !picked.isEmpty {
-            add(PageElementQuery(selector: picked))
+        if isPicked, tapped == nil, pickOrigin.map({ Self.isNear($0, point) }) ?? true, let candidate, candidate.canBeFound {
+            add(.found(candidate))
         } else {
-            add(PageElementQuery(x: point.x, y: point.y))
+            add(.point(point))
         }
     }
 
     /// Return: adds a note to the highlighted element.
     public func addCandidate() {
         guard follow != nil, let candidate else { return }
-        if !candidate.selector.isEmpty {
-            add(PageElementQuery(selector: candidate.selector))
+        if candidate.canBeFound {
+            add(.found(candidate))
         } else if let place = tapped?.point ?? pointer {
-            add(PageElementQuery(x: place.x, y: place.y))
+            add(.point(place))
         }
     }
 
-    private func add(_ query: PageElementQuery) {
+    private func add(_ query: NoteQuery) {
         guard !isAdding, !isSending else { return }
         closeEditor()
         guard notes.count < PromptNotes.maxNotes else {
@@ -461,17 +477,17 @@ public final class BrowserNotesModel {
         outcome = nil
         isAdding = true
         let (epoch, version) = (epoch, notesVersion)
-        Task { [weak self, source, key] in
+        Task { [weak self, source] in
             do {
-                let note = try await source.addBrowserNote(BrowserNoteAddParams(tabID: key.tab, query: query, text: ""))
+                let note = try await source.add(query)
                 guard let self else { return }
                 self.isAdding = false
                 guard self.follow != nil else { return }
-                if epoch == self.epoch, case .element(let element) = note.target {
+                if epoch == self.epoch, note.target.frame != nil {
                     // No pointer is over it: nothing stays highlighted.
                     if self.tapped != nil { self.candidate = nil }
                     self.endPick()
-                    self.pins[note.id] = element
+                    self.pins[note.id] = note.target
                 }
                 self.editorAwaits = note.id
                 // The daemon publishes the note before it answers: after any event, only an event may bring it.
@@ -533,7 +549,7 @@ public final class BrowserNotesModel {
     private func save(_ id: String) async throws {
         guard let text = unsaved[id] else { return }
         do {
-            try await source.editBrowserNote(BrowserNoteEditParams(tabID: key.tab, id: id, text: text))
+            try await source.edit(id, text: text)
         } catch let error as ProtocolError where error.code == .notFound {
         } catch {
             failedSaves.insert(id)
@@ -564,7 +580,7 @@ public final class BrowserNotesModel {
         failedSaves.remove(id)
         write { model in
             do {
-                try await model.source.removeBrowserNote(BrowserNoteTarget(tabID: model.key.tab, id: id))
+                try await model.source.remove(id)
             } catch let error as ProtocolError where error.code == .notFound {
                 model.list()
             }
@@ -572,7 +588,7 @@ public final class BrowserNotesModel {
     }
 
     private func write(
-        _ change: @escaping @MainActor (BrowserNotesModel) async throws -> Void, failed: @escaping @MainActor (BrowserNotesModel) -> Void = { _ in }
+        _ change: @escaping @MainActor (TabNotesModel) async throws -> Void, failed: @escaping @MainActor (TabNotesModel) -> Void = { _ in }
     ) {
         let previous = writes
         // Holds the model: a text typed last is saved also when its window closes.
@@ -609,7 +625,7 @@ public final class BrowserNotesModel {
         write { model in
             defer { if model.pickedAgent == agent { model.pickedAgent = nil } }
             do {
-                try await model.source.setBrowserNotesAgent(BrowserNoteAgentParams(tabID: model.key.tab, agentID: agent))
+                try await model.source.setAgent(agent)
                 model.agentFailure = nil
             } catch {
                 model.agentFailure = error
@@ -638,8 +654,8 @@ public final class BrowserNotesModel {
                     throw ProtocolError(code: .notFound, message: "No agent")
                 }
                 let above = Self.trimmed(text)
-                try await source.sendBrowserNotes(BrowserNoteSendParams(
-                    tabID: key.tab, message: above.isEmpty ? nil : above, lastViewed: session?.recipient(for: lastViewed), delivery: delivery))
+                try await source.send(
+                    message: above.isEmpty ? nil : above, lastViewed: session?.recipient(for: lastViewed), delivery: delivery)
                 if message == text { message = "" }
                 editing = nil
                 deactivate()
@@ -654,17 +670,19 @@ public final class BrowserNotesModel {
 
     // MARK: Pins
 
-    /// The notes taken on the page the tab shows.
-    public var pageNotes: [PromptNote] {
-        guard let url = tab?.url else { return [] }
-        return notes.filter { note in note.view.map { BrowserURL.isSameDocument($0.url, url) } ?? false }
-    }
+    /// The notes taken on the page or device the tab shows.
+    public var notesHere: [PromptNote] { notes.filter(source.isHere) }
 
-    /// The page scrolled or zoomed: its elements are looked up closely until it rests.
-    public func pageMoved() {
+    /// The page or app scrolled, zoomed or turned: its elements are looked up closely until it rests.
+    public func contentMoved() {
         guard follow != nil else { return }
         // Moving already: the next look is a short pause away, however often this is called.
         let wasMoving = movingLeft > 0
+        if source.looksAreLocal {
+            (movedAgain, movingLeft) = (true, Self.restPasses)
+            if !wasMoving { pinPause?.cancel() }
+            return
+        }
         movingLeft = Self.movingPasses
         if !wasMoving { lookSoon() }
     }
@@ -676,8 +694,10 @@ public final class BrowserNotesModel {
     }
 
     private func pauseBeforePins() -> Task<Void, Never> {
+        movedAgain = false
         guard !looksAgain else { return Task {} }
-        let pause = movingLeft > 0 ? Self.movingPause : Self.idlePause
+        let moving = source.looksAreLocal ? Self.restPause : Self.movingPause
+        let pause = movingLeft > 0 ? moving : Self.idlePause
         if movingLeft > 0 { movingLeft -= 1 }
         let task = Task { [clock] in _ = try? await clock.sleep(for: pause) }
         pinPause = task
@@ -687,80 +707,53 @@ public final class BrowserNotesModel {
     private func lookAtPins() async {
         looksAgain = false
         let epoch = epoch
-        lookAtCandidate()
-        let shown = pageNotes
-        let lookups = shown.compactMap { note -> (String, Task<BrowserNoteFound, any Error>)? in
-            guard case .element(let element) = note.target, !element.selector.isEmpty else { return nil }
-            return (note.id, look(PageElementQuery(selector: element.selector)))
+        if !source.looksAreLocal { lookAtCandidate() }
+        for (id, place) in await source.places(of: notesHere) {
+            guard epoch == self.epoch, !Task.isCancelled else { return }
+            // Gone from the page or the screen, until it comes back.
+            setPin(id, notes.contains { $0.id == id } ? place : nil)
         }
-        var view: PageView?
-        for (id, lookup) in lookups {
-            let answer = await lookup.result
-            guard epoch == self.epoch, !Task.isCancelled else { continue }
-            switch answer {
-            case .success(let found):
-                view = found.view ?? view
-                // Gone from the page, until it comes back.
-                setPin(id, notes.contains { $0.id == id } ? found.element : nil)
-            case .failure(let error as ProtocolError) where error.code == .notFound: setPin(id, nil)
-            case .failure: break
-            }
-        }
-        let fixed = shown.filter { if case .element(let element) = $0.target { element.selector.isEmpty } else { false } }
-        guard !fixed.isEmpty else { return }
-        if view == nil { view = try? await look(PageElementQuery(selector: [":root"])).value.view }
-        guard let view, epoch == self.epoch, !Task.isCancelled else { return }
-        for note in fixed where notes.contains(where: { $0.id == note.id }) { setPin(note.id, Self.scrolled(note, to: view)) }
+        if source.looksAreLocal, epoch == self.epoch, !Task.isCancelled { lookAtCandidate() }
     }
 
     /// Only a change wakes the views.
-    private func setPin(_ id: String, _ element: PageElement?) {
+    private func setPin(_ id: String, _ element: PromptNoteTarget?) {
         if pins[id] != element { pins[id] = element }
     }
 
-    /// The highlight follows a moving page too.
+    /// The highlight follows what moves: only while it does when each look is a request.
     private func lookAtCandidate() {
-        guard movingLeft > 0 else { return }
+        let isMoving = movingLeft > 0
+        guard isMoving || source.looksAreLocal else { return }
         if !isPicked {
             hoverWanted = pointer
             pumpHover()
-        } else if let selector = candidate?.selector, !selector.isEmpty {
+        } else if let candidate, candidate.canBeFound {
             let (epoch, serial) = (epoch, pickSerial)
-            let lookup = look(PageElementQuery(selector: selector))
+            let lookup = Task { [source] in try await source.find(.found(candidate), for: .keys) }
             Task { [weak self] in
-                guard let element = try? await lookup.value.element, let self, epoch == self.epoch, serial == self.pickSerial,
-                      let before = self.candidate, before.selector == selector else { return }
-                self.candidate = element
-                self.tapped?.point.x += element.x - before.x
-                self.tapped?.point.y += element.y - before.y
+                guard let found = try? await lookup.value, let self, epoch == self.epoch, serial == self.pickSerial,
+                      self.candidate == candidate else { return }
+                guard let now = found.target else {
+                    if self.source.looksAreLocal { self.dropPick() }
+                    return
+                }
+                guard now != candidate, let before = candidate.frame, let after = now.frame else { return }
+                self.candidate = now
+                self.tapped?.point.x += after.minX - before.minX
+                self.tapped?.point.y += after.minY - before.minY
             }
-        } else if tapped != nil {
+        } else if tapped != nil, isMoving {
             // It can't be found again, and nothing says where it went.
             dropPick()
         }
     }
-
-    private func look(_ query: PageElementQuery) -> Task<BrowserNoteFound, any Error> {
-        let params = BrowserNoteLookupParams(tabID: key.tab, query: query)
-        return Task { [source] in try await source.lookUpPageElement(params) }
-    }
-
-    /// Where a note's element is after scrolling, when it can't be asked for: it moved with the page.
-    private static func scrolled(_ note: PromptNote, to now: PageView) -> PageElement? {
-        guard case .element(var element) = note.target, let then = note.view, now.width > 0, now.height > 0 else { return nil }
-        element.x = (element.x * then.width + then.scrollX - now.scrollX) / now.width
-        element.y = (element.y * then.height + then.scrollY - now.scrollY) / now.height
-        element.width *= then.width / now.width
-        element.height *= then.height / now.height
-        element.isShown = element.x < 1 && element.y < 1 && element.x + element.width > 0 && element.y + element.height > 0
-        return element
-    }
 }
 
 extension Session {
-    /// Who `tab`'s notes go to when sent from a window whose last viewed agent is `lastViewed`: `BrowserTab.noteRecipient`,
+    /// Who `tab`'s notes go to when sent from a window whose last viewed agent is `lastViewed`: `NotedTab.noteRecipient`,
     /// and the default agent for a window that viewed none.
-    public func notesRecipient(of tab: BrowserTab, lastViewed: AgentID?) -> AgentID? {
+    public func notesRecipient(of tab: any NotedTab, lastViewed: AgentID?) -> AgentID? {
         tab.noteRecipient(among: agents, lastViewed: recipient(for: lastViewed))
     }
 }

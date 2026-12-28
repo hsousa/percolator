@@ -403,6 +403,10 @@ public actor StateStore {
         sessionsByID.values.first { $0.browserTabs?.contains { $0.id == id } == true }
     }
 
+    func session(containingSimulatorTab id: SimulatorTabID) -> Session? {
+        sessionsByID.values.first { $0.simulatorTabs?.contains { $0.id == id } == true }
+    }
+
     /// The devices a simulator tab of any unarchived session shows (#1018).
     var shownSimulatorUDIDs: Set<String> {
         Set(sessionsByID.values.filter { $0.status != .archived }.flatMap { ($0.simulatorTabs ?? []).compactMap(\.udid) })
@@ -897,7 +901,7 @@ public actor StateStore {
 
     /// Applies layout operations in order on top of the session's effective layout, then persists and publishes the
     /// session once. All or nothing: an op that fails leaves the stored layout untouched.
-    /// `keepingNotes` (an agent's): `invalidRequest` when it would close a browser tab with unsent notes (#1644).
+    /// `keepingNotes` (an agent's): `invalidRequest` when it would close a browser or simulator tab with unsent notes (#1644, #1648).
     @discardableResult
     public func applyLayout(_ ops: [LayoutOp], to id: SessionID, keepingNotes: Bool = false) throws -> Session {
         guard let current = sessionsByID[id] else { throw StateError.unknownSession(id) }
@@ -905,7 +909,10 @@ public actor StateStore {
         var layout = current.effectiveLayout
         for op in ops { layout = try LayoutEngine.apply(op, to: layout, in: current) }
         updated.layout = layout
-        if keepingNotes { try BrowserTabs.refuseClosingNotes(by: ops, from: current, layout: layout) }
+        if keepingNotes {
+            try BrowserTabs.refuseClosingNotes(by: ops, from: current, layout: layout)
+            try SimulatorTabs.refuseClosingNotes(by: ops, from: current, layout: layout)
+        }
         // Closing a browser tab's surface removes the tab itself, in this same write (#255).
         updated.browserTabs = BrowserTabs.removingClosed(by: ops, from: current, layout: layout)
         // Closing a simulator tab's surface removes its record in this same write (#290).
@@ -1038,10 +1045,13 @@ public actor StateStore {
 
     /// `simulator.openTab` (#290): adds the tab (or reuses the session's tab already on `udid`), places and shows it, then
     /// persists and publishes the session once. Unknown session `notFound`; archived `invalidRequest`.
-    public func openSimulatorTab(udid: String?, region: LayoutRegion?, in id: SessionID, newID: SimulatorTabID) throws -> SimulatorTabID {
+    /// `openedBy`: the agent whose tool asked (#1648).
+    public func openSimulatorTab(
+        udid: String?, region: LayoutRegion?, in id: SessionID, newID: SimulatorTabID, openedBy agent: AgentID? = nil
+    ) throws -> SimulatorTabID {
         guard let current = sessionsByID[id] else { throw ProtocolError(code: .notFound, message: "No such session \(id)") }
         guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
-        let (updated, tab) = try SimulatorTabs.open(udid: udid, region: region, in: current, newID: newID)
+        let (updated, tab) = try SimulatorTabs.open(udid: udid, region: region, in: current, newID: newID, openedBy: agent)
         if updated != current {
             try persist(updated, from: current)
             publishUpsert(updated, cause: "openSimulatorTab")
@@ -1404,6 +1414,7 @@ public actor StateStore {
         case .sessionRemoved(let removed): [removed.sessionID]
         case .browserTabState(let state): [state.sessionID]
         case .browserNotes(let notes): [notes.sessionID]
+        case .simulatorNotes(let notes): [notes.sessionID]
         case .panelView(let view): [view.sessionID]
         case .layoutRevealed(let reveal): [reveal.sessionID]
         case .projectRemoved(let removed): windows.filter { $0.value.edge.projectID == removed.projectID }.map(\.key)

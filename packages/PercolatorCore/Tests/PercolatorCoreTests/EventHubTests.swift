@@ -191,6 +191,10 @@ import PercolatorProtocol
         let notes = BrowserNotes(sessionID: session, tabID: tabID, notes: [])
         #expect(EventHub.coalescingBarrier(.browserNotes(notes)) == .keys(keys))
         #expect(EventHub.coalescingKey(.browserNotes(notes)) == .browserNotes(tabID))
+        let simulatorTab = SimulatorTabID(host: session.host, local: "m")
+        let onApp = Event.simulatorNotes(SimulatorNotes(sessionID: session, tabID: simulatorTab, notes: []))
+        #expect(EventHub.coalescingBarrier(onApp) == .keys(keys))
+        #expect(EventHub.coalescingKey(onApp) == .simulatorNotes(simulatorTab))
         #expect(EventHub.coalescingBarrier(.sidebar(SidebarLayout())) == .all)
         #expect(EventHub.coalescingBarrier(.usageUpdated([:])) == HubBarrier.none)
         // #1591: the project's whole queue each time.

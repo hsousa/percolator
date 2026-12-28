@@ -1,7 +1,7 @@
 import Foundation
 
 /// Notes a person collects on something they look at and sends to an agent as one prompt (#1644, ADR 0069). Added in 250.
-/// The same note is unsent (`BrowserNotes`, per browser tab) and then sent (`PromptNotes`, on the message).
+/// The same note is unsent (`BrowserNotes`, per tab; `SimulatorNotes`) and then sent (`PromptNotes`, on the message).
 public struct PromptNote: Codable, Hashable, Sendable, Identifiable {
     /// The most text one note holds, in UTF-8 bytes.
     public static let maxTextBytes = 4000
@@ -13,18 +13,21 @@ public struct PromptNote: Codable, Hashable, Sendable, Identifiable {
     public var target: PromptNoteTarget
     /// The page view the note was taken on.
     public var view: PageView?
+    /// The simulator screen the note was taken on. Added in 252 (#1648).
+    public var screen: DeviceScreen?
     /// The number of the message's attachment showing that view; nil while unsent, or without a picture.
     public var image: Int?
 
-    public init(id: String, text: String, target: PromptNoteTarget, view: PageView? = nil, image: Int? = nil) {
+    public init(id: String, text: String, target: PromptNoteTarget, view: PageView? = nil, screen: DeviceScreen? = nil, image: Int? = nil) {
         self.id = id
         self.text = text
         self.target = target
         self.view = view
+        self.screen = screen
         self.image = image
     }
 
-    private enum CodingKeys: String, CodingKey { case id, text, target, view, image }
+    private enum CodingKeys: String, CodingKey { case id, text, target, view, screen, image }
 
     /// A target this build can't read keeps the note, without details.
     public init(from decoder: any Decoder) throws {
@@ -33,34 +36,42 @@ public struct PromptNote: Codable, Hashable, Sendable, Identifiable {
         text = try container.decode(String.self, forKey: .text)
         target = ((try? container.decodeIfPresent(PromptNoteTarget.self, forKey: .target)) ?? nil) ?? .unknown("")
         view = (try? container.decodeIfPresent(PageView.self, forKey: .view)) ?? nil
+        screen = (try? container.decodeIfPresent(DeviceScreen.self, forKey: .screen)) ?? nil
         image = (try? container.decodeIfPresent(Int.self, forKey: .image)) ?? nil
     }
 
     /// What the note adds to a queue's size (`PromptQueue.maxTotalTextBytes`), in UTF-8 bytes.
-    var textBytes: Int { id.utf8.count + text.utf8.count + (view?.url.utf8.count ?? 0) + target.textBytes }
+    var textBytes: Int {
+        id.utf8.count + text.utf8.count + (view?.url.utf8.count ?? 0) + (screen.map { $0.udid.utf8.count + $0.name.utf8.count } ?? 0) + target.textBytes
+    }
 }
 
 /// What a note is about: `{"kind": …}` plus that kind's payload under its own key. A newer kind decodes as `unknown`.
 public enum PromptNoteTarget: Hashable, Sendable {
     case element(PageElement)
+    /// Added in 252 (#1648).
+    case control(AppControl)
     case unknown(String)
 
     var textBytes: Int {
         switch self {
         case .element(let element): element.textBytes
+        case .control(let control): control.textBytes
         case .unknown(let kind): kind.utf8.count
         }
     }
 }
 
 extension PromptNoteTarget: Codable {
-    private enum CodingKeys: String, CodingKey { case kind, element }
+    private enum CodingKeys: String, CodingKey { case kind, element, control }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let kind = try container.decode(String.self, forKey: .kind)
         if kind == "element", let element = try? container.decode(PageElement.self, forKey: .element) {
             self = .element(element)
+        } else if kind == "control", let control = try? container.decode(AppControl.self, forKey: .control) {
+            self = .control(control)
         } else {
             self = .unknown(String(kind.prefix(64)))
         }
@@ -72,6 +83,9 @@ extension PromptNoteTarget: Codable {
         case .element(let element):
             try container.encode("element", forKey: .kind)
             try container.encode(element, forKey: .element)
+        case .control(let control):
+            try container.encode("control", forKey: .kind)
+            try container.encode(control, forKey: .control)
         case .unknown(let kind):
             try container.encode(kind, forKey: .kind)
         }
@@ -144,7 +158,7 @@ public struct PageView: Codable, Hashable, Sendable {
 
 /// The notes a sent message carries beside its text, which holds the same as a plain prompt (what an older peer shows).
 public struct PromptNotes: Codable, Hashable, Sendable {
-    /// The most notes of one browser tab, and of one message.
+    /// The most notes of one tab, and of one message.
     public static let maxNotes = 20
     /// The most text the message above the notes holds, in UTF-8 bytes.
     public static let maxMessageBytes = 64 * 1024
@@ -285,7 +299,7 @@ public struct BrowserNoteTarget: Codable, Hashable, Sendable {
     }
 }
 
-/// `browser.notes.setAgent`: who the tab's notes go to; nil goes back to the default (`BrowserTab.noteRecipient`).
+/// `browser.notes.setAgent`: who the tab's notes go to; nil goes back to the default (`NotedTab.noteRecipient`).
 public struct BrowserNoteAgentParams: Codable, Hashable, Sendable {
     public var tabID: BrowserTabID
     public var agentID: AgentID?
@@ -296,7 +310,7 @@ public struct BrowserNoteAgentParams: Codable, Hashable, Sendable {
     }
 }
 
-/// `browser.notes.send`: every note of the tab as one prompt to its recipient (`BrowserTab.noteRecipient`).
+/// `browser.notes.send`: every note of the tab as one prompt to its recipient (`NotedTab.noteRecipient`).
 public struct BrowserNoteSendParams: Codable, Hashable, Sendable {
     public var tabID: BrowserTabID
     public var message: String?
@@ -321,15 +335,5 @@ public struct BrowserNoteSendParams: Codable, Hashable, Sendable {
         message = try container.decodeIfPresent(String.self, forKey: .message)
         lastViewed = try container.decodeIfPresent(AgentID.self, forKey: .lastViewed)
         delivery = (try? container.decodeIfPresent(PromptDelivery.self, forKey: .delivery)) ?? nil
-    }
-}
-
-extension BrowserTab {
-    /// THE rule for who a tab's notes go to: the agent picked for the tab (nil once it closed: the person picks again, the
-    /// notes never go to one they didn't choose), else the one that opened it, else `lastViewed`, each only while it is one
-    /// of `agents`.
-    public func noteRecipient(among agents: [Agent], lastViewed: AgentID?) -> AgentID? {
-        let candidates = notesAgent.map { [$0] } ?? [openedBy, lastViewed].compactMap(\.self)
-        return candidates.first { id in agents.contains { $0.id == id } }
     }
 }

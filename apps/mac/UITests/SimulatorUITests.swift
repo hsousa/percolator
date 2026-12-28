@@ -776,7 +776,7 @@ final class SimulatorUITests: PercolatorUITestCase {
     }
 }
 
-private extension XCUIElement {
+extension XCUIElement {
     func waitFor(_ predicate: NSPredicate, timeout: TimeInterval) -> Bool {
         XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: self)], timeout: timeout) == .completed
     }

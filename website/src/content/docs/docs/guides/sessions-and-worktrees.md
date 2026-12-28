@@ -1,6 +1,6 @@
 ---
 title: Sessions and worktrees
-description: How sessions use your project folder or a git worktree, and how worktrees are set up, reused, forked and archived.
+description: How sessions use your project folder or a git worktree, what a project's own workspace is for, and how worktrees are set up, reused, forked and archived.
 sidebar:
   order: 1
 covers:
@@ -29,20 +29,67 @@ covers:
   - apps/ios/Sources/Shell/SpaceSheets.swift
   - apps/ios/Sources/Shell/SpacePan.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Palette/Plugins/SpacesPalettePlugin.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Sessions/SessionManager+ProjectWorkspace.swift
+  - packages/PercolatorClient/Sources/PercolatorClient/ProjectOverviewTab.swift
+  - packages/PercolatorClient/Sources/PercolatorClient/ProjectPageModel.swift
+  - apps/mac/Sources/Shell/ProjectPage.swift
 ---
 
 A session is one place where an agent works, with its own transcript, terminals and tabs. A project can have as many sessions as you like, and they run side by side.
 
 ## Project folder or worktree
 
-A session uses one of two workspaces.
+A session works in one of two places.
 
 - **Project folder.** The agent works directly in your project. Use this for quick questions or when you want to watch changes land in your own checkout. Projects that are not git repositories always use this. If the project uses the [merge queue](/percolator/docs/guides/merge-queue/#keep-the-project-folder-up-to-date), Percolator brings this folder up to date after a landing, once nothing is running in it.
 - **Worktree.** The agent works in its own git worktree on its own branch. Several agents can edit the same project without touching each other's files or yours.
 
-Choose the workspace in the New Session sheet. The default is a new worktree for git projects. Change it per project in Project Settings… under New Sessions › Workspace. You can also start a session on an existing branch that is not checked out anywhere else.
+Choose between them in the workspace menu of the New Session sheet. The default is a new worktree for git projects. Change it per project in Project Settings… under New Sessions › Workspace. You can also start a session on an existing branch that is not checked out anywhere else.
 
 A new worktree starts from your project's default branch. Percolator fetches the remote's copy first when it can, and uses your local branch instead if it holds commits the remote does not. You can pick another base branch in the workspace menu.
+
+## The project's workspace
+
+Every project has one workspace of its own, for work that belongs to the project and not to one branch. Use it for a chat that plans work and starts sessions, a terminal with your dev server, or a browser tab on the project's board. It is there from the moment you add the project.
+
+Select the project in the sidebar to open it. It has the same [regions and tabs](#layout-regions-and-tabs) as a session, and they are still there after you restart Percolator. You can open several chats in it, as you can [in a session](#several-agents-in-one-session).
+
+The workspace works in the project folder, like a project folder session. These are the differences:
+
+| | Project's workspace | Project folder session |
+| --- | --- | --- |
+| How many | One per project, always there | As many as you start |
+| Where you find it | Behind the project's name in the sidebar | In a row of its own under the project |
+| Name | The project's | Its own, and you can change it |
+| When you are done | Close its chats and tabs. It goes only when you remove the project | Archive it |
+| Fork | Not available | Available |
+
+Use a project folder session for one task that you finish and archive. Use the workspace for what you come back to.
+
+The project's row in the sidebar shows what the workspace's agents are doing or need, such as working or waiting for you. There is no icon while they rest.
+
+### Overview
+
+Overview is always the workspace's first tab, and it can't be closed or moved. It shows:
+
+- The project's folder and branch, how many live sessions and worktrees it has, and the defaults for new sessions.
+- The project's [merge queue](/percolator/docs/guides/merge-queue/), once you have used it.
+- The chats you closed in the workspace, and the project's archived sessions.
+
+On the Mac, **Settings** and **New Session** are at the top. Settings opens in a tab, which you can close.
+
+### Close and reopen a chat
+
+Closing a chat's tab closes its agent and keeps the conversation. Overview lists it under **Closed Chats**, with the last one you closed first. Choose **Reopen** to bring back its tab and conversation.
+
+### Work across several projects
+
+To have one agent work on several projects at once, add the folder that holds them as a project of its own. For example, add `~/Code` to work on `~/Code/app` and `~/Code/server` together. Chats in its workspace work in that folder, so they can reach every project inside.
+
+Two things differ from working in each project:
+
+- Agents there edit the checkouts directly, on whatever branch each one is on. They don't get a worktree of their own, so avoid editing the same files at the same time.
+- The merge queue of a project inside doesn't see that an agent is working there from the outer folder. It can [update that project's folder](/percolator/docs/guides/merge-queue/#keep-the-project-folder-up-to-date) in the middle of the agent's work. It still leaves a folder with uncommitted changes alone.
 
 ## Sessions from an issue
 
@@ -208,7 +255,7 @@ If the session's work is in the [merge queue](/percolator/docs/guides/merge-queu
 
 Archiving stops the session's agents and terminals. A worktree's folder is released to the pool, or removed if reuse is off. A branch that Percolator created is deleted when it is merged. When the folder goes back to the pool, an unmerged branch is kept. A branch you made yourself is never deleted.
 
-Archived sessions are listed in the project page under Archived Sessions. Choose Restore to bring one back. Restoring checks the branch out again.
+Archived sessions are listed on the project's [Overview](#overview) under Archived Sessions. Choose Restore to bring one back. Restoring checks the branch out again.
 
 ## Spaces
 
@@ -265,7 +312,7 @@ A session's tabs sit in three regions.
 
 | Region | Holds by default |
 | --- | --- |
-| Main | The agent, Settings |
+| Main | The agent, Settings, a project's Overview |
 | Side | Diff, Files, Tasks, browser, simulator and preview tabs |
 | Bottom | Terminals |
 

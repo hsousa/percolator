@@ -92,9 +92,9 @@ Above the message box, one line says where the work is going and how far it is:
 
 You can keep using the session meanwhile. New commits aren't included until the agent submits again.
 
-**Details** opens [what the landing is doing](#see-what-a-landing-does). While the queue is paused, **Show Queue** opens the project's page instead, where you resume it. The **…** menu removes the work from the queue, or takes back Archive When Landed.
+**Details** opens [what the landing is doing](#see-what-a-landing-does). While the queue is paused, **Show Queue** opens the project's Overview instead, where you resume it. The **…** menu removes the work from the queue, or takes back Archive When Landed.
 
-Select the project in the sidebar, or tap it on iPhone and iPad, to see its whole queue under **Merge Queue**. **Recent** lists the work that landed, and the work that came back with the reason.
+To see a project's whole queue, select the project in the sidebar, or tap it on iPhone and iPad, and open its [Overview](/percolator/docs/guides/sessions-and-worktrees/#overview) tab. The queue is under **Merge Queue**. **Recent** lists the work that landed, and the work that came back with the reason.
 
 - **Pause** stops the current check and starts nothing new. A push that has started finishes.
 - **Resume** carries on.
@@ -125,13 +125,15 @@ After a landing, Percolator also brings your project folder up to date with the 
 - A file git doesn't track is where the update would put one.
 - An agent, a background task, a terminal command or a queued build is running there.
 
-The project's page then says how many commits the folder is behind, and why. Percolator looks again regularly and updates the folder once nothing is in the way. Percolator doesn't notice builds and editors you started outside it.
+The project's Overview then says how many commits the folder is behind, and why. Percolator looks again regularly and updates the folder once nothing is in the way. Percolator doesn't notice builds and editors you started outside it.
 
-**Update** on the project's page fetches the branch and updates the folder now. If something is running there, it asks first. It never overrides the other reasons.
+What runs in the [project's workspace](/percolator/docs/guides/sessions-and-worktrees/#the-projects-workspace) counts too. A dev server you leave running in a terminal there holds back every update until you stop it, and so does an agent's turn until it ends. An open terminal at its prompt doesn't.
 
-The repository's `post-merge` hook runs after an update, as it does after `git pull`. If it fails, the page says so.
+**Update** on Overview fetches the branch and updates the folder now. If something is running there, it asks first. It never overrides the other reasons.
 
-To turn this off, open the project's settings on the Mac and turn off **Update Project Folder** under **Merge Queue**. The page still says how far behind the folder is, and **Update** still works.
+The repository's `post-merge` hook runs after an update, as it does after `git pull`. If it fails, Overview says so.
+
+To turn this off, open the project's settings on the Mac and turn off **Update Project Folder** under **Merge Queue**. Overview still says how far behind the folder is, and **Update** still works.
 
 ## Archive a queued session
 
@@ -206,9 +208,9 @@ Set the commands in the project's settings on the Mac under **Merge Queue**, or 
 ```
 
 - `verify` replaces the command you approved.
-- `landed` runs after each landing, at the landed commit. It can run twice for one landing, for example when Percolator restarts, so make that safe. If it fails, the work stays landed, and the project page and the session's transcript say so.
+- `landed` runs after each landing, at the landed commit. It can run twice for one landing, for example when Percolator restarts, so make that safe. If it fails, the work stays landed, and the project's Overview and the session's transcript say so.
 
-Percolator reads `.percolator.json` from the branch work lands on, as it is on the remote. It never reads these commands from the submitted branch or your project folder. A command you change there applies once the change has landed and you have allowed it. Until then, the project's settings say so. If a landing itself changes `landed`, neither command runs after that landing, and the project page says so.
+Percolator reads `.percolator.json` from the branch work lands on, as it is on the remote. It never reads these commands from the submitted branch or your project folder. A command you change there applies once the change has landed and you have allowed it. Until then, the project's settings say so. If a landing itself changes `landed`, neither command runs after that landing, and the project's Overview says so.
 
 `updateProjectFolder` set to `false` stops Percolator from [updating the project folder](#keep-the-project-folder-up-to-date). It needs no approval.
 

@@ -337,6 +337,16 @@ public enum PanelListRules {
         row.body?.isEmpty == false ? .stacked : geometry.rowLayout(width: width)
     }
 
+    /// How many badges a row tries to draw whole, most first; the first count that fits its line wins and "+N" takes the
+    /// rest. Without a subtitle one badge always draws (a bare "+N" says nothing). `width` bounds the tries: no more
+    /// badges than could ever fit, however many the program sent.
+    public static func badgeFolds(count: Int, hasSubtitle: Bool, width: CGFloat, geometry: PanelGeometry) -> [Int] {
+        guard count > 0 else { return [] }
+        let narrowest = geometry.badgeHorizontalPadding * 2 + Spacing.xs
+        let most = min(count, max(1, Int(width / narrowest)))
+        return Array(((hasSubtitle ? 0 : 1)...most).reversed())
+    }
+
     /// A stacked row's first-line date accessory and the rest (spec "Layout by row width").
     public static func stackedAccessories(_ accessories: [PanelAccessory]) -> (date: PanelAccessory?, rest: [PanelAccessory]) {
         guard let index = accessories.firstIndex(where: { if case .date = $0 { true } else { false } }) else { return (nil, accessories) }

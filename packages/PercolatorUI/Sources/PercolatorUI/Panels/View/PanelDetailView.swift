@@ -125,7 +125,7 @@ struct PanelDetailContent: View {
     }
 }
 
-/// Lays children out in lines, wrapping when the next doesn't fit (detail actions, a row's badges). Only a child wider
+/// Lays children out in lines, wrapping when the next doesn't fit (detail actions). Only a child wider
 /// than a whole line shrinks to it.
 struct PanelWrap: Layout {
     var spacing: CGFloat

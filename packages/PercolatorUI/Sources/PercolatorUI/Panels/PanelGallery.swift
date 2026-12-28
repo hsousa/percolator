@@ -25,7 +25,7 @@ public enum PanelGallery {
         "list.header.detail", "list.header.form",
         "list.row.title", "list.row.subtitle", "list.row.body", "list.row.long", "list.row.icon.plain",
         "list.row.icon.tinted", "list.row.icon.role", "list.row.check", "list.row.check.on",
-        "list.row.badges", "list.row.badges.overflow", "list.row.badge.roles", "list.row.badge.tint",
+        "list.row.badges", "list.row.badges.alone", "list.row.badges.overflow", "list.row.badge.roles", "list.row.badge.tint",
         "list.row.accessory.text", "list.row.accessory.date", "list.row.accessory.count", "list.row.accessory.symbol",
         "list.row.accessory.progress", "list.row.accessory.spinner",
         "list.row.actions", "list.row.action.destructive", "list.row.action.confirm", "list.row.disabled",

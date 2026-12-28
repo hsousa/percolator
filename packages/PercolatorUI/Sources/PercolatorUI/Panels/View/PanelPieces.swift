@@ -133,22 +133,77 @@ public struct PanelTabBadgeView: View {
     }
 }
 
-/// A row's badges: up to `maxBadges`, the rest as one "+N" (spec "Badges").
+/// A tile's or card's badges: up to `maxBadges`, the rest as one "+N" (spec "Badges").
 struct PanelBadges: View {
     let badges: [PanelBadge]
-    /// To more lines instead of truncating (list rows).
-    var wraps = false
     @Environment(\.panelGeometry) private var geometry
 
     var body: some View {
         let (shown, overflow) = geometry.visibleBadges(badges.count)
-        let layout = wraps ? AnyLayout(PanelWrap(spacing: Spacing.xs)) : AnyLayout(HStackLayout(spacing: Spacing.xs))
-        layout {
+        HStack(spacing: Spacing.xs) {
             ForEach(Array(badges.prefix(shown).enumerated()), id: \.offset) { _, badge in PanelBadgeView(badge) }
             if overflow > 0 {
                 PanelBadgeView(overflow: overflow, help: PanelText.overflowHelp(badges, shown: shown))
             }
         }
+    }
+}
+
+/// A row's subtitle, then its badges (#1658): the subtitle shortens to `subtitleMinWidth`, then badges fold into "+N".
+struct PanelSubtitleLine: View {
+    let subtitle: String?
+    let badges: [PanelBadge]
+    let rowWidth: CGFloat
+    @Environment(\.panelGeometry) private var geometry
+
+    private var text: String? { subtitle?.isEmpty == false ? subtitle : nil }
+
+    var body: some View {
+        if badges.isEmpty {
+            subtitleText
+        } else {
+            ViewThatFits(in: .horizontal) {
+                ForEach(PanelListRules.badgeFolds(count: badges.count, hasSubtitle: text != nil, width: rowWidth, geometry: geometry), id: \.self) { line(shown: $0) }
+            }
+        }
+    }
+
+    @ViewBuilder private var subtitleText: some View {
+        if let text { Text(text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
+    }
+
+    private func line(shown: Int) -> some View {
+        // Alone on the line, the last badge left truncates rather than run past the edge.
+        let truncates = text == nil && shown == 1
+        return HStack(spacing: Spacing.s) {
+            if text != nil { PanelShorteningWidth(idealMaxWidth: geometry.subtitleMinWidth) { subtitleText } }
+            HStack(spacing: Spacing.xs) {
+                ForEach(Array(badges.prefix(shown).enumerated()), id: \.offset) { _, badge in
+                    PanelBadgeView(badge).fixedSize(horizontal: !truncates, vertical: false)
+                }
+                if shown < badges.count {
+                    PanelBadgeView(overflow: badges.count - shown, help: PanelText.overflowHelp(badges, shown: shown))
+                        .fixedSize()
+                        .layoutPriority(1)
+                }
+            }
+            .layoutPriority(1)
+        }
+    }
+}
+
+/// Its child at its own width or what it is offered, asking for no more than `idealMaxWidth` when measured for fit.
+private struct PanelShorteningWidth: Layout {
+    var idealMaxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let width = min(child.sizeThatFits(.unspecified).width, proposal.width ?? idealMaxWidth)
+        return CGSize(width: width, height: child.sizeThatFits(ProposedViewSize(width: width, height: nil)).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 

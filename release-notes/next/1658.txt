@@ -1,0 +1,1 @@
+NEW: Panel rows always show labels in the same place, under the title. (#1658)

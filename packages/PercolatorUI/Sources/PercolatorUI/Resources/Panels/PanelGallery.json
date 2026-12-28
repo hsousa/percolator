@@ -10,7 +10,7 @@
         "toolbar.button.disabled", "toolbar.toggle", "toolbar.toggle.on",
         "list.selection.single", "list.section", "list.section.footer", "list.section.collapsible", "list.section.empty",
         "list.row.title", "list.row.subtitle", "list.row.long", "list.row.icon.plain", "list.row.icon.tinted",
-        "list.row.badges", "list.row.badges.overflow", "list.row.badge.roles", "list.row.badge.tint",
+        "list.row.badges", "list.row.badges.alone", "list.row.badges.overflow", "list.row.badge.roles", "list.row.badge.tint",
         "list.row.accessory.text", "list.row.accessory.date", "list.row.accessory.count", "list.row.accessory.symbol",
         "list.row.accessory.progress", "list.row.actions", "list.row.action.destructive", "list.row.action.confirm",
         "list.row.disabled", "list.detail.inline", "list.detail.lazy"
@@ -69,6 +69,24 @@
                       "confirm": { "title": "Close #1388?", "message": "Its branch stays.", "button": "Close Pull Request" },
                       "action": { "verb": "callback", "id": "close-1388" } }
                   ]
+                },
+                {
+                  "id": "pr-1350", "title": "Panels", "subtitle": "#1350 · opened 3 days ago by hsousa",
+                  "icon": { "symbol": "arrow.triangle.pull" },
+                  "badges": [ { "text": "Draft", "role": "neutral" }, { "text": "panels", "tint": "#7048E8" } ],
+                  "accessories": [ { "kind": "date", "value": "2026-12-13T09:30:00.000Z" }, { "kind": "count", "value": 1, "symbol": "bubble.left" } ]
+                },
+                {
+                  "id": "pr-1349", "title": "The same row with a title long enough to need the whole line, which moves none of its badges",
+                  "subtitle": "#1349 · opened 3 days ago by hsousa",
+                  "icon": { "symbol": "arrow.triangle.pull" },
+                  "badges": [ { "text": "Draft", "role": "neutral" }, { "text": "panels", "tint": "#7048E8" } ],
+                  "accessories": [ { "kind": "date", "value": "2026-12-13T09:30:00.000Z" }, { "kind": "count", "value": 1, "symbol": "bubble.left" } ]
+                },
+                {
+                  "id": "pr-1340", "title": "Badges without a subtitle",
+                  "icon": { "symbol": "arrow.triangle.pull" },
+                  "badges": [ { "text": "Ready", "role": "success" }, { "text": "panels", "tint": "#7048E8" } ]
                 },
                 {
                   "id": "pr-1301", "title": "Archived pull request", "subtitle": "Read only", "disabled": true,

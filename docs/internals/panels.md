@@ -470,7 +470,7 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
 - Section: optional title (`.headline` small caps none; system section header), footer (`.footnote` secondary),
   `collapsible` with a disclosure button (plain `Button` header, never `DisclosureGroup`), `collapsed` initial state
   kept per client. Empty section: `emptyText` in secondary on one row, or the section hides when it has none.
-- Row anatomy: [check] [icon] title / subtitle / body [badges] [accessories] [action mark]. Icon: SF Symbol in an
+- Row anatomy: [check] [icon] title / subtitle [badges] / body [accessories] [action mark]. Icon: SF Symbol in an
   `iconSlot` square, accent of its `role` or `tint` (secondary label without either). Title one line; subtitle one
   line secondary; `body` (plain text: a comment, a test message) wraps under them to at most 4 lines in `.body`
   secondary, then truncates (full text in the detail, help and accessibility label); a row with a body always lays
@@ -479,20 +479,25 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   before the icon. Clicking it flips it at once and runs its action with the row id; it snaps back if the run fails.
   It never selects the row. Checked rows keep their text as is (the program may restyle them). Id
   `panel-check-<row id>`; Space toggles the selected row's check when the row has no detail.
-  Badges: capsules, `badgeHorizontalPadding`/`badgeVerticalPadding`, fill + text from the tint or role; at most
-  `maxBadges`, the rest as one `+N` neutral badge (`PanelGeometry.visibleBadges`) whose help lists them.
+  Badges: capsules, `badgeHorizontalPadding`/`badgeVerticalPadding`, fill + text from the tint or role. A
+  tile or card draws at most `maxBadges` (`PanelGeometry.visibleBadges`), a row as many as fit; the rest are one `+N`
+  neutral badge whose help lists them. `+N` is no button: a click on it is the row's.
   Accessories, trailing, `rowSpacing` apart: text, date (relative, "2 d", absolute in help), count (number + optional
   symbol), symbol (with a required `label`), progress (a small ring 0...1; without a `value`, a spinner: running,
   length unknown).
-- Layout by row width (`PanelGeometry.rowLayout(width:)`, from `inlineRowMinWidth`: Mac 420, touch 560): `inline`
-  is the one line above; `stacked` (iPhone, narrow iPad and Mac regions) gives the title its own line so it never
-  shares a narrow width: line 1 title (up to 2 lines on touch) with the first date accessory trailing, line 2 the
-  subtitle (up to 2 lines), line 3 badges then the other accessories (omitted when the row has none). The icon spans
-  the lines, top-aligned; the action mark stays trailing, centred.
-- Badges never truncate (#1488; only one wider than its whole line does). Inline: beside the title while they and the
-  whole title fit, else under the subtitle, wrapping to lines. Stacked: on one line with the accessories while all fit,
-  else wrapping above them.
-- Truncation order as width shrinks, either layout: subtitle, then title. The icon and accessories never shrink; a
+- Layout by row width (`PanelGeometry.rowLayout(width:)`, from `inlineRowMinWidth`: Mac 420, touch 560): `inline`:
+  title over the subtitle line, accessories trailing both; `stacked` (iPhone, narrow iPad and Mac regions, any row with
+  a body): line 1 title with the first date accessory trailing, line 2 the subtitle line with the other accessories
+  trailing (omitted when the row has none of these; accessories that leave the subtitle line less than
+  `subtitleMinWidth` go under it), then the body. Every line but the body is one line, so rows with
+  the same content share a height whatever their title's length. The icon spans the lines, top-aligned when stacked;
+  the action mark stays trailing, centred.
+- Subtitle line (#1658, `PanelSubtitleLine`): the subtitle, then the badges right after it, never beside the title;
+  without a subtitle, the badges alone. The subtitle shortens to `subtitleMinWidth`, then badges fold into `+N` from the
+  end (`PanelListRules.badgeFolds`, bounded by the row's width). Badges never truncate, but one alone on its line that is
+  wider than it.
+- Truncation order as width shrinks, either layout: subtitle, then badges fold; the title only on its own
+  line. The icon and accessories never shrink; a
   text accessory stops at `accessoryTextMaxWidth`.
 - States: selected (system selection; emphasized: Colour rule above), disabled (dimmed, not selectable, no actions),
   loading detail, pressed.

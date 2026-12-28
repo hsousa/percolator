@@ -1,3 +1,4 @@
+import CoreGraphics
 import Testing
 @testable import PercolatorUI
 
@@ -37,6 +38,19 @@ import Testing
         // One more than fits: the last slot becomes "+2", so the row never draws more than `maxBadges` capsules.
         #expect(geometry.visibleBadges(max + 1) == (max - 1, 2))
         #expect(geometry.visibleBadges(max + 5) == (max - 1, 6))
+    }
+
+    /// A row tries every badge first, then fewer; one stays without a subtitle; a flood of badges is bounded by the width.
+    @Test(arguments: [PanelGeometry.mac, .touch]) func aRowsBadgesFoldFromAllToNone(geometry: PanelGeometry) {
+        func folds(_ count: Int, subtitle: Bool, width: CGFloat = 640) -> [Int] {
+            PanelListRules.badgeFolds(count: count, hasSubtitle: subtitle, width: width, geometry: geometry)
+        }
+        #expect(folds(0, subtitle: true).isEmpty)
+        #expect(folds(0, subtitle: false).isEmpty)
+        #expect(folds(5, subtitle: true) == [5, 4, 3, 2, 1, 0])
+        #expect(folds(3, subtitle: false) == [3, 2, 1])
+        #expect(folds(10_000, subtitle: true).count < 50)
+        #expect(folds(4, subtitle: false, width: 0) == [1], "a list not measured yet")
     }
 
     /// Panels and the transcript share the base tokens (#1438): the Mac icon slot is the transcript's mark slot, and

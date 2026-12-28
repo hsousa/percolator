@@ -6,7 +6,7 @@ import SwiftUI
 import Testing
 @testable import PercolatorUI
 
-/// A list row as drawn (#1488): badges whole (beside the title, else under the subtitle, wrapping), no action buttons on a
+/// A list row as drawn (#1488): badges after the subtitle on its line (#1658), folding into "+N", no action buttons on a
 /// selected row but a mark for a running or failed action, and one ink on an emphasized selection.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct PanelListRowTests {
     private typealias Marks = PanelActMarksTests
@@ -63,18 +63,133 @@ import Testing
         return count
     }
 
-    @Test(arguments: [PanelGeometry.mac, .touch]) func badgesLeaveTheTitlesLineOnlyWhenTheyDontFitWhole(geometry: PanelGeometry) async throws {
+    /// The tinted badges a row draws: the runs of columns with a hue (badges stand apart; their
+    /// pale fill counts) and the lines they span.
+    private struct TintedBadges: Equatable {
+        var runs: [Range<Int>] = []
+        var rows: ClosedRange<Int>?
+        var height = 0
+    }
+
+    private func tintedBadges(_ view: some View) throws -> TintedBadges {
+        let image = try bitmap(view)
+        var columns = Set<Int>(), lines = Set<Int>()
+        for y in 0..<image.pixelsHigh {
+            for x in 0..<image.pixelsWide {
+                guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), color.alphaComponent > 0.1, color.saturationComponent > 0.04 else { continue }
+                columns.insert(x)
+                lines.insert(y)
+            }
+        }
+        var found = TintedBadges(height: image.pixelsHigh)
+        for x in columns.sorted() {
+            if let last = found.runs.last, last.upperBound == x {
+                found.runs[found.runs.count - 1] = last.lowerBound..<(x + 1)
+            } else {
+                found.runs.append(x..<(x + 1))
+            }
+        }
+        if let first = lines.min(), let last = lines.max() { found.rows = first...last }
+        return found
+    }
+
+    /// Wide and narrow, with a body, accessories or nesting: the title's length moves nothing.
+    @Test(arguments: [PanelGeometry.mac, .touch], [240.0, 340, 640])
+    func theTitlesLengthNeverMovesTheBadges(geometry: PanelGeometry, width: Double) async throws {
         let runner = await runner()
-        let width = geometry.inlineRowMinWidth
-        let bare = height(try row(), runner, width: width, geometry: geometry)
-        #expect(height(try row(badges(["bug"])), runner, width: width, geometry: geometry) == bare, "a badge that fits stays beside")
-        let long = height(try row(title: Self.longTitle), runner, width: width, geometry: geometry)
-        #expect(height(try row(title: Self.longTitle, badges(["bug", "crash"])), runner, width: width, geometry: geometry) > long,
-                "badges beside a title that needs the room")
+        let accessories = #","accessories":[{"kind":"count","value":3},{"kind":"date","value":"2026-01-01T00:00:00Z"}]"#
+        for rest in ["", accessories, #","body":"A comment""#, #","icon":{"symbol":"circle"}"#] {
+            let short = try tintedBadges(drawn(row(badges(["bug"]) + rest), runner, width: width, geometry: geometry))
+            let long = try tintedBadges(drawn(row(title: Self.longTitle, badges(["bug"]) + rest), runner, width: width, geometry: geometry))
+            #expect(short.runs.count == 1, "\(rest)")
+            #expect(short == long, "\(rest)")
+        }
+        let nested = PanelListRules.outline(try PanelOutlineTests.rows()) { _ in false }
+        func draw(_ title: String) throws -> TintedBadges {
+            try tintedBadges(PanelRowView(row: row(title: title, badges(["bug"])), runner: runner, selected: false, outline: nested[1])
+                .environment(\.panelRowWidth, width).environment(\.panelGeometry, geometry).environment(\.colorScheme, .light)
+                .frame(width: width).fixedSize(horizontal: false, vertical: true))
+        }
+        #expect(try draw("Fix") == draw(Self.longTitle), "nested")
         await runner.model.stop()
     }
 
-    /// Accessories draw whole whatever the title's and subtitle's lengths, and with badges beside or below: the same
+    @Test(arguments: [240.0, 640]) func badgesFollowTheSubtitleAndStandAloneWithoutOne(width: Double) async throws {
+        let runner = await runner()
+        func start(_ subtitle: String?) throws -> Int {
+            let subtitle = subtitle.map { #","subtitle":"\#($0)""# } ?? ""
+            let row = try PanelPresentationTests.decode(PanelRow.self, #"{"id":"r","title":"Fix"\#(subtitle)\#(badges(["bug"]))}"#)
+            return try #require(try tintedBadges(drawn(row, runner, width: width)).runs.first).lowerBound
+        }
+        #expect(try start(nil) <= 1)
+        #expect(try start("#12") > 1)
+        #expect(try start("#12 opened") > start("#12"))
+        // A long subtitle shortens: the badge ends the line, whole.
+        let row = try PanelPresentationTests.decode(
+            PanelRow.self, #"{"id":"r","title":"Fix","subtitle":"\#(Self.longTitle + Self.longTitle)"\#(badges(["bug", "crash"]))}"#)
+        let long = try tintedBadges(drawn(row, runner, width: width))
+        #expect(long.runs.count == 2)
+        let end = try #require(long.runs.last).upperBound
+        #expect(end >= Int(width) - 2, "ends at \(end)")
+        await runner.model.stop()
+    }
+
+    /// Every badge that fits draws; the rest fold and never add a line.
+    @Test func badgesFoldByWidthOnly() async throws {
+        let runner = await runner()
+        let six = badges(["one", "two", "three", "four", "five", "six"])
+        #expect(try tintedBadges(drawn(row(six), runner, width: 640)).runs.count == 6)
+        let one = height(try row(badges(["one"])), runner, width: 200)
+        let folded = try tintedBadges(drawn(row(six), runner, width: 200))
+        #expect((1..<6).contains(folded.runs.count))
+        #expect(height(try row(six), runner, width: 200) == one)
+        await runner.model.stop()
+    }
+
+    /// A badge wider than the line folds beside a subtitle; alone it truncates (a bare "+1" says nothing).
+    @Test func aBadgeWiderThanTheLineFoldsBesideASubtitleElseTruncates() async throws {
+        let runner = await runner()
+        let wide = String(repeating: "wide ", count: 40)
+        #expect(try tintedBadges(drawn(row(badges([wide])), runner, width: 240)).runs.isEmpty)
+        for texts in [[wide], [wide, "bug"]] {
+            let row = try PanelPresentationTests.decode(PanelRow.self, #"{"id":"r","title":"Fix"\#(badges(texts))}"#)
+            let alone = try tintedBadges(drawn(row, runner, width: 240))
+            #expect(alone.runs.count == 1)
+            #expect(try #require(alone.runs.first).upperBound <= 240)
+        }
+        await runner.model.stop()
+    }
+
+    /// Narrow: accessories other than the date end the subtitle's line, with badges, a subtitle or neither.
+    @Test func stackedAccessoriesStayAtTheTrailingEdge() async throws {
+        let runner = await runner()
+        let count = #","accessories":[{"kind":"count","value":1234}]"#
+        for row in [try row(count), try row(badges(["bug"]) + count),
+                    try PanelPresentationTests.decode(PanelRow.self, #"{"id":"r","title":"Fix"\#(count)}"#)] {
+            let image = try bitmap(drawn(row, runner, width: 240))
+            let inked = (0..<image.pixelsHigh).contains { y in
+                ((image.pixelsWide - 6)..<image.pixelsWide).contains { (image.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.1 }
+            }
+            #expect(inked)
+        }
+        #expect(height(try row(badges(["bug"]) + count), runner, width: 240) == height(try row(badges(["bug"])), runner, width: 240))
+        await runner.model.stop()
+    }
+
+    /// Accessories that leave the subtitle's line no room take the next line, never drawn over by a badge.
+    @Test func wideStackedAccessoriesMoveUnderTheSubtitlesLine() async throws {
+        let runner = await runner()
+        let text = #"{"kind":"text","value":"a trailing accessory"}"#
+        let wide = badges(["bug"]) + #","accessories":[\#(text),\#(text)]"#
+        let one = height(try row(badges(["bug"])), runner, width: 240)
+        #expect(height(try row(wide), runner, width: 240) > one)
+        #expect(height(try row(title: Self.longTitle, wide), runner, width: 240) == height(try row(wide), runner, width: 240))
+        #expect(try tintedBadges(drawn(row(wide), runner, width: 240)).runs.count == 1, "the badge has the line to itself")
+        #expect(height(try row(wide), runner, width: 400) == one, "room for both")
+        await runner.model.stop()
+    }
+
+    /// Accessories draw whole whatever the title's and subtitle's lengths, and with badges or without: the same
     /// trailing pixels.
     @Test(arguments: [false, true], [#"{"kind":"text","value":"yesterday"}"#, #"{"kind":"count","value":1234,"symbol":"bubble.left"}"#])
     func aLongTitleOrSubtitleNeverCutsTheAccessories(withBadge: Bool, accessory: String) async throws {
@@ -83,7 +198,7 @@ import Testing
         func trailing(title: String, subtitle: String, width: CGFloat) throws -> [[NSColor?]] {
             let row = try PanelPresentationTests.decode(PanelRow.self, #"{"id":"r","title":"\#(title)","subtitle":"\#(subtitle)"\#(rest)}"#)
             let image = try bitmap(drawn(row, runner, width: width))
-            // Rows with badges below are taller: the lines with ink only.
+            // The lines with ink only.
             return (0..<image.pixelsHigh).map { y in ((image.pixelsWide - 45)..<image.pixelsWide).map { image.colorAt(x: $0, y: y) } }
                 .filter { line in line.contains { ($0?.alphaComponent ?? 0) > 0.01 } }
         }
@@ -111,20 +226,8 @@ import Testing
         await runner.model.stop()
     }
 
-    /// Stacked: badges that don't fit one line wrap to the next, and accessories never squeeze them.
-    @Test func stackedBadgesWrapInsteadOfTruncating() async throws {
-        let runner = await runner()
-        let one = height(try row(badges(["bug"])), runner, width: 240)
-        let wide = ["needs reproduction", "waiting for author", "good first issue"]
-        let wrapped = height(try row(badges(wide)), runner, width: 240)
-        #expect(wrapped > one)
-        let text = #","accessories":[{"kind":"text","value":"a trailing accessory too long to share the line"}]"#
-        #expect(height(try row(badges(["needs reproduction"]) + text), runner, width: 200) > one)
-        await runner.model.stop()
-    }
-
-    /// One badge wider than its row is the only one that truncates: it never runs past the edge.
-    @Test func aBadgeWiderThanTheRowStaysInside() {
+    /// One item wider than its line is the only one that truncates: it never runs past the edge.
+    @Test func aWrappedItemWiderThanItsLineStaysInside() {
         let wrap = PanelWrap(spacing: 4) { Text(String(repeating: "wide ", count: 40)).lineLimit(1) }
         #expect(NSHostingView(rootView: wrap.frame(maxWidth: 200)).fittingSize.width <= 200)
         let renderer = ImageRenderer(content: wrap)

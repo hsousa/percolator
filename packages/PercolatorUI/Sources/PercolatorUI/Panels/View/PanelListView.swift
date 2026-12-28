@@ -331,71 +331,53 @@ struct PanelRowView: View {
             .accessibilityIdentifier(PanelIDs.check(row.id))
     }
 
-    /// Badges beside the title while they, the whole title and the accessories fit, else under the subtitle, wrapping.
-    @ViewBuilder private var inline: some View {
-        if let badges = row.badges, !badges.isEmpty {
-            ViewThatFits(in: .horizontal) {
-                inlineLine(beside: badges, below: [])
-                inlineLine(beside: [], below: badges)
-            }
-        } else {
-            inlineLine(beside: [], below: [])
-        }
-    }
-
-    /// The text column takes what badges and accessories leave: its lines truncate, never those.
-    private func inlineLine(beside: [PanelBadge], below: [PanelBadge]) -> some View {
+    /// The text column takes what the accessories leave: its lines shorten, never those.
+    private var inline: some View {
         HStack(spacing: geometry.rowSpacing) {
             VStack(alignment: .leading, spacing: Spacing.xxs) {
                 Text(row.title).font(.headline).lineLimit(1)
-                // No say in what fits: the subtitle truncates and the badges wrap.
-                Group {
-                    if let subtitle = row.subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
-                    if !below.isEmpty { PanelBadges(badges: below, wraps: true) }
-                }
-                .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+                subtitleLine
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if !beside.isEmpty { PanelBadges(badges: beside).fixedSize().layoutPriority(1) }
-            accessories(row.accessories ?? []).layoutPriority(1)
+            if let trailing = row.accessories, !trailing.isEmpty { accessories(trailing).layoutPriority(1) }
         }
     }
 
     private var stacked: some View {
         let split = PanelListRules.stackedAccessories(row.accessories ?? [])
-        let titleLines = geometry.rowActions == .swipe ? 2 : 1
         return VStack(alignment: .leading, spacing: Spacing.xxs) {
             HStack(alignment: .firstTextBaseline, spacing: geometry.rowSpacing) {
-                Text(row.title).font(.headline).lineLimit(titleLines)
+                Text(row.title).font(.headline).lineLimit(1)
                 Spacer(minLength: 0)
                 if let date = split.date { PanelAccessoryView(accessory: date) }
             }
-            if let subtitle = row.subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
-            if let body = row.body, !body.isEmpty { Text(body).font(.body).foregroundStyle(.secondary).lineLimit(4) }
-            if !(row.badges ?? []).isEmpty || !split.rest.isEmpty {
-                stackedLine(badges: row.badges ?? [], accessories: split.rest)
+            if split.rest.isEmpty {
+                subtitleLine
+            } else {
+                // Accessories that leave the subtitle's line less than its least width go under it.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: geometry.rowSpacing) {
+                        subtitleLine
+                        accessories(split.rest).layoutPriority(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    VStack(alignment: .trailing, spacing: Spacing.xxs) {
+                        subtitleLine
+                        accessories(split.rest)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                }
             }
+            if let body = row.body, !body.isEmpty { Text(body).font(.body).foregroundStyle(.secondary).lineLimit(4) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Badges then accessories on one line when all fit whole, else badges (wrapping) over the accessories.
-    @ViewBuilder private func stackedLine(badges: [PanelBadge], accessories rest: [PanelAccessory]) -> some View {
-        if badges.isEmpty {
-            accessories(rest)
-        } else if rest.isEmpty {
-            PanelBadges(badges: badges, wraps: true)
-        } else {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: geometry.rowSpacing) {
-                    PanelBadges(badges: badges)
-                    accessories(rest)
-                }
-                VStack(alignment: .leading, spacing: Spacing.xxs) {
-                    PanelBadges(badges: badges, wraps: true)
-                    accessories(rest)
-                }
-            }
+    /// Nothing without a subtitle and badges. It shortens and folds to what it gets, asking for `subtitleMinWidth` only.
+    @ViewBuilder private var subtitleLine: some View {
+        if row.subtitle?.isEmpty == false || row.badges?.isEmpty == false {
+            PanelSubtitleLine(subtitle: row.subtitle, badges: row.badges ?? [], rowWidth: width)
+                .frame(minWidth: 0, idealWidth: geometry.subtitleMinWidth, maxWidth: .infinity, alignment: .leading)
         }
     }
 

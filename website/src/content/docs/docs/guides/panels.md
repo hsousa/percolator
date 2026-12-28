@@ -401,7 +401,8 @@ Every component draws with the platform's own controls; a panel never sets fonts
   - Clicking selects; double-click or `↵` runs the row's first action; all actions are in its context menu (with
     several rows selected, in a submenu per row). On iPhone a tap shows the detail, or runs the first action when there
     is none; actions are also on swipe. A row shows no action buttons, so repeat the important actions in its `detail`.
-  - Badges are always shown whole: when they don't fit beside the title they move under the subtitle.
+  - Badges follow the subtitle on its line. When space runs out the subtitle shortens first, then the badges that
+    don't fit fold into a `+N` badge.
 - **detail**: `title`, `subtitle`, `fields` (label/value lines, each with an optional `role`, `monospaced`, or
   `format: "date"`), `text` (a plain paragraph; `monospaced: true` for logs and stack traces) and `actions`.
 - **form**: `id`, `title`, `fields`, `submit` (a button with an action) and an optional `cancel`. Fields have a `kind`

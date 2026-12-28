@@ -22,11 +22,10 @@ public struct PanelGeometry: Equatable, Sendable {
 
     /// How a list row arranges its parts (`rowLayout(width:)`).
     public enum RowLayout: Equatable, Sendable {
-        /// One line: icon, title/subtitle, badges, accessories. Badges that don't fit whole beside the title go under
-        /// the subtitle.
+        /// Icon, title over subtitle and badges, accessories trailing both lines.
         case inline
-        /// Title alone on the first line (a date accessory trailing it), subtitle under it, then badges and the other
-        /// accessories on their own line: a narrow row never squeezes its title.
+        /// Title on the first line (a date accessory trailing it), then subtitle and badges with the other accessories
+        /// trailing, then the body: a narrow row never squeezes its title.
         case stacked
     }
 
@@ -43,7 +42,9 @@ public struct PanelGeometry: Equatable, Sendable {
     public var rowSpacing: CGFloat
     public var badgeHorizontalPadding: CGFloat
     public var badgeVerticalPadding: CGFloat
-    /// Badges drawn before a "+N" badge takes the rest.
+    /// The least a row's subtitle shortens to before a badge folds (its own width when shorter).
+    public var subtitleMinWidth: CGFloat = 80
+    /// Badges a tile or card draws before a "+N" badge takes the rest (a row's fold by width: `PanelListRules.badgeFolds`).
     public var maxBadges: Int
     /// The widest a text accessory draws before it truncates; the other kinds always draw whole.
     public var accessoryTextMaxWidth: CGFloat
@@ -114,7 +115,7 @@ public struct PanelGeometry: Equatable, Sendable {
     /// The layout of a row `width` points wide.
     public func rowLayout(width: CGFloat) -> RowLayout { width >= inlineRowMinWidth ? .inline : .stacked }
 
-    /// The badges a row draws and the count the trailing "+N" badge shows (0 = none).
+    /// The badges a tile or card draws and the count the trailing "+N" badge shows (0 = none).
     public func visibleBadges(_ count: Int) -> (shown: Int, overflow: Int) {
         guard count > maxBadges else { return (count, 0) }
         return (maxBadges - 1, count - maxBadges + 1)

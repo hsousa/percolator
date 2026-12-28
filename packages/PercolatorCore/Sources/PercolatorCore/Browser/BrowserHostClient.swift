@@ -652,6 +652,7 @@ actor BrowserHostClient {
         let id = request.id
         let timeout = requestTimeout
         let writeTimeout = writeTimeout
+        let killAfter = killAfter
         let mine = generation
         let reply = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<BrowserHostReply, any Error>) in
@@ -675,8 +676,11 @@ actor BrowserHostClient {
                 }
                 writeDeadlines[id] = Task { [weak self] in
                     guard (try? await Task.sleep(for: writeTimeout)) != nil else { return }
+                    // Settled before the cancel: the cancelled write's own failure, or the connection's end (a half-sent
+                    // line shuts the socket), would otherwise come first and leave the stuck host running (#1672).
+                    let stuck = await self?.writeTimedOut(id, generation: mine)
                     writer.cancel()
-                    await self?.writeTimedOut(id, generation: mine)
+                    await stuck?.terminate(killAfter: killAfter)
                 }
             }
         } onCancel: {
@@ -740,16 +744,17 @@ actor BrowserHostClient {
         removePending(id)?.resume(throwing: BrowserHostError.unavailable("write failed"))
     }
 
-    /// A write stuck past `writeTimeout`: that request fails "write failed", the host is terminated (crash path fails the rest).
-    private func writeTimedOut(_ id: Int, generation mine: Int) async {
-        guard writeDeadlines.removeValue(forKey: id) != nil else { return }
+    /// A write stuck past `writeTimeout`: that request fails "write failed" and the host is dropped (crash path fails the
+    /// rest). Returns the dropped host, for the caller to terminate; nil when the write returned or the host went first.
+    private func writeTimedOut(_ id: Int, generation mine: Int) -> (any BrowserHostConnection)? {
+        guard writeDeadlines.removeValue(forKey: id) != nil else { return nil }
         removePending(id)?.resume(throwing: BrowserHostError.unavailable("write failed"))
-        guard mine == generation, let stuck = connection else { return }
+        guard mine == generation, let stuck = connection else { return nil }
         detach()
         failPending(BrowserHostError.unavailable("crashed"))
         registerCrash()
         resolveReady(.failure(BrowserHostError.unavailable("crashed")))
-        await stuck.terminate(killAfter: killAfter)
+        return stuck
     }
 
     private func failPending(_ error: BrowserHostError) {

@@ -797,6 +797,37 @@ struct BrowserHostClientTests {
         await client.stop()
     }
 
+    /// #1672: the timeout is settled before the write is cancelled, so what the cancelled write causes (its own failure,
+    /// or the connection's end: a half-sent line shuts the socket) can't come first and leave the stuck host running.
+    @Test(arguments: [false, true])
+    func timedOutWriteTerminatesTheHostBeforeItsCancelledWriteCanReport(cancelEndsConnection: Bool) async throws {
+        let fake = FakeBrowserHost()
+        let client = makeClient(fake, requestTimeout: .seconds(60), writeTimeout: .milliseconds(100))
+        try await client.createTab(id: "t1", url: "https://a.example", width: 1, height: 1)
+        fake.stallWrites(BrowserHostOp.reload)
+        let requestFailed = DispatchSemaphore(value: 0)
+        let failedBeforeCancelReturned = Mutex<Bool?>(nil)
+        fake.onStalledWriteCancelled { connection in
+            if cancelEndsConnection { connection.finish() }
+            // Holds the canceller until the request has failed; the limit only ends a run where it never does.
+            let failed = requestFailed.wait(timeout: .now() + 40) == .success
+            failedBeforeCancelReturned.withLock { $0 = failed }
+        }
+        // High priority: on a busy pool the failure must not queue behind other tests while a thread is held for it.
+        let failure = await Task(priority: .high) {
+            let failure = await hostError { _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.reload, tab: "t1")) }
+            requestFailed.signal()
+            return failure
+        }.value
+        #expect(failure == .unavailable("write failed"))
+        #expect(await eventually { failedBeforeCancelReturned.withLock { $0 } != nil })
+        #expect(failedBeforeCancelReturned.withLock { $0 } == true)
+        #expect(await eventually { fake.terminateOrder == [1] })
+        #expect(await client.status == .restarting, "one crash, not two")
+        await client.stop()
+        #expect(fake.terminateOrder == [1])
+    }
+
     // 15
     @Test func destroyUnknownTabIsRefusedWithoutIO() async throws {
         let fake = FakeBrowserHost()

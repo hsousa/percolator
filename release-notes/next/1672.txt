@@ -1,0 +1,1 @@
+FIXED: The browser recovers every time it stops responding. (#1672)

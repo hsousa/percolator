@@ -37,6 +37,7 @@ final class FakeBrowserHost: BrowserHostLaunching, Sendable {
         var refusedTabs: [String: Override] = [:]
         var hung: Set<String> = []
         var stalled: Set<String> = []
+        var onStallCancel: (@Sendable (FakeBrowserConnection) -> Void)?
         var zombie = false
         var received: [Received] = []
         var log: [String] = []
@@ -81,6 +82,13 @@ final class FakeBrowserHost: BrowserHostLaunching, Sendable {
     /// `write` of `op` never returns until cancelled or the connection ends (a host that stopped reading its socket).
     func stallWrites(_ op: String) { state.withLock { _ = $0.stalled.insert(op) } }
     fileprivate func isStalled(_ op: String) -> Bool { state.withLock { $0.stalled.contains(op) } }
+    /// Runs inside the `cancel()` of a stalled write: neither the canceller nor the write goes on until it returns.
+    func onStalledWriteCancelled(_ body: @escaping @Sendable (FakeBrowserConnection) -> Void) {
+        state.withLock { $0.onStallCancel = body }
+    }
+    fileprivate func stalledWriteCancelled(_ connection: FakeBrowserConnection) {
+        state.withLock { $0.onStallCancel }?(connection)
+    }
     /// `terminate` records but keeps `incoming` open (a host that ignores SIGTERM for a while).
     func setZombieOnTerminate(_ zombie: Bool) { state.withLock { $0.zombie = zombie } }
 
@@ -229,7 +237,11 @@ final class FakeBrowserConnection: BrowserHostConnection {
         let body = line.last == UInt8(ascii: "\n") ? line.dropLast() : line[...]
         let request = try JSONDecoder().decode(BrowserHostRequest.self, from: Data(body))
         if host.isStalled(request.op) {
-            while !closed.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+            try await withTaskCancellationHandler {
+                while !closed.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+            } onCancel: {
+                host.stalledWriteCancelled(self)
+            }
             throw Closed()
         }
         guard let reply = host.handle(request, launch: index) else { return }

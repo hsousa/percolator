@@ -10,7 +10,7 @@ import UIKit
 ///
 /// Type-ahead (#600): while this surface has focus and nothing else is first responder, a key catcher (a zero-size view
 /// beside the field) holds the keyboard and hands a printable press to the field (`ComposerTypeAheadCatcher`).
-/// Accessibility id `composer-field` on the text view (value = model text).
+/// Accessibility id `composer-field` (unless `accessibility` says another) on the text view (value = model text).
 struct ComposerTextView: UIViewRepresentable {
     @Binding var text: String
     @Binding var selection: ComposerSelection
@@ -35,12 +35,16 @@ struct ComposerTextView: UIViewRepresentable {
     var surfaceHasFocus = false
     /// Images and files pasted into the field (#1076); nil: only text pastes.
     var onPasteAttachments: (([NSItemProvider]) -> Void)?
+    /// Another field than the agent's composer: its accessibility id and label.
+    var accessibility: ComposerFieldAccessibility = .composer
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> ComposerFieldContainer {
         let container = ComposerFieldContainer()
         let field = container.field
+        field.accessibilityIdentifier = accessibility.id
+        field.accessibilityLabel = accessibility.label
         field.chipStyles = chipStyles
         field.loadModelText(text)
         field.delegate = context.coordinator
@@ -74,7 +78,7 @@ struct ComposerTextView: UIViewRepresentable {
         private var selection: Binding<ComposerSelection>?
         private var syncedText: String?
         private var syncedSelection: ComposerSelection?
-        private weak var owner: AnyObject?
+        private(set) weak var owner: AnyObject?
         private var isUpdating = false
         private var pushScheduled = false
         private var focus: Binding<Bool>?

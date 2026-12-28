@@ -81,11 +81,16 @@ final class SimulatorTouchView: UIView {
     private lazy var tracker = TouchGestureTracker { [weak self] point, clamping in
         self?.mapped(point, clamping: clamping)
     }
+    private var trackpadPinch: TrackpadPinch?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isMultipleTouchEnabled = true
         isAccessibilityElement = false
+        trackpadPinch = TrackpadPinch(on: self) { [weak self] factor, anchor in
+            guard let self, tracker.isEnabled, !tracker.isSettling else { return }
+            route([.magnify(factor, anchor)])
+        }
     }
 
     @available(*, unavailable)

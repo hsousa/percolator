@@ -14,6 +14,8 @@ covers:
   - apps/mac/Sources/Browser/WorkItemActions.swift
   - apps/ios/Sources/Palette/IssueSessions.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Browser/Notes/PageNotesOverlay.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/Browser/Notes/PageNotesOverlay+iOS.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/Browser/Notes/PageNotesParts.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Browser/Notes/PageNotesPresentation.swift
 ---
 
@@ -69,7 +71,19 @@ If the session has several agents, choose which one gets the notes. Percolator s
 
 After you send, the page stays open and a message offers **Show** to go to the agent. Esc closes a note, then notes mode. Notes you haven't sent stay with the tab, on every page you noted, and the toolbar button shows how many there are. Closing the tab deletes them, so Percolator asks first.
 
-Notes work in the tabs of another Mac too, if its Percolator is recent enough.
+Notes work in the tabs of another Mac too, if its Percolator is recent enough. A note you add on one device shows on the others.
+
+#### Notes on iPhone and iPad
+
+Choose **Add Notes to Page** in the browser's **⋯** menu. Where there is room, and while a tab has unsent notes, the button is also next to the address. It is in the command palette too.
+
+- **Pick an element**: tap it to outline it, then tap **Add Note**, or tap the element again. The two arrow buttons pick a larger or a smaller element instead.
+- **Move around**: drag to scroll the page, and pinch to zoom in on small elements.
+- **Send**: the message and the send button are where the address bar was. The ✕ brings the address back, and your notes and message stay.
+
+With a pointer or a hardware keyboard on iPad, notes work as on the Mac: a click adds a note at once, and ↑, ↓, Return and Esc do the same.
+
+Notes don't show in full screen. They are back when you leave it.
 
 #### Fix a UI bug with notes
 

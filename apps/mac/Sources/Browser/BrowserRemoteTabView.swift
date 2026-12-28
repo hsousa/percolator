@@ -58,7 +58,7 @@ struct BrowserRemoteMediaView<Accessory: View>: View {
     @State private var size: CGSize = .zero
     @State private var viewport = BrowserRemoteViewport()
     @State private var restarts = BrowserRemoteRestarts()
-    @State private var notesFocus = BrowserNotesFocus()
+    @State private var notesFocus = PageNotesFocus()
 
     /// The page's notes mode (#1646); the inspector has none.
     private var notes: BrowserNotesModel? {
@@ -151,7 +151,7 @@ private struct BrowserRemoteNotesLayer: View {
     let scene: SceneModel
     let host: HostScope
     let viewport: BrowserRemoteViewport
-    @Binding var focus: BrowserNotesFocus
+    @Binding var focus: PageNotesFocus
 
     var body: some View {
         let mapping = viewport.mapping

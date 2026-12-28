@@ -331,6 +331,184 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         #expect(source.adds.map(\.query) == [PageElementQuery(selector: ["#e"])])
     }
 
+    // MARK: Touch
+
+    @Test func aTapTakesTheElementAndASecondOneOnItAddsTheNote() async {
+        let (source, model, _) = await open()
+        source.find = { _ in Self.element("e") }
+        model.tap(at: CGPoint(x: 0.4, y: 0.6))
+        #expect(await waitFor { model.isTapped && model.candidate?.label == "e" })
+        #expect(source.adds.isEmpty)
+        model.tap(at: CGPoint(x: 0.42, y: 0.6))
+        #expect(await waitFor { model.editing?.id == "n1" })
+        #expect(source.adds.map(\.query) == [PageElementQuery(selector: ["#e"])])
+        #expect(!model.isTapped && model.candidate == nil, "no pointer keeps it highlighted")
+    }
+
+    @Test func aTapElsewhereTakesThatElementInstead() async {
+        let (source, model, _) = await open()
+        source.find = { ($0.x ?? 0) < 0.5 ? Self.element("left") : Self.element("right") }
+        model.tap(at: CGPoint(x: 0.4, y: 0.6))
+        #expect(await waitFor { model.candidate?.label == "left" })
+        model.tap(at: CGPoint(x: 0.6, y: 0.6))
+        #expect(await waitFor { model.candidate?.label == "right" })
+        source.find = { _ in nil }
+        model.tap(at: CGPoint(x: 0.9, y: 0.9))
+        #expect(await waitFor { model.candidate == nil })
+        #expect(source.adds.isEmpty && !model.isTapped)
+    }
+
+    /// After Larger, a tap where the finger was still means the picked element; one on something else in it doesn't.
+    @Test func aTapInsideALargerPickAddsOnlyWhereItWasTaken() async {
+        let (source, model, _) = await open()
+        source.find = { query in
+            if query.move == .parent { return Self.element("parent") }
+            return (query.x ?? 0) < 0.5 ? Self.element("left") : Self.element("right")
+        }
+        model.tap(at: CGPoint(x: 0.4, y: 0.6))
+        #expect(await waitFor { model.isTapped })
+        model.move(.parent)
+        #expect(await waitFor { model.candidate?.label == "parent" })
+        model.tap(at: CGPoint(x: 0.6, y: 0.6))
+        #expect(await waitFor { model.candidate?.label == "right" })
+        #expect(source.adds.isEmpty)
+        model.move(.parent)
+        #expect(await waitFor { model.candidate?.label == "parent" })
+        model.tap(at: CGPoint(x: 0.6, y: 0.6))
+        #expect(await waitFor { source.adds.count == 1 })
+        #expect(source.adds.map(\.query) == [PageElementQuery(selector: ["#parent"])])
+    }
+
+    @Test func theNewestTapWins() async {
+        let (source, model, _) = await open()
+        source.find = { ($0.x ?? 0) < 0.5 ? Self.element("left") : Self.element("right") }
+        source.holds = ["lookup"]
+        model.tap(at: CGPoint(x: 0.4, y: 0.6))
+        model.tap(at: CGPoint(x: 0.6, y: 0.6))
+        #expect(await waitFor { source.lookups.count == 2 })
+        source.holds = []
+        source.release("lookup")
+        #expect(await waitFor { model.candidate?.label == "right" })
+        await drain()
+        #expect(model.candidate?.label == "right" && source.adds.isEmpty)
+    }
+
+    /// A quick double tap over a slow link: the second one comes before the first's answer.
+    @Test func aSecondTapBeforeTheAnswerAddsTheNote() async {
+        let (source, model, _) = await open()
+        source.find = { _ in Self.element("e") }
+        source.holds = ["lookup"]
+        model.tap(at: CGPoint(x: 0.4, y: 0.6))
+        #expect(await waitFor { source.lookups.count == 1 })
+        model.tap(at: CGPoint(x: 0.41, y: 0.6))
+        await drain()
+        source.holds = []
+        source.release("lookup")
+        #expect(await waitFor { model.editing?.id == "n1" })
+        #expect(source.adds.map(\.query) == [PageElementQuery(selector: ["#e"])])
+        // Once answered, a tap is a first one again.
+        model.tap(at: CGPoint(x: 0.4, y: 0.6))
+        #expect(await waitFor { model.isTapped })
+        await drain()
+        #expect(source.adds.count == 1)
+    }
+
+    /// Smaller goes back to what is under the finger's place, which scrolled with the page.
+    @Test func theTappedPlaceMovesWithThePage() async {
+        let (source, model, _) = await open()
+        source.find = { _ in Self.element("e", y: 0.5) }
+        model.tap(at: CGPoint(x: 0.2, y: 0.75))
+        #expect(await waitFor { model.isTapped })
+        source.find = { _ in Self.element("e", y: 0.25) }
+        model.pageMoved()
+        #expect(await waitFor { model.candidate?.y == 0.25 })
+        model.move(.child)
+        #expect(await waitFor { source.lookups.contains { $0.query.move == .child } })
+        #expect(source.lookups.last { $0.query.move == .child }?.query == PageElementQuery(x: 0.2, y: 0.5, selector: ["#e"], move: .child))
+    }
+
+    @Test func aTappedElementWithoutASelectorIsAddedByItsPlaceAndLostByScrolling() async {
+        let (source, model, _) = await open()
+        source.find = { _ in Self.element("e", selector: []) }
+        model.tap(at: CGPoint(x: 0.2, y: 0.15))
+        #expect(await waitFor { model.isTapped })
+        model.pageMoved()
+        #expect(await waitFor { model.candidate == nil })
+        model.tap(at: CGPoint(x: 0.2, y: 0.15))
+        #expect(await waitFor { model.isTapped })
+        model.tap(at: CGPoint(x: 0.21, y: 0.15))
+        #expect(await waitFor { source.adds.count == 1 })
+        #expect(source.adds.map(\.query) == [PageElementQuery(x: 0.2, y: 0.15)])
+    }
+
+    @Test func aTapSavesTheOpenNote() async {
+        let (source, model, _) = await open([Self.note("a")])
+        model.edit("a")
+        model.setEditingText("Bigger", of: "a")
+        source.find = { _ in Self.element("e") }
+        model.tap(at: CGPoint(x: 0.4, y: 0.6))
+        #expect(model.editing == nil)
+        #expect(await waitFor { source.calls.contains("edit a=Bigger") && model.isTapped })
+    }
+
+    /// The app leaves the front: what was typed goes, and the editor stays for when it comes back.
+    @Test func savingTheOpenEditorKeepsItOpen() async {
+        let (source, model, _) = await open([Self.note("a")])
+        model.edit("a")
+        model.setEditingText("Bigger", of: "a")
+        model.saveEditor()
+        #expect(await waitFor { source.calls.contains("edit a=Bigger") })
+        #expect(model.editing?.id == "a" && model.isActive)
+    }
+
+    @Test func escapeLetsGoOfATapBeforeItClosesTheMode() async {
+        let (source, model, _) = await open()
+        source.find = { _ in Self.element("e") }
+        model.tap(at: CGPoint(x: 0.4, y: 0.6))
+        #expect(await waitFor { model.isTapped })
+        model.escape()
+        #expect(model.candidate == nil && model.isActive)
+        model.escape()
+        #expect(!model.isActive)
+    }
+
+    @Test func aTapThatCouldNotBeLookedUpSaysSo() async {
+        let (source, model, _) = await open()
+        source.lookupError = FakeBrowserNotesSource.Failure()
+        model.tap(at: CGPoint(x: 0.4, y: 0.6))
+        #expect(await waitFor { if case .failed = model.outcome { true } else { false } })
+        source.lookupError = ProtocolError(code: .notFound, message: "Nothing")
+        model.tap(at: CGPoint(x: 0.4, y: 0.6))
+        #expect(model.outcome == nil)
+        await drain()
+        #expect(model.outcome == nil && model.candidate == nil)
+    }
+
+    /// On an iPad the pointer takes over from a tap as it does from the keys.
+    @Test func aPointerThatMovesTakesOverFromATap() async {
+        let (source, model, _) = await open()
+        source.find = { ($0.x ?? 0) < 0.5 ? Self.element("left") : Self.element("right") }
+        model.tap(at: CGPoint(x: 0.4, y: 0.6))
+        #expect(await waitFor { model.isTapped })
+        model.pointerMoved(to: CGPoint(x: 0.6, y: 0.6))
+        #expect(model.isTapped)
+        model.pointerMoved(to: CGPoint(x: 0.7, y: 0.6))
+        #expect(await waitFor { model.candidate?.label == "right" })
+        #expect(!model.isTapped)
+    }
+
+    /// A pointer that comes in on another element clicks that one, not what a finger took before.
+    @Test func aClickAfterATapAddsWhatIsUnderThePointer() async {
+        let (source, model, _) = await open()
+        source.find = { ($0.x ?? 0) < 0.5 ? Self.element("left") : Self.element("right") }
+        model.tap(at: CGPoint(x: 0.4, y: 0.6))
+        #expect(await waitFor { model.isTapped })
+        model.pointerMoved(to: CGPoint(x: 0.6, y: 0.6))
+        model.click(at: CGPoint(x: 0.6, y: 0.6))
+        #expect(await waitFor { source.adds.count == 1 })
+        #expect(source.adds.map(\.query) == [PageElementQuery(x: 0.6, y: 0.6)])
+    }
+
     // MARK: Adding
 
     @Test(arguments: [false, true])
@@ -665,9 +843,9 @@ final class FakeBrowserNotesSource: BrowserNotesSource {
         source.find = { _ in Self.element("a", y: 0.5) }
         model.move(.parent)
         #expect(await waitFor { model.candidate?.y == 0.5 })
-        #expect(model.isPickedWithKeys)
+        #expect(model.isPicked)
         model.pointerMoved(to: CGPoint(x: 0.9, y: 0.9))
-        #expect(model.isPickedWithKeys && source.hovers.isEmpty)
+        #expect(model.isPicked && source.hovers.isEmpty)
         source.find = { _ in Self.element("a", y: 0.2) }
         model.pageMoved()
         #expect(await waitFor { model.candidate?.y == 0.2 })

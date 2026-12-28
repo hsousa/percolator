@@ -44,6 +44,8 @@ public struct HarnessResponse: Equatable, Sendable {
 ///   an edit made on the phone); 400 bad body; 404 unknown id; 500 missing or unreadable
 /// - `POST /daemons/<id>/preview-open` (`FixturePreviewOpen` JSON) → 204 once the daemon opened the tab (#1173); 400 bad
 ///   body; 404 unknown id; 500 failed
+/// - `POST /daemons/<id>/browser-open` (`FixtureBrowserOpen` JSON) → 204 once the daemon opened the tab (#1647); 400 bad
+///   body; 404 unknown id; 500 failed
 /// - `POST /daemons/<id>/layout` (`FixtureLayoutRead` JSON) → 200 `SessionLayout`: the session's daemon layout now
 ///   (#1263: the iOS split leaves it untouched); 400 bad body; 404 unknown id; 500 failed
 /// - `POST /daemons/<id>/restart-when-idle` → 204 once the fixture's daemon drains holding new prompts (#1248: what a
@@ -88,13 +90,15 @@ public struct HarnessRouter: Sendable {
             return await readFile(String(parts[1]), request.body)
         case ("POST", 3, "daemons") where parts[2] == "preview-open":
             return await openPreview(String(parts[1]), request.body)
+        case ("POST", 3, "daemons") where parts[2] == "browser-open":
+            return await openBrowser(String(parts[1]), request.body)
         case ("POST", 3, "daemons") where parts[2] == "layout":
             return await layout(String(parts[1]), request.body)
         case ("POST", 3, "daemons") where parts[2] == "restart-when-idle":
             return await restartWhenIdle(String(parts[1]))
         case ("POST", 3, "daemons") where parts[2] == "merge-queue":
             return await mergeQueue(String(parts[1]), request.body)
-        case (_, 3, "daemons") where ["merge-queue", "prompt", "person-gate", "person-ask", "file", "preview-open", "layout", "restart-when-idle"].contains(parts[2]):
+        case (_, 3, "daemons") where ["merge-queue", "prompt", "person-gate", "person-ask", "file", "preview-open", "browser-open", "layout", "restart-when-idle"].contains(parts[2]):
             return .error(405, "\(request.method) \(path)")
         case ("POST", 3, "simulators") where parts[2] == "look":
             return await look(String(parts[1]), request.body)
@@ -166,6 +170,21 @@ public struct HarnessRouter: Sendable {
         if let problem = open.problem { return .error(400, problem) }
         do {
             return try await fixtures.openPreview(id, open) ? HarnessResponse(status: 204) : .error(404, "no fixture \(id)")
+        } catch {
+            return .error(500, String(describing: error))
+        }
+    }
+
+    private func openBrowser(_ id: String, _ body: Data) async -> HarnessResponse {
+        let open: FixtureBrowserOpen
+        do {
+            open = try JSONDecoder().decode(FixtureBrowserOpen.self, from: body)
+        } catch {
+            return .error(400, "invalid browser-open JSON: \(error)")
+        }
+        if let problem = open.problem { return .error(400, problem) }
+        do {
+            return try await fixtures.openBrowser(id, open) ? HarnessResponse(status: 204) : .error(404, "no fixture \(id)")
         } catch {
             return .error(500, String(describing: error))
         }

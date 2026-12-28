@@ -196,6 +196,15 @@ struct HarnessClient {
         _ = try await send(request, expecting: 204)
     }
 
+    /// Opens a browser tab at `url` in `session` as a plain local client (#1647); the fixture never shows its page.
+    func openBrowser(_ fixture: Fixture, session: String, url: String) async throws {
+        var request = URLRequest(url: base.appending(path: "daemons/\(fixture.id)/browser-open"))
+        request.httpMethod = "POST"
+        request.httpBody = try JSONEncoder().encode(["session": session, "url": url])
+        request.timeoutInterval = 60
+        _ = try await send(request, expecting: 204)
+    }
+
     /// `session`'s daemon layout's collapse and fractions now (#1263: what the iOS split must leave as the Mac had it).
     func layoutChrome(_ fixture: Fixture, session: String) async throws -> LayoutChrome {
         try JSONDecoder().decode(LayoutChrome.self, from: try await layout(fixture, session: session))

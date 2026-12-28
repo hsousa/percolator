@@ -219,4 +219,60 @@ import Testing
         let wheel = try #require(wheels(touch.glide(dt: 1)).first)
         #expect(close(abs(wheel.dx), BrowserRemoteInput.maxWheel) && close(abs(wheel.dy), BrowserRemoteInput.maxWheel))
     }
+
+    // MARK: Notes mode (#1647)
+
+    private func picking() -> BrowserTouchInput {
+        var touch = input()
+        #expect(touch.setPicks(true).isEmpty)
+        return touch
+    }
+
+    @Test func aTapPicksOnceAndThePageGetsNothing() {
+        var touch = picking()
+        #expect(touch.takePick() == nil)
+        _ = touch.pointer(.down, at: CGPoint(x: 0.2, y: 0.3), time: 0)
+        #expect(touch.pointer(.up, at: CGPoint(x: 0.2, y: 0.3), time: 0.1).isEmpty)
+        #expect(touch.takePick() == CGPoint(x: 0.2, y: 0.3))
+        #expect(touch.takePick() == nil, "taken once")
+        _ = touch.pointer(.down, at: CGPoint(x: 0.4, y: 0.4), time: 1)
+        #expect(touch.pointer(.up, at: CGPoint(x: 0.4, y: 0.4), time: 2).isEmpty, "no right click")
+        #expect(touch.takePick() == CGPoint(x: 0.4, y: 0.4), "a long tap picks too")
+    }
+
+    @Test func whilePickingEveryDragScrollsAndPicksNothing() {
+        var touch = picking()
+        _ = touch.pointer(.down, at: CGPoint(x: 0.5, y: 0.5), time: 0)
+        let sent = touch.pointer(.move, at: CGPoint(x: 0.5, y: 0.4), time: 0.7)
+        #expect(sent.count == 1 && wheels(sent).count == 1, "held first: still a scroll, never a drag")
+        _ = touch.pointer(.up, at: CGPoint(x: 0.5, y: 0.4), time: 1.2)
+        #expect(touch.takePick() == nil)
+    }
+
+    @Test func aTapThatStopsAGlidePicksNothing() {
+        var touch = picking()
+        _ = touch.pointer(.down, at: CGPoint(x: 0.5, y: 0.8), time: 0)
+        _ = touch.pointer(.move, at: CGPoint(x: 0.5, y: 0.6), time: 0.05)
+        _ = touch.pointer(.up, at: CGPoint(x: 0.5, y: 0.6), time: 0.06)
+        #expect(touch.isGliding)
+        _ = touch.pointer(.down, at: CGPoint(x: 0.5, y: 0.5), time: 0.2)
+        _ = touch.pointer(.up, at: CGPoint(x: 0.5, y: 0.5), time: 0.25)
+        #expect(touch.takePick() == nil)
+    }
+
+    /// The mode begins or ends under a finger: the page's button is let go, and the lift does nothing.
+    @Test func aTouchNeverStraddlesTheMode() {
+        var touch = input()
+        _ = touch.pointer(.down, at: CGPoint(x: 0.2, y: 0.2), time: 0)
+        _ = touch.pointer(.move, at: CGPoint(x: 0.3, y: 0.2), time: 0.7)
+        #expect(touch.setPicks(true) == [mouse(.up, .left, 0.3, 0.2, clicks: 1)])
+        #expect(touch.setPicks(true).isEmpty)
+        #expect(touch.pointer(.up, at: CGPoint(x: 0.3, y: 0.2), time: 0.8).isEmpty && touch.takePick() == nil)
+
+        _ = touch.pointer(.down, at: CGPoint(x: 0.5, y: 0.5), time: 1)
+        #expect(touch.setPicks(false).isEmpty)
+        #expect(touch.pointer(.up, at: CGPoint(x: 0.5, y: 0.5), time: 1.05).isEmpty, "no click from the mode's touch")
+        _ = touch.pointer(.down, at: CGPoint(x: 0.5, y: 0.5), time: 2)
+        #expect(touch.pointer(.up, at: CGPoint(x: 0.5, y: 0.5), time: 2.05).first == mouse(.down, .left, 0.5, 0.5, clicks: 1))
+    }
 }

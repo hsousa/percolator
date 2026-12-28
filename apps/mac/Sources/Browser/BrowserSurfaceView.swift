@@ -550,7 +550,7 @@ struct BrowserSurfaceHost: NSViewRepresentable {
     /// Each change gives the page the keys.
     var focusRequests = 0
 
-    func makeCoordinator() -> BrowserNotesFocusFollower { BrowserNotesFocusFollower() }
+    func makeCoordinator() -> PageNotesFocusFollower { PageNotesFocusFollower() }
 
     func makeNSView(context: Context) -> BrowserSurfaceView {
         let view = BrowserSurfaceView(model: model)

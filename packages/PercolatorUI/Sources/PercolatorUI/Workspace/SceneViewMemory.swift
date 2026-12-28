@@ -81,6 +81,8 @@ public final class WorkspaceViewState {
 @MainActor
 public final class SceneViewMemory {
     public let surfaces = AgentSurfaceStates()
+    /// Notes mode per browser tab (#1647).
+    public let notes = PageNotesModels()
     private var workspaces: [SessionID: WorkspaceViewState] = [:]
     private var host: HostRef?
 
@@ -178,6 +180,7 @@ public final class SceneViewMemory {
         guard !first else { return }
         workspaces.removeAll()
         surfaces.removeAll()
+        notes.removeAll()
         tasksModels.removeAll()
         focusedEditors.removeAll()
         // `editors` stays: each view removes its own (host-qualified ids), and a new host's may register before this.
@@ -194,6 +197,7 @@ public final class SceneViewMemory {
         let agents = Set(sessions.flatMap(\.ownedAgents).map(\.id))
         surfaces.retain(agents: agents)
         tasksModels = tasksModels.filter { agents.contains($0.key) }
+        notes.retain(tabs: Set(sessions.flatMap { $0.browserTabs ?? [] }.map(\.id)))
         let tabs = Set(sessions.flatMap { $0.previewTabs ?? [] }.map(\.id))
         pendingEditorReveals = pendingEditorReveals.filter { tabs.contains($0.key) }
     }

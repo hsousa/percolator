@@ -69,7 +69,7 @@ final class SceneModel {
     /// Pushes what changed since `old` into the projections; an unchanged part writes nothing. Each step reads `stored`
     /// afresh: a write made by an observer of an earlier cell (synchronously, inside this) is newer than this one's.
     private func project(from old: ClientSceneState) {
-        noteViewedAgents(from: old, to: stored)
+        pageNotes.sceneChanged(from: old, to: stored)
         if collapsedGroupIDs != stored.collapsedGroupIDs { collapsedGroupIDs = stored.collapsedGroupIDs }
         if collapsedProjectIDs != stored.collapsedProjectIDs { collapsedProjectIDs = stored.collapsedProjectIDs }
         if collapsedParentIDs != stored.collapsedParentIDs { collapsedParentIDs = stored.collapsedParentIDs }
@@ -292,10 +292,8 @@ final class SceneModel {
     /// daemon restart restores the terminal again with a new `restoredAt`, so its notice shows again. Transient.
     private var dismissedRestoreNotices: [TerminalID: Date] = [:]
 
-    /// Notes mode per browser tab (#1646, `SceneModel+PageNotes.swift`), with the message written above its notes.
-    @ObservationIgnored var notesModels: [BrowserTabID: BrowserNotesModel] = [:]
-    /// The agent last viewed in this window, by session: who a tab's notes go to when nobody was picked.
-    var viewedAgents: [String: AgentID] = [:]
+    /// Notes mode per browser tab and the agent last viewed (#1646, `SceneModel+PageNotes.swift`).
+    @ObservationIgnored let pageNotes = PageNotesModels()
     @ObservationIgnored private var tasksModels: [AgentID: TasksModel] = [:]
     /// The Diff tab's review per session in this window (#1152, transient: navigator, Wrap Lines, collapsed cards, Viewed
     /// marks, the file to scroll to). Open in Diff sets the scroll target before showing the tab.
@@ -665,8 +663,7 @@ final class SceneModel {
     private func clearHostState() {
         queueRequest = nil
         tasksModels.removeAll()
-        pruneNotesModels(keeping: [])
-        viewedAgents.removeAll()
+        pageNotes.removeAll()
         pendingEditorReveals.removeAll()
         projectPageTabs.removeAll()
         composerDrafts.removeAll()
@@ -901,7 +898,7 @@ final class SceneModel {
         if let pending = confirmingAccountSwitch, !sessionIDs.contains(pending.sessionID) { confirmingAccountSwitch = nil }
         if let pending = closeConfirmation, !sessionIDs.contains(pending.sessionID) { closeConfirmation = nil }
         if let fork = forkRequest, !sessionIDs.contains(fork.sessionID) || !agentIDs.contains(fork.agentID) { forkRequest = nil }
-        pruneNotesModels(keeping: Set(sessions.flatMap { $0.browserTabs ?? [] }.map(\.id)))
+        pageNotes.retain(tabs: Set(sessions.flatMap { $0.browserTabs ?? [] }.map(\.id)))
         tasksModels = tasksModels.filter { agentIDs.contains($0.key) }
         composerDrafts = composerDrafts.filter { agentIDs.contains($0.key) }
         surfaceStates.retain(agents: agentIDs)

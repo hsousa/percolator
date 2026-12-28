@@ -13,7 +13,7 @@ struct BrowserHostTabView: View {
     let scene: SceneModel
     let host: HostScope
     @State private var lease: SessionLease<BrowserTabModel>?
-    @State private var notesFocus = BrowserNotesFocus()
+    @State private var notesFocus = PageNotesFocus()
     @State private var pageSize = CGSize.zero
 
     /// The overlay explains a failure (unavailable, crashed): the empty state steps aside.
@@ -146,19 +146,13 @@ struct BrowserHostToolbar: View {
 
     private var notices: [NoticeItem] {
         let cleared = clearModel.notice.map { NoticeItem($0.card, dismiss: { clearModel.dismissNotice() }) }
-        return [cleared, notes.outcome.map(notesItem)].compactMap(\.self)
+        return [cleared, notesNotice].compactMap(\.self)
     }
 
-    private func notesItem(_ outcome: BrowserNotesModel.Outcome) -> NoticeItem {
-        guard case .sent(let agent) = outcome else {
-            return NoticeItem(outcome.card(agent: nil), dismiss: { notes.dismissOutcome() })
-        }
-        let name = session.agents.count > 1
-            ? TabPresentation(surface: .agent(agent), session: session, providers: host.store.providers).title : nil
-        return NoticeItem(outcome.card(agent: name), dismiss: { notes.dismissOutcome() }, perform: { _, _ in
-            notes.dismissOutcome()
+    private var notesNotice: NoticeItem? {
+        notes.notice(in: session, providers: host.store.providers) { agent in
             Task { await WorkspaceActions(store: host.store, scene: scene).openAgentTab(agent, in: session) }
-        })
+        }
     }
 
     private func clearSiteData() {

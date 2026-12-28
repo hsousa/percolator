@@ -203,15 +203,6 @@ private final class NotesSource: BrowserTabSource, BrowserNotesSource {
         window.contentView = nil
     }
 
-    @Test func thePageTakesTheKeysWhenTheModeBeginsAndWhenAsked() {
-        let follower = BrowserNotesFocusFollower()
-        follower.start(at: 3)
-        #expect(!follower.takes(3, entered: false))
-        #expect(follower.takes(3, entered: true))
-        #expect(follower.takes(4, entered: false))
-        #expect(!follower.takes(4, entered: false))
-    }
-
     // MARK: Window
 
     @Test func aWindowRemembersTheAgentLastViewed() {
@@ -234,7 +225,7 @@ private final class NotesSource: BrowserTabSource, BrowserNotesSource {
         scene.projectsChanged([], sessions: [Self.session()])
         #expect(scene.notesModel(for: Self.key, store: store) === model)
         scene.projectsChanged([], sessions: [])
-        #expect(scene.notesModels.isEmpty)
+        #expect(scene.pageNotes.isEmpty)
     }
 
     private struct NoConnector: DaemonConnecting {

@@ -66,6 +66,14 @@ private actor FakeFixtures: FixtureProvider {
         return known.contains(id)
     }
 
+    var browsers: [(String, FixtureBrowserOpen)] = []
+
+    func openBrowser(_ id: String, _ open: FixtureBrowserOpen) async throws -> Bool {
+        browsers.append((id, open))
+        if let failure { throw failure }
+        return known.contains(id)
+    }
+
     var gated: [String] = []
 
     func personGate(_ id: String) async throws -> Bool {
@@ -403,6 +411,22 @@ private struct Boom: Error, CustomStringConvertible {
         #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons/f1/preview-open", body: body)).status == 500)
     }
 
+    /// #1647: a browser tab at a URL opened in a session, as a local client.
+    @Test func browserOpenOpensTheTab() async {
+        let fixtures = FakeFixtures()
+        let body = Data(#"{"session":"ui-f1:s1","url":"https://a.test/"}"#.utf8)
+        let router = HarnessRouter(fixtures: fixtures)
+        #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons/f1/browser-open", body: body)).status == 204)
+        #expect(await fixtures.browsers.map(\.1) == [FixtureBrowserOpen(session: "ui-f1:s1", url: "https://a.test/")])
+        #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons/nope/browser-open", body: body)).status == 404)
+        #expect(await router.handle(HarnessRequest(method: "GET", path: "/daemons/f1/browser-open")).status == 405)
+        for bad in ["", #"{"session":"nohost","url":"a"}"#, #"{"session":"ui-f1:s1","url":""}"#] {
+            #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons/f1/browser-open", body: Data(bad.utf8))).status == 400)
+        }
+        await fixtures.fail(with: Boom())
+        #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons/f1/browser-open", body: body)).status == 500)
+    }
+
     /// #1263: a session's daemon layout as a local client reads it (the iOS split must leave it untouched).
     @Test func layoutReadsASessionsDaemonLayout() async throws {
         let fixtures = FakeFixtures()
@@ -552,7 +576,7 @@ private struct Boom: Error, CustomStringConvertible {
     }
 
     @Test(arguments: [("GET", "/daemons", 405), ("PUT", "/daemons/f1", 405), ("POST", "/health", 405), ("GET", "/nope", 404),
-                      ("DELETE", "/daemons/a/b", 404), ("GET", "/", 404), ("POST", "/daemons/f1/browser-open", 404), ("GET", "/daemons/f1/prompt", 405),
+                      ("DELETE", "/daemons/a/b", 404), ("GET", "/", 404), ("POST", "/daemons/f1/browser-close", 404), ("GET", "/daemons/f1/prompt", 405),
                       ("GET", "/daemons/f1/person-gate", 405), ("DELETE", "/daemons/f1/person-ask", 405),
                       ("POST", "/daemons/f1/other", 404), ("POST", "/simulators/0B2E1C5A-1D2F-4A57-9E3B-2C7D8F9A0B1C/other", 404)])
     func otherRoutesAreRefused(method: String, path: String, status: Int) async {

@@ -270,7 +270,11 @@ struct SessionWorkspace: View {
             }
         } else if case .browser(let id)? = surface {
             if let scope, scope.store === host.store {
-                BrowserTab(tabID: id, session: session, scope: scope, fullScreen: fullScreen(.browser(id)),
+                BrowserTab(tabID: id, session: session, scope: scope,
+                           notes: memory.notes.model(for: PercolatorClient.BrowserTabKey(session: session.id, tab: id), store: host.store),
+                           lastViewed: memory.notes.lastViewedAgent(in: session, selection: scene.selection(in: session)),
+                           showAgent: { agent in Task { await actions.openAgentTab(agent) } },
+                           fullScreen: fullScreen(.browser(id)),
                            close: { confirmClose(.browser(id), actions) })
                     .id(BrowserTabKey(scope: ObjectIdentifier(scope), tab: id))
             } else {

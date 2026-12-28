@@ -7,10 +7,16 @@ import SwiftUI
 /// tab. Controls = a bottom capsule (#1265) sending the daemon tab's requests (`browser.*`), rules shared in PercolatorUI (`BrowserDaemonTabURL`,
 /// `BrowserSiteClear`, `BrowserAppearanceChoice`, `BrowserHistoryStep`); no inspector. Without its record (closed) it
 /// says so. Keyed `.id(scope, tab)` by the workspace. Full screen (#1266) is its own cover on the same media session.
+/// Notes mode (#1647): its panel takes the capsule's place; full screen has none.
 struct BrowserTab: View {
     let tabID: BrowserTabID
     let session: Session
     let scope: HostScope
+    /// The window's notes mode of this tab (`SceneViewMemory.notes`), and the agent it last viewed here.
+    let notes: BrowserNotesModel
+    let lastViewed: AgentID?
+    /// Opens an agent's tab: the one the notes went to.
+    let showAgent: @MainActor (AgentID) -> Void
     /// The workspace's full screen for this tab (#1266, the title menu's Full Screen).
     @Binding var fullScreen: Bool
     /// Closes this tab through the workspace (its alert shows a refusal).
@@ -18,7 +24,9 @@ struct BrowserTab: View {
 
     var body: some View {
         if session.browserTabs?.contains(where: { $0.id == tabID }) == true {
-            BrowserTabContent(tabID: tabID, session: session, scope: scope, fullScreen: $fullScreen, close: close)
+            BrowserTabContent(
+                tabID: tabID, session: session, scope: scope, notes: notes, lastViewed: lastViewed, showAgent: showAgent,
+                fullScreen: $fullScreen, close: close)
         } else {
             ContentUnavailableView("Browser tab closed", systemImage: "globe")
                 .emptyStateFill()
@@ -32,6 +40,9 @@ private struct BrowserTabContent: View {
     let tabID: BrowserTabID
     let session: Session
     let scope: HostScope
+    let notes: BrowserNotesModel
+    let lastViewed: AgentID?
+    let showAgent: @MainActor (AgentID) -> Void
     @Binding var fullScreen: Bool
     let close: @MainActor () async -> Void
     @State private var errorMessage: String?
@@ -39,7 +50,21 @@ private struct BrowserTabContent: View {
     /// Bumped by Reload / Try Again: the media view restarts an ended stream.
     @State private var restartRequests = 0
     @State private var capsule = BrowserCapsuleState()
+    @State private var paneWidth: CGFloat = 0
+    @State private var inWindow = false
+    /// The notes told they are shown: `setShown` counts, and a replaced store or host brings others.
+    @State private var shownNotes: BrowserNotesModel?
+    @State private var notesFocus = PageNotesFocus()
+    /// Where the notes panel starts, in the pane.
+    @State private var panelTop = CGFloat.infinity
+    @Environment(VideoGrace.self) private var grace: VideoGrace?
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private nonisolated static let space = "browser-tab"
+
+    private var layout: PageNotesLayout { PageNotesLayout(paneWidth: paneWidth) }
+    private var pageLives: Bool { !fullScreen && (grace?.live ?? true) }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -48,16 +73,53 @@ private struct BrowserTabContent: View {
             BrowserTabMedia(key: BrowserTabKey(session: session.id, tab: tabID), session: session, scope: scope,
                             keyboardShown: $keyboardShown, restartRequests: restartRequests,
                             report: { errorMessage = $0 },
-                            onInput: { [capsule] input in capsule.update { $0.pageInput(input) } },
+                            onInput: { [capsule, notes] input in
+                                // Out of sight in notes mode: it comes back whole.
+                                if !notes.isActive { capsule.update { $0.pageInput(input) } }
+                            },
+                            notes: BrowserTabNotes(model: notes, layout: layout, panelTop: panelTop, focus: $notesFocus),
                             drawsPage: !fullScreen)
                 .ignoresSafeArea(.container, edges: .bottom)
             // Full screen (#1266) has its own pill: the pane keeps its lease, draws neither page nor capsule.
             if !fullScreen {
-                BrowserTabCapsule(tabID: tabID, session: session, scope: scope, capsule: capsule,
-                                  keyboardShown: $keyboardShown, report: { errorMessage = $0 },
-                                  restart: { restartRequests += 1 }, close: close)
+                VStack(spacing: Spacing.s) {
+                    NoticeStack(
+                        [notes.notice(in: session, providers: scope.store.providers, show: showAgent)].compactMap(\.self),
+                        insets: EdgeInsets(top: 0, leading: BrowserCapsule.edgeInset, bottom: 0, trailing: BrowserCapsule.edgeInset),
+                        scope: tabID)
+                    if notes.isActive {
+                        PageNotesPanel(
+                            model: notes, session: session, providers: scope.store.providers, lastViewed: lastViewed, layout: layout,
+                            focus: $notesFocus)
+                            .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named(Self.space)).minY }, action: { panelTop = $0 })
+                            .padding([.horizontal, .bottom], BrowserCapsule.edgeInset)
+                            .transition(.opacity)
+                    } else {
+                        BrowserTabCapsule(tabID: tabID, session: session, scope: scope, capsule: capsule, notes: notes, layout: layout,
+                                          keyboardShown: $keyboardShown, report: { errorMessage = $0 },
+                                          restart: { restartRequests += 1 }, close: close)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(Motion.toggle(reduceMotion: reduceMotion), value: notes.isActive)
             }
         }
+            .coordinateSpace(.named(Self.space))
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }, action: { paneWidth = $0 })
+            .whileInWindow { attached in
+                inWindow = attached
+                tellNotes(shown: attached && pageLives)
+            }
+            .onChange(of: pageLives) { _, lives in tellNotes(shown: inWindow && lives) }
+            .onChange(of: ObjectIdentifier(notes)) { tellNotes(shown: inWindow && pageLives) }
+            // Nothing typed is lost when the app is closed from here.
+            .onChange(of: scenePhase) { _, phase in if phase != .active { notes.saveEditor() } }
+            // The page's own keyboard goes; the address row is what the mode's end brings back.
+            .onChange(of: notes.isActive) { _, active in
+                guard active else { return }
+                keyboardShown = false
+                capsule.update { $0.tap() }
+            }
             .onChange(of: reduceMotion, initial: true) { _, reduce in capsule.animation = Motion.toggle(reduceMotion: reduce) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("browser-surface")
@@ -71,6 +133,59 @@ private struct BrowserTabContent: View {
             } message: {
                 Text(errorMessage ?? "")
             }
+    }
+
+    private func tellNotes(shown: Bool) {
+        let next = shown ? notes : nil
+        guard next !== shownNotes else { return }
+        shownNotes?.setShown(false)
+        next?.setShown(true)
+        shownNotes = next
+    }
+}
+
+/// Notes mode (#1647) as the page's view needs it.
+private struct BrowserTabNotes {
+    let model: BrowserNotesModel
+    let layout: PageNotesLayout
+    let panelTop: CGFloat
+    @Binding var focus: PageNotesFocus
+
+    @MainActor var input: PageNotesTouchInput? {
+        guard model.isActive else { return nil }
+        return PageNotesTouchInput(model: model, focusRequests: focus.page) { focus.message += 1 }
+    }
+}
+
+/// The notes over the page, and the page moved up while the note of an element under the panel is written. Its own body: pins
+/// and zooming never re-run the tab's.
+private struct BrowserTabNotesPlacement: ViewModifier {
+    let notes: BrowserTabNotes?
+    let viewport: BrowserRemoteViewport
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let geometry = geometry
+        let lift = lift(geometry)
+        content
+            .overlay {
+                if let notes, let geometry {
+                    PageNotesMarks(model: notes.model, geometry: geometry, layout: notes.layout, panelTop: notes.panelTop)
+                }
+            }
+            .offset(y: -lift)
+            .animation(Motion.toggle(reduceMotion: reduceMotion), value: lift)
+    }
+
+    private var geometry: PageNotesGeometry? {
+        guard let notes, notes.model.isActive else { return nil }
+        let mapping = viewport.mapping
+        return mapping.videoRect.isEmpty ? nil : PageNotesGeometry(display: mapping.displayRect, clip: mapping.videoRect)
+    }
+
+    private func lift(_ geometry: PageNotesGeometry?) -> CGFloat {
+        guard let notes, let geometry, notes.layout == .docked, let open = notes.model.editing?.id else { return 0 }
+        return geometry.lift(showing: notes.model.pins[open], above: notes.panelTop)
     }
 }
 
@@ -101,6 +216,8 @@ private struct BrowserTabCapsule: View {
     let session: Session
     let scope: HostScope
     let capsule: BrowserCapsuleState
+    let notes: BrowserNotesModel
+    let layout: PageNotesLayout
     @Binding var keyboardShown: Bool
     let report: @MainActor (String) -> Void
     let restart: @MainActor () -> Void
@@ -122,6 +239,10 @@ private struct BrowserTabCapsule: View {
     /// iOS is always another device than the host: a host's localhost page never opens here.
     private var externalURL: URL? { BrowserDaemonTabURL.external(tab, isRemote: true) }
     private var mode: BrowserCapsule.Mode { capsule.mode }
+    /// Nil: this host's daemon keeps no page notes.
+    private var notesOffer: PageNotesOffer? {
+        PageNotesOffer(tab: tab, isSupported: store.supportsBrowserNotes, isActive: notes.isActive)
+    }
 
     var body: some View {
         VStack(spacing: Spacing.s) {
@@ -230,12 +351,33 @@ private struct BrowserTabCapsule: View {
                 .background(.quaternary.opacity(0.5), in: Capsule())
                 .accessibilityIdentifier("browser-url-field")
             capsuleButton("Reload", systemImage: "arrow.clockwise", id: "browser-reload") { reload() }
+            notesButton
             menu
         }
         .padding(.horizontal, Spacing.xs)
         .glassEffect(.regular.interactive(), in: .capsule)
         .accessibilityElement(children: .contain)
         .accessibilityAction(.escape) { leaveField() }
+    }
+
+    @ViewBuilder private var notesButton: some View {
+        let count = tab?.noteCount ?? 0
+        if let notesOffer, notesOffer.showsInBar(count: count, layout: layout) {
+            Button { notes.toggle() } label: {
+                HStack(spacing: 0) {
+                    PaneBarIcon(systemImage: "text.bubble")
+                    if count > 0 {
+                        Text(verbatim: "\(count)").font(.callout.weight(.semibold).monospacedDigit()).padding(.trailing, Spacing.s)
+                    }
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .disabled(!notesOffer.isEnabled)
+            .help(Text(verbatim: notesOffer.title))
+            .accessibilityLabel(notesOffer.accessibilityLabel(count: count))
+            .accessibilityIdentifier("browser-notes-button")
+        }
     }
 
     private func capsuleButton(_ title: LocalizedStringKey, systemImage: String, id: String,
@@ -254,6 +396,11 @@ private struct BrowserTabCapsule: View {
                 keyboardShown.toggle()
             }
             .accessibilityIdentifier("browser-keyboard")
+            if let notesOffer {
+                Button(notesOffer.title, systemImage: "text.bubble") { notes.toggle() }
+                    .disabled(!notesOffer.isEnabled)
+                    .accessibilityIdentifier("browser-menu-notes")
+            }
             Button("Dev Servers…", systemImage: "server.rack") { showsServers = true }
                 .accessibilityIdentifier("browser-servers-button")
             Divider()
@@ -510,6 +657,8 @@ private struct BrowserTabMedia: View {
     let report: @MainActor (String) -> Void
     /// Every input the page was sent (the capsule follows touches and scrolls).
     let onInput: @MainActor (BrowserRemoteInput) -> Void
+    /// Nil: no notes here (full screen).
+    var notes: BrowserTabNotes?
     /// False while the tab is full screen (#1266): the lease stays, the cover draws the page.
     var drawsPage = true
     /// Around the letterboxed page: the system background inline, black full screen (#1266).
@@ -527,7 +676,8 @@ private struct BrowserTabMedia: View {
         ZStack {
             if drawsPage, let media = lease?.session, let decoder = scope.browserMediaDecoders.decoder(for: key) {
                 BrowserRemotePage(media: media, decoder: decoder, viewport: viewport, keyboardShown: $keyboardShown,
-                                  onInput: onInput)
+                                  notes: notes?.input, onInput: onInput)
+                    .modifier(BrowserTabNotesPlacement(notes: notes, viewport: viewport))
                 BrowserTabOverlay(media: media, restarts: restarts, tabExists: tab != nil)
                 if BrowserDaemonTabURL.showsEmptyState(
                     tab, overlayShowsFailure: BrowserRemoteOverlayContent.of(phase: media.phase, hasVideo: media.hasPicture).isFailure) {

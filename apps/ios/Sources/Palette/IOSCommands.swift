@@ -11,7 +11,7 @@ import UIKit
     nonisolated static func supported(multipleScenes: Bool) -> Set<String> {
         let always: Set<String> = [
             "add-host", "command-palette", "new-session", "new-terminal", "show-diff", "show-files", "rename-session",
-            "new-simulator-tab", "new-browser-tab", "show-tasks", "go-to-line", "open-tab",
+            "new-simulator-tab", "new-browser-tab", "show-tasks", "go-to-line", "open-tab", "toggle-page-notes",
         ]
         return multipleScenes ? always.union(["new-window"]) : always
     }
@@ -19,11 +19,12 @@ import UIKit
     /// The scene's context: a shown session (renamable or not), the commands iOS can't run marked unsupported.
     nonisolated static func context(
         hasSession: Bool, canRenameSession: Bool = false, canOpenTasks: Bool = false, editorFocused: Bool = false,
-        multipleScenes: Bool, registry: AppCommandRegistry = .builtIn
+        pageNotes: PageNotesOffer? = nil, multipleScenes: Bool, registry: AppCommandRegistry = .builtIn
     ) -> CommandContext {
         var context = CommandContext(
             hasWindow: true, hasSession: hasSession, canOpenTasks: canOpenTasks, canRenameSession: canRenameSession,
             editorFocused: editorFocused)
+        context.pageNotes = pageNotes
         context.unsupported = Set(registry.commands.map(\.id)).subtracting(supported(multipleScenes: multipleScenes))
         return context
     }
@@ -55,8 +56,24 @@ import UIKit
         let session = shown.flatMap { shown in shell.connection(shown.host)?.store.session(shown.session) }
         return Self.context(
             hasSession: shown != nil, canRenameSession: session.map(RenameSessionModel.canRename) ?? false,
-            canOpenTasks: tasksAgent != nil, editorFocused: activeEditor != nil,
+            canOpenTasks: tasksAgent != nil, editorFocused: activeEditor != nil, pageNotes: frontNotes?.offer,
             multipleScenes: UIApplication.shared.supportsMultipleScenes)
+    }
+
+    /// Notes mode (#1647) of the browser tab in front; none while a tab is full screen.
+    private var frontNotes: (model: BrowserNotesModel, offer: PageNotesOffer)? {
+        guard let shown, let connection = shell.connection(shown.host), let session = connection.store.session(shown.session),
+              shell.memory.workspace(for: session.id).fullScreen == nil,
+              let id = shell.workspace(session, on: connection).presentation().frontBrowser else { return nil }
+        let model = shell.memory.notes.model(for: PercolatorClient.BrowserTabKey(session: session.id, tab: id), store: connection.store)
+        return PageNotesOffer(
+            tab: session.browserTabs?.first { $0.id == id }, isSupported: connection.store.supportsBrowserNotes, isActive: model.isActive)
+            .map { (model, $0) }
+    }
+
+    func togglePageNotes() {
+        guard let (model, offer) = frontNotes, offer.isEnabled else { return }
+        model.toggle()
     }
 
     /// The agent Show Tasks opens (#926): the shown session's focused agent, else its selected one, else its default one, while
@@ -123,7 +140,6 @@ import UIKit
     func copyPageURL() {}
     func openPageInDefaultBrowser() {}
     func toggleWebInspector() {}
-    func togglePageNotes() {}
     func openWorkItemSession() {}
     func insertWorkItemReference() {}
     func toggleSidebar() {}

@@ -31,6 +31,11 @@ import Testing
         let editing = IOSCommandTarget.context(hasSession: true, editorFocused: true, multipleScenes: false)
         #expect(goToLine.isAvailable(in: editing))
         #expect(!(try #require(registry.command("find")).isAvailable(in: editing)))
+        // #1647: page notes, while a browser tab that can have them is in front.
+        let notes = try #require(registry.command("toggle-page-notes"))
+        #expect(!notes.isAvailable(in: phone))
+        #expect(notes.isAvailable(in: IOSCommandTarget.context(hasSession: true, pageNotes: .open, multipleScenes: false)))
+        #expect(!notes.isAvailable(in: IOSCommandTarget.context(hasSession: true, pageNotes: .unavailable, multipleScenes: false)))
         let noSession = IOSCommandTarget.context(hasSession: false, multipleScenes: false)
         #expect(!(try #require(registry.command("new-terminal")).isAvailable(in: noSession)), "the command's own rule still applies")
         #expect(!(try #require(registry.command("rename-session")).isAvailable(in: noSession)), "nothing to rename")

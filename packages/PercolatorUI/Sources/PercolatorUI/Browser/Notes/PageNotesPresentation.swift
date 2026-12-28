@@ -53,6 +53,25 @@ public struct PageNotesGeometry: Equatable, Sendable {
         if below + height <= bottom { return CGPoint(x: x, y: below) }
         return CGPoint(x: x, y: above >= clip.minY + Self.gap ? above : lowest)
     }
+
+    /// How far the page's view moves up so `element` clears what covers the view from `top` down (iOS: the note's editor
+    /// over the keyboard). A taller one keeps its top.
+    public func lift(showing element: PageElement?, above top: CGFloat) -> CGFloat {
+        guard let frame = element.flatMap(frame(of:)) else { return 0 }
+        return max(0, min(frame.maxY + Self.gap - top, frame.minY - Self.gap))
+    }
+}
+
+/// How a pane of an iOS window lays notes mode out (#1647): by its own width, whatever the device.
+public enum PageNotesLayout: Equatable, Sendable {
+    /// The note is written in the composer's place, over the keyboard.
+    case docked
+    /// The note is written beside its pin, as on the Mac.
+    case floating
+
+    static let composerWidth: CGFloat = 560
+
+    public init(paneWidth: CGFloat) { self = paneWidth >= Self.composerWidth ? .floating : .docked }
 }
 
 /// One unsent note as its chip and pin show it. Everything but the text is the page's: plain text only.
@@ -64,6 +83,10 @@ struct PageNoteItem: Equatable, Sendable, Identifiable {
     /// What it is on ("Button “Sign up”").
     let name: String
     let isOnShownPage: Bool
+
+    @MainActor static func items(of model: BrowserNotesModel) -> [PageNoteItem] {
+        items(model.notes, onShownPage: Set(model.pageNotes.map(\.id)))
+    }
 
     static func items(_ notes: [PromptNote], onShownPage: Set<String>) -> [PageNoteItem] {
         notes.enumerated().map { index, note in
@@ -126,6 +149,9 @@ public enum PageNotesOffer: Hashable, Sendable {
     }
 
     public var isEnabled: Bool { self != .unavailable }
+
+    /// Whether the iOS address bar shows the button beside its menu item: with room for it, or with notes not sent yet.
+    public func showsInBar(count: Int, layout: PageNotesLayout) -> Bool { count > 0 || layout == .floating }
 
     /// The toolbar button's label: with the notes not sent yet.
     public func accessibilityLabel(count: Int) -> String {

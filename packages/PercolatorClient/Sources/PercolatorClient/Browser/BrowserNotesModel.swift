@@ -3,7 +3,7 @@ import Foundation
 import Observation
 import PercolatorProtocol
 
-/// Notes mode of one browser tab in one window (#1646): the element under the pointer, the tab's notes with where their
+/// Notes mode of one browser tab in one window (#1646): the element under the pointer or taken by a tap, the tab's notes with where their
 /// elements are now, the open editor and the message. Points are fractions of the page's view (`PageElement`). Follows the
 /// tab only while the mode is on and its tab shown. The notes are the daemon's; the message is this window's.
 @MainActor @Observable
@@ -48,6 +48,8 @@ public final class BrowserNotesModel {
 
     /// Views showing the tab: one moved between regions appears in the new place before it leaves the old one.
     private var showing = 0
+    /// What a finger took (#1647); nil: the pointer or the keys did.
+    private var tapped: Tap?
     /// Picked here and not in the mirror yet.
     private var pickedAgent: AgentID?
 
@@ -64,11 +66,13 @@ public final class BrowserNotesModel {
     @ObservationIgnored private var pointer: CGPoint?
     @ObservationIgnored private var hoverWanted: CGPoint?
     @ObservationIgnored private var hoverTask: Task<Void, Never>?
-    /// The keys chose `candidate`: hovers wait until the pointer moves away from `pickOrigin`.
-    @ObservationIgnored private var isPicked = false
+    /// The keys or a tap chose `candidate`: hovers wait until the pointer moves away from `pickOrigin`.
+    @ObservationIgnored public private(set) var isPicked = false
     @ObservationIgnored private var pickOrigin: CGPoint?
     /// +1 whenever a pick starts or ends: a lookup of before it is dropped.
     @ObservationIgnored private var pickSerial = 0
+    /// The tap whose element is being looked up.
+    @ObservationIgnored private var asked: AskedTap?
     @ObservationIgnored private var pendingMoves: [PageElementQuery.Move] = []
     @ObservationIgnored private var moveTask: Task<Void, Never>?
 
@@ -87,6 +91,20 @@ public final class BrowserNotesModel {
     @ObservationIgnored private var failedSaves: Set<String> = []
     /// Why the last picked agent could not be saved.
     @ObservationIgnored private var agentFailure: (any Error)?
+
+    private struct Tap {
+        /// Where, moving with the page.
+        var point: CGPoint
+        /// What was there, whatever `move` made of it since.
+        let element: PageElement
+    }
+
+    private struct AskedTap {
+        let point: CGPoint
+        let serial: Int
+        /// Tapped again before the answer: that one adds.
+        var addsNote = false
+    }
 
     /// What runs while following. Its own topic hold: the next follow never waits for this one's farewell.
     private struct Follow {
@@ -136,9 +154,9 @@ public final class BrowserNotesModel {
         updateFollowing()
     }
 
-    /// Esc: closes the editor, else the mode.
+    /// Esc: closes the editor, else lets go of what a tap took, else closes the mode.
     public func escape() {
-        if editing != nil { closeEditor() } else { deactivate() }
+        if editing != nil { closeEditor() } else if isTapped { dropPick() } else { deactivate() }
     }
 
     public func dismissOutcome() { outcome = nil }
@@ -304,10 +322,7 @@ public final class BrowserNotesModel {
 
     // MARK: Keys
 
-    /// `candidate` came from the keys, not from the pointer.
-    public var isPickedWithKeys: Bool { isPicked }
-
-    /// Goes to the parent of the highlighted element, or to its child under the pointer. Nothing there keeps it; without an
+    /// Goes to the parent of the highlighted element, or to its child under the pointer (or the tap). Nothing there keeps it; without an
     /// element, the one under the pointer (or in the middle) is taken.
     public func move(_ move: PageElementQuery.Move) {
         guard follow != nil, pendingMoves.count < Self.maxPendingMoves else { return }
@@ -318,10 +333,11 @@ public final class BrowserNotesModel {
     private func pumpMoves() {
         guard moveTask == nil, !pendingMoves.isEmpty, follow != nil else { return }
         let move = pendingMoves.removeFirst()
-        var query = PageElementQuery(x: pointer?.x ?? 0.5, y: pointer?.y ?? 0.5)
+        let aim = tapped?.point ?? pointer
+        var query = PageElementQuery(x: aim?.x ?? 0.5, y: aim?.y ?? 0.5)
         if let candidate, !candidate.selector.isEmpty {
             query = PageElementQuery(
-                x: move == .child ? pointer.map { Double($0.x) } : nil, y: move == .child ? pointer.map { Double($0.y) } : nil,
+                x: move == .child ? aim.map { Double($0.x) } : nil, y: move == .child ? aim.map { Double($0.y) } : nil,
                 selector: candidate.selector, move: move)
         }
         if !isPicked {
@@ -348,17 +364,77 @@ public final class BrowserNotesModel {
         guard isPicked else { return }
         isPicked = false
         pickOrigin = nil
+        tapped = nil
         pickSerial += 1
         pendingMoves = []
     }
 
+    // MARK: Touch
+
+    /// `candidate` came from a tap: it waits for a second one, or for `addCandidate()`.
+    public var isTapped: Bool { tapped != nil && candidate != nil }
+
+    /// A finger has no hover: a tap takes the element at `point`, a second one on it adds the note.
+    public func tap(at point: CGPoint) {
+        guard follow != nil, !isAdding, !isSending else { return }
+        if let asked, asked.serial == pickSerial, Self.isNear(asked.point, point) {
+            self.asked?.addsNote = true
+            return
+        }
+        closeEditor()
+        outcome = nil
+        pointer = nil
+        hoverWanted = nil
+        pendingMoves = []
+        pickSerial += 1
+        let (epoch, serial) = (epoch, pickSerial)
+        asked = AskedTap(point: point, serial: serial)
+        let lookup = look(PageElementQuery(x: point.x, y: point.y))
+        Task { [weak self] in
+            let answer = await lookup.result
+            guard let self, epoch == self.epoch, serial == self.pickSerial else { return }
+            let addsNote = self.asked?.addsNote == true
+            self.asked = nil
+            switch answer {
+            case .success(let found):
+                self.tapFound(found.element, at: point)
+                if addsNote, self.isTapped { self.addCandidate() }
+            case .failure(let error as ProtocolError) where error.code == .notFound: self.dropPick()
+            case .failure(let error): self.outcome = .failed(error)
+            }
+        }
+    }
+
+    private func tapFound(_ element: PageElement?, at point: CGPoint) {
+        guard let element else { return dropPick() }
+        if let tapped, let candidate, Self.isSame(element, tapped.element) || Self.isSame(element, candidate) { return addCandidate() }
+        isPicked = true
+        pickOrigin = nil
+        candidate = element
+        tapped = Tap(point: point, element: element)
+    }
+
+    /// Lets go of the highlighted element.
+    public func dropPick() {
+        endPick()
+        pickSerial += 1
+        candidate = nil
+    }
+
+    private static func isSame(_ a: PageElement, _ b: PageElement) -> Bool {
+        guard a.selector.isEmpty, b.selector.isEmpty else { return a.selector == b.selector }
+        return a.tag == b.tag && isNear(CGPoint(x: a.x, y: a.y), CGPoint(x: b.x, y: b.y))
+            && isNear(CGPoint(x: a.width, y: a.height), CGPoint(x: b.width, y: b.height))
+    }
+
     // MARK: Adding
 
-    /// Adds a note to the element at `point`, or to the one picked with the keys while the pointer stayed.
+    /// Adds a note to the element at `point`, or to the one picked with the keys while the pointer stayed (never what a
+    /// finger took elsewhere).
     public func click(at point: CGPoint) {
         guard follow != nil else { return }
         pointer = point
-        if isPicked, pickOrigin.map({ Self.isNear($0, point) }) ?? true, let picked = candidate?.selector, !picked.isEmpty {
+        if isPicked, tapped == nil, pickOrigin.map({ Self.isNear($0, point) }) ?? true, let picked = candidate?.selector, !picked.isEmpty {
             add(PageElementQuery(selector: picked))
         } else {
             add(PageElementQuery(x: point.x, y: point.y))
@@ -370,8 +446,8 @@ public final class BrowserNotesModel {
         guard follow != nil, let candidate else { return }
         if !candidate.selector.isEmpty {
             add(PageElementQuery(selector: candidate.selector))
-        } else if let pointer {
-            add(PageElementQuery(x: pointer.x, y: pointer.y))
+        } else if let place = tapped?.point ?? pointer {
+            add(PageElementQuery(x: place.x, y: place.y))
         }
     }
 
@@ -392,6 +468,8 @@ public final class BrowserNotesModel {
                 self.isAdding = false
                 guard self.follow != nil else { return }
                 if epoch == self.epoch, case .element(let element) = note.target {
+                    // No pointer is over it: nothing stays highlighted.
+                    if self.tapped != nil { self.candidate = nil }
                     self.endPick()
                     self.pins[note.id] = element
                 }
@@ -436,7 +514,8 @@ public final class BrowserNotesModel {
         editing = nil
     }
 
-    private func saveEditor() {
+    /// Saves what was typed so far; the editor stays open. Also for an app that leaves the front.
+    public func saveEditor() {
         // Changed, or what an earlier save failed to bring over.
         guard let open = editing, open.text != open.saved || unsaved[open.id] != nil else { return }
         let failedBefore = failedSaves.contains(open.id)
@@ -650,9 +729,14 @@ public final class BrowserNotesModel {
             let lookup = look(PageElementQuery(selector: selector))
             Task { [weak self] in
                 guard let element = try? await lookup.value.element, let self, epoch == self.epoch, serial == self.pickSerial,
-                      self.candidate?.selector == selector else { return }
+                      let before = self.candidate, before.selector == selector else { return }
                 self.candidate = element
+                self.tapped?.point.x += element.x - before.x
+                self.tapped?.point.y += element.y - before.y
             }
+        } else if tapped != nil {
+            // It can't be found again, and nothing says where it went.
+            dropPick()
         }
     }
 

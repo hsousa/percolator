@@ -68,6 +68,26 @@ public struct FixturePreviewOpen: Codable, Equatable, Sendable {
     }
 }
 
+/// `POST /daemons/<id>/browser-open` body (#1647): a browser tab at `url` in `session` (`browser.open`), as a plain local
+/// client. The fixture has no browser host: the tab has its address and never a picture.
+public struct FixtureBrowserOpen: Codable, Equatable, Sendable {
+    /// Host-qualified (`host:local`), as `FixtureInfo.sessions`.
+    public var session: String
+    public var url: String
+
+    public init(session: String, url: String) {
+        self.session = session
+        self.url = url
+    }
+
+    /// Why it can't be opened, nil when it can.
+    var problem: String? {
+        guard SessionID(string: session) != nil else { return "session: a host-qualified id (host:local)" }
+        guard !url.isEmpty else { return "url: required" }
+        return nil
+    }
+}
+
 extension FixtureDaemon {
     /// Asks the daemon to restart once its agents are idle, holding new prompts (`daemon.shutdown`, #1248); returns once
     /// it answered. A fixture daemon has no launchd: it exits once idle.
@@ -77,6 +97,15 @@ extension FixtureDaemon {
             guard case .accepted = try await client.request(.daemonShutdown(params)) else {
                 throw FixtureError.unexpectedResponse("daemon.shutdown")
             }
+        }
+    }
+
+    /// Opens the browser tab; returns once the daemon answered.
+    func openBrowser(_ open: FixtureBrowserOpen) async throws {
+        guard let id = SessionID(string: open.session) else { throw FixtureError.unexpectedResponse("session \(open.session)") }
+        try await withClient { client in
+            guard case .browserTab = try await client.request(.browserOpen(BrowserOpenParams(sessionID: id, url: open.url)))
+            else { throw FixtureError.unexpectedResponse("browser.open \(open.url)") }
         }
     }
 

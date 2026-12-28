@@ -214,7 +214,8 @@ struct ShellView: View {
         .onChange(of: selectedWorkspaceProject, initial: true) { _, project in
             if project != nil { reconcileLive() }
         }
-        .onChange(of: scene) { _, state in
+        .onChange(of: scene) { old, state in
+            memory.notes.sceneChanged(from: old, to: state)
             guard restored else { return }
             storedScene = state.encoded()
         }

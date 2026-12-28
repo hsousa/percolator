@@ -26,3 +26,19 @@ extension BrowserNotesModel.Outcome {
             title: title, titleID: "browser-notes-notice-title", titleLines: 2, actions: actions, isEvent: true)
     }
 }
+
+extension BrowserNotesModel {
+    /// The tab's notice about its notes. `show`: opens the agent that got them.
+    public func notice(in session: Session, providers: [ProviderInfo], show: @escaping @MainActor (AgentID) -> Void) -> NoticeItem? {
+        guard let outcome else { return nil }
+        guard case .sent(let agent) = outcome else {
+            return NoticeItem(outcome.card(agent: nil), dismiss: { self.dismissOutcome() })
+        }
+        let name = session.agents.count > 1
+            ? TabPresentation(surface: .agent(agent), session: session, providers: providers).title : nil
+        return NoticeItem(outcome.card(agent: name), dismiss: { self.dismissOutcome() }, perform: { _, _ in
+            self.dismissOutcome()
+            show(agent)
+        })
+    }
+}

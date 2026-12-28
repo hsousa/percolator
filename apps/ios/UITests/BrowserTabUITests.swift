@@ -68,6 +68,9 @@ final class BrowserTabUITests: PercolatorCompanionUITestCase {
 
         // ⋯ holds every other action.
         element(app, "browser-menu").tap()
+        let notes = tabsMenuItem(app, "Add Notes to Page")
+        XCTAssertTrue(notes.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(notes.isEnabled, "a blank tab has nothing to note")
         for title in ["Type on Page", "Dev Servers…", "Copy URL", "Open in Safari", "Close Tab"] {
             XCTAssertTrue(tabsMenuItem(app, title).waitForExistence(timeout: 5), "\(title): \(app.debugDescription)")
         }
@@ -110,5 +113,57 @@ final class BrowserTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(element(app, "browser-surface").exists)
         XCTAssertTrue(element(app, "browser-capsule").waitForExistence(timeout: 5)
                       || element(app, "browser-url-field").exists, app.debugDescription)
+    }
+
+    /// Notes mode (#1647): its bar takes the address bar's place and gives it back, the message stays, and full screen has
+    /// none. Picking an element needs a page: `BrowserNotesModelTests`, `BrowserTouchInputTests` and a manual check.
+    func testNotesModeTakesTheAddressBarsPlaceAndKeepsItsMessage() async throws {
+        let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main", "feature"]))
+        let session = try XCTUnwrap(fixture.sessions.first { $0.name == "feature" })
+        try await harness.openBrowser(fixture, session: session.id, url: "https://a.test/")
+        let app = launchApp(pairedWith: fixture)
+        let row = element(app, "session-row-feature")
+        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        row.tap()
+        XCTAssertTrue(element(app, "session.detail").waitForExistence(timeout: 10))
+        if !element(app, "browser-surface").waitForExistence(timeout: 5) {
+            openTabsMenu(app)
+            app.collectionViews.buttons.matching(NSPredicate(format: "label CONTAINS 'a.test'")).firstMatch.tap()
+        }
+        XCTAssertTrue(element(app, "browser-surface").waitForExistence(timeout: 15), app.debugDescription)
+
+        openNotes(app)
+        let message = element(app, "browser-notes-message")
+        XCTAssertTrue(message.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(element(app, "browser-notes-hint").exists)
+        XCTAssertFalse(element(app, "browser-url-field").exists, "the notes bar takes its place")
+        XCTAssertFalse(element(app, "browser-notes-send").isEnabled, "no notes yet")
+        message.tap()
+        app.typeText("All of it")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+
+        element(app, "browser-notes-close").tap()
+        XCTAssertTrue(element(app, "browser-menu").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(message.exists)
+        openNotes(app)
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        XCTAssertEqual(message.value as? String, "All of it", "the message stays")
+
+        openTabsMenu(app)
+        tabsMenuItem(app, "Full Screen").tap()
+        XCTAssertTrue(element(app, "workspace.fullScreen").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(message.exists, "no notes in full screen")
+        element(app, "workspace.fullScreen.exit").tap()
+        XCTAssertTrue(message.waitForExistence(timeout: 10), "as it was: \(app.debugDescription)")
+    }
+
+    private func openNotes(_ app: XCUIApplication) {
+        XCTAssertTrue(element(app, "browser-menu").waitForExistence(timeout: 10), app.debugDescription)
+        element(app, "browser-menu").tap()
+        let notes = tabsMenuItem(app, "Add Notes to Page")
+        XCTAssertTrue(notes.waitForExistence(timeout: 5), app.debugDescription)
+        notes.tap()
     }
 }

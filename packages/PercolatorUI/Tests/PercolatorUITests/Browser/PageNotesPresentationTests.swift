@@ -56,6 +56,32 @@ import Testing
         #expect(small.editorOrigin(pin: CGPoint(x: 50, y: 60), height: 90, composerHeight: 80) == CGPoint(x: 8, y: 8))
     }
 
+    /// iOS: the page moves up just enough for the element to clear the editor over the keyboard.
+    @Test func thePageLiftsOnlyWhatTheEditorCovers() {
+        let page = PageNotesGeometry(filling: CGSize(width: 1000, height: 500))
+        let gap = PageNotesGeometry.gap
+        #expect(page.lift(showing: element(0.1, 0.2), above: 300) == 0, "clear of it")
+        #expect(page.lift(showing: element(0.1, 0.8), above: 300) == 450 + gap - 300)
+        #expect(page.lift(showing: element(0.1, 0.2, 0.2, 0.8), above: 300) == 100 - gap, "a tall one keeps its top")
+        #expect(page.lift(showing: element(0.1, 0, 0.2, 1), above: 300) == 0, "never down")
+        #expect(page.lift(showing: element(0.1, 0.8, shown: false), above: 300) == 0)
+        #expect(page.lift(showing: nil, above: 300) == 0)
+        #expect(page.lift(showing: element(0.1, 0.8), above: .infinity) == 0, "the panel isn't placed yet")
+    }
+
+    @Test func thePanesOwnWidthDecidesTheLayout() {
+        #expect(PageNotesLayout(paneWidth: 402) == .docked)
+        #expect(PageNotesLayout(paneWidth: PageNotesLayout.composerWidth - 1) == .docked, "half an iPad")
+        #expect(PageNotesLayout(paneWidth: PageNotesLayout.composerWidth) == .floating)
+        #expect(PageNotesLayout(paneWidth: 0) == .docked, "not measured yet")
+    }
+
+    @Test func theAddressBarShowsTheButtonWithRoomOrWithUnsentNotes() {
+        #expect(!PageNotesOffer.open.showsInBar(count: 0, layout: .docked))
+        #expect(PageNotesOffer.open.showsInBar(count: 1, layout: .docked))
+        #expect(PageNotesOffer.open.showsInBar(count: 0, layout: .floating))
+    }
+
     // MARK: Notes and agents
 
     @Test func notesAreNumberedOverEveryPage() {

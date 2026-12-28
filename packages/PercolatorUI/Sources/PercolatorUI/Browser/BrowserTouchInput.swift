@@ -12,6 +12,7 @@ import PercolatorProtocol
 /// - Hold (`holdDelay`), lifted without moving: a right click. Hold then drag: a left-button drag (text selection,
 ///   sliders).
 /// - `cancel` (a pinch began, the system took the touch): an open drag lets go where it was; nothing else is sent.
+/// - While `picks` (notes mode, #1647): a tap, however long, goes to `takePick()` instead of the page and every drag scrolls.
 /// Two-finger pinch/pan is the tracker's (local zoom), never the page's.
 struct BrowserTouchInput: Sendable {
     /// View points a finger may wander and still tap.
@@ -47,7 +48,25 @@ struct BrowserTouchInput: Sendable {
     /// Glide: anchor (page fraction) and velocity (view points/s of content movement).
     private var gliding: (anchor: CGPoint, velocity: CGVector)?
 
+    private(set) var picks = false
+    private var pick: CGPoint?
+
     init(pageSize: CGSize = .zero) { self.pageSize = pageSize }
+
+    /// A touch open while it changes lets go of the page.
+    mutating func setPicks(_ picks: Bool) -> [BrowserRemoteInput] {
+        guard picks != self.picks else { return [] }
+        self.picks = picks
+        pick = nil
+        lastClick = nil
+        return cancel()
+    }
+
+    /// Where the last tap picked, once.
+    mutating func takePick() -> CGPoint? {
+        defer { pick = nil }
+        return pick
+    }
 
     var isGliding: Bool { gliding != nil }
 
@@ -87,7 +106,7 @@ struct BrowserTouchInput: Sendable {
             return []
         case let .pending(start, startTime, _):
             guard distance(start, fraction) >= Self.slop else { return [] }
-            if time - startTime >= Self.holdDelay {
+            if !picks, time - startTime >= Self.holdDelay {
                 mode = .dragging(last: fraction)
                 return [BrowserRemotePointer.mouse(.down, button: .left, clicks: 1, at: start, modifiers: 0),
                         BrowserRemotePointer.mouse(.move, button: .left, clicks: 0, at: fraction, modifiers: 0)]
@@ -115,6 +134,10 @@ struct BrowserTouchInput: Sendable {
             return []
         case let .pending(start, startTime, stoppedGlide):
             mode = .idle
+            if picks {
+                if !stoppedGlide { pick = start }
+                return []
+            }
             if time - startTime >= Self.holdDelay {
                 lastClick = nil
                 return click(.right, count: 1, at: start)

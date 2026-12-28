@@ -674,4 +674,18 @@ import Testing
         let p = Self.presentation(SessionLayout(main: [home, .agent(Self.core)]))
         #expect(p.rows.map(\.surface) == [home, .agent(Self.core)])
     }
+
+    // MARK: Front browser tab (#1647)
+
+    @Test func aCommandActsOnTheBrowserTabInFront() {
+        let a = BrowserTabID(host: Self.host, local: "a"), b = BrowserTabID(host: Self.host, local: "b")
+        let layout = SessionLayout(main: [.agent(Self.core), .browser(a)], side: [.browser(b)], sideCollapsed: false)
+        #expect(Self.presentation(layout, selection: SurfaceSelection(main: .agent(Self.core)), focus: .agent(Self.core)).frontBrowser == nil)
+        #expect(Self.presentation(layout, selection: SurfaceSelection(main: .browser(a)), focus: .browser(a)).frontBrowser == a)
+
+        let both = SessionSplit(left: .browser(a), right: .browser(b))
+        #expect(Self.presentation(layout, focus: .browser(b), split: both, width: Self.wide).frontBrowser == b)
+        let one = SessionSplit(left: .agent(Self.core), right: .browser(b))
+        #expect(Self.presentation(layout, focus: .agent(Self.core), split: one, width: Self.wide).frontBrowser == b, "the only one on screen")
+    }
 }

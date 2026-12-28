@@ -163,6 +163,14 @@ public struct WorkspacePresentation: Equatable, Sendable {
         return (DiffMarks.count(git.additions, .added, cap: 999), DiffMarks.count(git.deletions, .removed, cap: 999))
     }
 
+    /// The browser tab a command acts on: the focused one, else the only one on screen.
+    public var frontBrowser: BrowserTabID? {
+        let shown = split.map { [$0.left, $0.right] } ?? [single].compactMap(\.self)
+        if case .browser(let id)? = focus, shown.contains(.browser(id)) { return id }
+        let browsers = shown.compactMap { if case .browser(let id) = $0 { id } else { nil } }
+        return browsers.count == 1 ? browsers.first : nil
+    }
+
     /// The tab `pane` shows: a half of the split, or (nil) the one pane (the split's left while one shows). Nil with no
     /// tab, or a half without a split.
     public func surface(in pane: SplitSide?) -> Surface? {

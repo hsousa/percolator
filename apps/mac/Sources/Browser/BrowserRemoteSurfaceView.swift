@@ -394,7 +394,7 @@ struct BrowserRemoteSurfaceHost: NSViewRepresentable {
     var notes: BrowserNotesInput?
     var focusRequests = 0
 
-    func makeCoordinator() -> BrowserNotesFocusFollower { BrowserNotesFocusFollower() }
+    func makeCoordinator() -> PageNotesFocusFollower { PageNotesFocusFollower() }
 
     func makeNSView(context: Context) -> BrowserRemoteSurfaceView {
         let view = BrowserRemoteSurfaceView(viewport: viewport, actions: actions, surface: surface)

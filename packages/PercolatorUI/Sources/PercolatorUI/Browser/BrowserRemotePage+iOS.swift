@@ -11,20 +11,23 @@ import UIKit
 /// (`BrowserTouchInput`), two zoom and pan the picture here (`TouchGestureTracker`), keys and typing go through
 /// `BrowserTouchKeyboard` while `keyboardShown`. ⌘C/⌘X fill this device's pasteboard from the page selection, ⌘V sends
 /// its text. Nothing native (menus, file choosers, caret) comes from the host for a remote viewer. `onInput` sees every
-/// input sent (the tab's capsule follows touches and scrolls, #1265).
+/// input sent (the tab's capsule follows touches and scrolls, #1265). `notes`: notes mode is on (#1647).
 public struct BrowserRemotePage: View {
     let media: BrowserMediaSession
     let decoder: LaneDecoder
     let viewport: BrowserRemoteViewport
     @Binding var keyboardShown: Bool
+    let notes: PageNotesTouchInput?
     let onInput: @MainActor (BrowserRemoteInput) -> Void
 
     public init(media: BrowserMediaSession, decoder: LaneDecoder, viewport: BrowserRemoteViewport, keyboardShown: Binding<Bool>,
+                notes: PageNotesTouchInput? = nil,
                 onInput: @escaping @MainActor (BrowserRemoteInput) -> Void = { _ in }) {
         self.media = media
         self.decoder = decoder
         self.viewport = viewport
         _keyboardShown = keyboardShown
+        self.notes = notes
         self.onInput = onInput
     }
 
@@ -32,7 +35,7 @@ public struct BrowserRemotePage: View {
         ZStack {
             BrowserVideoUIView(decoder: decoder, mapping: viewport.mapping)
                 .accessibilityHidden(true)
-            BrowserTouchLayer(viewport: viewport, isEnabled: media.hasPicture, keyboardShown: $keyboardShown,
+            BrowserTouchLayer(viewport: viewport, isEnabled: media.hasPicture, keyboardShown: $keyboardShown, notes: notes,
                               send: { [weak media, onInput] input in
                                   media?.send(input)
                                   onInput(input)
@@ -122,6 +125,7 @@ struct BrowserTouchLayer: UIViewRepresentable {
     let viewport: BrowserRemoteViewport
     let isEnabled: Bool
     @Binding var keyboardShown: Bool
+    var notes: PageNotesTouchInput?
     let send: @MainActor (BrowserRemoteInput) -> Void
     let copySelection: @MainActor (_ cut: Bool) async -> String?
 
@@ -138,6 +142,12 @@ struct BrowserTouchLayer: UIViewRepresentable {
         view.setEnabled(isEnabled)
         let binding = $keyboardShown
         view.onKeyboardChange = { shown in if binding.wrappedValue != shown { binding.wrappedValue = shown } }
+        let keys = view.setNotes(notes)
+        if notes != nil {
+            // One turn later, as below.
+            if let keys { Task { @MainActor [weak view] in view?.takeNotesKeys(keys) } }
+            return
+        }
         // Never moves the first responder inside SwiftUI's update: a focused SwiftUI field (the address) resigning here
         // re-enters the view graph, an AttributeGraph cycle that spins the main thread (#1265). One turn later, as the
         // binding then says.
@@ -160,6 +170,16 @@ final class BrowserTouchView: UIView, UIKeyInput {
     private var keyboard = BrowserTouchKeyboard()
     private var glideLink: CADisplayLink?
     private var keyRepeat: Task<Void, Never>?
+    /// Notes mode (#1647): taps, the pointer and keys are its, and no keyboard comes up for the page.
+    private var notes: PageNotesTouchInput?
+    private let notesFocus = PageNotesFocusFollower()
+    private let noKeyboard = UIView()
+    /// The touch is a pointer's click: it adds at once, as on the Mac.
+    private var isPointerTouch = false
+    /// Its button is not the main one: notes mode does nothing with it, as on the Mac.
+    private var isSecondaryClick = false
+    private var trackpadPinch: TrackpadPinch?
+    private lazy var hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
     /// Held-key repeat: the first after `keyRepeatDelay`, then every `keyRepeatInterval` (UIKit gives no repeats).
     var clock: any Clock<Duration> = ContinuousClock()
     static let keyRepeatDelay = Duration.milliseconds(400)
@@ -183,10 +203,61 @@ final class BrowserTouchView: UIView, UIKeyInput {
         isMultipleTouchEnabled = true
         backgroundColor = .clear
         isAccessibilityElement = false
+        hover.isEnabled = false
+        addGestureRecognizer(hover)
+        trackpadPinch = TrackpadPinch(on: self) { [weak self] factor, anchor in
+            guard let self, tracker.isEnabled else { return }
+            route([.magnify(factor, anchor)], time: 0)
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    // MARK: Notes
+
+    enum NotesKeys { case always, unlessTypingElsewhere }
+
+    /// Whether the keys should come here now; nil: no.
+    func setNotes(_ notes: PageNotesTouchInput?) -> NotesKeys? {
+        let entered = self.notes == nil && notes != nil
+        if entered {
+            stopKeyRepeat()
+            sendAll(keyboard.focusLost())
+        }
+        self.notes = notes
+        hover.isEnabled = notes != nil
+        sendAll(touch.setPicks(notes != nil))
+        guard let notes, notesFocus.takes(notes.focusRequests, entered: entered) else { return nil }
+        return entered ? .always : .unlessTypingElsewhere
+    }
+
+    func takeNotesKeys(_ keys: NotesKeys) {
+        guard let notes, notes.model.editing == nil, window != nil else { return }
+        if keys == .unlessTypingElsewhere, isTypingElsewhere(than: notes.model) { return }
+        if isFirstResponder { reloadInputViews() } else { _ = becomeFirstResponder() }
+    }
+
+    /// The keys are in a field that isn't one of these notes' (the agent's composer beside the page).
+    private func isTypingElsewhere(than model: BrowserNotesModel) -> Bool {
+        guard let current = FirstResponder.current(), current !== self, !(current is UIWindow) else { return false }
+        return ((current as? UITextView)?.delegate as? ComposerTextView.Coordinator)?.owner !== model
+    }
+
+    override var inputView: UIView? { notes == nil ? nil : noKeyboard }
+
+    @objc private func hovered(_ recognizer: UIHoverGestureRecognizer) {
+        let point = recognizer.state == .began || recognizer.state == .changed
+            ? viewport?.mapping.fraction(of: recognizer.location(in: self)) : nil
+        notes?.model.pointerMoved(to: point)
+    }
+
+    private func pick(at point: CGPoint) {
+        guard let notes, !isSecondaryClick else { return }
+        if isPointerTouch { notes.model.click(at: point) } else { notes.model.tap(at: point) }
+        // The message's keyboard goes.
+        takeNotesKeys(.always)
+    }
 
     func setEnabled(_ enabled: Bool) { tracker.isEnabled = enabled }
 
@@ -213,6 +284,8 @@ final class BrowserTouchView: UIView, UIKeyInput {
     // MARK: Touches
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        isPointerTouch = touches.first?.type == .indirectPointer
+        isSecondaryClick = isPointerTouch && event?.buttonMask.contains(.secondary) == true
         route(tracker.began(points(touches)), time: Self.time(touches))
         // Any new finger, a pinch's too, stops the page under it (after routing: a down reads whether it stopped one).
         stopGlide()
@@ -236,6 +309,7 @@ final class BrowserTouchView: UIView, UIKeyInput {
             case let .pointer(phase, point):
                 touch.pageSize = viewport?.mapping.displayRect.size ?? .zero
                 sendAll(touch.pointer(phase, at: point, time: time))
+                if let picked = touch.takePick() { pick(at: picked) }
                 if touch.isGliding { startGlide() }
             case let .pan(delta):
                 viewport?.mapping.pan(by: delta)
@@ -272,7 +346,12 @@ final class BrowserTouchView: UIView, UIKeyInput {
         Dictionary(touches.map { (Self.id($0), $0.location(in: self)) }, uniquingKeysWith: { _, last in last })
     }
 
-    private func sendAll(_ inputs: [BrowserRemoteInput]) { for input in inputs { send(input) } }
+    private func sendAll(_ inputs: [BrowserRemoteInput]) {
+        for input in inputs {
+            send(input)
+            if case .wheel = input { notes?.model.pageMoved() }
+        }
+    }
 
     // MARK: Keyboard
 
@@ -285,13 +364,13 @@ final class BrowserTouchView: UIView, UIKeyInput {
 
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
-        if became { onKeyboardChange(true) }
+        if became, notes == nil { onKeyboardChange(true) }
         return became
     }
 
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
-        if resigned {
+        if resigned, notes == nil {
             stopKeyRepeat()
             sendAll(keyboard.focusLost())
             onKeyboardChange(false)
@@ -301,14 +380,18 @@ final class BrowserTouchView: UIView, UIKeyInput {
 
     var hasText: Bool { false }
 
-    func insertText(_ text: String) { sendAll(keyboard.typed(text)) }
+    func insertText(_ text: String) { if notes == nil { sendAll(keyboard.typed(text)) } }
 
-    func deleteBackward() { sendAll(keyboard.deletedBackward()) }
+    func deleteBackward() { if notes == nil { sendAll(keyboard.deletedBackward()) } }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         var rest = Set<UIPress>()
         for press in presses {
             guard let key = press.key else { rest.insert(press); continue }
+            if let notes {
+                if !notes.press(key.keyCode, modifiers: key.modifierFlags) { rest.insert(press) }
+                continue
+            }
             switch keyboard.press(hidUsage: key.keyCode.rawValue, characters: key.characters,
                                   charactersIgnoringModifiers: key.charactersIgnoringModifiers, modifiers: Self.modifiers(key.modifierFlags)) {
             case .send(let inputs):

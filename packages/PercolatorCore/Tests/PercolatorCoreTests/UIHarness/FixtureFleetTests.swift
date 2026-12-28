@@ -143,6 +143,22 @@ import PercolatorMCPKit
         #expect(await fleet.stop(info.id))
     }
 
+    /// #1647: the fixture's daemon opens a browser tab at a URL, with no browser host needed.
+    @Test func aBrowserTabOpensInTheFixtureThroughTheFleet() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app"))
+        let session = try #require(info.sessions.first).id
+        let open = FixtureBrowserOpen(session: session, url: "https://a.test/")
+        #expect(try await fleet.openBrowser(info.id, open))
+        let layout = try #require(try await fleet.layout(info.id, FixtureLayoutRead(session: session)))
+        #expect((layout.main + layout.side + layout.bottom).contains { if case .browser = $0 { true } else { false } })
+        #expect(try await fleet.openBrowser("nope", open) == false)
+        await #expect(throws: FixtureError.self) { try await fleet.openBrowser(info.id, FixtureBrowserOpen(session: "bad", url: "https://a.test/")) }
+        #expect(await fleet.stop(info.id))
+    }
+
     /// #1263: a session's daemon layout as a local client reads it; an unknown session throws, an unknown fixture has none.
     @Test func aSessionsLayoutReadsThroughTheFleet() async throws {
         let temp = try TempDir()

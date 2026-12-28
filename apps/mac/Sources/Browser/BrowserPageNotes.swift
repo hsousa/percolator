@@ -46,24 +46,6 @@ extension NSView {
     }
 }
 
-/// How a tab's page view and its notes overlay reach each other: who gets the keys, per request.
-struct BrowserNotesFocus: Equatable {
-    var page = 0
-    var message = 0
-}
-
-/// Tells a page view when it should take the keys: notes mode began, or its editor closed.
-@MainActor final class BrowserNotesFocusFollower {
-    private var seen = 0
-
-    func start(at requests: Int) { seen = requests }
-
-    func takes(_ requests: Int, entered: Bool) -> Bool {
-        defer { seen = requests }
-        return entered || requests != seen
-    }
-}
-
 /// The notes overlay over a tab's page while its notes mode is on. A leaf view: pins and highlight never re-run the tab body.
 struct BrowserNotesLayer: View {
     let model: BrowserNotesModel
@@ -71,7 +53,7 @@ struct BrowserNotesLayer: View {
     let host: HostScope
     /// Nil until the page's place is known (no video yet).
     let geometry: PageNotesGeometry?
-    @Binding var focus: BrowserNotesFocus
+    @Binding var focus: PageNotesFocus
 
     var body: some View {
         if model.isActive, let geometry, let session = host.store.session(model.key.session) {

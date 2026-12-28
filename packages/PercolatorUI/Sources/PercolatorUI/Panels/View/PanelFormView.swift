@@ -4,7 +4,7 @@ import SwiftUI
 
 /// A panel form (#1420, spec "Form"): a body, a row's detail, a list header's inline add, or a sheet a button opened.
 /// Values live in `PanelTabModel` until submit; ↵ submits from a one-line field, ⌘↵ from anywhere in the focused form
-/// (or a sheet), Esc cancels. While a
+/// (or a sheet), Esc cancels (in a detail it closes the detail). While a
 /// submit runs the fields are disabled and submit shows progress; the first field the program marks with an error takes
 /// focus after the answer.
 struct PanelFormView: View {
@@ -13,6 +13,8 @@ struct PanelFormView: View {
     var layout: PanelFormRules.Layout = .grouped
     /// Shown in a sheet: Cancel is always offered (it closes the sheet).
     var inSheet = false
+    /// A row's or card's detail: Esc closes the detail (`PanelDetailSplit`, which asks before typed values go), never Cancel.
+    var inDetail = false
     /// The panel's body: takes the keyboard when the panel is asked to (#1502).
     var isBody = false
     @FocusState private var focus: String?
@@ -44,6 +46,10 @@ struct PanelFormView: View {
             } else if model.editingForm == PanelFormKey(form) {
                 model.editingForm = nil
             }
+        }
+        // A redraw with another submit changes the key under the focused field.
+        .onChange(of: PanelFormKey(form)) { old, new in
+            if model.editingForm == old { model.editingForm = new }
         }
         .onDisappear {
             if model.editingForm == PanelFormKey(form) { model.editingForm = nil }
@@ -178,7 +184,7 @@ struct PanelFormView: View {
             if layout == .grouped { Spacer(minLength: 0) }
             if inSheet || form.cancel != nil {
                 Button(form.cancel?.title ?? String(localized: "Cancel", bundle: #bundle)) { model.cancel(form) }
-                    .keyboardShortcut(shortcutsLive ? KeyboardShortcut.cancelAction : nil)
+                    .keyboardShortcut(shortcutsLive && !inDetail ? KeyboardShortcut.cancelAction : nil)
                     .accessibilityIdentifier(PanelIDs.cancel)
             }
             Button(role: form.submit.style == .destructive ? .destructive : nil) {

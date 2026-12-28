@@ -3,8 +3,8 @@ import PercolatorProtocol
 import SwiftUI
 
 /// A panel list (spec "List, section, row"): native `List` with the program's sections and rows, this client's
-/// selection, and the selected row's detail beside the list (wide) or below it (narrow). Click selects (selection `none`:
-/// only to show a detail), double-click or ↵ runs the row's first action, Space toggles its check (no detail) or its
+/// selection, and the selected row's detail beside the list (wide) or below it (narrow), closed by its Close button or
+/// Esc. Click selects (selection `none`: only to show a detail), double-click or ↵ runs the row's first action, Space toggles its check (no detail) or its
 /// detail, ⌘⌫ runs a destructive action through its confirmation. Touch (#1422): a tap follows `PanelListRules.tap`
 /// (narrow: the detail pushed in the list's place, else the first action), edit mode (Select) selects.
 struct PanelListView: View {
@@ -16,6 +16,7 @@ struct PanelListView: View {
     @State private var detailHidden = false
     /// The row a pushed detail's Back returns to: the rebuilt list scrolls to it once.
     @State private var returnTo: String?
+    @FocusState private var focused: Bool
 
     private var model: PanelTabModel { runner.model }
     private var mode: PanelSelection { list.selection ?? .none }
@@ -27,19 +28,18 @@ struct PanelListView: View {
         // Edit mode never pushes a detail over the rows being picked.
         let shown = detailRow.flatMap { model.shownDetail(of: $0.id) == nil || (placement == .pushed && runner.selecting) ? nil : $0 }
         let showsDetail = shown != nil
-        PanelDetailSplit(placement: placement, title: shown?.title, contentMinWidth: geometry.inlineRowMinWidth, back: back) {
-            listBody(rows)
-        } detail: {
-            if let shown { PanelItemDetail(id: shown.id, runner: runner).id(shown.id) }
-        }
+        PanelDetailSplit(
+            placement: placement, shown: shown.map { PanelShownItem(id: $0.id, title: $0.title) }, runner: runner,
+            contentMinWidth: geometry.inlineRowMinWidth, dismiss: { dismiss(placement) },
+            content: { listBody(rows) })
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsDetail)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onChange(of: model.selection) { detailHidden = false }
     }
 
-    /// A pushed detail's Back: the selection clears, the list shows, scrolled to that row.
-    private func back() {
-        returnTo = model.selection.first
+    /// Back, Close or Esc: the selection clears. Pushed, the list shows again, scrolled to that row; else it takes the keys.
+    private func dismiss(_ placement: PanelDetailPlacement) {
+        if placement == .pushed { returnTo = model.selection.first } else { focused = true }
         withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { model.select([]) }
     }
 
@@ -101,6 +101,7 @@ struct PanelListView: View {
         // Touch multi-selection (#1422): taps select only in edit mode (Select in the ⋯ menu).
         .environment(\.editMode, .constant(runner.selecting ? .active : .inactive))
         #endif
+        .focused($focused)
         .onKeyPress(.space) {
             // A header form's field holds focus: the space is typing.
             guard model.editingForm == nil, let row = PanelListRules.detailRow(selection: model.selection, in: rows) else { return .ignored }
@@ -434,7 +435,7 @@ struct PanelHeaderNode: View {
 
     var body: some View {
         switch node {
-        case .detail(let detail): PanelDetailContent(detail: detail, runner: runner, summary: true)
+        case .detail(let detail): PanelDetailContent(detail: detail, runner: runner, part: .summary)
         case .form(let form): PanelFormView(form: form, runner: runner, layout: PanelFormRules.layout(inHeader: true))
         default: PanelUnknownPlaceholder()
         }

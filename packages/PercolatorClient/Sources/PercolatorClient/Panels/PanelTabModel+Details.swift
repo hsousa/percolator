@@ -48,6 +48,35 @@ extension PanelTabModel {
         return .loading
     }
 
+    /// What closing the detail of `id` does (#1660).
+    public enum DetailClosing: Equatable, Sendable {
+        /// Nothing typed would be lost.
+        case now
+        /// Its form holds typed values: the person is asked before they go.
+        case asks(PanelForm)
+        /// Its form's submit runs: it stays until the answer.
+        case waits
+    }
+
+    public func detailClosing(of id: String) -> DetailClosing {
+        guard let form = detailForm(of: id) else { return .now }
+        if isSubmitting(form) { return .waits }
+        return hasEdits(form) ? .asks(form) : .now
+    }
+
+    /// Esc closes the detail of `id`, but not while another form's field (a list header's) is typed in.
+    public func escapeClosesDetail(of id: String) -> Bool {
+        guard let editingForm else { return true }
+        return detailForm(of: id).map(PanelFormKey.init) == editingForm
+    }
+
+    /// The form in the detail of `id`, also a kept one behind a failed reload: Retry brings its typed values back.
+    private func detailForm(of id: String) -> PanelForm? {
+        if case .node(.form(let form))? = shownDetail(of: id) { return form }
+        guard keptDetail?.id == id, case .form(let form)? = keptDetail?.node else { return nil }
+        return form
+    }
+
     public func retryDetail(row id: String) {
         details[id] = nil
         askDetail(id)

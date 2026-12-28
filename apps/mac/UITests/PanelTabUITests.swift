@@ -586,4 +586,60 @@ final class PanelTabUITests: PercolatorUITestCase {
         element("panel-card-c2").click()
         XCTAssertTrue(waitGone(field), "a card without a detail kept the last one's")
     }
+
+    /// #1660: a long detail's actions are in reach without scrolling, Close and Esc close it, and a form's typed values
+    /// go only once the person says so.
+    func testADetailClosesAndKeepsItsActionsInReach() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let text = Array(repeating: "A line of a long issue.", count: 300).joined(separator: "\\n")
+        _ = try installPanel(tree: #"""
+            {"panelAPI":1,"body":{"kind":"list","selection":"single","sections":[{"id":"s","rows":[
+              {"id":"long","title":"Long issue","detail":{"kind":"detail","title":"Long issue","text":"\#(text)",
+                "actions":[{"title":"Archive","action":{"verb":"callback","id":"archive"}}]}},
+              {"id":"reply","title":"Reply","detail":{"kind":"form","id":"f","fields":[{"kind":"text","id":"t","label":"Text"}],
+                "submit":{"title":"Send","action":{"verb":"callback","id":"send"}}}}]}]}}
+            """#)
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        let tab = try await openPanel(in: seed.root.id)
+        let tabElement = element("tab-\(Surface.panel(tab.id).id)")
+        XCTAssertTrue(tabElement.waitForExistence(timeout: 10), "the panel tab never showed")
+        tabElement.click()
+
+        let long = element("panel-row-long")
+        XCTAssertTrue(long.waitForExistence(timeout: 15), "the list never drew")
+        long.click()
+        let action = element("panel-action-detail-0"), close = element("panel-detail-close")
+        XCTAssertTrue(action.waitForExistence(timeout: 5), "the detail never showed: \(app.debugDescription)")
+        XCTAssertTrue(action.isHittable, "the detail's action needs scrolling")
+        close.click()
+        XCTAssertTrue(waitGone(close), "Close didn't close the detail")
+        long.click()
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "the row didn't open again after Close")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitGone(close), "Esc didn't close the detail")
+
+        element("panel-row-reply").click()
+        let field = element("panel-field-t")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "the form never showed")
+        field.click()
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitGone(field), "Esc in an untouched form didn't close it")
+        element("panel-row-reply").click()
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "the form didn't open again")
+        field.click()
+        field.typeText("typed")
+        app.typeKey(.escape, modifierFlags: [])
+        let keep = app.buttons["Keep Editing"].firstMatch
+        XCTAssertTrue(keep.waitForExistence(timeout: 5), "Esc didn't ask about the typed values")
+        keep.click()
+        XCTAssertTrue(waitGone(keep))
+        XCTAssertEqual(field.value as? String, "typed", "Esc lost the typed value")
+        close.click()
+        let discard = app.buttons["Discard"].firstMatch
+        XCTAssertTrue(discard.waitForExistence(timeout: 5), "Close didn't ask about the typed values")
+        discard.click()
+        XCTAssertTrue(waitGone(field), "Discard didn't close the form")
+    }
 }

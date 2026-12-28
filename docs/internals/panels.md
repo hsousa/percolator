@@ -511,6 +511,12 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   iPhone: pushed). `lazyDetail` asks the program on selection: a loading state until it answers, an error with Retry
   if it fails. The same for a board's cards (#1566, see Board); one view places both (`PanelDetailSplit`), which keeps
   the content's identity, and so its scrolling, as a detail comes and goes beside or below it.
+- Its title, subtitle and actions stay on top (`PanelDetailPage`; the Mac cuts the title at three lines) while fields and
+  text scroll; a header taller than half the pane scrolls on its own; a form's buttons stay under its fields. A list header's summary keeps its actions last.
+- Closing (#1660), in `PanelDetailSplit` for rows and cards, whatever node the detail is: beside or below, a Close button
+  (`panel-detail-close`, top trailing) and Esc clear the selection and give the keys to the list or board; pushed, Esc
+  goes Back. `PanelTabModel.detailClosing` decides: a form with typed values asks first (Discard, Keep Editing), one whose
+  submit runs stays (Back never asks: the values stay while the tree has the form). Esc in another form's field (a list header's) is that field's (`escapeClosesDetail`).
 - A loaded detail stays shown (and its form's typed values stay) when a later tree leaves it out and says `lazyDetail`
   (whether or not the tree that had it said so), while it is asked for again (`PanelTabModel+Details`, `keptDetail`, rows
   and cards); a failed ask shows the error with Retry and asks no more. A tree that brought another item's detail, lazy
@@ -524,7 +530,7 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   any). Double-click or ↵ runs the row's first action. Touch: a tap on a row with a detail shows it (iPhone: pushed); on a row
   without one it runs the first action; long-press opens the context menu. A tile or card follows the same rule.
 - Keyboard: ↑/↓ move selection, ⇧↑/⇧↓ and ⌘-click extend (multi), ↵ runs the row's first action, Space toggles the
-  detail, ⌘⌫ runs a destructive action only through its confirmation. Multi selection: toolbar buttons act on the
+  detail, Esc closes it, ⌘⌫ runs a destructive action only through its confirmation. Multi selection: toolbar buttons act on the
   selection (count in their title, "Label 3").
 - Accessibility: a row is one element (`.combine`): label = title, subtitle, badges, accessories in order; value =
   selected, then a running or failed action; actions as accessibility custom actions. Ids `panel-section-<id>`, `panel-row-<id>`,
@@ -595,7 +601,8 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   values and closes the sheet (also when the run's tree arrives before the act's answer). A refused act or a failed run
   keeps everything (the notice says why). A sheet can't be swiped away while its submit runs.
 - Keyboard: Tab/⇧Tab between fields, ↵ submits from a one-line field, ⌘↵ from anywhere in the form, Esc cancels; ⌘↵
-  and Esc belong to a sheet's form or the form holding focus only. Space in a focused field types (the list's Space
+  and Esc belong to a sheet's form or the form holding focus only. In a row's or card's detail Esc closes the detail
+  instead, asking before typed values go (Detail). Space in a focused field types (the list's Space
   toggle waits, `PanelTabModel.editingForm`).
 - Ids `panel-form-<id>`, `panel-field-<id>`, `panel-submit`, `panel-cancel`.
 

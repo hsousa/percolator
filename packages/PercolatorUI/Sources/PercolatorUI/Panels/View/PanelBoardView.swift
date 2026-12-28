@@ -51,8 +51,8 @@ struct PanelBoardView: View {
         if let board = model.board {
             let shown = selectedCard(in: board).flatMap { closed.hides($0.id) || model.shownDetail(of: $0.id) == nil ? nil : $0 }
             PanelDetailSplit(
-                placement: placement, title: shown?.title,
-                detailWidth: geometry.boardDetailWidth, back: back) {
+                placement: placement, shown: shown.map { PanelShownItem(id: $0.id, title: $0.title) }, runner: runner,
+                detailWidth: geometry.boardDetailWidth, dismiss: dismiss) {
                 ScrollViewReader { proxy in
                     boardBody(board)
                         .onAppear {
@@ -66,8 +66,6 @@ struct PanelBoardView: View {
                             if let shown { proxy.scrollTo(PanelCardDragID(tab: tab, card: shown.id)) }
                         }
                 }
-            } detail: {
-                if let shown { PanelItemDetail(id: shown.id, runner: runner).id(shown.id) }
             }
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: shown != nil)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -75,9 +73,10 @@ struct PanelBoardView: View {
         }
     }
 
-    /// A pushed detail's Back: the selection clears, the board shows its page, scrolled to that card.
-    private func back() {
-        returnTo = model.selection.first
+    /// Back, Close or Esc: the selection clears. Pushed, the board shows its page, scrolled to that card; else it takes the
+    /// keys.
+    private func dismiss() {
+        if placement == .pushed { returnTo = model.selection.first } else { focused = true }
         withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { model.select([]) }
     }
 

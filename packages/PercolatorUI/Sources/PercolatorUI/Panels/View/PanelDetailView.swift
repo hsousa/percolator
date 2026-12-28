@@ -8,24 +8,100 @@ struct PanelDetailNode: View {
     /// The row or card whose detail this is; nil = the body.
     var owner: String?
     let runner: PanelActionRunner
-    /// The Markdown link under the pointer, for the bubble at the detail's bottom.
-    @State private var hover = LinkHoverDestination()
+    /// Closes the detail (beside or below its list or board); nil = no Close button.
+    var close: (() -> Void)?
 
     var body: some View {
-        switch node {
-        case .detail(let detail):
-            ScrollView {
-                PanelDetailContent(detail: detail, owner: owner, runner: runner, summary: false)
-                    .frame(maxWidth: ContentWidth.statePanel * 2, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        if case .detail(let detail) = node {
+            PanelDetailPage(detail: detail, owner: owner, runner: runner, close: close)
+        } else if let close {
+            VStack(spacing: 0) {
+                HStack {
+                    Spacer(minLength: 0)
+                    PanelDetailCloseButton(close: close).disabled(isSubmitting)
+                }
+                other.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .accessibilityIdentifier(PanelIDs.detail)
-            .environment(\.linkHoverDestination, hover)
-            .overlay { LinkHoverBubbleLayer(hover: hover) }
-        case .form(let form): PanelFormView(form: form, runner: runner)
+        } else {
+            other
+        }
+    }
+
+    private var isSubmitting: Bool {
+        if case .form(let form) = node { runner.model.isSubmitting(form) } else { false }
+    }
+
+    @ViewBuilder private var other: some View {
+        switch node {
+        case .detail: EmptyView()
+        case .form(let form): PanelFormView(form: form, runner: runner, inDetail: owner != nil)
         case .empty, .loading, .error: PanelStateView(node: node, owner: owner, runner: runner)
         case .list, .grid, .board, .unknown: PanelUnknownPlaceholder()
         }
+    }
+}
+
+/// Closes a row's or card's detail (#1660).
+struct PanelDetailCloseButton: View {
+    let close: () -> Void
+    @Environment(\.panelGeometry) private var geometry
+
+    var body: some View {
+        Button(action: close) {
+            Image(systemName: "xmark")
+                .font(BarSymbol.font)
+                .foregroundStyle(.secondary)
+                .frame(width: max(geometry.minHitTarget, Spacing.xl), height: max(geometry.minHitTarget, Spacing.xl))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(String(localized: "Close", bundle: #bundle))
+        .accessibilityLabel(String(localized: "Close", bundle: #bundle))
+        .accessibilityIdentifier(PanelIDs.closeDetail)
+        .padding(Spacing.xs)
+    }
+}
+
+/// A detail filling its pane (#1660): title, subtitle, actions and Close stay on top while its fields and text scroll. A
+/// header taller than half the pane scrolls on its own.
+struct PanelDetailPage: View {
+    let detail: PanelDetail
+    var owner: String?
+    let runner: PanelActionRunner
+    var close: (() -> Void)?
+    /// The Markdown link under the pointer, for the bubble at the detail's bottom.
+    @State private var hover = LinkHoverDestination()
+    @Environment(\.panelGeometry) private var geometry
+
+    private var hasHeader: Bool {
+        close != nil || detail.title != nil || detail.subtitle != nil || detail.actions?.isEmpty == false
+    }
+
+    var body: some View {
+        // The pane's own height, never one the header pushed it to.
+        GeometryReader { pane in
+            VStack(spacing: 0) {
+                if hasHeader {
+                    HStack(alignment: .top, spacing: 0) {
+                        CappedScroll(maxHeight: pane.size.height / 2) { column(.header) }
+                        if let close { PanelDetailCloseButton(close: close) }
+                    }
+                    Divider()
+                }
+                ScrollView { column(.body) }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(PanelIDs.detail)
+        .environment(\.linkHoverDestination, hover)
+        .overlay { LinkHoverBubbleLayer(hover: hover) }
+    }
+
+    private func column(_ part: PanelDetailContent.Part) -> some View {
+        PanelDetailContent(detail: detail, owner: owner, runner: runner, part: part)
+            .padding(geometry.detailPadding)
+            .frame(maxWidth: ContentWidth.statePanel * 2, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -38,13 +114,24 @@ struct PanelLoadingContent: View {
     }
 }
 
-/// A detail's content: title, subtitle, label/value fields, a paragraph (plain, Markdown, or monospaced scrolling
-/// sideways on a fill), actions wrapping onto lines. `summary` (a list header): no paragraph.
+/// A detail's content: title, subtitle, actions wrapping onto lines, label/value fields, a paragraph (plain, Markdown, or
+/// monospaced scrolling sideways on a fill).
 struct PanelDetailContent: View {
     let detail: PanelDetail
     var owner: String?
     let runner: PanelActionRunner
-    let summary: Bool
+    let part: Part
+
+    enum Part {
+        /// Title, subtitle and actions: what stays on top.
+        case header
+        /// Fields and paragraph: what scrolls.
+        case body
+        /// A list header's strip: everything but the paragraph.
+        case summary
+    }
+
+    private var summary: Bool { part == .summary }
     @Environment(\.panelGeometry) private var geometry
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -52,22 +139,35 @@ struct PanelDetailContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.m) {
-            if let title = detail.title { Text(title).font(.title3).textSelection(.enabled) }
-            if let subtitle = detail.subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary) }
-            if let fields = detail.fields, !fields.isEmpty { fieldGrid(fields) }
-            if !summary, let text = detail.text, !text.isEmpty { paragraph(text) }
-            if let actions = detail.actions, !actions.isEmpty {
-                PanelWrap(spacing: Spacing.m) {
-                    ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
-                        let id = PanelIDs.detailAction(index, summary: summary)
-                        PanelActionButton(action: action, id: id, key: PanelIDs.actKey(id, owner: owner),
-                                          rows: PanelListRules.detailActionRows(selection: runner.model.selection, summary: summary),
-                                          runner: runner)
-                    }
+            if part != .body {
+                if let title = detail.title {
+                    Text(title).font(.title3).textSelection(.enabled).lineLimit(titleLines).help(titleLines == nil ? "" : title)
+                }
+                if let subtitle = detail.subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary) }
+                if !summary { actionButtons }
+            }
+            if part != .header {
+                if let fields = detail.fields, !fields.isEmpty { fieldGrid(fields) }
+                if !summary, let text = detail.text, !text.isEmpty { paragraph(text) }
+                if summary { actionButtons }
+            }
+        }
+    }
+
+    /// Below its list on the Mac a detail is short: a long title leaves room for the text (its help has it whole).
+    private var titleLines: Int? { part == .header && geometry.rowActions == .menu ? 3 : nil }
+
+    @ViewBuilder private var actionButtons: some View {
+        if let actions = detail.actions, !actions.isEmpty {
+            PanelWrap(spacing: Spacing.m) {
+                ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
+                    let id = PanelIDs.detailAction(index, summary: summary)
+                    PanelActionButton(action: action, id: id, key: PanelIDs.actKey(id, owner: owner),
+                                      rows: PanelListRules.detailActionRows(selection: runner.model.selection, summary: summary),
+                                      runner: runner)
                 }
             }
         }
-        .padding(summary ? 0 : geometry.detailPadding)
     }
 
     /// iPhone (spec "Detail"): each label above its value.

@@ -408,6 +408,8 @@ Every component draws with the platform's own controls; a panel never sets fonts
   Markdown) and `actions`. Markdown draws headings, lists, task lists, quotes, tables and code blocks, and keeps your line breaks. HTML shows as
   text, and an image shows as a link to it. A web link opens in a browser tab of the session, so declare `open.url` in
   `capabilities`; other links do nothing.
+  The title and actions stay at the top while the rest scrolls. A selected row's or card's detail closes with its Close
+  button or `Esc` (Back on iPhone). If it is a form with typed values, Percolator asks before discarding them.
 - **form**: `id`, `title`, `fields`, `submit` (a button with an action) and an optional `cancel`. Fields have a `kind`
   (`text`, `textarea`, `picker`, `segmented`, `toggle`, `date`), `id`, `label`, `placeholder`, `value`, `options`
   (picker and segmented), `required`, `disabled`, `help` and `error`. A date's value is `yyyy-MM-dd`, or a full ISO

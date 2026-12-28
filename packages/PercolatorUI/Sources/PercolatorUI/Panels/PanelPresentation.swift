@@ -44,6 +44,7 @@ public enum PanelIDs {
     public static let boardPicker = "panel-board-picker"
     public static func action(_ owner: String, _ index: Int) -> String { "panel-action-\(owner)-\(index)" }
     public static let detail = "panel-detail"
+    public static let closeDetail = "panel-detail-close"
     /// `summary`: a list header's summary, apart from the selected row's detail.
     public static func detailField(_ index: Int, summary: Bool = false) -> String {
         summary ? "panel-header-field-\(index)" : "panel-detail-field-\(index)"

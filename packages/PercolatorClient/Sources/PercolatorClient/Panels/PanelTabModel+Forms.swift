@@ -40,6 +40,14 @@ extension PanelTabModel {
         formEdits[key, default: [:]][input.id] = value ?? .null
     }
 
+    /// A field shows something else than the tree's value (an empty text or an off toggle is the same as none).
+    func hasEdits(_ form: PanelForm) -> Bool {
+        func filled(_ value: JSONValue?) -> JSONValue? {
+            value == .null || value == .string("") || value == .bool(false) ? nil : value
+        }
+        return Self.inputs(of: form).contains { filled(formValue($0, in: form)) != filled($0.value) }
+    }
+
     public func isSubmitting(_ form: PanelForm) -> Bool { submitting.contains(PanelFormKey(form)) }
 
     /// Submit is live when nothing is in flight, the button isn't disabled and every required field has a value.

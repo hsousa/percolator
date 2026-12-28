@@ -1,0 +1,1 @@
+NEW: Panel details keep their buttons on top and close with a click or Esc. (#1660)

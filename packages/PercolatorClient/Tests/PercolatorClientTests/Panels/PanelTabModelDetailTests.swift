@@ -296,4 +296,82 @@ import PercolatorProtocol
         #expect(model.formValue(input, in: shown) == nil)
         await model.stop()
     }
+
+    // MARK: Closing (#1660)
+
+    private static let formRow = #"""
+        {"id":"a","title":"A","detail":{"kind":"form","id":"reply","fields":[
+          {"kind":"text","id":"t","label":"T","value":"old"},{"kind":"text","id":"e","label":"E"},{"kind":"toggle","id":"g","label":"G"}],
+          "submit":{"title":"Send","action":{"verb":"callback","id":"send"}}}},
+        {"id":"b","title":"B","detail":{"kind":"detail","text":"B"}}
+        """#
+
+    private func form(_ model: PanelTabModel) throws -> PanelForm {
+        guard case .node(.form(let form))? = model.shownDetail(of: "a") else { throw ProtocolError(code: .notFound, message: "no form") }
+        return form
+    }
+
+    @Test func closingAsksOnlyWhenAFormHoldsTypedValues() async throws {
+        let model = await started(FakeSource(), try PanelTabModelBoardTests.boardTree(Self.formRow))
+        model.select(["a"])
+        let form = try form(model), inputs = PanelTabModel.inputs(of: form)
+        #expect(model.detailClosing(of: "a") == .now)
+        #expect(model.detailClosing(of: "b") == .now)
+        model.setFormValue(.string("new"), for: inputs[0], in: form)
+        #expect(model.detailClosing(of: "a") == .asks(form))
+        #expect(model.detailClosing(of: "b") == .now)
+        // Typed back to what the program sent, or emptied again: nothing to lose.
+        model.setFormValue(.string("old"), for: inputs[0], in: form)
+        model.setFormValue(.string(""), for: inputs[1], in: form)
+        model.setFormValue(.bool(false), for: inputs[2], in: form)
+        #expect(model.detailClosing(of: "a") == .now)
+        // Clearing a value the program sent is an edit.
+        model.setFormValue(.string(""), for: inputs[0], in: form)
+        #expect(model.detailClosing(of: "a") == .asks(form))
+        model.cancel(form)
+        #expect(model.detailClosing(of: "a") == .now)
+        await model.stop()
+    }
+
+    @Test func closingWaitsForARunningSubmitAndAsksAfterAFailedOne() async throws {
+        let source = FakeSource()
+        let model = await started(source, try PanelTabModelBoardTests.boardTree(Self.formRow))
+        model.select(["a"])
+        let form = try form(model)
+        model.setFormValue(.string("new"), for: PanelTabModel.inputs(of: form)[0], in: form)
+        source.holdsActs = true
+        source.actResult = .failure(ProtocolError(code: .internalError, message: "boom"))
+        model.submit(form)
+        #expect(model.detailClosing(of: "a") == .waits)
+        await waitUntil { source.heldActs.count == 1 }
+        source.resumeActs()
+        await waitUntil { !model.isSubmitting(form) }
+        #expect(model.detailClosing(of: "a") == .asks(form))
+        await model.stop()
+    }
+
+    @Test func escapeLeavesAnotherFormsFieldAlone() async throws {
+        let model = await started(FakeSource(), try PanelTabModelBoardTests.boardTree(Self.formRow))
+        let form = try form(model)
+        #expect(model.escapeClosesDetail(of: "a"))
+        model.editingForm = PanelFormKey(form)
+        #expect(model.escapeClosesDetail(of: "a"))
+        #expect(!model.escapeClosesDetail(of: "b"))
+        await model.stop()
+    }
+
+    /// The reload of a kept form failed: its typed values are still there for Retry, so closing asks.
+    @Test func closingAKeptFormWhoseReloadFailedAsksToo() async throws {
+        let source = FakeSource()
+        let loaded = Self.formRow.replacingOccurrences(of: #""title":"A","detail""#, with: #""title":"A","lazyDetail":true,"detail""#)
+        let model = await started(source, try PanelTabModelBoardTests.boardTree(loaded))
+        model.select(["a"])
+        let form = try form(model)
+        model.setFormValue(.string("new"), for: PanelTabModel.inputs(of: form)[0], in: form)
+        source.actResult = .failure(ProtocolError(code: .unsupported, message: "No network"))
+        await draw(source, model, try PanelTabModelBoardTests.boardTree(Self.lazy), at: 2)
+        await waitUntil { model.shownDetail(of: "a") == .failed("No network") }
+        #expect(model.detailClosing(of: "a") == .asks(form))
+        await model.stop()
+    }
 }

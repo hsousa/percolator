@@ -103,6 +103,16 @@ import PercolatorProtocol
         #expect(ProjectTint.hex(from: colors.accent) != nil)
     }
 
+    /// Colours are remembered (#1673): always the tint's own, however many a program uses.
+    @Test func rememberedColoursAreTheTintsOwn() {
+        let hexes = (0 ..< 300).map { String(format: "#%06X", $0 * 50_000) }
+        let accents = { hexes.map { ProjectTint.hex(from: PanelTint.colors(hex: $0).accent) } }
+        let first = accents()
+        #expect(accents() == first)
+        #expect(Set(first).count > 100)
+        #expect(ProjectTint.hex(from: PanelTint.colors(hex: nil).fill) == ProjectTint.hex(from: PanelTint.colors(hex: PanelTint.neutralHex).fill))
+    }
+
     @Test func theNeutralTintIsValidAndBothAppearancesDiffer() {
         #expect(TintHex.normalized(PanelTint.neutralHex) == PanelTint.neutralHex)
         #expect(PanelTint.pair(hex: "#4263EB", appearance: .light) != PanelTint.pair(hex: "#4263EB", appearance: .dark))

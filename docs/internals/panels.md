@@ -607,6 +607,19 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   toggle waits, `PanelTabModel.editingForm`).
 - Ids `panel-form-<id>`, `panel-field-<id>`, `panel-submit`, `panel-cancel`.
 
+## Drawn at rest (Mac, #1673)
+
+- A row (inline layout), tile or card at rest is ONE drawing (`PanelDrawnRow`/`Tile`/`Card` through `PanelPen`), not a view per badge, text and icon: most of a
+  scrolled frame's cost (`perf.md`). A card's icon and title stay views (the title wraps).
+- The views stay the definition of the look and draw a selected row, a busy or failed tile or card, right to left, and
+  what `PanelDrawn.draws` refuses: text outside Latin, line breaks, emoji (fallback fonts can be taller), progress and
+  unknown accessories, text accessories that share their line's room.
+- A change to a view's look goes in `PanelPen` too: `PanelDrawnContentTests` compares both pixel by pixel, size included.
+- Tooltips: the item's title shows wherever the pointer is on it, with views too (its `.help` hides those of its badges
+  and accessories), so a drawing loses none.
+- Relative dates read `\.panelNow`, renewed every minute by the panel's one `PanelClock` (its schedule's start is fixed: from the
+  current time it would renew at every update).
+
 ## Grid
 
 - Tiles in an adaptive grid (`gridTileMinWidth`, `gridSpacing`), each a rounded card (`tileCornerRadius`, secondary
@@ -621,7 +634,7 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
 
 - Columns side by side (Mac `boardColumnWidth`, `boardColumnSpacing`, scrolling sideways); each: an accent bar
   (`columnAccentHeight`, the column tint's accent), title + card count, `limit` shown as "3/2" in `attention` when over,
-  cards stacked (`cardSpacing`) in a `LazyVStack` (#1654: SwiftUI updates every built card on each scrolled frame). Empty column: `emptyText` in secondary in a dashed drop area.
+  cards stacked (`cardSpacing`) in a `LazyVStack` (#1654: SwiftUI updates every built card on each scrolled frame; #1673: so does a reorder container inside the scroll view, so it stands around it). Empty column: `emptyText` in secondary in a dashed drop area.
 - Card: like a tile but full column width, `cardPadding`, `cardCornerRadius`: icon, title (three lines), subtitle,
   badges, accessories.
 - Detail (234, #1566): a card takes `detail`/`lazyDetail` as a row (the `detail` event's `row` is the card's id; a grid

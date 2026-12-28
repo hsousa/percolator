@@ -34,12 +34,30 @@
 - Two sessions of 120 changed files (12-380 changed lines), optimized dev build, M5 Pro, before and after alternated; idle 3 runs, one busy loop per core 2 runs. Stall = how late the main thread answers a ping sent every ms from another thread. Worst stall of a switch, median of 10: idle 405-547 to 108-116 ms, load 419-457 to 103-107 ms. Worst stall in 1200 scroll steps of 40 pt / 8 ms: idle 318-479 to 20-29 ms, load 325-357 to 18-25 ms.
 - What is left: a scrolled block costs one frame of ~10-15 ms at that speed (~190 in 12 s); a switch between sessions whose diff never loaded still stalls 36-66 ms (the workspace, not the cards).
 
-## Panel lists, boards, grids (Mac, #1654)
+## Panel lists, boards, grids (Mac, #1654, #1673)
 
 - The components, not `List` nor the panel's data. List: `PanelSubtitleLine` picked its fold with `ViewThatFits`, a whole line per fold tried: about 45 % of a row's cost as it came into view; no other part (date, count, icon, actions) showed above the noise. Board: columns weren't lazy, so SwiftUI updated all 400 cards on every scrolled frame. Now one `Layout` measuring each badge once, and a `LazyVStack` per column.
 - App: 400 items (0-5 badges, count, date, icon, three actions), optimized dev build, 1461 x 993 pt panel, 2500 pt/s for 8 s on a 120 Hz screen, before and after alternated, three runs each, the Mac busy with other builds (load average 14-740): list 69-80 to 83-97 frames/s, main-thread CPU p95 18.6-27.7 to 13.0-13.5 ms a frame, frames over 16.7 ms 63-125 to 11-32; board 15-16 to 56-66 frames/s, p50 60-66 to 14-17 ms. Grid, unchanged (already lazy): 58-76 frames/s, p50 12-15 ms.
-- What is left on boards and grids is spread out: building the tiles that come into view, SwiftUI's hover hit test and the window's structural regions after each scroll.
-- `PanelScrollBenchmark` (opt-in, off-screen, CPU per frame) splits a row's cost by part; it misses the window's own work.
+- What was left on boards and grids was spread out: building the tiles that come into view, SwiftUI's hover hit test and the window's structural regions after each scroll.
+- `PanelScrollBenchmark` (PercolatorUI, opt-in, off-screen) splits a row's cost by part; `PanelShellScrollBenchmark` (`apps/mac/Tests`, `TEST_RUNNER_PERCOLATOR_BENCHMARK=1`) scrolls a panel in the whole off-screen window. Both print retired instructions (within 1 % from run to run on a busy Mac; CPU time swings 2x) and CPU per frame. Neither shows frames/s: a locked Mac gives a window no display-link ticks, and hover and structural regions cost nothing off-screen.
+
+### At rest, one drawing (#1673)
+
+- Cause left: building the views of what comes into view (a badge ~3.5 M instructions, a bare `Text` ~1.7 M; an empty `List` row 7.5 M, an empty grid tile ~3 M). A tile's modifiers together (hover, taps, menu, accessibility) cost ~0.6 M: moving them to the container gains nothing.
+- Whole window (1720 x 1050, 400 items, 21 pt a frame, one busy loop per core, before and after alternated, medians of 6), before to after:
+
+| | M instructions/frame | CPU mean, ms | CPU p95, ms |
+|---|---|---|---|
+| list | 12.8 to 7.7 | 2.50 to 1.83 | 7.0 to 4.3 |
+| grid | 24.6 to 13.2 | 3.35 to 2.08 | 11.8 to 7.4 |
+| board | 31.7 to 16.8 | 4.17 to 3.23 | 12.0 to 9.6 |
+
+- App on a 120 Hz screen (same panel, 1453 x 959 pt, 2500 pt/s for 8 s, one busy loop per core, alternated, medians of 3): list 117.9 to 118.9 frames/s, main-thread CPU p95 7.8 to 5.7 ms a frame; grid 95.1 to 120.0, 16.9 to 6.5 ms, frames over 16.7 ms 5-44 to 0; board 105.6 to 119.9, 12.6 to 6.8 ms, 0-20 to 0-1.
+- Each change taken out alone (package benchmark, M instructions per item): one drawing per item (`PanelDrawn`) list 25.1 to 15.7, grid 20.1 to 10.7, board 30.3 to 18.8; the board's reorder container around its `ScrollView` instead of inside 22.5 to 18.8 and the median frame 6.6 to 2.7 (inside, every built card updates on each scrolled frame, enabled or not); each list row one view (`PanelSingleView`) opens a 400-row list in 112 instead of 160 ms; one clock per panel instead of a `TimelineView` per date 32.4 to 30.3 on a board drawn as views; remembered tint colours ~0.5 a badge drawn as views, 0.1 a drawn item.
+- In a `List`, a `Canvas` and an `.onHover` cost ~6 M a row each, as much as the row: the drawing is an `Image(size:renderer:)`, and rows have no hover.
+- A narrow list (stacked rows) still draws views: 26.7 to 25.6.
+- AppKit reference: recycled layer-backed cells drawing the same item once into a bitmap, no interaction. M instructions per item with CoreText / with `NSAttributedString` / drawing nothing: list 15.7 / 20.5 / 13.6, grid 12.6 / 18.2 / 8.4, board 21.2 / 26.5 / 14.0. A frame where nothing comes into view: 0.9, SwiftUI 2.0-3.0. Cells no cheaper than the drawn SwiftUI ones: a rewrite would gain 1-2 M a frame at most.
+- What is left: a grid's tiles come into view a whole line at once, and a board's cards of all columns nearly so, so their p95 frame holds 4 to 7 of them.
 
 ## Load (`PerfLoad`, UI test Support)
 

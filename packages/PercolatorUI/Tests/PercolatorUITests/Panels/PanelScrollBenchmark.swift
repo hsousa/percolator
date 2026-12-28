@@ -71,19 +71,30 @@ struct PanelScrollBenchmark {
         return try tree(["kind": "board", "columns": columns])
     }
 
-    private typealias Result = (show: Double, rows: Double, frames: DiffScrollBenchmark.Frames)
+    private typealias Result = (show: Double, rows: Double, frames: DiffScrollBenchmark.Frames, instructions: Double, still: Double)
 
     private func scrollViews(in view: NSView) -> [NSScrollView] {
         (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews(in:))
     }
 
+    /// Instructions this process retired, in millions: unlike CPU time, the same on a busy Mac or an efficiency core.
+    private static func instructions() -> Double {
+        var info = rusage_info_v4()
+        _ = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0) }
+        }
+        return Double(info.ri_instructions) / 1_000_000
+    }
+
     private static func cpu() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1_000_000 }
 
     /// Milliseconds of main-thread CPU to show the content, then per frame of `step` points.
-    private func measure(_ content: some View, width: CGFloat, step: CGFloat = 20, frames: Int = 500) async throws -> Result {
-        let window = TestWindow(width: width, height: 800)
+    private func measure(_ content: some View, width: CGFloat, height: CGFloat = 800, step: CGFloat = 20, frames: Int = 500) async throws -> Result {
+        // As the app's main thread: at a test runner's own priority it lands on an efficiency core now and then.
+        pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
+        let window = TestWindow(width: width, height: height)
         let start = Self.cpu()
-        let host = NSHostingView(rootView: content.frame(width: width, height: 800))
+        let host = NSHostingView(rootView: content.frame(width: width, height: height))
         window.contentView = host
         window.show()
         defer { window.close() }
@@ -97,18 +108,21 @@ struct PanelScrollBenchmark {
         #expect((scrollView.documentView?.frame.height ?? 0) > 5000)
         var measured = DiffScrollBenchmark.Frames()
         let top = scrollView.contentView.bounds.origin.y
+        let instructions = Self.instructions()
+        var perFrame: [Double] = []
         for frame in 1 ... frames {
-            let start = Self.cpu()
+            let start = Self.cpu(), before = Self.instructions()
             scrollView.contentView.scroll(to: NSPoint(x: 0, y: top + CGFloat(frame) * step))
             scrollView.reflectScrolledClipView(scrollView.contentView)
             host.layoutSubtreeIfNeeded()
             host.displayIfNeeded()
             await runMainLoop(for: 0.004)
             measured.times.append(Self.cpu() - start)
+            perFrame.append(Self.instructions() - before)
         }
         // Rows (tiles, cards) that came into view, were they all in one column.
-        let height = scrollView.documentView?.frame.height ?? 1
-        return (show, CGFloat(frames) * step / height * CGFloat(Self.count), measured)
+        let length = scrollView.documentView?.frame.height ?? 1
+        return (show, CGFloat(frames) * step / length * CGFloat(Self.count), measured, Self.instructions() - instructions, perFrame.sorted()[perFrame.count / 2])
     }
 
     private func measure(_ tree: PanelTree, width: CGFloat) async throws -> Result {
@@ -124,7 +138,8 @@ struct PanelScrollBenchmark {
 
     private func report(_ name: String, _ result: Result) {
         print("PanelScrollBenchmark \(name): show \(Int(result.show)) ms, "
-            + "\((result.frames.times.reduce(0, +) / result.rows).formatted(.number.precision(.fractionLength(2)))) ms/row, \(result.frames.summary)")
+            + "\((result.frames.times.reduce(0, +) / result.rows).formatted(.number.precision(.fractionLength(2)))) ms/row, "
+            + "\((result.instructions / result.rows).formatted(.number.precision(.fractionLength(2)))) M instructions/row, median frame \(result.still.formatted(.number.precision(.fractionLength(2)))) M, \(result.frames.summary)")
     }
 
     /// `PERCOLATOR_BENCHMARK_ONLY=board`: that one alone, four times (to sample the process meanwhile).

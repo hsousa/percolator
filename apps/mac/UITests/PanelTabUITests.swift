@@ -544,6 +544,35 @@ final class PanelTabUITests: PercolatorUITestCase {
                       "the program's tree didn't keep the card in To do")
     }
 
+    /// The reorder container stands around the scroll view (#1673): a card of a scrolled board drops where the pointer is.
+    func testAScrolledBoardsCardDropsWhereThePointerIs() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let columns = ["a", "b"].map { column in
+            let cards = (0 ..< 60).map { #"{"id":"\#(column)\#($0)","title":"Card \#(column)\#($0)"}"# }
+            return #"{"id":"\#(column)","title":"\#(column)","cards":[\#(cards.joined(separator: ","))]}"#
+        }
+        _ = try installPanel(tree: #"{"panelAPI":1,"body":{"kind":"board","move":"move","columns":[\#(columns.joined(separator: ","))]}}"#)
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        let tab = try await openPanel(in: seed.root.id)
+        let tabElement = element("tab-\(Surface.panel(tab.id).id)")
+        XCTAssertTrue(tabElement.waitForExistence(timeout: 10), "the panel tab never showed")
+        tabElement.click()
+        XCTAssertTrue(element("panel-card-a0").waitForExistence(timeout: 15), "the board never drew")
+        let card = element("panel-card-a30"), target = element("panel-card-b32")
+        let board = app.scrollViews.containing(.any, identifier: "panel-column-a").firstMatch
+        for _ in 0 ..< 40 where !(card.exists && target.exists && card.isHittable && target.isHittable) {
+            board.scroll(byDeltaX: 0, deltaY: -120)
+        }
+        XCTAssertTrue(card.isHittable && target.isHittable, "the board didn't scroll to the cards")
+        card.click(forDuration: 0.5, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.6)
+        let move = try await callback(1, "the drag reached the program")["move"] as? [String: Any]
+        XCTAssertEqual(move?["card"] as? String, "a30")
+        XCTAssertEqual(move?["to"] as? String, "b")
+        XCTAssertTrue((32 ... 33).contains(move?["index"] as? Int ?? -1), "dropped at \(String(describing: move?["index"]))")
+    }
+
     /// #1566: a click on a card shows its detail, Space hides and shows it, and moving the card keeps both.
     func testACardShowsItsDetailAndKeepsItThroughAMove() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])

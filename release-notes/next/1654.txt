@@ -1,1 +1,1 @@
-FIXED: Panel lists and boards with hundreds of rows or cards scroll smoothly. (#1654)
+FIXED: Panel lists, grids and boards with hundreds of items scroll smoothly. (#1654, #1673)

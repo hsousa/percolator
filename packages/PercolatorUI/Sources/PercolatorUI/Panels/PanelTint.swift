@@ -1,5 +1,6 @@
 import PercolatorProtocol
 import SwiftUI
+import Synchronization
 
 /// THE panel tint rule (ADR 0050): a panel's one `#RRGGBB` tint (badges, row and card icons, board column accents)
 /// becomes, per appearance, a fill, a text colour that reads on that fill (>= 4.5:1) and an accent that stands out from
@@ -139,13 +140,28 @@ public enum PanelTint {
     }
 
     /// The SwiftUI colours of `hex`, switching with the appearance.
-    public struct Colors {
+    public struct Colors: Sendable {
         public let fill: Color
         public let text: Color
         public let accent: Color
     }
 
     public static func colors(hex: String?) -> Colors {
+        let hex = hex ?? neutralHex
+        if let known = known.withLock({ $0[hex] }) { return known }
+        let colors = derived(hex: hex)
+        known.withLock {
+            // A program picks its tints: never more than these.
+            if $0.count >= 256 { $0.removeAll() }
+            $0[hex] = colors
+        }
+        return colors
+    }
+
+    /// The colours already derived (#1673): every badge and icon asks as it scrolls into view.
+    private static let known = Mutex<[String: Colors]>([:])
+
+    private static func derived(hex: String) -> Colors {
         let (light, dark) = (pair(hex: hex, appearance: .light), pair(hex: hex, appearance: .dark))
         return Colors(
             fill: .appearance(light: light.fill.tuple, dark: dark.fill.tuple),

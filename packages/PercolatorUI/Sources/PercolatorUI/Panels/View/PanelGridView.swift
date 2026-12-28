@@ -75,6 +75,16 @@ struct PanelTileView: View {
     var onSelect: () -> Void = {}
     @Environment(\.panelGeometry) private var geometry
     @State private var hovering = false
+    #if os(macOS)
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.panelDraws) private var drawing
+
+    /// At rest, its content in one drawing (`PanelDrawn`).
+    private var draws: Bool {
+        drawing && !touch && layoutDirection == .leftToRight && !isBusy && failure == nil
+            && (style == .tile ? PanelDrawn.draws(tile: tile) : PanelDrawn.draws(card: tile))
+    }
+    #endif
 
     private var model: PanelTabModel { runner.model }
     private var disabled: Bool { tile.disabled == true }
@@ -119,7 +129,28 @@ struct PanelTileView: View {
             }
     }
 
+    private var isBusy: Bool {
+        model.isMoving(card: tile.id) || (tile.actions ?? []).indices.contains { model.isBusy(PanelIDs.action(tile.id, $0)) }
+    }
+
+    private var failure: String? { PanelActMarks.failure(of: tile.id, actions: tile.actions?.count ?? 0, in: model) }
+
     @ViewBuilder private var content: some View {
+        #if os(macOS)
+        if draws {
+            switch style {
+            case .tile: PanelDrawnTile(tile: tile)
+            case .card: PanelDrawnCard(card: tile)
+            }
+        } else {
+            views
+        }
+        #else
+        views
+        #endif
+    }
+
+    @ViewBuilder private var views: some View {
         switch style {
         case .tile:
             // Every line keeps its space when empty (no icon or badges, a short title, no subtitle), so all tiles of a
@@ -134,7 +165,7 @@ struct PanelTileView: View {
                         busy
                     }
                 }
-                Text(tile.title).font(.headline).lineLimit(2, reservesSpace: true)
+                title
                 Text(tile.subtitle ?? "").font(.subheadline).foregroundStyle(.secondary).lineLimit(1, reservesSpace: true)
                     .accessibilityHidden(tile.subtitle == nil)
             }
@@ -160,6 +191,16 @@ struct PanelTileView: View {
         }
     }
 
+    /// At least two lines tall whatever it says: the space reserved for a missing line falls short of one by part of a point.
+    @ViewBuilder private var title: some View {
+        let title = Text(tile.title).font(.headline).lineLimit(2, reservesSpace: true)
+        #if os(macOS)
+        title.frame(minHeight: 2 * PanelDrawn.headline, alignment: .topLeading)
+        #else
+        title
+        #endif
+    }
+
     /// The height of a tile's icon and badge line, kept without either: an icon slot and a badge, both invisible.
     private var tileLineHeight: some View {
         HStack(spacing: 0) {
@@ -171,9 +212,9 @@ struct PanelTileView: View {
 
     /// A running action or move: a small progress view (spec "Busy"); else a failed one's mark (#1424).
     @ViewBuilder private var busy: some View {
-        if model.isMoving(card: tile.id) || (tile.actions ?? []).indices.contains(where: { model.isBusy(PanelIDs.action(tile.id, $0)) }) {
+        if isBusy {
             ProgressView().controlSize(.mini)
-        } else if let failure = PanelActMarks.failure(of: tile.id, actions: tile.actions?.count ?? 0, in: model) {
+        } else if let failure {
             PanelActFailureMark().imageScale(.small).help(PanelText.actFailed(tile.title, failure))
         }
     }

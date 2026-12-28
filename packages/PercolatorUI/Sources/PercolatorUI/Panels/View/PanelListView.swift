@@ -131,12 +131,14 @@ struct PanelListView: View {
                 let nests = PanelListRules.nests(section.rows)
                 ForEach(PanelListRules.outline(section.rows) { model.isCollapsed($0) }) { item in
                     let row = item.row
-                    PanelRowView(
-                        row: row, runner: runner, selected: model.selection.contains(row.id),
-                        onTap: geometry.rowActions == .swipe && !runner.selecting ? { primaryAction([row.id]) } : nil,
-                        outline: nests ? item : nil)
-                        .tag(row.id)
-                        .selectionDisabled(row.disabled == true)
+                    PanelSingleView {
+                        PanelRowView(
+                            row: row, runner: runner, selected: model.selection.contains(row.id),
+                            onTap: geometry.rowActions == .swipe && !runner.selecting ? { primaryAction([row.id]) } : nil,
+                            outline: nests ? item : nil)
+                    }
+                    .tag(row.id)
+                    .selectionDisabled(row.disabled == true)
                 }
             }
         } header: {
@@ -222,6 +224,20 @@ struct PanelListView: View {
     }
 }
 
+/// One view whatever `content` is: a `List` walks every row whose number of views it can't tell from its type (#1673).
+/// iOS takes a row as it is (its swipe actions).
+private struct PanelSingleView<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        #if os(macOS)
+        ZStack { content }
+        #else
+        content
+        #endif
+    }
+}
+
 extension EnvironmentValues {
     /// The list's width, so every row picks inline or stacked from one measure (no per-row geometry reads).
     @Entry var panelRowWidth: CGFloat = 0
@@ -240,8 +256,27 @@ struct PanelRowView: View {
     @Environment(\.panelGeometry) private var geometry
     @Environment(\.panelRowWidth) private var width
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if os(macOS)
+    @Environment(\.backgroundProminence) private var prominence
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.panelDraws) private var drawing
+
+    /// At rest, its icon and texts in one drawing (`PanelDrawn`).
+    private func draws(_ layout: PanelGeometry.RowLayout) -> Bool {
+        drawing && layout == .inline && !selected && prominence != .increased
+            && layoutDirection == .leftToRight && PanelDrawn.draws(row)
+    }
+    #endif
 
     private var model: PanelTabModel { runner.model }
+
+    @ViewBuilder private func views(_ layout: PanelGeometry.RowLayout) -> some View {
+        if let icon = row.icon { PanelIconView(icon: icon) }
+        switch layout {
+        case .inline: inline
+        case .stacked: stacked
+        }
+    }
 
     var body: some View {
         let status = PanelActMarks.rowStatus(row, in: model)
@@ -249,11 +284,15 @@ struct PanelRowView: View {
         HStack(alignment: layout == .stacked ? .top : .center, spacing: geometry.rowSpacing) {
             if let outline { disclosure(outline) }
             if row.check != nil { checkBox }
-            if let icon = row.icon { PanelIconView(icon: icon) }
-            switch layout {
-            case .inline: inline
-            case .stacked: stacked
+            #if os(macOS)
+            if draws(layout) {
+                PanelDrawnRow(row: row)
+            } else {
+                views(layout)
             }
+            #else
+            views(layout)
+            #endif
             if let status { statusMark(status).frame(maxHeight: .infinity, alignment: .center) }
         }
         .padding(.vertical, geometry.rowVerticalPadding)

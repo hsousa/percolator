@@ -156,8 +156,9 @@ struct PanelBoardView: View {
             // Its own accessibility container before the drag/reorder containers, else the first reorderable card
             // takes the whole board's frame (#174).
             .accessibilityElement(children: .contain)
-            .modifier(PanelBoardDrag(model: model, tab: tab))
         }
+        // Around the scroll view, never inside it (#1673): inside, SwiftUI updates every built card on each scrolled frame.
+        .modifier(PanelBoardDrag(model: model, tab: tab))
     }
 
     /// `width` nil: the page's full width.

@@ -286,10 +286,35 @@ struct PanelIconView: View {
     }
 }
 
+extension EnvironmentValues {
+    /// The time a panel's dates are relative to, renewed every minute (`PanelClock`); nil = now.
+    @Entry var panelNow: Date?
+}
+
+/// Renews `\.panelNow` every minute: one clock per panel (#1673), not a `TimelineView` per date.
+struct PanelClock: ViewModifier {
+    var interval: TimeInterval = 60
+    @State private var now = Date.now
+    /// Fixed: a schedule from the current time would start over at each renewal, and renew again at once.
+    @State private var start = Date.now
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.panelNow, now)
+            .background {
+                TimelineView(.periodic(from: start, by: interval)) { context in
+                    Color.clear.onChange(of: context.date) { _, date in now = date }
+                }
+                .accessibilityHidden(true)
+            }
+    }
+}
+
 /// A trailing accessory (spec "Accessories"): whole, but a text one stops at `accessoryTextMaxWidth`.
 struct PanelAccessoryView: View {
     let accessory: PanelAccessory
     @Environment(\.panelGeometry) private var geometry
+    @Environment(\.panelNow) private var now
 
     var body: some View {
         sized
@@ -311,10 +336,8 @@ struct PanelAccessoryView: View {
         case .text(let text):
             PanelCappedWidth(maxWidth: geometry.accessoryTextMaxWidth) { Text(text).help(text) }
         case .date(let iso):
-            TimelineView(.periodic(from: .now, by: 60)) { context in
-                Text(PanelText.shortRelative(iso, now: context.date) ?? iso)
-            }
-            .help(PanelText.absolute(iso))
+            Text(PanelText.shortRelative(iso, now: now ?? .now) ?? iso)
+                .help(PanelText.absolute(iso))
         case .count(let count, let symbol):
             HStack(spacing: Spacing.xxs) {
                 if let symbol { Image(systemName: symbol).accessibilityHidden(true) }

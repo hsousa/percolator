@@ -45,6 +45,7 @@ public struct PanelTabView: View {
 
     public var body: some View {
         content
+            .modifier(PanelClock())
             .modifier(PanelProjectPickDialog(model: model, addProject: hostActions?.addProject))
             .onAppear { runner.claim(hostActions) }
             .onDisappear { runner.release() }

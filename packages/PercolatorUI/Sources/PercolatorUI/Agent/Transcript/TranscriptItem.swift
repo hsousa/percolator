@@ -118,6 +118,7 @@ enum TranscriptItem: Identifiable, Equatable, Sendable {
             hasher.combine(fold.changes?.added)
             hasher.combine(fold.changes?.removed)
             hasher.combine(fold.failed)
+            hasher.combine(fold.opens)
         case .turnGallery(let gallery):
             hasher.combine(17)
             hasher.combine(gallery)

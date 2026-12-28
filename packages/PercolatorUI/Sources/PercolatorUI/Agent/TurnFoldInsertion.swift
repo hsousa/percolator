@@ -22,20 +22,22 @@ final class TurnFoldInsertion {
     private var output = TranscriptRows()
     private var turns: [Turn] = []
     private var isTurnActive = false
+    private var turnStartedAt: Date?
     /// The turn the base starts inside (#1610): its record's `base` is `cutBase`, its prompt no row of the base.
     private var cut: CutTurn?
     private static let cutBase = -1
 
     /// `TurnFolding.rows` over an incremental output: the turns from the first that may differ folded again, the hint
     /// mapped onto them.
-    func rows(_ base: TranscriptRows, isExpanded: (String) -> Bool, isTurnActive: Bool, cut: CutTurn? = nil) -> TranscriptRows {
+    func rows(_ base: TranscriptRows, isExpanded: (String) -> Bool, isTurnActive: Bool, turnStartedAt: Date? = nil,
+              cut: CutTurn? = nil) -> TranscriptRows {
         let cut = TurnFolding.cut(cut, heading: base)
-        let refold = cut == self.cut ? firstTurn(base, isExpanded: isExpanded, isTurnActive: isTurnActive) : Self.all
-        defer { (baseGeneration, self.isTurnActive, self.cut) = (base.generation, isTurnActive, cut) }
+        let refold = cut == self.cut ? firstTurn(base, isExpanded: isExpanded, isTurnActive: isTurnActive, turnStartedAt: turnStartedAt) : Self.all
+        defer { (baseGeneration, self.isTurnActive, self.turnStartedAt, self.cut) = (base.generation, isTurnActive, turnStartedAt, cut) }
         guard let refold else { return output }
         let (baseStart, outputStart) = refold == Self.all ? (cut == nil ? 0 : Self.cutBase, 0) : (turns[refold].base, turns[refold].output)
         let suffix = TurnFolding.rows(Array(base[max(baseStart, 0)...]), isExpanded: isExpanded, isTurnActive: isTurnActive,
-                                      cut: baseStart == Self.cutBase ? cut : nil)
+                                      turnStartedAt: turnStartedAt, cut: baseStart == Self.cutBase ? cut : nil)
         var rows = output
         rows.truncate(to: outputStart)
         rows.append(contentsOf: suffix)
@@ -52,7 +54,7 @@ final class TurnFoldInsertion {
     private static let all = -1
 
     /// The first turn of the last output to fold again: nil = none (the last output stands), `all` = everything.
-    private func firstTurn(_ base: TranscriptRows, isExpanded: (String) -> Bool, isTurnActive: Bool) -> Int? {
+    private func firstTurn(_ base: TranscriptRows, isExpanded: (String) -> Bool, isTurnActive: Bool, turnStartedAt: Date?) -> Int? {
         guard outputGeneration != 0, base.generation != 0 else { return Self.all }
         var first: Int?
         func refold(_ turn: Int) { first = min(first ?? .max, turn) }
@@ -70,7 +72,7 @@ final class TurnFoldInsertion {
                 if picked?.id != gallery.pickedID { refold(index) }
             }
         }
-        if isTurnActive != self.isTurnActive, !turns.isEmpty { refold(turns.count - 1) }
+        if isTurnActive != self.isTurnActive || turnStartedAt != self.turnStartedAt, !turns.isEmpty { refold(turns.count - 1) }
         return first
     }
 
@@ -101,4 +103,6 @@ extension EnvironmentValues {
     @Entry var transcriptFoldsTurns = false
     /// The turn the loaded rows start inside (`Conversation.cutTurn`, #1610).
     @Entry var transcriptCutTurn: CutTurn?
+    /// When the running turn began (`AgentActivity.turnStartedAt`): a woken turn's line ticks from it (#1668).
+    @Entry var transcriptTurnStartedAt: Date?
 }

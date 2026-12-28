@@ -240,11 +240,13 @@ import SwiftUI
 
     /// The surface's rows with each turn folded as `rowState` says (`TurnFolding`): what the host shows. Called before
     /// `begin` and again after it (a resumed agent's folds open only then).
-    func foldTurns(_ rows: TranscriptRows, isTurnActive: Bool, folds: Bool = true, cut: CutTurn? = nil) -> TranscriptRows {
+    func foldTurns(_ rows: TranscriptRows, isTurnActive: Bool, folds: Bool = true, turnStartedAt: Date? = nil,
+                   cut: CutTurn? = nil) -> TranscriptRows {
         unfoldedRows = folds ? rows : nil
         cutTurn = folds ? TurnFolding.cut(cut, heading: rows) : nil
         guard folds else { return rows }
-        return turnFolds.rows(rows, isExpanded: { [rowState] in rowState.isExpanded($0, default: false) }, isTurnActive: isTurnActive, cut: cut)
+        return turnFolds.rows(rows, isExpanded: { [rowState] in rowState.isExpanded($0, default: false) }, isTurnActive: isTurnActive,
+                              turnStartedAt: turnStartedAt, cut: cut)
     }
 
     /// An update's decisions before its rows apply. A retarget (another agent) runs first (`retarget`).

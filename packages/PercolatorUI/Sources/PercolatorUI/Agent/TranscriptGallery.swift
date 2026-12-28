@@ -178,7 +178,7 @@ enum TranscriptGallery {
                 isExpanded: { _ in false }, isTurnActive: true,
                 cut: CutTurn(prompt: UserMessage(id: "cut-prompt", text: "Fix the flaky tests", parentToolUseID: nil, sentAt: now.addingTimeInterval(-11_000)))
             )),
-            // A turn the agent was woken for after it answered: its own "Followed up" line under the prompt's answer.
+            // A turn the agent was woken for after it answered: its own line, with a bell, under the prompt's answer.
             Entry(name: "client: followed up", rows: TurnFolding.rows(
                 sample("done: followed up"), isExpanded: { _ in false }, isTurnActive: false
             )),

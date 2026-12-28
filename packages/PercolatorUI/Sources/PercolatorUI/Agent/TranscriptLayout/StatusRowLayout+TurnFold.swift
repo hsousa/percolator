@@ -53,6 +53,11 @@ extension StatusRowLayout {
         if let tip = TurnFoldText.tooltip(fold, showsCost: context.showsCost) { decorations.append(.toolTip(rect, tip)) }
         var build = ToolLayout.Build(top: 0)
         build.add(PieceLayout(texts: texts, quoteBar: nil, height: height, decorations: decorations), at: CGPoint(x: 0, y: 0))
+        // All its work is in view (#1668): a plain line, the chevron's place kept so the counts don't move.
+        guard fold.opens else {
+            build.regions.append(AccessibleRegion(id: fold.id, rect: rect, text: spoken))
+            return build.row(id: fold.id, version: version, context: context, height: height)
+        }
         // An empty fold: its key's chevron and toggle; what it hides are rows of their own.
         build.folds.append(Fold(key: fold.id, expandsByDefault: false, start: height, end: height, toggle: rect,
                                 chevron: trailing.chevron(height: height)))

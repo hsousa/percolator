@@ -214,7 +214,7 @@ import Testing
         let own = try #require(folds.first), woken = try #require(folds.last)
         #expect(!own.isWoken && own.steps == 2 && own.result == Self.ok && own.anchorID == "u")
         #expect(woken.isWoken && woken.steps == 1 && woken.result == Self.woke && woken.promptID == "u" && woken.startedAt == nil)
-        #expect(TurnFoldText.title(woken) == "Followed up for 4s")
+        #expect(TurnFoldText.title(woken) == "Worked for 4s")
         #expect(TurnFoldText.symbol(woken) == "bell" && TurnFoldText.symbol(own) == "clock")
     }
 
@@ -238,14 +238,68 @@ import Testing
         #expect(try #require(Self.folds(Self.fold(rows)).first).steps == 1)
     }
 
-    /// A running woken turn is the live one: "Following up" under its own live key.
+    /// A running woken turn is the live one: "Working" under its own live key.
     @Test func aRunningWokenTurnIsLive() throws {
         let rows = [Self.prompt("u"), Self.tool("a"), Self.reply("r1"), Self.footer("t1"), Self.tool("b", failed: nil)]
         let out = Self.fold(rows, active: true)
         #expect(out.map(\.id) == ["u", "turn-fold-u", "r1", "turn-fold-t1#live"])
         let folds = Self.folds(out)
         #expect(folds.map(\.isLive) == [false, true])
-        #expect(TurnFoldText.title(try #require(folds.last)) == "Following up")
+        #expect(TurnFoldText.title(try #require(folds.last)) == "Working")
+    }
+
+    // MARK: A turn whose work is all in view (#1668)
+
+    static func live(_ id: String, startedAt: Date? = nil) -> TranscriptRow {
+        let call = ToolRow(id: id, name: "Bash", input: .object([:]), result: nil, children: [], startedAt: startedAt)
+        return .toolGroup(ToolGroup(members: [.tool(call)], live: .init(startedAt: startedAt)))
+    }
+
+    /// The turn's work is the live slot alone: its line still shows, ticking from the turn's start, and opens nothing.
+    @Test func aRunningTurnShowsItsLineOverTheLiveSlot() throws {
+        let began = Self.at.addingTimeInterval(60), called = began.addingTimeInterval(30)
+        let rows = [Self.prompt("u"), Self.reply("r1"), Self.footer("t1"), Self.live("b", startedAt: called)]
+        func woken(_ start: Date?) throws -> TurnFold {
+            let out = TurnFolding.rows(rows, isExpanded: { _ in false }, isTurnActive: true, turnStartedAt: start)
+            #expect(out.map(\.id) == ["u", "r1", "turn-fold-t1#live", "b"])
+            return try #require(Self.folds(out).first)
+        }
+        let fold = try woken(began)
+        #expect(fold.isWoken && fold.isLive && !fold.opens && fold.steps == 1 && fold.startedAt == began)
+        // An older daemon says no start: the first call's.
+        #expect(try woken(nil).startedAt == called)
+        let prompted = TurnFolding.rows([Self.prompt("u"), Self.live("a")], isExpanded: { _ in false }, isTurnActive: true,
+                                        turnStartedAt: began)
+        #expect(prompted.map(\.id) == ["u", "turn-fold-u#live", "a"])
+        #expect(Self.folds(prompted).first?.startedAt == Self.start, "a prompted turn counts from its prompt")
+    }
+
+    /// A lone streaming thought is no work yet: a turn that then only replies never flashes a line.
+    @Test func aStreamingThoughtAloneHasNoLine() {
+        let thought = TranscriptRow.toolGroup(ToolGroup(members: [.thought(id: "th", text: "Hm", isStreaming: true)], live: .init(startedAt: nil)))
+        #expect(Self.fold([Self.prompt("u"), thought], active: true).map(\.id) == ["u", "th"])
+    }
+
+    /// The line stays when the turn ends with its work in view (a subagent's card), and once work hides it opens.
+    @Test func aTurnThatOnlyRanASubagentKeepsItsLine() throws {
+        let rows = [Self.prompt("u"), Self.tool("s", "Task"), Self.reply("r"), Self.footer()]
+        let out = Self.fold(rows)
+        #expect(out.map(\.id) == ["u", "turn-fold-u", "s", "r"])
+        #expect(try #require(Self.folds(out).first).opens == false)
+        let more = Self.fold([Self.prompt("u"), Self.tool("a"), Self.live("b")], active: true)
+        #expect(try #require(Self.folds(more).first).opens)
+    }
+
+    @Test func aWokenTurnsTooltipSaysWhatStartedIt() {
+        let en = Locale(identifier: "en_GB"), utc = TimeZone(identifier: "UTC")!
+        func tip(live: Bool, startedAt: Date?) -> String? {
+            let fold = TurnFold(promptID: "u", anchorID: "t", isWoken: true, isLive: live, isExpanded: false, startedAt: startedAt,
+                                result: nil, at: live ? nil : Self.at, steps: 1, changes: nil, failed: 0)
+            return TurnFoldText.tooltip(fold, showsCost: false, now: Self.at, locale: en, timeZone: utc)
+        }
+        #expect(tip(live: true, startedAt: Self.start) == "Started by a background task · 09:46")
+        #expect(tip(live: true, startedAt: nil) == "Started by a background task")
+        #expect(tip(live: false, startedAt: nil) == "Started by a background task · Finished 09:50")
     }
 
     /// Rows past a footer that hold no reply, work or footer (an exit, a notice) stay in the turn before.
@@ -263,7 +317,7 @@ import Testing
         #expect(try #require(Self.folds(out).first).result == Self.ok)
     }
 
-    /// A later turn answering a message the person sent into the one before (#1512) is theirs: no bell, no "Followed up".
+    /// A later turn answering a message the person sent into the one before (#1512) is theirs: no bell.
     @Test func aTurnForAMessageIsNotWoken() throws {
         let rows = [Self.prompt("u"), Self.tool("a"), Self.reply("r1"), Self.footer("t1"),
                     Self.midTurn("m"), Self.tool("b"), Self.reply("r2"), Self.footer("t2", Self.woke)]
@@ -352,6 +406,18 @@ import Testing
         #expect(patched >= 5)
     }
 
+    /// The running turn's start arriving after its rows refolds the last turn alone (#1668).
+    @Test func aTurnStartArrivingLaterRefoldsTheLiveTurn() {
+        typealias F = TurnFoldingTests
+        let rows = [F.prompt("u0"), F.tool("a"), F.reply("r0"), F.prompt("u1"), F.reply("r1"), F.footer("t1"), F.live("b")]
+        let base = TodoCardInsertionTests.base(rows, generation: 9_300_101, changes: nil)
+        let insertion = TurnFoldInsertion()
+        let first = insertion.rows(base, isExpanded: { _ in false }, isTurnActive: true)
+        let started = insertion.rows(base, isExpanded: { _ in false }, isTurnActive: true, turnStartedAt: F.at)
+        #expect(F.folds(Array(started)).last?.startedAt == F.at)
+        #expect(started.changes == TranscriptRowChanges(previous: first.generation, stablePrefix: 3, changed: []))
+    }
+
     /// The same base and folds again is the same output (the table compares nothing); a fold toggled is a new one whose
     /// hint keeps the turns above it.
     @Test func theSameInputIsTheSameOutputAndAToggleKeepsTheTurnsAbove() {
@@ -403,6 +469,18 @@ import Testing
         #expect(row.folds.map(\.key) == ["turn-fold-u"])
         let tips = row.pieces.flatMap(\.layout.decorations).compactMap { if case .toolTip(_, let text) = $0 { text } else { nil } }
         #expect(tips.count == 1 && tips[0].hasPrefix("Finished "))
+    }
+
+    /// All its work in view (#1668): the same line without a toggle, its counts where they are with one.
+    @Test func aFoldThatOpensNothingIsAPlainLine() throws {
+        var fold = Self.fold(live: true)
+        let opening = try L.layout(.turnFold(fold))
+        fold.opens = false
+        let row = try L.layout(.turnFold(fold))
+        #expect(row.folds.isEmpty && !row.regions.contains { $0.kind == .toggle })
+        #expect(row.regions.map(\.id) == ["turn-fold-u#live"])
+        #expect(L.texts(row) == L.texts(opening) && row.height(expanded: false) == opening.height(expanded: false))
+        #expect(TranscriptItem.row(.turnFold(fold)).contentVersion != TranscriptItem.row(.turnFold(Self.fold(live: true))).contentVersion)
     }
 
     /// The diff tells a fold that changed (opened, more steps, a failure) from one that didn't.

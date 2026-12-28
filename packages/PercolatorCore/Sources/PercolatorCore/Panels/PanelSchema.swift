@@ -152,6 +152,7 @@ enum PanelSchema {
                 "toolbar": list(ref("toolbarItem"), "Controls above the body; their values come back as the tab's state."),
                 "body": ref("node"),
                 "then": ref("chainableVerb", "A callback run's one verb to run next under the same click."),
+                "stale": boolean("True: this shows what was fetched last. Percolator runs the panel once more at once, as a refresh."),
             ],
             required: ["panelAPI", "body"])
         root.add(header(file: treeFile, title: "Percolator panel view tree"))

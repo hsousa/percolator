@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+import Synchronization
 import Testing
 @testable import PercolatorCore
 
@@ -35,28 +36,42 @@ import Testing
         """
         {"content":{"__typename":"Issue","number":\(number),"title":"I\(number)","url":"https://github.com/\(repo)/issues/\(number)","state":"\(state)",
           "createdAt":"2026-12-01T00:00:00Z","updatedAt":"2026-12-02T00:00:00Z","author":{"login":"sam"},"repository":{"nameWithOwner":"\(repo)"},
-          "comments":{"totalCount":2},"labels":{"nodes":[{"name":"bug","color":"d73a4a"}]}\(content.isEmpty ? "" : "," + content)},
+          "comments":{"totalCount":2},"labels":{"nodes":[{"name":"bug","color":"d73a4a"}]}},"override":{\(content)},
           "fieldValues":{"nodes":[{},\((values + ["{}"]).joined(separator: ","))]}}
         """
     }
 
+    /// A project whose every view sorts, groups and shows as given.
     static func page(
         _ items: [String], sort: [(field: String, direction: String)] = [], group: String? = nil, column: String? = nil, fields: [String] = [],
-        total: Int? = nil, next: String? = nil
-    ) -> String {
+        views: String = viewsJSON
+    ) throws -> FakeProject {
         let sorts = sort.map { #"{"direction":"\#($0.direction)","field":\#($0.field)}"# }.joined(separator: ",")
-        return """
-        {"data":{"view":{"sortByFields":{"nodes":[\(sorts)]},"groupByFields":{"nodes":[\(group ?? "")]},"verticalGroupByFields":{"nodes":[\(column ?? "")]},"fields":{"nodes":[\(fields.joined(separator: ","))]}},
-         "project":{"items":{"totalCount":\(total ?? items.count),"pageInfo":{"hasNextPage":\(next != nil),"endCursor":"\(next ?? "end")"},
-         "nodes":[\(items.joined(separator: ","))]}}}}
+        let config = """
+        {"sortByFields":{"nodes":[\(sorts)]},"groupByFields":{"nodes":[\(group ?? "")]},"verticalGroupByFields":{"nodes":[\(column ?? "")]},
+         "fields":{"nodes":[\(fields.joined(separator: ","))]}}
         """
+        return FakeProject(views: try json(views), config: try json(config), items: try items.map(item))
     }
+
+    /// `issue(…)`'s text, its `content` in place of what every issue has.
+    static func item(_ text: String) throws -> JSONValue {
+        guard case .object(var item) = try json(text), case .object(var content)? = item["content"] else { return try json(text) }
+        if case .object(let override)? = item.removeValue(forKey: "override") { content.merge(override) { $1 } }
+        item["content"] = .object(content)
+        return .object(item)
+    }
+
+    static func json(_ text: String) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) }
 
     static func isItems(_ call: [String]) -> Bool { call.contains { $0.hasPrefix("project=") } }
 
-    private func gh(_ page: String, views: String = viewsJSON) -> FakeCommands {
-        FakeCommands([(Self.graphql + ["-f", "view=V1"], .json(page)), (Self.graphql + ["-f", "view=V2"], .json(page)), (Self.graphql, .json(views))])
-    }
+    /// The GraphQL calls made, by `FakeProject.name`.
+    private func asked(_ gh: FakeCommands) -> [String] { gh.calls.compactMap(FakeProject.name) }
+
+    private func gh(_ project: FakeProject) -> FakeCommands { FakeCommands(project: project) }
+
+    private static let refresh: JSONValue = .object(["kind": .string("refresh")])
 
     private func render(
         _ gh: FakeCommands, view: String? = nil, event: JSONValue = .object(["kind": .string("open")]), state: [String: JSONValue] = [:],
@@ -78,7 +93,7 @@ import Testing
     // MARK: - Views
 
     @Test func theFirstViewIsShownUntilOneIsPickedAndItsFilterIsPassedAsWritten() throws {
-        let first = gh(Self.page([Self.issue(1)]))
+        let first = gh(try Self.page([Self.issue(1)]))
         let tree = try render(first)
         let picker = try #require(PrintedTree.toolbar(tree, "view"))
         #expect(picker["value"] == .string("V1"))
@@ -88,9 +103,10 @@ import Testing
         #expect(call.contains("project=P2") && call.contains("filter=is:open stage:Doing,Ready"))
         #expect(sections(tree) == ["Roadmap › Next"])
 
-        let second = gh(Self.page([Self.issue(1)]))
+        let second = gh(try Self.page([Self.issue(1)]))
         #expect(PrintedTree.toolbar(try render(second, view: "V2"), "view")?["value"] == .string("V2"))
-        #expect(second.calls.contains { $0.contains("view=V2") && $0.contains("filter=") })
+        #expect(second.calls.contains { $0.contains("view=V2") })
+        #expect(second.calls.contains { Self.isItems($0) && $0.contains("filter=") })
     }
 
     /// The session's own project comes first: one linked to its repository, else one named after it, else GitHub's first.
@@ -104,8 +120,7 @@ import Testing
             """
         }
         func shown(_ linked: String, repo: String?, view: String? = nil, cache: URL? = nil) throws -> JSONValue? {
-            let page = GhAnswer.json(Self.page([Self.issue(1)]))
-            let commands = FakeCommands(["V1", "V2", "V3"].map { (Self.graphql + ["-f", "view=\($0)"], page) } + [(Self.graphql, .json(views(linked: linked)))])
+            let commands = gh(try Self.page([Self.issue(1)], views: views(linked: linked)))
             return PrintedTree.toolbar(try render(commands, view: view, event: Self.stateEvent, repo: repo, cache: cache), "view")?["value"]
         }
         #expect(try shown(#"{"id":"P1"}"#, repo: "git@github.com:me/app.git") == .string("V3"))
@@ -128,13 +143,15 @@ import Testing
     }
 
     @Test func noProjectsAndADeletedViewAreClearEmptyStates() throws {
-        let none = try render(gh("{}", views: #"{"data":{"viewer":{"projectsV2":{"nodes":[]}}}}"#))
+        let none = try render(gh(Self.page([], views: #"{"data":{"viewer":{"projectsV2":{"nodes":[]}}}}"#)))
         #expect(none["body"]?["kind"] == .string("empty") && none["body"]?["title"] == .string("No Projects"))
         #expect(PrintedTree.toolbar(none, "scope") != nil && PrintedTree.toolbar(none, "view") == nil)
 
         // Deleted, and in a project since closed.
         for view in ["V9", "V0"] {
-            let commands = gh("{}")
+            var project = try Self.page([])
+            project.config = .null
+            let commands = gh(project)
             let gone = try render(commands, view: view)
             #expect(gone["body"]?["kind"] == .string("empty") && gone["body"]?["title"] == .string("View Not Found"))
             // The picker still offers the others.
@@ -200,7 +217,6 @@ import Testing
         ("REPOSITORY", #""repository":{"nameWithOwner":"me/b"}"#, #""repository":{"nameWithOwner":"me/a"}"#),
     ])
     func theIssuesOwnValuesSortToo(type: String, larger: String, smaller: String) throws {
-        // A repeated key: the last one wins.
         let tree = try render(gh(Self.page([Self.issue(1, content: larger), Self.issue(2, content: smaller)], sort: [(Self.field("X", type), "ASC")])))
         #expect(ids(tree).map { $0.suffix(2) } == ["#2", "#1"])
     }
@@ -291,10 +307,7 @@ import Testing
         #expect(view.calls.count == 1)
         #expect(PrintedTree.rows(tree).first?["detail"]?["text"] == .string("Tapping Sign In does nothing."))
         // Nothing cached: the list, then the issue.
-        let fresh = FakeCommands([
-            (["issue", "view"], .json(MyIssuesPanelTests.viewJSON)), (Self.graphql + ["-f", "view=V1"], .json(Self.page([Self.issue(42)]))),
-            (Self.graphql, .json(Self.viewsJSON)),
-        ])
+        let fresh = FakeCommands([(["issue", "view"], .json(MyIssuesPanelTests.viewJSON))], project: try Self.page([Self.issue(42)]))
         #expect(PrintedTree.rows(try render(fresh, event: event)).first?["detail"]?["kind"] == .string("detail"))
     }
 
@@ -320,9 +333,9 @@ import Testing
         #expect(offline.calls.isEmpty)
 
         // Another view and a refresh fetch.
-        let other = gh(Self.page([Self.issue(3)]))
+        let other = gh(try Self.page([Self.issue(3)]))
         #expect(ids(try render(other, view: "V2", event: Self.stateEvent, cache: temp.url)) == ["me/app#3"])
-        let refresh = gh(Self.page([Self.issue(4)]))
+        let refresh = gh(try Self.page([Self.issue(4)]))
         #expect(ids(try render(refresh, event: .object(["kind": .string("refresh")]), cache: temp.url)) == ["me/app#4"])
     }
 
@@ -330,40 +343,168 @@ import Testing
 
     private static func numbers(_ range: ClosedRange<Int>) -> [String] { range.map { issue($0) } }
 
-    private func paged(total: Int, third: String?) -> FakeCommands {
-        FakeCommands([
-            (Self.graphql + ["-f", "after=C1"], .json(Self.page(Self.numbers(100...199), total: total, next: "C2"))),
-            (Self.graphql + ["-f", "after=C2"], .json(Self.page(Self.numbers(200...299), total: total, next: third))),
-            (Self.graphql + ["-f", "after=C3"], .failed("a fourth page")),
-            (Self.graphql + ["-f", "view=V1"], .json(Self.page(Self.numbers(1...100), total: total, next: "C1"))),
-            (Self.graphql, .json(Self.viewsJSON)),
-        ])
+    private func paged(_ count: Int) throws -> FakeProject { try Self.page(Self.numbers(1...count), fields: [Self.stage]) }
+
+    /// A round trip is what takes time: both ends are read at once, an issue and its values too, and only a third hundred waits.
+    @Test(arguments: [
+        (1, []), (100, []), (101, []), (200, []), (201, ["C100"]), (300, ["C100"]),
+    ]) func bothEndsAreReadAtOnceAndThenOnlyTheMiddle(count: Int, after: [String]) throws {
+        let gh = gh(try paged(count))
+        let tree = try render(gh)
+        #expect(ids(tree) == (1...count).map { "me/app#\($0)" })
+        #expect(tree["body"]?["header"] == nil && tree["badge"]?["text"] == .string("\(count)"))
+        let pages = (["first", "last"] + after).flatMap { ["\($0).content", "\($0).values"] }
+        #expect(asked(gh) == ["views", "config"] + pages)
     }
 
-    @Test func pagesJoinWithoutRepeatingAnIssueAndTheCapSaysThereAreMore() throws {
-        let all = paged(total: 299, third: nil)
-        let whole = try render(all)
-        // An issue that moved between pages (100) is listed once.
-        #expect(PrintedTree.rows(whole).count == 299 && Set(ids(whole)).count == 299)
-        #expect(all.calls.filter(Self.isItems).count == 3)
-        #expect(whole["body"]?["header"] == nil && whole["badge"]?["text"] == .string("299"))
-
-        let capped = paged(total: 384, third: "C3")
-        let tree = try render(capped)
-        #expect(capped.calls.filter(Self.isItems).count == 3)
+    @Test func theCapKeepsTheFirstIssuesAndSaysThereAreMore() throws {
+        let gh = gh(try paged(384))
+        let tree = try render(gh)
+        #expect(ids(tree) == (1...300).map { "me/app#\($0)" })
         #expect(note(tree).contains("300") && note(tree).contains("384"))
-        #expect(tree["badge"]?["text"] == .string("299+"))
+        #expect(tree["badge"]?["text"] == .string("300+"))
+        #expect(!asked(gh).contains { $0.hasPrefix("C300") })
     }
 
-    @Test func aPageThatFailsIsAnErrorNeverAShortList() throws {
-        let commands = FakeCommands([
-            (Self.graphql + ["-f", "after=C1"], .failed("HTTP 502")),
-            (Self.graphql + ["-f", "view=V1"], .json(Self.page(Self.numbers(1...100), total: 150, next: "C1"))),
-            (Self.graphql, .json(Self.viewsJSON)),
-        ])
-        let tree = try render(commands)
+    @Test func anIssueOnTwoPagesIsListedOnce() throws {
+        var project = try paged(299)
+        project.items[150] = try Self.item(Self.issue(20))
+        let tree = try render(gh(project))
+        #expect(PrintedTree.rows(tree).count == 298 && Set(ids(tree)).count == 298)
+    }
+
+    /// The two ends disagree on how many items there are: the list changed between them, so they may not join.
+    @Test func endsThatDontJoinAreReadInOrderInstead() throws {
+        var project = try paged(150)
+        project.totals = ["last": 149]
+        let gh = gh(project)
+        #expect(ids(try render(gh)) == (1...150).map { "me/app#\($0)" })
+        #expect(asked(gh).suffix(2) == ["C100.content", "C100.values"])
+    }
+
+    @Test(arguments: ["first.content", "first.values", "last.content", "last.values", "C100.content", "C100.values"])
+    func aPageThatFailsIsAnErrorNeverAShortList(page: String) throws {
+        var project = try paged(250)
+        project.failures = [page: .failed("HTTP 502")]
+        let tree = try render(gh(project))
         #expect(tree["body"]?["kind"] == .string("error") && tree["body"]?["message"] == .string("HTTP 502"))
         #expect(PrintedTree.toolbar(tree, "view") != nil)
+    }
+
+    /// An issue closed between the calls for the issues and for their fields shifts one of the two.
+    @Test func anIssueWithoutItsFieldsIsReadAgain() throws {
+        var project = try Self.page([Self.issue(1, values: [Self.stageValue("Ready", "o1", "GREEN")])], group: Self.stage)
+        let once = Mutex(true)
+        project.dropsValues = { once.withLock { drops in defer { drops = false }; return drops } }
+        let settled = try render(gh(project))
+        #expect(sections(settled) == ["Ready"] && settled["body"]?["header"] == nil)
+        // Still changing: the list says that fields may be missing.
+        project.dropsValues = { true }
+        #expect(note(try render(gh(project))).contains("changed while"))
+    }
+
+    @Test func onlyWhatTheViewUsesIsAskedFor() throws {
+        func query(_ project: FakeProject, _ part: String) throws -> String? {
+            let gh = gh(project)
+            _ = try render(gh)
+            return gh.calls.first { FakeProject.name($0) == part }.flatMap { FakeProject.value("query", in: $0) }
+        }
+        let item = [Self.issue(1)]
+        // Shown but not sorted by: no order of its options is needed.
+        let badges = try Self.page(item, fields: [Self.urgency, Self.field("Milestone", "MILESTONE")])
+        let content = try #require(try query(badges, "first.content"))
+        #expect(!FakeProject.extras.contains { content.contains($0) })
+        #expect(try query(badges, "first.values")?.contains("options") == false)
+        #expect(try query(Self.page(item, sort: [(Self.urgency, "ASC")]), "first.values")?.contains("options") == true)
+        #expect(try query(Self.page(item, sort: [(Self.stage, "ASC")]), "first.values")?.contains("options") == false)
+        #expect(try query(Self.page(item, group: Self.field("Milestone", "MILESTONE")), "first.content")?.contains("milestone") == true)
+        // No field of the items' own: their values aren't read.
+        #expect(try query(Self.page(item, sort: [(Self.field("Title", "TITLE"), "ASC")]), "first.values") == nil)
+    }
+
+    // MARK: - The view as it was
+
+    @Test func theNextRunAsksForTheItemsWithTheViews() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        for (count, ends) in [(80, ["first"]), (150, ["first", "last"]), (384, ["first"])] {
+            let project = try paged(count)
+            _ = try render(gh(project), event: Self.refresh, cache: temp.url)
+            let again = gh(project)
+            let tree = try render(again, event: Self.refresh, cache: temp.url)
+            #expect(ids(tree) == (1...min(count, 300)).map { "me/app#\($0)" })
+            // One call for the views, its fields included, and no end that isn't shown.
+            #expect(asked(again).prefix(1 + ends.count * 2) == (["views"] + ends.flatMap { ["\($0).content", "\($0).values"] })[...])
+            #expect(!asked(again).contains("config"))
+        }
+    }
+
+    @Test func aListThatGrewIsReadToItsEnd() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        _ = try render(gh(paged(90)), event: Self.refresh, cache: temp.url)
+        #expect(ids(try render(gh(paged(230)), event: Self.refresh, cache: temp.url)).count == 230)
+        _ = try render(gh(paged(384)), event: Self.refresh, cache: temp.url)
+        let shrunk = try render(gh(paged(150)), event: Self.refresh, cache: temp.url)
+        #expect(ids(shrunk).count == 150 && shrunk["body"]?["header"] == nil)
+    }
+
+    @Test func aViewEditedSinceIsAskedForAgain() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let items = [Self.issue(1, values: [Self.stageValue("Blocked", "o3", "RED")]), Self.issue(2, values: [Self.stageValue("Ready", "o1", "GREEN")])]
+        _ = try render(gh(Self.page(items)), event: Self.refresh, cache: temp.url)
+        // Its sort: the items' values weren't asked for last time.
+        #expect(ids(try render(gh(Self.page(items, sort: [(Self.stage, "ASC")])), event: Self.refresh, cache: temp.url)) == ["me/app#2", "me/app#1"])
+        // Its filter: the items asked for with the old one are dropped.
+        let views = Self.viewsJSON.replacingOccurrences(of: "is:open stage:Doing,Ready", with: "is:closed")
+        let filtered = gh(try Self.page(items, sort: [(Self.stage, "ASC")], views: views))
+        _ = try render(filtered, event: Self.refresh, cache: temp.url)
+        #expect(filtered.calls.last(where: Self.isItems)?.contains("filter=is:closed") == true)
+        // Deleted: said, whatever the early answers hold.
+        var gone = try Self.page(items, views: views.replacingOccurrences(of: "V1", with: "V7"))
+        gone.config = .null
+        _ = try render(gh(Self.page(items)), view: "V1", event: Self.refresh, cache: temp.url)
+        #expect(try render(gh(gone), view: "V1", event: Self.refresh, cache: temp.url)["body"]?["title"] == .string("View Not Found"))
+    }
+
+    @Test(arguments: [
+        #""plan":7"#, #""plan":{"id":"V1","project":3,"filter":"","config":{}}"#, #""plan":{"id":"V1","project":"P2","filter":"","config":[]}"#,
+        #""plan":{"id":"V1","project":"P2","filter":"is:open stage:Doing,Ready","config":{"sortByFields":{"nodes":[null,{"field":7}]},"fields":3},"total":"x"}"#,
+    ]) func aHostileOrOlderPlanIsIgnored(plan: String) throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        _ = try render(gh(Self.page([Self.issue(1)])), cache: temp.url)
+        let lists = temp.url.appending(path: "lists.json")
+        let text = try String(contentsOf: lists, encoding: .utf8)
+        #expect(text.contains(#""plan":{"#))
+        try Data(text.replacingOccurrences(of: #""plan":{"#, with: plan + #","was":{"#).utf8).write(to: lists)
+        #expect(ids(try render(gh(Self.page([Self.issue(2)])), event: Self.refresh, cache: temp.url)) == ["me/app#2"])
+    }
+
+    // MARK: - The last list first
+
+    @Test func openingShowsTheLastListAsStaleWithoutAskingAndARefreshFetches() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        #expect(try render(gh(Self.page([Self.issue(1)])), cache: temp.url)["stale"] == nil)
+        let offline = FakeCommands(fallback: .failed("offline"))
+        let opened = try render(offline, cache: temp.url)
+        #expect(ids(opened) == ["me/app#1"] && opened["stale"] == .bool(true) && offline.calls.isEmpty)
+        let refreshed = try render(gh(Self.page([Self.issue(2)])), event: Self.refresh, cache: temp.url)
+        #expect(ids(refreshed) == ["me/app#2"] && refreshed["stale"] == nil)
+    }
+
+    @Test func aRefreshThatFailsKeepsTheListAndSaysWhy() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        _ = try render(gh(Self.page([Self.issue(1)])), cache: temp.url)
+        for _ in 1...2 {
+            let tree = try render(FakeCommands(fallback: .failed("HTTP 502")), event: Self.refresh, cache: temp.url)
+            #expect(ids(tree) == ["me/app#1"] && note(tree).contains("HTTP 502") && tree["stale"] == nil)
+        }
+        // What only the person can fix takes the list's place.
+        #expect(try render(FakeCommands(fallback: .signedOut), event: Self.refresh, cache: temp.url)["body"]?["title"] == .string("Sign In to GitHub"))
     }
 
     // MARK: - States
@@ -382,7 +523,9 @@ import Testing
     @Test func missingSignedOutAndGarbledGhReadAsInTheOtherScopes() throws {
         #expect(try render(FakeCommands(fallback: .missing))["body"]?["title"] == .string("GitHub CLI Not Found"))
         #expect(try render(FakeCommands(fallback: .signedOut))["body"]?["title"] == .string("Sign In to GitHub"))
-        for commands in [FakeCommands(fallback: .json("<html>")), FakeCommands(fallback: .json(#"{"data":null}"#)), gh(#"{"data":{"view":null,"project":null}}"#)] {
+        var gone = try Self.page([])
+        gone.config = .null
+        for commands in [FakeCommands(fallback: .json("<html>")), FakeCommands(fallback: .json(#"{"data":null}"#)), gh(gone)] {
             #expect(try render(commands)["body"]?["kind"] == .string("error"))
         }
     }
@@ -394,23 +537,22 @@ import Testing
         let lists = temp.url.appending(path: "lists.json")
         let text = try String(contentsOf: lists, encoding: .utf8)
         try Data(text.replacingOccurrences(of: #""project":{"#, with: #""project":7,"was":{"#).utf8).write(to: lists)
-        let again = gh(Self.page([Self.issue(1)]))
+        let again = gh(try Self.page([Self.issue(1)]))
         #expect(ids(try render(again, event: Self.stateEvent, cache: temp.url)) == ["me/app#1"])
         #expect(!again.calls.isEmpty)
     }
 
     @Test func anItemGitHubWithholdsLeavesTheRestListedAndSaysSo() throws {
         // Its title names the permission: only the error may say it is missing.
-        let page = Self.page([#"{"content":null,"fieldValues":{"nodes":[]}}"#, Self.issue(1, content: #""title":"Ask for read:project""#)])
-        let saml = "gh: Resource protected by organization SAML enforcement."
-        let commands = FakeCommands([(Self.graphql + ["-f", "view=V1"], .partial(page, error: saml)), (Self.graphql, .json(Self.viewsJSON))])
+        var project = try Self.page([#"{"content":null,"fieldValues":{"nodes":[]}}"#, Self.issue(1, content: #""title":"Ask for read:project""#)])
+        project.withheld = "gh: Resource protected by organization SAML enforcement."
+        let commands = gh(project)
         let tree = try render(commands)
         #expect(ids(tree) == ["me/app#1"])
         #expect(note(tree).contains("SAML"))
         // With nothing usable it is the error itself.
-        let bare = FakeCommands([
-            (Self.graphql + ["-f", "view=V1"], .partial(#"{"data":{"view":null,"project":null}}"#, error: "gh: Timeout")), (Self.graphql, .json(Self.viewsJSON)),
-        ])
+        project.failures = ["first": .partial(#"{"data":{"project":null}}"#, error: "gh: Timeout")]
+        let bare = gh(project)
         #expect(try render(bare)["body"]?["message"] == .string("gh: Timeout"))
     }
 
@@ -426,15 +568,11 @@ import Testing
         let props: [String: JSONValue] = ["prompt": .string(String(repeating: "x", count: length))]
         let state: [String: JSONValue] = ["scope": .string("project")]
         let view = MyIssuesPanelTests.viewJSON.replacingOccurrences(of: "Tapping", with: String(repeating: "log ", count: 5000))
-        let answers: [([String], GhAnswer)] = [
-            (["issue", "view"], .json(view)), (Self.graphql + ["-f", "after=C1"], .json(Self.page(Self.numbers(101...200), next: "C2"))),
-            (Self.graphql + ["-f", "after=C2"], .json(Self.page(Self.numbers(201...300)))),
-            (Self.graphql + ["-f", "view=V1"], .json(Self.page(Self.numbers(1...100), next: "C1"))), (Self.graphql, .json(Self.viewsJSON)),
-        ]
+        let project = try paged(300)
         var tree = JSONValue.null
         for number in 1...15 {
             let event: JSONValue = .object(["kind": .string("detail"), "row": .string("me/app#\(number)")])
-            tree = try MyIssuesPanelTests().render(PrintedTree.input(event: event, state: state, props: props), FakeCommands(answers), cache: temp.url)
+            tree = try MyIssuesPanelTests().render(PrintedTree.input(event: event, state: state, props: props), FakeCommands([(["issue", "view"], .json(view))], project: project), cache: temp.url)
         }
         #expect(try JSONEncoder().encode(tree).count < PanelRunner.outputLimit)
         #expect(PrintedTree.rows(tree).first { $0["id"] == .string("me/app#15") }?["detail"] != nil)

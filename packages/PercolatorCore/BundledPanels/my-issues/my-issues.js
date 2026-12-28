@@ -7,7 +7,8 @@
 "use strict";
 
 const LIMIT = 100; // issues per run (gh's --limit)
-const PROJECT_PAGES = 3; // of 100 items, GitHub's largest page
+const PAGE = 100; // items, GitHub's largest page
+const PROJECT_PAGES = 3;
 const MAX_BADGES = 6;
 const MAX_BODY = 20000; // characters of an issue's body shown
 const MAX_MESSAGE = 300; // characters of a gh error shown
@@ -19,6 +20,7 @@ const LIST_FRESH_MS = 5 * 60 * 1000; // a toolbar change reuses a list this youn
 const DETAILS_FILE = "details.json";
 const LISTS_FILE = "lists.json";
 const LAST_FILE = "last-list"; // the list the last run showed, so a filter-only change is known
+const OWED_FILE = "refresh-owed"; // the old list shown last, until a refresh: the run that said so may have been cut short
 const INSTALL_URL = "https://cli.github.com/";
 const DEFAULT_PROMPT = "Work on {repo}#{n}: {title}\n{url}";
 const DEFAULT_ASK_PROMPT = "Look at GitHub issue {repo}#{n} ({title}): {url}";
@@ -55,8 +57,8 @@ function render(input) {
   const asked = event.kind === "detail" ? issueRef(event.row) : null;
 
   // Selecting a row or changing the toolbar prints the whole tree again: reuse the list it came from (GitHub's search
-  // allows about 30 a minute), so selecting asks gh only for the issue and filtering asks gh nothing. A refresh, a
-  // reload or opening the tab fetches again.
+  // allows about 30 a minute), so selecting asks gh only for the issue and filtering asks gh nothing. A refresh or a
+  // reload fetches again.
   const lists = loadCache(LISTS_FILE, "lists");
   const key = listKey(query);
   const cached = lists.entries[key];
@@ -65,9 +67,34 @@ function render(input) {
   const sameList = percolator.cache.read(LAST_FILE) === key;
   // Only which issues have a session changed: the list is drawn again, however old.
   const onlySessions = event.kind === "refresh" && Array.isArray(event.on) && event.on.length === 1 && event.on[0] === "workItems";
-  const listed = asked || onlySessions || (event.kind === "state" && (fresh || sameList)) ? cached : undefined;
+  const reuses = asked || onlySessions || (event.kind === "state" && (fresh || sameList));
+  // Opening the tab or going to a list last fetched a while ago shows it as it was, at once: the tree says `stale`, so
+  // Percolator refreshes the panel right after.
+  const isOld = !reuses && (event.kind === "open" || event.kind === "state");
+  const stillOld = !onlySessions && reuses && percolator.cache.read(OWED_FILE) === key;
+  let showsOld = Boolean(cached) && (isOld || stillOld);
+  let listed = reuses || showsOld ? cached : undefined;
+  if (showsOld) percolator.cache.write(OWED_FILE, key);
+  else if (!reuses) percolator.cache.write(OWED_FILE, "");
   percolator.cache.write(LAST_FILE, key);
-  const loaded = query.scope === "project" ? loadProject(query, asked, listed) : loadIssues(query, asked, listed);
+  const load = (from) => (query.scope === "project" ? loadProject(query, asked, from, cached) : loadIssues(query, asked, from));
+  let loaded = load(listed);
+  if (listed && (loaded.tree || loaded.entry)) {
+    // The cached list couldn't be read.
+    showsOld = false;
+    listed = undefined;
+    if (loaded.tree) loaded = load();
+  }
+  const notes = [];
+  if (loaded.failed && event.kind === "refresh" && cached) {
+    // A refresh that failed, such as without a network, keeps the list it would have replaced.
+    const old = load(cached);
+    if (!old.tree && !old.entry) {
+      notes.push(`Couldn't refresh this list: ${loaded.failed}`);
+      loaded = old;
+      listed = cached;
+    }
+  }
   if (loaded.tree) {
     // A list that couldn't be fetched again is never reused by a later selection.
     if (!listed && lists.entries[key]) {
@@ -81,6 +108,7 @@ function render(input) {
     saveCache(LISTS_FILE, "lists", lists, MAX_CACHED_LISTS);
   }
   const { issues, labels, detailResult, project } = loaded;
+  if (project) notes.push(...project.notes);
 
   const details = loadCache(DETAILS_FILE, "entries");
   const shown = {};
@@ -100,7 +128,7 @@ function render(input) {
     let used = 0;
     const fitting = matching.findIndex((issue) => (used += utf8Length(JSON.stringify(row(issue, query, {})))) > TREE_BUDGET);
     if (fitting >= 0) {
-      project.notes = [...project.notes, `Only the first ${fitting} of ${matching.length} issues fit, because of the length of this panel's prompts.`];
+      notes.push(`Only the first ${fitting} of ${matching.length} issues fit, because of the length of this panel's prompts.`);
       matching = matching.slice(0, fitting);
     }
     budget = Math.min(budget, TREE_BUDGET - used);
@@ -117,15 +145,20 @@ function render(input) {
   const bar = toolbar(query, labels, project);
   // The tab's badge counts what was fetched, not what the filter shows. A full page may hide more.
   const badge = countBadge(issues, query, project);
+  let body;
   if (matching.length === 0) {
-    const message = [emptyMessage(query), ...(project ? project.notes : [])].join(" ");
-    return tree(bar, badge, empty("checkmark.circle", "No Issues", message));
+    body = empty("checkmark.circle", "No Issues", [emptyMessage(query), ...notes].join(" "));
+  } else {
+    body = project ? projectList(matching, query, shown, project) : list(matching, query, shown);
+    if (notes.length) body.header = [{ kind: "detail", text: notes.join("\n") }];
   }
-  return tree(bar, badge, project ? projectList(matching, query, shown, project) : list(matching, query, shown));
+  const result = tree(bar, badge, body);
+  if (showsOld) result.stale = true;
+  return result;
 }
 
 // The issues of a search or a repository: `{issues, labels, detailResult, entry}` (`entry` when fetched), or `{tree}` when
-// there is nothing to list.
+// there is nothing to list (`failed`: why, when asking again may work).
 function loadIssues(query, asked, listed) {
   const commands = [];
   if (!listed) {
@@ -137,7 +170,7 @@ function loadIssues(query, asked, listed) {
   const issuesResult = listed ? { output: listed.issues } : gh(results.shift());
   const labelsResult = listed ? (listed.labels == null ? null : { output: listed.labels }) : labelArguments(query) ? gh(results.shift()) : null;
   const detailResult = asked ? gh(results.shift()) : null;
-  if (issuesResult.output == null) return { tree: failure(issuesResult, toolbar(query, [])) };
+  if (issuesResult.output == null) return failed(issuesResult, toolbar(query, []));
   const parsed = parseIssues(issuesResult.output, query.scope === "repo" ? query.repo : null);
   if (!parsed) return { tree: tree(toolbar(query, []), null, error("Couldn't Load Issues", "gh printed something that isn't a list of issues.")) };
   const sort = SORTS.find((s) => s.value === query.sort);
@@ -145,6 +178,11 @@ function loadIssues(query, asked, listed) {
   const labelsText = labelsResult && labelsResult.output != null ? labelsResult.output : null;
   const labels = parseLabels(labelsText) || issues.flatMap((issue) => issue.labels);
   return { issues, labels, detailResult, entry: listed ? null : { issues: issuesResult.output, labels: labelsText } };
+}
+
+// A load that gave no list.
+function failed(result, bar) {
+  return { tree: failure(result, bar), failed: result.failed };
 }
 
 // What to show when gh gave no list.
@@ -339,82 +377,145 @@ function parseLabels(value) {
 // GitHub gives a view's filter, sort, grouping and visible fields, but its items only in board order: the filter goes back
 // as the items' query, exactly as written, and the sort and groups are applied here. `gh project` knows no views and
 // leaves out issue fields, so all of it is GraphQL.
-const VIEWS_FIELDS = `
+//
+// GitHub takes seconds for 100 items, longer the more is asked of each, so an item's issue and its field values are two
+// calls at once, both ends of the list are read at once, and only what the view sorts, groups or shows is asked for.
+
+// The person's views; with `repo` also the projects linked to the session's repository (one of them is the best first
+// view), with `view` how that one sorts and groups (asking it of every view costs far more of GitHub's rate limit).
+function viewsCommand(repo, view) {
+  const [owner, name] = (repo || "").split("/");
+  const types = [...(repo ? ["$owner: String!", "$name: String!"] : []), ...(view ? ["$view: ID!"] : [])];
+  return graphqlCommand({ ...(repo ? { owner, name } : {}), ...(view ? { view } : {}) }, `query${types.length ? `(${types.join(", ")})` : ""} {
+  ${repo ? "repository(owner: $owner, name: $name) { projectsV2(first: 20) { nodes { id } } }" : ""}
   viewer { projectsV2(first: 100, query: "is:open", orderBy: {field: NUMBER, direction: DESC}) { nodes {
     id title closed views(first: 50) { nodes { id name filter } }
-  } } }`;
-const VIEWS_QUERY = `query {${VIEWS_FIELDS}
-}`;
-// Also the projects linked to the session's repository: one of them is the best first view.
-const VIEWS_AND_LINKED_QUERY = `query($owner: String!, $name: String!) {
-  repository(owner: $owner, name: $name) { projectsV2(first: 20) { nodes { id } } }${VIEWS_FIELDS}
-}`;
-// A field such as Priority is the project's own or an issue field (ProjectV2ItemIssueFieldValue): both are asked for.
-const ITEMS_QUERY = `query($view: ID!, $project: ID!, $filter: String, $after: String) {
-  view: node(id: $view) { ... on ProjectV2View {
+  } } }
+  ${view ? CONFIG : ""}
+}${view ? CONFIG_FRAGMENT : ""}`);
+}
+
+function configCommand(view) {
+  return graphqlCommand({ view }, `query($view: ID!) { ${CONFIG} }${CONFIG_FRAGMENT}`);
+}
+
+const CONFIG = `view: node(id: $view) { ... on ProjectV2View {
     sortByFields(first: 10) { nodes { direction field { ...Config } } }
     groupByFields(first: 1) { nodes { ...Config } }
     verticalGroupByFields(first: 1) { nodes { ...Config } }
     fields(first: 50) { nodes { ...Config } }
-  } }
-  project: node(id: $project) { ... on ProjectV2 { items(first: 100, query: $filter, after: $after) {
-    totalCount pageInfo { hasNextPage endCursor }
-    nodes {
-      content { __typename ... on Issue {
+  } }`;
+const CONFIG_FRAGMENT = `
+fragment Config on ProjectV2FieldConfiguration {
+  ... on ProjectV2FieldCommon { id name dataType } ... on ProjectV2SingleSelectField { options { id name } }
+}`;
+
+// What a field reads from the issue beyond what every row needs.
+const CONTENT_FIELDS = {
+  ASSIGNEES: "assignees(first: 10) { nodes { login } }",
+  ISSUE_TYPE: "issueType { name }",
+  MILESTONE: "milestone { title }",
+  PARENT_ISSUE: "parent { title }",
+};
+// The fields whose values are the item's, not its issue's.
+const VALUE_FIELDS = ["SINGLE_SELECT", "ITERATION", "NUMBER", "DATE", "TEXT"];
+
+// The calls for one page of a view's items: the issues, and the items' field values when the view uses any.
+function pageCommands(view, end, after) {
+  const { sortByFields, groupByFields, verticalGroupByFields, fields } = view.config;
+  const ordering = [...nodes(sortByFields).map((s) => object(s.field)), ...nodes(groupByFields), ...nodes(verticalGroupByFields)];
+  const types = new Set(ordering.map((f) => f.dataType));
+  const extra = Object.keys(CONTENT_FIELDS).filter((type) => types.has(type)).map((type) => CONTENT_FIELDS[type]);
+  const selections = [`content { __typename ... on Issue {
         number title url state createdAt updatedAt closedAt author { login } repository { nameWithOwner } comments { totalCount }
-        issueType { name } parent { title } milestone { title } assignees(first: 10) { nodes { login } } labels(first: 20) { nodes { name color } }
-      } }
-      fieldValues(first: 50) { nodes {
+        labels(first: 20) { nodes { name color } } ${extra.join(" ")}
+      } }`];
+  if (VALUE_FIELDS.some((type) => types.has(type)) || nodes(fields).some((f) => f.dataType === "SINGLE_SELECT")) {
+    // A field such as Priority is the project's own or an issue field (ProjectV2ItemIssueFieldValue): both are asked for.
+    // Only an issue field's values know its options, which order it.
+    const options = ordering.some((f) => f.dataType === "SINGLE_SELECT" && !(Array.isArray(f.options) && f.options.length));
+    selections.push(`fieldValues(first: 50) { nodes {
         ... on ProjectV2ItemFieldSingleSelectValue { field { ...FieldID } option: name color optionId }
         ... on ProjectV2ItemFieldIterationValue { field { ...FieldID } title startDate }
         ... on ProjectV2ItemFieldNumberValue { field { ...FieldID } number }
         ... on ProjectV2ItemFieldDateValue { field { ...FieldID } date }
         ... on ProjectV2ItemFieldTextValue { field { ...FieldID } text }
         ... on ProjectV2ItemIssueFieldValue { field { ...FieldID } issueFieldValue {
-          ... on IssueFieldSingleSelectValue { option: value color optionId field { ... on IssueFieldSingleSelect { options { id name } } } }
+          ... on IssueFieldSingleSelectValue { option: value color optionId ${options ? "field { ... on IssueFieldSingleSelect { options { id name } } }" : ""} }
           ... on IssueFieldNumberValue { number: value }
           ... on IssueFieldDateValue { date: value }
           ... on IssueFieldTextValue { text: value }
         } }
-      } }
-    }
+      } }`);
+  }
+  return selections.map((selection) => graphqlCommand(
+    { project: view.project, filter: view.filter, ...(after ? { after } : {}) },
+    `query($project: ID!, $filter: String${after ? ", $after: String" : ""}) {
+  project: node(id: $project) { ... on ProjectV2 { items(${end}: ${PAGE}, query: $filter${after ? ", after: $after" : ""}) {
+    totalCount pageInfo { hasNextPage endCursor }
+    nodes { id ${selection} }
   } } }
+}${selection.includes("...FieldID") ? `
+fragment FieldID on ProjectV2FieldConfiguration { ... on ProjectV2FieldCommon { id } }` : ""}`));
 }
-fragment Config on ProjectV2FieldConfiguration {
-  ... on ProjectV2FieldCommon { id name dataType } ... on ProjectV2SingleSelectField { options { id name } }
+
+// The ends of a list to read at once: one when it is known to fit a page, or to be too long for its end to be shown.
+function endsToRead(total) {
+  return Number.isInteger(total) && (total <= PAGE || total > PAGE * PROJECT_PAGES) ? ["first"] : ["first", "last"];
 }
-fragment FieldID on ProjectV2FieldConfiguration { ... on ProjectV2FieldCommon { id } }`;
+
 // GitHub's option colours, by name.
 const OPTION_TINTS = {
   GRAY: "#59636E", BLUE: "#0969DA", GREEN: "#1A7F37", YELLOW: "#9A6700", ORANGE: "#BC4C00", RED: "#CF222E", PINK: "#BF3989", PURPLE: "#8250DF",
 };
 
 // The issues of the chosen view (until one is chosen, `defaultView`), as `loadIssues` answers, plus `project`: `{views,
-// view, notes, more}`. The cached entry holds the finished list: already sorted, each issue with its group and fields.
-function loadProject(query, asked, listed) {
+// view, notes, more, plan}`. The cached entry holds the finished list: already sorted, each issue with its group and fields.
+// Its `plan` (the view as it was, and how many items it had) lets the next run ask for the items without waiting for the
+// views; a view changed since is asked for again.
+function loadProject(query, asked, listed, previous) {
   const kept = listed ? object(listed.project) : {};
   let project = Array.isArray(kept.issues) && Array.isArray(kept.views) && Array.isArray(kept.notes) ? kept : null;
   const fetched = !project;
   if (!project) {
-    const [owner, name] = (query.repo || "").split("/");
-    const viewsResult = query.repo ? graphql({ owner, name }, VIEWS_AND_LINKED_QUERY) : graphql({}, VIEWS_QUERY);
+    const plan = readPlan(object(object(previous).project).plan, query.view);
+    const guess = query.view || (plan ? plan.id : null);
+    const early = plan ? endsToRead(plan.total).flatMap((end) => pageCommands(plan, end)) : [];
+    const [viewsRun, ...earlyRuns] = percolator.runAll([viewsCommand(query.repo, guess), ...early]);
+    const viewsResult = graphqlAnswer(viewsRun);
     const projects = object(object(object(viewsResult.data).viewer).projectsV2).nodes;
-    if (!Array.isArray(projects)) return { tree: failure(viewsResult, toolbar(query, [])) };
+    if (!Array.isArray(projects)) return failed(viewsResult, toolbar(query, []));
     const found = projects.map(object).filter((p) => p.closed !== true)
       .flatMap((p) => nodes(p.views).map((v) => ({ id: v.id, project: p.id, projectTitle: `${p.title}`, title: `${p.title} › ${v.name}`, filter: v.filter || "" })));
     const views = found.map(({ id, title }) => ({ id, title }));
     if (!found.length) return { tree: tree(toolbar(query, []), null, empty("tray", "No Projects", "You have no open GitHub projects of your own.")) };
-    const view = query.view ? found.find((v) => v.id === query.view) : defaultView(found, object(viewsResult.data.repository).projectsV2, name);
+    const view = query.view ? found.find((v) => v.id === query.view) : defaultView(found, object(viewsResult.data.repository).projectsV2, (query.repo || "").split("/")[1]);
     if (!view) {
       return { tree: tree(toolbar(query, [], { views, view: query.view }), null, empty("questionmark.folder", "View Not Found",
         "The view you chose was deleted, or its project was closed or deleted. Choose another view.")) };
     }
-    const made = fetchView(view);
-    if (!made.issues) return { tree: failure(made, toolbar(query, [], { views, view: view.id })) };
+    const bar = toolbar(query, [], { views, view: view.id });
+    let config = view.id === guess ? viewsResult.data.view : null;
+    if (!config) {
+      const configResult = graphqlAnswer(percolator.run(configCommand(view.id)));
+      config = object(configResult.data).view;
+      if (!config) return failed(configResult, bar);
+    }
+    const now = { id: view.id, project: view.project, filter: view.filter, config };
+    const isSame = plan && [plan.id, plan.project, plan.filter, JSON.stringify(plan.config)].join() === [now.id, now.project, now.filter, JSON.stringify(config)].join();
+    const made = fetchView(now, isSame ? endsToRead(plan.total) : ["first", "last"], isSame ? earlyRuns : null);
+    if (!made.issues) return failed(made, bar);
     project = { views, view: view.id, title: view.title, ...made };
   }
   const detailResult = asked ? gh(percolator.run(["gh", ...viewArguments(query, asked)])) : null;
   return { issues: project.issues, labels: project.issues.flatMap((i) => i.labels), detailResult, project, entry: fetched ? { project } : null };
+}
+
+// A cached plan, when it is one and of the chosen view (any, until one is chosen).
+function readPlan(value, chosen) {
+  const plan = object(value);
+  const isPlan = [plan.id, plan.project, plan.filter].every((v) => typeof v === "string") && plan.config === object(plan.config);
+  return isPlan && (!chosen || plan.id === chosen) ? plan : null;
 }
 
 // The first view of the session's own project: one linked to its repository, else one named after it, else GitHub's first.
@@ -427,28 +528,45 @@ function defaultView(views, linked, repoName) {
 
 const NOT_A_VIEW = { failed: "gh printed something that isn't a project view." };
 
-// `{issues, notes, more}` of a view, or a failed `gh` result: a page that fails fails the list, never shortens it.
-function fetchView(view) {
-  const items = [];
-  let config = null;
-  let after = null;
-  let total = 0;
-  let withheld = null;
-  for (let page = 0; page < PROJECT_PAGES; page += 1) {
-    const result = graphql({ ...(after ? { after } : {}), view: view.id, project: view.project, filter: view.filter }, ITEMS_QUERY);
-    const { view: viewConfig, project } = object(result.data);
-    const connection = object(object(project).items);
-    if (!Array.isArray(connection.nodes) || !viewConfig) return result;
-    config = config || viewConfig;
-    withheld = withheld || result.error;
-    items.push(...connection.nodes.map(object));
-    total = connection.totalCount;
-    const { hasNextPage, endCursor } = object(connection.pageInfo);
-    after = hasNextPage === true && typeof endCursor === "string" ? endCursor : null;
-    if (!after) break;
+// `{issues, notes, more, plan}` of a view, or a failed `gh` result: a page that fails fails the list, never shortens it.
+// `runs` are the finished `pageCommands` of `ends`, when they were already run.
+function fetchView(view, ends, runs) {
+  const { config } = view;
+  const results = runs || percolator.runAll(ends.flatMap((end) => pageCommands(view, end)));
+  const size = results.length / ends.length;
+  let changed = false;
+  // One page: read once more when the list moved between its calls.
+  const read = (answers, end, after) => {
+    const page = readPage(answers);
+    if (page.failure || !page.isTorn) return page;
+    const again = readPage(percolator.runAll(pageCommands(view, end, after)));
+    changed = changed || again.isTorn === true;
+    return again;
+  };
+  const pages = [read(results.slice(0, size), "first")];
+  for (;;) {
+    let page = pages.at(-1);
+    if (page.failure) return page.failure;
+    if (!page.next || pages.length === PROJECT_PAGES) break;
+    if (ends.length > 1 && page.total <= (pages.length + 1) * PAGE) {
+      // The list's end, read with its start, joins on; a list that grew or shrank meanwhile is read on from here instead.
+      const end = read(results.slice(size), "last");
+      if (end.failure) return end.failure;
+      if (end.total === page.total) {
+        pages.push({ ...end, next: null });
+        break;
+      }
+    }
+    page = read(percolator.runAll(pageCommands(view, "first", page.next)), "first", page.next);
+    pages.push(page);
   }
+  const items = pages.flatMap((page) => page.items);
+  const { total } = pages.at(-1);
+  const more = pages.at(-1).next !== null;
+  const withheld = pages.map((page) => page.withheld).find(Boolean);
 
-  const notes = after ? [`This view has more than fits here: these are among its first ${items.length} of ${total} items.`] : [];
+  const notes = more ? [`This view has more than fits here: these are among its first ${items.length} of ${total} items.`] : [];
+  if (changed) notes.push("This view changed while it was read: some issues may miss a field until the next refresh.");
   if (withheld) notes.push(`GitHub left something out of this view: ${withheld}`);
   const sorts = [];
   for (const sort of nodes(config.sortByFields)) {
@@ -495,15 +613,38 @@ function fetchView(view) {
     }
     return 0; // the board's order: sorting is stable
   });
-  return { issues: entries.map((e) => e.issue), groupName: group ? group.name : null, notes, more: after !== null };
+  return { issues: entries.map((e) => e.issue), groupName: group ? group.name : null, notes, more, plan: { ...view, total } };
 }
 
-// One GraphQL call: how it failed as `gh` says it (`{noPermission}` included), with the answer's `data` when there is any.
-// gh also fails when GitHub answers in part, such as for an item whose organization wants another sign-in: then `data`
-// and `error`. Variables go as raw strings (`-f`), so a filter starting with `@` is never read as a file.
-function graphql(variables, query) {
+// One page from the answers to its `pageCommands`: `{items, total, next, withheld}`, or `{failure}` when either failed.
+// `next` is the cursor of the page after it; `isTorn`: the two calls didn't answer for the same items.
+function readPage(runs) {
+  const answers = runs.map(graphqlAnswer);
+  const connections = answers.map((answer) => object(object(object(answer.data).project).items));
+  const bad = connections.findIndex((connection) => !Array.isArray(connection.nodes));
+  if (bad >= 0) return { failure: answers[bad] };
+  const [issues, values] = connections;
+  const valuesByItem = new Map(nodes(values).map((node) => [node.id, node.fieldValues]));
+  const { hasNextPage, endCursor } = object(issues.pageInfo);
+  return {
+    items: issues.nodes.map(object).map((node) => ({ content: node.content, fieldValues: valuesByItem.get(node.id) })),
+    total: issues.totalCount,
+    next: hasNextPage === true && typeof endCursor === "string" ? endCursor : null,
+    isTorn: connections.length > 1 && issues.nodes.some((node) => object(node).id && !valuesByItem.has(node.id)),
+    withheld: answers.map((answer) => answer.error).find(Boolean),
+  };
+}
+
+// Variables go as raw strings (`-f`), so a filter starting with `@` is never read as a file.
+function graphqlCommand(variables, query) {
   const fields = Object.entries({ ...variables, query }).flatMap(([name, value]) => ["-f", `${name}=${value}`]);
-  const result = percolator.run(["gh", "api", "graphql", "--hostname", HOST, ...fields]);
+  return ["gh", "api", "graphql", "--hostname", HOST, ...fields];
+}
+
+// The answer to a GraphQL call: how it failed as `gh` says it (`{noPermission}` included), with the answer's `data` when there is any.
+// gh also fails when GitHub answers in part, such as for an item whose organization wants another sign-in: then `data`
+// and `error`.
+function graphqlAnswer(result) {
   const { data, errors } = object(parse(result.stdout));
   if (result.status === 0) return { ...NOT_A_VIEW, data };
   if (/read:project|INSUFFICIENT_SCOPES/.test(result.stderr + JSON.stringify(errors || ""))) return { noPermission: true };
@@ -586,9 +727,7 @@ function projectList(issues, query, details, project) {
     if (!groups.has(id)) groups.set(id, { id, title, rows: [] });
     groups.get(id).rows.push(row(issue, query, details));
   }
-  const result = { kind: "list", selection: "single", sections: [...groups.values()] };
-  if (project.notes.length) result.header = [{ kind: "detail", text: project.notes.join("\n") }];
-  return result;
+  return { kind: "list", selection: "single", sections: [...groups.values()] };
 }
 
 // The view picker, once the views are known. A chosen view that is gone stays, so the picker shows what was chosen.

@@ -41,6 +41,19 @@ actor PanelService {
             guard case .refresh(let waiting) = earlier else { return earlier }
             return .refresh(cause.merged(with: waiting))
         }
+
+        /// Whether the tab still needs the full refresh a `stale` tree asks for (#1655), once this trigger's run came to
+        /// `outcome`. A refresh never asks for another, so a panel that always prints `stale` doesn't loop.
+        func owesRefresh(after outcome: RunOutcome, owed: Bool) -> Bool {
+            switch (self, outcome) {
+            case (.refresh(.other), _), (_, .notRun): false
+            case (.refresh(.events), _): owed
+            case (.open, .tree(let tree)), (.reload, .tree(let tree)): tree.stale == true
+            case (.state, .tree(let tree)): owed || tree.stale == true
+            case (.open, .failed), (.reload, .failed): false
+            case (.state, .failed): owed
+            }
+        }
     }
 
     /// What one run of a tab came to.
@@ -78,6 +91,11 @@ actor PanelService {
         var inFlight = false
         /// A background refresh came while a run was in flight: one more run once it is over.
         var dirty: PanelRefreshCause?
+        /// The panel printed a `stale` tree (#1655) and no full refresh has finished since: a run that took over the
+        /// refresh it asked for (a filter typed meanwhile, a loaded detail) is followed by it.
+        var owesRefresh = false
+        /// The background run to make once nothing runs.
+        var followUp: PanelRefreshCause? { owesRefresh ? .other : dirty }
         /// The panel's name and `refresh` at its last run that got as far as running the program.
         var panel: String?
         var refresh: PanelRefreshSpec?
@@ -351,10 +369,11 @@ actor PanelService {
 
     private func perform(_ target: PanelTabTarget, trigger: Trigger, generation: Int) async {
         scheduler.started(target.tabID)
-        _ = await run(target, event: trigger.event, generation: generation)
+        let outcome = await run(target, event: trigger.event, generation: generation)
         guard isCurrent(target.tabID, generation), var entry = entries[target.tabID] else { return }
         entry.inFlight = false
-        let again = entry.dirty
+        entry.owesRefresh = trigger.owesRefresh(after: outcome, owed: entry.owesRefresh)
+        let again = entry.followUp
         entry.dirty = nil
         entries[target.tabID] = entry
         // Read now, not when the run began: an override set during the run holds.
@@ -365,7 +384,7 @@ actor PanelService {
     }
 
     /// One run of the tab with `event` on stdin. It records the panel's `refresh` (`setRefresh`; nil when it can't run or
-    /// waits for approval). A printed `then` is never kept in the view (only a callback's caller reads it).
+    /// waits for approval). A printed `then` or `stale` is never kept in the view (only the run's caller reads it).
     private func run(_ target: PanelTabTarget, event: JSONValue, generation: Int) async -> RunOutcome {
         let tab: PanelTab
         let place: (Session, Project, URL)
@@ -455,6 +474,7 @@ actor PanelService {
             let at = now()
             var shown = tree
             shown.then = nil
+            shown.stale = nil
             entries[target.tabID]?.allowed = manifest.allowed
             await update(target.tabID) {
                 $0.tree = shown; $0.error = nil; $0.updatedAt = at; $0.running = false
@@ -613,8 +633,9 @@ actor PanelService {
             let tree = try await callback(Self.detailEvent(row), on: target)
             return try await runThen(of: tree, on: target, perform: perform)
         case .reloadDetail(let row):
-            // The client asked by itself: no click, so no `then` (ADR 0050).
-            _ = try await callback(Self.detailEvent(row), on: target)
+            // The client asked by itself: no click, so no `then` (ADR 0050) and no refresh for a `stale` answer (#1655: the
+            // client asks again after each refresh whose tree lacks the detail).
+            _ = try await callback(Self.detailEvent(row), on: target, isClick: false)
             return nil
         case .pick:
             return nil
@@ -677,14 +698,14 @@ actor PanelService {
     /// One callback (or lazy detail) run: queued behind the tab's earlier callbacks, superseding any other run in flight,
     /// never superseded itself; runs asked for meanwhile wait (`held`) and go once the last callback is over. Not cancelled
     /// by the caller going away (the click still happens); closing the tab or stopping the daemon cancels it.
-    private func callback(_ event: JSONValue, on target: PanelTabTarget) async throws -> PanelTree {
+    private func callback(_ event: JSONValue, on target: PanelTabTarget, isClick: Bool = true) async throws -> PanelTree {
         guard var entry = entries[target.tabID] else { throw Self.closed }
         entry.callbacks += 1
         let previous = entry.callbackTail
         let id = UUID()
         let work = Task { () -> RunOutcome in
             await previous?.value
-            return await self.performCallback(target, event: event)
+            return await self.performCallback(target, event: event, isClick: isClick)
         }
         entry.callbackTail = Task { _ = await work.value }
         entry.callbackWork[id] = work
@@ -698,7 +719,7 @@ actor PanelService {
         }
     }
 
-    private func performCallback(_ target: PanelTabTarget, event: JSONValue) async -> RunOutcome {
+    private func performCallback(_ target: PanelTabTarget, event: JSONValue, isClick: Bool) async -> RunOutcome {
         guard !Task.isCancelled, !stopped, var entry = entries[target.tabID] else { return .notRun(Self.closed) }
         entry.task?.cancel()
         entry.generation += 1
@@ -707,7 +728,10 @@ actor PanelService {
         entries[target.tabID] = entry
         scheduler.started(target.tabID)
         let outcome = await run(target, event: event, generation: generation)
-        if isCurrent(target.tabID, generation) { entries[target.tabID]?.inFlight = false }
+        if isCurrent(target.tabID, generation) {
+            entries[target.tabID]?.inFlight = false
+            if isClick, case .tree(let tree) = outcome, tree.stale == true { entries[target.tabID]?.owesRefresh = true }
+        }
         return outcome
     }
 
@@ -721,7 +745,7 @@ actor PanelService {
             return
         }
         entry.callbackTail = nil
-        let held = entry.dirty.map { Trigger.refresh($0).replacing(entry.held) } ?? entry.held
+        let held = entry.followUp.map { Trigger.refresh($0).replacing(entry.held) } ?? entry.held
         entry.held = nil
         entry.dirty = nil
         entries[target.tabID] = entry

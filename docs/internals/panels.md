@@ -52,13 +52,20 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   one, the rest stay lazy. A run whose `event.on` is only `workItems` reuses the list however old (#1649); it doesn't restart the interval (`keepsInterval`), or sessions coming and going would hold the fetch off. A row's session is the
   first `context.workItems` entry with its address, compared in lower case: the runner can't reach `isSameItem` (ADR 0053),
   so the daemon filters and orders and `MyIssuesPanelTests` holds the comparison to it.
-- My issues, Project scope (#1650): GraphQL only (`gh project` lists no views and omits issue field values). One call lists the
-  views with their filters (asking every view's fields there costs ~40 points, not 1), the next reads the chosen view's
-  sort, group and fields with the first 100 items; at most 3 pages, a failed page fails the list, a partial answer (`data` + `errors`, gh exit 1) is used with a note. The filter goes back as
+- My issues, Project scope (#1650): GraphQL only (`gh project` lists no views and omits issue field values). Speed (#1655):
+  100 items with everything took 2.4-5.6 s, so (a) a page is two calls at once, issues and `fieldValues`, joined by item id (a page missing values is read once more, then noted); (b) only what
+  the view uses is asked (`pageCommands`: issue type, parent and milestone cost over 1 s a page, an issue field's options ~0.5 s:
+  only when it sorts or groups); (c) `first: 100` and `last: 100` run together, joined when both report the same `totalCount` and nothing
+  is missing between them, else read on by cursor (GitHub refuses `first` with `before`); (d) the cached `plan` (view id, filter, config, total) lets
+  the items be asked for together with the views, and is dropped when the view's filter or config differs. The views call asks the config of
+  one view only (every view's costs ~40 points, not 1). At most 3 pages; a failed page fails the list, a partial answer (`data` +
+  `errors`, gh exit 1) is used with a note. The filter goes back as
   `items(query:)`, never parsed. The API returns board order, so `FIELD_VALUES` sorts and groups here: a field type
   missing from it is unsupported (a note; sort keys after it are dropped). The API never says a view is grouped by the built-in Type (empty `groupByFields`, #1657) nor whether hierarchy is on. An issue field (Priority) has no `options` on the
-  project's field: its values carry them. The cached list is the finished one (sorted, with groups, badges and
+  project's field (nor an `issueField`): its values carry them. The cached list is the finished one (sorted, with groups, badges and
   notes), keyed by view, or by repository while none is picked (`defaultView` depends on it: linked project, else same name, else first). Rows and cached details stay within `TREE_BUDGET`: prompts repeat in each row. No `read:project` scope = the `gh auth refresh -s read:project` empty state, toolbar kept.
+- My issues, every scope (#1655): `open`, or a `state` change to a list older than 5 min, prints the cached list with `stale: true`; the
+  refresh after it fetches. `refresh-owed` names that list until then, so a run that cut the first one short still says `stale`. A `refresh` whose fetch fails keeps the cached list with a note; missing gh, sign-in and permission states replace it.
 - Discovery (`PanelCatalog`): bundled < `<home>/panels` < `<checkout>/.percolator/panels`; a later
   source wins by folder name. Host and bundled panels exist in every session, a project panel only in sessions whose
   checkout holds it. A panel is a real directory (not a symlink) with a valid name; its `panel.json` is read with
@@ -128,6 +135,10 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   given, `PanelWorkItemsGiven`, in any project; a removed project's count; order alone doesn't); a `context` field
   implies its event; unknown event names are ignored. Any
   other mistake is the manifest's error. No `refresh`: the tab reruns only on open, toolbar changes and panel edits.
+- `stale: true` in a tree (#1655, protocol 251) answering `open`, `state`, `reload` or a click (never `reloadDetail`, which clients send after each refresh): the tab shows it and one full refresh
+  (`Trigger.refresh(.other)`, no coalescing, hidden or `paused` too) follows. `Entry.owesRefresh` outlives a run that takes
+  that refresh over (a filter, a detail's callback), and ends with a full refresh of any outcome or an `open`/`reload` that isn't
+  stale. A refresh never asks for another. Dropped from the view like `then`; `panel.check` returns it and runs nothing more.
 - Mode and interval in force (#1429): the nearest layer that sets each (order under Settings below), else the manifest's
   `hidden`/`every`, each on its own. An interval override is whole seconds, 10 ... 86400 (a hand-edited one is
   clamped). A change re-plans open tabs from their last run.

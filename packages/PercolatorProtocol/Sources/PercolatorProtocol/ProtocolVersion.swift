@@ -406,7 +406,9 @@ public enum ProtocolVersion {
     ///      only, results `browserNoteFound|browserNotes|browserNote`), the event `browser.notes` (session topic),
     ///      `BrowserTab.openedBy|notesAgent|noteCount`, `UserMessage.notes` and `QueuedPrompt.notes` (`PromptNotes`), all
     ///      optional, malformed reads nil (an older app shows the message's text)
-    public static let current = 250
+    /// 251: a panel tree's `stale` (#1655): what the program printed is old, so the daemon runs it once more at once. Optional,
+    ///      malformed reads nil; only `panel.check` answers carry it (the daemon drops it from a tab's view)
+    public static let current = 251
     /// The first version whose browser tabs take notes (#1644).
     public static let pageNotes = 250
     /// The first version whose projects have a workspace (#1634, ADR 0067).

@@ -70,8 +70,11 @@ An issue that already has a session, in any project on the same Mac, is marked *
 place of Start Session. With several, it shows the most recently active one. The row changes by itself when you start or
 archive a session.
 
-Without `gh` the tab offers to install it; signed out, **Sign In** runs `gh auth login` in a terminal. It refreshes
-every five minutes while shown.
+Without `gh` the tab offers to install it; signed out, **Sign In** runs `gh auth login` in a terminal.
+
+Opening the tab, or going back to a list you looked at a while ago, shows the issues as they were last fetched at once
+and brings them up to date a moment later. The tab also refreshes every five minutes while shown. When a refresh fails,
+such as without a network, the list stays and a line above it says why.
 
 **Start Session** starts with `Work on owner/repo#42: <title>` and the issue's link; **Ask Agent** asks the agent to
 look at the issue. Change both prompts in **Settings > Panels > My issues**, under Props; `{n}`, `{repo}`, `{title}` and
@@ -375,7 +378,8 @@ non-zero exit, a bad tree, a timeout) keeps the last good view on screen under a
 }
 ```
 
-`badge` draws on the tab. `toolbar` holds controls above the body. `body` is one of the components below.
+`badge` draws on the tab. `toolbar` holds controls above the body. `body` is one of the components below. `stale` says the
+tree is an old one to [show first](#show-the-last-result-first).
 
 ## Components
 
@@ -534,6 +538,24 @@ changes (`sessions`), the session's tabs change (`tabs`) or a session on an issu
 When only such events caused a run, `event.on` lists them: `{"kind": "refresh", "on": ["workItems"]}`. A panel over a
 slow or rate-limited tool can then redraw what it fetched last instead of asking again. A run for `workItems`
 alone leaves the interval as it was; any other run starts it over.
+
+### Show the last result first
+
+A panel over a slow tool can keep what it fetched in its cache folder and print that at once with a top-level
+`"stale": true`. Percolator shows it, then runs the program again straight away with `event.kind` `refresh`; fetch in that
+run. It works whether or not `panel.json` has `refresh`. In answer to a `refresh`, or to a `detail` nobody clicked for, `stale`
+does nothing, so a panel can't keep itself running. If you change a toolbar control before the new result is
+there, the refresh still follows that run.
+
+```json
+{
+  "panelAPI": 1,
+  "stale": true,
+  "body": { "kind": "empty", "title": "No open pull requests" }
+}
+```
+
+### Progress
 
 While a panel first loads, or a rerun you caused (a toolbar change, **Refresh** or **Retry**) takes more than a moment,
 the tab's icon becomes a spinner. On iPhone and iPad it is the icon in the title. Reruns on their own show none.

@@ -150,6 +150,14 @@ import PercolatorProtocol
         #expect(!Self.tree.errors(.object(["panelAPI": .number(Double(PanelTree.currentAPI + 1)), "body": .object(["kind": .string("loading")])])).isEmpty)
     }
 
+    @Test func staleIsABoolean() {
+        func tree(_ stale: JSONValue) -> JSONValue {
+            .object(["panelAPI": .number(1), "stale": stale, "body": .object(["kind": .string("loading")])])
+        }
+        #expect(Self.tree.errors(tree(.bool(true))).isEmpty)
+        #expect(!Self.tree.errors(tree(.string("yes"))).isEmpty)
+    }
+
     /// A spacer (#1494) is its kind alone: any field on it is a mistake.
     @Test func aSpacerTakesNoFields() {
         func tree(_ spacer: JSONValue) -> JSONValue {

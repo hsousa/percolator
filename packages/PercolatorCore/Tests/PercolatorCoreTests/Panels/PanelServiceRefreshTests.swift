@@ -5,7 +5,7 @@ import Testing
 
 /// Panel tabs refreshing on their own (#1418, ADR 0050), end to end through `PanelService` on a `ManualClock`: the
 /// manifest's timer (`refresh` event), a failed run keeping the timer, background triggers during a run waiting for it,
-/// watched paths, session events, hidden tabs going stale, the host's override, and a closed tab stopping.
+/// watched paths, session events, hidden tabs going stale, a `stale` tree's one more run, the host's override, and a closed tab stopping.
 @Suite(.timeLimit(.minutes(1))) struct PanelServiceRefreshTests {
     struct Rig {
         let f: ManagerFixture
@@ -120,6 +120,112 @@ import Testing
         #expect(await waitFor { rig.runs == 3 })
         _ = try await rig.view(tab) { !$0.running && $0.error == nil }
         #expect(try rig.lastEventKind() == .string("refresh"))
+        #expect(await staysFalse(for: .milliseconds(300)) { rig.runs > 3 })
+    }
+
+    // MARK: - Stale trees (#1655)
+
+    private static let stale = #"{"panelAPI":1,"stale":true,"body":{"kind":"empty","title":"Old"}}"#
+
+    private func kinds(_ rig: Rig) -> [String] { PanelFake.events(in: rig.data).compactMap { $0["kind"]?.stringValue } }
+
+    @Test(arguments: [PanelService.Trigger.open, .state, .reload])
+    func aStaleTreeShowsAndRunsOnceMoreAsARefresh(trigger: PanelService.Trigger) async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let tab = try await rig.open(refresh: "null")
+        // Every run prints it: the refresh doesn't ask for another.
+        try PanelFake.write(Self.stale, "out.json", in: rig.data)
+        await rig.panels.rerun(PanelTabTarget(sessionID: rig.session.id, tabID: tab.id), trigger: trigger)
+        #expect(await waitFor { rig.runs == 3 })
+        let view = try await rig.view(tab) { PanelFake.title($0.tree) == "Old" && !$0.running }
+        #expect(view.tree?.stale == nil && view.error == nil)
+        #expect(kinds(rig).last == "refresh")
+        #expect(await staysFalse(for: .milliseconds(300)) { rig.runs > 3 })
+    }
+
+    @Test func aFailedRunAfterAStaleTreeKeepsItAndIsNotRepeated() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let tab = try await rig.open(refresh: "null", extra: #","timeout":1"#)
+        try PanelFake.write(Self.stale, "out.json", in: rig.data)
+        try PanelFake.write("", "hang-refresh", in: rig.data)
+        await rig.panels.rerun(PanelTabTarget(sessionID: rig.session.id, tabID: tab.id), trigger: .state)
+        let failed = try await rig.view(tab) { $0.error != nil && !$0.running }
+        #expect(PanelFake.title(failed.tree) == "Old" && rig.runs == 3)
+        #expect(await staysFalse(for: .milliseconds(300)) { rig.runs > 3 })
+    }
+
+    /// The old list is on screen and its refresh is running when the person types a filter: the filter's run takes over, and the
+    /// refresh still follows it.
+    @Test func aRunThatTakesOverTheRefreshIsFollowedByIt() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let tab = try await rig.open(refresh: "null")
+        let target = PanelTabTarget(sessionID: rig.session.id, tabID: tab.id)
+        try PanelFake.write(Self.stale, "out.json", in: rig.data)
+        try PanelFake.write("", "hang-refresh", in: rig.data)
+        await rig.panels.rerun(target, trigger: .state)
+        #expect(await waitFor { rig.runs == 3 })
+        try PanelFake.write(PanelFake.tree("Filtered"), "out.json", in: rig.data)
+        try FileManager.default.removeItem(at: rig.data.appending(path: "hang-refresh"))
+        await rig.panels.rerun(target, trigger: .state)
+        #expect(await waitFor { rig.runs == 5 })
+        _ = try await rig.view(tab) { PanelFake.title($0.tree) == "Filtered" && !$0.running }
+        #expect(kinds(rig) == ["open", "state", "refresh", "state", "refresh"])
+        // Done: a later filter runs alone.
+        await rig.panels.rerun(target, trigger: .state)
+        #expect(await waitFor { rig.runs == 6 })
+        #expect(await staysFalse(for: .milliseconds(300)) { rig.runs > 6 })
+    }
+
+    @Test func aDetailLoadedDuringTheRefreshIsFollowedByIt() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let tab = try await rig.open(refresh: "null")
+        let target = PanelTabTarget(sessionID: rig.session.id, tabID: tab.id)
+        let row = #""body":{"kind":"list","selection":"single","sections":[{"id":"s","rows":[{"id":"r","title":"R","lazyDetail":true}]}]}"#
+        try PanelFake.write(#"{"panelAPI":1,"stale":true,\#(row)}"#, "out.json", in: rig.data)
+        try PanelFake.write("", "hang-refresh", in: rig.data)
+        await rig.panels.rerun(target, trigger: .open)
+        #expect(await waitFor { rig.runs == 3 })
+        try FileManager.default.removeItem(at: rig.data.appending(path: "hang-refresh"))
+        let answer = await rig.handler.handle(.panelAct(PanelActParams(sessionID: rig.session.id, tabID: tab.id, input: .detail(row: "r"), key: "k")))
+        if case .failure(let error) = answer { Issue.record("\(error)") }
+        #expect(await waitFor { kinds(rig) == ["open", "open", "refresh", "detail", "refresh"] })
+    }
+
+    /// A click's own tree may ask too, but never a detail Percolator loads again by itself after a refresh: that would go round.
+    @Test func aStaleAnswerToAClickRefreshesAndOneToAReloadedDetailDoesnt() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let tab = try await rig.open(refresh: "null")
+        let row = #""body":{"kind":"list","selection":"single","sections":[{"id":"s","rows":[{"id":"r","title":"R","lazyDetail":true}]}]}"#
+        try PanelFake.write(#"{"panelAPI":1,\#(row)}"#, "out.json", in: rig.data)
+        await rig.panels.rerun(PanelTabTarget(sessionID: rig.session.id, tabID: tab.id), trigger: .state)
+        #expect(await waitFor { kinds(rig) == ["open", "state"] })
+        _ = try await rig.view(tab) { !$0.running && PanelFake.title($0.tree) == nil }
+        try PanelFake.write(#"{"panelAPI":1,"stale":true,\#(row)}"#, "callback.json", in: rig.data)
+        func act(_ input: PanelUserInput) async {
+            let answer = await rig.handler.handle(.panelAct(PanelActParams(sessionID: rig.session.id, tabID: tab.id, input: input, key: "k")))
+            if case .failure(let error) = answer { Issue.record("\(error)") }
+        }
+        await act(.detail(row: "r"))
+        #expect(await waitFor { kinds(rig) == ["open", "state", "detail", "refresh"] })
+        _ = try await rig.view(tab) { !$0.running }
+        await act(.reloadDetail(row: "r"))
+        #expect(await staysFalse(for: .milliseconds(300)) { kinds(rig).count > 5 })
+    }
+
+    @Test func closingTheTabEndsTheRefreshAStaleTreeAskedFor() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let tab = try await rig.open(refresh: "null", extra: #","timeout":1"#)
+        try PanelFake.write(Self.stale, "out.json", in: rig.data)
+        try PanelFake.write("", "hang-refresh", in: rig.data)
+        await rig.panels.rerun(PanelTabTarget(sessionID: rig.session.id, tabID: tab.id), trigger: .open)
+        #expect(await waitFor { rig.runs == 3 })
+        _ = await rig.handler.handle(.layoutApply(LayoutApplyParams(sessionID: rig.session.id, ops: [.closeTab(.panel(tab.id))])))
         #expect(await staysFalse(for: .milliseconds(300)) { rig.runs > 3 })
     }
 

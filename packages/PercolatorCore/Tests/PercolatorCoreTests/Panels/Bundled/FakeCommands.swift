@@ -32,10 +32,13 @@ enum GhAnswer: Sendable {
 final class FakeCommands: ScriptCommands {
     private let answers: [(prefix: [String], answer: GhAnswer)]
     private let fallback: GhAnswer
+    private let project: FakeProject?
     private let recorded = Mutex<[ScriptCommand]>([])
 
-    init(_ answers: [(prefix: [String], answer: GhAnswer)] = [], fallback: GhAnswer = .json("[]")) {
+    /// `project` answers the GraphQL calls no prefix matches.
+    init(_ answers: [(prefix: [String], answer: GhAnswer)] = [], project: FakeProject? = nil, fallback: GhAnswer = .json("[]")) {
         self.answers = answers
+        self.project = project
         self.fallback = fallback
     }
 
@@ -47,7 +50,7 @@ final class FakeCommands: ScriptCommands {
         return requests.map { request in
             guard request.arguments.first == "gh" else { return ScriptCommandResult(status: 127) }
             let arguments = Array(request.arguments.dropFirst())
-            return (answers.first { arguments.starts(with: $0.prefix) }?.answer ?? fallback).result
+            return (answers.first { arguments.starts(with: $0.prefix) }?.answer ?? project?.answer(arguments) ?? fallback).result
         }
     }
 }

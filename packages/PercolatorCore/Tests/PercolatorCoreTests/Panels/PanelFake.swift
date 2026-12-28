@@ -4,7 +4,7 @@ import PercolatorProtocol
 
 /// One fake panel program for every panel test (`FakeExecutable`: one script text, one scan). It records what it got
 /// (stdin, `PERCOLATOR_*` environment, working directory, a run count) in `$PANEL_TEST_DIR`, then behaves as files
-/// there say: `stderr` goes to standard error, `hang` makes it sleep until killed, `big` prints 2 MB, `out.json` is
+/// there say: `stderr` goes to standard error, `hang` makes it sleep until killed (`hang-refresh`: only a `refresh` run), `big` prints 2 MB, `out.json` is
 /// printed, `status` is the exit status. A `callback` or `detail` run (#1424) appends its stdin to `seen.all`, waits while
 /// `gate` exists, then exits with `callback-status` when there is one, else prints `callback.json` when there is one.
 enum PanelFake {
@@ -26,6 +26,7 @@ enum PanelFake {
     echo run >> "$t/runs"
     [ -f "$t/stderr" ] && cat "$t/stderr" >&2
     [ -f "$t/hang" ] && exec sleep 600
+    [ -f "$t/hang-refresh" ] && grep -q '"kind":"refresh"' "$t/seen.json" && exec sleep 600
     [ -f "$t/big" ] && head -c 2000000 /dev/zero | tr '\0' 'a'
     [ -f "$t/out.json" ] && cat "$t/out.json"
     exit "$(cat "$t/status" 2>/dev/null || echo 0)"

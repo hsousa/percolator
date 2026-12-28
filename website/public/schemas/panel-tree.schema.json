@@ -1560,6 +1560,10 @@
       "minimum" : 1,
       "type" : "integer"
     },
+    "stale" : {
+      "description" : "True: this shows what was fetched last. Percolator runs the panel once more at once, as a refresh.",
+      "type" : "boolean"
+    },
     "then" : {
       "$ref" : "#/$defs/chainableVerb",
       "description" : "A callback run's one verb to run next under the same click."

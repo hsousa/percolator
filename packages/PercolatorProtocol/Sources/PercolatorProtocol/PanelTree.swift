@@ -18,8 +18,11 @@ public struct PanelTree: Codable, Hashable, Sendable {
     /// A callback run's one verb to run next under the same click (never `callback` or `refresh`); ignored on every other
     /// run. Malformed reads nil. Added in 207 (#1424).
     public var then: PanelVerb?
+    /// True: the program printed what it fetched last and wants one more run at once, as a refresh. Ignored on
+    /// the answer to a refresh, or to a detail the client asked for by itself. Malformed reads nil. Added in 251 (#1655).
+    public var stale: Bool?
 
-    private enum CodingKeys: String, CodingKey { case panelAPI, badge, toolbar, body, then }
+    private enum CodingKeys: String, CodingKey { case panelAPI, badge, toolbar, body, then, stale }
 
     /// A bare tree (tests); programs' trees only ever decode.
     init(panelAPI: Int = PanelTree.currentAPI, body: PanelNode) {
@@ -34,6 +37,7 @@ public struct PanelTree: Codable, Hashable, Sendable {
         toolbar = container.decodeLossyList(PanelToolbarItem.self, forKey: .toolbar)
         body = try container.decode(PanelNode.self, forKey: .body)
         then = container.lossy(forKey: .then)
+        stale = container.lossy(forKey: .stale)
     }
 }
 

@@ -99,6 +99,13 @@ import Testing
         #expect(try decode(PanelTree.self, #"{"panelAPI":1,"body":{"kind":"loading"},"then":{"text":"x"}}"#).then == nil)
     }
 
+    @Test func aTreeCarriesStaleAndAMalformedOneReadsNil() throws {
+        let tree = try decode(PanelTree.self, #"{"panelAPI":1,"body":{"kind":"loading"},"stale":true}"#)
+        #expect(tree.stale == true)
+        #expect(try json(tree) == #"{"body":{"kind":"loading"},"panelAPI":1,"stale":true}"#)
+        #expect(try decode(PanelTree.self, #"{"panelAPI":1,"body":{"kind":"loading"},"stale":"yes"}"#).stale == nil)
+    }
+
     @Test func aConfirmationIsDestructiveAsWrittenElseByTheActionsStyle() throws {
         let plain = try decode(PanelAction.self, #"{"title":"Close","action":{"verb":"refresh"},"confirm":{"title":"Sure?"}}"#)
         let styled = try decode(PanelAction.self, #"{"title":"Delete","style":"destructive","action":{"verb":"refresh"},"confirm":{"title":"Sure?"}}"#)

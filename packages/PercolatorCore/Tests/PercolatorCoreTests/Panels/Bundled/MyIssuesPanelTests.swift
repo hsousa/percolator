@@ -152,7 +152,7 @@ import Testing
         }
     }
 
-    @Test func aToolbarChangeFetchesWhenTheListIsMissingOrOld() throws {
+    @Test func aToolbarChangeFetchesAMissingListAndShowsAnOldOneAsStale() throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let state: JSONValue = .object(["kind": .string("state")])
@@ -160,24 +160,74 @@ import Testing
         let created = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
         _ = try render(PrintedTree.input(event: state, state: ["scope": .string("created")]), created, cache: temp.url)
         #expect(created.calls.contains { $0.starts(with: ["search", "issues", "--author"]) })
-        // A list older than five minutes is fetched again.
+        // A list older than five minutes.
         let file = temp.url.appending(path: "lists.json")
         let old = try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: #""at":"#, with: #""at":1,"was":"#)
         try Data(old.utf8).write(to: file)
         // Typing in the filter never fetches, however old the list.
         let typing = FakeCommands(fallback: .failed("rate limited"))
         let filtered = try render(PrintedTree.input(event: state, state: ["scope": .string("created"), "query": .string("cra")]), typing, cache: temp.url)
-        #expect(typing.calls.isEmpty)
+        #expect(typing.calls.isEmpty && filtered["stale"] == nil)
         #expect(PrintedTree.rows(filtered).compactMap { $0["id"]?.stringValue } == ["me/tool#7"])
-        // Switching to another list and back to the old one fetches it again.
+        // Switching to another list and back to the old one shows it at once; Percolator then refreshes the tab.
         _ = try render(PrintedTree.input(event: state), FakeCommands([(["search", "issues"], .json(Self.searchJSON))]), cache: temp.url)
-        let again = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
-        _ = try render(PrintedTree.input(event: state, state: ["scope": .string("created")]), again, cache: temp.url)
-        #expect(again.calls.contains { $0.starts(with: ["search", "issues", "--author"]) })
+        let again = FakeCommands(fallback: .failed("rate limited"))
+        let back = try render(PrintedTree.input(event: state, state: ["scope": .string("created")]), again, cache: temp.url)
+        #expect(again.calls.isEmpty && back["stale"] == .bool(true) && PrintedTree.rows(back).count == 2)
         // A refresh always fetches.
         let refresh = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
         _ = try render(PrintedTree.input(event: .object(["kind": .string("refresh")]), state: ["scope": .string("created")]), refresh, cache: temp.url)
-        #expect(!refresh.calls.isEmpty)
+        #expect(refresh.calls.contains { $0.starts(with: ["search", "issues", "--author"]) })
+    }
+
+    @Test func openingShowsTheLastListAsStaleAndAFailedRefreshKeepsIt() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let gh = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
+        #expect(try render(PrintedTree.input(), gh, cache: temp.url)["stale"] == nil)
+        let offline = FakeCommands(fallback: .failed("no network"))
+        let opened = try render(PrintedTree.input(), offline, cache: temp.url)
+        #expect(offline.calls.isEmpty && opened["stale"] == .bool(true) && PrintedTree.rows(opened).count == 2)
+        let refresh: JSONValue = .object(["kind": .string("refresh")])
+        let kept = try render(PrintedTree.input(event: refresh), offline, cache: temp.url)
+        #expect(PrintedTree.rows(kept).count == 2 && kept["stale"] == nil)
+        #expect(kept["body"]?["header"]?.arrayValue?.first?["text"]?.stringValue?.contains("no network") == true)
+        // The person's own Retry or Refresh says what went wrong instead.
+        #expect(try render(PrintedTree.input(event: .object(["kind": .string("reload")])), offline, cache: temp.url)["body"]?["kind"] == .string("error"))
+    }
+
+    /// The run that first showed an old list may be cut short by the next one: until the refresh, every run says it is old.
+    @Test func anOldListStaysStaleUntilItsRefresh() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let gh = FakeCommands([(["search", "issues"], .json(Self.searchJSON)), (["issue", "view"], .json(Self.viewJSON))])
+        func run(_ kind: String, _ extra: [String: JSONValue] = [:], state: [String: JSONValue] = [:]) throws -> JSONValue? {
+            let event = JSONValue.object(["kind": .string(kind)].merging(extra) { $1 })
+            return try render(PrintedTree.input(event: event, state: state), gh, cache: temp.url)["stale"]
+        }
+        _ = try run("refresh")
+        #expect(try run("open") == .bool(true))
+        #expect(try run("state", state: ["query": .string("cra")]) == .bool(true))
+        #expect(try run("detail", ["row": .string("me/app#42")]) == .bool(true))
+        // Sessions alone fetch nothing, so the refresh is still to come.
+        #expect(try run("refresh", ["on": .array([.string("workItems")])]) == nil)
+        #expect(try run("state") == .bool(true))
+        #expect(try run("refresh") == nil)
+        #expect(try run("state") == nil)
+        #expect(try run("detail", ["row": .string("me/app#42")]) == nil)
+    }
+
+    /// A cached list that can't be read is fetched, not shown.
+    @Test func openingWithAnUnreadableCachedListFetches() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let gh = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
+        _ = try render(PrintedTree.input(), gh, cache: temp.url)
+        let file = temp.url.appending(path: "lists.json")
+        let text = try String(contentsOf: file, encoding: .utf8)
+        try Data(text.replacingOccurrences(of: #""issues":"#, with: #""issues":"<html>","was":"#).utf8).write(to: file)
+        let tree = try render(PrintedTree.input(), gh, cache: temp.url)
+        #expect(PrintedTree.rows(tree).count == 2 && tree["stale"] == nil && gh.calls.count == 2)
     }
 
     @Test func unknownStateValuesFallBackToDefaults() async throws {
@@ -519,7 +569,7 @@ import Testing
         #expect(!refresh.calls.contains { $0.starts(with: ["issue", "view"]) })
 
         let updated = Self.searchJSON.replacingOccurrences(of: "2026-12-18T09:30:00Z", with: "2026-12-19T09:30:00Z")
-        let changed = try render(PrintedTree.input(), FakeCommands([(["search", "issues"], .json(updated))]), cache: temp.url)
+        let changed = try render(PrintedTree.input(event: .object(["kind": .string("refresh")])), FakeCommands([(["search", "issues"], .json(updated))]), cache: temp.url)
         #expect(PrintedTree.rows(changed).first?["detail"] == nil)
         #expect(PrintedTree.rows(changed).first?["lazyDetail"] == .bool(true))
     }

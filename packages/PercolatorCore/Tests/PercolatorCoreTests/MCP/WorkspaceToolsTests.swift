@@ -42,6 +42,7 @@ import PercolatorProtocol
         // #478: agents are told how to show a file and a picture.
         #expect(MCPServer.instructions.contains("workspace_open kind file"))
         #expect(MCPServer.instructions.contains("![caption](path)"))
+        #expect(MCPServer.instructions.contains("![caption](<path>)"))
     }
 
     // MARK: workspace_layout

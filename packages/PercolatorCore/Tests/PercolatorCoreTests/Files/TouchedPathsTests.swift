@@ -18,6 +18,14 @@ import Testing
         #expect(mentioned("[x](file:///tmp/a.pdf#page=2)") == ["/tmp/a.pdf"])
     }
 
+    /// #1664: the app links these too, so the daemon must let it read them.
+    @Test func aTargetWithBareSpacesIsMentionedWhole() {
+        #expect(mentioned("![shot](/tmp/Table For Four/shot.png)").contains("/tmp/Table For Four/shot.png"))
+        #expect(mentioned("[cv](~/My Files/cv.pdf \"CV\")").contains("/Users/me/My Files/cv.pdf"))
+        #expect(mentioned("[a](file:///tmp/a b.pdf)").contains("/tmp/a b.pdf"))
+        #expect(mentioned("[a](docs/my spec.md)").isEmpty)
+    }
+
     @Test func homeRelativePathsExpandAndRelativeOrWebTargetsAreIgnored() {
         #expect(mentioned("`~/Downloads/cv.pdf`") == ["/Users/me/Downloads/cv.pdf"])
         #expect(mentioned("`docs/spec.md` and [web](https://example.com/a) and `~user/x` and `~`").isEmpty)

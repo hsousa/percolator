@@ -125,24 +125,18 @@ enum TranscriptFileLinks {
     // MARK: Rewrite
 
     /// `markdown` with every file link and image pointing at `percolator-file:` and every file code span wrapped in such a
-    /// link (code already inside a link stays as it is). Text with nothing to rewrite comes back unchanged.
+    /// link (code already inside a link stays as it is). A local path written with bare spaces counts too
+    /// (`linkingSpacedPaths`). Text with nothing to rewrite comes back unchanged.
     static func rewrite(_ markdown: String) -> String {
         guard markdown.contains("`") || markdown.contains("](") else { return markdown }
-        let text = markdown.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        let normalised = markdown.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        let text = linkingSpacedPaths(normalised)
         var collector = EditCollector()
         collector.visit(Document(parsing: text))
         guard !collector.edits.isEmpty else { return markdown }
         var bytes = Array(text.utf8)
-        let lineStarts = Self.lineStarts(bytes)
-        func offset(_ location: SourceLocation) -> Int? {
-            guard location.line >= 1, location.line <= lineStarts.count else { return nil }
-            let offset = lineStarts[location.line - 1] + location.column - 1
-            return offset <= bytes.count ? offset : nil
-        }
-        let resolved = collector.edits.compactMap { edit -> (Range<Int>, Edit.Replacement)? in
-            guard let lower = offset(edit.range.lowerBound), let upper = offset(edit.range.upperBound), lower <= upper else { return nil }
-            return (lower..<upper, edit.replacement)
-        }
+        let offsets = SourceOffsets(bytes)
+        let resolved = collector.edits.compactMap { edit in offsets.range(edit.range).map { ($0, edit.replacement) } }
         // From the end, so earlier offsets hold; overlapping edits (never expected) are skipped.
         var floor = Int.max
         for (range, replacement) in resolved.sorted(by: { $0.0.lowerBound > $1.0.lowerBound }) where range.upperBound <= floor {
@@ -250,10 +244,28 @@ enum TranscriptFileLinks {
         return path
     }
 
-    private static func lineStarts(_ bytes: [UInt8]) -> [Int] {
-        var starts = [0]
-        for (index, byte) in bytes.enumerated() where byte == UInt8(ascii: "\n") { starts.append(index + 1) }
-        return starts
+    /// UTF-8 offsets of a parse's source locations (1-based line and byte column).
+    struct SourceOffsets {
+        private let lineStarts: [Int]
+        private let count: Int
+
+        init(_ bytes: [UInt8]) {
+            var starts = [0]
+            for (index, byte) in bytes.enumerated() where byte == UInt8(ascii: "\n") { starts.append(index + 1) }
+            lineStarts = starts
+            count = bytes.count
+        }
+
+        func range(_ range: SourceRange) -> Range<Int>? {
+            guard let lower = offset(range.lowerBound), let upper = offset(range.upperBound), lower <= upper else { return nil }
+            return lower..<upper
+        }
+
+        private func offset(_ location: SourceLocation) -> Int? {
+            guard location.line >= 1, location.line <= lineStarts.count else { return nil }
+            let offset = lineStarts[location.line - 1] + location.column - 1
+            return offset <= count ? offset : nil
+        }
     }
 
     /// URL path characters left as they are; parentheses are encoded so a markdown destination stays balanced.

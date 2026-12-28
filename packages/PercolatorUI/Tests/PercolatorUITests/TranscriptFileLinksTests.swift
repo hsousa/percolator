@@ -182,6 +182,47 @@ import Testing
         #expect(TranscriptFileLinks.path(ofDestination: url.absoluteString) == path)
     }
 
+    // MARK: Bare spaces (#1664)
+
+    @Test(arguments: [
+        ("![New card](/Users/me/Table For Four/ptr-04/ramen-final.png)", "![New card](percolator-file:/Users/me/Table%20For%20Four/ptr-04/ramen-final.png)"),
+        ("[spec](docs/my spec.md:12)", "[spec](percolator-file:docs/my%20spec.md)"),
+        ("![](my shot.png)", "![](percolator-file:my%20shot.png)"),
+        ("[a](file:///tmp/a b.pdf)", "[a](percolator-file:/tmp/a%20b.pdf)"),
+        ("[a](docs/my file.md \"Title\")", "[a](percolator-file:docs/my%20file.md)"),
+        ("![a](/tmp/Shot (1) b.png)", "![a](percolator-file:/tmp/Shot%20%281%29%20b.png)"),
+        ("![a](/tmp/a _b_ *c*.png), then", "![a](percolator-file:/tmp/a%20_b_%20*c*.png), then"),
+        ("[![a](/t/a b.png)](/t/a b.png)", "[![a](percolator-file:/t/a%20b.png)](percolator-file:/t/a%20b.png)"),
+        ("é ![a](/t/a b.png) `x/y.md` ![c](/t/c d.png)",
+         "é ![a](percolator-file:/t/a%20b.png) [`x/y.md`](percolator-file:x/y.md) ![c](percolator-file:/t/c%20d.png)"),
+        ("![a](/t/Shot \\(1\\) b.png)", "![a](percolator-file:/t/Shot%20%281%29%20b.png)"),
+        ("![a](/t/Table\\ For/x.png)", "![a](percolator-file:/t/Table%20For/x.png)"),
+        ("- one\n  two ![a](/t/a b.png)", "- one\n  two ![a](percolator-file:/t/a%20b.png)"),
+        ("| a |\n|---|\n| [x](/t/a b.md) |", "| a |\n|---|\n| [x](percolator-file:/t/a%20b.md) |"),
+        ("[see [spec](docs/a.md)](/t/my file.md)", "[see [spec](percolator-file:docs/a.md)](/t/my file.md)"),
+        ("<!--\n![a](/t/a b.png) -->\n\n`docs/x.md`", "<!--\n![a](/t/a b.png) -->\n\n[`docs/x.md`](percolator-file:docs/x.md)"),
+        ("[`a b`](/t/a b.md)", "[`a b`](percolator-file:/t/a%20b.md)"),
+        ("- ![a](/t/a b.png)\n\n> [b](/t/b c.md)", "- ![a](percolator-file:/t/a%20b.png)\n\n> [b](percolator-file:/t/b%20c.md)"),
+    ])
+    func aLocalPathWithBareSpacesLinks(markdown: String, rewritten: String) {
+        #expect(TranscriptFileLinks.rewrite(markdown) == rewritten)
+    }
+
+    @Test(arguments: [
+        "`![a](/t/a b.png)`", "```\n![a](/t/a b.png)\n```", "    ![a](/t/a b.png)", "<div>\n![a](/t/a b.png)\n</div>",
+        "![a](https://example.com/a b.png)", "[a](example.com/a b.png)", "[a](see the notes)", "call[i](x, y.z)",
+        "[1](see docs/foo.md)", "[1](see notes.md)", "handlers[i](req, res.json)", "f[i](a / b.count)", "f[i](a/b, c.json)",
+        "[a](see https://example.com/x.md)", "\\[a](/t/a b.png)", "a](/t/a b.png)", "[a](/t/a\nb.png)", "[a](../a b.png)",
+        "[a](https://example.com \"my file.md\")",
+    ])
+    func otherTextWithSpacesStaysAsWritten(markdown: String) {
+        #expect(TranscriptFileLinks.rewrite(markdown) == markdown)
+    }
+
+    @Test func anImageWithBareSpacesDraws() {
+        #expect(TranscriptFileLinks.imagePaths(in: "Done:\n\n![New](/t/Table For Four/a.png)") == ["/t/Table For Four/a.png"])
+    }
+
     // MARK: Estimator
 
     @Test func imagesPerLineCountOnlyFileImages() {

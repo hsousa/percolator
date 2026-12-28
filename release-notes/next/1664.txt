@@ -1,0 +1,1 @@
+FIXED: Pictures and file links show in replies when their path has spaces. (#1664)

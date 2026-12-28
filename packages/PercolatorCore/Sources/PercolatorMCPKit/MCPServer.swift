@@ -101,7 +101,7 @@ public struct MCPServer: Sendable {
         To show the person a file (a document, PDF or picture you wrote, in the workspace or outside it), open it with \
         workspace_open kind file and its path; an HTML page shows there as source, so open it rendered with \
         browser_open with its path. To show a picture inline in your reply, write ![caption](path) with its \
-        absolute or workspace-relative path. \
+        absolute or workspace-relative path, in angle brackets when it has spaces: ![caption](<path>). \
         A folder of long-running output (a test, VM or perf run still writing) holding a `.running` file whose first \
         line is its pid is never pruned while that process lives. After a heavy run left big output, disk_usage shows \
         what is disposable and disk_prune deletes it from this session's checkout; never prune as a \

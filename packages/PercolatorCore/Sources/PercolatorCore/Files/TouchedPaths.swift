@@ -36,6 +36,7 @@ enum TouchedPaths {
         var found: [String] = []
         let candidates = text.matches(of: linkTarget).map { String($0.output.1 ?? $0.output.2 ?? "") }
             + text.matches(of: inlineCode).map { String($0.output.1) }
+            + SpacedLinkDestination.all(in: text).map(\.destination)
         for candidate in candidates {
             guard let path = normalized(candidate, home: home) else { continue }
             found.append(path)
@@ -64,7 +65,8 @@ enum TouchedPaths {
         return paths
     }
 
-    // `[label](target)` / `![alt](target)`: an angle-bracketed target may hold spaces; a bare one ends at a space (title).
+    // `[label](target)` / `![alt](target)`: an angle-bracketed target may hold spaces; a bare one ends at a space
+    // (title); one with bare spaces is `SpacedLinkDestination`'s.
     nonisolated(unsafe) private static let linkTarget = #/\]\((?:<([^>\n]+)>|([^)\s]+))/#
     nonisolated(unsafe) private static let inlineCode = #/`([^`\n]+)`/#
     nonisolated(unsafe) private static let lineSuffix = #/:\d+(?::\d+)?$/#

@@ -53,8 +53,9 @@ Saving any file in a panel's folder reruns its open tabs at once, so you can edi
 ## My issues
 
 **My issues** lists your GitHub issues through the GitHub CLI (`gh`). Its toolbar picks the issues **Assigned** to
-you, **Created** by you or that **Mentioned** you anywhere on GitHub, grouped by repository, or **This Repo**: the
-session's own repository's issues, when its remote is on GitHub. Filter by state (open, closed, all), by label and by
+you, **Created** by you or that **Mentioned** you anywhere on GitHub, grouped by repository, **This Repo**: the
+session's own repository's issues, when its remote is on GitHub, or **Project**: the issues of a
+[GitHub Project view](#a-github-project-view). Filter by state (open, closed, all), by label and by
 text (the filter field sits at the toolbar's trailing edge). **With Session** shows only the
 issues that have a session. **Sort** orders the list by when issues were last **Updated** (the default) or **Created**, by **Number**, or by
 **Comments** (not in This Repo), newest or highest first; each repository's group sits where its first issue falls.
@@ -76,6 +77,29 @@ every five minutes while shown.
 look at the issue. Change both prompts in **Settings > Panels > My issues**, under Props; `{n}`, `{repo}`, `{title}` and
 `{url}` are replaced. The text filter narrows the list as you type, matching any part of a word in the title, number,
 repository, author or labels.
+
+### A GitHub Project view
+
+**Project** lists the issues a saved view of one of your GitHub Projects shows, so the plan you keep there is one click
+from a session. The menu beside the scopes, such as **Roadmap › Next**, switches project and view; in a narrow
+tab it is under **…**, as **Project View**. Until you pick one, the panel shows the first view of the project linked to
+the session's repository, else of the project with the repository's name, else of your newest project. The panel follows the view: its
+filter, its sort order, its grouping (one section per value, or per
+column of a board) and, as coloured badges, its visible single-select fields
+such as Status or Priority. To change any of these, edit the view on GitHub. The State and Sort pickers don't apply here
+and are hidden; Label, With Session and the text filter narrow the list without fetching again.
+
+The list holds up to 300 of the view's items (fewer when this panel's prompts are very long) and says when there are more. Draft items and pull requests are left out.
+A view sorted by a field the panel can't sort by, such as reviewers, keeps the project's own order from there on, and
+the panel says so. Only your own open projects are offered, not an organization's.
+
+GitHub doesn't tell other apps when a view is grouped by **Type** or has **Show hierarchy** on, so such a view shows
+ungrouped, with sub-issues as ordinary rows.
+
+The first time, GitHub may ask for one more permission: **Allow** runs `gh auth refresh -s read:project` in a terminal.
+Refresh the tab afterwards. The other scopes work without it.
+
+### Customizing My issues
 
 My issues is an ordinary [JavaScript panel](#javascript-panels), so you can [customize it](#customize-a-bundled-panel). It
 also makes a good starting point for a panel over another tool's command line.

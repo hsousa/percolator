@@ -52,6 +52,13 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   one, the rest stay lazy. A run whose `event.on` is only `workItems` reuses the list however old (#1649); it doesn't restart the interval (`keepsInterval`), or sessions coming and going would hold the fetch off. A row's session is the
   first `context.workItems` entry with its address, compared in lower case: the runner can't reach `isSameItem` (ADR 0053),
   so the daemon filters and orders and `MyIssuesPanelTests` holds the comparison to it.
+- My issues, Project scope (#1650): GraphQL only (`gh project` lists no views and omits issue field values). One call lists the
+  views with their filters (asking every view's fields there costs ~40 points, not 1), the next reads the chosen view's
+  sort, group and fields with the first 100 items; at most 3 pages, a failed page fails the list, a partial answer (`data` + `errors`, gh exit 1) is used with a note. The filter goes back as
+  `items(query:)`, never parsed. The API returns board order, so `FIELD_VALUES` sorts and groups here: a field type
+  missing from it is unsupported (a note; sort keys after it are dropped). The API never says a view is grouped by the built-in Type (empty `groupByFields`, #1657) nor whether hierarchy is on. An issue field (Priority) has no `options` on the
+  project's field: its values carry them. The cached list is the finished one (sorted, with groups, badges and
+  notes), keyed by view, or by repository while none is picked (`defaultView` depends on it: linked project, else same name, else first). Rows and cached details stay within `TREE_BUDGET`: prompts repeat in each row. No `read:project` scope = the `gh auth refresh -s read:project` empty state, toolbar kept.
 - Discovery (`PanelCatalog`): bundled < `<home>/panels` < `<checkout>/.percolator/panels`; a later
   source wins by folder name. Host and bundled panels exist in every session, a project panel only in sessions whose
   checkout holds it. A panel is a real directory (not a symlink) with a valid name; its `panel.json` is read with

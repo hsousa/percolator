@@ -30,7 +30,7 @@ import Testing
     static let viewFields = "assignees,author,body,createdAt,labels,milestone,number,state,title,updatedAt,url"
 
     /// Runs the script; a run that fails or prints no JSON fails the test.
-    private func render(_ input: Data, _ gh: FakeCommands, cache: URL? = nil) throws -> JSONValue {
+    func render(_ input: Data, _ gh: FakeCommands, cache: URL? = nil) throws -> JSONValue {
         let source = try String(contentsOf: Self.script, encoding: .utf8)
         let outcome = PanelScript.run(source: source, name: Self.script.path, stdin: input, cache: cache, commands: gh)
         #expect(outcome.status == 0, "\(String(decoding: outcome.error, as: UTF8.self))")
@@ -94,7 +94,7 @@ import Testing
         #expect(gh.calls.contains { $0.starts(with: ["label", "list", "-R", "github.com/me/app"]) })
         let scope = try #require(PrintedTree.toolbar(tree, "scope"))
         #expect(scope["value"] == .string("repo"))
-        #expect(scope["options"]?.arrayValue?.compactMap { $0["value"]?.stringValue } == ["assigned", "created", "mentioned", "repo"])
+        #expect(scope["options"]?.arrayValue?.compactMap { $0["value"]?.stringValue } == ["assigned", "created", "mentioned", "repo", "project"])
         let labels = try #require(PrintedTree.toolbar(tree, "label"))
         #expect(labels["options"]?.arrayValue?.compactMap { $0["value"]?.stringValue } == ["", "accessibility", "ios"])
         #expect(PrintedTree.rows(tree).first?["id"] == .string("me/app#9"))
@@ -107,7 +107,7 @@ import Testing
             let tree = try render(PrintedTree.input(state: ["scope": .string("repo")], repo: repo), gh)
             let scope = try #require(PrintedTree.toolbar(tree, "scope"))
             #expect(scope["value"] == .string("assigned"))
-            #expect(scope["options"]?.arrayValue?.compactMap { $0["value"]?.stringValue } == ["assigned", "created", "mentioned"])
+            #expect(scope["options"]?.arrayValue?.compactMap { $0["value"]?.stringValue } == ["assigned", "created", "mentioned", "project"])
             #expect(gh.calls.first?.starts(with: ["search", "issues", "--assignee", "@me"]) == true)
         }
     }

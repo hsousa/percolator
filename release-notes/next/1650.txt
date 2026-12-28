@@ -1,0 +1,1 @@
+NEW: My issues can list the issues of a saved GitHub Project view. (#1650)

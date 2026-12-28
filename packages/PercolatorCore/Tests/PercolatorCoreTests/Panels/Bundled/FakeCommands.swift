@@ -13,12 +13,15 @@ enum GhAnswer: Sendable {
     case signedOut
     /// Exit 1 with this on stderr.
     case failed(String)
+    /// Exit 1 with JSON on stdout too: a GraphQL answer with both `data` and `errors`.
+    case partial(String, error: String)
 
     var result: ScriptCommandResult {
         switch self {
         case .json(let text): ScriptCommandResult(status: 0, stdout: Data(text.utf8))
         case .missing: ScriptCommandResult(status: 127, stderr: Data("env: gh: No such file or directory\n".utf8))
         case .signedOut: ScriptCommandResult(status: 4, stderr: Data("To get started with GitHub CLI, please run:  gh auth login\n".utf8))
+        case .partial(let text, let message): ScriptCommandResult(status: 1, stdout: Data(text.utf8), stderr: Data("\(message)\n".utf8))
         case .failed(let message): ScriptCommandResult(status: 1, stderr: Data("\(message)\n".utf8))
         }
     }

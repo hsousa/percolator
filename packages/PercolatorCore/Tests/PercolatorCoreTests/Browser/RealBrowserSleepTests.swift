@@ -27,7 +27,7 @@ extension RealBrowserHostTests {
             memory.state.withLock { $0.pressure = true }
             let service = BrowserService(
                 store: store, hub: hub, client: host.client, clock: clock,
-                sleeping: .init(isOn: { true }, memory: memory, history: BrowserHistoryStore(database: try testDatabase(in: paths.root))))
+                sleeping: .init(isOn: { true }, memoryBudget: { nil }, memory: memory, history: BrowserHistoryStore(database: try testDatabase(in: paths.root))))
             await service.start()
             let first = host.url("/index.html"), second = host.url("/agent.html"), third = host.url("/popup.html")
             let tab = try await store.openBrowserTab(url: first, region: .side, in: session.id, newID: BrowserTabID(host: id, local: "z"))

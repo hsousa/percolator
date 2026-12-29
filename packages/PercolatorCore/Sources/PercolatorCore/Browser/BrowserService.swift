@@ -143,7 +143,9 @@ actor BrowserService {
         let service = BrowserService(store: store, hub: hub, client: client, reap: { _ = await BrowserHostReaper.reap(pidFile: pidFile) },
                                      hostFiles: HostFiles(socket: launcher.socketURL, pidFile: pidFile),
                                      sleeping: Sleeping(
-                                         isOn: { sleep.loader?.load(repositoryRoot: nil).config.browserSleepTabs ?? true }, memory: LiveBrowserMemory(hostPID: { BrowserHostReaper.runningHost(pidFile: pidFile) }),
+                                         isOn: { sleep.loader?.load(repositoryRoot: nil).config.browserSleepTabs ?? true },
+                                         memoryBudget: { BrowserSleepPolicy.memoryBudget(limitGB: sleep.loader?.load(repositoryRoot: nil).config.browserMemoryLimitGB) },
+                                         memory: LiveBrowserMemory(hostPID: { BrowserHostReaper.runningHost(pidFile: pidFile) }),
                                          history: BrowserHistoryStore(database: sleep.database)))
         await service.installMedia(ids: mediaIDs, clock: mediaClock)
         return service

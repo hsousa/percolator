@@ -196,7 +196,7 @@ import Testing
         xcslot: XcslotConfig(shims: true, simIsolation: true, simIdleShutdownMinutes: 20, simBootCap: 4),
         attachments: AttachmentsConfig(imageSize: "medium"),
         disk: DiskConfig(disposable: [DisposableRule(glob: "results/*", keep: 2, olderThanDays: 7)], lowSpace: 80),
-        browser: BrowserConfig(sleepTabs: true),
+        browser: BrowserConfig(sleepTabs: true, memoryLimitGB: 4),
         host: HostConfig(name: "Studio", keepAwake: false),
         push: PushConfig(relays: ["https://relay.example"], awayAfterMinutes: 5, lockCountsAsAway: false),
         uiTests: UITestsConfig(vm: false, screen: false),

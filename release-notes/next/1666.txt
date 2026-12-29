@@ -1,1 +1,1 @@
-NEW: Hidden browser tabs sleep to free memory and load again when used. (#1666)
+NEW: Hidden browser tabs sleep to free memory, with a limit you can change. (#1666, #1675)

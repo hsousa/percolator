@@ -106,4 +106,38 @@ import Testing
         #expect(BrowserSleepSetting.detail.contains(BrowserSleepSetting.keepAwakeTitle))
         #expect([BrowserSleepSetting.title, BrowserSleepSetting.section].allSatisfy { !$0.isEmpty })
     }
+
+    // MARK: Memory limit (#1675)
+
+    private static func limits(_ limit: Int?, auto: Int? = 8, sleeps: Bool? = true) -> BrowserMemoryLimitPicker? {
+        BrowserMemoryLimitPicker(HostSettings(
+            autoName: .init(enabled: true, model: []), xcslotShims: true, browserSleepTabs: sleeps, browserMemoryLimitGB: limit, browserMemoryLimitAutoGB: auto))
+    }
+
+    @Test func theMemoryLimitListsAutomaticTheSizesAndNoLimit() throws {
+        let picker = try #require(Self.limits(nil))
+        #expect(picker.selection == .automatic)
+        #expect(picker.choices == [.automatic, .gigabytes(2), .gigabytes(4), .gigabytes(8), .gigabytes(16), .noLimit])
+        #expect(picker.choices.map(picker.label) == ["Automatic (8 GB)", "2 GB", "4 GB", "8 GB", "16 GB", "No limit"])
+        #expect(try #require(Self.limits(0)).selection == .noLimit)
+        #expect(!BrowserMemoryLimitPicker.title.isEmpty && !BrowserMemoryLimitPicker.detail.isEmpty)
+        #expect(try #require(Self.limits(16)).selection == .gigabytes(16))
+    }
+
+    @Test func aLimitWrittenByHandIsListedInOrder() throws {
+        let picker = try #require(Self.limits(6))
+        #expect(picker.selection == .gigabytes(6))
+        #expect(picker.choices == [.automatic, .gigabytes(2), .gigabytes(4), .gigabytes(6), .gigabytes(8), .gigabytes(16), .noLimit])
+    }
+
+    @Test func theMemoryLimitHidesWhileTabsDontSleepOrTheHostIsOlder() {
+        #expect(Self.limits(4) != nil)
+        #expect(Self.limits(4, sleeps: false) == nil && Self.limits(nil, auto: nil) == nil && BrowserMemoryLimitPicker(nil) == nil)
+    }
+
+    @Test func pickingAMemoryLimitWritesIt() {
+        #expect(BrowserMemoryLimitPicker.value(.automatic) == .unset)
+        #expect(BrowserMemoryLimitPicker.value(.noLimit) == .int(0))
+        #expect(BrowserMemoryLimitPicker.value(.gigabytes(4)) == .int(4))
+    }
 }

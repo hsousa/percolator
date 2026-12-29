@@ -222,6 +222,7 @@ To change these in the app, choose Edit Project… in the project's menu in the 
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `sleepTabs` | boolean | Put hidden [browser tabs](/percolator/docs/guides/browser-and-simulator/#sleeping-tabs) to sleep to free memory. Default `true`. Change it in Settings > Agents. |
+| `memoryLimitGB` | whole number, 0 to 256 | How many GB browser pages may use together before hidden tabs sleep. Unset is automatic: one eighth of the Mac's memory, from 2 to 8 GB. 0 is no limit. Change it in Settings > Agents. |
 
 ## Simulators
 

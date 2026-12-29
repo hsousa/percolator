@@ -11,7 +11,7 @@ import PercolatorStore
     typealias Rig = BrowserServiceTests.Rig
 
     final class Memory: BrowserMemorySource {
-        let state = Mutex((pressure: false, bytes: UInt64(0), isOn: true))
+        let state = Mutex((pressure: false, bytes: UInt64(0), isOn: true, budget: UInt64?(1 << 30)))
         func pageBytes() async -> UInt64 { state.withLock { $0.bytes } }
         func isUnderPressure() -> Bool { state.withLock { $0.pressure } }
     }
@@ -61,7 +61,7 @@ import PercolatorStore
         let rig = try await Rig.make(clock: clock) { root in
             let history = BrowserHistoryStore(database: try testDatabase(in: root))
             stores.withLock { $0 = history }
-            return BrowserService.Sleeping(isOn: { memory.state.withLock { $0.isOn } }, memory: memory, history: history)
+            return BrowserService.Sleeping(isOn: { memory.state.withLock { $0.isOn } }, memoryBudget: { memory.state.withLock { $0.budget } }, memory: memory, history: history)
         }
         rig.fake.reply(for: BrowserHostOp.sleepCheck, ok: true, result: Self.quiet)
         rig.fake.reply(for: BrowserHostOp.capture, ok: true, result: ["type": "image/jpeg", "data": Self.picture.base64EncodedString()])
@@ -91,11 +91,11 @@ import PercolatorStore
         }
     }
 
-    @Test func aHiddenTabSleepsAfterFourHoursOnItsOwn() async throws {
+    @Test func aHiddenTabSleepsAfterADayOnItsOwn() async throws {
         try await withBench { bench in
             let tab = try await bench.open(["t"])[0]
             await bench.clock.waitForSleepers()
-            bench.clock.advance(by: .seconds(4 * 3600 - 2))
+            bench.clock.advance(by: .seconds(24 * 3600 - 2))
             await bench.clock.waitForSleepers()
             await bench.pass()
             #expect(await !bench.isAsleep(tab))
@@ -108,7 +108,7 @@ import PercolatorStore
         try await withBench { bench in
             let local = try await bench.open(["local"], url: "http://localhost:3000/")[0]
             let web = try await bench.open(["web"])[0]
-            bench.clock.advance(by: .seconds(4 * 3600))
+            bench.clock.advance(by: .seconds(24 * 3600))
             await bench.pass()
             #expect(await bench.isAsleep(web))
             #expect(await !bench.isAsleep(local), "a dev server's page stays")
@@ -126,12 +126,31 @@ import PercolatorStore
             await bench.clock.waitForSleepers()
             bench.clock.advance(by: .seconds(600))
             await bench.clock.waitForSleepers() // the ticker's own pass is over
-            bench.memory.state.withLock { $0.bytes = BrowserSleepPolicy.memoryBudget }
+            bench.memory.state.withLock { $0.bytes = 1 << 30 }
             await bench.pass()
             #expect(bench.destroyed().isEmpty)
             bench.memory.state.withLock { $0.bytes += 1 }
             await bench.pass()
             #expect(bench.destroyed() == ["a"])
+            await bench.pass()
+            #expect(await bench.isAsleep(tabs[1]))
+        }
+    }
+
+    /// #1675: no limit never sleeps a tab for its memory, a new limit counts from the next pass, pressure always does.
+    @Test func theMemoryLimitIsReadEachPassAndNoneLeavesPressure() async throws {
+        try await withBench { bench in
+            let tabs = try await bench.open(["a", "b"])
+            await bench.clock.waitForSleepers()
+            bench.clock.advance(by: .seconds(600))
+            await bench.clock.waitForSleepers() // the ticker's own pass is over
+            bench.memory.state.withLock { $0.bytes = 100 << 30; $0.budget = nil }
+            await bench.pass()
+            #expect(bench.destroyed().isEmpty)
+            bench.memory.state.withLock { $0.budget = 99 << 30 }
+            await bench.pass()
+            #expect(bench.destroyed() == ["a"])
+            bench.memory.state.withLock { $0.budget = nil; $0.pressure = true }
             await bench.pass()
             #expect(await bench.isAsleep(tabs[1]))
         }
@@ -143,7 +162,7 @@ import PercolatorStore
         try await withBench { bench in
             let tab = try await bench.open(["t"])[0]
             bench.memory.state.withLock { $0.pressure = true; $0.isOn = false }
-            bench.clock.advance(by: .seconds(5 * 3600))
+            bench.clock.advance(by: .seconds(25 * 3600))
             await bench.pass()
             #expect(await !bench.isAsleep(tab))
             bench.memory.state.withLock { $0.isOn = true }
@@ -181,7 +200,7 @@ import PercolatorStore
             let viewer = UUID()
             try await bench.service.attachViewer(BrowserViewerAttachParams(tabID: tab, attached: true), connection: viewer)
             bench.memory.state.withLock { $0.pressure = true }
-            bench.clock.advance(by: .seconds(5 * 3600))
+            bench.clock.advance(by: .seconds(25 * 3600))
             await bench.pass()
             #expect(await !bench.isAsleep(tab))
             await bench.service.connectionEnded(viewer)
@@ -204,7 +223,7 @@ import PercolatorStore
             _ = try await bench.service.attachMedia(
                 BrowserMediaAttachParams(tabID: tab, maxPixels: 1280 * 720, maxFps: 30, codecs: [.h264]), connection: phone)
             bench.memory.state.withLock { $0.pressure = true }
-            bench.clock.advance(by: .seconds(5 * 3600))
+            bench.clock.advance(by: .seconds(25 * 3600))
             await bench.pass()
             #expect(await !bench.isAsleep(tab))
             try await bench.service.detachMedia(BrowserMediaDetachParams(tabID: tab), connection: phone)
@@ -233,7 +252,7 @@ import PercolatorStore
             let tab = try await bench.open(["t"])[0]
             try await bench.service.openInspector(BrowserTabTarget(tabID: tab))
             bench.memory.state.withLock { $0.pressure = true }
-            bench.clock.advance(by: .seconds(5 * 3600))
+            bench.clock.advance(by: .seconds(25 * 3600))
             await bench.pass()
             #expect(await !bench.isAsleep(tab))
         }
@@ -429,7 +448,7 @@ import PercolatorStore
             let fake = FakeBrowserHost()
             let next = BrowserService(
                 store: bench.rig.store, hub: bench.rig.hub, client: BrowserHostClient(launcher: fake, bundledBuild: "build-1"), clock: ManualClock(),
-                sleeping: BrowserService.Sleeping(isOn: { true }, memory: Memory(), history: bench.history))
+                sleeping: BrowserService.Sleeping(isOn: { true }, memoryBudget: { nil }, memory: Memory(), history: bench.history))
             await next.start()
             try await next.reload(BrowserTabTarget(tabID: tab), origin: .person)
             #expect(fake.requests(op: BrowserHostOp.tabCreate).first?.args["back"] == back)

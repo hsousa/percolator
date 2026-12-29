@@ -103,9 +103,11 @@ A page uses memory even when nobody looks at it, so Percolator puts hidden brows
 The tab you looked at longest ago goes first. Tabs sleep when:
 
 - more than 8 are loaded,
-- pages use more than 2 GB of memory together,
+- pages use more memory together than the limit,
 - the Mac runs low on memory, or
-- a tab was hidden for 4 hours.
+- a tab was hidden for 24 hours.
+
+The memory limit is automatic: one eighth of the Mac's memory, from 2 to 8 GB. To choose another, or none, use **Memory limit** below **Sleep hidden tabs** in Settings > Agents, or in the host's settings on iPhone and iPad.
 
 A tab stays awake while you see it on any device, for 30 minutes after an agent used it, while it plays sound, with Web Inspector or a prompt open, and when it holds text you typed or the result of a form. Pages on `localhost` sleep only when the Mac runs low on memory.
 

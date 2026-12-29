@@ -126,6 +126,12 @@ public struct HostSettings: Codable, Hashable, Sendable {
     public var issuePrompt: String?
     /// The global config's `browser.sleepTabs` as resolved (default on): hidden browser tabs sleep (#1666).
     public var browserSleepTabs: Bool?
+    /// The global config's `browser.memoryLimitGB` as written (clamped `0...256`, 0 = no limit): what the browser's pages may
+    /// use together before hidden tabs sleep. Nil when unset (Automatic), from an older daemon or when malformed. Added in
+    /// 256 (#1675).
+    public var browserMemoryLimitGB: Int?
+    /// What Automatic resolves to on this host; nil from an older daemon (clients hide the control). Added in 256 (#1675).
+    public var browserMemoryLimitAutoGB: Int?
 
     public init(
         autoName: AutoName, xcslotShims: Bool, userShimsInstalled: Bool? = nil, appleModelAvailable: Bool? = nil,
@@ -139,7 +145,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         simulatorServices: [SimulatorServicesState.Service]? = nil, keepAwake: Bool? = nil,
         panelRefresh: [String: PanelRefreshMode]? = nil, panelEvery: [String: Int]? = nil, projectPanels: [String: PanelOverrides]? = nil,
         panelProps: [String: [String: JSONValue]]? = nil, simulatorsMuteDuringTests: Bool? = nil,
-        issuePrompt: String? = nil, browserSleepTabs: Bool? = nil
+        issuePrompt: String? = nil, browserSleepTabs: Bool? = nil, browserMemoryLimitGB: Int? = nil, browserMemoryLimitAutoGB: Int? = nil
     ) {
         self.autoName = autoName
         self.xcslotShims = xcslotShims
@@ -172,13 +178,16 @@ public struct HostSettings: Codable, Hashable, Sendable {
         self.simulatorsMuteDuringTests = simulatorsMuteDuringTests
         self.issuePrompt = issuePrompt
         self.browserSleepTabs = browserSleepTabs
+        self.browserMemoryLimitGB = browserMemoryLimitGB
+        self.browserMemoryLimitAutoGB = browserMemoryLimitAutoGB
     }
 
     private enum CodingKeys: String, CodingKey {
         case autoName, xcslotShims, xcslotSimIsolation, xcslotSimIdleShutdownMinutes, userShimsInstalled, appleModelAvailable, binaryPaths, agentDefaults, cliDefaults, legacyAgentDefaults
         case autoCompactAfter, idleCompaction, autoResumeOnLimit, planApproval, maxLiveChildren, unavailableModels, browserPublicSites, name
         case pushAwayAfterMinutes, pushLockCountsAsAway, xcslotSimBootCap, xcslotSimBootCapAuto, simulatorServices, keepAwake, panelRefresh
-        case panelEvery, projectPanels, panelProps, simulatorsMuteDuringTests, issuePrompt, browserSleepTabs
+        case panelEvery, projectPanels, panelProps, simulatorsMuteDuringTests, issuePrompt, browserSleepTabs, browserMemoryLimitGB
+        case browserMemoryLimitAutoGB
     }
 
     public init(from decoder: any Decoder) throws {
@@ -216,6 +225,8 @@ public struct HostSettings: Codable, Hashable, Sendable {
         simulatorsMuteDuringTests = (try? container.decodeIfPresent(Bool.self, forKey: .simulatorsMuteDuringTests)) ?? nil
         issuePrompt = (try? container.decodeIfPresent(String.self, forKey: .issuePrompt)) ?? nil
         browserSleepTabs = (try? container.decodeIfPresent(Bool.self, forKey: .browserSleepTabs)) ?? nil
+        browserMemoryLimitGB = (try? container.decodeIfPresent(Int.self, forKey: .browserMemoryLimitGB)) ?? nil
+        browserMemoryLimitAutoGB = (try? container.decodeIfPresent(Int.self, forKey: .browserMemoryLimitAutoGB)) ?? nil
     }
 
     /// A `panelRefresh` value that may be a mode this build doesn't know (nil then).
@@ -257,6 +268,8 @@ public struct HostSettings: Codable, Hashable, Sendable {
         try container.encodeIfPresent(simulatorsMuteDuringTests, forKey: .simulatorsMuteDuringTests)
         try container.encodeIfPresent(issuePrompt, forKey: .issuePrompt)
         try container.encodeIfPresent(browserSleepTabs, forKey: .browserSleepTabs)
+        try container.encodeIfPresent(browserMemoryLimitGB, forKey: .browserMemoryLimitGB)
+        try container.encodeIfPresent(browserMemoryLimitAutoGB, forKey: .browserMemoryLimitAutoGB)
     }
 }
 
@@ -348,6 +361,8 @@ public enum HostSettingKey {
     public static let issuePrompt = "sessions.issuePrompt"
     /// `browser.sleepTabs`: a bool, or unset (on). Added in 254 (#1666).
     public static let browserSleepTabs = "browser.sleepTabs"
+    /// `browser.memoryLimitGB`: an int `0...256` (0 = no limit), or unset (Automatic). Added in 256 (#1675).
+    public static let browserMemoryLimitGB = "browser.memoryLimitGB"
     /// `sessions.planApproval`: a `PlanApproval` raw value, or unset (`ask`). Added in 152 (#1069).
     public static let planApproval = "sessions.planApproval"
     /// `sessions.maxLiveChildren`: an int in `LiveChildrenCap.range`, or unset (8). Added in 152 (#1069).

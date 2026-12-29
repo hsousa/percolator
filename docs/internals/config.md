@@ -15,6 +15,7 @@ Full detail for `PercolatorCore/Config/AGENTS.md`.
 - `agent.historyAccess` (#1150): mistaken value -> issue `historyAccessInvalid`, rest of the layer applies; read in `RequestHandler.toolHistory`; no Settings UI.
 - `simulators.muteDuringTests` (#1612): bool, default on, any layer, not trust-gated; mistaken value -> issue `muteDuringTestsInvalid`, rest applies. Read per checkout by `Daemon.muteSettings`.
 - `browser.sleepTabs` (#1666): bool, default on, global only; mistaken value -> issue `sleepTabsInvalid`, rest applies. Read per sleep pass.
+- `browser.memoryLimitGB` (#1675): int GB, unset = Automatic (`BrowserSleepPolicy.automaticMemoryLimitGB`), 0 = no limit, clamped `0...256`, global only; mistaken value -> issue `memoryLimitInvalid`, rest applies. Read per sleep pass.
 - `disk.disposable`: in global -> dropped + issue; each rule checked by `validatedDisposable`. `disk.lowSpace` (#803): tolerant decode (`DiskConfig`).
 - `xcslot.shims|simIsolation`: `../Slots/AGENTS.md`; `xcslot.simIdleShutdownMinutes|simBootCap`: `../Simulators/AGENTS.md`. `remote.networks` kept entries canonical. `push.relays` (#1125): entries checked by `PushRelay.origin`; non-list -> default. `push.awayAfterMinutes` (#1127): wrong type = unset.
 

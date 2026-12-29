@@ -39,4 +39,23 @@ final class KeepAwakeSettingsUITests: PercolatorUITestCase {
         toggle.click()
         _ = try await daemon.poll("browser.sleepTabs on", timeout: .seconds(10)) { try await sleeps() == true ? true : nil }
     }
+
+    /// #1675: the memory limit below it writes `browser.memoryLimitGB`, and leaves with the toggle.
+    func testTheMemoryLimitIsPickedAndHidesWhileTabsDontSleep() async throws {
+        func limit() async throws -> Int? {
+            try await daemon.withConnection { _, welcome in welcome.snapshot.hostSettings?.browserMemoryLimitGB }
+        }
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        openSettings(tab: "Agents", pane: "agents-pane")
+        let picker = element("agents-browser-memory-limit")
+        XCTAssertTrue(picker.waitForExistence(timeout: 10), "no memory limit")
+        XCTAssertTrue("\(picker.value ?? "")".hasPrefix("Automatic"), "automatic by default")
+
+        picker.click()
+        app.menuItems["No limit"].click()
+        _ = try await daemon.poll("browser.memoryLimitGB 0", timeout: .seconds(10)) { try await limit() == 0 ? true : nil }
+        element("agents-browser-sleep").click()
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 10), "tabs don't sleep: no limit to pick")
+    }
 }

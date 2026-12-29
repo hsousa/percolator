@@ -12,12 +12,24 @@ import Testing
     }
 
     @Test(arguments: [
-        (Policy.Reason.tabs, Duration.seconds(5)), (.pressure, .seconds(60)), (.memory, .seconds(300)), (.idle, .seconds(14400)),
+        (Policy.Reason.tabs, Duration.seconds(5)), (.pressure, .seconds(60)), (.memory, .seconds(300)), (.idle, .seconds(86400)),
     ])
     func eachReasonNeedsItsHiddenTime(reason: Policy.Reason, minimum: Duration) {
         #expect(Policy.maySleep(Self.candidate("a", minimum), for: reason))
         #expect(!Policy.maySleep(Self.candidate("a", minimum - .milliseconds(1)), for: reason))
         #expect(Policy.maySleep(Self.candidate("a", .seconds(99999), local: true), for: reason) == (reason == .pressure))
+    }
+
+    /// #1675: 1/8 of the Mac's memory, 2 to 8 GB.
+    @Test(arguments: [(8, 2), (16, 2), (24, 3), (32, 4), (48, 6), (64, 8), (128, 8)] as [(UInt64, Int)])
+    func automaticMemoryLimitFollowsTheMac(gigabytes: UInt64, limit: Int) {
+        #expect(Policy.automaticMemoryLimitGB(physicalMemory: gigabytes << 30) == limit)
+        #expect(Policy.memoryBudget(limitGB: nil, physicalMemory: gigabytes << 30) == UInt64(limit) << 30)
+    }
+
+    @Test func aConfiguredMemoryLimitWinsAndZeroIsNone() {
+        #expect(Policy.memoryBudget(limitGB: 16, physicalMemory: 8 << 30) == 16 << 30)
+        #expect(Policy.memoryBudget(limitGB: 0, physicalMemory: 64 << 30) == nil)
     }
 
     @Test func theLeastRecentlyViewedGoesFirst() {

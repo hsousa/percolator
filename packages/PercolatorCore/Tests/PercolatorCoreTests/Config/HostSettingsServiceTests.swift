@@ -210,6 +210,23 @@ final class HostSettingsPublished: Sendable {
         #expect(configText()?.contains("sleepTabs") != true)
     }
 
+    /// #1675.
+    @Test func browserMemoryLimitIsAutomaticUntilSetAndTakesZeroThrough256() async throws {
+        let key = HostSettingKey.browserMemoryLimitGB, auto = BrowserSleepPolicy.automaticMemoryLimitGB()
+        #expect(await service.current().browserMemoryLimitGB == nil)
+        #expect(await service.current().browserMemoryLimitAutoGB == auto)
+        for limit in [0, 6, 256] {
+            try await set(key, .int(limit))
+            #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.browserMemoryLimitGB == limit)
+            #expect(published.last?.browserMemoryLimitGB == limit)
+            #expect(published.last?.browserMemoryLimitAutoGB == auto)
+        }
+        try await set(key, .unset)
+        #expect(published.last != nil && published.last?.browserMemoryLimitGB == nil)
+        for value: HostSettingValue in [.int(-1), .int(257), .bool(true), .string("4")] { await expectInvalid(key, value) }
+        #expect(configText()?.contains("memoryLimitGB") != true)
+    }
+
     /// #1617: published resolved, so a client can tell a daemon that knows the setting.
     @Test func issuePromptWritesPublishesAndABlankOneIsRemoved() async throws {
         let key = HostSettingKey.issuePrompt

@@ -6,8 +6,17 @@ import PercolatorProtocol
 enum BrowserSleepPolicy {
     /// Loaded tabs kept without a reason to go lower; a new one past it puts the least recently viewed to sleep.
     static let loadedTabs = 8
-    /// What the browser's page processes may use together before hidden tabs sleep.
-    static let memoryBudget: UInt64 = 2 << 30
+    /// Automatic (#1675): the GB (2^30) the browser's page processes may use together before hidden tabs sleep.
+    static func automaticMemoryLimitGB(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> Int {
+        min(max(Int(physicalMemory >> 30) / 8, 2), 8)
+    }
+
+    /// `browser.memoryLimitGB` in bytes: nil configured = Automatic; a nil answer = no limit.
+    static func memoryBudget(limitGB: Int?, physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> UInt64? {
+        let limit = limitGB ?? automaticMemoryLimitGB(physicalMemory: physicalMemory)
+        return limit > 0 ? UInt64(limit) << 30 : nil
+    }
+
     /// How long a tab an agent used stays the agent's.
     static let agentHold: Duration = .seconds(30 * 60)
     static let interval: Duration = .seconds(60)
@@ -25,7 +34,7 @@ enum BrowserSleepPolicy {
             case .tabs: .seconds(5)
             case .pressure: .seconds(60)
             case .memory: .seconds(5 * 60)
-            case .idle: .seconds(4 * 3600)
+            case .idle: .seconds(24 * 3600)
             }
         }
     }

@@ -233,6 +233,9 @@ public struct ResolvedConfig: Sendable, Equatable {
     /// `browser.sleepTabs` (#1666): hidden browser tabs sleep. Default on.
     public var browserSleepTabs: Bool
     public static let defaultBrowserSleepTabs = true
+    /// `browser.memoryLimitGB` (#1675) as configured, clamped; nil = Automatic (`BrowserSleepPolicy.automaticMemoryLimitGB`).
+    public var browserMemoryLimitGB: Int?
+    public static let browserMemoryLimitRange = 0...256
     /// `sessions.issuePrompt` (#1617), else the built-in template.
     public var issuePrompt: String
     /// `panels` (ADR 0058) merged over the layers read, by panel name. A project's own layers are `ProjectSettings.panels`:
@@ -247,6 +250,9 @@ public struct ResolvedConfig: Sendable, Equatable {
         simulatorServices = config.simulators?.services ?? [:]
         simulatorsMuteDuringTests = config.simulators?.muteDuringTests ?? Self.defaultSimulatorsMuteDuringTests
         browserSleepTabs = config.browser?.sleepTabs ?? Self.defaultBrowserSleepTabs
+        browserMemoryLimitGB = config.browser?.memoryLimitGB.map {
+            min(max($0, Self.browserMemoryLimitRange.lowerBound), Self.browserMemoryLimitRange.upperBound)
+        }
         issuePrompt = config.sessions?.issuePrompt ?? IssuePrompt.defaultTemplate
         panels = config.panels?.byName ?? [:]
         lowSpaceGB = config.disk?.lowSpace

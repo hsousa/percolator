@@ -30,7 +30,18 @@ import Testing
         #expect(loaded.config.maxLiveChildren == 7, "the rest of the layer applies")
     }
 
-    /// #1666: the table's one live key.
+    /// #1675: unset = Automatic, 0 = no limit.
+    @Test(arguments: [("0", 0, 0), ("6", 6, 0), ("-5", 0, 0), ("1000", 256, 0), ("null", nil, 0), ("\"8\"", nil, 1), ("true", nil, 1), ("2.5", nil, 1)]
+        as [(String, Int?, Int)])
+    func memoryLimitIsAClampedWholeNumber(_ value: String, limit: Int?, issues: Int) throws {
+        try Data(#"{"browser":{"memoryLimitGB":\#(value),"sleepTabs":false}}"#.utf8).write(to: paths.configFile)
+        let loaded = ConfigLoader(paths: paths).load(repositoryRoot: nil)
+        #expect(loaded.config.browserMemoryLimitGB == limit)
+        #expect(!loaded.config.browserSleepTabs, "the rest of the table applies")
+        #expect(loaded.issues.map(\.message) == Array(repeating: ConfigLoader.memoryLimitInvalid, count: issues))
+    }
+
+    /// #1666.
     @Test(arguments: [("true", true, 0), ("false", false, 0), ("null", true, 0), ("\"no\"", true, 1), ("1", true, 1)])
     func sleepTabsIsABoolAndOnByDefault(_ value: String, isOn: Bool, issues: Int) throws {
         try Data(#"{"browser":{"sleepTabs":\#(value)}}"#.utf8).write(to: paths.configFile)

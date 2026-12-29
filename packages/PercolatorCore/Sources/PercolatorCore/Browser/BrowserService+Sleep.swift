@@ -1,5 +1,8 @@
 import Foundation
+import os
 import PercolatorProtocol
+
+private let sleepLogger = Logger(subsystem: "dev.percolator.daemon", category: "browser-sleep")
 
 /// Hidden tabs sleep (#1666, ADR 0070): the host tab goes, the `BrowserTab` stays (`asleep`), and the next request that
 /// needs the page makes the host tab again with its history. A tab is put to sleep only when nobody uses it by every
@@ -9,6 +12,8 @@ extension BrowserService {
     struct Sleeping: Sendable {
         /// The host setting `browser.sleepTabs`, read per pass.
         var isOn: @Sendable () -> Bool
+        /// What the pages may use together (`BrowserSleepPolicy.memoryBudget`), read per pass; nil = no limit.
+        var memoryBudget: @Sendable () -> UInt64?
         var memory: any BrowserMemorySource
         var history: BrowserHistoryStore
     }
@@ -110,7 +115,7 @@ extension BrowserService {
             }
             let order = BrowserSleepPolicy.order(candidates, for: reason)
             if reason == .memory {
-                guard !order.isEmpty, await sleeping.memory.pageBytes() > BrowserSleepPolicy.memoryBudget else { continue }
+                guard !order.isEmpty, let budget = sleeping.memoryBudget(), await sleeping.memory.pageBytes() > budget else { continue }
             }
             for id in order {
                 if stopped || Task.isCancelled { return }
@@ -127,10 +132,11 @@ extension BrowserService {
 
     /// True once the tab sleeps.
     private func putToSleep(_ id: BrowserTabID, for reason: BrowserSleepPolicy.Reason) async -> Bool {
-        guard let client, let launch = hostLaunch,
+        guard let client, let sleeping, let launch = hostLaunch,
               let check = try? await client.sendToRunningHost(.sleepCheck(tab: id.local), launch: launch)?.result,
               check["input"] == "0", check["media"] == "0", check["post"] == "0" else { return false }
         let picture = try? await client.sendToRunningHost(.capture(tab: id.local, jpeg: true), launch: launch)
+        let bytes = await sleeping.memory.pageBytes()
         guard let info = await client.tabs.first(where: { $0.id == id.local }),
               // Everything may have changed meanwhile. Nothing is awaited between this and the tab's end (`forget`).
               let now = await candidate(id), BrowserSleepPolicy.maySleep(now, for: reason), hostLaunch == launch,
@@ -144,6 +150,12 @@ extension BrowserService {
             sleep.pictures.append((id, data))
             if sleep.pictures.count > BrowserSleepPolicy.maxPictures { sleep.pictures.removeFirst() }
         }
+        // Never the page's address or title: they are private.
+        sleepLogger.notice("""
+            tab \(id.local, privacy: .public) sleeps: \(String(describing: reason), privacy: .public), \
+            hidden \(now.hiddenFor.components.seconds, privacy: .public) s, \(self.loadedTabs, privacy: .public) loaded, \
+            pages \(bytes >> 20, privacy: .public) MB
+            """)
         await forget(id, destroy: true, asleep: page)
         return true
     }
@@ -162,6 +174,7 @@ extension BrowserService {
 
     /// The host makes the tab again: agents wait for its load (`pageLoaded`).
     func beganWaking(_ id: BrowserTabID) {
+        sleepLogger.notice("tab \(id.local, privacy: .public) wakes, \(self.loadedTabs, privacy: .public) loaded")
         sleep.waking[id]?.cancel()
         sleep.waking[id] = Task {
             guard (try? await self.clock.sleep(for: BrowserSleepPolicy.wakeLimit)) != nil else { return }

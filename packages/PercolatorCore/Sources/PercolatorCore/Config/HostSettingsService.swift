@@ -130,7 +130,8 @@ actor HostSettingsService {
             panelEvery: config.panelEvery.isEmpty ? nil : config.panelEvery,
             panelProps: config.panelProps.isEmpty ? nil : config.panelProps,
             simulatorsMuteDuringTests: config.simulatorsMuteDuringTests, issuePrompt: config.issuePrompt,
-            browserSleepTabs: config.browserSleepTabs
+            browserSleepTabs: config.browserSleepTabs, browserMemoryLimitGB: config.browserMemoryLimitGB,
+            browserMemoryLimitAutoGB: BrowserSleepPolicy.automaticMemoryLimitGB()
         )
     }
 
@@ -483,6 +484,12 @@ actor HostSettingsService {
             return .config(["browser", "sleepTabs"], .bool(value))
         case (HostSettingKey.browserSleepTabs, .unset):
             return .config(["browser", "sleepTabs"], nil)
+        case (HostSettingKey.browserMemoryLimitGB, .int(let limit)):
+            let range = ResolvedConfig.browserMemoryLimitRange
+            guard range.contains(limit) else { throw invalid("\(key) is \(range.lowerBound) (no limit)...\(range.upperBound)") }
+            return .config(["browser", "memoryLimitGB"], .int(limit))
+        case (HostSettingKey.browserMemoryLimitGB, .unset):
+            return .config(["browser", "memoryLimitGB"], nil)
         case (HostSettingKey.planApproval, .string(let mode)):
             guard PlanApproval(rawValue: mode) != nil else { throw invalid("\(key) is ask or allow") }
             return .config(["sessions", "planApproval"], .string(mode))
@@ -605,6 +612,7 @@ actor HostSettingsService {
         HostSettingKey.autoNameReferences, HostSettingKey.xcslotShims, HostSettingKey.xcslotCoresPerBuild, HostSettingKey.autoCompactAfter,
         HostSettingKey.idleCompaction, HostSettingKey.autoResumeOnLimit, HostSettingKey.planApproval, HostSettingKey.maxLiveChildren, HostSettingKey.agentModel,
         HostSettingKey.historyAccess, HostSettingKey.simulatorsMuteDuringTests, HostSettingKey.issuePrompt, HostSettingKey.browserSleepTabs,
+        HostSettingKey.browserMemoryLimitGB,
         HostSettingKey.browserPublicSites, HostSettingKey.hostName, HostSettingKey.keepAwake, HostSettingKey.xcslotSimIsolation,
         HostSettingKey.xcslotSimIdleShutdownMinutes, HostSettingKey.pushAwayAfterMinutes, HostSettingKey.pushLockCountsAsAway,
     ]).union(HostSettingKey.binaryPathProviders.map(HostSettingKey.binaryPath))

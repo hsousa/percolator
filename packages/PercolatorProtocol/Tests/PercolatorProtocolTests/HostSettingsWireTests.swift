@@ -105,6 +105,17 @@ import Testing
         #expect(!plain.contains("xcslotSimBootCap"))
     }
 
+    /// #1675.
+    @Test func browserMemoryLimitGolden() throws {
+        #expect(HostSettingKey.browserMemoryLimitGB == "browser.memoryLimitGB")
+        let settings = HostSettings(autoName: .init(enabled: false, model: []), xcslotShims: true, browserMemoryLimitGB: 0, browserMemoryLimitAutoGB: 8)
+        let text = String(decoding: try PercolatorJSON.encoder().encode(settings), as: UTF8.self)
+        #expect(text.contains(#""browserMemoryLimitGB":0"#) && text.contains(#""browserMemoryLimitAutoGB":8"#))
+        #expect(try decode(HostSettings.self, text) == settings)
+        let malformed = try decode(HostSettings.self, #"{"browserMemoryLimitGB":"4","browserMemoryLimitAutoGB":true}"#)
+        #expect(malformed.browserMemoryLimitGB == nil && malformed.browserMemoryLimitAutoGB == nil)
+    }
+
     @Test(arguments: [#"{"xcslotShims":true}"#, #"{"xcslotSimBootCap":"4","xcslotSimBootCapAuto":true}"#])
     func simBootCapMissingOrMalformedIsNil(_ text: String) throws {
         let settings = try decode(HostSettings.self, text)

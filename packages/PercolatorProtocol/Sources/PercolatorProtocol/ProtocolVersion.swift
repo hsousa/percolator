@@ -419,7 +419,9 @@ public enum ProtocolVersion {
     ///      `browser.sleepTabs` as `HostSettingKey` and `HostSettings.browserSleepTabs` (optional)
     /// 255: sections in a panel's detail (#1661): `PanelDetail.sections` (`PanelDetailSection` of `PanelDetailEntry`), optional,
     ///      malformed reads nil (an older app shows the detail without them)
-    public static let current = 255
+    /// 256: the memory limit of sleeping browser tabs (#1675): `browser.memoryLimitGB` as `HostSettingKey`,
+    ///      `HostSettings.browserMemoryLimitGB` and `browserMemoryLimitAutoGB` (optional)
+    public static let current = 256
     /// The first version whose hidden browser tabs sleep (#1666).
     public static let browserSleep = 254
     /// The first version whose simulator tabs take notes (#1648).

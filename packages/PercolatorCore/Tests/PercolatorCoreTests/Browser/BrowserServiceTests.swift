@@ -617,7 +617,7 @@ import PercolatorProtocol
         try await withRig { rig in
             try await rig.service.reload(rig.target, origin: .agent)
             #expect(await rig.tabNow()?.agentActive == true)
-            try await rig.service.input(BrowserInputParams(tabID: rig.tab, args: ["type": "mouse", "phase": "move", "x": "1", "y": "1"]))
+            try await rig.service.input(BrowserInputParams(tabID: rig.tab, args: ["type": "mouse", "phase": "down", "x": "1", "y": "1"]))
             #expect(await rig.tabNow()?.agentActive == false)
             let backsBefore = rig.fake.requests(op: BrowserHostOp.back).count
             await expectCode(.browserTaken) { try await rig.service.back(rig.target, origin: .agent) }
@@ -637,7 +637,7 @@ import PercolatorProtocol
             let service = rig.service, target = rig.target
             let agentOp = Task { try await service.reload(target, origin: .agent) }
             #expect(await rig.until { rig.fake.requests(op: BrowserHostOp.reload).count == 2 })
-            try await service.input(BrowserInputParams(tabID: rig.tab, args: ["type": "mouse", "phase": "move", "x": "1", "y": "1"]))
+            try await service.input(BrowserInputParams(tabID: rig.tab, args: ["type": "mouse", "phase": "down", "x": "1", "y": "1"]))
             #expect(await rig.tabNow()?.agentActive == false)
             rig.fake.unhang(BrowserHostOp.reload)
             rig.answer(BrowserHostOp.reload)

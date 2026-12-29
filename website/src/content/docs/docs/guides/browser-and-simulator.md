@@ -119,7 +119,7 @@ A browser tab of a session on another Mac, or on your iPhone, is a video of the 
 
 ### Agents and the browser
 
-Agents drive the same browser tabs you see. They can open a page, click, type, scroll, press keys, take screenshots and read the page, and wait for it to load. You watch it happen in the tab, and you can take over at any time.
+Agents drive the same browser tabs you see. They can open a page, click, type, scroll, press keys, take screenshots and read the page, and wait for it to load. You watch it happen in the tab, and you can take over at any time: click, type or scroll in the page. Moving the pointer over the page doesn't interrupt the agent.
 
 Agents open any site, including `localhost`, local network and tailnet pages, without asking you to approve it.
 

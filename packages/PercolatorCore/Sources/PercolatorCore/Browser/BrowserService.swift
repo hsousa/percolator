@@ -5,7 +5,7 @@ internal import PercolatorStore
 /// The daemon's browser (#319): drives the browser host (`BrowserHostClient`) for sessions' tabs and keeps their live
 /// state on the store (never saved). Host tabs (id = `BrowserTabID.local`) are made lazily by a tab's first request and
 /// destroyed when the tab leaves its session (layout close), its session is archived or removed. Agent requests
-/// (`origin: .agent`, tool connections) set `agentActive`; a person's request (not geometry or zoom) on a tab an agent
+/// (`origin: .agent`, tool connections) set `agentActive`; a person's request (not geometry, zoom or a hover) on a tab an agent
 /// drives takes it over: the
 /// agent's next request fails `browserTaken` once (re-read the page, then retry). No host app: every request is
 /// `browserUnavailable`. Native UI (#344): local viewers attach per connection; while one views a tab its host tab sends
@@ -370,8 +370,9 @@ actor BrowserService {
             return
         }
         let request = BrowserHostRequest.input(tab: params.tabID.local, input)
-        // Focus follows the viewer's key window (#323), a modifier alone (#373): no person driving the page, the agent
-        // keeps the tab.
+        if origin == .person, input.isHover, await agentIsWorking(on: params.tabID) { return }
+        // Focus follows the viewer's key window (#323), a modifier alone (#373), a hover (#1678): no person driving the
+        // page, the agent keeps the tab.
         try await perform(params.tabID, origin: origin, takesOver: input.takesOver, needsHostTab: true) { client, _ in
             try await client.send(request)
         }
@@ -390,7 +391,7 @@ actor BrowserService {
 
     /// Remote viewer input (#317): validated (`BrowserRemoteInput.validated`), sent as `remoteinput` (person origin: the
     /// host never flips the tab's origin); copy/cut return the selection. Takes the tab over like a local person's input,
-    /// except copy (reads only). Needs the host tab (`invalidRequest` "isn't loaded yet"). To the inspector surface (#416):
+    /// except copy (reads only) and a hover. Needs the host tab (`invalidRequest` "isn't loaded yet"). To the inspector surface (#416):
     /// never a takeover, needs the open inspector. `origin: .agent` as `input`'s.
     func remoteInput(
         _ tab: BrowserTabID, _ input: BrowserRemoteInput, surface: BrowserSurface? = nil, origin: BrowserNavigationOrigin = .person
@@ -401,6 +402,7 @@ actor BrowserService {
         if surface == .inspector {
             reply = try await performSurface(tab) { .remoteInput(tab: $0, checked) }
         } else {
+            if origin == .person, checked.isHover, await agentIsWorking(on: tab) { return nil }
             let request = BrowserHostRequest.remoteInput(tab: tab.local, checked)
             reply = try await perform(tab, origin: origin, takesOver: checked.takesOver, needsHostTab: true) { client, _ in
                 try await client.send(request)
@@ -601,7 +603,7 @@ actor BrowserService {
 
     /// Control check, lazy create, `body` (with `created` = this call made the host tab), then `agentActive`.
     /// - Parameters:
-    ///   - takesOver: A person's op on a tab the agent drives takes it over (false: geometry, zoom).
+    ///   - takesOver: A person's op on a tab the agent drives takes it over (false: geometry, zoom, a hover).
     ///   - needsHostTab: Refused (`invalidRequest`) while the tab has no host tab (input, zoom: nothing to act on yet).
     @discardableResult
     func perform(
@@ -634,6 +636,14 @@ actor BrowserService {
             await store.setBrowserLive(id) { $0.agentActive = true }
         }
         return reply
+    }
+
+    /// An agent drives the tab and one in its session has a turn running: the person's hover is dropped, so it opens no menu
+    /// under the agent (#1678). `agentActive` alone outlasts the agent's turn, when the page's hover effects should work.
+    private func agentIsWorking(on id: BrowserTabID) async -> Bool {
+        guard let session = await store.session(containingBrowserTab: id),
+              session.browserTabs?.first(where: { $0.id == id })?.agentActive == true else { return false }
+        return session.agents.contains { $0.turn == .running }
     }
 
     private func takeOverIfAgentDrives(_ id: BrowserTabID) async {

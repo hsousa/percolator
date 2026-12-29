@@ -1,0 +1,1 @@
+INTERNAL: Hovering a page no longer takes it over from the agent. (#1678)

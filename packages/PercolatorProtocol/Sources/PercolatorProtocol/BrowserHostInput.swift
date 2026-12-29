@@ -53,11 +53,18 @@ public enum BrowserHostInput: Sendable, Equatable {
         return false
     }
 
-    /// The person driving the page (takes a tab over from the agent): everything but focus and a modifier key alone
-    /// (⌘ on the way to ⌘Tab, a Caps Lock toggle, the ups before a blur; #373).
+    /// The pointer passing over the page, no button held (#1678).
+    public var isHover: Bool {
+        if case .mouse(let mouse) = self { return mouse.phase == .move }
+        return false
+    }
+
+    /// The person driving the page (takes a tab over from the agent): everything but focus, a hover (#1678) and a modifier
+    /// key alone (⌘ on the way to ⌘Tab, a Caps Lock toggle, the ups before a blur; #373).
     public var takesOver: Bool {
         switch self {
         case .focus: false
+        case .mouse: !isHover
         case .key(let key): BrowserHostInput.modifierBit(key.code) == nil
         default: true
         }

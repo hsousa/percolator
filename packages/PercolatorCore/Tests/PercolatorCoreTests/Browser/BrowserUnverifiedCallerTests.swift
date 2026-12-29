@@ -26,6 +26,7 @@ import PercolatorProtocol
     }
 
     static let move = ["type": "mouse", "phase": "move", "x": "1", "y": "1"]
+    static let click = ["type": "mouse", "phase": "down", "x": "1", "y": "1"]
 
     /// #1240: no prompt in front of any of them, private addresses included.
     @Test func navigationOpenAndViewingGoStraightThrough() async throws {
@@ -46,7 +47,7 @@ import PercolatorProtocol
             let connection = UUID()
             #expect(await rig.unverified(.browserNavigate(BrowserNavigateParams(tabID: rig.tab, url: "https://a.test/x")), connection: connection) == .accepted)
             #expect(await rig.f.store.session(rig.session.id)?.browserTabs?.first?.agentActive == true, "agent origin")
-            #expect(await rig.person(.browserInput(BrowserInputParams(tabID: rig.tab, args: Self.move))) == .accepted)
+            #expect(await rig.person(.browserInput(BrowserInputParams(tabID: rig.tab, args: Self.click))) == .accepted)
             #expect(code(await rig.unverified(.browserInput(BrowserInputParams(tabID: rig.tab, args: Self.move)), connection: connection)) == .browserTaken)
         }
     }

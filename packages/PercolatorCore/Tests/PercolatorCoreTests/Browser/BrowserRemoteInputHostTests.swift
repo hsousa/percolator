@@ -55,6 +55,18 @@ import PercolatorProtocol
             == ["type": "key", "phase": "down", "vk": "16", "code": "ShiftRight", "key": "Shift", "text": "", "mods": "1", "commands": ""])
     }
 
+    /// #1678: a move with no button is a hover and drives nothing; with a button held it is a drag.
+    @Test func aHoverDoesNotTakeOver() {
+        func mouse(_ type: BrowserRemoteInput.MouseType, _ button: BrowserRemoteInput.Button) -> BrowserRemoteInput {
+            .mouse(.init(type: type, button: button, x: 0.5, y: 0.5, clicks: 0, modifiers: 0))
+        }
+        #expect(mouse(.move, .none).isHover && !mouse(.move, .none).takesOver)
+        for input in [mouse(.move, .left), mouse(.down, .left), mouse(.up, .left),
+                      .wheel(.init(x: 0.5, y: 0.5, dx: 0, dy: 1, modifiers: 0))] {
+            #expect(!input.isHover && input.takesOver, "\(input)")
+        }
+    }
+
     /// Copy reads; a modifier key alone (#545, as `BrowserHostInput.takesOver` for the local view) leaves the agent driving.
     @Test func copyAndModifierKeysDontTakeOver() {
         #expect(!BrowserRemoteInput.copy.takesOver && BrowserRemoteInput.cut.takesOver && BrowserRemoteInput.text("a").takesOver)

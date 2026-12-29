@@ -21,6 +21,18 @@ struct BrowserModifierKeyWireTests {
         }
     }
 
+    /// #1678: a hover drives nothing; a button held (drag), a scroll and a pinch do.
+    @Test func aHoverDoesNotTakeOver() throws {
+        let hover = BrowserHostInput.mouse(try .init(phase: .move, x: 1, y: 1))
+        #expect(hover.isHover && !hover.takesOver)
+        for input in [BrowserHostInput.mouse(try .init(phase: .down, x: 1, y: 1)), .mouse(try .init(phase: .drag, x: 1, y: 1)),
+                      .mouse(try .init(phase: .up, x: 1, y: 1)), .scroll(try .init(x: 1, y: 1, dx: 0, dy: 1)),
+                      .magnify(try .init(x: 1, y: 1, magnification: 0.1, phase: .change))] {
+            #expect(!input.isHover && input.takesOver, "\(input)")
+        }
+        #expect(!BrowserHostInput.focus(true).isHover)
+    }
+
     @Test func takesOverExceptFocusAndModifierKeys() throws {
         #expect(!BrowserHostInput.focus(true).takesOver)
         #expect(!BrowserHostInput.key(try .init(down: true, code: 0x3B, mods: 2)).takesOver)

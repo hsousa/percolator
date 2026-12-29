@@ -37,11 +37,18 @@ extension BrowserRemoteInput {
         }
     }
 
+    /// = `BrowserHostInput.isHover` (#1678): a move with a button held is a drag.
+    var isHover: Bool {
+        if case .mouse(let mouse) = self { return mouse.type == .move && mouse.button == .none }
+        return false
+    }
+
     /// Driving the page takes it over from the agent like a local person's input; copy only reads the selection, a
-    /// modifier key alone (#545, = `BrowserHostInput.takesOver`) drives nothing.
+    /// hover or a modifier key alone (#545, = `BrowserHostInput.takesOver`) drives nothing.
     var takesOver: Bool {
         switch self {
         case .copy: false
+        case .mouse: !isHover
         case .key(let key): !key.isModifier
         default: true
         }

@@ -14,6 +14,8 @@ final class FakeSimulatorNotesSource: SimulatorNotesSource {
     @ObservationIgnored var treeError: (any Error)?
     @ObservationIgnored var stored: [PromptNote] = []
     @ObservationIgnored private(set) var reads: [String] = []
+    /// How often the notes were listed.
+    @ObservationIgnored private(set) var lists = 0
     @ObservationIgnored private(set) var adds: [SimulatorNoteAddParams] = []
     @ObservationIgnored private(set) var calls: [String] = []
     @ObservationIgnored private var streams: [AsyncStream<SimulatorNotes>.Continuation] = []
@@ -39,7 +41,8 @@ final class FakeSimulatorNotesSource: SimulatorNotesSource {
     }
 
     func simulatorNotes(of target: SimulatorNotesTarget) async throws -> SimulatorNotes {
-        SimulatorNotes(sessionID: target.sessionID, tabID: target.tabID, notes: stored)
+        lists += 1
+        return SimulatorNotes(sessionID: target.sessionID, tabID: target.tabID, notes: stored)
     }
 
     func addSimulatorNote(_ params: SimulatorNoteAddParams) async throws -> PromptNote {
@@ -98,7 +101,9 @@ final class FakeSimulatorNotesSource: SimulatorNotesSource {
         let model = TabNotesModel(key: SimulatorTabKey(session: session.id, tab: Self.tab), source: source, clock: clock)
         model.activate()
         model.setShown(true)
-        #expect(await waitFor { !source.reads.isEmpty && model.notes.count == stored.count })
+        // The list's answer asks for another look: settled is once it came and the model pauses, not after the first look.
+        #expect(await waitFor { source.lists == 1 && clock.sleeperCount == 1 })
+        #expect(!source.reads.isEmpty && model.notes.count == stored.count)
         return Rig(model: model, source: source, clock: clock)
     }
 

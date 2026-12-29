@@ -341,8 +341,8 @@ import Testing
         #expect(PrintedTree.action(row, verb: "open.url")?["url"] == .string("https://github.com/me/app/issues/42"))
         let start = try #require(PrintedTree.action(row, verb: "session.create"))
         #expect(start["remote"] == .string("https://github.com/me/app"))
-        #expect(start["prompt"] == .string("Work on me/app#42: Login fails on iPad\nhttps://github.com/me/app/issues/42"))
-        #expect(start["autoName"] == .bool(true))
+        #expect(start["prompt"] == .string("Work on #42: Login fails on iPad\nhttps://github.com/me/app/issues/42"))
+        #expect(start["autoName"] == nil, "the project's setting decides")
         #expect(PrintedTree.action(row, verb: "agent.prompt")?["text"]?.stringValue?.contains("https://github.com/me/app/issues/42") == true)
         #expect(PrintedTree.action(row, verb: "composer.insert")?["text"] == .string("me/app#42 https://github.com/me/app/issues/42"))
     }
@@ -659,7 +659,7 @@ import Testing
         let detail = try #require(PrintedTree.rows(other).first?["detail"])
         #expect(detail["text"] == .string("Tapping Sign In does nothing."))
         #expect(PrintedTree.action(detail, verb: "session.create")?["prompt"]
-            == .string("Work on me/app#42: Login fails on iPad\nhttps://github.com/me/app/issues/42"))
+            == .string("Work on #42: Login fails on iPad\nhttps://github.com/me/app/issues/42"))
         #expect(PrintedTree.action(detail, verb: "agent.prompt")?["text"]?.stringValue?.hasPrefix("Look at GitHub issue") == true)
     }
 

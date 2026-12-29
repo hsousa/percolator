@@ -449,7 +449,7 @@ final class AppModel {
                 kinds: { settings.kinds })
             if let systemNotifications { scope.notifications.useCenter(systemNotifications) }
             followProviders(of: scope)
-            scope.store.setVisibleSessions(onScreen.sessions(on: ref))
+            onScreen.report(to: scope.store, on: ref)
             remoteScopes[connection.ref] = scope
             if hasStarted { scope.start() }
             activityMonitor?.adopt(scope.store)
@@ -735,10 +735,10 @@ final class AppModel {
     }
 
     /// A window reports the host and session it shows while it is on screen (not minimized, hidden or fully covered);
-    /// nil otherwise. Every host's store gets the sessions shown on it.
-    func setOnScreen(_ window: UUID, _ shown: HostSession?) {
-        onScreen.set(window, shown)
-        for scope in scopes { scope.store.setVisibleSessions(onScreen.sessions(on: scope.connection.ref)) }
+    /// nil otherwise. Every host's store gets the sessions and panel tabs shown on it.
+    func setOnScreen(_ window: UUID, _ shown: HostSession?, panelTabs: Set<PanelTabID> = []) {
+        onScreen.set(window, shown, panelTabs: panelTabs)
+        for scope in scopes { onScreen.report(to: scope.store, on: scope.connection.ref) }
     }
 
     /// The last `setViewing`'s re-read of every host (tests await it to see every host settled).

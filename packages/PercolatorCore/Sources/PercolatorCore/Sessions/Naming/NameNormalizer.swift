@@ -161,7 +161,17 @@ enum NameNormalizer {
     /// What a placeholder shows besides the label: the prompt without its reference and leading command, nothing when
     /// the rest is the person's instructions to the agent (#835: `/ptr:issue 596. Proceed…` is `Issue #596`).
     private static func placeholderRest(prompt: String, match: ReferenceMatch) -> String {
-        commandInstructions(prompt: prompt, match: match) != nil ? "" : withoutLeadingCommand(match.remainder)
+        if commandInstructions(prompt: prompt, match: match) != nil { return "" }
+        return issueTitle(prompt: prompt, id: match.id) ?? withoutLeadingCommand(match.remainder)
+    }
+
+    /// The issue's title in a prompt that asks for it by number and title (`Work on #42: Login fails`, what
+    /// `IssuePrompt` writes): the words after `#id:`, when only `requestWords` come before it. Nil for anything else.
+    private static func issueTitle(prompt: String, id: String) -> String? {
+        let prompt = withoutAttachmentTokens(prompt)
+        guard let reference = prompt.range(of: "#\(id):"), isOnlyRequest(prompt[..<reference.lowerBound]) else { return nil }
+        let title = prompt[reference.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? nil : title
     }
 
     /// For a prompt whose built-in reference is its leading command's argument (`/ptr:issue 596`, `/cmd #596, then …`),

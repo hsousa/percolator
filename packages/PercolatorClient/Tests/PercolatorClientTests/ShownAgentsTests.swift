@@ -18,4 +18,17 @@ import Testing
         session.layout = layout
         #expect(shown(SurfaceSelection(main: .agent(first), side: .agent(second))) == [first])
     }
+
+    @Test func theSelectedPanelTabsOfTheOpenRegionsShow() {
+        var session = Fixtures.session("s", in: Fixtures.project())
+        let one = PanelTabID(host: Fixtures.host, local: "1"), two = PanelTabID(host: Fixtures.host, local: "2")
+        var layout = SessionLayout(main: [.panel(one)], side: [.panel(two), .diff], sideCollapsed: false)
+        session.layout = layout
+        func shown(_ selection: SurfaceSelection) -> Set<PanelTabID> { session.shownPanelTabs(selection: selection) }
+        #expect(shown(SurfaceSelection(main: .panel(one), side: .panel(two))) == [one, two])
+        #expect(shown(SurfaceSelection(main: .panel(one), side: .diff)) == [one])
+        layout.sideCollapsed = true
+        session.layout = layout
+        #expect(shown(SurfaceSelection(main: .panel(one), side: .panel(two))) == [one])
+    }
 }

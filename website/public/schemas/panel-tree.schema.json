@@ -1387,7 +1387,7 @@
       },
       "properties" : {
         "autoName" : {
-          "description" : "Name it from the prompt (default for a prompt alone).",
+          "description" : "Name it from the prompt. Unset: the project's setting, for a prompt without a name or branch.",
           "type" : "boolean"
         },
         "branch" : {

@@ -43,4 +43,17 @@ import Testing
         #expect(viewing.sessions(on: .local).isEmpty)
         #expect(viewing.sessions(on: studio) == [Self.id])
     }
+
+    @Test func windowsAnswerThePanelTabsTheyShowPerHost() {
+        let viewing = ViewingWindows()
+        let studio = HostRef.remote("h-studio")
+        let (one, two) = (PanelTabID(host: Self.id.host, local: "1"), PanelTabID(host: Self.id.host, local: "2"))
+        let window = UUID()
+        viewing.set(window, HostSession(host: .local, session: Self.id), panelTabs: [one])
+        viewing.set(UUID(), HostSession(host: .local, session: Self.otherID), panelTabs: [two])
+        #expect(viewing.panelTabs(on: .local) == [one, two])
+        #expect(viewing.panelTabs(on: studio).isEmpty)
+        viewing.set(window, nil)
+        #expect(viewing.panelTabs(on: .local) == [two])
+    }
 }

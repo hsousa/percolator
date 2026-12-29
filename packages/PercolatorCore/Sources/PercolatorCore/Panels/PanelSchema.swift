@@ -373,7 +373,7 @@ enum PanelSchema {
                 "provider": string("The agent, e.g. claude or codex.", example: "codex"),
                 "issue": string(
                     "The address of the issue it is about, whatever the prompt says.", example: "https://github.com/me/app/issues/42"),
-                "autoName": boolean("Name it from the prompt (default for a prompt alone)."),
+                "autoName": boolean("Name it from the prompt. Unset: the project's setting, for a prompt without a name or branch."),
             ]
             extra["not"] = ["required": ["project", "remote"]]
         case .sessionOpen:

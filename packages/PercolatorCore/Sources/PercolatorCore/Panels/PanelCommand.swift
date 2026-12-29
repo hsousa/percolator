@@ -232,11 +232,14 @@ struct PanelSessionCreate: Equatable, Sendable {
     var issue: String?
 
     /// The create in `project`: a new worktree on `branch` (or the daemon's own name), the root, or the project's default.
-    /// The name is `name`, else `branch`, else the first line of the prompt, else "Panel session" (`autoName` renames it
-    /// from the prompt).
+    /// The name is `name`, else the daemon's own from the prompt (sent empty: `createSession` never auto-names a session
+    /// that comes with a name), else `branch`, else the first line of the prompt, else "Panel session". `autoName` unset is
+    /// the project's setting, except with a `branch`, which then names the session.
     func params(in project: ProjectID, workItem: WorkItem? = nil) -> SessionCreateParams {
-        let firstLine = prompt?.split(whereSeparator: \.isNewline).first.map { String($0.prefix(80)) }
-        let title = name ?? branch ?? firstLine ?? "Panel session"
+        let firstLine = prompt?.trimmingCharacters(in: .whitespacesAndNewlines).split(whereSeparator: \.isNewline).first
+            .map { String($0.prefix(80)) }
+        let namedFromPrompt = firstLine != nil && autoName ?? (branch == nil)
+        let title = name ?? (namedFromPrompt ? "" : branch ?? firstLine ?? "Panel session")
         let workspace: WorkspaceRequest? = switch worktree {
         case false?: .root
         case true?: .newWorktree(branch: branch, baseRef: nil)
@@ -244,6 +247,6 @@ struct PanelSessionCreate: Equatable, Sendable {
         }
         return SessionCreateParams(
             projectID: project, name: title, workspace: workspace, prompt: prompt,
-            autoName: autoName ?? (name == nil && branch == nil && prompt != nil ? true : nil), provider: provider, workItem: workItem)
+            autoName: autoName, provider: provider, workItem: workItem)
     }
 }

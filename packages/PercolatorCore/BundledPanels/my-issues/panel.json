@@ -9,7 +9,7 @@
   "refresh": { "every": 300, "hidden": "backoff" },
   "props": {
     "prompt": {
-      "default": "Work on {repo}#{n}: {title}\n{url}",
+      "default": "Work on #{n}: {title}\n{url}",
       "kind": "textarea",
       "label": "Start Session prompt",
       "help": "{n}, {repo}, {title} and {url} are replaced. Empty uses the default."

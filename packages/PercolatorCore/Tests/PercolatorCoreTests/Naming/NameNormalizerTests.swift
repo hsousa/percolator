@@ -317,6 +317,16 @@ import Testing
         #expect(NameNormalizer.placeholderBranchSlug(prompt: "🔥🔥", match: nil) == "session")
     }
 
+    @Test(arguments: [
+        ("Work on #42: Login fails on iPad\nhttps://github.com/me/app/issues/42", "Login fails on iPad (#42)", "42-login-fails-on-ipad"),
+        ("#42: Login fails", "Login fails (#42)", "42-login-fails"),
+    ])
+    func placeholderOfAnIssuePromptIsTheIssueTitle(prompt: String, name: String, slug: String) throws {
+        let m = try #require(ReferenceMatcher.match(prompt, references: ResolvedAutoName.builtInReferences))
+        #expect(NameNormalizer.placeholderName(prompt: prompt, match: m) == name)
+        #expect(NameNormalizer.placeholderBranchSlug(prompt: prompt, match: m) == slug)
+    }
+
     @Test func placeholderBranchSlugIsBoundedAndWithoutTheEllipsis() {
         let slug = NameNormalizer.placeholderBranchSlug(prompt: "one two three four five six seven eight nine ten", match: nil)
         #expect(slug == "one-two-three-four-five-six")

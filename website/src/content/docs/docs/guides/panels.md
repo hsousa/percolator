@@ -76,7 +76,7 @@ Opening the tab, or going back to a list you looked at a while ago, shows the is
 and brings them up to date a moment later. The tab also refreshes every five minutes while shown. When a refresh fails,
 such as without a network, the list stays and a line above it says why.
 
-**Start Session** starts with `Work on owner/repo#42: <title>` and the issue's link; **Ask Agent** asks the agent to
+**Start Session** starts with `Work on #42: <title>` and the issue's link; **Ask Agent** asks the agent to
 look at the issue. Change both prompts in **Settings > Panels > My issues**, under Props; `{n}`, `{repo}`, `{title}` and
 `{url}` are replaced. The text filter narrows the list as you type, matching any part of a word in the title, number,
 repository, author or labels.

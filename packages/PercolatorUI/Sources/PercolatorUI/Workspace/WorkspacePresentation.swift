@@ -245,6 +245,11 @@ public struct WorkspacePresentation: Equatable, Sendable {
         Set(shown.compactMap { if case .agent(let id) = $0 { id } else { nil } })
     }
 
+    /// The panel tabs on screen (`DaemonStore.setVisiblePanelTabs`).
+    public var shownPanelTabs: Set<PanelTabID> {
+        Set(shown.compactMap { if case .panel(let id) = $0 { id } else { nil } })
+    }
+
     /// The one tab on screen whose surface answers the keyboard (an agent's pending-request shortcuts): the focused tab
     /// while shown, else the one pane's or the split's left.
     public func holdsSurfaceFocus(_ surface: Surface) -> Bool {

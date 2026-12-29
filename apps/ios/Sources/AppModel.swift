@@ -127,10 +127,10 @@ final class AppModel {
     }
 
     /// A scene reports the host, session and agents' tabs it shows while it is in the foreground (nil otherwise, or once
-    /// gone); every host's store gets the sessions shown on it (sent again by the store on each reconnect).
-    func setShown(_ scene: UUID, _ session: HostSession?, agents: Set<AgentID> = [], hosts: HostsStore) {
-        shown.set(scene, session, agents: agents)
-        for host in hosts.hosts { host.store.setVisibleSessions(shown.sessions(on: host.ref)) }
+    /// gone); every host's store gets the sessions and panel tabs shown on it (sent again by the store on each reconnect).
+    func setShown(_ scene: UUID, _ session: HostSession?, agents: Set<AgentID> = [], panelTabs: Set<PanelTabID> = [], hosts: HostsStore) {
+        shown.set(scene, session, agents: agents, panelTabs: panelTabs)
+        for host in hosts.hosts { shown.report(to: host.store, on: host.ref) }
     }
 
     /// The app's aggregate scene phase: background keeps connected links (each host hears `background`) and parks the

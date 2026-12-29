@@ -143,7 +143,7 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   `hidden`/`every`, each on its own. An interval override is whole seconds, 10 ... 86400 (a hand-edited one is
   clamped). A change re-plans open tabs from their last run.
 - Shown = some connection lists the tab in `session.visible` `panelTabIDs` (`SessionVisibility`; dropped when the
-  connection ends). Clients that send none: every tab is hidden.
+  connection ends). Clients that send none: every tab is hidden. Both apps report through `ViewingWindows.report`.
 - `PanelRefreshScheduler` (injected clock): after each run (any outcome; a failure keeps the tree and the timer), the
   next timer is the interval when shown or `always`; hidden `backoff` doubles it per timer run up to 30 min (an
   interval above that stays); `paused` or no interval: none. Watched paths and session events are coalesced over 1 s;
@@ -237,7 +237,7 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   (`project` id, else `remote` resolved among the panel host's projects only, else the panel's project; `name`,
   `prompt`, `worktree` (unset: a worktree with `branch`, else the project's default workspace; false with a `branch` is
   refused), `branch`, `provider`, `issue` (an address `WorkItemRecognizer` makes the session's work item, before the prompt's;
-  any other is refused before a pick), `autoName` default true for a prompt alone; no settings; an existing branch is reused:
+  any other is refused before a pick), `autoName` unset = the project's setting for a prompt without `name`/`branch`, sent with an empty name (a name turns auto-naming off); no settings; an existing branch is reused:
   its live session is shown, else a worktree checks it out), `session.open` (`session`, else `branch`: its most recently
   active live session, else a new worktree on it, made when missing), `open.url` (http(s) only; a browser tab under the
   agent gate: the program chose the URL), `open.file` (`path`, `line`, `column` 1-based, column needs line;

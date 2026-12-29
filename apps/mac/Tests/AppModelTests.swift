@@ -100,6 +100,20 @@ import Testing
         #expect(try #require(model.scope(for: attic.ref)).store.visibleSessions == [Self.id])
     }
 
+    /// Without this the daemon takes every panel tab for hidden: its events only mark it stale and its timer backs off.
+    @Test func onScreenWindowsSetEachHostsVisiblePanelTabs() throws {
+        let hosts = HostScopeFixtures.hosts()
+        let studio = try hosts.addHost(name: "Studio", url: HostScopeFixtures.url("studio"))
+        let model = AppModel(options: HostScopeFixtures.options(), hosts: hosts)
+        let panel = PanelTabID(host: Self.id.host, local: "p")
+        let window = UUID()
+        model.setOnScreen(window, Self.here, panelTabs: [panel])
+        #expect(model.local.store.visiblePanelTabs == [panel])
+        #expect(try #require(model.scope(for: studio.ref)).store.visiblePanelTabs.isEmpty)
+        model.setOnScreen(window, nil)
+        #expect(model.local.store.visiblePanelTabs.isEmpty)
+    }
+
     // MARK: Host-aware selection and notifications (#158)
 
     @Test func aPendingSelectionCarriesItsRemoteHost() throws {

@@ -105,7 +105,7 @@ struct SessionWorkspace: View {
                     _ = try? await host.store.markSeen(session.id, agent: agent)
                 }
             }
-            .onChange(of: ShownAgentTabs(session: session.id, agents: presentation.shownAgents), initial: true) { _, shown in
+            .onChange(of: ShownAgentTabs(session: session.id, agents: presentation.shownAgents, panelTabs: presentation.shownPanelTabs), initial: true) { _, shown in
                 reportShown(shown)
             }
             // One subscription per store, never per session (the stream replays nothing: a resubscribe on each switch
@@ -474,10 +474,11 @@ struct SessionWorkspace: View {
     }
 }
 
-/// The agents' tabs one session shows on this scene.
+/// The agents' and panel tabs one session shows on this scene.
 struct ShownAgentTabs: Equatable {
     let session: SessionID
     let agents: Set<AgentID>
+    let panelTabs: Set<PanelTabID>
 }
 
 /// The split's divider (#1263): a 1 pt line through the bar, in a 44 pt hit area. A drag resizes live (memory) and stores

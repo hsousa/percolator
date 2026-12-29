@@ -378,6 +378,34 @@ import PercolatorProtocol
         #expect(await rig.f.allSessions().count == before)
     }
 
+    /// A prompt without a name goes to the namer, with the issue's reference: a name sent along would turn naming off.
+    @Test func sessionCreateWithAPromptAloneIsAutoNamed() async throws {
+        let prompt = "Work on #42: Login fails\nhttps://github.com/me/app/issues/42"
+        let (rig, tab) = try await opened { _ in
+            #"""
+            {"panelAPI":1,"body":{"kind":"detail","fields":[],"actions":[
+              {"title":"Start","action":{"verb":"session.create","worktree":false,"prompt":"Work on #42: Login fails\nhttps://github.com/me/app/issues/42"}}]}}
+            """#
+        }
+        defer { rig.f.temp.remove() }
+        let namer = RecordingNamer()
+        await rig.f.manager.setNamer(namer)
+        guard case .show(let made)? = try effect(await click(rig, tab, Self.verb("session.create", ["worktree": .bool(false), "prompt": .string(prompt)]))) else {
+            Issue.record("no session shown"); return
+        }
+        let start = try #require(await namer.starts.first)
+        #expect(start.session == made && start.prompt == prompt && start.label == "#42")
+        #expect(await rig.f.store.session(made)?.namePending == true)
+    }
+
+    private actor RecordingNamer: SessionNaming {
+        private(set) var starts: [(session: SessionID, prompt: String, label: String?)] = []
+        func start(session: SessionID, prompt: String, match: ReferenceMatch?, renameBranch: Bool) {
+            starts.append((session, prompt, match?.label))
+        }
+        func start(agent: AgentID, prompt: String) {}
+    }
+
     /// A host panel showing `tree(rig)`: for trees naming the rig's own ids.
     private func opened(_ tree: (Rig) -> String) async throws -> (Rig, PanelTab) {
         let rig = try await Rig.make()

@@ -1,0 +1,1 @@
+FIXED: Sessions started from My issues get a title and show on their issue right away. (#1674)

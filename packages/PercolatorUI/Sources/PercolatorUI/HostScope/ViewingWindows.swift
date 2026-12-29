@@ -15,6 +15,7 @@ public final class ViewingWindows {
         let session: HostSession
         /// nil: every agent of it.
         let agents: Set<AgentID>?
+        let panelTabs: Set<PanelTabID>
     }
 
     public init() {}
@@ -24,6 +25,17 @@ public final class ViewingWindows {
     /// What windows show on `host`.
     public func sessions(on host: HostRef) -> Set<SessionID> {
         Set(shownByWindow.values.filter { $0.session.host == host }.map(\.session.session))
+    }
+
+    /// The panel tabs windows show on `host`: only these refresh on time (#1418).
+    public func panelTabs(on host: HostRef) -> Set<PanelTabID> {
+        shownByWindow.values.filter { $0.session.host == host }.reduce(into: []) { $0.formUnion($1.panelTabs) }
+    }
+
+    /// Gives `store`, `host`'s, the sessions and panel tabs windows show on it (`session.visible`).
+    public func report(to store: DaemonStore, on host: HostRef) {
+        store.setVisibleSessions(sessions(on: host))
+        store.setVisiblePanelTabs(panelTabs(on: host))
     }
 
     /// What windows show on `host`, down to the agents whose tabs are on screen.
@@ -36,7 +48,7 @@ public final class ViewingWindows {
     }
 
     /// `shown` nil: the window shows nothing (any more), or is gone. `agents`: whose tabs it shows (nil: every agent).
-    public func set(_ window: UUID, _ shown: HostSession?, agents: Set<AgentID>? = nil) {
-        shownByWindow[window] = shown.map { Shown(session: $0, agents: agents) }
+    public func set(_ window: UUID, _ shown: HostSession?, agents: Set<AgentID>? = nil, panelTabs: Set<PanelTabID> = []) {
+        shownByWindow[window] = shown.map { Shown(session: $0, agents: agents, panelTabs: panelTabs) }
     }
 }

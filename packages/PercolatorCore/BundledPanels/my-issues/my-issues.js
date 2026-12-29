@@ -22,7 +22,7 @@ const LISTS_FILE = "lists.json";
 const LAST_FILE = "last-list"; // the list the last run showed, so a filter-only change is known
 const OWED_FILE = "refresh-owed"; // the old list shown last, until a refresh: the run that said so may have been cut short
 const INSTALL_URL = "https://cli.github.com/";
-const DEFAULT_PROMPT = "Work on {repo}#{n}: {title}\n{url}";
+const DEFAULT_PROMPT = "Work on #{n}: {title}\n{url}";
 const DEFAULT_ASK_PROMPT = "Look at GitHub issue {repo}#{n} ({title}): {url}";
 const VIEW_FIELDS = "assignees,author,body,createdAt,labels,milestone,number,state,title,updatedAt,url";
 const SEARCH_FIELDS = "author,commentsCount,createdAt,labels,number,repository,state,title,updatedAt,url";
@@ -823,7 +823,7 @@ function actions(issue, query) {
     session
       ? button("Show Session", "arrow.right.circle", { verb: "session.open", session })
       : button("Start Session", "plus.bubble", {
-        verb: "session.create", remote: `https://${HOST}/${issue.repo}`, prompt: fill(prompt, issue), autoName: true, issue: issue.url,
+        verb: "session.create", remote: `https://${HOST}/${issue.repo}`, prompt: fill(prompt, issue), issue: issue.url,
       }),
     button("Ask Agent", "bubble.left", { verb: "agent.prompt", text: fill(ask, issue) }),
     button("Insert Reference", "text.insert", { verb: "composer.insert", text: `${issue.repo}#${issue.number} ${issue.url}` }),

@@ -225,8 +225,8 @@ struct ShellView: View {
             contentHost = shown.replaces ? nil : shown.host
         }
         // Keyed on the hosts' stores too: a replaced store (new route, re-pairing) starts empty and needs the set again.
-        .onChange(of: ShownReport(session: shownSession, agents: shownSessionAgents, stores: hosts.hosts.map { ObjectIdentifier($0.store) }), initial: true) { _, report in
-            app.setShown(sceneID, report.session, agents: report.agents, hosts: hosts)
+        .onChange(of: shownReport, initial: true) { _, report in
+            app.setShown(sceneID, report.session, agents: report.agents, panelTabs: report.panelTabs, hosts: hosts)
         }
         .onChange(of: draftHostsKey) {
             newSessionDrafts.prune(draftHosts)
@@ -349,12 +349,20 @@ struct ShellView: View {
     private struct ShownReport: Equatable {
         let session: HostSession?
         let agents: Set<AgentID>
+        let panelTabs: Set<PanelTabID>
         let stores: [ObjectIdentifier]
     }
 
-    /// The agents' tabs shown of the shown session; none until its workspace said so.
-    private var shownSessionAgents: Set<AgentID> {
-        shownAgents.flatMap { $0.session == sessionIDOnScreen ? $0.agents : nil } ?? []
+    private var shownReport: ShownReport {
+        let tabs = shownSessionTabs
+        return ShownReport(
+            session: shownSession, agents: tabs?.agents ?? [], panelTabs: tabs?.panelTabs ?? [],
+            stores: hosts.hosts.map { ObjectIdentifier($0.store) })
+    }
+
+    /// The agents' and panel tabs shown of the shown session; nil until its workspace said so.
+    private var shownSessionTabs: ShownAgentTabs? {
+        shownAgents.flatMap { $0.session == sessionIDOnScreen ? $0 : nil }
     }
 
     /// The session this scene shows while it is in the foreground (#728): its git summary refreshes first.

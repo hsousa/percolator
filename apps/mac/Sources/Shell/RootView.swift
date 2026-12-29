@@ -464,6 +464,29 @@ private struct ViewedReporter: View {
     }
 }
 
+/// Reports what this window shows while it is on screen (`AppModel.setOnScreen`), panel tabs included. Its own view, as
+/// `ViewedReporter`: it reads the session, which every upsert of it wakes.
+private struct OnScreenReporter: View {
+    let app: AppModel
+    let scene: SceneModel
+    let host: HostScope
+    let onScreen: HostSession?
+
+    private struct Shown: Equatable {
+        let session: HostSession?
+        let panelTabs: Set<PanelTabID>
+    }
+
+    private var shown: Shown {
+        let session = onScreen.flatMap { host.store.session($0.session) }
+        return Shown(session: onScreen, panelTabs: session.map { $0.shownPanelTabs(selection: scene.selection(in: $0)) } ?? [])
+    }
+
+    var body: some View {
+        Color.clear.onChange(of: shown, initial: true) { _, shown in app.setOnScreen(scene.id, shown.session, panelTabs: shown.panelTabs) }
+    }
+}
+
 /// A session that gets selected (a click, a notification, a restore, a new session) is never left hidden inside a
 /// collapsed group: its group expands. Its own view: it reads the selected session, which every upsert of it wakes.
 private struct SelectionExpander: View {
@@ -607,7 +630,7 @@ private struct SceneSideEffects: View {
             }
             .onChange(of: app.detachedAddHostOpen) { consumePendingInvitation() }
             .background { ViewedReporter(app: app, scene: scene, host: host, viewed: viewed) }
-            .onChange(of: shownOnScreen, initial: true) { _, shown in app.setOnScreen(scene.id, shown) }
+            .background { OnScreenReporter(app: app, scene: scene, host: host, onScreen: shownOnScreen) }
             // Daemon reveals (#67): one-shot, every window showing the session selects the tab; focus, window order,
             // activation and the shown session never change (`SceneModel.reveal`).
             .task(id: RevealSource(host: host.ref, store: ObjectIdentifier(host.store))) {

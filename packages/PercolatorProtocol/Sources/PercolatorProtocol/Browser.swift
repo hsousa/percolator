@@ -152,7 +152,13 @@ public struct BrowserTabState: Codable, Hashable, Sendable {
 /// `browser.back`/`forward`/`reload`/`control` (#319).
 public struct BrowserTabTarget: Codable, Hashable, Sendable {
     public var tabID: BrowserTabID
-    public init(tabID: BrowserTabID) { self.tabID = tabID }
+    /// `browser.reload` only (257): load everything again, never from the cache.
+    public var ignoringCache: Bool?
+
+    public init(tabID: BrowserTabID, ignoringCache: Bool? = nil) {
+        self.tabID = tabID
+        self.ignoringCache = ignoringCache
+    }
 }
 
 /// `browser.navigate` (#319): load `url` (http/https) in the tab's browser host page.
@@ -290,6 +296,39 @@ public struct BrowserSleepPicture: Codable, Hashable, Sendable {
     public var data: Data?
 
     public init(data: Data?) { self.data = data }
+}
+
+/// `browser.find` (257): finds `text` in the tab's page, any case, and selects a match. The same text again goes to the next
+/// match (`back`: the previous one); empty ends the search. Answered `.browserFound`.
+public struct BrowserFindParams: Codable, Hashable, Sendable {
+    /// = the host's `kMaxFindText` (UTF-8 bytes).
+    public static let maxTextBytes = 1024
+
+    public var tabID: BrowserTabID
+    public var text: String
+    public var back: Bool?
+
+    /// Text past `maxTextBytes` is cut at a whole character.
+    public init(tabID: BrowserTabID, text: String, back: Bool? = nil) {
+        self.tabID = tabID
+        var bytes = 0
+        self.text = String(text.prefix { character in
+            bytes += character.utf8.count
+            return bytes <= Self.maxTextBytes
+        })
+        self.back = back
+    }
+}
+
+/// The matches in the page and the selected one, from 1 (0: none).
+public struct BrowserFound: Codable, Hashable, Sendable {
+    public var count: Int
+    public var active: Int
+
+    public init(count: Int, active: Int) {
+        self.count = count
+        self.active = active
+    }
 }
 
 /// A range in the focused editable's text (UTF-16 units) (#323).

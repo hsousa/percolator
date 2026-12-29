@@ -99,6 +99,35 @@ final class BrowserHostNativeUITests: PercolatorUITestCase {
         XCTAssertFalse(back.exists, "the menu closed")
     }
 
+    /// ⌘R, ⇧⌘R and ⌘F with the page holding the keys: the page doesn't use them, the app's menus do.
+    func testReloadAndFindShortcutsWorkFromThePage() async throws {
+        let server = try await server()
+        let surface = try await openSurface(server)
+        surface.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: 60, dy: 60)).click()
+        for (name, flags) in [("⌘R", XCUIElement.KeyModifierFlags.command), ("⇧⌘R", [.command, .shift])] {
+            let shown = count(server, "/e/shown/")
+            app.typeKey("r", modifierFlags: flags)
+            try await waitFor(server, "a reload by \(name)") { $0.filter { $0 == "/e/shown/" }.count > shown }
+        }
+        app.typeKey("f", modifierFlags: .command)
+        let field = element("browser-find-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "⌘F opens the find bar")
+        let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)
+        XCTAssertEqual(XCTWaiter().wait(for: [focused], timeout: 5), .completed, "its field has the keys")
+        app.typeText("click")
+        let status = element("browser-find-status")
+        let found = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@ OR label == %@", "1 of 1", "1 of 1"), object: status)
+        XCTAssertEqual(XCTWaiter().wait(for: [found], timeout: 10), .completed, "the page's match is counted")
+        let picture = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        picture.lifetime = .keepAlways
+        add(picture)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5), "Escape closes it")
+        let shown = count(server, "/e/shown/")
+        app.typeKey("r", modifierFlags: .command)
+        try await waitFor(server, "a reload after the bar closed") { $0.filter { $0 == "/e/shown/" }.count > shown }
+    }
+
     func testALocationRequestShowsTheAppsSheetAndDenyReachesThePage() async throws {
         let server = try await server()
         let surface = try await openSurface(server)

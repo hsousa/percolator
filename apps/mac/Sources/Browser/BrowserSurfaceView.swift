@@ -455,7 +455,7 @@ final class BrowserSurfaceView: NSView {
         let chars = event.characters ?? "", charsIgnoring = event.charactersIgnoringModifiers ?? ""
         guard let down = BrowserInputMapping.key(
             down: true, code: event.keyCode, chars: chars, charsIgnoring: charsIgnoring, flags: event.modifierFlags,
-            isRepeat: event.isARepeat, calls: nil
+            isRepeat: event.isARepeat, calls: editingCalls(for: event)
         ) else { return false }
         model.send(down)
         if let up = BrowserInputMapping.key(
@@ -466,6 +466,16 @@ final class BrowserSurfaceView: NSView {
             synthesizedUps.insert(event.keyCode)
         }
         return true
+    }
+
+    /// What AppKit makes of ⌘ with an arrow, ⌫ or another editing key (`moveToLeftEndOfLine:`): the host's background app
+    /// has no key bindings to name it with. ⌃⌘ + arrow is the app's (Focus Region).
+    private func editingCalls(for event: NSEvent) -> [BrowserTextCall]? {
+        guard BrowserRemoteInputMapping.isEditingKey(event.keyCode), !event.modifierFlags.contains(.control) else { return nil }
+        text.beginKey()
+        interpretKeyEvents([event])
+        let calls = text.endKey().filter { $0 != .command("noop:") }
+        return calls.isEmpty ? nil : calls
     }
 
     private func sendKey(_ event: NSEvent, down: Bool, calls: [BrowserTextCall]?) {

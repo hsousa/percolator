@@ -289,7 +289,7 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.unarchiveSession(target))
             case .layoutApply(let params): return .session(try await applyLayout(params, byAgent: tool != nil || unverified))
             case .layoutReveal(let params): return .session(try await manager.revealTab(params))
-            case .browserOpen, .browserSetAppearance, .browserSetKeepAwake, .browserSleepPicture, .browserNavigate, .browserBack, .browserForward, .browserReload, .browserGeometry,
+            case .browserOpen, .browserSetAppearance, .browserSetKeepAwake, .browserSleepPicture, .browserFind, .browserNavigate, .browserBack, .browserForward, .browserReload, .browserGeometry,
                 .browserInput, .browserZoom, .browserControl, .browserViewerAttach, .browserNativeAnswer,
                 .browserMediaAttach, .browserMediaDetach, .browserCdp, .browserInspectorOpen, .browserInspectorClose,
                 .browserNotesLookup, .browserNotesList, .browserNotesAdd, .browserNotesEdit, .browserNotesRemove, .browserNotesClear,
@@ -986,6 +986,7 @@ public struct RequestHandler: RequestHandling {
         // that may never use it learns that (and not `browserUnavailable`) whether or not there is a browser service.
         if case .browserCdp = request, !isTool { return .failure(Self.agentToolsOnly(request)) }
         // #416: the inspector is the person's (the allowlist already denies a tool scope; this is the second line).
+        if case .browserFind = request, isTool { return .failure(Self.personOnly(request)) }
         if request.isBrowserInspector, isTool { return .failure(Self.personOnly(request)) }
         if unverified, request.isBrowserPersonsAlone { return .failure(Self.personRequired(request)) }
         guard let browser else { return .failure(ProtocolError(code: .browserUnavailable, message: "The browser isn't available")) }
@@ -995,6 +996,7 @@ public struct RequestHandler: RequestHandling {
         case .browserBack(let target): try await browser.back(target, origin: origin)
         case .browserForward(let target): try await browser.forward(target, origin: origin)
         case .browserReload(let target): try await browser.reload(target, origin: origin)
+        case .browserFind(let params): return .browserFound(try await browser.find(params))
         case .browserGeometry(let params): return .browserViewport(try await browser.geometry(params))
         case .browserInput(let params):
             // Exactly one form (#317): local `args` or a viewer's `remote`.

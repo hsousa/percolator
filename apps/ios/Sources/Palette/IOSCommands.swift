@@ -147,6 +147,7 @@ import UIKit
     func toggleWrapLines() {}
     func openLocation() {}
     func reloadPage() {}
+    func reloadPageFromOrigin() {}
     func copyPageURL() {}
     func openPageInDefaultBrowser() {}
     func toggleWebInspector() {}

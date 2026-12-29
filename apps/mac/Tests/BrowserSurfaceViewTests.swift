@@ -443,6 +443,34 @@ func otherMouseEvent(_ type: CGEventType, button: UInt32) throws -> NSEvent {
         await model.stop()
     }
 
+    /// ⌘ with an editing key carries the command AppKit names; any other chord, and ⌃⌘ + arrow (Focus Region), carries none.
+    @Test func aCommandEditingKeyCarriesItsCommand() async throws {
+        let (source, model, view, window) = try await focusedSurface()
+        let left = "\u{F702}", right = "\u{F703}", up = "\u{F700}"
+        let rows: [(String, UInt16, NSEvent.ModifierFlags, String?)] = [
+            (left, 123, [.command], "moveToLeftEndOfLine:"),
+            (left, 123, [.command, .shift], "moveToLeftEndOfLineAndModifySelection:"),
+            (right, 124, [.command], "moveToRightEndOfLine:"),
+            (up, 126, [.command, .shift], "moveToBeginningOfDocumentAndModifySelection:"),
+            ("\u{7F}", 51, [.command], "deleteToBeginningOfLine:"),
+            (left, 123, [.command, .control], nil),
+            ("r", 15, [.command], nil),
+        ]
+        for (index, (chars, code, flags, command)) in rows.enumerated() {
+            #expect(view.performKeyEquivalent(with: try keyEvent(.keyDown, chars, code: code, flags: flags, in: window)))
+            try await waitUntil { source.keys.count == 2 * (index + 1) }
+            let down = source.keys[2 * index]
+            #expect(down["phase"] == "down" && down["code"] == "\(code)")
+            if let command {
+                #expect(down["calls"]?.contains("\"sel\":\"\(command)\"") == true, "\(command): \(down["calls"] ?? "-")")
+            } else {
+                #expect(down["calls"] == nil, "\(code): \(down["calls"] ?? "-")")
+            }
+        }
+        window.contentView = nil
+        await model.stop()
+    }
+
     @Test func aPressAfterAChordKeepsItsOwnUp() async throws {
         let (source, model, view, window) = try await focusedSurface()
         #expect(view.performKeyEquivalent(with: try keyEvent(.keyDown, "k", code: 40, flags: [.command], in: window)))

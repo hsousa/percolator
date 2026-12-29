@@ -52,8 +52,21 @@ extension DaemonStore {
         try await sendAccepted(.browserForward(BrowserTabTarget(tabID: tab)), tab: tab)
     }
 
-    public func browserReload(_ tab: BrowserTabID) async throws {
-        try await sendAccepted(.browserReload(BrowserTabTarget(tabID: tab)), tab: tab)
+    /// `ignoringCache`: an older daemon reloads as usual.
+    public func browserReload(_ tab: BrowserTabID, ignoringCache: Bool = false) async throws {
+        try await sendAccepted(.browserReload(BrowserTabTarget(tabID: tab, ignoringCache: ignoringCache ? true : nil)), tab: tab)
+    }
+
+    /// Whether the connected daemon finds text in a page: UI hides Find in Page otherwise.
+    public var supportsBrowserFind: Bool { supports(method: "browser.find") }
+
+    /// `browser.find`: the matches of `text` in the tab's page, one of them selected; the same text again steps on, "" ends
+    /// the search.
+    public func findInBrowser(_ tab: BrowserTabID, text: String, back: Bool = false) async throws -> BrowserFound {
+        let params = BrowserFindParams(tabID: tab, text: text, back: back ? true : nil)
+        let response = try await sendBrowser(.browserFind(params), session: browserSession(of: tab))
+        guard case .browserFound(let found) = response else { throw ClientError.unexpectedResponse }
+        return found
     }
 
     /// The viewport the host applied (it rounds the size).

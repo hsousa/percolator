@@ -158,14 +158,31 @@ struct SceneActions {
         if let id = focusedBrowser { scene.requestAddressFocus(id) }
     }
 
+    /// The focused browser tab's find bar; nil: no page there, or a daemon that can't search one.
+    var focusedFind: BrowserFindModel? {
+        guard let tab = focusedTab, store.supportsBrowserFind, BrowserDaemonTabURL.page(tab) != nil else { return nil }
+        return scene.findModel(for: tab.id, store: store)
+    }
+
+    /// Edit > Find in a browser tab.
+    func findInPage(_ action: EditorFindAction) {
+        guard let find = focusedFind else { return }
+        switch action {
+        case .show: find.show()
+        case .next: find.step(back: false)
+        case .previous: find.step(back: true)
+        case .showReplace, .useSelection: break
+        }
+    }
+
     /// Session > Reload Page: a `browser.reload` (refusal -> the window's alert).
-    func reloadPage() {
+    func reloadPage(ignoringCache: Bool = false) {
         guard let id = focusedBrowser else { return }
         let scene = scene
         scene.requestMediaRestart(id)  // a remote media tab's ended video starts again (#317)
         scene.noteOwnNavigation(id)
         Task { [store] in
-            do { try await store.browserReload(id) } catch { scene.errorMessage = ErrorMessage.text(for: error) }
+            do { try await store.browserReload(id, ignoringCache: ignoringCache) } catch { scene.errorMessage = ErrorMessage.text(for: error) }
         }
     }
 
@@ -285,6 +302,7 @@ struct SceneActions {
             context.insertableWorkItem = actions.referenceAgent == nil ? nil : item
         }
         context.pageNotes = focusedNotes?.offer
+        context.canFindInPage = focusedFind != nil
         context.panelSearchFocused = focusedPanel?.hasSearch ?? false
         return context
     }
@@ -381,8 +399,9 @@ struct SceneActions {
         PaletteLauncher.toggle(app: app, scene: actions.scene, window: NSApp.keyWindow, target: self, query: ":")
     }
 
-    /// Edit ▸ Find (#1171): the focused editor's find bar.
+    /// Edit ▸ Find: the focused editor's find bar (#1171), else the focused page's.
     func find(_ action: EditorFindAction) {
+        guard actions?.focusedEditor != nil else { return actions?.findInPage(action) ?? () }
         (actions?.focusedEditor?.document.host as? EditorTextCoordinator)?.find(action)
     }
 
@@ -419,6 +438,7 @@ struct SceneActions {
     func openTasks() { actions?.openTasks() }
     func openLocation() { actions?.openLocation() }
     func reloadPage() { actions?.reloadPage() }
+    func reloadPageFromOrigin() { actions?.reloadPage(ignoringCache: true) }
     func copyPageURL() { actions?.copyPageURL() }
     func openPageInDefaultBrowser() { actions?.openPageInDefaultBrowser() }
     func toggleWebInspector() { actions?.toggleWebInspector() }

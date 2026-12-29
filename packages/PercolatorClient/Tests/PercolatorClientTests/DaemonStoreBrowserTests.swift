@@ -35,6 +35,30 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    /// Find in a page and the reload that ignores the cache; a wrong answer throws.
+    @Test(.timeLimit(.minutes(1)))
+    func findAndReloadSendTheirRequests() async throws {
+        let (project, session, tab) = Self.sessionWithTab()
+        let (store, link) = await connected(Fixtures.welcome(projects: [project], sessions: [session])) { request in
+            if case .browserFind = request { return .browserFound(BrowserFound(count: 2, active: 1)) }
+            return .accepted
+        }
+        #expect(store.supportsBrowserFind)
+        #expect(try await store.findInBrowser(tab, text: "a") == BrowserFound(count: 2, active: 1))
+        _ = try await store.findInBrowser(tab, text: "a", back: true)
+        try await store.browserReload(tab)
+        try await store.browserReload(tab, ignoringCache: true)
+        #expect(link.intents.filter { $0.method.hasPrefix("browser.") } == [
+            .browserFind(BrowserFindParams(tabID: tab, text: "a")), .browserFind(BrowserFindParams(tabID: tab, text: "a", back: true)),
+            .browserReload(BrowserTabTarget(tabID: tab)), .browserReload(BrowserTabTarget(tabID: tab, ignoringCache: true)),
+        ])
+        await store.stop()
+
+        let (other, _) = await connected(Fixtures.welcome(projects: [project], sessions: [session])) { _ in .accepted }
+        await #expect(throws: ClientError.self) { _ = try await other.findInBrowser(tab, text: "a") }
+        await other.stop()
+    }
+
     /// #1666: Keep Awake and the sleeping tab's picture; a wrong answer throws.
     @Test(.timeLimit(.minutes(1)))
     func keepAwakeAndTheSleepPictureSendTheirRequests() async throws {

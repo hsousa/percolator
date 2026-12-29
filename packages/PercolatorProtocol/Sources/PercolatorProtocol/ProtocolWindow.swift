@@ -111,6 +111,7 @@ public struct ProtocolFeature: Hashable, Sendable {
         ProtocolFeature(method: "simulator.notes.send", since: ProtocolVersion.simulatorNotes),
         ProtocolFeature(method: "browser.setKeepAwake", since: ProtocolVersion.browserSleep),
         ProtocolFeature(method: "browser.sleepPicture", since: ProtocolVersion.browserSleep),
+        ProtocolFeature(method: "browser.find", since: ProtocolVersion.browserFind),
     ]
 
     /// Whether a peer speaking `peerVersion` knows `method`: true for any method without an entry in `table`.

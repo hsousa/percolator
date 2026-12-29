@@ -83,6 +83,14 @@ void Ordered(id self_, SEL cmd, NSWindowOrderingMode place, NSInteger other) {
     if (s && s.visible) End(s);
   });
 }
+
+// -[NSView beginDraggingSessionWithItems:event:source:]: never from this app. It is never active, so a system drag
+// doesn't follow the pointer and leaves its picture on the screen until the host quits. Page drags don't get here
+// (page_drag.h); one that does is refused (telling its source it ended trips a CHECK in Chromium).
+NSDraggingSession* BeginDrag(id view, SEL, NSArray<NSDraggingItem*>*, NSEvent*, id<NSDraggingSource>) {
+  Log("system drag from %s refused", class_getName([view class]));
+  return nil;
+}
 }  // namespace
 
 bool InstallWindowGuard(IsTabWindow is_tab, ParkOrigin park) {
@@ -95,6 +103,8 @@ bool InstallWindowGuard(IsTabWindow is_tab, ParkOrigin park) {
   Method a = class_getInstanceMethod(NSWindow.class, @selector(setAlphaValue:));
   gSetAlpha = reinterpret_cast<void (*)(id, SEL, CGFloat)>(method_getImplementation(a));
   method_setImplementation(a, reinterpret_cast<IMP>(&SetAlpha));
+  Method d = class_getInstanceMethod(NSView.class, @selector(beginDraggingSessionWithItems:event:source:));
+  method_setImplementation(d, reinterpret_cast<IMP>(&BeginDrag));
   gInstalled = true;
   Log("window guard installed");
   return true;

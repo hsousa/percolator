@@ -49,7 +49,7 @@ public struct CommandShortcut: Hashable, Sendable {
 
 /// When a command's shortcut is live: ⌘L is Open Location in a browser tab, Go to Line in a text preview (#1171).
 public enum ShortcutScope: Hashable, Sendable {
-    case always, browserFocused, notBrowserFocused, agentFocused, editorFocused, panelSearchFocused
+    case always, browserFocused, notBrowserFocused, agentFocused, editorFocused, panelSearchFocused, editorOrBrowserFocused
 
     /// What can have focus in a window: one at a time.
     private enum Focus: CaseIterable { case browser, agent, editor, panelSearch, other }
@@ -62,6 +62,7 @@ public enum ShortcutScope: Hashable, Sendable {
         case .agentFocused: context.agentFocused
         case .editorFocused: context.editorFocused
         case .panelSearchFocused: context.panelSearchFocused
+        case .editorOrBrowserFocused: context.editorFocused || context.browserFocused
         }
     }
 
@@ -73,6 +74,7 @@ public enum ShortcutScope: Hashable, Sendable {
         case .agentFocused: [.agent]
         case .editorFocused: [.editor]
         case .panelSearchFocused: [.panelSearch]
+        case .editorOrBrowserFocused: [.editor, .browser]
         }
     }
 
@@ -93,6 +95,8 @@ public struct CommandContext: Hashable, Sendable {
     public var editorFocused: Bool
     /// A panel tab whose toolbar has a search field has focus (⌘F focuses that field, #1419).
     public var panelSearchFocused = false
+    /// The focused browser tab shows a page its daemon can search (⌘F is its find bar).
+    public var canFindInPage = false
     /// A text preview tab has focus: whether it wraps its lines (View ▸ Wrap Lines, #1172); nil = none has.
     public var previewWraps: Bool?
     public var canOpenPageExternally: Bool
@@ -189,6 +193,8 @@ public struct CommandContext: Hashable, Sendable {
     func openTasks()
     func openLocation()
     func reloadPage()
+    /// Reload without the cache.
+    func reloadPageFromOrigin()
     func copyPageURL()
     func openPageInDefaultBrowser()
     func toggleWebInspector()
@@ -227,9 +233,12 @@ public enum AppMenu: Hashable, Sendable {
     case view
 }
 
-/// What Edit ▸ Find asks of an editor's find bar (#1171); each host maps it to its own (Mac: `NSTextFinder.Action`).
+/// What Edit ▸ Find asks of an editor's find bar (#1171) or a page's (`show`, `next`, `previous`); each host maps it to its own (Mac: `NSTextFinder.Action`).
 public enum EditorFindAction: Hashable, Sendable {
     case show, showReplace, next, previous, useSelection
+
+    /// A page's find bar has it too: nothing is replaced there, and its selection stays the page's.
+    var worksInPage: Bool { self != .showReplace && self != .useSelection }
 }
 
 /// A menu and the divider-separated group within it (groups in ascending order, commands in registration order).

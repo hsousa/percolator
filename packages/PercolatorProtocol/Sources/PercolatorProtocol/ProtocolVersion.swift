@@ -421,7 +421,11 @@ public enum ProtocolVersion {
     ///      malformed reads nil (an older app shows the detail without them)
     /// 256: the memory limit of sleeping browser tabs (#1675): `browser.memoryLimitGB` as `HostSettingKey`,
     ///      `HostSettings.browserMemoryLimitGB` and `browserMemoryLimitAutoGB` (optional)
-    public static let current = 256
+    /// 257: find in a browser tab's page: `browser.find` (`BrowserFindParams`) -> `browserFound` (`BrowserFound`), person only;
+    ///      `BrowserTabTarget.ignoringCache` (optional; `browser.reload` only: an older daemon reloads from its cache)
+    public static let current = 257
+    /// The first version that finds text in a browser tab's page.
+    public static let browserFind = 257
     /// The first version whose hidden browser tabs sleep (#1666).
     public static let browserSleep = 254
     /// The first version whose simulator tabs take notes (#1648).

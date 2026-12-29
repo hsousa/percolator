@@ -1,0 +1,2 @@
+FIXED mac: Browser tabs: drag inside pages, find with ⌘F and use ⌘-arrow keys. (#1684)
+INTERNAL ios: Wire support for find in browser pages. (#1684)

@@ -28,6 +28,8 @@ struct BrowserHostTabView: View {
 
     private var notes: TabNotesModel { scene.notesModel(for: BrowserTabKey(session: session.id, tab: tabID), store: host.store) }
 
+    private var find: BrowserFindModel { scene.findModel(for: tabID, store: host.store) }
+
     var body: some View {
         VStack(spacing: 0) {
             BrowserHostToolbar(tabID: tabID, session: session, scene: scene, host: host)
@@ -44,7 +46,7 @@ struct BrowserHostTabView: View {
                                 WorkItemActions(host: host, scene: scene, session: id).linkItems(for: link)
                             },
                             notes: notes.isActive ? PageNotesInput(model: notes) { notesFocus.message += 1 } : nil,
-                            focusRequests: notesFocus.page)
+                            focusRequests: notesFocus.page + find.pageFocusRequests)
                         .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { pageSize = $0 })
                         BrowserHostSleepPicture(model: model, store: host.store)
                         BrowserHostOverlay(model: model) { BrowserHostToolbar.reload(tabID, host: host, scene: scene) }
@@ -112,6 +114,7 @@ struct BrowserHostToolbar: View {
     var body: some View {
         VStack(spacing: 0) {
             controls
+            BrowserFindBar(model: find, isLoading: tab?.loading == true) { focusTab() }
             NoticeStack(
                 notices,
                 insets: EdgeInsets(top: 0, leading: Spacing.m, bottom: Spacing.s, trailing: Spacing.m), scope: tabID)
@@ -125,7 +128,7 @@ struct BrowserHostToolbar: View {
         .onChange(of: scene.browserAddressFocusRequests[tabID]) { addressFocused = true }
         .onChange(of: addressFocused) { _, focused in
             if !focused { address.focusLost() }
-            if focused, let current = host.store.session(session.id) { scene.setFocus(.browser(tabID), in: current) }
+            if focused { focusTab() }
         }
         .confirmationDialog(
             site.map(BrowserSiteClear.dialogTitle(site:)) ?? "", isPresented: $confirmingClear, titleVisibility: .visible
@@ -139,6 +142,12 @@ struct BrowserHostToolbar: View {
         }
     }
 
+    /// A field of the toolbar took the keys: this is the window's focused browser.
+    private func focusTab() {
+        if let current = host.store.session(session.id) { scene.setFocus(.browser(tabID), in: current) }
+    }
+
+    private var find: BrowserFindModel { scene.findModel(for: tabID, store: host.store) }
     private var notes: TabNotesModel { scene.notesModel(for: BrowserTabKey(session: session.id, tab: tabID), store: host.store) }
     /// Nil: this host's daemon keeps no page notes.
     private var notesOffer: PageNotesOffer? {
@@ -232,6 +241,11 @@ struct BrowserHostToolbar: View {
                         .accessibilityIdentifier("browser-menu-notes")
                 }
                 Divider()
+                if host.store.supportsBrowserFind {
+                    Button("Find in Page…") { find.show() }
+                        .disabled(pageURL == nil)
+                        .accessibilityIdentifier("browser-menu-find")
+                }
                 Button("Reload") { Self.reload(tabID, host: host, scene: scene) }
                     .accessibilityIdentifier("browser-menu-reload")
                 Button(BrowserInspectorCommand.title(tab)) {

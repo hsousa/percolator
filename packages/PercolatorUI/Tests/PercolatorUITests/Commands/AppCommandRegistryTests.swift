@@ -35,6 +35,7 @@ import Testing
     func openTasks() { entries.append("openTasks") }
     func openLocation() { entries.append("openLocation") }
     func reloadPage() { entries.append("reloadPage") }
+    func reloadPageFromOrigin() { entries.append("reloadPageFromOrigin") }
     func copyPageURL() { entries.append("copyPageURL") }
     func openPageInDefaultBrowser() { entries.append("openPageInDefaultBrowser") }
     func toggleWebInspector() { entries.append("toggleWebInspector") }
@@ -90,7 +91,7 @@ extension CommandContext {
             ["Command Palette… ⌘K", "Search Transcript… ⌘F", "Search Panel ⌘F", "Go to Line… ⌘L"],
             ["Rename Session… -", "Run Setup Again -", "Open… ⌘T", "New Terminal -", "New Browser Tab -", "New Simulator Tab -", "Show Diff ⌘D",
              "Show Files ⇧⌘E", "Show Tasks -"],
-            ["Open Location ⌘L", "Reload Page ⌘R", "Copy Page URL ⇧⌘C", "Open Page in Default Browser ⌥⌘O",
+            ["Open Location ⌘L", "Reload Page ⌘R", "Reload Page Without Cache ⇧⌘R", "Copy Page URL ⇧⌘C", "Open Page in Default Browser ⌥⌘O",
              "Show Web Inspector ⌥⌘I", "Add Notes to Page -", "Start Session on Issue… -", "Insert Reference to Issue -"],
             ["Toggle Bottom Region ⌘J", "Toggle Side Region ⌥⌘S", "Focus Region to the Left ⌃⌘←", "Focus Region to the Right ⌃⌘→",
              "Focus Region Above ⌃⌘↑", "Focus Region Below ⌃⌘↓"],
@@ -156,8 +157,8 @@ extension CommandContext {
         #expect(log.entries == ["goToLine"])
     }
 
-    /// The editor's find bar (#1171): Edit ▸ Find's chords, live only in a focused text preview; ⌘F there is Find, in an
-    /// agent tab Search Transcript.
+    /// Edit ▸ Find's chords: an editor's find bar (#1171), or, but for replacing and the selection, a page's; ⌘F in an agent
+    /// tab is Search Transcript.
     @Test func theFindMenuDrivesTheEditorsFindBar() throws {
         let groups = registry.menu(.find).map { $0.map { "\($0.title(.editor)) \($0.shortcut?.displayText ?? "-")" } }
         #expect(groups == [["Find… ⌘F", "Find and Replace… ⌥⌘F", "Find Next ⌘G", "Find Previous ⇧⌘G", "Use Selection for Find ⌘E"]])
@@ -165,6 +166,11 @@ extension CommandContext {
         for id in ids {
             let command = try command(id)
             #expect(command.isEnabled(.editor) && !command.isEnabled(.agent) && !command.isEnabled(.browser) && !command.isEnabled(.session))
+            let inPage = ["find", "find-next", "find-previous"].contains(id)
+            var page = CommandContext.browser
+            page.canFindInPage = true
+            #expect(command.isEnabled(page) == inPage, "\(id)")
+            #expect((registry.activeShortcut(for: command, in: page) != nil) == inPage, "\(id)")
             #expect(registry.activeShortcut(for: command, in: .editor) != nil)
             #expect(registry.activeShortcut(for: command, in: .agent) == nil)
             #expect(!command.inPalette)
@@ -258,7 +264,7 @@ extension CommandContext {
     }
 
     @Test func aFocusedBrowserEnablesThePageCommands() {
-        let page: Set = ["open-location", "reload-page", "copy-page-url"]
+        let page: Set = ["open-location", "reload-page", "reload-page-from-origin", "copy-page-url"]
         #expect(enabled(in: .browser) == enabled(in: .session).union(page))
     }
 

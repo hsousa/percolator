@@ -20,6 +20,8 @@
 //   answer{id, index|paths|allow}  reply {applied}  (unknown/answered/expired id: applied false)
 //   inspector.open{} / inspector.close{}  reply {}  (#415; the surface `<tab>#inspector` then takes geometry, input,
 //   viewer, remoteinput and media encode; its events: ctx, cursor, text, key.unhandled, inspector.closed{reason})
+//   find{text[,back]}  reply {count, active} once Chromium has counted; the same text again steps to the next match,
+//   "" ends the search
 //   element{x,y[,hover]} | element{selector[,move][,x,y]}  reply CleanElement's keys (page_element.h, #1643)
 //   capture{}  reply {type,data}  the view as image/png, or image/jpeg when the PNG is too large (data = base64)
 // Events: ctx, title{title}, favicon{url,png} (#398, favicon.h), url{url}, loading{loading,back,forward}, cursor{type}, text{sel,marked,rect},
@@ -57,7 +59,9 @@
 #include "log.h"
 #include "nav_policy.h"
 #include "native_ui.h"
+#include "page_drag.h"
 #include "page_element.h"
+#include "page_find.h"
 #include "page_history.h"
 #include "page_rules.h"
 #include "policy.h"
@@ -656,6 +660,14 @@ struct Tab final : PageObserver {
   PageHistory history;
   StringMap historySent, loadingSent;
   bool loading = false;
+  // The drag of this page, run through CDP (page_drag.h); `dragData` = Chromium's Input.DragData of the last one.
+  PageDrag drag;
+  NSDictionary* dragData = nil;
+  bool escapeTaken = false;  // Escape ended a drag: its key up is not the page's either
+  FindState find;
+  ReplyFn findReply;  // the last `find`, until its count is known
+  FindArgs findText;
+  uint64_t findAsk = 0;
   std::optional<std::pair<bool, Origin>> queuedStep;  // a Back (else Forward) asked while Chromium's list is pruned
   bool typed = false;      // text was typed into the shown document
   bool everTyped = false;  // into any: a page Back/Forward restores may still hold it
@@ -681,6 +693,7 @@ struct Tab final : PageObserver {
   void OnNavigationStarted(const std::string& url) override;
   void OnCommitted(bool restored) override;
   void OnAudible() override { heard = true; }
+  void OnFindResult(CefRefPtr<CefBrowser>, int count, int active, bool final) override;
   void DropStep() {
     history.Cancel();
     queuedStep.reset();
@@ -739,6 +752,15 @@ struct Tab final : PageObserver {
   void PollLayer();
   void StartDevTools();
   void Replay(const StringMap& args, OpReply* r);
+  void DragIntercepted(const void* params, size_t size);
+  void PumpDrag();
+  // Pointer input in CSS px about to go to the page; true = a running drag took it.
+  bool DragTakes(DragPhase phase, double x, double y, int modifiers);
+  bool EndDrag();
+  // Escape during a drag ends it; the page gets neither its down nor its up.
+  bool EscapeTakes(bool down);
+  void Find(const FindArgs& f, ReplyFn reply);
+  void AnswerFind();
   void ScheduleSwipe(SwipeNav nav);
   void SwipeNavigate(SwipeNav nav);
   void SyncHistory();
@@ -825,6 +847,13 @@ class TabManagerImpl final : public TabManager {
     auto it = tabs_.find(id);
     return it == tabs_.end() || it->second->closing ? nullptr : it->second.get();
   }
+  // The live tab or inspector surface `id`, if it still is the one numbered `serial`.
+  Tab* Live(const std::string& id, uint64_t serial) {
+    std::optional<std::string> owner = InspectorOwner(id);
+    Tab* t = PageTab(owner ? *owner : id);
+    if (t && owner) t = t->inspector.get();
+    return t && t->serial == serial ? t : nullptr;
+  }
   // The live page tab (never an inspector surface or a closing tab) whose window holds `web`.
   Tab* PageTabFor(NSView* web) {
     NSWindow* w = web.window;
@@ -900,6 +929,7 @@ class TabManagerImpl final : public TabManager {
     if (req.op == "element") return ElementOp(t, a, std::move(reply));
     // #1666: the daemon asks before it puts the tab to sleep.
     if (req.op == "sleep.check") return SleepCheckOp(t, a, std::move(reply));
+    if (req.op == "find") return FindOp(t, a, std::move(reply));
     if (req.op == "capture") return CaptureOp(t, a, std::move(reply));
     // #415 the person's inspector: never agent control, origin untouched.
     if (req.op == "inspector.open") return InspectorOpen(t, a, std::move(reply));
@@ -1427,6 +1457,7 @@ class TabManagerImpl final : public TabManager {
     std::optional<bool> on = ViewerArg(a);
     if (!on) return reply(OpReply::Error(kCodeInvalidRequest, "viewer needs attached (true|false)"));
     s->surfaceViewer = *on;
+    if (!*on) s->EndDrag();
     s->Place();
     reply(OpReply::Ok({{"attached", *on ? "true" : "false"}}));
   }
@@ -1610,7 +1641,9 @@ class TabManagerImpl final : public TabManager {
     }
     t->client->RequestReload(origin);
     t->DropStep();
-    t->WhenReady(nullptr, [t] { t->browser->Reload(); });
+    const auto fresh = a.find("fresh");
+    const bool ignoreCache = fresh != a.end() && fresh->second == "true";
+    t->WhenReady(nullptr, [t, ignoreCache] { ignoreCache ? t->browser->ReloadIgnoreCache() : t->browser->Reload(); });
     reply(OpReply::Ok());
   }
 
@@ -1650,6 +1683,7 @@ class TabManagerImpl final : public TabManager {
     std::optional<bool> on = ViewerArg(a);
     if (!on) return reply(OpReply::Error(kCodeInvalidRequest, "viewer needs attached (true|false)"));
     t->Cancel(broker_.SetViewer(t->id, *on), true);
+    if (!*on) t->EndDrag();  // its button up never comes
     t->Place();
     Log("tab %s: viewer %s", t->id.c_str(), *on ? "attached" : "detached");
     reply(OpReply::Ok({{"attached", *on ? "true" : "false"}}));
@@ -1824,10 +1858,18 @@ class TabManagerImpl final : public TabManager {
         input_refused_++;
         return reply(OpReply::Error(kCodeInvalidRequest, "malformed remote input"));
       }
+      using K = RemoteInputDesc::Kind;
+      if (d->kind == K::Mouse && d->type == "mouseMoved" && d->button == "none") t->EndDrag();
+      if (d->kind == K::Mouse && (d->button == "left" || d->type == "mouseMoved")) {
+        DragPhase phase = d->type == "mousePressed"    ? DragPhase::Down
+                          : d->type == "mouseReleased" ? DragPhase::Up
+                                                       : DragPhase::Move;
+        if (t->DragTakes(phase, d->x, d->y, d->modifiers)) return reply(OpReply::Ok());
+      }
+      if (d->kind == K::Key && d->code == "Escape" && t->EscapeTakes(d->type != "keyUp")) return reply(OpReply::Ok());
       if (t->devtools.pendingCount >= kPBHMaxPendingCalls) {
         return reply(OpReply::Error(kCodeInvalidRequest, "remote input failed"));
       }
-      using K = RemoteInputDesc::Kind;
       if (d->kind == K::Key || d->kind == K::Text || d->kind == K::Compose) t->Typed();
       NSString* method = nil;
       NSMutableDictionary* p = [NSMutableDictionary dictionary];
@@ -1898,6 +1940,13 @@ class TabManagerImpl final : public TabManager {
       Log("tab %s: remote input exception %s", t->id.c_str(), e.reason.UTF8String ?: "");
       reply(OpReply::Error(kCodeInvalidRequest, "remote input failed"));
     }
+  }
+
+  void FindOp(Tab* t, const StringMap& a, ReplyFn reply) {
+    std::optional<FindArgs> f = ParseFind(a);
+    if (!f) return reply(OpReply::Error(kCodeInvalidRequest, "malformed find"));
+    if (!t->browser) return reply(OpReply::Error(kCodeInvalidRequest, "tab has no page yet"));
+    t->Find(*f, std::move(reply));
   }
 
   void AppearanceOp(Tab* t, const StringMap& a, ReplyFn reply) {
@@ -2324,6 +2373,7 @@ bool Tab::DoClose(CefRefPtr<CefBrowser> b) {
 
 void Tab::OnBeforeClose(CefRefPtr<CefBrowser>) {
   Log("tab %s: browser closed", id.c_str());
+  AnswerFind();
   if (!isInspector) mgr->CloseInspector(this, nullptr);  // normally gone already (tab.destroy, quit)
   [cast stopAll];
   [devtools close];
@@ -2491,6 +2541,9 @@ void Tab::OnRenderProcessTerminated(CefRefPtr<CefBrowser>, cef_termination_statu
     return;
   }
   Cancel(mgr->broker().CancelTab(id), true);  // #344: the page is gone
+  drag.Reset();
+  AnswerFind();
+  find.Stop();
   mgr->EndTabMedia(this);                     // #317: ended (tabClosed); the daemon restarts after its reload
   // The daemon drops the tab's context on a crash; the next poll must re-emit ctx even if Chromium kept the id
   // (measured CEF 156: a new id after crash + reload, so this is defensive).
@@ -2682,6 +2735,9 @@ void Tab::SendHistory() {
 void Tab::OnNavigationStarted(const std::string& url) { history.Started(url); }
 void Tab::OnCommitted(bool restored) {
   history.Committed();
+  drag.Reset();
+  AnswerFind();  // the search ended with its page
+  find.Stop();
   typed = restored && everTyped;
   heard = false;
 }
@@ -2842,11 +2898,117 @@ void Tab::StartDevTools() {
       [c frame:[NSData dataWithBytes:params length:size]];
       return;
     }
+    if ([method isEqualToString:@"Input.dragIntercepted"]) return tab->DragIntercepted(params, size);
     if (IsDroppedDevToolsEvent(Std(method))) return;  // Network.*: never to the owner
     if (!tab->cdpEvents || tab->closing || size > kMaxCDPEvent) return;
     tab->Emit("cdp", {{"m", "{\"method\":" + JsonString(Std(method)) + ",\"params\":" + Raw(params, size) + "}"}});
   };
+  [devtools send:@"Input.setInterceptDrags" params:@{@"enabled" : @YES}];
   Log("tab %s: devtools attached (in-process, no debugging port)", id.c_str());
+}
+
+// Chromium's drag of this page, handed over instead of started (page_drag.h). Next turn: this is inside CEF's DevTools
+// observer, and a send from there re-enters it.
+void Tab::DragIntercepted(const void* params, size_t size) {
+  NSData* json = [NSData dataWithBytes:params length:size];
+  std::string tab = id;
+  const uint64_t self = serial;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    Tab* t = gManager ? gManager->Live(tab, self) : nullptr;
+    if (!t) return;
+    NSDictionary* data = JDict(JDict([NSJSONSerialization JSONObjectWithData:json options:0 error:nil])[@"data"]);
+    if (!data) return Log("tab %s: drag without data", tab.c_str());
+    t->dragData = data;
+    t->drag.Started();
+    t->PumpDrag();
+  });
+}
+
+void Tab::PumpDrag() {
+  std::optional<DragCall> call = drag.Next();
+  if (!call) return;
+  std::string tab = id;
+  const uint64_t self = serial;
+  void (^sent)(BOOL) = ^(BOOL ok) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      Tab* t = gManager ? gManager->Live(tab, self) : nullptr;
+      if (!t) return;
+      if (!ok) Log("tab %s: drag call refused", tab.c_str());
+      t->drag.Done();
+      t->PumpDrag();
+    });
+  };
+  int mid = [devtools send:@"Input.dispatchDragEvent"
+                    params:@{
+                      @"type" : NS(DragCallType(call->kind)), @"x" : @(call->x), @"y" : @(call->y),
+                      @"modifiers" : @(call->modifiers), @"data" : dragData ?: @{}
+                    }
+                 sessionId:nil
+                      then:^(BOOL ok, NSData*) {
+                        sent(ok);
+                      }];
+  if (!mid) sent(NO);
+}
+
+bool Tab::DragTakes(DragPhase phase, double x, double y, int modifiers) {
+  bool taken = drag.Pointer(phase, x, y, modifiers);
+  PumpDrag();
+  return taken;
+}
+
+bool Tab::EndDrag() {
+  bool ended = drag.Cancel();
+  PumpDrag();
+  return ended;
+}
+
+bool Tab::EscapeTakes(bool down) {
+  if (down) return escapeTaken = EndDrag();
+  return std::exchange(escapeTaken, false);
+}
+
+void Tab::Find(const FindArgs& f, ReplyFn reply) {
+  AnswerFind();  // a newer search: the older one answers with what it had
+  CefRefPtr<CefBrowserHost> host = browser->GetHost();
+  if (f.text.empty()) {
+    find.Stop();
+    findAsk++;
+    host->StopFinding(false);  // the match stays selected, as in Chrome
+    return reply(OpReply::Ok({{"count", "0"}, {"active", "0"}}));
+  }
+  findReply = std::move(reply);
+  findText = f;
+  const uint64_t ask = ++findAsk, self = serial;
+  std::string tab = id;
+  const bool next = find.Start(f.text);
+  host->Find(f.text, f.forward, false, next);
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(kFindAnswerSeconds * NSEC_PER_SEC)),
+                 dispatch_get_main_queue(), ^{
+                   Tab* t = gManager ? gManager->Live(tab, self) : nullptr;
+                   if (t && t->findAsk == ask) t->AnswerFind();
+                 });
+}
+
+void Tab::OnFindResult(CefRefPtr<CefBrowser>, int count, int active, bool final) {
+  switch (find.Report(count, active, final)) {
+    case FindState::Then::Wait: return;
+    case FindState::Then::Answer: return AnswerFind();
+    case FindState::Then::Step: break;
+  }
+  // Next turn: never a new search from inside Chromium's report of this one.
+  const uint64_t ask = findAsk, self = serial;
+  std::string tab = id;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    Tab* t = gManager ? gManager->Live(tab, self) : nullptr;
+    if (t && t->findAsk == ask && t->browser) t->browser->GetHost()->Find(t->findText.text, t->findText.forward, false, true);
+  });
+}
+
+void Tab::AnswerFind() {
+  if (!findReply) return;
+  ReplyFn r = std::exchange(findReply, nullptr);
+  FindCount c = find.shown();
+  r(OpReply::Ok({{"count", std::to_string(c.count)}, {"active", std::to_string(c.active)}}));
 }
 
 // Builds an NSEvent from a validated description (input_policy.h) and delivers it to Chromium's view the way NSWindow
@@ -2915,6 +3077,7 @@ void Tab::Replay(const StringMap& a, OpReply* r) {
         *r = OpReply::Error(kCodeInvalidRequest, "invalid key description");
         return;
       }
+      if (k->code == 53 && EscapeTakes(k->down)) return;
       if (ModifierKeyBit(k->code)) {
         // A modifier alone (#373): Chromium reads a flagsChanged event as its key's down while its flag is set.
         NSEvent* e = [NSEvent keyEventWithType:NSEventTypeFlagsChanged location:NSZeroPoint modifierFlags:Flags(k->mods)
@@ -2940,7 +3103,11 @@ void Tab::Replay(const StringMap& a, OpReply* r) {
       if (!k->down) {
         [web keyUp:e];
       } else if (k->mods & 8) {
+        // The viewer's calls (⌘-arrows, ⌘⌫: editing commands no menu here could name) run inside this key too.
+        gPendingCalls = calls.count <= kMaxCalls ? calls : nil;
         if (![web performKeyEquivalent:e]) [web keyDown:e];
+        gPendingCalls = nil;
+        if (calls.count) PushTextState((NSView<NSTextInputClient>*)web);
       } else {
         gPendingCalls = calls.count <= kMaxCalls ? calls : nil;
         [web keyDown:e];
@@ -2954,6 +3121,14 @@ void Tab::Replay(const StringMap& a, OpReply* r) {
       if (!m) {
         *r = OpReply::Error(kCodeInvalidRequest, "invalid mouse description");
         return;
+      }
+      if (m->phase == MousePhase::Move) EndDrag();  // no button is held any more
+      if (m->button == MouseButton::Left && m->phase != MousePhase::Move) {
+        const double factor = std::pow(1.2, browser->GetHost()->GetZoomLevel());
+        DragPhase phase = m->phase == MousePhase::Down ? DragPhase::Down
+                          : m->phase == MousePhase::Up ? DragPhase::Up
+                                                       : DragPhase::Move;
+        if (DragTakes(phase, m->x / factor, m->y / factor, CdpModifiers(static_cast<int>(m->mods)))) return;
       }
       NSPoint loc = NSMakePoint(m->x, size.height - m->y);
       NSEventType et = MouseType(m->phase, m->button);

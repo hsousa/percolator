@@ -80,10 +80,12 @@ enum BrowserRemoteInputMapping {
     /// Editing keys whose ⌘ form is the page's (⌘-arrows, ⌘⌫, ⌘⌦, Home/End/Page keys): AppKit names their command.
     private static let editingKeyCodes: Set<UInt16> = [123, 124, 125, 126, 51, 117, 115, 119, 116, 121]
 
+    static func isEditingKey(_ keyCode: UInt16) -> Bool { editingKeyCodes.contains(keyCode) }
+
     /// Whether `keyDown` hands the key to the input context (then the page): every key without ⌘, and the editing
     /// keys with it; other ⌘-keys stay the app's (menus).
     static func keyReachesPage(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
-        !flags.contains(.command) || editingKeyCodes.contains(keyCode)
+        !flags.contains(.command) || isEditingKey(keyCode)
     }
 
     /// A key that runs `commands`: key down without text (the host runs the editing command), nil when unmapped.

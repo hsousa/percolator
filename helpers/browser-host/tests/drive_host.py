@@ -32,6 +32,8 @@
 # Page notes (#1643, PBH_NOTES=1 alone): `element` (shadow roots, frames, fields, hostile page, scroll, zoom, hover, hung
 # page, navigation and close during a lookup) and `capture`; the tab stays the person's.
 # Sleep (#1666, PBH_SLEEP=1 alone): saved Back/Forward, `sleep.check`, `capture` as JPEG.
+# Drags, find, ⌘-keys (PBH_DRAG=1 alone): drags inside the page run through CDP (local and remote input, flick, Escape,
+# viewer gone, on another site), never a system drag; `find`; the viewer's editing commands on ⌘-keys.
 # Links (#1228): link context menu (Open Link in New Tab -> background popup, Copy Link -> nothing host-side), middle
 # click / Cmd-click (background) and Shift-Cmd-click (foreground) popups, the page never navigates.
 # Review (#344): scroll on a parked page, context menu + permission timeout and detach, second select refused in the
@@ -67,7 +69,7 @@ sock = os.path.join(run, "browser-host.sock")
 errp = os.path.join(base, "stderr.log"); err = open(errp, "w")
 outp = os.path.join(base, "stdout.log"); out = open(outp, "w")
 
-hits = []
+hits = []; cached = {}
 class H(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_POST(self):
@@ -75,7 +77,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers()
         self.wfile.write(b"<!doctype html><title>posted</title>ok")
     def do_GET(self):
-        hits.append(self.path)
+        hits.append(self.path); cached[self.path] = self.headers.get("Cache-Control")
         if self.path.startswith("/hit/"):
             self.send_response(204); self.end_headers(); return
         if self.path.startswith("/302cross"):
@@ -676,6 +678,104 @@ def sleep_block():
     check(not req("capture", "sm", format="png")["ok"], "capture refuses another format")
     req("tab.destroy", "sm")
 
+# Drags (page_drag.h), `find` (page_find.h) and ⌘-key editing commands on tests/page/drag.html (600 x 500, boxes placed by
+# hand: #img 20,20 100x100; #box 20,200 100x60 draggable; #target 300,20 100x100; #ta a text area).
+DRAG_ONLY = os.environ.get("PBH_DRAG") == "1"
+def drag_block():
+    def load(url):
+        m = mark(); req("nav", "dr", url=url)
+        done = wait_event(ev("url", "dr"), m, timeout=15) and wait_event(ev("loading", "dr", loading="false"), m, timeout=15)
+        poll(lambda: js("document.readyState + typeof log") == "completeobject")
+        time.sleep(0.7)  # Chromium drops input until a new page has painted
+        return done is not None and js("location.href") == url
+    def js(expr):
+        r, m = cdp("dr", "Runtime.evaluate", expression=expr, returnByValue=True)
+        return m and m.get("result", {}).get("result", {}).get("value")
+    def mouse(phase, x, y): return req("input", "dr", type="mouse", phase=phase, button="left", x=x, y=y, clicks=1)
+    def rmouse(phase, x, y, button="left"):
+        return req("remoteinput", "dr", type="mouse", phase=phase, button=button, x=x / 600, y=y / 500, clicks=0 if phase == "move" else 1, mods=0)
+    def log(): time.sleep(0.3); return js("log.join(' ')")
+    def drag(frm, to=(350, 60), end="up", send=mouse, step=0.03):
+        js("log.length=0"); send("down", *frm)
+        move = "drag" if send is mouse else "move"
+        for k in range(1, 9):
+            send(move, frm[0] + (to[0] - frm[0]) * k / 8, frm[1] + (to[1] - frm[1]) * k / 8); time.sleep(step)
+        if end == "up": send("up", *to)
+        return log()
+    m = mark()
+    req("tab.create", id="dr", url=ORIGIN + "/drag.html", w=600, h=500)
+    check(wait_event(ev("loading", "dr", loading="false"), m, timeout=15) is not None, "drag: page loaded")
+    req("viewer", "dr", attached="true"); req("input", "dr", type="focus", on="true"); time.sleep(0.3)
+    box, img = (60, 230), (60, 60)
+    def dropped(l): return l and "drop:target data:x|bar" in l and l.endswith("dragend:box:copy")
+    l = drag(box); check(dropped(l), "drag: a draggable box drops on its target with its data: %s" % l)
+    l = drag(img); check(l and "drop:target" in l and "text/uri-list" in l and "dragend:img" in l, "drag: an image drops: %s" % l)
+    l = drag(box, to=(200, 400)); check(l and "drop:" not in l and l.endswith("dragend:box:none"), "drag: let go over nothing ends it: %s" % l)
+    l = drag(box, step=0); check(l and l.count("dragend:box") == 1, "drag: a flick ends too: %s" % l)
+    drag(box, end="")
+    esc = [req("input", "dr", type="key", phase=ph, code=53) for ph in ("down", "up")]
+    l = log(); check(all(r["ok"] for r in esc) and l.endswith("dragend:box:none") and "key" not in l, "drag: Escape ends it, the page sees no key: %s" % l)
+    js("log.length=0"); mouse("up", 350, 60)
+    for ph in ("down", "up"): req("input", "dr", type="key", phase=ph, code=53)
+    l = log(); check(l and "keydown:Escape" in l and "keyup:Escape" in l, "drag: the next Escape is the page's: %s" % l)
+    drag(box, end=""); req("viewer", "dr", attached="false")
+    l = log(); check(l and l.endswith("dragend:box:none"), "drag: ends when the viewer leaves: %s" % l)
+    req("viewer", "dr", attached="true"); mouse("up", 350, 60)
+    drag(box, end=""); mouse("move", 100, 400)
+    l = log(); check(l and "dragend:box:none" in l, "drag: a move without a button ends it: %s" % l)
+    l = drag(box, send=rmouse); check(dropped(l), "drag: remote input drops on the target: %s" % l)
+    l = drag(box); check(dropped(l), "drag: local input still does after it: %s" % l)
+    js("log.length=0"); mouse("move", 300, 400); mouse("down", 350, 60); mouse("up", 350, 60)
+    l = log(); check(l and "mousedown:target" in l and "mouseup:target" in l and "click:target" in l, "drag: clicks work after drags: %s" % l)
+    check(load("http://localhost:%d/drag.html" % PORT), "drag: another site loaded")
+    l = drag(box); check(dropped(l), "drag: works on another site: %s" % l)
+    # Without the interception Chromium starts a system drag: refused, and nothing else breaks.
+    load(ORIGIN + "/drag.html"); cdp("dr", "Input.setInterceptDrags", enabled=False)
+    l = drag(box); check("system drag from" in open(errp).read(), "drag: a system drag is refused: %s" % l)
+    cdp("dr", "Input.setInterceptDrags", enabled=True)
+    check(load(ORIGIN + "/drag.html"), "drag: page loaded again")
+    l = drag(box); check(dropped(l), "drag: works again after it: %s" % l)
+    # ⌘-keys: the viewer's editing commands.
+    def key(code, mods, ch, *sels, **a):
+        for ph in ("down", "up"):
+            extra = {"calls": json.dumps([{"op": "cmd", "sel": s} for s in sels])} if ph == "down" and sels else {}
+            req("input", "dr", type="key", phase=ph, code=code, chars=ch, charsIgnoring=ch, mods=mods, **extra)
+        time.sleep(0.15); return js("[ta.selectionStart,ta.selectionEnd,ta.value.length]+''")
+    js("ta.focus();ta.setSelectionRange(6,6)"); mk = mark()
+    rows = [(123, 9, "\uf702", "moveToLeftEndOfLineAndModifySelection:", "0,6,23"), (124, 8, "\uf703", "moveToRightEndOfLine:", "11,11,23"),
+            (125, 8, "\uf701", "moveToEndOfDocument:", "23,23,23"), (126, 9, "\uf700", "moveToBeginningOfDocumentAndModifySelection:", "0,23,23")]
+    for code, mods, ch, sel, want in rows:
+        got = key(code, mods, ch, sel); check(got == want, "cmd key %s: %s (want %s)" % (sel, got, want))
+    js("ta.setSelectionRange(6,6)"); got = key(51, 8, "", "deleteToBeginningOfLine:")
+    check(got == "0,0,17", "cmd-delete deletes to the line's start: %s" % got)
+    check(wait_event(ev("key.unhandled", "dr"), mk, timeout=0.5) is None, "a cmd key that edited is not handed back")
+    # The app's own chords (Reload, Reload without the cache, Find…) come back, from a field and from the page.
+    for focus in ("ta.focus()", "ta.blur()"):
+        js(focus)
+        for code, mods, ch in [(15, 8, "r"), (15, 9, "r"), (3, 8, "f"), (5, 9, "g")]:
+            mk = mark(); key(code, mods, ch); e = wait_event(ev("key.unhandled", "dr"), mk, timeout=2)
+            check(e and e["data"] == {"code": str(code), "chars": ch, "mods": str(mods)}, "cmd chord %s/%s after %s comes back %s" % (ch, mods, focus, e and e["data"]))
+    got = []
+    for fresh in ({}, {"fresh": "true"}):
+        m = mark(); cached.pop("/drag.html", None); req("reload", "dr", **fresh)
+        wait_event(ev("loading", "dr", loading="false"), m, timeout=15); got.append(cached.get("/drag.html"))
+    check(got == ["max-age=0", "no-cache"], "reload: plain asks the cache, fresh doesn't %s" % got); time.sleep(0.7)
+    # An error page (nothing listens there): ⌘R still comes back, from it and from the page of a host it can't reach.
+    m = mark(); req("nav", "dr", url="http://localhost:1/"); wait_event(ev("loading", "dr", loading="false"), m, timeout=15); time.sleep(0.7)
+    mk = mark(); key(15, 8, "r")
+    check(wait_event(ev("key.unhandled", "dr"), mk, timeout=2) is not None, "cmd-R comes back from an error page")
+    check(load(ORIGIN + "/drag.html"), "error page: left")
+    # Find.
+    def find(**a): r = req("find", "dr", **a); return (r["result"].get("count"), r["result"].get("active")) if r and r["ok"] else r and r["code"]
+    t = time.time(); got = [find(text="needle"), find(text="needle"), find(text="needle"), find(text="needle", back="true")]
+    check(got == [("3", "1"), ("3", "2"), ("3", "3"), ("3", "2")], "find: counts and steps %s (%.2fs)" % (got, time.time() - t))
+    got = find(text="NEEDLE one"); check(got == ("1", "1"), "find: another text, any case %s" % (got,))
+    got = [find(text="no such text"), find(text="no such text")]; check(got == [("0", "0")] * 2, "find: nothing %s" % got)
+    check(find(text="") == ("0", "0") and find(text="needle")[0] == "3", "find: ended, then found again")
+    check([find(), find(text="a", back="false"), find(text="a", x="1"), find(text="a" * 1025)] == ["invalidRequest"] * 4, "find: malformed refused")
+    m = mark(); load(ORIGIN + "/tall.html"); check(find(text="needle") == ("0", "0"), "find: the next page is searched anew")
+    req("tab.destroy", "dr")
+
 # Two-finger history swipe (#374, swipe_nav.h). PBH_SWIPE=1: only ready + t1 + this block. Tab sw: tall.html?first then
 # tall.html (no horizontal scroll). A phased horizontal gesture (begin 8 + 12 x 30 pt, 16 ms apart, end, then momentum)
 # at the left edge goes back; the mirror one right after goes forward (url events). After each history step (swipes and
@@ -1070,12 +1170,14 @@ try:
     if REMOTE_KEYS:
         remote_keys()
         raise StressDone()
-    if not SWIPE_ONLY and not INSPECTOR_ONLY and not SLEEP_ONLY: notes_block()
+    if not SWIPE_ONLY and not INSPECTOR_ONLY and not SLEEP_ONLY and not DRAG_ONLY: notes_block()
     if NOTES_ONLY: raise StressDone()
-    if not SWIPE_ONLY and not INSPECTOR_ONLY: sleep_block()
+    if not SWIPE_ONLY and not INSPECTOR_ONLY and not DRAG_ONLY: sleep_block()
     if SLEEP_ONLY: raise StressDone()
     swipe_block()
     if SWIPE_ONLY: raise StressDone()
+    if not INSPECTOR_ONLY: drag_block()
+    if DRAG_ONLY: raise StressDone()
     inspector_block()
     if INSPECTOR_ONLY: raise StressDone()
 

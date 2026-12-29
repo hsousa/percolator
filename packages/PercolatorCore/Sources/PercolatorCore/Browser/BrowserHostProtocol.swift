@@ -98,6 +98,7 @@ public enum BrowserHostOp {
     public static let nav = "nav"
     public static let back = "back"
     public static let forward = "forward"
+    /// `reload{origin[,fresh:"true"]}`: `fresh` = never from the cache.
     public static let reload = "reload"
     public static let geometry = "geometry"
     public static let input = "input"
@@ -130,6 +131,9 @@ public enum BrowserHostOp {
     /// `cdp`, never for a tool call. A hover lookup a newer one replaced fails with the code `superseded`.
     public static let element = "element"
     public static let superseded = "superseded"
+    /// `find{text[,back:"true"]}`: finds in the page and selects a match, answered `{count, active}` (from 1, 0 = none); the
+    /// same text steps on, "" ends the search. Person path like `appearance`.
+    public static let find = "find"
     /// `capture{}` (#1643): the view as shown, `{type: image/png|image/jpeg, data: base64}` (`BrowserPageCapture`). Person path.
     /// `format: jpeg` (#1666): a smaller picture (quality 60), for a tab about to sleep.
     public static let capture = "capture"

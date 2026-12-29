@@ -107,6 +107,10 @@ extension AppCommandRegistry {
                 id: "reload-page", title: text("Reload Page"), symbol: "arrow.clockwise", shortcut: CommandShortcut("r"),
                 menu: menu(2), isEnabled: browser) { $0.reloadPage() },
             AppCommand(
+                id: "reload-page-from-origin", title: text("Reload Page Without Cache"), keywords: ["hard", "force", "refresh"],
+                symbol: "arrow.clockwise", shortcut: CommandShortcut("r", [.command, .shift]), menu: menu(2), isEnabled: browser
+            ) { $0.reloadPageFromOrigin() },
+            AppCommand(
                 id: "copy-page-url", title: text("Copy Page URL"), symbol: "doc.on.doc",
                 shortcut: CommandShortcut("c", [.command, .shift]), menu: menu(2), isEnabled: browser) { $0.copyPageURL() },
             AppCommand(
@@ -178,7 +182,8 @@ extension AppCommandRegistry {
         ] + (1 ... 9).map(quickSwitch)
     }
 
-    /// Edit ▸ Find (#1171): the focused text preview's find bar. ⌘F is Search Transcript's in an agent tab.
+    /// Edit ▸ Find: the focused text preview's find bar (#1171), or the focused browser tab's (its replacing and selection
+    /// entries are the editor's alone). ⌘F is Search Transcript's in an agent tab.
     private static var findCommands: [AppCommand] {
         let entries: [(String, String.LocalizationValue, CommandShortcut, EditorFindAction)] = [
             ("find", "Find…", CommandShortcut("f"), .show),
@@ -189,8 +194,10 @@ extension AppCommandRegistry {
         ]
         return entries.map { id, title, shortcut, action in
             AppCommand(
-                id: id, title: text(title), shortcut: shortcut, shortcutScope: .editorFocused, menu: MenuPlacement(.find, group: 0),
-                inPalette: false, accessibilityID: "menu-\(id)", isEnabled: { $0.editorFocused }, run: { $0.find(action) })
+                id: id, title: text(title), shortcut: shortcut,
+                shortcutScope: action.worksInPage ? .editorOrBrowserFocused : .editorFocused, menu: MenuPlacement(.find, group: 0),
+                inPalette: false, accessibilityID: "menu-\(id)",
+                isEnabled: { $0.editorFocused || (action.worksInPage && $0.canFindInPage) }, run: { $0.find(action) })
         }
     }
 

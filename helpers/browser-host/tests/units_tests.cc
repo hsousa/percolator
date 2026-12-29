@@ -407,7 +407,7 @@ void TestOriginState() {
   pbh::OriginState e(Origin::Person);
   e.AgentControl();
   CHECK(e.current() == Origin::Agent);
-  for (const char* op : {"input", "nav", "back", "reload", "geometry", "screencast", "zoom", "tab.create", ""}) {
+  for (const char* op : {"input", "find", "nav", "back", "reload", "geometry", "screencast", "zoom", "tab.create", ""}) {
     CHECK_CTX(!pbh::GivesAgentControl(op), op);
   }
 }

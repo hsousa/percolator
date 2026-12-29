@@ -69,6 +69,9 @@ struct BrowserRemoteMediaView<Accessory: View>: View {
         return PageNotesInput(model: notes) { notesFocus.message += 1 }
     }
 
+    /// The find bar gave the keys back.
+    private var pageFindRequests: Int { isPage ? scene.findModel(for: key.tab, store: host.store).pageFocusRequests : 0 }
+
     private var isPage: Bool { key.surface == .page }
 
     var body: some View {
@@ -77,7 +80,7 @@ struct BrowserRemoteMediaView<Accessory: View>: View {
                 BrowserRemotePicture(media: media, decoder: decoder, viewport: viewport)
                 BrowserRemoteSurfaceHost(
                     viewport: viewport, actions: Self.actions(media), onFocus: focusHandler(), surface: key.surface,
-                    onHistory: historyHandler(), notes: notesInput, focusRequests: notesFocus.page)
+                    onHistory: historyHandler(), notes: notesInput, focusRequests: notesFocus.page + pageFindRequests)
                 if isPage { BrowserRemoteSleepPicture(media: media, key: key, store: host.store) }
                 BrowserRemoteOverlay(media: media, restarts: restarts, tabExists: surfaceExists, surface: key.surface)
             } else {

@@ -407,6 +407,10 @@ void PageClient::OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool is_loa
   if (observer_) observer_->OnLoadingStateChange(browser, is_loading, can_go_back, can_go_forward);
 }
 
+void PageClient::OnFindResult(CefRefPtr<CefBrowser> browser, int, int count, const CefRect&, int active, bool final) {
+  if (observer_) observer_->OnFindResult(browser, count, active, final);
+}
+
 bool PageClient::OnKeyEvent(CefRefPtr<CefBrowser> browser, const CefKeyEvent& event, CefEventHandle os_event) {
   return observer_ ? observer_->OnKeyEvent(browser, event, os_event) : false;
 }

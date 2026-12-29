@@ -294,6 +294,7 @@ final class SceneModel {
 
     /// Notes mode per browser tab and the agent last viewed (#1646, `SceneModel+PageNotes.swift`).
     @ObservationIgnored let pageNotes = PageNotesModels()
+    @ObservationIgnored let pageFinds = BrowserFindModels()
     @ObservationIgnored private var tasksModels: [AgentID: TasksModel] = [:]
     /// The Diff tab's review per session in this window (#1152, transient: navigator, Wrap Lines, collapsed cards, Viewed
     /// marks, the file to scroll to). Open in Diff sets the scroll target before showing the tab.
@@ -664,6 +665,7 @@ final class SceneModel {
         queueRequest = nil
         tasksModels.removeAll()
         pageNotes.removeAll()
+        pageFinds.removeAll()
         pendingEditorReveals.removeAll()
         projectPageTabs.removeAll()
         composerDrafts.removeAll()
@@ -899,6 +901,7 @@ final class SceneModel {
         if let pending = closeConfirmation, !sessionIDs.contains(pending.sessionID) { closeConfirmation = nil }
         if let fork = forkRequest, !sessionIDs.contains(fork.sessionID) || !agentIDs.contains(fork.agentID) { forkRequest = nil }
         pageNotes.retain(sessions: sessions)
+        pageFinds.retain(sessions: sessions)
         tasksModels = tasksModels.filter { agentIDs.contains($0.key) }
         composerDrafts = composerDrafts.filter { agentIDs.contains($0.key) }
         surfaceStates.retain(agents: agentIDs)
@@ -979,5 +982,6 @@ final class SceneModel {
 
     func requestAddressFocus(_ tab: BrowserTabID) { browserAddressFocusRequests[tab, default: 0] += 1 }
     func requestMediaRestart(_ tab: BrowserTabID) { browserMediaRestartRequests[tab, default: 0] += 1 }
+    func findModel(for tab: BrowserTabID, store: DaemonStore) -> BrowserFindModel { pageFinds.model(for: tab, store: store) }
     func noteOwnNavigation(_ tab: BrowserTabID) { browserOwnNavigations[tab, default: 0] += 1 }
 }

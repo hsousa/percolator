@@ -73,6 +73,8 @@ class PageObserver {
   virtual void OnNavigationStarted(const std::string& /*url*/) {}
   // A new main-frame document (an error page too). `restored`: by Back/Forward, maybe with its state.
   virtual void OnCommitted(bool /*restored*/) {}
+  // Progress of the running find (-1 = that number is unchanged).
+  virtual void OnFindResult(CefRefPtr<CefBrowser>, int /*count*/, int /*active*/, bool /*final*/) {}
   // The page became audible.
   virtual void OnAudible() {}
   // A navigation the policy cancelled after it started (link click, redirect, canonical form of a nav request).
@@ -111,6 +113,7 @@ class PageClient : public CefClient,
                    public CefDisplayHandler,
                    public CefLoadHandler,
                    public CefAudioHandler,
+                   public CefFindHandler,
                    public CefKeyboardHandler {
  public:
   // `sink` must outlive the client; `observer` may be null and is cleared with DetachObserver().
@@ -168,6 +171,7 @@ class PageClient : public CefClient,
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
   CefRefPtr<CefAudioHandler> GetAudioHandler() override { return this; }
+  CefRefPtr<CefFindHandler> GetFindHandler() override { return this; }
   CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
 
   // CefLifeSpanHandler
@@ -253,6 +257,10 @@ class PageClient : public CefClient,
   void OnAudioStreamPacket(CefRefPtr<CefBrowser>, const float**, int, int64_t) override {}
   void OnAudioStreamStopped(CefRefPtr<CefBrowser>) override {}
   void OnAudioStreamError(CefRefPtr<CefBrowser>, const CefString&) override {}
+
+  // CefFindHandler
+  void OnFindResult(CefRefPtr<CefBrowser> browser, int identifier, int count, const CefRect& selection, int active,
+                    bool final) override;
 
   // CefKeyboardHandler
   bool OnKeyEvent(CefRefPtr<CefBrowser> browser, const CefKeyEvent& event, CefEventHandle os_event) override;

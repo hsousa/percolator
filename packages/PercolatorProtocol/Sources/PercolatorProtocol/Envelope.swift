@@ -102,6 +102,8 @@ public enum Request: Sendable, Equatable {
     /// `browser.sleepPicture`: the last view of a sleeping tab (#1666): `.browserSleepPicture`. Never wakes it. Person only.
     /// Added in 254.
     case browserSleepPicture(BrowserTabTarget)
+    /// `browser.find`: text in the tab's page: `.browserFound`. Person only.
+    case browserFind(BrowserFindParams)
     /// The page element a query names, for a note (#1644): `.browserNoteFound`. Never takes the tab over from an agent.
     case browserNotesLookup(BrowserNoteLookupParams)
     /// The tab's unsent notes: `.browserNotes`; changes arrive as the event `browser.notes`.
@@ -498,6 +500,7 @@ public enum Request: Sendable, Equatable {
         case .browserSetAppearance: "browser.setAppearance"
         case .browserSetKeepAwake: "browser.setKeepAwake"
         case .browserSleepPicture: "browser.sleepPicture"
+        case .browserFind: "browser.find"
         case .browserNotesLookup: "browser.notes.lookup"
         case .browserNotesList: "browser.notes.list"
         case .browserNotesAdd: "browser.notes.add"
@@ -751,6 +754,7 @@ public enum Request: Sendable, Equatable {
         case .browserSetAppearance(let params): try container.encode(params, forKey: key)
         case .browserSetKeepAwake(let params): try container.encode(params, forKey: key)
         case .browserSleepPicture(let params): try container.encode(params, forKey: key)
+        case .browserFind(let params): try container.encode(params, forKey: key)
         case .browserNotesLookup(let params): try container.encode(params, forKey: key)
         case .browserNotesList(let params): try container.encode(params, forKey: key)
         case .browserNotesAdd(let params): try container.encode(params, forKey: key)
@@ -975,6 +979,7 @@ public enum Request: Sendable, Equatable {
         case "browser.setAppearance": .browserSetAppearance(try container.decode(BrowserSetAppearanceParams.self, forKey: key))
         case "browser.setKeepAwake": .browserSetKeepAwake(try container.decode(BrowserSetKeepAwakeParams.self, forKey: key))
         case "browser.sleepPicture": .browserSleepPicture(try container.decode(BrowserTabTarget.self, forKey: key))
+        case "browser.find": .browserFind(try container.decode(BrowserFindParams.self, forKey: key))
         case "browser.notes.lookup": .browserNotesLookup(try container.decode(BrowserNoteLookupParams.self, forKey: key))
         case "browser.notes.list": .browserNotesList(try container.decode(BrowserTabTarget.self, forKey: key))
         case "browser.notes.add": .browserNotesAdd(try container.decode(BrowserNoteAddParams.self, forKey: key))
@@ -1226,6 +1231,7 @@ public enum Response: Sendable, Equatable {
     case simulatorNotes(SimulatorNotes)
     case simulatorNote(PromptNote)
     case browserSleepPicture(BrowserSleepPicture)
+    case browserFound(BrowserFound)
     /// `simulator.list`'s answer. Added in 60 (#24).
     case simulators([SimulatorDevice])
     /// `simulator.ensure`'s answer. Added in 145 (#1017).
@@ -1384,6 +1390,7 @@ public enum Response: Sendable, Equatable {
         case .simulatorNotes(let value): try put("simulatorNotes", value)
         case .simulatorNote(let value): try put("simulatorNote", value)
         case .browserSleepPicture(let value): try put("browserSleepPicture", value)
+        case .browserFound(let value): try put("browserFound", value)
         case .simulators(let value): try put("simulators", value)
         case .simulatorDevice(let value): try put("simulatorDevice", value)
         case .simulatorScreenshot(let value): try put("simulatorScreenshot", value)
@@ -1490,6 +1497,7 @@ public enum Response: Sendable, Equatable {
         case "simulatorNotes": .simulatorNotes(try container.decode(SimulatorNotes.self, forKey: key))
         case "simulatorNote": .simulatorNote(try container.decode(PromptNote.self, forKey: key))
         case "browserSleepPicture": .browserSleepPicture(try container.decode(BrowserSleepPicture.self, forKey: key))
+        case "browserFound": .browserFound(try container.decode(BrowserFound.self, forKey: key))
         case "simulators": .simulators(try container.decode([SimulatorDevice].self, forKey: key))
         case "simulatorDevice": .simulatorDevice(try container.decode(SimulatorDevice.self, forKey: key))
         case "simulatorScreenshot": .simulatorScreenshot(try container.decode(SimulatorScreenshot.self, forKey: key))

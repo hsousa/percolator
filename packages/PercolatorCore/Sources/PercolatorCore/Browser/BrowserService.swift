@@ -301,7 +301,7 @@ actor BrowserService {
     }
 
     func reload(_ target: BrowserTabTarget, origin: BrowserNavigationOrigin) async throws {
-        try await history(BrowserHostOp.reload, target.tabID, origin: origin)
+        try await history(BrowserHostOp.reload, target.tabID, origin: origin, more: target.ignoringCache == true ? ["fresh": "true"] : [:])
     }
 
     /// The pane's size; the host rounds it (`EvenPoints`) and answers what it applied.
@@ -586,8 +586,9 @@ actor BrowserService {
 
     static let unavailable = ProtocolError(code: .browserUnavailable, message: "The browser isn't available")
 
-    private func history(_ op: String, _ tab: BrowserTabID, origin: BrowserNavigationOrigin) async throws {
-        let request = BrowserHostRequest(op: op, tab: tab.local, args: ["origin": origin.rawValue])
+    private func history(_ op: String, _ tab: BrowserTabID, origin: BrowserNavigationOrigin, more: [String: String] = [:]) async throws {
+        let args = more.merging(["origin": origin.rawValue]) { $1 }
+        let request = BrowserHostRequest(op: op, tab: tab.local, args: args)
         try await perform(tab, origin: origin) { client, _ in try await client.send(request) }
     }
 

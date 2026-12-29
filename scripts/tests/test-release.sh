@@ -17,6 +17,7 @@ origin="$work/origin.git"
 store="$work/github"
 mkdir -p "$bin" "$sparkle"
 feed="https://percolator.updates.butitworks.com/appcast.xml"
+login_keychain="$HOME/Library/Keychains/login.keychain-db"
 
 # Every stub logs "<tool> <args>" to $STUB_LOG. STUB_* variables pick the failure a case needs.
 # Every stub logs "<tool> <args>" to $STUB_LOG. STUB_* variables pick the failure a case needs.
@@ -198,6 +199,8 @@ case "$1 $2" in
       echo "  status: Invalid"; exit "${STUB_NOTARY_EXIT:-0}"
     fi
     echo "  status: Accepted" ;;
+  "stapler staple") # STUB_STAPLE_FAIL=<n>: the first n tries find no ticket
+    [[ $(grep -c '^xcrun stapler staple' "$STUB_LOG") -gt "${STUB_STAPLE_FAIL:-0}" ]] || { echo "Record not found" >&2; exit 65; } ;;
 esac
 exit 0
 STUB
@@ -632,8 +635,8 @@ check "the Mac archive builds the committed Package.resolved, never re-resolving
 grep -q 'developer-id' "$dist/ExportOptions.plist" && grep -q 'THP5S299RN' "$dist/ExportOptions.plist"
 check "ExportOptions.plist asks for developer-id with the team" $?
 [[ $(grep -c '^codesign --verify --deep --strict' "$work/log") -ge 3 ]]; check "the app and its helpers are verified" $?
-grep -q '^xcrun notarytool submit .*--keychain-profile percolator-notary --wait' "$work/log"
-check "notarization uses the default profile and waits" $?
+grep -q "^xcrun notarytool submit .*--keychain-profile percolator-notary --keychain $login_keychain --wait" "$work/log"
+check "notarization uses the default login in the login keychain file and waits" $?
 grep -q '^xcrun notarytool submit .*\.dmg' "$work/log" && grep -q '^xcrun stapler staple .*\.dmg' "$work/log"
 check "the dmg is notarized and stapled" $?
 grep -q '^codesign .*--sign FEDCBA9876543210FEDCBA9876543210FEDCBA98 .*--timestamp.*\.dmg' "$work/log"
@@ -1390,20 +1393,27 @@ refuses "a failed appcast fetch" STUB_CURL=fail -- mac --version 26.2
 # Preflight tools and keys
 refuses "no Developer ID identity" STUB_IDENTITY=none -- mac --version 26.2
 refuses "a Developer ID identity of another team" STUB_IDENTITY=other -- mac --version 26.2
-refuses "an unusable notary profile" STUB_PROFILE_EXIT=1 -- mac --version 26.2
+echo key > "$work/AuthKey_TEST.p8"
+refuses "a missing notary login" STUB_PROFILE_EXIT=1 -- mac --version 26.2
+grep -qF "xcrun notarytool store-credentials percolator-notary --apple-id <apple id> --team-id THP5S299RN --keychain \"$login_keychain\"" "$work/out"
+check "the notary refusal prints the command that saves the login" $?
+! grep -q '^xcrun notarytool .*--key ' "$work/log"; check "a missing notary login never falls back to the API key" $?
 refuses "a missing gh" GH="$work/nowhere" -- mac --version 26.2
 run PERCOLATOR_NOTARY_PROFILE=other-profile -- mac --version 26.2 --dry-run
-grep -q '^xcrun notarytool history --keychain-profile other-profile' "$work/log" &&
-  grep -q '^xcrun notarytool submit .*--keychain-profile other-profile' "$work/log"
-check "PERCOLATOR_NOTARY_PROFILE picks the profile" $?
+grep -q "^xcrun notarytool history --keychain-profile other-profile --keychain $login_keychain$" "$work/log" &&
+  grep -q "^xcrun notarytool submit .*--keychain-profile other-profile --keychain $login_keychain " "$work/log" &&
+  ! grep -q '^xcrun notarytool .*--key ' "$work/log"
+check "PERCOLATOR_NOTARY_PROFILE picks the login, the API key file unused" $?
+run PERCOLATOR_NOTARY_KEYCHAIN="$work/other.keychain-db" -- mac --version 26.2 --dry-run
+grep -q "^xcrun notarytool history --keychain-profile percolator-notary --keychain $work/other.keychain-db$" "$work/log"
+check "PERCOLATOR_NOTARY_KEYCHAIN picks the keychain file" $?
 refuses "a signing key that can't sign (a locked keychain)" STUB_PROBE_FAIL=1 -- mac --version 26.2
 grep -q 'login keychain locked' "$work/out"; check "the signing refusal names the locked keychain" $?
-echo key > "$work/AuthKey_TEST.p8"
-run -- mac --version 26.2 --dry-run
+run PERCOLATOR_NOTARY_USE_ASC_KEY=1 -- mac --version 26.2 --dry-run
 grep -q "^xcrun notarytool history --key $work/AuthKey_TEST.p8 --key-id T9A27CZKM9 --issuer d61f93ca-7007-43de-9376-21d2da4aaa01" "$work/log" &&
   grep -q "^xcrun notarytool submit .*--key $work/AuthKey_TEST.p8 --key-id T9A27CZKM9" "$work/log" &&
   ! grep -q -e '--keychain-profile' "$work/log"
-check "notarization uses the API key when its file exists" $?
+check "PERCOLATOR_NOTARY_USE_ASC_KEY=1 notarizes with the API key" $?
 rm "$work/AuthKey_TEST.p8"
 printf 'MARKETING_VERSION = 0.1\nMARKETING_VERSION[config=Release] = 0.2\n' > "$repo/apps/mac/Config/Project.xcconfig"; commit_all "two versions"
 refuses "a conditional MARKETING_VERSION line" -- mac --version 26.2
@@ -1559,6 +1569,13 @@ grep -q 'notarytool log 0f1e2d3c-4b5a' "$work/out"; check "a notarization failur
 stops "a notarization failure exit" "notarization of notarize.zip failed" STUB_NOTARY_FAIL=.zip STUB_NOTARY_EXIT=1
 stops "a dmg notarization failure" "notarization of Percolator-26.2.dmg failed" STUB_NOTARY_FAIL=.dmg
 ! grep -q '^generate_appcast' "$work/log"; check "a rejected dmg makes no appcast" $?
+run STUB_STAPLE_FAIL=2 -- mac --version 26.2 --dry-run
+((status == 0)) && [[ $(grep -c '^xcrun stapler staple .*\.app$' "$work/log") == 3 && $(grep -c '^sleep 30$' "$work/log") == 2 ]] &&
+  grep -q '^::phase notarize.app progress no ticket to staple yet (2/11)' "$work/out"
+check "a ticket not there yet is tried again" $?
+stops "a ticket that never comes" "can't staple Apple's ticket to Percolator.app" STUB_STAPLE_FAIL=99
+[[ $(grep -c '^xcrun stapler staple' "$work/log") == 11 ]] && ! grep -q '^hdiutil create' "$work/log"
+check "stapling gives up after 11 tries, before the DMG" $?
 cat > "$work/spctl-fail" << 'STUB'
 #!/usr/bin/env bash
 echo "spctl $*" >> "$STUB_LOG"; echo "rejected" >&2; exit 3

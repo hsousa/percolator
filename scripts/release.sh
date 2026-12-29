@@ -37,7 +37,7 @@
 #
 # Every tool is overridable by env (XCODEBUILD, CODESIGN, XCRUN, DITTO, HDIUTIL, SPCTL, SECURITY, PLISTBUDDY, CURL,
 # GIT, GH, ASC, JQ, SPARKLE_BIN, DSYMS = scripts/dsyms, WEBSITE = scripts/website.sh), as are PERCOLATOR_RELEASE_ROOT,
-# PERCOLATOR_RELEASE_YEAR, PERCOLATOR_RELEASE_REPO, PERCOLATOR_NOTARY_PROFILE,
+# PERCOLATOR_RELEASE_YEAR, PERCOLATOR_RELEASE_REPO, PERCOLATOR_NOTARY_{PROFILE,KEYCHAIN,USE_ASC_KEY},
 # PERCOLATOR_ASC_{PROFILE,KEY_ID,ISSUER_ID,KEY_PATH,APP_ID}, PERCOLATOR_TESTFLIGHT_{GROUP,BETA_GROUP},
 # PERCOLATOR_{FEED,BETA_FEED}_URL, PERCOLATOR_RELEASE_NOW (epoch seconds), PERCOLATOR_RELEASE_SLEEP,
 # PERCOLATOR_RELEASE_ATTEMPTS, PERCOLATOR_RELEASE_CI_POLLS and
@@ -47,7 +47,6 @@ export NO_COLOR=1
 
 root=${PERCOLATOR_RELEASE_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." &> /dev/null && pwd)}
 team=${PERCOLATOR_TEAM:-THP5S299RN}
-profile=${PERCOLATOR_NOTARY_PROFILE:-percolator-notary}
 repo=${PERCOLATOR_RELEASE_REPO:-hsousa/percolator}
 # Baked into every build, never changes: a redirect rule sends it to the latest GitHub Release's asset.
 feed=${PERCOLATOR_FEED_URL:-https://percolator.updates.butitworks.com/appcast.xml}
@@ -80,14 +79,18 @@ asc_key_id=${PERCOLATOR_ASC_KEY_ID:-T9A27CZKM9}
 asc_issuer=${PERCOLATOR_ASC_ISSUER_ID:-d61f93ca-7007-43de-9376-21d2da4aaa01}
 asc_key_path=${PERCOLATOR_ASC_KEY_PATH:-$HOME/.appstoreconnect/private_keys/AuthKey_$asc_key_id.p8}
 asc_app=${PERCOLATOR_ASC_APP_ID:-6833256273}
-# Notarization credentials: the App Store Connect API key (a file: works with the Mac locked, unlike a login-keychain
-# item), unless PERCOLATOR_NOTARY_PROFILE names a keychain profile or the key file is missing (then `profile`).
-if [[ -z ${PERCOLATOR_NOTARY_PROFILE:-} && -f "$asc_key_path" ]]; then
+# Notarization login: an app-specific password in the login keychain file. Always with --keychain: a login saved without
+# it can't be read once the screen is locked (#1292). The API key has the Admin role, so it is used only when asked for
+# (PERCOLATOR_NOTARY_USE_ASC_KEY=1), never as a silent fallback.
+if [[ ${PERCOLATOR_NOTARY_USE_ASC_KEY:-} == 1 ]]; then
   notary_auth=(--key "$asc_key_path" --key-id "$asc_key_id" --issuer "$asc_issuer")
-  notary_auth_name="the App Store Connect API key $asc_key_id"
+  notary_auth_error="notarytool can't use the App Store Connect API key $asc_key_id ($asc_key_path)"
 else
-  notary_auth=(--keychain-profile "$profile")
-  notary_auth_name="the keychain profile '$profile' (xcrun notarytool store-credentials $profile)"
+  notary_profile=${PERCOLATOR_NOTARY_PROFILE:-percolator-notary}
+  notary_keychain=${PERCOLATOR_NOTARY_KEYCHAIN:-$HOME/Library/Keychains/login.keychain-db}
+  notary_auth=(--keychain-profile "$notary_profile" --keychain "$notary_keychain")
+  notary_auth_error="notarytool can't use the login '$notary_profile' in $notary_keychain. If it isn't saved there, run:
+  xcrun notarytool store-credentials $notary_profile --apple-id <apple id> --team-id $team --keychain \"$notary_keychain\""
 fi
 testflight_group=${PERCOLATOR_TESTFLIGHT_GROUP:-Public}
 asc_polls=${PERCOLATOR_RELEASE_ASC_POLLS:-20}
@@ -1121,7 +1124,7 @@ if [[ "$platform" == mac ]]; then
   identity_hash=$(sed -n 's/^[[:space:]]*[0-9]*)[[:space:]]*\([0-9A-Fa-f]\{40\}\)[[:space:]].*/\1/p' <<< "$identity_line")
   [[ -n "$identity" && -n "$identity_hash" ]] || die "no 'Developer ID Application: … ($team)' identity in the keychain"
   "$XCRUN" notarytool history "${notary_auth[@]}" > /dev/null ||
-    die "notarytool can't use $notary_auth_name"
+    die "$notary_auth_error"
   # The signing key must be usable too (a locked keychain fails here, not mid-release): sign a throwaway binary.
   probe="$(mktemp -d)/probe"
   cp /usr/bin/true "$probe"
@@ -1693,11 +1696,21 @@ notarize() { # notarize <file>
     die "notarization of $(basename "$1") failed; see xcrun notarytool log ${id:-<id>} ${notary_auth[*]}"
   fi
 }
+# Apple can take a minute or more after Accepted to hand out the ticket: up to five minutes of tries.
+staple() { # staple <file>
+  local try tries=11
+  for ((try = 1; ; try++)); do
+    if "$XCRUN" stapler staple "$1"; then break; fi
+    ((try < tries)) || die "can't staple Apple's ticket to $(basename "$1")"
+    phase "$current_phase" progress "no ticket to staple yet ($try/$tries)"
+    "$gh_sleep" 30
+  done
+  "$XCRUN" stapler validate "$1"
+}
 step notarize.app "Notarizing the app"
 "$DITTO" -c -k --keepParent "$app" "$work/notarize.zip"
 notarize "$work/notarize.zip"
-"$XCRUN" stapler staple "$app"
-"$XCRUN" stapler validate "$app"
+staple "$app"
 zip="$updates/Percolator-$version.zip"
 "$DITTO" -c -k --keepParent "$app" "$zip"
 
@@ -1711,8 +1724,7 @@ ln -s /Applications "$staging/Applications"
 "$CODESIGN" --force --sign "$identity_hash" --timestamp "$dmg"
 step notarize.dmg "Notarizing the DMG"
 notarize "$dmg"
-"$XCRUN" stapler staple "$dmg"
-"$XCRUN" stapler validate "$dmg"
+staple "$dmg"
 
 step gatekeeper "Checking Gatekeeper"
 "$SPCTL" -a -t exec -vv "$app" || die "Gatekeeper rejects the app"

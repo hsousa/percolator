@@ -1,0 +1,1 @@
+INTERNAL mac: The Mac release notarizes with a login from the login keychain file. (#1292)

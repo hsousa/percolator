@@ -24,13 +24,22 @@ answering.
 1. **Developer ID certificate.** In Xcode > Settings > Accounts > the THP5S299RN team > Manage Certificates, add a
    *Developer ID Application* certificate (only the Account Holder can create it). Check:
    `security find-identity -v -p codesigning` lists `Developer ID Application: … (THP5S299RN)`.
-2. **Notarization credentials.** The release uses the App Store Connect API key file (One-time setup 4, iOS) for
-   `notarytool`: it works with the Mac locked. Fallback, used when `PERCOLATOR_NOTARY_PROFILE` is set or the key file is
-   missing: an app-specific password from appleid.apple.com in the login Keychain (a locked Keychain can't read it):
+2. **Notarization login.** An app-specific password (account.apple.com > Sign-In and Security) saved as
+   `percolator-notary` in the login keychain file; the command asks for it:
 
    ```bash
-   xcrun notarytool store-credentials percolator-notary --apple-id <apple id> --team-id THP5S299RN
+   xcrun notarytool store-credentials percolator-notary --apple-id <apple id> --team-id THP5S299RN --keychain ~/Library/Keychains/login.keychain-db
    ```
+
+   Check (reads only): `xcrun notarytool history --keychain-profile percolator-notary --keychain
+   ~/Library/Keychains/login.keychain-db`. Always with `--keychain`: a login saved without it can't be read a few minutes
+   after the screen locks (#1292), one in that file can, while the user stays logged in and the keychain has no lock
+   timeout (`security show-keychain-info ~/Library/Keychains/login.keychain-db` says `no-timeout`).
+   `PERCOLATOR_NOTARY_PROFILE` and `PERCOLATOR_NOTARY_KEYCHAIN` pick another login or file.
+
+   When the login doesn't work the preflight stops and prints that command; it never falls back to the App Store Connect
+   API key (iOS, One-time setup 4), whose Admin role is far more than notarizing needs. `PERCOLATOR_NOTARY_USE_ASC_KEY=1`
+   uses that key for one release (say, the password was revoked).
 
    Nothing secret is in the repo or the script's output. The Mac preflight also signs a throwaway binary with the
    Developer ID identity, so a locked login Keychain fails in the first minute, not mid-release.
@@ -194,7 +203,7 @@ least every minute. What it reads from the script:
 1. **Preflight** (nothing is built or changed before all pass): `mac` named (iOS: below); origin's tags fetched first
    (the next version counts them); a clean tree; HEAD level with `origin/main` (behind it, the script fast-forwards HEAD and starts again); the version greater than every `mac/*` tag and than the live appcast's (fetched
    through the redirect; none = first release), the build greater than the appcast's; one `MARKETING_VERSION` line;
-   the Sparkle key line, the Developer ID identity, the notary profile; the **protocol window** (ADR 0036): HEAD's
+   the Sparkle key line, the Developer ID identity, the notary login; the **protocol window** (ADR 0036): HEAD's
    `ProtocolVersion.minimumPeer` must be a frozen number (not `current`), no higher than the newest `ios/*` tag's
    `current`, and if it rose since the newest `mac/*` tag, an `ios/*` tag speaking at least that version must be 90 or
    more days old (TestFlight builds expire after 90 days); the values are read from each tag's `ProtocolVersion.swift`.
@@ -231,7 +240,8 @@ least every minute. What it reads from the script:
    in its `Contents/Frameworks`; hardened runtime on, no `get-task-allow`; each CEF helper keeps exactly the
    entitlements `scripts/browser-host/sign.sh` gave it), `get-task-allow` stated false on the app and the menu bar
    helper (#542), the Info.plist's feed, key, version and build, the Keychain's EdDSA key equal to the xcconfig's (read
-   right after the archive, before notarization), the dSYMs (below), notarization and stapling of the app and the DMG,
+   right after the archive, before notarization), the dSYMs (below), notarization and stapling of the app and the DMG (stapling is
+   tried for up to five minutes: Apple's ticket can come a little after `Accepted`),
    `spctl`, and `appcast.xml` (this release's item only, `--maximum-versions 1`, its enclosure at
    `https://github.com/hsousa/percolator/releases/download/mac/<v>/Percolator-<v>.zip`, `history.sh`'s notes embedded;
    the delta sources' zips sit beside this one, so `generate_appcast --maximum-deltas 3` makes a delta from each, its
@@ -485,8 +495,8 @@ no provider flag, the account has one).
    `234826U52B`, revoked) fails "Cloud signing permission error" / "No profiles … were found", and a key's access
    can't be edited after creation. Id `T9A27CZKM9`, issuer `d61f93ca-7007-43de-9376-21d2da4aaa01`. The `.p8` lives
    outside the repo at `~/.appstoreconnect/private_keys/AuthKey_T9A27CZKM9.p8` (mode 0600; the default lookup path of
-   `altool`/`notarytool`); scripts read the ids from `PERCOLATOR_ASC_KEY_ID` / `PERCOLATOR_ASC_ISSUER_ID`. The same
-   key can serve `notarytool` too. By hand it is also the `asc` profile `percolator` (`asc --profile percolator …`;
+   `altool`/`notarytool`); scripts read the ids from `PERCOLATOR_ASC_KEY_ID` / `PERCOLATOR_ASC_ISSUER_ID`. The Mac
+   release notarizes with its own login instead (One-time setup 2). By hand it is also the `asc` profile `percolator` (`asc --profile percolator …`;
    not the default profile; the release script reads the `.p8`). Apple hands out the `.p8` once: back it up in the password manager; lost = revoke and
    create a new key.
 

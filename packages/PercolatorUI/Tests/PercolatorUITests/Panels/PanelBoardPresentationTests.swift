@@ -171,7 +171,7 @@ import SwiftUI
 
     /// Where a detail takes the board's place an arrow only selects, so the next arrow still reaches the board.
     @Test func anArrowOpensADetailOnlyWhereTheBoardStays() {
-        for (placement, hides) in [(PanelDetailPlacement.beside, false), (.below, false), (.pushed, true)] {
+        for (placement, hides) in [(PanelDetailPlacement.trailing, false), (.covering, false), (.sheet, true)] {
             var closed = PanelClosedDetail()
             closed.toggle("a")
             closed.arrow(to: "b", placement: placement)
@@ -181,10 +181,11 @@ import SwiftUI
         }
     }
 
-    /// A board beside its card's detail still shows a whole column, at the narrowest split.
-    @Test(arguments: [PanelGeometry.mac, .touch]) func aSplitBoardKeepsAWholeColumn(geometry: PanelGeometry) {
-        #expect(PanelListRules.detailPlacement(width: geometry.detailSplitMinWidth, geometry: geometry) == .beside)
-        #expect(geometry.detailSplitMinWidth - geometry.boardDetailWidth >= geometry.boardColumnWidth + 2 * geometry.boardColumnSpacing)
+    /// #1587: a wide board's detail takes 60% of it, up to its text's widest.
+    @Test func aTrailingDetailTakesSixtyPercentUpToItsTextsWidth() {
+        #expect(PanelGeometry.mac.trailingDetailWidth(in: 1000) == 600)
+        #expect(PanelGeometry.mac.trailingDetailWidth(in: 720) == 432)
+        #expect(PanelGeometry.mac.trailingDetailWidth(in: 3000) == ContentWidth.statePanel * 2)
     }
 
     @Test func aDropTakesOnlyThisTabsCards() {

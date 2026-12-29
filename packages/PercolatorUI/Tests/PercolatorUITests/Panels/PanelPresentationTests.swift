@@ -171,15 +171,47 @@ import PercolatorProtocol
         #expect(PanelListRules.stackedAccessories([.text("a")]).date == nil)
     }
 
-    /// #1422: beside from the split width; narrower, below on the Mac and pushed on touch.
-    @Test func theDetailSitsBesideBelowOrPushedByWidthAndPlatform() {
-        #expect(PanelListRules.detailPlacement(width: 720, geometry: .mac) == .beside)
-        #expect(PanelListRules.detailPlacement(width: 719, geometry: .mac) == .below)
-        #expect(PanelListRules.detailPlacement(width: 700, geometry: .touch) == .beside)
-        #expect(PanelListRules.detailPlacement(width: 402, geometry: .touch) == .pushed)
+    /// #1587: wide, beside a list and over a board; narrow, a covering card on the Mac and a sheet on touch.
+    @Test func theDetailsPlaceFollowsWidthContentAndPlatform() {
+        func placement(_ width: CGFloat, board: Bool, expanded: Bool = false, _ geometry: PanelGeometry) -> PanelDetailPlacement {
+            PanelListRules.detailPlacement(width: width, board: board, expanded: expanded, geometry: geometry)
+        }
+        #expect(placement(900, board: false, .mac) == .split)
+        #expect(placement(899, board: false, .mac) == .covering)
+        #expect(placement(720, board: true, .mac) == .trailing)
+        #expect(placement(720, board: true, expanded: true, .mac) == .covering)
+        #expect(placement(900, board: false, expanded: true, .mac) == .split)
+        #expect(placement(700, board: false, .touch) == .split)
+        #expect(placement(700, board: true, .touch) == .trailing)
+        #expect(placement(719, board: true, .mac) == .covering)
+        #expect(placement(699, board: false, .touch) == .sheet)
+        for board in [false, true] {
+            #expect(placement(402, board: board, .touch) == .sheet)
+            #expect(placement(402, board: board, expanded: true, .touch) == .sheet)
+        }
+        // An iPhone on its side: wide, but its board still pages.
+        #expect(PanelListRules.detailPlacement(width: 850, board: true, pages: true, geometry: .touch) == .sheet)
     }
 
-    /// #1422 (spec "Click and tap"): a tap on a row with a detail (inline or lazy) shows it, pushed or beside; one
+    /// #1587: 40% of the width, within what a row reads well at.
+    @Test func aSplitListTakesFortyPercentWithinItsLimits() {
+        #expect(PanelGeometry.mac.splitListWidth(in: 1000) == 400)
+        #expect(PanelGeometry.mac.splitListWidth(in: 900) == 360)
+        #expect(PanelGeometry.touch.splitListWidth(in: 700) == 320)
+        #expect(PanelGeometry.mac.splitListWidth(in: 2000) == 480)
+    }
+
+    /// #1587: a list none of whose rows has a detail keeps its full width.
+    @Test func onlyAListWithADetailKeepsRoomForOne() throws {
+        func keeps(_ rows: String) throws -> Bool {
+            PanelListRules.keepsDetailRoom(try Self.decode(PanelList.self, #"{"sections":[{"id":"e","rows":[]},{"id":"s","rows":[\#(rows)]}]}"#))
+        }
+        #expect(try !keeps(#"{"id":"a","title":"A"},{"id":"b","title":"B","lazyDetail":false}"#))
+        #expect(try keeps(#"{"id":"a","title":"A"},{"id":"b","title":"B","lazyDetail":true}"#))
+        #expect(try keeps(#"{"id":"a","title":"A","children":[{"id":"b","title":"B","detail":{"kind":"loading"}}]}"#))
+    }
+
+    /// #1422 (spec "Click and tap"): a tap on a row with a detail (inline or lazy) shows it; one
     /// without runs its first enabled action (touch has no double-click), else beside it only selects. A disabled row
     /// does nothing.
     @Test func aTouchTapPushesADetailRunsTheFirstActionOrSelects() throws {
@@ -190,15 +222,15 @@ import PercolatorProtocol
         let actionOnly = try Self.decode(PanelRow.self, #"{"id":"c","title":"C","actions":[\#(off),\#(open)]}"#)
         let bare = try Self.decode(PanelRow.self, #"{"id":"d","title":"D"}"#)
         let disabled = try Self.decode(PanelRow.self, #"{"id":"e","title":"E","disabled":true,"detail":{"kind":"loading"}}"#)
-        #expect(PanelListRules.tap(on: withDetail, placement: .pushed) == .select)
-        #expect(PanelListRules.tap(on: lazy, placement: .pushed) == .select)
-        #expect(PanelListRules.tap(on: actionOnly, placement: .pushed) == .run(index: 1))
-        #expect(PanelListRules.tap(on: bare, placement: .pushed) == .none)
-        #expect(PanelListRules.tap(on: disabled, placement: .pushed) == .none)
-        #expect(PanelListRules.tap(on: withDetail, placement: .beside) == .select)
-        #expect(PanelListRules.tap(on: actionOnly, placement: .beside) == .run(index: 1))
-        #expect(PanelListRules.tap(on: bare, placement: .beside) == .select)
-        #expect(PanelListRules.tap(on: disabled, placement: .beside) == .none)
+        #expect(PanelListRules.tap(on: withDetail, placement: .sheet) == .select)
+        #expect(PanelListRules.tap(on: lazy, placement: .sheet) == .select)
+        #expect(PanelListRules.tap(on: actionOnly, placement: .sheet) == .run(index: 1))
+        #expect(PanelListRules.tap(on: bare, placement: .sheet) == .none)
+        #expect(PanelListRules.tap(on: disabled, placement: .sheet) == .none)
+        #expect(PanelListRules.tap(on: withDetail, placement: .split) == .select)
+        #expect(PanelListRules.tap(on: actionOnly, placement: .split) == .run(index: 1))
+        #expect(PanelListRules.tap(on: bare, placement: .split) == .select)
+        #expect(PanelListRules.tap(on: disabled, placement: .split) == .none)
     }
 
     /// #1422 (spec "Toolbar", iPhone): segmented stays in the panel, the first search is the navigation bar's, the first

@@ -197,3 +197,15 @@ extension View {
         #endif
     }
 }
+
+/// What an always-visible scroll bar (macOS without a trackpad, or by the person's setting) takes of its scroll view; 0 for
+/// overlay ones.
+@MainActor enum ScrollBarRoom {
+    static var width: CGFloat {
+        #if os(macOS)
+        NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+        #else
+        0
+        #endif
+    }
+}

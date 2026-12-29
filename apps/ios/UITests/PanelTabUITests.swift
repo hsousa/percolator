@@ -2,7 +2,7 @@ import XCTest
 
 /// iOS panel tabs (#1422, the Mac's `PanelTabUITests`): the tab is in the title menu with its title and badge; on an
 /// iPhone the toolbar splits (segmented in the panel, search in the navigation bar, the primary button and the rest in
-/// the pane's bar), a tap on a row with a detail pushes it (Back returns), a tap on one without runs its first action
+/// the pane's bar), a tap on a row with a detail shows it in a sheet, a tap on one without runs its first action
 /// (the program's callback runs: `FixtureDaemon.panelRun` logs each event), long-press shows the row's actions, a
 /// refused act shows a notice, and the list header's inline form takes typing.
 final class PanelTabUITests: PercolatorCompanionUITestCase {
@@ -82,7 +82,7 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
         return events[count - 1]
     }
 
-    /// #1659: a pushed detail draws its Markdown, and its link opens a browser tab of the session, not the system browser.
+    /// #1659: a detail draws its Markdown, and its link opens a browser tab of the session, not the system browser.
     func testAMarkdownDetailDrawsAndItsLinkStaysInTheApp() async throws {
         let (app, _) = try await openPanel(tree: #"""
             {"panelAPI":1,"badge":{"text":"3"},"body":{"kind":"list","selection":"single","sections":[{"id":"s","rows":[
@@ -90,7 +90,7 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
                "text":"## Steps\n\n- [x] Reproduced\n\n[Report](https://example.invalid/report)\n\n```swift\nlet cut = 1"}}]}]}}
             """#)
         element(app, "panel-row-r1").tap()
-        XCTAssertTrue(element(app, "panel-detail-back").waitForExistence(timeout: 10), "the detail didn't push: \(app.debugDescription)")
+        XCTAssertTrue(element(app, "panel-detail-close").waitForExistence(timeout: 10), "the detail didn't open: \(app.debugDescription)")
         let words = NSPredicate(format: "label CONTAINS %@", "Reproduced")
         XCTAssertTrue(app.staticTexts.matching(words).firstMatch.waitForExistence(timeout: 10), "the Markdown never drew: \(app.debugDescription)")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "## Steps")).firstMatch.exists, "the heading shows its source")
@@ -100,14 +100,15 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
         let link = app.links["Report"].firstMatch
         XCTAssertTrue(link.waitForExistence(timeout: 5), "the link isn't a link: \(app.debugDescription)")
         link.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        // One pane keeps what it shows: the new browser tab waits in the title menu.
+        // The sheet goes by itself: it would hide the title menu, where the new browser tab waits (one pane keeps what it shows).
+        XCTAssertTrue(element(app, "panel-detail-close").waitForNonExistence(timeout: 10), "the detail's sheet hides the new tab")
         let revealed = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "workspace.tabs", "new tab revealed")).firstMatch
         XCTAssertTrue(revealed.waitForExistence(timeout: 15), "no browser tab opened: \(app.debugDescription)")
         XCTAssertFalse(element(app, "panel-notice").exists, "a link that opened showed a notice")
         XCTAssertEqual(app.state, .runningForeground, "the link left the app")
     }
 
-    func testAnIPhonePanelSplitsItsToolbarPushesADetailAndRunsActions() async throws {
+    func testAnIPhonePanelSplitsItsToolbarShowsADetailAndRunsActions() async throws {
         let (app, fixture) = try await openPanel()
 
         // The toolbar: segmented in the panel, search in the navigation bar, New and ⋯ in the pane's bar.
@@ -119,13 +120,15 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(app.collectionViews.buttons["Refresh"].exists, "no Refresh in ⋯")
         app.collectionViews.buttons["Mine Only"].tap()
 
-        // A tap on a row with a detail pushes it; Back returns to the list.
+        // A tap on a row with a detail shows it in a sheet; Close returns to the list.
         element(app, "panel-row-r1").tap()
-        XCTAssertTrue(element(app, "panel-detail-back").waitForExistence(timeout: 10), "the detail didn't push: \(app.debugDescription)")
+        XCTAssertTrue(element(app, "panel-detail-close").waitForExistence(timeout: 10), "the detail didn't open: \(app.debugDescription)")
         XCTAssertTrue(element(app, "panel-detail-field-0").exists, app.debugDescription)
-        XCTAssertTrue(element(app, "panel-row-r2").waitForNonExistence(timeout: 5), "the list stayed beside the pushed detail: \(app.debugDescription)")
-        element(app, "panel-detail-back").tap()
-        XCTAssertTrue(element(app, "panel-row-r2").waitForExistence(timeout: 10), "Back didn't return to the list")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        element(app, "panel-detail-close").tap()
+        XCTAssertTrue(element(app, "panel-row-r2").waitForExistence(timeout: 10), "Close didn't return to the list")
 
         // Long-press shows the row's actions.
         element(app, "panel-row-r2").press(forDuration: 1.2)
@@ -139,7 +142,7 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
         element(app, "panel-row-r2").tap()
         let tapped = try await callback(2, of: fixture, "a tap on the row")
         XCTAssertEqual(tapped["id"] as? String, "archive")
-        XCTAssertFalse(element(app, "panel-detail-back").exists, "a row without a detail pushed")
+        XCTAssertFalse(element(app, "panel-detail-close").exists, "a row without a detail opened one")
         XCTAssertFalse(element(app, "panel-notice").exists, "a callback that ran showed a notice")
 
         // An act the daemon refuses (not an http(s) link) says why; Dismiss hides it.
@@ -354,8 +357,8 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(app.collectionViews.buttons["Archive"].waitForExistence(timeout: 5), "the long-press menu lacks the tile's action")
     }
 
-    /// #1566: a tap on a card with a detail pushes it instead of running its action; Back returns to the same column.
-    func testATapOnACardPushesItsDetailAndBackReturnsToItsColumn() async throws {
+    /// #1566: a tap on a card with a detail shows it instead of running its action; closed, the board is at the same column.
+    func testATapOnACardShowsItsDetailAndClosingKeepsItsColumn() async throws {
         let tree = #"""
             {"panelAPI":1,"badge":{"text":"3"},"body":{"kind":"board","columns":[
               {"id":"todo","title":"To do","cards":[{"id":"c1","title":"Write the spec"}]},
@@ -368,12 +371,53 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
         let card = element(app, "panel-card-d1")
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         card.tap()
-        XCTAssertTrue(element(app, "panel-detail-back").waitForExistence(timeout: 10), "the detail didn't push: \(app.debugDescription)")
+        XCTAssertTrue(element(app, "panel-detail-close").waitForExistence(timeout: 10), "the detail didn't open: \(app.debugDescription)")
         XCTAssertTrue(element(app, "panel-detail-field-0").exists, app.debugDescription)
-        element(app, "panel-detail-back").tap()
-        XCTAssertTrue(card.waitForExistence(timeout: 10), "Back didn't return to the card's column")
-        XCTAssertFalse(element(app, "panel-card-c1").exists, "Back returned to the first column")
+        element(app, "panel-detail-close").tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 10), "Close didn't return to the card's column")
+        XCTAssertFalse(element(app, "panel-card-c1").exists, "closing returned to the first column")
         let events = await callbacks(fixture)
         XCTAssertTrue(events.isEmpty, "the tap ran the card's action")
+    }
+
+    /// #1587: neither a swipe nor Close loses what was typed in a detail's form without asking, and an action's confirmation
+    /// shows over the sheet.
+    func testADetailsSheetKeepsTypedValuesAndShowsConfirmations() async throws {
+        let (app, fixture) = try await openPanel(tree: #"""
+            {"panelAPI":1,"badge":{"text":"3"},"body":{"kind":"list","selection":"single","sections":[{"id":"s","rows":[
+              {"id":"r1","title":"Reply","detail":{"kind":"form","id":"f","fields":[{"kind":"text","id":"t","label":"Text"}],
+                "submit":{"title":"Send","action":{"verb":"callback","id":"send"}}}},
+              {"id":"r2","title":"Issue","detail":{"kind":"detail","title":"Issue","text":"Steps","actions":[
+                {"title":"Remove","style":"primary","action":{"verb":"callback","id":"remove"},
+                 "confirm":{"title":"Remove it?","button":"Remove Now"}}]}}]}]}}
+            """#)
+        element(app, "panel-row-r1").tap()
+        let field = element(app, "panel-field-t"), close = element(app, "panel-detail-close")
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "the form didn't open: \(app.debugDescription)")
+        field.tap()
+        field.typeText("typed")
+        let bar = close.coordinate(withNormalizedOffset: CGVector(dx: 3, dy: 0.5))
+        bar.press(forDuration: 0.1, thenDragTo: bar.withOffset(CGVector(dx: 0, dy: 700)))
+        let discard = app.buttons["Discard"].firstMatch
+        XCTAssertTrue(discard.waitForExistence(timeout: 5), "a swipe didn't ask: \(app.debugDescription)")
+        // The question has no Keep Editing button here: a tap outside keeps the values.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.75)).tap()
+        XCTAssertTrue(discard.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "a swipe dropped the form")
+        XCTAssertEqual(field.value as? String, "typed", "a swipe lost the typed value")
+        close.tap()
+        XCTAssertTrue(discard.waitForExistence(timeout: 5), "Close didn't ask: \(app.debugDescription)")
+        discard.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5), "Discard didn't close the sheet")
+
+        element(app, "panel-row-r2").tap()
+        let remove = element(app, "panel-action-detail-0")
+        XCTAssertTrue(remove.waitForExistence(timeout: 10), "the action isn't in the sheet's bar: \(app.debugDescription)")
+        remove.tap()
+        let now = app.buttons["Remove Now"].firstMatch
+        XCTAssertTrue(now.waitForExistence(timeout: 5), "no confirmation over the sheet: \(app.debugDescription)")
+        now.tap()
+        let removed = try await callback(1, of: fixture, "the confirmed action")
+        XCTAssertEqual(removed["id"] as? String, "remove")
     }
 }

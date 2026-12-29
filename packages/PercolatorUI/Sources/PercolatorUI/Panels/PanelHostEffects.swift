@@ -27,6 +27,30 @@ public struct PanelHostActions: Sendable {
         self.addProject = addProject
         self.insert = insert
     }
+
+    /// The same, showing only once `runner`'s detail sheet is gone (#1587).
+    @MainActor func outsideDetailSheet(of runner: PanelActionRunner) -> PanelHostActions {
+        var actions = self
+        let show = show
+        actions.show = { [weak runner] (session: SessionID) in
+            Self.run(outside: runner) { show(session) }
+        }
+        if let insert {
+            actions.insert = { [weak runner] (text: PanelComposerInsert, session: SessionID) in
+                Self.run(outside: runner) { insert(text, session) }
+            }
+        }
+        if let configure {
+            actions.configure = { [weak runner] (tab: PanelTabKey) in
+                Self.run(outside: runner) { configure(tab) }
+            }
+        }
+        return actions
+    }
+
+    @MainActor private static func run(outside runner: PanelActionRunner?, _ action: @escaping () -> Void) {
+        if let runner { runner.outsideDetailSheet(action) } else { action() }
+    }
 }
 
 extension EnvironmentValues {

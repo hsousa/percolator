@@ -3,10 +3,10 @@ import PercolatorProtocol
 import SwiftUI
 
 /// A panel list (spec "List, section, row"): native `List` with the program's sections and rows, this client's
-/// selection, and the selected row's detail beside the list (wide) or below it (narrow), closed by its Close button or
-/// Esc. Click selects (selection `none`: only to show a detail), double-click or ↵ runs the row's first action, Space toggles its check (no detail) or its
+/// selection, and the selected row's detail beside the list (wide), over it (a narrow Mac region) or in a sheet, closed by
+/// its Close button, Esc or a click on empty space. Click selects (selection `none`: only to show a detail), double-click or ↵ runs the row's first action, Space toggles its check (no detail) or its
 /// detail, ⌘⌫ runs a destructive action through its confirmation. Touch (#1422): a tap follows `PanelListRules.tap`
-/// (narrow: the detail pushed in the list's place, else the first action), edit mode (Select) selects.
+/// (the detail, else the first action), edit mode (Select) selects.
 struct PanelListView: View {
     let list: PanelList
     let runner: PanelActionRunner
@@ -14,32 +14,64 @@ struct PanelListView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var width: CGFloat = 0
     @State private var detailHidden = false
-    /// The row a pushed detail's Back returns to: the rebuilt list scrolls to it once.
-    @State private var returnTo: String?
+    /// The native list dropped its selection, the model kept it: for one update the list hears so, else it never shows it again.
+    @State private var dropped = false
     @FocusState private var focused: Bool
 
     private var model: PanelTabModel { runner.model }
     private var mode: PanelSelection { list.selection ?? .none }
 
     var body: some View {
-        let rows = PanelListRules.visibleRows(list.sections, isCollapsed: { model.isCollapsed($0) }, isRowCollapsed: { model.isCollapsed($0) })
-        let detailRow = detailHidden ? nil : PanelListRules.detailRow(selection: model.selection, in: rows)
-        let placement = PanelListRules.detailPlacement(width: width, geometry: geometry)
-        // Edit mode never pushes a detail over the rows being picked.
-        let shown = detailRow.flatMap { model.shownDetail(of: $0.id) == nil || (placement == .pushed && runner.selecting) ? nil : $0 }
-        let showsDetail = shown != nil
-        PanelDetailSplit(
-            placement: placement, shown: shown.map { PanelShownItem(id: $0.id, title: $0.title) }, runner: runner,
-            contentMinWidth: geometry.inlineRowMinWidth, dismiss: { dismiss(placement) },
-            content: { listBody(rows) })
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsDetail)
+        let rows = rows
+        let shown = shownRow(in: rows)
+        let keepsRoom = PanelListRules.keepsDetailRoom(list)
+        PanelDetailHost(
+            placement: placement, shown: shown.map { PanelShownItem(id: $0) }, runner: runner, width: width,
+            placeholder: keepsRoom ? placeholder(rows) : nil, dismiss: dismiss, runPrimary: { primaryAction([$0]) },
+            content: {
+                list(rows).environment(
+                    \.panelRowWidth, placement == .split && (keepsRoom || shown != nil) ? geometry.splitListWidth(in: width) : width)
+            })
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: shown != nil)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onChange(of: model.selection) { detailHidden = false }
     }
 
-    /// Back, Close or Esc: the selection clears. Pushed, the list shows again, scrolled to that row; else it takes the keys.
-    private func dismiss(_ placement: PanelDetailPlacement) {
-        if placement == .pushed { returnTo = model.selection.first } else { focused = true }
+    private var rows: [PanelRow] {
+        PanelListRules.visibleRows(list.sections, isCollapsed: { model.isCollapsed($0) }, isRowCollapsed: { model.isCollapsed($0) })
+    }
+
+    private var placement: PanelDetailPlacement {
+        PanelListRules.detailPlacement(width: width, board: false, geometry: geometry)
+    }
+
+    /// The row whose detail shows. None before the first layout: a wide pane would open a sheet first.
+    private func shownRow(in rows: [PanelRow]) -> String? {
+        guard width > 0, !detailHidden, let row = PanelListRules.detailRow(selection: model.selection, in: rows),
+              model.shownDetail(of: row.id) != nil else { return nil }
+        // Edit mode never opens a sheet over the rows being picked.
+        return placement == .sheet && runner.selecting ? nil : row.id
+    }
+
+    private func placeholder(_ rows: [PanelRow]) -> String {
+        if let row = PanelListRules.detailRow(selection: model.selection, in: rows), !PanelListRules.hasDetail(row) {
+            return String(localized: "No details to show", bundle: #bundle)
+        }
+        return String(localized: "Select a row to see its details", bundle: #bundle)
+    }
+
+    /// The selection clears, and the list takes the keys. Over a multi-selection list the row stays selected, so a ⌘-click
+    /// can add to it.
+    private func dismiss() {
+        if mode == .multi, placement == .covering {
+            focused = true
+            return withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { detailHidden = true }
+        }
+        clear()
+    }
+
+    private func clear() {
+        if placement != .sheet { focused = true }
         withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { model.select([]) }
     }
 
@@ -52,7 +84,7 @@ struct PanelListView: View {
             runner.perform(action, id: PanelIDs.action(row.id, index), rows: [row.id])
             return
         }
-        switch PanelListRules.tap(on: row, placement: PanelListRules.detailPlacement(width: width, geometry: geometry)) {
+        switch PanelListRules.tap(on: row, placement: placement) {
         case .select:
             withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { model.select([row.id]) }
         case .run(let index):
@@ -60,16 +92,6 @@ struct PanelListView: View {
             runner.perform(action, id: PanelIDs.action(row.id, index), rows: [row.id])
         case .none:
             break
-        }
-    }
-
-    private func listBody(_ rows: [PanelRow]) -> some View {
-        ScrollViewReader { proxy in
-            list(rows).onAppear {
-                guard let id = returnTo else { return }
-                returnTo = nil
-                proxy.scrollTo(id, anchor: .center)
-            }
         }
     }
 
@@ -91,7 +113,6 @@ struct PanelListView: View {
         #else
         .listStyle(.inset)
         #endif
-        .environment(\.panelRowWidth, width)
         // Touch rows take their tap themselves (`PanelRowView.onTap`): iOS doesn't run this primary action on a tap
         // outside edit mode.
         .contextMenu(
@@ -185,11 +206,20 @@ struct PanelListView: View {
         return .handled
     }
 
-    /// Single: the clicked row only; none: the clicked row too, only to show its detail; multi: as the list gives it.
+    /// Single: the clicked row only; none: the clicked row too, only to show its detail; multi: as the list gives it. A click
+    /// on empty space selects nothing: it closes the detail, which may ask first.
     private var selection: Binding<Set<String>> {
         Binding(
-            get: { model.selection },
+            get: { dropped ? [] : model.selection },
             set: { new in
+                if new.isEmpty, let shown = shownRow(in: rows) {
+                    runner.closeDetail(shown, dismiss: clear)
+                    if !model.selection.isEmpty {
+                        dropped = true
+                        Task { @MainActor in dropped = false }
+                    }
+                    return
+                }
                 switch mode {
                 case .multi: model.select(new)
                 case .single, .none:
@@ -474,7 +504,7 @@ struct PanelHeaderNode: View {
 
     var body: some View {
         switch node {
-        case .detail(let detail): PanelDetailContent(detail: detail, runner: runner, part: .summary)
+        case .detail(let detail): PanelDetailContent(detail: detail, runner: runner, summary: true)
         case .form(let form): PanelFormView(form: form, runner: runner, layout: PanelFormRules.layout(inHeader: true))
         default: PanelUnknownPlaceholder()
         }

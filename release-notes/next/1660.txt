@@ -1,1 +1,1 @@
-NEW: Panel details keep their buttons on top and close with a click or Esc. (#1660)
+NEW: Panel details open beside lists, over boards or in a sheet, buttons on top. (#1660, #1587)

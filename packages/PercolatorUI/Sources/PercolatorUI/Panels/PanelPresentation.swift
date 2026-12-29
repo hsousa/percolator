@@ -45,6 +45,11 @@ public enum PanelIDs {
     public static func action(_ owner: String, _ index: Int) -> String { "panel-action-\(owner)-\(index)" }
     public static let detail = "panel-detail"
     public static let closeDetail = "panel-detail-close"
+    public static let expandDetail = "panel-detail-expand"
+    /// The bar's ⋯ menu.
+    public static let moreDetail = "panel-detail-more"
+    /// The room beside a wide list while no detail shows.
+    public static let detailPlaceholder = "panel-detail-placeholder"
     /// `summary`: a list header's summary, apart from the selected row's detail.
     public static func detailField(_ index: Int, summary: Bool = false) -> String {
         summary ? "panel-header-field-\(index)" : "panel-detail-field-\(index)"
@@ -78,6 +83,11 @@ public enum PanelIDs {
 
 /// Words of panel rows and accessories: what is drawn and read aloud.
 public enum PanelText {
+    static var closeDetail: String { String(localized: "Close", bundle: #bundle) }
+    static var discardTitle: String { String(localized: "Discard what you typed?", bundle: #bundle) }
+    static var discard: String { String(localized: "Discard", bundle: #bundle) }
+    static var keepEditing: String { String(localized: "Keep Editing", bundle: #bundle) }
+
     /// A failed click's words (#1424): help and accessibility value of the control that shows its mark.
     public static func actFailed(_ title: String, _ message: String) -> String {
         String(localized: "\(title) failed: \(message)", bundle: #bundle)
@@ -260,17 +270,21 @@ public struct PanelCompactToolbar: Equatable, Sendable {
 
 /// Where a list or board shows the selected row's or card's detail (spec "Detail").
 public enum PanelDetailPlacement: Equatable, Sendable {
-    /// Beside the content (a split).
-    case beside
-    /// Below the content (a narrow Mac region).
-    case below
-    /// In place of the content, with a way back (iPhone, a narrow iPad pane).
-    case pushed
+    /// Beside a wide list, whose room it keeps while nothing is selected.
+    case split
+    /// A card floating over a wide board's trailing side.
+    case trailing
+    /// A card floating over the whole content (a narrow Mac region, an expanded trailing card).
+    case covering
+    /// A system sheet (iPhone, a narrow iPad pane).
+    case sheet
+
+    public var floats: Bool { self == .trailing || self == .covering }
 }
 
 /// What a tap on a touch list row does (spec "Click and tap").
 public enum PanelRowTap: Equatable, Sendable {
-    /// Selects the row (showing its detail, pushed or beside).
+    /// Selects the row (showing its detail, in a sheet or beside).
     case select
     /// Runs the row's action at this index.
     case run(index: Int)
@@ -283,10 +297,28 @@ public enum PanelListRules {
     /// the middle of a scroll drops frames, all of them at once only slow the opening. Many would slow it too much.
     static func buildsLazily(entries: Int) -> Bool { entries > 30 }
 
-    /// Beside from `detailSplitMinWidth`; narrower, pushed on touch and below on the Mac.
-    public static func detailPlacement(width: CGFloat, geometry: PanelGeometry) -> PanelDetailPlacement {
-        if width >= geometry.detailSplitMinWidth { return .beside }
-        return geometry.rowActions == .swipe ? .pushed : .below
+    /// From `listSplitMinWidth` beside a list, from `detailSplitMinWidth` over a board's trailing side (all of it while
+    /// `expanded`); narrower, a sheet on touch and a covering card on the Mac. A board in `pages` (an iPhone, however wide)
+    /// has one column, nothing to show beside a card: a sheet.
+    public static func detailPlacement(
+        width: CGFloat, board: Bool, pages: Bool = false, expanded: Bool = false, geometry: PanelGeometry
+    ) -> PanelDetailPlacement {
+        if board && pages { return .sheet }
+        guard width >= (board ? geometry.detailSplitMinWidth : geometry.listSplitMinWidth) else {
+            return geometry.rowActions == .swipe ? .sheet : .covering
+        }
+        guard board else { return .split }
+        return expanded ? .covering : .trailing
+    }
+
+    /// Whether running `action` itself opens a tab in the session (a callback's `then` isn't known before it runs).
+    static func opensTab(_ action: PanelAction) -> Bool {
+        action.form == nil && ["open.url", "open.file", "panel.open", "terminal.run"].contains(action.action?.verb)
+    }
+
+    /// Whether a wide list keeps room for a detail while none shows: any of its rows, nested ones too, has one.
+    public static func keepsDetailRoom(_ list: PanelList) -> Bool {
+        list.allRows.contains(where: hasDetail)
     }
 
     /// A row shows a detail: its own, or one asked for on selection.
@@ -294,14 +326,14 @@ public enum PanelListRules {
         row.detail != nil || row.lazyDetail == true
     }
 
-    /// A touch tap outside edit mode (spec "Click and tap"): a row with a detail shows it (pushed or beside); one without
-    /// runs its first enabled action (touch has no double-click), else beside it only selects (as a click). A disabled
+    /// A touch tap outside edit mode (spec "Click and tap"): a row with a detail shows it; one without runs its
+    /// first enabled action (touch has no double-click), else on a wide pane it only selects (as a click). A disabled
     /// row does nothing.
     public static func tap(on row: PanelRow, placement: PanelDetailPlacement) -> PanelRowTap {
         guard row.disabled != true else { return .none }
         if hasDetail(row) { return .select }
         if let (_, index) = primaryAction(of: row) { return .run(index: index) }
-        return placement == .pushed ? .none : .select
+        return placement == .sheet ? .none : .select
     }
 
     /// The rows a detail's action acts on: the one row it shows; none for a list header's summary or a multi-selection.

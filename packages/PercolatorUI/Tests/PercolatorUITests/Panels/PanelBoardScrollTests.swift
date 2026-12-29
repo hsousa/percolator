@@ -20,13 +20,13 @@ import Testing
     }
 
     /// The board in a window, laid out, for `check`.
-    private func hosted(cards: Int, _ check: (PanelTabModel, NSWindow) async throws -> Void) async throws {
+    private func hosted(cards: Int, width: CGFloat = 640, _ check: (PanelTabModel, NSWindow) async throws -> Void) async throws {
         var view = PanelView(sessionID: Marks.session, tabID: Marks.tab)
         view.tree = try tree(cards: cards)
         let model = PanelTabModel(key: PanelTabKey(session: Marks.session, tab: Marks.tab), source: Marks.Source(view))
         model.start()
         #expect(await waitUntil { model.view != nil })
-        let window = TestWindow(width: 640, height: 600)
+        let window = TestWindow(width: width, height: 600)
         window.contentView = NSHostingView(rootView: PanelTabView(model: model, onRemove: {}).environment(\.panelGeometry, .mac))
         window.show()
         await runMainLoop(for: 0.2)
@@ -61,6 +61,18 @@ import Testing
             model.select(["c0-250"])
             while (boardScroll(in: content)?.contentView.bounds.origin.y ?? 0) < 5000, !Task.isCancelled { await runMainLoop(for: 0.05) }
             #expect((boardScroll(in: content)?.contentView.bounds.origin.y ?? 0) > 5000)
+        }
+    }
+
+    /// Over a wide board the detail trails: a card far down in a covered column is brought in sight both ways.
+    @Test func aFarCardIsBroughtClearOfATrailingDetail() async throws {
+        try await hosted(cards: 300, width: 760) { model, window in
+            let content = try #require(window.contentView)
+            model.select(["c1-250"])
+            @MainActor func origin() -> CGPoint { boardScroll(in: content)?.contentView.bounds.origin ?? .zero }
+            while origin().y < 5000 || origin().x < 250, !Task.isCancelled { await runMainLoop(for: 0.05) }
+            await runMainLoop(for: 0.5)
+            #expect(origin().y > 5000 && origin().x > 250, "at \(origin())")
         }
     }
 }

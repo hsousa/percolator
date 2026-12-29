@@ -13,7 +13,7 @@ struct PanelFormView: View {
     var layout: PanelFormRules.Layout = .grouped
     /// Shown in a sheet: Cancel is always offered (it closes the sheet).
     var inSheet = false
-    /// A row's or card's detail: Esc closes the detail (`PanelDetailSplit`, which asks before typed values go), never Cancel.
+    /// A row's or card's detail: Esc closes the detail (`PanelDetailHost`, which asks before typed values go), never Cancel.
     var inDetail = false
     /// The panel's body: takes the keyboard when the panel is asked to (#1502).
     var isBody = false
@@ -253,10 +253,11 @@ private struct PanelFieldErrorBorder: ViewModifier {
 /// The sheet a button's form opens: the form, Cancel closes it (so does Esc); a clean answer to its submit closes it.
 struct PanelFormSheet: ViewModifier {
     let runner: PanelActionRunner
+    let live: Bool
 
     func body(content: Content) -> some View {
         content.sheet(isPresented: Binding(
-            get: { runner.model.sheet != nil },
+            get: { live && runner.model.sheet != nil },
             set: { if !$0, let sheet = runner.model.sheet { runner.model.cancel(sheet) } }
         )) {
             if let form = runner.model.sheet {

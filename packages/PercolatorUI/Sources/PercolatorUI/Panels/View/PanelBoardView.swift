@@ -5,9 +5,9 @@ import SwiftUI
 /// A panel board (spec "Board"): columns side by side, scrolling sideways, cards stacked in each. Dragging a card onto a
 /// column or between cards moves it (`PanelTabModel.moveCard`: at once, snapped back when the run fails); a locked column
 /// or a disabled card refuses. Arrows move the selection, ⌥⌘←/→ move the selected card, ↵ runs its first action; every
-/// card has "Move to…" in its menu. The selected card's detail (#1566) shows as a row's: beside the board (its own width),
-/// below it on a narrow Mac, in its place on a narrow touch pane; Space hides and shows it (there arrows only select). The keys belong to the board,
-/// never to its detail's fields.
+/// card has "Move to…" in its menu. The selected card's detail (#1566) floats over the board's trailing side, or
+/// all of it (a narrow Mac region, or expanded), and is a sheet on a narrow touch pane; Space hides and shows it (with a sheet
+/// arrows only select), a click on empty space closes it. The keys belong to the board, never to its detail's fields.
 ///
 /// Drag (Mac): one reorder container over every column (`reorderable(collectionID:)` per column), items keyed by
 /// `PanelCardDrag` (tab + card), so a card from another panel tab is ignored. Touch (#1423): a long-press lifts a card
@@ -29,15 +29,29 @@ struct PanelBoardView: View {
     /// The page picked last (pages layout) and where it was then: a column gone from a new tree shows its neighbour.
     @State private var page: String?
     @State private var pageIndex: Int?
-    @State private var width: CGFloat = 0
+    @State private var size: CGSize = .zero
     @State private var closed = PanelClosedDetail()
-    /// The card a pushed detail's Back returns to: the rebuilt board scrolls to it once.
-    @State private var returnTo: String?
+    /// The card's detail covers a wide board, until it closes.
+    @State private var expanded = false
 
     private var model: PanelTabModel { runner.model }
+    private var width: CGFloat { size.width }
     private var tab: String { String(describing: model.key.tab) }
 
-    private var placement: PanelDetailPlacement { PanelListRules.detailPlacement(width: width, geometry: geometry) }
+    private var placement: PanelDetailPlacement {
+        PanelListRules.detailPlacement(width: width, board: true, pages: layout == .pages, expanded: expanded, geometry: geometry)
+    }
+
+    /// What a trailing detail takes of the board.
+    private func covered(_ shown: String?) -> CGFloat {
+        shown != nil && placement == .trailing ? geometry.trailingDetailWidth(in: width) + 2 * geometry.floatingDetailInset : 0
+    }
+
+    /// The card whose detail shows. None before the first layout: a wide pane would open a sheet first.
+    private func shownCard(in board: PanelBoard) -> String? {
+        guard width > 0, let id = selectedCard(in: board)?.id, !closed.hides(id), model.shownDetail(of: id) != nil else { return nil }
+        return id
+    }
 
     private var layout: PanelGeometry.BoardLayout {
         #if os(iOS)
@@ -49,34 +63,22 @@ struct PanelBoardView: View {
 
     var body: some View {
         if let board = model.board {
-            let shown = selectedCard(in: board).flatMap { closed.hides($0.id) || model.shownDetail(of: $0.id) == nil ? nil : $0 }
-            PanelDetailSplit(
-                placement: placement, shown: shown.map { PanelShownItem(id: $0.id, title: $0.title) }, runner: runner,
-                detailWidth: geometry.boardDetailWidth, dismiss: dismiss) {
-                ScrollViewReader { proxy in
-                    boardBody(board)
-                        .onAppear {
-                            guard let id = returnTo else { return }
-                            returnTo = nil
-                            focused = true
-                            proxy.scrollTo(PanelCardDragID(tab: tab, card: id), anchor: .center)
-                        }
-                        // A detail opening takes room from the board: its card stays in sight.
-                        .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
-                            if let shown { proxy.scrollTo(PanelCardDragID(tab: tab, card: shown.id)) }
-                        }
-                }
+            let shown = shownCard(in: board)
+            PanelDetailHost(
+                placement: placement, shown: shown.map { PanelShownItem(id: $0) }, runner: runner, width: width,
+                expanded: width >= geometry.detailSplitMinWidth ? $expanded : nil, dismiss: dismiss, runPrimary: runPrimary) {
+                boardBody(board)
             }
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: shown != nil)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .onChange(of: shown == nil) { _, gone in if gone { expanded = false } }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
             .onChange(of: model.selection) { closed.selectionChanged(to: model.selection) }
         }
     }
 
-    /// Back, Close or Esc: the selection clears. Pushed, the board shows its page, scrolled to that card; else it takes the
-    /// keys.
+    /// The selection clears, and the board takes the keys.
     private func dismiss() {
-        if placement == .pushed { returnTo = model.selection.first } else { focused = true }
+        focused = true
         withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { model.select([]) }
     }
 
@@ -95,8 +97,8 @@ struct PanelBoardView: View {
         .onChange(of: focusRequest) { focused = true }
         .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow]) { press in keyPress(press, board: board) }
         .onKeyPress(.return) {
-            guard let card = selectedCard(in: board), let (action, index) = PanelBoardRules.primaryAction(of: card) else { return .ignored }
-            runner.perform(action, id: PanelIDs.action(card.id, index), rows: [card.id])
+            guard let card = selectedCard(in: board), PanelBoardRules.primaryAction(of: card) != nil else { return .ignored }
+            runPrimary(card.id)
             return .handled
         }
         .onKeyPress(.space) {
@@ -104,6 +106,12 @@ struct PanelBoardView: View {
             withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { closed.toggle(card.id) }
             return .handled
         }
+    }
+
+    private func runPrimary(_ id: String) {
+        guard let card = model.board?.columns.lazy.flatMap(\.cards).first(where: { $0.id == id }),
+              let (action, index) = PanelBoardRules.primaryAction(of: card) else { return }
+        runner.perform(action, id: PanelIDs.action(id, index), rows: [id])
     }
 
     /// One column per page under the column picker.
@@ -145,18 +153,28 @@ struct PanelBoardView: View {
 
     /// Columns side by side, scrolling sideways (Mac, iPad).
     private func columns(_ board: PanelBoard) -> some View {
-        ScrollView([.horizontal, .vertical]) {
+        let shown = shownCard(in: board)
+        return ScrollView([.horizontal, .vertical]) {
             HStack(alignment: .top, spacing: geometry.boardColumnSpacing) {
                 ForEach(board.columns) { column in
                     columnView(column, width: geometry.boardColumnWidth)
                 }
             }
             .padding(geometry.boardColumnSpacing)
+            // At least the pane, so its empty space takes clicks (the native scroll view swallows those beside its content). Its
+            // cards take their own. Less the scroll bars' room, or it would always scroll.
+            .frame(minWidth: max(0, size.width - covered(shown) - ScrollBarRoom.width),
+                   minHeight: max(0, size.height - ScrollBarRoom.width), alignment: .topLeading)
+            .contentShape(.rect)
+            .onTapGesture {
+                if placement.floats, let shown { runner.closeDetail(shown, dismiss: dismiss) }
+            }
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: board)
             // Its own accessibility container before the drag/reorder containers, else the first reorderable card
             // takes the whole board's frame (#174).
             .accessibilityElement(children: .contain)
         }
+        .modifier(PanelBoardReveal(card: shown.map { PanelCardDragID(tab: tab, card: $0) }, width: width, covered: covered(shown)))
         // Around the scroll view, never inside it (#1673): inside, SwiftUI updates every built card on each scrolled frame.
         .modifier(PanelBoardDrag(model: model, tab: tab))
     }
@@ -270,6 +288,35 @@ struct PanelBoardView: View {
         closed.arrow(to: next, placement: placement)
         model.select([next])
         return .handled
+    }
+}
+
+/// Brings the card whose detail opens in sight, scrolling as little as it takes. The scroll view ends where a trailing detail
+/// starts, so what the detail covers doesn't count as in sight; its columns still draw behind.
+private struct PanelBoardReveal: ViewModifier {
+    let card: PanelCardDragID?
+    let width: CGFloat
+    let covered: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { proxy in
+            content
+                .scrollClipDisabled(covered > 0)
+                .frame(width: covered > 0 ? max(0, width - covered) : nil)
+                // At once: a scroll is measured against the native view's size, and nothing shows the change.
+                .transaction(value: covered) { $0.animation = nil }
+                // Once the narrower board is laid out: before, the card may count as in sight.
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in reveal(proxy) }
+                .onChange(of: card) { reveal(proxy) }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .clipped()
+        }
+    }
+
+    private func reveal(_ proxy: ScrollViewProxy) {
+        guard let card else { return }
+        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { proxy.scrollTo(card) }
     }
 }
 

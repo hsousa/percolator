@@ -46,31 +46,17 @@ public struct PanelTabView: View {
     public var body: some View {
         content
             .modifier(PanelClock())
-            .modifier(PanelProjectPickDialog(model: model, addProject: hostActions?.addProject))
             .onAppear { runner.claim(hostActions) }
             .onDisappear { runner.release() }
             .modifier(PanelWindowActivation(runner: runner))
             // In a background: the search coming or going (a new tree, a size class) never rebuilds the content.
             .background { Color.clear.modifier(PanelNavigationSearch(search: compactSearch, model: model)) }
             .modifier(PanelPaneBarChrome(enabled: chrome == .navigationBar, tree: shownTree, compact: isCompact, runner: runner, configure: hostActions?.configure))
-            .modifier(PanelFormSheet(runner: runner))
             // A new tree without a multi-selection list leaves edit mode.
             .onChange(of: PanelPaneBarChrome.isMulti(shownTree)) { _, multi in
                 if !multi, runner.selecting { runner.endSelecting() }
             }
-            .confirmationDialog(
-                runner.pending?.confirm.title ?? "",
-                isPresented: Binding(get: { runner.pending != nil }, set: { if !$0 { runner.pending = nil } }),
-                titleVisibility: .visible,
-                presenting: runner.pending
-            ) { pending in
-                Button(pending.confirm.button ?? pending.action.title, role: pending.confirm.isDestructive(for: pending.action) ? .destructive : nil) {
-                    runner.confirm(pending)
-                }
-                Button(String(localized: "Cancel", bundle: #bundle), role: .cancel) { runner.pending = nil }
-            } message: { pending in
-                if let message = pending.confirm.message { Text(message) }
-            }
+            .modifier(PanelDialogs(runner: runner, inDetailSheet: false))
     }
 
     /// The toolbar items that draw in the panel (iPhone: the inline ones), nil for the full bar.
@@ -94,10 +80,7 @@ public struct PanelTabView: View {
     private func notices(runError: PanelRunError? = nil) -> [NoticeItem] {
         var items: [NoticeItem] = []
         if let runError { items.append(NoticeItem(PanelNotices.runFailed(runError, canRetry: retry != nil)) { _, _ in retry?() }) }
-        if let message = model.actionError {
-            items.append(NoticeItem(PanelNotices.refused(message), dismiss: { [model] in model.dismissActionError() }))
-        }
-        return items
+        return items + PanelNotices.refusals(of: model)
     }
 
     @ViewBuilder private func treeContent(_ state: PanelBodyState) -> some View {
@@ -138,6 +121,49 @@ public struct PanelTabView: View {
     }
 }
 
+/// What the panel asks the person: an action's confirmation, a form in a sheet, which project to use, and whether a closing
+/// detail's typed values may go. Two hosts, the panel and a detail's sheet (`inDetailSheet`): the one on top presents them.
+struct PanelDialogs: ViewModifier {
+    let runner: PanelActionRunner
+    let inDetailSheet: Bool
+    @Environment(\.panelHostActions) private var hostActions
+
+    private var live: Bool { runner.detailSheetShown == inDetailSheet }
+
+    private var addProject: (@MainActor @Sendable () -> Void)? {
+        guard let add = hostActions?.addProject else { return nil }
+        let runner = runner
+        return { runner.outsideDetailSheet { add() } }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(PanelProjectPickDialog(model: runner.model, live: live, addProject: addProject))
+            .modifier(PanelFormSheet(runner: runner, live: live))
+            .confirmationDialog(
+                runner.pending?.confirm.title ?? "",
+                isPresented: Binding(get: { live && runner.pending != nil }, set: { if !$0 { runner.pending = nil } }),
+                titleVisibility: .visible,
+                presenting: runner.pending
+            ) { pending in
+                Button(pending.confirm.button ?? pending.action.title, role: pending.confirm.isDestructive(for: pending.action) ? .destructive : nil) {
+                    runner.confirm(pending)
+                }
+                Button(String(localized: "Cancel", bundle: #bundle), role: .cancel) { runner.pending = nil }
+            } message: { pending in
+                if let message = pending.confirm.message { Text(message) }
+            }
+            .confirmationDialog(
+                PanelText.discardTitle,
+                isPresented: Binding(get: { live && runner.discarding != nil }, set: { if !$0 { runner.discarding = nil } }),
+                titleVisibility: .visible, presenting: runner.discarding
+            ) { asked in
+                Button(PanelText.discard, role: .destructive) { runner.discard(asked) }
+                Button(PanelText.keepEditing, role: .cancel) {}
+            }
+    }
+}
+
 /// The tree's body node.
 struct PanelBody: View {
     let node: PanelNode
@@ -169,6 +195,10 @@ enum PanelRunErrorText {
 /// The panel's notices under its toolbar: an act or state change the daemon refused, and a run that failed over a good
 /// tree (its stderr tail on demand, Retry).
 enum PanelNotices {
+    @MainActor static func refusals(of model: PanelTabModel) -> [NoticeItem] {
+        model.actionError.map { [NoticeItem(refused($0), dismiss: { model.dismissActionError() })] } ?? []
+    }
+
     static func refused(_ message: String) -> Notice {
         Notice(.panelAction, .warning, title: message, titleLines: 2, isEvent: true, occurrence: message)
     }
@@ -259,12 +289,13 @@ struct PanelProblemView: View {
 /// matches, else every project), or for none adds one (#1411's Add Project) and clicks again. Cancel drops the click.
 struct PanelProjectPickDialog: ViewModifier {
     let model: PanelTabModel
+    let live: Bool
     let addProject: (@MainActor @Sendable () -> Void)?
 
     func body(content: Content) -> some View {
         content.confirmationDialog(
             model.projectPick.map(PanelPickText.title) ?? "",
-            isPresented: Binding(get: { model.projectPick != nil }, set: { if !$0 { model.cancelPick() } }),
+            isPresented: Binding(get: { live && model.projectPick != nil }, set: { if !$0 { model.cancelPick() } }),
             titleVisibility: .visible,
             presenting: model.projectPick
         ) { pick in

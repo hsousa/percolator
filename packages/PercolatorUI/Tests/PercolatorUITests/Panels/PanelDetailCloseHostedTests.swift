@@ -7,8 +7,9 @@ import SwiftUI
 import Testing
 @testable import PercolatorUI
 
-/// Closing a detail with Esc and its pinned header (#1660), hosted in a key window: lists and boards, beside (900) and below
-/// (500). The Close button and the discard dialog's buttons need the app UI test (`PanelTabUITests`).
+/// A detail's place and closing it (#1660, #1587), hosted in a key window: lists and boards, wide (900: beside a list, over a
+/// board's trailing side) and narrow (500: over all of it). The Close button and clicks on a board (no
+/// sent event reaches a SwiftUI tap) need the app UI test (`PanelTabUITests`).
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct PanelDetailCloseHostedTests {
     @Observable @MainActor final class Focus { var requests = 0 }
 
@@ -73,10 +74,12 @@ import Testing
             await runMainLoop(for: 0.1)
         }
 
-        func views<V: NSView>(_ type: V.Type) -> [V] {
+        func views<V: NSView>(_ type: V.Type, in root: NSView?) -> [V] {
             func all(_ view: NSView) -> [V] { (view as? V).map { [$0] } ?? [] + view.subviews.flatMap(all) }
-            return window.contentView.map(all) ?? []
+            return root.map(all) ?? []
         }
+
+        func views<V: NSView>(_ type: V.Type) -> [V] { views(type, in: window.contentView) }
 
         /// Types in the first field, asked until SwiftUI's focus follows the window's.
         func focusField() async throws {
@@ -84,7 +87,8 @@ import Testing
             while model.editingForm == nil, tries < 40 {
                 tries += 1
                 window.makeFirstResponder(nil)
-                window.makeFirstResponder(try #require(views(NSTextField.self).first { $0.isEditable }))
+                let field = try #require(views(NSTextField.self).first { $0.isEditable })
+                window.makeFirstResponder(field)
                 await runMainLoop(for: 0.25)
             }
             #expect(model.editingForm != nil, "no focus: key \(window.isKeyWindow), first responder \(String(describing: window.firstResponder))")
@@ -96,6 +100,17 @@ import Testing
                 characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53))
             if !window.performKeyEquivalent(with: event) { window.sendEvent(event) }
             await runMainLoop(for: 0.3)
+        }
+
+        /// A click on a native view at `point`, from the content's bottom leading corner.
+        func click(_ point: NSPoint) async throws {
+            func event(_ type: NSEvent.EventType, after: TimeInterval) throws -> NSEvent {
+                try #require(NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime + after,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
+            }
+            sendTrackedClick(down: try event(.leftMouseDown, after: 0), up: try event(.leftMouseUp, after: 0.05), to: window)
+            await runMainLoop(for: 0.5)
         }
 
         func close() async {
@@ -119,11 +134,61 @@ import Testing
         #"{"kind":"board","columns":[{"id":"c","title":"C","cards":[{"id":"a","title":"A","detail":\#(detail)}]}]}"#
     }
 
+    /// #1587: a pane dragged narrower than its split takes the covering card along; the card once held the pane at its old width.
+    @Test(arguments: [false, true]) func aDetailFollowsAPaneThatShrinks(board: Bool) async throws {
+        let stand = try await Stand(board ? Self.board(Self.detail) : Self.list(Self.detail), width: 900)
+        stand.model.select(["a"])
+        await runMainLoop(for: 0.5)
+        for width in [500.0, 380, 330] {
+            stand.window.setContentSize(NSSize(width: width, height: 600))
+            await runMainLoop(for: 0.5)
+            let content = try #require(stand.window.contentView)
+            for scroll in stand.views(NSScrollView.self) {
+                let frame = scroll.convert(scroll.bounds, to: content)
+                #expect(frame.minX >= -1 && frame.maxX <= width + 1, "at \(width): \(frame)")
+            }
+        }
+        await stand.close()
+    }
+
+    /// #1587: a title sits right under the bar whatever its text: Markdown that measured taller than it drew once pushed it down.
+    @Test func aDetailsTitleStaysAtTheTopWhateverItsText() async throws {
+        // Long list items of mixed words, plain, bold and in code chips: some line only just fits.
+        let words = ["Remote", "viewer", "gestures,", "a", "**modifier**", "bar;", "reuses", "the", "`TabLimit.max`", "surface:", "is", "declared", "of", "engine", "(#25)", "waits"]
+        let texts = (0..<12).map { page in
+            var seed = UInt64(page + 1)
+            func next() -> Int { seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407; return Int(seed >> 33) }
+            return (0..<14).map { _ in "- " + (0..<(20 + next() % 60)).map { _ in words[next() % words.count] }.joined(separator: " ") }
+                .joined(separator: "\\n")
+        }
+        // The detail 439 points wide, where these texts trip it.
+        var geometry = PanelGeometry.mac
+        geometry.listSplitMinWidth = 720
+        let rows = texts.enumerated().map { index, text in
+            #"{"id":"r\#(index)","title":"R","detail":{"kind":"detail","title":"T","text":"\#(text)","markdown":true}}"#
+        }.joined(separator: ",")
+        let stand = try await Stand(#"{"kind":"list","selection":"single","sections":[{"id":"s","rows":[\#(rows)]}]}"#, width: 760, geometry: geometry)
+        var tops: Set<CGFloat> = []
+        for index in texts.indices {
+            stand.model.select(["r\(index)"])
+            await runMainLoop(for: 0.25)
+            let page = try #require(stand.views(NSScrollView.self).max { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }?.documentView)
+            func texts(in view: NSView) -> [CGFloat] {
+                (String(describing: type(of: view)).contains("TextInteraction") ? [view.convert(view.bounds, to: page).minY] : [])
+                    + view.subviews.flatMap(texts)
+            }
+            tops.insert(try #require(texts(in: page).min()))
+        }
+        #expect(tops.count == 1, "\(tops)")
+        await stand.close()
+    }
+
     @Test(arguments: [900.0, 500.0]) func escapeClosesARowsDetail(width: Double) async throws {
         let stand = try await Stand(Self.list(Self.detail), width: width)
         stand.model.select(["a"])
         await runMainLoop(for: 0.3)
-        stand.window.makeFirstResponder(try #require(stand.views(NSTableView.self).first))
+        let table = try #require(stand.views(NSTableView.self).first)
+        stand.window.makeFirstResponder(table)
         try await stand.escape()
         #expect(stand.model.selection.isEmpty)
         #expect(stand.window.firstResponder is NSTableView, "the list lost the keys")
@@ -199,50 +264,230 @@ import Testing
         await stand.close()
     }
 
-    /// Pushed (a narrow iPad pane with a keyboard), Esc goes Back, asking the same.
-    @Test func escapeInAPushedFormAsksToo() async throws {
-        let stand = try await Stand(Self.list(Self.form("f")), width: 402, geometry: .touch)
+    /// The dialog's Discard, from the form's field: the list takes the keys with nothing selected.
+    @Test func discardClosesTheDetailItAskedAbout() async throws {
+        let stand = try await Stand(Self.list(Self.form("f")), width: 900)
         stand.model.select(["a"])
-        await runMainLoop(for: 0.5)
+        await runMainLoop(for: 0.3)
         guard case .node(.form(let form))? = stand.model.shownDetail(of: "a") else { Issue.record("no form"); return }
+        let table = try #require(stand.views(NSTableView.self).first)
+        stand.window.makeFirstResponder(table)
         try await stand.focusField()
         stand.model.setFormValue(.string("typed"), for: PanelTabModel.inputs(of: form)[0], in: form)
         await runMainLoop(for: 0.1)
-        try await stand.escape()
-        #expect(stand.model.selection == ["a"])
-        #expect(stand.window.attachedSheet != nil, "Esc didn't ask")
+        let window = stand.window, model = stand.model
+        for title in [PanelText.keepEditing, PanelText.discard] {
+            try await stand.escape()
+            #expect(await waitUntil { window.attachedSheet != nil })
+            await runMainLoop(for: 0.5)
+            let button = try #require(stand.views(NSButton.self, in: window.attachedSheet?.contentView).first { $0.title == title })
+            button.sendAction(button.action, to: button.target)
+            #expect(await waitUntil { window.attachedSheet == nil })
+            await runMainLoop(for: 1)
+            #expect(model.selection == (title == PanelText.discard ? [] : ["a"]))
+        }
         await stand.close()
     }
 
-    /// A header taller than its pane scrolls too: the text keeps half the room.
-    @Test func aTallHeaderLeavesRoomForTheText() async throws {
-        let subtitle = Array(repeating: "long subtitle", count: 400).joined(separator: " ")
-        let detail = try PanelPresentationTests.decode(PanelNode.self, #"{"kind":"detail","title":"T","subtitle":"\#(subtitle)","text":"Body"}"#)
-        let stand = try await Stand(#"{"kind":"loading"}"#, width: 500)
-        stand.window.contentView = NSHostingView(
-            rootView: PanelDetailNode(node: detail, owner: "a", runner: PanelActionRunner(model: stand.model), close: {})
-                .environment(\.panelGeometry, .mac))
+    /// A trailing detail covers the board's end: its card scrolls clear of it.
+    @Test func aBoardsCardScrollsClearOfItsDetail() async throws {
+        let columns = (0 ..< 4).map { #"{"id":"k\#($0)","title":"C","cards":[{"id":"c\#($0)","title":"T","detail":\#(Self.detail)}]}"# }
+        let stand = try await Stand(#"{"kind":"board","columns":[\#(columns.joined(separator: ","))]}"#, width: 760)
+        let scroll = try #require(stand.views(NSScrollView.self).first)
+        let geometry = PanelGeometry.mac
+        #expect(scroll.contentView.bounds.minX <= 0)
+        stand.model.select(["c1"])
+        await runMainLoop(for: 1)
+        let end = 2 * (geometry.boardColumnSpacing + geometry.boardColumnWidth)
+        let room = 760 - geometry.trailingDetailWidth(in: 760) - 2 * geometry.floatingDetailInset
+        #expect(end - scroll.contentView.bounds.minX <= room + 1, "scrolled \(scroll.contentView.bounds), card ends at \(end), room \(room)")
+        await stand.close()
+    }
+
+    /// The native list drops its selection on such a click; the row stays selected while the person is asked.
+    @Test func aClickOnAListsEmptySpaceAsksAndKeepsTheRowSelected() async throws {
+        let stand = try await Stand(Self.list(Self.form("f")), width: 900)
+        stand.model.select(["a"])
         await runMainLoop(for: 0.3)
-        let heights = stand.views(NSScrollView.self).map(\.frame.height)
-        #expect(heights.count == 2 && heights.allSatisfy { $0 > 200 && $0 < 400 }, "scroll view heights: \(heights)")
+        guard case .node(.form(let form))? = stand.model.shownDetail(of: "a") else { Issue.record("no form"); return }
+        stand.model.setFormValue(.string("typed"), for: PanelTabModel.inputs(of: form)[0], in: form)
+        try await stand.click(NSPoint(x: 100, y: 40))
+        #expect(stand.model.selection == ["a"])
+        #expect(stand.window.attachedSheet != nil, "the click didn't ask")
+        #expect(try #require(stand.views(NSTableView.self).first).selectedRow >= 0, "the list shows no selection")
         await stand.close()
     }
 
-    /// The actions sit outside what scrolls: they take their height from the scroll view, however long the text is.
-    @Test func aDetailsActionsStayOutOfItsScrollView() async throws {
-        let text = Array(repeating: "line", count: 400).joined(separator: "\\n")
-        var heights: [CGFloat] = []
-        for actions in ["", #","actions":[{"title":"Go","action":{"verb":"callback","id":"go"}}]"#] {
-            let detail = try PanelPresentationTests.decode(PanelNode.self, #"{"kind":"detail","title":"T","text":"\#(text)"\#(actions)}"#)
-            let stand = try await Stand(#"{"kind":"loading"}"#, width: 500)
-            stand.window.contentView = NSHostingView(
-                rootView: PanelDetailNode(node: detail, owner: "a", runner: PanelActionRunner(model: stand.model), close: {})
-                    .environment(\.panelGeometry, .mac))
-            await runMainLoop(for: 0.2)
-            heights.append(try #require(stand.views(NSScrollView.self).last).frame.height)
+    /// A wide list keeps its width as a detail comes and goes; without any detail it has the whole pane.
+    @Test func aWideListKeepsItsWidth() async throws {
+        let stand = try await Stand(Self.list(Self.detail), width: 900)
+        let table = try #require(stand.views(NSTableView.self).first?.enclosingScrollView)
+        let before = table.frame.width
+        #expect(before == 360)
+        stand.model.select(["a"])
+        await runMainLoop(for: 0.5)
+        #expect(table.frame.width == before)
+        await stand.close()
+
+        let plain = try await Stand(#"{"kind":"list","sections":[{"id":"s","rows":[{"id":"a","title":"A"}]}]}"#, width: 900)
+        #expect(try #require(plain.views(NSTableView.self).first?.enclosingScrollView).frame.width == 900)
+        await plain.close()
+    }
+
+    /// Narrow touch: a sheet, which goes with the selection; what the app shows itself waits until it is gone.
+    @Test func aNarrowTouchDetailIsASheet() async throws {
+        let stand = try await Stand(Self.list(Self.detail), width: 402, geometry: .touch)
+        #expect(stand.window.attachedSheet == nil)
+        stand.model.select(["a"])
+        let window = stand.window, model = stand.model
+        #expect(await waitUntil { window.attachedSheet != nil })
+        model.select([])
+        #expect(await waitUntil { window.attachedSheet == nil })
+        await stand.close()
+    }
+
+    /// A detail covering a multi-selection list closes without dropping the row, so ⌘-click can add to it.
+    @Test func closingOverAMultiListKeepsItsSelection() async throws {
+        let list = Self.list(Self.detail).replacingOccurrences(of: #""single""#, with: #""multi""#)
+        for (width, kept) in [(500.0, Set(["a"])), (900.0, [])] {
+            let stand = try await Stand(list, width: width)
+            stand.model.select(["a"])
+            await runMainLoop(for: 0.3)
+            let table = try #require(stand.views(NSTableView.self).first)
+            stand.window.makeFirstResponder(table)
+            try await stand.escape()
+            #expect(stand.model.selection == kept)
             await stand.close()
         }
-        #expect(heights[0] - heights[1] >= 20, "scroll view heights: \(heights)")
+    }
+
+    @Observable @MainActor final class Shows { var list = true }
+    private struct Swapped: View {
+        let shows: Shows
+        let list: PanelList
+        let runner: PanelActionRunner
+        var body: some View {
+            if shows.list { PanelListView(list: list, runner: runner).environment(\.panelGeometry, .touch) } else { Text("Empty") }
+        }
+    }
+
+    /// The program replaces the list under its detail's sheet: the panel's own dialogs show again.
+    @Test func aSheetGoneWithItsListLeavesTheDialogsToThePanel() async throws {
+        let stand = try await Stand(Self.list(Self.detail), width: 402, geometry: .touch)
+        guard case .list(let list)? = stand.model.tree?.body else { Issue.record("no list"); return }
+        let runner = PanelActionRunner(model: stand.model), shows = Shows(), window = stand.window
+        window.contentView = NSHostingView(rootView: Swapped(shows: shows, list: list, runner: runner).frame(width: 402, height: 600))
+        stand.model.select(["a"])
+        #expect(await waitUntil { runner.detailSheetShown })
+        shows.list = false
+        #expect(await waitUntil { window.attachedSheet == nil && !runner.detailSheetShown })
+        await stand.close()
+    }
+
+    /// A long action title is cut, never the bar pushed out of its detail; a short one keeps its width.
+    @Test func aLongActionTitleKeepsTheBarInItsDetail() async throws {
+        let stand = try await Stand(#"{"kind":"loading"}"#, width: 500)
+        func width(_ title: String) throws -> CGFloat {
+            let actions = try PanelPresentationTests.decode([PanelAction].self, #"[{"title":"\#(title)","style":"primary","action":{"verb":"refresh"}},{"title":"More","action":{"verb":"refresh"}}]"#)
+            return NSHostingView(rootView: PanelDetailBarView(
+                actions: actions, owner: "a", runner: PanelActionRunner(model: stand.model), controls: PanelDetailControls {}, width: 340)
+                .environment(\.panelGeometry, .mac)).fittingSize.width
+        }
+        #expect(try width("Go") < 250)
+        let long = try width("Start a session from this issue and assign it to me right away")
+        #expect(long <= 340 && long > 300, "\(long)")
+        await stand.close()
+    }
+
+    /// What opens a tab runs only once the sheet is gone.
+    @Test func aTabOpensOnceTheSheetIsGone() async throws {
+        let stand = try await Stand(#"{"kind":"loading"}"#, width: 500)
+        let runner = PanelActionRunner(model: stand.model)
+        var closed = 0
+        func action(_ verb: String) throws -> PanelAction {
+            try PanelPresentationTests.decode(PanelAction.self, #"{"title":"A","action":{"verb":"\#(verb)","url":"https://example.invalid"}}"#)
+        }
+        runner.detailSheetOpened { closed += 1 }
+        runner.perform(try action("callback"), id: "x", rows: nil)
+        #expect(closed == 0 && stand.model.isBusy("x"))
+        runner.perform(try action("open.url"), id: "y", rows: nil)
+        #expect(closed == 1 && !stand.model.isBusy("y"))
+        runner.detailSheetClosed()
+        #expect(stand.model.isBusy("y"))
+        await stand.close()
+    }
+
+    /// Closing asks only for typed values, and Discard closes only the item it asked about.
+    @Test func discardClosesOnlyTheItemItAskedAbout() async throws {
+        let stand = try await Stand(Self.list(Self.form("f")), width: 500)
+        let runner = PanelActionRunner(model: stand.model)
+        stand.model.select(["a"])
+        guard case .node(.form(let form))? = stand.model.shownDetail(of: "a") else { Issue.record("no form"); return }
+        let input = PanelTabModel.inputs(of: form)[0]
+        var closed = 0
+        runner.closeDetail("a") { closed += 1 }
+        #expect(closed == 1 && runner.discarding == nil)
+        stand.model.setFormValue(.string("typed"), for: input, in: form)
+        runner.closeDetail("a") { closed += 1 }
+        let asked = try #require(runner.discarding)
+        #expect(closed == 1)
+        stand.model.select(["b"])
+        runner.discard(asked)
+        #expect(closed == 1 && runner.discarding == nil)
+        stand.model.select(["a"])
+        #expect(stand.model.detailClosing(of: "a") == .now, "Discard kept the typed value")
+        await stand.close()
+    }
+
+    @Test func whatTheAppShowsWaitsForTheSheetToGo() async throws {
+        let stand = try await Stand(#"{"kind":"loading"}"#, width: 500)
+        let runner = PanelActionRunner(model: stand.model)
+        var log: [String] = []
+        let session = PanelTabViewHostedTests.session
+        let actions = PanelHostActions(
+            show: { _ in log.append("show") }, insert: { _, _ in log.append("insert") }, configure: { _ in log.append("configure") }
+        ).outsideDetailSheet(of: runner)
+        actions.show(session)
+        actions.configure?(stand.model.key)
+        #expect(log == ["show", "configure"])
+        runner.detailSheetOpened { log.append("close") }
+        actions.show(session)
+        #expect(log == ["show", "configure", "close"])
+        runner.detailSheetClosed()
+        #expect(log == ["show", "configure", "close", "show"] && !runner.detailSheetShown)
+        runner.detailSheetClosed()
+        #expect(log.count == 4, "it ran twice")
+        await stand.close()
+    }
+
+    /// Only the second click of the double-click that opened the card is the row's.
+    @Test func theCardGivesUpOnlyTheClickThatFollowsItsOpening() {
+        func takes(_ count: Int, _ time: TimeInterval) -> Bool {
+            PanelSecondClickAnchor.takes(clickCount: count, at: time, openedAt: 10, interval: 0.5)
+        }
+        #expect(takes(2, 10.2))
+        #expect(!takes(1, 10.2))
+        #expect(!takes(3, 10.2))
+        #expect(!takes(2, 10.6))
+    }
+
+    /// Everything of a detail scrolls under its bar: one scroll view as tall as the pane, whatever its title and actions.
+    @Test func aDetailScrollsUnderItsBar() async throws {
+        let long = Array(repeating: "long", count: 400).joined(separator: " ")
+        let action = #"{"title":"Go","action":{"verb":"callback","id":"go"}}"#
+        for json in [#"{"kind":"detail","title":"T","text":"Body"}"#,
+                     #"{"kind":"detail","title":"\#(long)","subtitle":"\#(long)","text":"Body","actions":[\#(action),\#(action)]}"#] {
+            let detail = try PanelPresentationTests.decode(PanelNode.self, json)
+            let stand = try await Stand(#"{"kind":"loading"}"#, width: 500)
+            stand.window.contentView = NSHostingView(
+                rootView: PanelDetailNode(node: detail, owner: "a", runner: PanelActionRunner(model: stand.model), controls: PanelDetailControls {})
+                    .environment(\.panelGeometry, .mac))
+            await runMainLoop(for: 0.3)
+            let heights = stand.views(NSScrollView.self).map(\.frame.height)
+            let pane = try #require(stand.window.contentView).bounds.height
+            #expect(heights == [pane], "scroll view heights: \(heights) in \(pane)")
+            await stand.close()
+        }
     }
 }
 #endif

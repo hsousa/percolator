@@ -6,7 +6,8 @@ import XCTest
 /// a row action runs (#1424: `open.url` opens a browser tab; a verb the manifest doesn't declare is refused with a
 /// notice), a folder change redraws, a failed run keeps the tree under a banner, and a removed panel offers Remove.
 /// Grid and board (#1421): tiles select, a card dragged or moved by menu sends the move to the program, whose tree
-/// then decides where the card is; a card's detail (#1566) shows on a click and stays through a move. Nested rows (#1436):
+/// then decides where the card is; a card's detail (#1566) shows on a click and stays through a move. Where a detail shows (#1587): beside a wide list, floating
+/// over a board, covering a narrow tab. Nested rows (#1436):
 /// ←/→ collapse and expand. The settings sheet (#1568): each level writes its own file.
 final class PanelTabUITests: PercolatorUITestCase {
     /// The fixture panel prints `tree.json` from its own folder: no executable of its own (a shell from the system).
@@ -62,9 +63,9 @@ final class PanelTabUITests: PercolatorUITestCase {
          "actions":[{"title":"Run","action":{"verb":"terminal.run","command":"true"}}]}
         """#
 
-    private func openPanel(in session: SessionID) async throws -> PanelTab {
+    private func openPanel(in session: SessionID, region: LayoutRegion? = nil) async throws -> PanelTab {
         let (client, _) = try await daemon.connect()
-        let answer = try await client.request(.panelOpen(PanelOpenParams(sessionID: session, panel: "prs")))
+        let answer = try await client.request(.panelOpen(PanelOpenParams(sessionID: session, panel: "prs", region: region)))
         await client.close()
         switch answer {
         case .panelTab(let tab): return tab
@@ -106,8 +107,10 @@ final class PanelTabUITests: PercolatorUITestCase {
         let detail = element("panel-detail")
         XCTAssertTrue(detail.waitForExistence(timeout: 10), "selecting the row didn't show its detail")
         XCTAssertTrue(text("Steps to reproduce", in: detail).exists)
-        // The selected row shows no action buttons (#1488): its actions are in the context menu.
-        XCTAssertFalse(element("panel-action-r1-0").exists, "the selected row still draws action buttons")
+        // The tab is too narrow for both: the detail covers the list until it closes.
+        let close = element("panel-detail-close")
+        close.click()
+        XCTAssertTrue(waitGone(close), "Close didn't close the detail")
         first.rightClick()
         XCTAssertTrue(app.menuItems["Open"].waitForExistence(timeout: 5), "the row's context menu lost its action")
         app.typeKey(.escape, modifierFlags: [])
@@ -122,10 +125,13 @@ final class PanelTabUITests: PercolatorUITestCase {
         // The browser tab may have taken the panel's place: show the panel again.
         tabElement.click()
 
+        // The double-click selected the row too.
+        XCTAssertTrue(close.waitForExistence(timeout: 10), "the selected row's detail is gone")
+        close.click()
+
         // A verb the manifest doesn't declare (`terminal.run`) is refused: the notice says why; Dismiss hides it.
         let second = element("panel-row-r2")
         XCTAssertTrue(second.waitForExistence(timeout: 10))
-        second.click()
         second.doubleClick()
         let notice = element("panel-notice")
         XCTAssertTrue(notice.waitForExistence(timeout: 10), "the refused action said nothing")
@@ -698,5 +704,133 @@ final class PanelTabUITests: PercolatorUITestCase {
         XCTAssertTrue(discard.waitForExistence(timeout: 5), "Close didn't ask about the typed values")
         discard.click()
         XCTAssertTrue(waitGone(field), "Discard didn't close the form")
+    }
+
+    private func keepScreenshot(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    private static let detailActions = #"""
+        [{"title":"Start Session","symbol":"plus.bubble","style":"primary","action":{"verb":"callback","id":"start"}},
+         {"title":"Open","symbol":"safari","action":{"verb":"callback","id":"open"}},
+         {"title":"Copy","symbol":"doc.on.doc","action":{"verb":"callback","id":"copy"}},
+         {"title":"Archive","style":"destructive","action":{"verb":"callback","id":"archive"}}]
+        """#
+
+    /// #1587: over a wide board a card's detail floats at the trailing side with its own card in sight, expands to cover the
+    /// board, folds actions into its menu, and closes on a click on the board's empty space.
+    func testABoardsDetailFloatsExpandsAndClosesOutside() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let text = Array(repeating: "A line of a long issue.", count: 80).joined(separator: "\\n")
+        let columns = (0 ..< 4).map { column in
+            #"{"id":"k\#(column)","title":"Column \#(column)","cards":[{"id":"c\#(column)","title":"Card \#(column)","detail":{"kind":"detail","title":"Card \#(column)","fields":[{"label":"Author","value":"sam"}],"text":"\#(text)","actions":\#(Self.detailActions)}}]}"#
+        }
+        _ = try installPanel(tree: #"{"panelAPI":1,"body":{"kind":"board","columns":[\#(columns.joined(separator: ","))]}}"#)
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        let tab = try await openPanel(in: seed.root.id, region: .main)
+        let tabElement = element("tab-\(Surface.panel(tab.id).id)")
+        XCTAssertTrue(tabElement.waitForExistence(timeout: 10), "the panel tab never showed")
+        tabElement.click()
+
+        let card = element("panel-card-c1")
+        XCTAssertTrue(card.waitForExistence(timeout: 15), "the board never drew")
+        card.click()
+        let detail = element("panel-detail"), expand = element("panel-detail-expand")
+        XCTAssertTrue(detail.waitForExistence(timeout: 5), "a click didn't show the detail")
+        XCTAssertTrue(expand.waitForExistence(timeout: 5), "a wide board's detail can't expand: \(app.debugDescription)")
+        keepScreenshot("board-trailing")
+        XCTAssertLessThanOrEqual(card.frame.maxX, detail.frame.minX, "the detail covers its card")
+        let trailing = detail.frame.width
+        expand.click()
+        let wider = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in detail.frame.width > trailing + 100 }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [wider], timeout: 5), .completed, "Expand didn't widen the detail")
+        keepScreenshot("board-expanded")
+        expand.click()
+        let narrower = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in abs(detail.frame.width - trailing) < 2 }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [narrower], timeout: 5), .completed, "Shrink didn't bring the board back")
+
+        element("panel-detail-more").click()
+        let archive = app.menuItems["Archive"]
+        XCTAssertTrue(archive.waitForExistence(timeout: 5), "the menu lacks the folded action")
+        archive.click()
+        let folded = try await callback(1, "the folded action reached the program")
+        XCTAssertEqual(folded["id"] as? String, "archive")
+        XCTAssertEqual(folded["rows"] as? [String], ["c1"])
+
+        // On the detail itself, between its controls: stays.
+        detail.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.7)).click()
+        XCTAssertEqual(card.value as? String, "Selected", "a click on the detail reached the board")
+        // Under the cards of the first column in sight.
+        let column = card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: 120))
+        column.click()
+        XCTAssertTrue(waitGone(detail), "a click outside didn't close the detail")
+    }
+
+    /// #1587: in a narrow tab the detail covers the list; the second click of a double-click still runs the row's action.
+    func testANarrowTabsDetailCoversTheListAndADoubleClickStillActs() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        _ = try installPanel(tree: #"""
+            {"panelAPI":1,"body":{"kind":"list","selection":"single","sections":[{"id":"s","rows":[
+              {"id":"r1","title":"First","actions":[{"title":"Run","action":{"verb":"callback","id":"run"}}],
+               "detail":{"kind":"detail","title":"First","text":"Steps","actions":\#(Self.detailActions)}},
+              {"id":"r2","title":"Second","detail":{"kind":"detail","title":"Second","text":"Other steps"}}]}]}}
+            """#)
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        let tab = try await openPanel(in: seed.root.id, region: .side)
+        let tabElement = element("tab-\(Surface.panel(tab.id).id)")
+        XCTAssertTrue(tabElement.waitForExistence(timeout: 10), "the panel tab never showed")
+        tabElement.click()
+        let row = element("panel-row-r1")
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "the list never drew")
+        row.doubleClick()
+        let run = try await callback(1, "the double-click ran the row's action")
+        XCTAssertEqual(run["id"] as? String, "run")
+        let detail = element("panel-detail"), close = element("panel-detail-close")
+        XCTAssertTrue(detail.waitForExistence(timeout: 5), "the click didn't show the detail")
+        XCTAssertFalse(element("panel-detail-expand").exists, "a covering detail offers to expand")
+        keepScreenshot("list-covering")
+        // Arrows still move through the list behind it.
+        app.typeKey(.downArrow, modifierFlags: [])
+        XCTAssertTrue(text("Other steps", in: detail).waitForExistence(timeout: 5), "the arrow didn't show the next row's detail")
+        close.click()
+        XCTAssertTrue(waitGone(close), "Close didn't close the detail")
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "the list didn't come back")
+    }
+
+    /// #1587: a wide list with details keeps its width, and room for one while no row is selected.
+    func testAWideListKeepsRoomForADetail() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        _ = try installPanel(tree: Self.tree(rows: Self.firstRows))
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        let tab = try await openPanel(in: seed.root.id, region: .main)
+        let tabElement = element("tab-\(Surface.panel(tab.id).id)")
+        XCTAssertTrue(tabElement.waitForExistence(timeout: 10), "the panel tab never showed")
+        tabElement.click()
+        let row = element("panel-row-r1"), placeholder = element("panel-detail-placeholder")
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "the list never drew")
+        // From 900 points: the test's window is that wide only without its sidebar.
+        element("sidebar-toggle").click()
+        XCTAssertTrue(placeholder.waitForExistence(timeout: 5), "no room for a detail in \(element("workspace").frame)")
+        let width = row.frame.width
+        row.click()
+        XCTAssertTrue(element("panel-detail").waitForExistence(timeout: 5))
+        XCTAssertFalse(placeholder.exists)
+        // The selected row shows no action buttons (#1488): its actions are in the context menu.
+        XCTAssertFalse(element("panel-action-r1-0").exists, "the selected row still draws action buttons")
+        XCTAssertEqual(row.frame.width, width, accuracy: 1, "the list resized")
+        keepScreenshot("list-split")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(placeholder.waitForExistence(timeout: 5), "Esc didn't bring the empty view back")
+        element("panel-row-r2").click()
+        XCTAssertTrue(text("No details to show", in: element("workspace")).waitForExistence(timeout: 5), "a row without a detail doesn't say so")
     }
 }

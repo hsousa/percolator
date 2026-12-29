@@ -96,7 +96,7 @@ extension PanelBoardRules {
 }
 
 /// The selected card whose detail stays closed (client-only): Space closed it, or an arrow only selected it where a detail
-/// takes the board's place. Another selection, or a click on the card itself, opens the detail again.
+/// is a sheet. Another selection, or a click on the card itself, opens the detail again.
 public struct PanelClosedDetail: Equatable, Sendable {
     public private(set) var card: String?
 
@@ -107,8 +107,8 @@ public struct PanelClosedDetail: Equatable, Sendable {
     /// Space on the selected card.
     public mutating func toggle(_ card: String) { self.card = hides(card) ? nil : card }
 
-    /// An arrow is about to select `card`: pushed, its detail would take the board, and its keys, away.
-    public mutating func arrow(to card: String, placement: PanelDetailPlacement) { self.card = placement == .pushed ? card : nil }
+    /// An arrow is about to select `card`: a sheet would take the keys away.
+    public mutating func arrow(to card: String, placement: PanelDetailPlacement) { self.card = placement == .sheet ? card : nil }
 
     public mutating func clicked() { card = nil }
 

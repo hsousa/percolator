@@ -1,3 +1,6 @@
+#if os(macOS)
+import AppKit
+#endif
 import Foundation
 import Synchronization
 
@@ -88,3 +91,19 @@ private final class StrictWait: Sendable {
     }
     return false
 }
+
+#if os(macOS)
+/// A click on a native view that tracks the mouse itself (a table): it takes the up from the event queue, so that must be
+/// posted before the down. `postEvent` stops the main run loop's innermost run: a nested one here (which that ends at
+/// once), else the async `main`'s own ends and the test process exits 0 mid-run.
+@MainActor func sendTrackedClick(down: NSEvent, up: NSEvent, to window: NSWindow) {
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue) {
+        MainActor.assumeIsolated {
+            NSApp.postEvent(up, atStart: false)
+            window.sendEvent(down)
+            window.sendEvent(up)
+        }
+    }
+    CFRunLoopRunInMode(.defaultMode, 0.2, false)
+}
+#endif

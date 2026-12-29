@@ -56,7 +56,9 @@ public struct PanelGeometry: Equatable, Sendable {
     public var searchMaxWidth: CGFloat
     public var toolbarPadding: CGFloat
     public var detailPadding: CGFloat
-    /// Width from which a list or board shows the selected detail beside it rather than pushed (touch) or below (Mac).
+    /// Width from which a list shows the selected detail beside it, rather than in a sheet (touch) or a covering card (Mac).
+    public var listSplitMinWidth: CGFloat
+    /// The same for a board, whose detail floats over its trailing side: narrower, as it takes no room while none shows.
     public var detailSplitMinWidth: CGFloat
     public var gridTileMinWidth: CGFloat
     public var gridSpacing: CGFloat
@@ -64,8 +66,9 @@ public struct PanelGeometry: Equatable, Sendable {
     public var boardLayout: BoardLayout
     public var boardColumnWidth: CGFloat
     public var boardColumnSpacing: CGFloat
-    /// A selected card's detail beside its board (#1566); the board keeps the rest and scrolls sideways.
-    public var boardDetailWidth: CGFloat = 360
+    /// A floating detail card (#1587): between it and the content's edges, and its corners.
+    public var floatingDetailInset: CGFloat = Spacing.m
+    public var floatingDetailRadius: CGFloat = 18
     public var cardSpacing: CGFloat
     public var cardPadding: CGFloat
     /// `BaseTokens.cardCornerRadius` on both, the transcript cards' radius.
@@ -89,7 +92,7 @@ public struct PanelGeometry: Equatable, Sendable {
         rowSpacing: Spacing.m, badgeHorizontalPadding: Spacing.s, badgeVerticalPadding: Spacing.xxs, maxBadges: 3,
         accessoryTextMaxWidth: 140, rowActions: .menu, sectionHeaderTopPadding: Spacing.m, toolbarSpacing: Spacing.m, searchMinWidth: 140, searchMaxWidth: 280,
         toolbarPadding: Spacing.m,
-        detailPadding: Spacing.xl, detailSplitMinWidth: 720, gridTileMinWidth: 180, gridSpacing: Spacing.l,
+        detailPadding: Spacing.xl, listSplitMinWidth: 900, detailSplitMinWidth: 720, gridTileMinWidth: 180, gridSpacing: Spacing.l,
         tileCornerRadius: 10, boardLayout: .columns, boardColumnWidth: 280, boardColumnSpacing: Spacing.l,
         cardSpacing: Spacing.m, cardPadding: Spacing.m, cardCornerRadius: BaseTokens.cardCornerRadius, columnAccentHeight: 3,
         fieldCornerRadius: 5, formMaxWidth: ContentWidth.statePanel * 2, minHitTarget: 0
@@ -100,7 +103,7 @@ public struct PanelGeometry: Equatable, Sendable {
         rowSpacing: Spacing.l, badgeHorizontalPadding: Spacing.s, badgeVerticalPadding: Spacing.xxs, maxBadges: 2,
         accessoryTextMaxWidth: 140, rowActions: .swipe, sectionHeaderTopPadding: Spacing.xl, toolbarSpacing: Spacing.m, searchMinWidth: 160, searchMaxWidth: .infinity,
         toolbarPadding: Spacing.xl,
-        detailPadding: Spacing.xl, detailSplitMinWidth: 700, gridTileMinWidth: 160, gridSpacing: Spacing.l,
+        detailPadding: Spacing.xl, listSplitMinWidth: 700, detailSplitMinWidth: 700, gridTileMinWidth: 160, gridSpacing: Spacing.l,
         tileCornerRadius: 12, boardLayout: .pages, boardColumnWidth: 300, boardColumnSpacing: Spacing.l,
         cardSpacing: Spacing.m, cardPadding: Spacing.l, cardCornerRadius: BaseTokens.cardCornerRadius, columnAccentHeight: 3,
         fieldCornerRadius: 10, formMaxWidth: .infinity, minHitTarget: 44, outlineIndent: 20, disclosureSlot: 16
@@ -114,6 +117,12 @@ public struct PanelGeometry: Equatable, Sendable {
 
     /// The layout of a row `width` points wide.
     public func rowLayout(width: CGFloat) -> RowLayout { width >= inlineRowMinWidth ? .inline : .stacked }
+
+    /// A list's width beside its detail (#1587), in `width` points.
+    public func splitListWidth(in width: CGFloat) -> CGFloat { min(max(width * 0.4, 320), 480) }
+
+    /// A trailing detail card's width over a board `width` points wide: past its text's widest it would only be empty.
+    public func trailingDetailWidth(in width: CGFloat) -> CGFloat { min(width * 0.6, ContentWidth.statePanel * 2) }
 
     /// The badges a tile or card draws and the count the trailing "+N" badge shows (0 = none).
     public func visibleBadges(_ count: Int) -> (shown: Int, overflow: Int) {

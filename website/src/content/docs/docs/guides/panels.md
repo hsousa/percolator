@@ -406,7 +406,8 @@ Every component draws with the platform's own controls; a panel never sets fonts
     a row and `←` to fold it (pressed again, they move to its first child or its parent).
   - Clicking selects; double-click or `↵` runs the row's first action; all actions are in its context menu (with
     several rows selected, in a submenu per row). On iPhone a tap shows the detail, or runs the first action when there
-    is none; actions are also on swipe. A row shows no action buttons, so repeat the important actions in its `detail`.
+    is none; actions are also on swipe. In a wide tab the list keeps room for the selected row's detail beside it; in a
+    narrow one the detail covers the list, and on iPhone it is a sheet. A row shows no action buttons, so repeat the important actions in its `detail`.
   - Badges follow the subtitle on its line. When space runs out the subtitle shortens first, then the badges that
     don't fit fold into a `+N` badge.
 - **detail**: `title`, `subtitle`, `fields` (label/value lines, each with an optional `role`, `monospaced`, or
@@ -419,15 +420,18 @@ Every component draws with the platform's own controls; a panel never sets fonts
   8601) and `text`, with `markdown` or `monospaced` as above. Each entry is drawn as its own card. Section ids must be unique in
   a detail and entry ids in their section; a repeated one fails the run. Percolator
   apps from before sections leave them out.
-  The title and actions stay at the top while the rest scrolls. A selected row's or card's detail closes with its Close
-  button or `Esc` (Back on iPhone). If it is a form with typed values, Percolator asks before discarding them.
+  The actions stay in a bar at the top while the rest scrolls under it. The first `primary` action shows its title, up to
+  two others with a `symbol` show as icons, and the rest are in the **⋯** menu, so give the actions people need most a symbol.
+  A selected row's or card's detail closes with its Close button, `Esc` or a click on empty space (on iPhone, swipe it
+  down). If it is a form with typed values, Percolator asks before discarding them.
 - **form**: `id`, `title`, `fields`, `submit` (a button with an action) and an optional `cancel`. Fields have a `kind`
   (`text`, `textarea`, `picker`, `segmented`, `toggle`, `date`), `id`, `label`, `placeholder`, `value`, `options`
   (picker and segmented), `required`, `disabled`, `help` and `error`. A date's value is `yyyy-MM-dd`, or a full ISO
   8601 date and time with `time: true`. To show a validation message, print the form again with `error` on the field.
 - **grid**: `tiles`, each with `id`, `title`, `subtitle`, `icon`, `badges`, `actions`, `disabled`.
 - **board**: `columns` of cards (tiles that may also have `accessories`, and `detail` or `lazyDetail` as a row does). A
-  selected card's detail shows beside the board, below it when the tab is narrow, or in its place on iPhone. A card with a detail
+  selected card's detail floats over the right side of the board (its Expand button covers the whole board), over all of it
+  when the tab is narrow, or in a sheet on iPhone. A card with a detail
   needs an `id` no other card has; a repeated one fails the run. A column has `id`, `title`, `tint`, `limit`
   (shown as count/limit, highlighted when over), `droppable` and `emptyText`. Set the board's `move` to a callback id and
   cards can be dragged between columns.

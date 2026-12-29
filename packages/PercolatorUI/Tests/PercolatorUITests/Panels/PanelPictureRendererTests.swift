@@ -69,6 +69,26 @@ import Testing
         #expect(MarkdownBlockCache.panels.cached(text, linkingFiles: false)?.isEmpty == false)
     }
 
+    /// A detail's actions sit in a glass bar, which a capture leaves out with its symbols: pictures draw it plain (#1587).
+    @Test func aDetailsActionsShow() async throws {
+        func picture(_ actions: String) async throws -> NSBitmapImageRep {
+            let tree = try PanelPresentationTests.decode(PanelTree.self, #"{"panelAPI":1,"body":{"kind":"detail","text":"Body"\#(actions)}}"#)
+            let png = try #require(await PanelPictureRenderer.picture(Self.render(tree), clock: ContinuousClock()).png)
+            return try #require(NSBitmapImageRep(data: png))
+        }
+        let without = try await picture("")
+        let with = try await picture(#","actions":[{"title":"Go now","action":{"verb":"callback","id":"go"}}]"#)
+        var changed = 0
+        // The top trailing corner, clear of the text.
+        for x in with.pixelsWide / 2 ..< with.pixelsWide {
+            for y in 0 ..< with.pixelsHigh / 6 where abs((with.colorAt(x: x, y: y)?.brightnessComponent ?? 0) - (without.colorAt(x: x, y: y)?.brightnessComponent ?? 0)) > 0.02 {
+                changed += 1
+            }
+        }
+        // The capsule, not only its text.
+        #expect(changed > 4000, "only \(changed) pixels of the bar")
+    }
+
     @Test func theAnswerCarriesTheTokenAndThePNG() async throws {
         let answer = await PanelPictureRenderer.draw(Self.render(try Self.listTree()))
         #expect(answer.token == "t" && answer.error == nil)

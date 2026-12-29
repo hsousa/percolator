@@ -383,14 +383,18 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   (regular): the in-panel bar as the Mac, plus ⋯.
 - Taps: iOS runs no `contextMenu(forSelectionType:)` primary action on a tap outside edit mode, so touch rows take
   their tap (`PanelRowView.onTap`, a button trait) through `PanelListRules.tap`: a row with a detail selects (shown
-  pushed or beside), one without runs its first action (touch has no double-click); the Mac keeps double-click as
-  the primary action. `PanelListRules.detailPlacement`: beside from `detailSplitMinWidth`, else pushed on touch (the
-  detail in the list's place (a hidden iOS List keeps its cells in the accessibility tree), Back scrolling the list to that row, under a Back bar
-  `panel-detail-back`; Back clears the selection; no navigation push: the workspace sits in the split view's detail
-  column without its own stack) and below on the Mac.
+  in a sheet or beside), one without runs its first action (touch has no double-click); the Mac keeps double-click as
+  the primary action.
+- A detail in a narrow pane is a native sheet, medium and large (`PanelDetailSheet`, #1587): the actions and Close
+  (`panel-detail-close`) are its toolbar. iOS presents nothing from the view under a sheet, so `PanelDialogs` and refusal
+  notices have two hosts, the panel and the sheet (`PanelActionRunner.detailSheetShown` picks the live one), and what the app
+  shows itself (a session, a sheet) first closes the sheet (`outsideDetailSheet`), as do a link and an action that opens a
+  tab (`PanelListRules.opensTab`). A paged board always uses the sheet, also on an iPhone on its side. Swiping away typed values asks
+  (`PanelSheetSwipe`: UIKit's `presentationControllerDidAttemptToDismiss`, passed on to SwiftUI's own delegate;
+  `dismissalConfirmationDialog` of iOS 27 lets the sheet go without asking).
 - Multi selection: Select enters edit mode (`PanelActionRunner.selecting`, the list's `editMode`) from an empty
   selection; Done (`panel-select-done`, in the pane bar) or a toolbar button acting on the selection ends it and
-  clears the selection. A pushed detail never shows in edit mode.
+  clears the selection. A detail's sheet never opens in edit mode.
 - Lists are inset grouped; detail fields stack label over value at compact width.
 - Grid and board (#1423): see Board's iOS bullet.
 - UI tests: `PanelTabUITests` (iOS), fixture `FixtureSpec.panel`.
@@ -512,16 +516,21 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   (destructive per `PanelConfirm.isDestructive`); otherwise nothing asks. A running action shows a small spinner at the
   row's trailing edge, a failed one the failure mark with its reason as help (`PanelActMarks.rowStatus`).
 - Detail: a row's `detail` is one of detail, form (a reply, an edit), empty, loading or error. It shows when the row is
-  selected (Mac and iPad, `detailSplitMinWidth` and wider: beside the list as a split; narrower Mac: below the list;
-  iPhone: pushed). `lazyDetail` asks the program on selection: a loading state until it answers, an error with Retry
-  if it fails. The same for a board's cards (#1566, see Board); one view places both (`PanelDetailSplit`), which keeps
-  the content's identity, and so its scrolling, as a detail comes and goes beside or below it.
-- Its title, subtitle and actions stay on top (`PanelDetailPage`; the Mac cuts the title at three lines) while fields and
-  text scroll; a header taller than half the pane scrolls on its own; a form's buttons stay under its fields. A list header's summary keeps its actions last.
-- Closing (#1660), in `PanelDetailSplit` for rows and cards, whatever node the detail is: beside or below, a Close button
-  (`panel-detail-close`, top trailing) and Esc clear the selection and give the keys to the list or board; pushed, Esc
-  goes Back. `PanelTabModel.detailClosing` decides: a form with typed values asks first (Discard, Keep Editing), one whose
-  submit runs stays (Back never asks: the values stay while the tree has the form). Esc in another form's field (a list header's) is that field's (`escapeClosesDetail`).
+  selected. `lazyDetail` asks the program on selection: a loading state until it answers, an error with Retry
+  if it fails. The same for a board's cards (#1566, see Board).
+- Placement (#1587): `PanelListRules.detailPlacement`, drawn by the one `PanelDetailHost`, which keeps the content's identity,
+  and so its scrolling, whatever comes and goes. A list splits from `listSplitMinWidth` (Mac 900,
+  iPad 700; `splitListWidth`: 40%, 320-480). From `detailSplitMinWidth` (Mac 720) a board has a card floating at its trailing side (`trailingDetailWidth`: 60% up to 840). Narrower: a card covering all but
+  `floatingDetailInset` on the Mac, a sheet on touch. A wide list with any detail in it always keeps the split
+  (`keepsDetailRoom`), with words in place of the detail (`panel-detail-placeholder`); else it has the whole pane. Covered content is hidden from VoiceOver.
+- The floating card is a thick material, not glass: its bar is glass, which doesn't sample glass, and a selected row behind
+  would tint it. The second click of the double-click that opened it is the row's (`PanelSecondClick`).
+- Closing (#1660, #1587), one way for all: `PanelActionRunner.closeDetail`, from Close, Esc, a click on the content's empty
+  space or a swipe on the sheet; it clears the selection and gives the keys to the list or board. `PanelTabModel.detailClosing` decides: a form
+  with typed values asks first (Discard, Keep Editing), one whose submit runs stays. Esc in another form's field (a list
+  header's) is that field's (`escapeClosesDetail`). Close and Esc over a covered multi-selection list keep its selection, so a
+  ⌘-click can add to it. A native list drops its selection on such a click by itself: when the detail stays, the list
+  hears an empty selection for one update (`dropped`), else it shows none.
 - A loaded detail stays shown (and its form's typed values stay) when a later tree leaves it out and says `lazyDetail`
   (whether or not the tree that had it said so), while it is asked for again (`PanelTabModel+Details`, `keptDetail`, rows
   and cards); a failed ask shows the error with Retry and asks no more. A tree that brought another item's detail, lazy
@@ -532,7 +541,7 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
 - A detail's buttons are keyed by their id and the item (`PanelIDs.actKey`, `panel-action-detail-0@<item>`), so a busy or
   failed mark never shows on the next item's; the view's identity is the item too (scrolling, focus).
 - Click and tap (one rule): a click or tap selects the row (selection `none`: does nothing but show the detail, if
-  any). Double-click or ↵ runs the row's first action. Touch: a tap on a row with a detail shows it (iPhone: pushed); on a row
+  any). Double-click or ↵ runs the row's first action. Touch: a tap on a row with a detail shows it; on a row
   without one it runs the first action; long-press opens the context menu. A tile or card follows the same rule.
 - Keyboard: ↑/↓ move selection, ⇧↑/⇧↓ and ⌘-click extend (multi), ↵ runs the row's first action, Space toggles the
   detail, Esc closes it, ⌘⌫ runs a destructive action only through its confirmation. Multi selection: toolbar buttons act on the
@@ -562,7 +571,14 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
 ## Detail
 
 - Anatomy: title (`.title3`), subtitle, label/value fields in a two-column grid (labels trailing-aligned secondary on
-  Mac, stacked on iPhone), a paragraph (selectable, wraps; plain text unless `markdown` says otherwise), actions as buttons in a row (style primary = prominent, destructive = destructive button role), wrapping to lines.
+  Mac, stacked on iPhone), a paragraph (selectable, wraps; plain text unless `markdown` says otherwise).
+- Actions and window controls: a glass bar at the top trailing corner (`PanelDetailBarView`), everything else scrolling under
+  it; the title shares its line while both fit (`PanelDetailBar.sharesLine`). `PanelDetailBar.layout` (pure): the first primary action
+  (else the first not destructive) with its title, then up to two with a symbol as icons by width, the rest in ⋯
+  (`panel-detail-more`); then Expand (`panel-detail-expand`, a wide board's card only: covers the board until the detail
+  closes, never saved) and Close. Loading, error and form details have the window controls only; a form's buttons stay under
+  its fields. A list header's summary keeps its actions as buttons, last. A long title is cut to what the others leave
+  (`titledWidth`). Pictures draw the capsules on a plain fill (`\.panelPicture`): a capture leaves glass out.
 - Field value may carry a role (coloured text via `PanelTint`, plus its text), `monospaced`, or `format: date`.
 - `monospaced: true` draws the paragraph in the monospaced system font, no wrapping, scrolling sideways, on a
   secondary fill (stack traces, a diff hunk, a short log tail). Long logs belong in `terminal.run` or a browser tab.
@@ -645,12 +661,12 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
 - Card: like a tile but full column width, `cardPadding`, `cardCornerRadius`: icon, title (three lines), subtitle,
   badges, accessories.
 - Detail (234, #1566): a card takes `detail`/`lazyDetail` as a row (the `detail` event's `row` is the card's id; a grid
-  tile's are ignored). Placed by `PanelListRules.detailPlacement` too: beside at `boardDetailWidth` (the board keeps the
-  rest, scrolls sideways and brings the card back in sight), below on a narrow Mac, pushed on a narrow touch pane (Back
-  returns to the same page and card). Space hides and shows it. Selection and detail survive a move (both go by card id).
-  The board's keys sit on the board alone, never on the detail beside it (its form types). `PanelClosedDetail`: a click
-  on the card or another selection opens a detail Space closed; where details push, arrows only select (Space or a tap
-  opens) and Back gives the board its keys again. A repeated card id fails the run when one of the cards has a detail;
+  tile's are ignored). Placed as a list's (List, Placement), but floating when wide: the board's scroll view then ends where the
+  card starts, its columns still drawing behind (`PanelBoardReveal`), so the selected card scrolls in sight clear of it. The tap closing it sits on the scroll content, at least as large as the pane: the native scroll view swallows
+  clicks beside its content. Space hides and shows it. Selection and detail survive a move (both go by card id).
+  The board's keys sit on the board alone, never on the detail (its form types). `PanelClosedDetail`: a click
+  on the card or another selection opens a detail Space closed; where details are sheets, arrows only select (Space or a tap
+  opens). A repeated card id fails the run when one of the cards has a detail;
   without one, a repeat in the same column draws once.
 - Moving: drag a card onto a column (or between cards) sends the board's `move` callback with card, from, to and index;
   the card moves at once and snaps back if the run fails. `droppable: false` columns refuse drops (the card stays; a lock in the header).

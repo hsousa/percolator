@@ -8,18 +8,17 @@ struct PanelDetailNode: View {
     /// The row or card whose detail this is; nil = the body.
     var owner: String?
     let runner: PanelActionRunner
-    /// Closes the detail (beside or below its list or board); nil = no Close button.
-    var close: (() -> Void)?
+    /// Its bar's window controls; nil = the body, or a sheet.
+    var controls: PanelDetailControls?
+    /// false = a sheet: its toolbar holds the actions.
+    var showsBar = true
 
     var body: some View {
         if case .detail(let detail) = node {
-            PanelDetailPage(detail: detail, owner: owner, runner: runner, close: close)
-        } else if let close {
+            PanelDetailPage(detail: detail, owner: owner, runner: runner, controls: controls, showsBar: showsBar)
+        } else if let controls {
             VStack(spacing: 0) {
-                HStack {
-                    Spacer(minLength: 0)
-                    PanelDetailCloseButton(close: close).disabled(isSubmitting)
-                }
+                PanelDetailBarRow(controls: controls, closeDisabled: isSubmitting)
                 other.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } else {
@@ -41,67 +40,48 @@ struct PanelDetailNode: View {
     }
 }
 
-/// Closes a row's or card's detail (#1660).
-struct PanelDetailCloseButton: View {
-    let close: () -> Void
-    @Environment(\.panelGeometry) private var geometry
-
-    var body: some View {
-        Button(action: close) {
-            Image(systemName: "xmark")
-                .font(BarSymbol.font)
-                .foregroundStyle(.secondary)
-                .frame(width: max(geometry.minHitTarget, Spacing.xl), height: max(geometry.minHitTarget, Spacing.xl))
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .help(String(localized: "Close", bundle: #bundle))
-        .accessibilityLabel(String(localized: "Close", bundle: #bundle))
-        .accessibilityIdentifier(PanelIDs.closeDetail)
-        .padding(Spacing.xs)
-    }
-}
-
-/// A detail filling its pane (#1660): title, subtitle, actions and Close stay on top while its fields and text scroll. A
-/// header taller than half the pane scrolls on its own.
+/// A detail filling its pane (#1587): everything scrolls under its glass bar, whose line the title shares while there is
+/// room for both.
 struct PanelDetailPage: View {
     let detail: PanelDetail
     var owner: String?
     let runner: PanelActionRunner
-    var close: (() -> Void)?
+    var controls: PanelDetailControls?
+    var showsBar = true
     /// The Markdown link under the pointer, for the bubble at the detail's bottom.
     @State private var hover = LinkHoverDestination()
+    @State private var width: CGFloat = 0
+    @State private var bar: CGSize = .zero
     @Environment(\.panelGeometry) private var geometry
 
-    private var hasHeader: Bool {
-        close != nil || detail.title != nil || detail.subtitle != nil || detail.actions?.isEmpty == false
-    }
+    private static let columnWidth = ContentWidth.statePanel * 2
+
+    private var hasBar: Bool { showsBar && (controls != nil || detail.actions?.isEmpty == false) }
 
     var body: some View {
-        // The pane's own height, never one the header pushed it to.
-        GeometryReader { pane in
-            VStack(spacing: 0) {
-                if hasHeader {
-                    HStack(alignment: .top, spacing: 0) {
-                        CappedScroll(maxHeight: pane.size.height / 2) { column(.header) }
-                        if let close { PanelDetailCloseButton(close: close) }
-                    }
-                    Divider()
-                }
-                ScrollView { column(.body) }
+        let shares = hasBar && detail.title != nil && PanelDetailBar.sharesLine(width: width, bar: bar.width)
+        ScrollView {
+            PanelDetailContent(
+                detail: detail, owner: owner, runner: runner, summary: false,
+                // The bar takes less of the column in a pane wider than it.
+                headerRoom: shares ? CGSize(width: max(0, bar.width - max(0, width - Self.columnWidth)), height: bar.height - geometry.detailPadding) : .zero)
+                .padding([.horizontal, .bottom], geometry.detailPadding)
+                .padding(.top, hasBar && !shares ? bar.height : geometry.detailPadding)
+                // `.top`: text can measure a line taller than it draws, and centred content would start lower.
+                .frame(maxWidth: Self.columnWidth, alignment: .topLeading)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .overlay(alignment: .topTrailing) {
+            if hasBar {
+                PanelDetailBarView(actions: detail.actions ?? [], owner: owner, runner: runner, controls: controls, width: width)
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { bar = $0 }
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(PanelIDs.detail)
         .environment(\.linkHoverDestination, hover)
         .overlay { LinkHoverBubbleLayer(hover: hover) }
-    }
-
-    private func column(_ part: PanelDetailContent.Part) -> some View {
-        PanelDetailContent(detail: detail, owner: owner, runner: runner, part: part)
-            .padding(geometry.detailPadding)
-            .frame(maxWidth: ContentWidth.statePanel * 2, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -114,24 +94,15 @@ struct PanelLoadingContent: View {
     }
 }
 
-/// A detail's content: title, subtitle, actions wrapping onto lines, label/value fields, a paragraph and sections of
-/// entries.
+/// A detail's content: title, subtitle, label/value fields, a paragraph and sections of entries. Its actions are in its bar.
 struct PanelDetailContent: View {
     let detail: PanelDetail
     var owner: String?
     let runner: PanelActionRunner
-    let part: Part
-
-    enum Part {
-        /// Title, subtitle and actions: what stays on top.
-        case header
-        /// Fields, paragraph and sections: what scrolls.
-        case body
-        /// A list header's strip: everything but the paragraph and sections.
-        case summary
-    }
-
-    private var summary: Bool { part == .summary }
+    /// A list header's strip: everything but the paragraph and sections, with its actions last.
+    let summary: Bool
+    /// What the bar takes of the title's line: trailing room, and the least height before the fields.
+    var headerRoom: CGSize = .zero
     @Environment(\.panelGeometry) private var geometry
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -139,36 +110,33 @@ struct PanelDetailContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.m) {
-            if part != .body {
-                if let title = detail.title {
-                    Text(title).font(.title3).textSelection(.enabled).lineLimit(titleLines).help(titleLines == nil ? "" : title)
+            if detail.title != nil || detail.subtitle != nil {
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    if let title = detail.title { Text(title).font(.title3).textSelection(.enabled) }
+                    if let subtitle = detail.subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary) }
                 }
-                if let subtitle = detail.subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary) }
-                if !summary { actionButtons }
+                .padding(.trailing, headerRoom.width)
+                .frame(minHeight: max(0, headerRoom.height), alignment: .topLeading)
             }
-            if part != .header {
-                if let fields = detail.fields, !fields.isEmpty { fieldGrid(fields) }
-                if !summary {
-                    if let text = detail.text, !text.isEmpty {
-                        PanelParagraph(text: text, markdown: detail.markdown == true, monospaced: detail.monospaced == true, runner: runner)
-                    }
-                    ForEach(detail.sections ?? []) { PanelDetailSectionView(section: $0, runner: runner) }
+            if let fields = detail.fields, !fields.isEmpty { fieldGrid(fields) }
+            if summary {
+                actionButtons
+            } else {
+                if let text = detail.text, !text.isEmpty {
+                    PanelParagraph(text: text, markdown: detail.markdown == true, monospaced: detail.monospaced == true, runner: runner)
                 }
-                if summary { actionButtons }
+                ForEach(detail.sections ?? []) { PanelDetailSectionView(section: $0, runner: runner) }
             }
         }
     }
-
-    /// Below its list on the Mac a detail is short: a long title leaves room for the text (its help has it whole).
-    private var titleLines: Int? { part == .header && geometry.rowActions == .menu ? 3 : nil }
 
     @ViewBuilder private var actionButtons: some View {
         if let actions = detail.actions, !actions.isEmpty {
             PanelWrap(spacing: Spacing.m) {
                 ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
-                    let id = PanelIDs.detailAction(index, summary: summary)
+                    let id = PanelIDs.detailAction(index, summary: true)
                     PanelActionButton(action: action, id: id, key: PanelIDs.actKey(id, owner: owner),
-                                      rows: PanelListRules.detailActionRows(selection: runner.model.selection, summary: summary),
+                                      rows: PanelListRules.detailActionRows(selection: runner.model.selection, summary: true),
                                       runner: runner)
                 }
             }

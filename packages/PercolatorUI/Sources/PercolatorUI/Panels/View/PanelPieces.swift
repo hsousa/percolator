@@ -17,12 +17,24 @@ struct PanelPendingAction: Identifiable {
     let confirm: PanelConfirm
 }
 
+/// A detail waiting to close until the person says what happens to its form's typed values.
+struct PanelDiscard {
+    let id: String
+    let form: PanelForm
+    let dismiss: () -> Void
+}
+
 /// Runs a panel's actions for its views: straight away, or after the native confirmation the action asks for (spec
 /// "Actions"). Every call is a person's click.
 @MainActor @Observable
 final class PanelActionRunner {
     let model: PanelTabModel
     var pending: PanelPendingAction?
+    var discarding: PanelDiscard?
+    /// A detail's sheet is up (#1587).
+    private(set) var detailSheetShown = false
+    @ObservationIgnored private var closeDetailSheet: (() -> Void)?
+    @ObservationIgnored private var afterDetailSheet: (() -> Void)?
     /// Touch edit mode (#1422): a multi-selection list's taps select instead of acting. Client-only.
     private(set) var selecting = false
 
@@ -33,7 +45,7 @@ final class PanelActionRunner {
 
     /// Copy and show go to this window: on appearing, and before each of its clicks (the model is shared by windows).
     func claim(_ actions: PanelHostActions?) {
-        effects = actions.map(PanelHostEffects.init)
+        effects = actions.map { PanelHostEffects($0.outsideDetailSheet(of: self)) }
         model.effects = effects
     }
 
@@ -49,7 +61,43 @@ final class PanelActionRunner {
         if let effects, model.effects === effects { model.effects = nil }
     }
 
-    /// Select (the ⋯ menu): edit mode from an empty selection, so no row's detail pushes.
+    /// Closes the detail of `id`, asking first when its form holds typed values.
+    func closeDetail(_ id: String, dismiss: @escaping () -> Void) {
+        switch model.detailClosing(of: id) {
+        case .now: dismiss()
+        case .asks(let form): discarding = PanelDiscard(id: id, form: form, dismiss: dismiss)
+        case .waits: break
+        }
+    }
+
+    func discard(_ asked: PanelDiscard) {
+        discarding = nil
+        model.cancel(asked.form)
+        // Another item may be selected by now.
+        if model.selection == [asked.id] { asked.dismiss() }
+    }
+
+    func detailSheetOpened(close: @escaping () -> Void) {
+        detailSheetShown = true
+        closeDetailSheet = close
+    }
+
+    func detailSheetClosed() {
+        detailSheetShown = false
+        closeDetailSheet = nil
+        let after = afterDetailSheet
+        afterDetailSheet = nil
+        after?()
+    }
+
+    /// Runs what the app shows itself (a session, its own sheet) once no detail's sheet is in the way.
+    func outsideDetailSheet(_ action: @escaping () -> Void) {
+        guard detailSheetShown, let closeDetailSheet else { return action() }
+        afterDetailSheet = action
+        closeDetailSheet()
+    }
+
+    /// Select (the ⋯ menu): edit mode from an empty selection, so no row's detail opens.
     func startSelecting() {
         model.select([])
         selecting = true
@@ -63,8 +111,10 @@ final class PanelActionRunner {
 
     /// A link clicked in a detail's Markdown (#1659).
     func openLink(_ url: URL) {
-        claimModel()
-        model.openLink(url)
+        outsideDetailSheet { [weak self] in
+            self?.claimModel()
+            self?.model.openLink(url)
+        }
     }
 
     func perform(_ action: PanelAction, id: String, rows: [String]?) {
@@ -73,7 +123,16 @@ final class PanelActionRunner {
         if let confirm = action.confirm {
             pending = PanelPendingAction(id: id, action: action, rows: rows, confirm: confirm)
         } else {
-            model.run(action, id: id, rows: rows)
+            run(action, id: id, rows: rows)
+        }
+    }
+
+    /// One that opens a tab runs once the detail's sheet is gone: the tab would open under it.
+    private func run(_ action: PanelAction, id: String, rows: [String]?) {
+        guard PanelListRules.opensTab(action) else { return model.run(action, id: id, rows: rows) }
+        outsideDetailSheet { [weak self] in
+            self?.claimModel()
+            self?.model.run(action, id: id, rows: rows)
         }
     }
 
@@ -87,7 +146,7 @@ final class PanelActionRunner {
     func confirm(_ pending: PanelPendingAction) {
         self.pending = nil
         claimModel()
-        model.run(pending.action, id: pending.id, rows: pending.rows)
+        run(pending.action, id: pending.id, rows: pending.rows)
     }
 }
 
@@ -357,7 +416,7 @@ struct PanelAccessoryView: View {
 }
 
 /// Its child at its own width, up to `maxWidth` (a `maxWidth` frame would take the room it doesn't need).
-private struct PanelCappedWidth: Layout {
+struct PanelCappedWidth: Layout {
     var maxWidth: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -404,6 +463,8 @@ struct PanelActionButton: View {
     let rows: [String]?
     var title: String?
     var iconOnly = false
+    /// In a detail's glass bar (#1587): only a primary one has a fill of its own.
+    var inBar = false
     let runner: PanelActionRunner
 
     var body: some View {
@@ -424,6 +485,7 @@ struct PanelActionButton: View {
                 }
                 if !iconOnly || action.symbol == nil { Text(label).lineLimit(1) }
             }
+            .modifier(PanelBarLabel(inBar: inBar, iconOnly: iconOnly, filled: action.style == .primary))
         }
         .disabled(action.disabled == true)
         .allowsHitTesting(!busy)
@@ -432,9 +494,31 @@ struct PanelActionButton: View {
         .accessibilityValue(failure.map { PanelText.actFailed(label, $0) } ?? "")
         .accessibilityIdentifier(id)
         if action.style == .primary {
-            button.buttonStyle(.borderedProminent)
+            button.buttonStyle(.borderedProminent).buttonBorderShape(inBar ? .capsule : .automatic)
+        } else if inBar {
+            button.buttonStyle(.plain)
         } else {
             button
+        }
+    }
+}
+
+/// A bar button's label: bar symbols, and the room of a bar control unless the button's own fill pads it.
+private struct PanelBarLabel: ViewModifier {
+    let inBar: Bool
+    let iconOnly: Bool
+    let filled: Bool
+
+    func body(content: Content) -> some View {
+        if inBar {
+            let label = content.font(iconOnly ? BarSymbol.font : .body.weight(.medium))
+            if filled {
+                label
+            } else {
+                label.padding(.horizontal, iconOnly ? 0 : Spacing.m).modifier(PanelBarControl())
+            }
+        } else {
+            content
         }
     }
 }

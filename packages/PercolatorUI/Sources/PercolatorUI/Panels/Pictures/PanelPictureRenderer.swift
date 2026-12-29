@@ -49,6 +49,7 @@ public enum PanelPictureRenderer {
             .environment(\.panelGeometry, .mac)
             // The picture is taken once: Markdown must not be a skeleton in it.
             .environment(\.markdownParsesOnMiss, true)
+            .environment(\.panelPicture, true)
             .allowsHitTesting(false)
             .frame(width: size.width, height: size.height)
             .background(.background)

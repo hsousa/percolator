@@ -48,6 +48,19 @@ import Testing
         }
     }
 
+    /// The agent's next turn, which hasn't touched the page (no badge shows, #1679), doesn't stop the hover effects.
+    @Test func aHoverReachesThePageInALaterTurnThatDrivesNothing() async throws {
+        try await BrowserServiceTests().withRig { rig in
+            try await Self.setTurn(.running, rig)
+            try await rig.service.reload(rig.target, origin: .agent)
+            try await Self.setTurn(nil, rig)
+            try await Self.setTurn(.running, rig)
+            try await rig.service.input(Self.local(.move, rig))
+            #expect(rig.fake.requests(op: BrowserHostOp.input).count == 1)
+            #expect(await rig.tabNow()?.agentActive == true)
+        }
+    }
+
     /// A click takes the tab over; the person's moves then reach the page though the agent's turn still runs.
     @Test func aClickTakesOverAndMovesThenReachThePage() async throws {
         try await BrowserServiceTests().withRig { rig in

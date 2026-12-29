@@ -1,0 +1,1 @@
+NEW: A badge and a glow show which agent is driving a page. (#1679)

@@ -16,6 +16,7 @@ covers:
   - packages/PercolatorProtocol/Sources/PercolatorProtocol/KeyedIssueAddress.swift
   - apps/mac/Sources/Browser/WorkItemActions.swift
   - apps/ios/Sources/Palette/IssueSessions.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/Browser/BrowserDriverBadge.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Browser/Notes/PageNotesOverlay.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Browser/Notes/PageNotesOverlay+iOS.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Browser/Notes/PageNotesParts.swift
@@ -123,6 +124,8 @@ A browser tab of a session on another Mac, or on your iPhone, is a video of the 
 ### Agents and the browser
 
 Agents drive the same browser tabs you see. They can open a page, click, type, scroll, press keys, take screenshots and read the page, and wait for it to load. You watch it happen in the tab, and you can take over at any time: click, type or scroll in the page. Moving the pointer over the page doesn't interrupt the agent.
+
+On the Mac, the page glows around its edge while an agent drives it, and a badge at the top names the agent. Click the badge to go to that agent. Both stay between the agent's actions, and go away when its turn ends or you take over. They also show for a session on another Mac.
 
 Agents open any site, including `localhost`, local network and tailnet pages, without asking you to approve it.
 

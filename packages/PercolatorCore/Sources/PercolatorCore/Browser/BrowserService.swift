@@ -283,25 +283,25 @@ actor BrowserService {
         if hostTabs[tab] == nil { agentOpened.insert(tab) }
     }
 
-    func navigate(_ params: BrowserNavigateParams, origin: BrowserNavigationOrigin) async throws {
+    func navigate(_ params: BrowserNavigateParams, origin: BrowserNavigationOrigin, agent: AgentID? = nil) async throws {
         try BrowserTabs.validate(url: params.url, allowEmpty: false)
-        try await perform(params.tabID, origin: origin, createURL: params.url) { client, created in
+        try await perform(params.tabID, origin: origin, agent: agent, createURL: params.url) { client, created in
             // A tab made by this request already loads `url`.
             if !created { try await client.navigate(tab: params.tabID.local, url: params.url, origin: origin) }
             return nil
         }
     }
 
-    func back(_ target: BrowserTabTarget, origin: BrowserNavigationOrigin) async throws {
-        try await history(BrowserHostOp.back, target.tabID, origin: origin)
+    func back(_ target: BrowserTabTarget, origin: BrowserNavigationOrigin, agent: AgentID? = nil) async throws {
+        try await history(BrowserHostOp.back, target.tabID, origin: origin, agent: agent)
     }
 
-    func forward(_ target: BrowserTabTarget, origin: BrowserNavigationOrigin) async throws {
-        try await history(BrowserHostOp.forward, target.tabID, origin: origin)
+    func forward(_ target: BrowserTabTarget, origin: BrowserNavigationOrigin, agent: AgentID? = nil) async throws {
+        try await history(BrowserHostOp.forward, target.tabID, origin: origin, agent: agent)
     }
 
-    func reload(_ target: BrowserTabTarget, origin: BrowserNavigationOrigin) async throws {
-        try await history(BrowserHostOp.reload, target.tabID, origin: origin, more: target.ignoringCache == true ? ["fresh": "true"] : [:])
+    func reload(_ target: BrowserTabTarget, origin: BrowserNavigationOrigin, agent: AgentID? = nil) async throws {
+        try await history(BrowserHostOp.reload, target.tabID, origin: origin, agent: agent, more: target.ignoringCache == true ? ["fresh": "true"] : [:])
     }
 
     /// The pane's size; the host rounds it (`EvenPoints`) and answers what it applied.
@@ -586,10 +586,12 @@ actor BrowserService {
 
     static let unavailable = ProtocolError(code: .browserUnavailable, message: "The browser isn't available")
 
-    private func history(_ op: String, _ tab: BrowserTabID, origin: BrowserNavigationOrigin, more: [String: String] = [:]) async throws {
+    private func history(
+        _ op: String, _ tab: BrowserTabID, origin: BrowserNavigationOrigin, agent: AgentID?, more: [String: String] = [:]
+    ) async throws {
         let args = more.merging(["origin": origin.rawValue]) { $1 }
         let request = BrowserHostRequest(op: op, tab: tab.local, args: args)
-        try await perform(tab, origin: origin) { client, _ in try await client.send(request) }
+        try await perform(tab, origin: origin, agent: agent) { client, _ in try await client.send(request) }
     }
 
     /// The tab (a session holding it, not archived), else `notFound` / `invalidRequest`.
@@ -604,11 +606,12 @@ actor BrowserService {
 
     /// Control check, lazy create, `body` (with `created` = this call made the host tab), then `agentActive`.
     /// - Parameters:
+    ///   - agent: Whose tool asked (`origin: .agent`); nil: an agent the daemon can't name.
     ///   - takesOver: A person's op on a tab the agent drives takes it over (false: geometry, zoom, a hover).
     ///   - needsHostTab: Refused (`invalidRequest`) while the tab has no host tab (input, zoom: nothing to act on yet).
     @discardableResult
     func perform(
-        _ id: BrowserTabID, origin: BrowserNavigationOrigin, takesOver: Bool = true, needsHostTab: Bool = false,
+        _ id: BrowserTabID, origin: BrowserNavigationOrigin, agent: AgentID? = nil, takesOver: Bool = true, needsHostTab: Bool = false,
         createURL: String? = nil, size: (Int, Int)? = nil,
         _ body: (BrowserHostClient, Bool) async throws -> BrowserHostReply?
     ) async throws -> BrowserHostReply? {
@@ -634,17 +637,17 @@ actor BrowserService {
         // A person may have taken the tab over while this op was in flight (even if a later agent op already got its
         // `browserTaken`): it stays theirs.
         if origin == .agent, !stopped, hostTabs[id] != nil, takeovers[id] == takeover {
-            await store.setBrowserLive(id) { $0.agentActive = true }
+            await store.setBrowserDriven(id, by: BrowserDriver(agentID: agent))
         }
         return reply
     }
 
-    /// An agent drives the tab and one in its session has a turn running: the person's hover is dropped, so it opens no menu
-    /// under the agent (#1678). `agentActive` alone outlasts the agent's turn, when the page's hover effects should work.
+    /// The tab's driver (#1679) has its turn running, not waiting on the person: the person's hover is dropped, so it opens
+    /// no menu under the agent (#1678). Never by `agentActive`, which outlasts the turn, when hover effects should work.
     private func agentIsWorking(on id: BrowserTabID) async -> Bool {
         guard let session = await store.session(containingBrowserTab: id),
-              session.browserTabs?.first(where: { $0.id == id })?.agentActive == true else { return false }
-        return session.agents.contains { $0.turn == .running }
+              let driver = session.browserTabs?.first(where: { $0.id == id })?.driver else { return false }
+        return session.agents.contains { $0.turn == .running && (driver.agentID == nil || driver.agentID == $0.id) }
     }
 
     private func takeOverIfAgentDrives(_ id: BrowserTabID) async {
@@ -652,7 +655,7 @@ actor BrowserService {
         takenOver.insert(id)
         nextTakeover += 1
         takeovers[id] = nextTakeover
-        await store.setBrowserLive(id) { $0.agentActive = false }
+        await store.setBrowserLive(id) { ($0.agentActive, $0.driver) = (false, nil) }
     }
 
     /// True when this call made the host tab. Concurrent first calls share one `createTab`.

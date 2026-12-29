@@ -19,8 +19,11 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
     public var contextID: UInt32?
     /// The size the pane that last resized the tab asked for, as the host applied it.
     public var viewport: BrowserViewport?
-    /// An agent drove the tab last and no person has taken it over since.
+    /// An agent drove the tab last and no person has taken it over since. Outlasts the agent's turn: `driver` says who
+    /// drives now.
     public var agentActive: Bool?
+    /// The agent driving the tab now (258, #1679; live): from its first action until its turn ends or a person takes over.
+    public var driver: BrowserDriver?
     public var appearance: BrowserAppearance?
     /// The page's favicon (v80, #398) as the browser host re-encoded it: a PNG `BrowserFavicon.isValid` accepts. Persisted;
     /// nil = none reported (clients show the globe).
@@ -42,8 +45,10 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
         id: BrowserTabID, url: String, title: String? = nil, loading: Bool? = nil, canGoBack: Bool? = nil,
         canGoForward: Bool? = nil, contextID: UInt32? = nil, viewport: BrowserViewport? = nil, agentActive: Bool? = nil,
         appearance: BrowserAppearance? = nil, favicon: Data? = nil, inspector: BrowserInspector? = nil,
-        openedBy: AgentID? = nil, notesAgent: AgentID? = nil, noteCount: Int? = nil, asleep: Bool? = nil, keepAwake: Bool? = nil
+        openedBy: AgentID? = nil, notesAgent: AgentID? = nil, noteCount: Int? = nil, asleep: Bool? = nil, keepAwake: Bool? = nil,
+        driver: BrowserDriver? = nil
     ) {
+        self.driver = driver
         self.asleep = asleep
         self.keepAwake = keepAwake
         self.openedBy = openedBy
@@ -65,7 +70,7 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, url, title, loading, canGoBack, canGoForward, contextID, viewport, agentActive, appearance, favicon, inspector
-        case openedBy, notesAgent, noteCount, asleep, keepAwake
+        case openedBy, notesAgent, noteCount, asleep, keepAwake, driver
     }
 
     /// `id`/`url` required as before; a malformed live field reads as nil (never fails the tab).
@@ -88,6 +93,21 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
         noteCount = ((try? container.decodeIfPresent(Int.self, forKey: .noteCount)) ?? nil).flatMap { $0 > 0 ? $0 : nil }
         asleep = (try? container.decodeIfPresent(Bool.self, forKey: .asleep)) ?? nil
         keepAwake = (try? container.decodeIfPresent(Bool.self, forKey: .keepAwake)) ?? nil
+        driver = (try? container.decodeIfPresent(BrowserDriver.self, forKey: .driver)) ?? nil
+    }
+}
+
+/// Who drives a browser tab (258, #1679). `agentID` nil or unreadable: an agent the daemon can't name.
+public struct BrowserDriver: Codable, Hashable, Sendable {
+    public var agentID: AgentID?
+
+    public init(agentID: AgentID? = nil) { self.agentID = agentID }
+
+    private enum CodingKeys: String, CodingKey { case agentID }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        agentID = (try? container.decodeIfPresent(AgentID.self, forKey: .agentID)) ?? nil
     }
 }
 

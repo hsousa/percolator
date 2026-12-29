@@ -53,7 +53,7 @@ extension BrowserService {
     /// fails the queue `notFound`, `stop` `browserUnavailable`), and at its turn runs as every agent op (`perform`:
     /// takeover -> `browserTaken` once with nothing sent, lazy agent-origin host tab). The host's answer (result or CDP
     /// error) is the answer.
-    func cdp(_ params: BrowserCdpParams) async throws -> BrowserCdpResult {
+    func cdp(_ params: BrowserCdpParams, agent: AgentID? = nil) async throws -> BrowserCdpResult {
         if let problem = params.validationProblem() { throw ProtocolError(code: .invalidRequest, message: problem) }
         guard BrowserCdpPolicy.allowedMethods.contains(params.method) else {
             throw ProtocolError(code: .invalidRequest, message: "\(params.method) isn't allowed for browser tools")
@@ -65,7 +65,7 @@ extension BrowserService {
         let lane = try await enterCdpLane(params.tabID)
         let request = BrowserHostRequest(op: BrowserHostOp.cdp, tab: params.tabID.local, args: args)
         do {
-            let reply = try await perform(params.tabID, origin: .agent) { client, _ in
+            let reply = try await perform(params.tabID, origin: .agent, agent: agent) { client, _ in
                 // A page this call (or another) just woke (#1666): on its content, not on an empty document.
                 await pageLoaded(params.tabID)
                 return try await client.send(request)

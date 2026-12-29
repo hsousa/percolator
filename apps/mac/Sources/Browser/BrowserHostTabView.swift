@@ -49,6 +49,8 @@ struct BrowserHostTabView: View {
                             focusRequests: notesFocus.page + find.pageFocusRequests)
                         .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { pageSize = $0 })
                         BrowserHostSleepPicture(model: model, store: host.store)
+                        // Under the overlay: a page that isn't there covers it.
+                        BrowserAgentOverlay(key: model.key, scene: scene, host: host)
                         BrowserHostOverlay(model: model) { BrowserHostToolbar.reload(tabID, host: host, scene: scene) }
                         BrowserStatusBar(model: model)
                     } else {
@@ -434,19 +436,16 @@ enum BrowserHostOverlayContent: Equatable {
         case .none, .loading: false
         }
     }
-
-    /// The agent chip shows while an agent drove the tab last and no person took it over.
-    static func showsAgentChip(_ tab: BrowserTab?) -> Bool { tab?.agentActive == true }
 }
 
 /// Over the surface: loading (no page yet), blank (the page went away: crash, host lost; Reload), unavailable (the
-/// daemon refused: no host app, fused), and the agent chip. A leaf view: model changes never re-run the tab body.
+/// daemon refused: no host app, fused). A leaf view: model changes never re-run the tab body.
 private struct BrowserHostOverlay: View {
     let model: BrowserTabModel
     let onReload: () -> Void
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        Group {
             switch BrowserHostOverlayContent.of(failure: model.failure, contextID: model.contextID, hadContext: model.hadContext) {
             case .unavailable(let failure):
                 ContentUnavailableView {
@@ -474,16 +473,6 @@ private struct BrowserHostOverlay: View {
                     .accessibilityIdentifier("browser-host-loading")
             case .none:
                 EmptyView()
-            }
-            if BrowserHostOverlayContent.showsAgentChip(model.tab) {
-                Text("An agent is driving this page")
-                    .font(.caption.weight(.medium))
-                    .padding(.horizontal, Spacing.s)
-                    .padding(.vertical, 2)
-                    .background(.regularMaterial, in: Capsule())
-                    .padding(Spacing.s)
-                    .allowsHitTesting(false)
-                    .accessibilityIdentifier("browser-host-agent")
             }
         }
     }

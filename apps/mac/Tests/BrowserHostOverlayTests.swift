@@ -1,11 +1,10 @@
+import AppKit
 import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
 /// #323: what the host tab shows over its surface.
 @Suite(.timeLimit(.minutes(1))) struct BrowserHostOverlayTests {
-    static let tab = BrowserTabID(host: HostID(rawValue: "h"), local: "b")
-
     @Test func aRefusalWinsOverEveryContextState() {
         let failure = ProtocolError(code: .browserUnavailable, message: "no host")
         #expect(BrowserHostOverlayContent.of(failure: failure, contextID: nil, hadContext: false) == .unavailable(failure))
@@ -19,10 +18,16 @@ import Testing
         #expect(BrowserHostOverlayContent.of(failure: nil, contextID: 3, hadContext: false) == .none)
     }
 
-    @Test func theAgentChipShowsOnlyWhileAnAgentDrivesTheTab() {
-        #expect(BrowserHostOverlayContent.showsAgentChip(BrowserTab(id: Self.tab, url: "", agentActive: true)))
-        #expect(!BrowserHostOverlayContent.showsAgentChip(BrowserTab(id: Self.tab, url: "", agentActive: false)))
-        #expect(!BrowserHostOverlayContent.showsAgentChip(BrowserTab(id: Self.tab, url: "")))
-        #expect(!BrowserHostOverlayContent.showsAgentChip(nil), "tab gone")
+    /// #1679: the glow around a page an agent drives lets every click through and stands still under Reduce Motion.
+    @MainActor @Test func theAgentGlowTakesNoClicksAndRespectsReduceMotion() {
+        let glow = BrowserAgentGlowView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        glow.layoutSubtreeIfNeeded()
+        for point in [NSPoint(x: 0, y: 0), NSPoint(x: 1, y: 50), NSPoint(x: 100, y: 50)] { #expect(glow.hitTest(point) == nil) }
+        glow.update(reduceMotion: false)
+        #expect(glow.isPulsing)
+        glow.update(reduceMotion: true)
+        #expect(!glow.isPulsing)
+        glow.viewDidMoveToWindow()
+        #expect(!glow.isPulsing)
     }
 }

@@ -423,7 +423,8 @@ public enum ProtocolVersion {
     ///      `HostSettings.browserMemoryLimitGB` and `browserMemoryLimitAutoGB` (optional)
     /// 257: find in a browser tab's page: `browser.find` (`BrowserFindParams`) -> `browserFound` (`BrowserFound`), person only;
     ///      `BrowserTabTarget.ignoringCache` (optional; `browser.reload` only: an older daemon reloads from its cache)
-    public static let current = 257
+    /// 258: the agent driving a browser tab (#1679): `BrowserTab.driver` (`BrowserDriver`, live), optional, malformed reads nil
+    public static let current = 258
     /// The first version that finds text in a browser tab's page.
     public static let browserFind = 257
     /// The first version whose hidden browser tabs sleep (#1666).

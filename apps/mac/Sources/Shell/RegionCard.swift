@@ -36,7 +36,8 @@ extension View {
     func regionCard() -> some View {
         // A shape fill, never `background(_:in:)`: a style background ignores safe areas, so a card touching the sidebar
         // or the toolbar (no gutter there) stretched its frame under them, AX and drag targets with it (`TabMoveUITests`).
-        background { RegionCard.shape.fill(.background) }
+        modifier(CardCorners())
+            .background { RegionCard.shape.fill(.background) }
             .clipShape(RegionCard.shape)
     }
 
@@ -51,6 +52,25 @@ extension View {
     /// nothing scrolls under it (#1501, #1485).
     func tabBarChrome() -> some View {
         overlay(alignment: .bottom) { Divider() }
+    }
+}
+
+/// Makes the card's drawn corners the container shape of what it holds, so a view at a card's corner can follow it
+/// (`concentricCornerRadii`, 0 away from the corners).
+private struct CardCorners: ViewModifier {
+    @State private var radii = RectangleCornerRadii()
+
+    func body(content: Content) -> some View {
+        content
+            .containerShape(UnevenRoundedRectangle(cornerRadii: radii))
+            // Outside `containerShape`: resolved against the window's shape, as `RegionCard.shape` is.
+            .onGeometryChange(for: RectangleCornerRadii.self) { proxy in
+                let window = proxy.concentricCornerRadii ?? RectangleCornerRadii()
+                let least = RegionCard.cornerRadius
+                return RectangleCornerRadii(
+                    topLeading: max(least, window.topLeading), bottomLeading: max(least, window.bottomLeading),
+                    bottomTrailing: max(least, window.bottomTrailing), topTrailing: max(least, window.topTrailing))
+            } action: { radii = $0 }
     }
 }
 

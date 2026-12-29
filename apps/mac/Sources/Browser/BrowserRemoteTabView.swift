@@ -82,6 +82,7 @@ struct BrowserRemoteMediaView<Accessory: View>: View {
                     viewport: viewport, actions: Self.actions(media), onFocus: focusHandler(), surface: key.surface,
                     onHistory: historyHandler(), notes: notesInput, focusRequests: notesFocus.page + pageFindRequests)
                 if isPage { BrowserRemoteSleepPicture(media: media, key: key, store: host.store) }
+                if isPage { BrowserRemoteAgentOverlay(media: media, key: key, scene: scene, host: host) }
                 BrowserRemoteOverlay(media: media, restarts: restarts, tabExists: surfaceExists, surface: key.surface)
             } else {
                 Color.clear
@@ -192,6 +193,20 @@ private struct BrowserRemoteSleepPicture: View {
             tabID: key.tab, tab: store.session(key.session)?.browserTabs?.first { $0.id == key.tab }, store: store,
             pageShows: media.hasPicture,
             failed: BrowserRemoteOverlayContent.of(phase: media.phase, hasVideo: media.hasPicture).isFailure, fits: true)
+    }
+}
+
+/// The driving agent's badge and glow while the page's video shows (not under "Reconnecting…"). A leaf view.
+private struct BrowserRemoteAgentOverlay: View {
+    let media: BrowserMediaSession
+    let key: BrowserTabKey
+    let scene: SceneModel
+    let host: HostScope
+
+    var body: some View {
+        if BrowserRemoteOverlayContent.of(phase: media.phase, hasVideo: media.hasPicture) == .none {
+            BrowserAgentOverlay(key: key, scene: scene, host: host)
+        }
     }
 }
 

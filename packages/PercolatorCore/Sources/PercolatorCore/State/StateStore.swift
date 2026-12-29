@@ -875,6 +875,7 @@ public actor StateStore {
         guard let current = sessionsByID[id] else { throw StateError.unknownSession(id) }
         var updated = current
         mutate(&updated)
+        updated.endBrowserDriving()
         if let layout = updated.layout { updated.layout = layout.reconciled(from: current, to: updated) }
         guard updated != current else { return current }
         if durable { try save(updated) } else { try persist(updated, from: current) }
@@ -1033,6 +1034,16 @@ public actor StateStore {
         let state = BrowserTabState(sessionID: session.id, tab: tabs[index])
         publish(.browserTabState(state))
         return state
+    }
+
+    /// An agent acted on the tab (#319): it is `agentActive`, and `driver` drives it while its turn lasts (#1679; an action
+    /// that finishes after the turn names nobody, and leaves another agent's driving alone).
+    func setBrowserDriven(_ id: BrowserTabID, by driver: BrowserDriver) {
+        let drives = session(containingBrowserTab: id)?.hasTurn(of: driver) == true
+        setBrowserLive(id) {
+            $0.agentActive = true
+            if drives { $0.driver = driver }
+        }
     }
 
     /// Every tab of the session back to no live state (#319: its host tabs are gone), one `browser.tabState` per tab

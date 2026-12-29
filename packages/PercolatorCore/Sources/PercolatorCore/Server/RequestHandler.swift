@@ -980,8 +980,9 @@ public struct RequestHandler: RequestHandling {
     /// as an agent: navigation and input with agent origin; the inspector and native prompt answers are refused. Every
     /// other connection is the person.
     private func handleBrowserLive(
-        _ request: Request, isTool: Bool, unverified: Bool, connection: UUID?, isRemote: Bool
+        _ request: Request, tool: ToolScope?, unverified: Bool, connection: UUID?, isRemote: Bool
     ) async throws -> Response {
+        let isTool = tool != nil
         // #318: CDP is the agent browser tools'; a person or a remote viewer drives the page with input. First, so a caller
         // that may never use it learns that (and not `browserUnavailable`) whether or not there is a browser service.
         if case .browserCdp = request, !isTool { return .failure(Self.agentToolsOnly(request)) }
@@ -992,10 +993,10 @@ public struct RequestHandler: RequestHandling {
         guard let browser else { return .failure(ProtocolError(code: .browserUnavailable, message: "The browser isn't available")) }
         let origin: BrowserNavigationOrigin = isTool || unverified ? .agent : .person
         switch request {
-        case .browserNavigate(let params): try await browser.navigate(try await resolvingPath(params), origin: origin)
-        case .browserBack(let target): try await browser.back(target, origin: origin)
-        case .browserForward(let target): try await browser.forward(target, origin: origin)
-        case .browserReload(let target): try await browser.reload(target, origin: origin)
+        case .browserNavigate(let params): try await browser.navigate(try await resolvingPath(params), origin: origin, agent: tool?.agentID)
+        case .browserBack(let target): try await browser.back(target, origin: origin, agent: tool?.agentID)
+        case .browserForward(let target): try await browser.forward(target, origin: origin, agent: tool?.agentID)
+        case .browserReload(let target): try await browser.reload(target, origin: origin, agent: tool?.agentID)
         case .browserFind(let params): return .browserFound(try await browser.find(params))
         case .browserGeometry(let params): return .browserViewport(try await browser.geometry(params))
         case .browserInput(let params):
@@ -1025,7 +1026,7 @@ public struct RequestHandler: RequestHandling {
         case .browserNativeAnswer(let params):
             guard let connection, !isRemote, !isTool else { return .failure(Self.localViewersOnly(request)) }
             try await browser.answerNative(params, connection: connection)
-        case .browserCdp(let params): return .browserCdp(try await browser.cdp(params))
+        case .browserCdp(let params): return .browserCdp(try await browser.cdp(params, agent: tool?.agentID))
         case .browserInspectorOpen(let target): try await browser.openInspector(target)
         case .browserInspectorClose(let target): try await browser.closeInspector(target)
         default: return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a browser tab request"))
@@ -1056,7 +1057,7 @@ public struct RequestHandler: RequestHandling {
             if let browser { try await browser.setAppearance(params) } else { try await manager.setBrowserAppearance(params) }
             return .accepted
         default:
-            return try await handleBrowserLive(request, isTool: isTool, unverified: unverified, connection: connection, isRemote: isRemote)
+            return try await handleBrowserLive(request, tool: tool, unverified: unverified, connection: connection, isRemote: isRemote)
         }
     }
 

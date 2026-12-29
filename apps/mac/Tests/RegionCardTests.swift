@@ -46,6 +46,29 @@ import Testing
         #expect(abs(picture.radius(right: true, bottom: true) - RegionCard.cornerRadius) < 2.5)
     }
 
+    /// #1679: the glow around a page an agent drives follows the card's corners it reaches, and only those.
+    @Test(arguments: [false, true])
+    func theAgentGlowFollowsTheCardsCorners(inspectorBelow: Bool) async throws {
+        let window = show(split {
+            VStack(spacing: 0) {
+                Color.red.frame(height: 60)
+                BrowserAgentGlow(reduceMotion: true)
+                if inspectorBelow { Color.red.frame(height: 120) }
+            }
+            .regionCard().regionGutters()
+        }.environment(\.windowCornerRadius, 36))
+        defer { window.close() }
+        let expected = inspectorBelow ? RectangleCornerRadii()
+            : RectangleCornerRadii(bottomLeading: RegionCard.cornerRadius, bottomTrailing: 36 - RegionCard.gutter)
+        var seen: RectangleCornerRadii?
+        _ = await waitFor(every: .milliseconds(50)) {
+            guard let content = window.contentView else { return false }
+            seen = Self.views(BrowserAgentGlowView.self, in: content).first?.corners
+            return seen == expected
+        }
+        #expect(seen == expected)
+    }
+
     @Test func theWindowsRadiusReachesTheColumns() async throws {
         let read = Read()
         let window = show(

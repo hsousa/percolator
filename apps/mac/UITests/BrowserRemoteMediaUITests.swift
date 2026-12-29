@@ -169,4 +169,43 @@ final class BrowserRemoteMediaUITests: PercolatorUITestCase {
             try await self.remote.sessions().first { $0.name == "remote-main" }?.browserTabs?.first { $0.inspector == nil }
         }
     }
+
+    /// Runs the fake `claude` installed for `daemon` on the remote too, keeping the remote's listener settings.
+    private func shareFakeClaudeWithRemote() throws {
+        func config(_ daemon: TestDaemon) throws -> [String: Any] {
+            let data = try Data(contentsOf: daemon.home.appending(path: "config.json"))
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+        var settings = try config(remote)
+        settings["claude"] = try config(daemon)["claude"]
+        try JSONSerialization.data(withJSONObject: settings).write(to: remote.home.appending(path: "config.json"), options: .atomic)
+    }
+
+    /// #1679: the badge over a remote page names the agent driving it there, and a click on the page takes the tab over.
+    func testARemoteTabShowsTheAgentDrivingIt() async throws {
+        try installWorkingFakeClaude()
+        try shareFakeClaudeWithRemote()
+        let server = try FixtureHTTPServer(html: BrowserSurfaceUITests.page)
+        try await server.start()
+        addTeardownBlock { server.stop() }
+        let surface = try await openRemoteTab(on: server)
+        let session = try await remote.poll("the remote tab", timeout: .seconds(10)) {
+            try await self.remote.sessions().first { $0.name == "remote-main" && $0.browserTabs?.isEmpty == false }
+        }
+        let tab = try XCTUnwrap(session.browserTabs?.first?.id)
+        let (client, _) = try await remote.connect()
+        try await client.prompt("hello", to: try XCTUnwrap(session.agents.first?.id))
+        await client.close()
+        let tool = try await ToolConnectionHelper.connect(home: remote.home)
+        addTeardownBlock { await tool.close() }
+
+        let badge = element("browser-agent-badge")
+        XCTAssertFalse(badge.exists, "the person drives")
+        let answer = try await tool.send(.browserReload(BrowserTabTarget(tabID: tab)))
+        if case .failure(let error) = answer { XCTFail("browser.reload refused: \(error.message)") }
+        XCTAssertTrue(badge.waitForExistence(timeout: 20))
+        XCTAssertTrue(badge.label.hasSuffix("is driving this page"), badge.label)
+        surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        waitUntilGone("browser-agent-badge")
+    }
 }

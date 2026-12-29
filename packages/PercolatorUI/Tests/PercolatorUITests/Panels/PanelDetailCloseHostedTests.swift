@@ -58,7 +58,8 @@ import Testing
         let focus = Focus()
         let source: PanelTabModelSource
 
-        init(_ body: String, width: CGFloat, geometry: PanelGeometry = .mac) async throws {
+        /// `reduceMotion`: for a test waiting for a scroll, whose animation never advances while the display sleeps (#1687).
+        init(_ body: String, width: CGFloat, geometry: PanelGeometry = .mac, reduceMotion: Bool = false) async throws {
             var view = PanelView(sessionID: PanelTabViewHostedTests.session, tabID: PanelTabViewHostedTests.tab, updatedAt: Date(timeIntervalSince1970: 1))
             view.tree = try PanelPresentationTests.decode(PanelTree.self, #"{"panelAPI":1,"body":\#(body)}"#)
             source = PanelTabModelSource(view)
@@ -66,7 +67,8 @@ import Testing
                 key: PanelTabKey(session: PanelTabViewHostedTests.session, tab: PanelTabViewHostedTests.tab),
                 source: source)
             window = KeptKeyWindow(width: width, height: 600)
-            window.contentView = NSHostingView(rootView: Root(model: model, focus: focus, geometry: geometry))
+            window.contentView = NSHostingView(
+                rootView: Root(model: model, focus: focus, geometry: geometry).environment(\._accessibilityReduceMotion, reduceMotion))
             model.start()
             window.showKey()
             let model = model
@@ -292,7 +294,7 @@ import Testing
     /// A trailing detail covers the board's end: its card scrolls clear of it.
     @Test func aBoardsCardScrollsClearOfItsDetail() async throws {
         let columns = (0 ..< 4).map { #"{"id":"k\#($0)","title":"C","cards":[{"id":"c\#($0)","title":"T","detail":\#(Self.detail)}]}"# }
-        let stand = try await Stand(#"{"kind":"board","columns":[\#(columns.joined(separator: ","))]}"#, width: 760)
+        let stand = try await Stand(#"{"kind":"board","columns":[\#(columns.joined(separator: ","))]}"#, width: 760, reduceMotion: true)
         let scroll = try #require(stand.views(NSScrollView.self).first)
         let geometry = PanelGeometry.mac
         #expect(scroll.contentView.bounds.minX <= 0)

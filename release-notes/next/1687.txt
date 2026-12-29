@@ -1,0 +1,1 @@
+INTERNAL: Panel board scrolling tests pass while the display is asleep. (#1687)

@@ -19,7 +19,8 @@ import Testing
         return try PanelPresentationTests.decode(PanelTree.self, #"{"panelAPI":1,"body":{"kind":"board","columns":[\#(columns.joined(separator: ","))]}}"#)
     }
 
-    /// The board in a window, laid out, for `check`.
+    /// The board in a window, laid out, for `check`. Reduce Motion: an animated scroll never advances while the display
+    /// sleeps (#1687).
     private func hosted(cards: Int, width: CGFloat = 640, _ check: (PanelTabModel, NSWindow) async throws -> Void) async throws {
         var view = PanelView(sessionID: Marks.session, tabID: Marks.tab)
         view.tree = try tree(cards: cards)
@@ -27,7 +28,8 @@ import Testing
         model.start()
         #expect(await waitUntil { model.view != nil })
         let window = TestWindow(width: width, height: 600)
-        window.contentView = NSHostingView(rootView: PanelTabView(model: model, onRemove: {}).environment(\.panelGeometry, .mac))
+        window.contentView = NSHostingView(
+            rootView: PanelTabView(model: model, onRemove: {}).environment(\.panelGeometry, .mac).environment(\._accessibilityReduceMotion, true))
         window.show()
         await runMainLoop(for: 0.2)
         try await check(model, window)

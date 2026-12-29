@@ -26,6 +26,11 @@ Read before writing a suite with waits, timeouts, child processes or clocks. Inv
 - Poll = `waitFor`; negative ("stays false") = `staysFalse(for:)`; any elapsed-time bound >= `TestTiming.prompt` (`TestTiming.swift`).
 - "Linear, not quadratic" = thread CPU time (`CLOCK_THREAD_CPUTIME_ID`), best as the ratio of two sizes, never elapsed time: that includes the wait for a core (#1558, `TextLayoutTests`).
 
+## Display asleep (#1687)
+
+- An animated SwiftUI scroll (`withAnimation { proxy.scrollTo }`) never advances in a hosted test while the display sleeps, so the offset stays where it was. The merge queue runs then too. A hosted test waiting for a scroll hosts its view with `.environment(\._accessibilityReduceMotion, true)` (or calls the unanimated path): the scroll jumps, and the test still checks where it ends.
+- Check: `pmset displaysleepnow`, then run the suite; `pmset -g log` shows when the display was off.
+
 ## Agent state lags its conversation (#1574)
 
 - The runner publishes to the conversation first; the agent's record in the store (`turn`, `effective`, `context`, `unread`) follows. After waiting on the stream, `conversation(of:)` or `isInTurn`, poll the store for a field that update writes, never read it once.

@@ -111,7 +111,7 @@ import Testing
 
     @Test(.timeLimit(.minutes(1)))
     func aTurnEndRetitlesFromThePromptAndTheReplyWithoutPending() async throws {
-        let r = try await Rig()
+        let r = try await Rig(upsertWindow: .zero)  // the exact upserts: the countdown is quiet, else held and replaced (#1697)
         defer { r.f.temp.remove() }
         let session = try await r.armedSession(prompt: "/ptr:issue look at the sync")
         var events = r.f.hub.subscribe().makeAsyncIterator()

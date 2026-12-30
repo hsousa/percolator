@@ -114,9 +114,10 @@ actor AttemptLog {
 
         init(
             reply: GeneratedName? = SessionNamerTests.fixIt, gated: Bool = false, resolved: String? = nil, issue: ResolvedIssue? = nil,
-            localConfig: String? = nil, busyRetries: Int = SessionNamer.defaultBusyRetries, onDevice: (any NameGenerating)? = nil
+            localConfig: String? = nil, busyRetries: Int = SessionNamer.defaultBusyRetries, onDevice: (any NameGenerating)? = nil,
+            upsertWindow: Duration = StateStore.defaultUpsertWindow
         ) async throws {
-            f = try await ManagerFixture.make()
+            f = try await ManagerFixture.make(upsertWindow: upsertWindow)
             if let localConfig {
                 try localConfig.write(to: f.repo.appending(path: ".percolator.local.json"), atomically: true, encoding: .utf8)
             }

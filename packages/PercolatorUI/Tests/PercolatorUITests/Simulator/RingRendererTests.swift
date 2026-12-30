@@ -73,12 +73,17 @@ private final class LastValue: Sendable {
         let layer = CALayer()
         let renderer = RingRenderer(ringName: ring.name, layer: layer)
         defer { renderer.stop() }
-        renderer.start()
+        // In the ring before the first tick: one landing between a tick's counter read and its copy is copied again on the
+        // next tick, into another surface (#755, #1688).
         ring.publish(byte: 1)
+        renderer.start()
         #expect(await waitUntil { shows(layer, byte: 1) })
         let first = try #require(identity(layer))
-        try await Task.sleep(for: .milliseconds(200))
+        let ticks = renderer.stats.ticks
+        #expect(await waitUntil { renderer.stats.ticks >= ticks + 5 })
         #expect(identity(layer) == first, "no new frame: contents object untouched")
+        // Surfaces cycle, so the same one could be back by chance.
+        #expect(renderer.stats.copies == 1)
         ring.publish(byte: 2)
         #expect(await waitUntil { shows(layer, byte: 2) })
         #expect(identity(layer) != first)
@@ -131,8 +136,9 @@ private final class LastValue: Sendable {
         let layer = CALayer()
         let renderer = RingRenderer(ringName: ring.name, layer: layer)
         defer { renderer.stop() }
-        renderer.start()
+        // Before the first tick, so it is copied once (#1688).
         ring.publish(byte: 7)
+        renderer.start()
         #expect(await waitUntil { shows(layer, byte: 7) })
         let shown = identity(layer)
         ring.close()

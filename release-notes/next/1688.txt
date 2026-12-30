@@ -1,0 +1,1 @@
+INTERNAL: Ring renderer tests publish their frame before the first tick, so it is copied once. (#1688)

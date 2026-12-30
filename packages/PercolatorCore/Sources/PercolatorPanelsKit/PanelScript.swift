@@ -68,7 +68,8 @@ public enum PanelScript {
         let runAll: @convention(block) (JSValue) -> JSValue = { list in
             let requests = (list.toArray() ?? []).compactMap { entry -> ScriptCommand? in
                 guard let entry = entry as? [String: Any], let arguments = entry["argv"] as? [String] else { return nil }
-                return ScriptCommand(arguments: arguments, stdin: (entry["stdin"] as? String).map { Data($0.utf8) })
+                return ScriptCommand(
+                    arguments: arguments, stdin: (entry["stdin"] as? String).map { Data($0.utf8) }, timeout: entry["timeout"] as? Double)
             }
             let results = commands.run(requests).map { result -> [String: Any] in
                 ["status": Int(result.status), "stdout": String(decoding: result.stdout, as: UTF8.self),
@@ -115,7 +116,11 @@ public enum PanelScript {
         }
         const stdin = options && options.stdin;
         if (stdin !== undefined && typeof stdin !== "string") throw new TypeError("stdin must be a string");
-        return stdin === undefined ? { argv } : { argv, stdin };
+        const timeout = options && options.timeout;
+        if (timeout !== undefined && !(typeof timeout === "number" && timeout > 0 && timeout <= 86400)) {
+          throw new TypeError("timeout must be a number of seconds");
+        }
+        return { argv, ...(stdin === undefined ? {} : { stdin }), ...(timeout === undefined ? {} : { timeout }) };
       };
       const log = (...args) => native.log(format(args));
       globalThis.console = Object.freeze({ log, info: log, warn: log, error: log, debug: log });
@@ -123,7 +128,7 @@ public enum PanelScript {
         run: (argv, options) => native.runAll([command(argv, options)])[0],
         runAll: (commands) => {
           if (!Array.isArray(commands)) throw new TypeError("runAll takes an array of commands");
-          return commands.length === 0 ? [] : native.runAll(commands.map((c) => command(c)));
+          return commands.length === 0 ? [] : native.runAll(commands.map((c) => (Array.isArray(c) || !c ? command(c) : command(c.argv, c))));
         },
         cache: Object.freeze({
           read: (name) => native.read(String(name)),

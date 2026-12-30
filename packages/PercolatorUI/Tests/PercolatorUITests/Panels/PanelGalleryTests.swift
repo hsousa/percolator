@@ -33,7 +33,7 @@ import PercolatorProtocol
             }
         }
         let nodes: Set = ["list", "detail", "form", "grid", "board", "empty", "loading", "error"]
-        let toolbar: Set = ["segmented", "picker", "search", "button", "toggle"]
+        let toolbar: Set = ["segmented", "picker", "search", "button", "toggle", "spacer", "menu"]
         let fields: Set = ["text", "textarea", "picker", "segmented", "toggle"]
         let accessories: Set = ["text", "date", "count", "symbol", "progress"]
         #expect(nodes.union(toolbar).union(fields).union(accessories).isSubset(of: kinds))
@@ -55,7 +55,7 @@ import PercolatorProtocol
     }
 
     private static func unknownKinds(_ tree: PanelTree) -> [String] {
-        let toolbar = (tree.toolbar ?? []).compactMap { item -> String? in if case .unknown(let kind, _) = item { kind } else { nil } }
+        let toolbar = tree.toolbarItems.compactMap { item -> String? in if case .unknown(let kind, _) = item { kind } else { nil } }
         return toolbar + unknownKinds(tree.body)
     }
 

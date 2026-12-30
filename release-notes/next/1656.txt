@@ -1,0 +1,1 @@
+NEW: My issues has one menu for your issues and GitHub Project views, and one filter menu that shows how many filters are on. (#1656)

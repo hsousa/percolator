@@ -419,6 +419,72 @@ import PercolatorProtocol
         await model.stop()
     }
 
+    /// #1656: a menu counts the controls away from the default they state, at once, and clearing them is one change.
+    @Test func aMenusActiveFiltersCountAtOnceAndClearTogether() async throws {
+        let source = FakeSource()
+        var session = Fixtures.session("main", in: Fixtures.project())
+        session.id = Self.session
+        session.panelTabs = [PanelTab(id: Self.tabID, panel: "prs", state: ["label": .string("bug"), "kept": .string("k")])]
+        source.sessions[Self.session] = session
+        let tree = try PercolatorJSON.decoder().decode(PanelTree.self, from: Data(#"""
+        {"panelAPI":1,"body":{"kind":"loading"},"toolbar":[{"kind":"menu","id":"m","title":"Filter","items":[
+          {"kind":"picker","id":"state","value":"open","default":"open","options":[{"value":"open","title":"Open"},{"value":"closed","title":"Closed"}]},
+          {"kind":"picker","id":"label","value":"bug","default":"","options":[{"value":"","title":"All"},{"value":"bug","title":"Bug"}]},
+          {"kind":"toggle","id":"mine","title":"Mine","value":false,"default":false},
+          {"kind":"picker","id":"sort","value":"new","options":[{"value":"new","title":"New"},{"value":"old","title":"Old"}]},
+          {"kind":"toggle","id":"wide","title":"Wide"},{"kind":"button","title":"B","action":{"verb":"refresh"}},{"kind":"search","id":"q"}]}]}
+        """#.utf8))
+        source.answer = .success(Self.view(tree))
+        let model = await started(source)
+        guard case .menu(let menu)? = tree.toolbar?.first else { Issue.record("no menu"); return }
+        #expect(model.value(of: "state") == .string("open"), "a control in a menu has its tree value")
+        #expect(model.activeFilters(in: menu) == 1)
+        model.setValue(.string("closed"), for: "state", debounced: false)
+        model.setValue(.bool(true), for: "mine", debounced: false)
+        model.setValue(.string("old"), for: "sort", debounced: false)
+        model.setValue(.bool(true), for: "wide", debounced: false)
+        #expect(model.activeFilters(in: menu) == 3, "without a default a control never counts")
+        await waitUntil { source.states.count == 4 }
+
+        model.clearFilters(in: menu)
+        #expect(model.activeFilters(in: menu) == 0)
+        await waitUntil { source.states.count == 5 }
+        #expect(source.states.last == [
+            "kept": .string("k"), "state": .string("open"), "label": .string(""), "mine": .bool(false), "sort": .string("old"), "wide": .bool(true),
+        ])
+        model.clearFilters(in: menu)
+        model.setValue(.string("new"), for: "sort", debounced: false)
+        await waitUntil { source.states.count == 6 }
+        #expect(source.states.last?["sort"] == .string("new"), "clearing nothing sends nothing")
+        await model.stop()
+    }
+
+    /// A stored value a picker no longer offers (a view since deleted, an older panel's) shows the tree's choice.
+    @Test func aStoredValueAPickerDoesntOfferGivesWayToTheTrees() async throws {
+        let source = FakeSource()
+        var session = Fixtures.session("main", in: Fixtures.project())
+        session.id = Self.session
+        session.panelTabs = [PanelTab(id: Self.tabID, panel: "prs", state: ["p": .string("gone")])]
+        source.sessions[Self.session] = session
+        let model = await started(source)
+        func picker(_ value: String) throws -> PanelChoice {
+            try PercolatorJSON.decoder().decode(PanelChoice.self, from: Data(#"{"id":"p",\#(value)"options":[{"value":"a","title":"A"}]}"#.utf8))
+        }
+        #expect(try model.shownValue(of: picker(#""value":"a","#)) == "a")
+        #expect(try model.shownValue(of: picker("")) == "gone")
+        #expect(try model.shownValue(of: picker(#""default":"a","#)) == "a", "without a value it shows its default, so it counts as no filter")
+
+        // Picking what the tree shows on its own still stores it: another run may show something else.
+        let shown = try picker(#""value":"a","#)
+        model.pick("a", for: shown)
+        await waitUntil { source.states == [["p": .string("a")]] }
+        model.pick("a", for: shown)
+        model.pick("b", for: shown)
+        await waitUntil { source.states.count == 2 }
+        #expect(source.states.last == ["p": .string("b")], "a stored pick is sent once")
+        await model.stop()
+    }
+
     @Test func aRefusedStateDropsTheEditAndSaysWhy() async throws {
         let source = FakeSource()
         source.answer = .success(Self.view(try Self.listTree()))

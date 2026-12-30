@@ -138,6 +138,31 @@
       }
     },
     {
+      "id": "toolbar-menus",
+      "title": "Source and filter menus",
+      "covers": [ "toolbar.picker.prominent", "toolbar.picker.sections", "toolbar.menu", "toolbar.menu.active", "toolbar.menu.button" ],
+      "tree": {
+        "panelAPI": 1,
+        "toolbar": [
+          { "kind": "picker", "id": "source", "title": "Show", "value": "next", "prominent": true,
+            "options": [
+              { "value": "assigned", "title": "Assigned", "section": "Issues" }, { "value": "created", "title": "Created", "section": "Issues" },
+              { "value": "next", "title": "Roadmap › Next", "section": "Roadmap", "shortTitle": "Next" },
+              { "value": "later", "title": "Roadmap › Later", "section": "Roadmap", "shortTitle": "Later" } ] },
+          { "kind": "spacer" },
+          { "kind": "menu", "id": "filters", "title": "Filter", "symbol": "line.3.horizontal.decrease.circle", "items": [
+            { "kind": "picker", "id": "state", "title": "State", "value": "closed", "default": "open",
+              "options": [ { "value": "open", "title": "Open" }, { "value": "closed", "title": "Closed" } ] },
+            { "kind": "toggle", "id": "mine", "title": "Mine Only", "value": false, "default": false },
+            { "kind": "picker", "id": "sort", "title": "Sort By", "value": "updated", "options": [ { "value": "updated", "title": "Updated" } ] } ] },
+          { "kind": "menu", "id": "more", "title": "Tools", "items": [
+            { "kind": "button", "title": "Export", "symbol": "square.and.arrow.up", "action": { "verb": "callback", "id": "export" } } ] },
+          { "kind": "search", "id": "query", "placeholder": "Filter", "value": "" }
+        ],
+        "body": { "kind": "list", "sections": [ { "id": "issues", "rows": [ { "id": "i-1", "title": "An issue" } ] } ] }
+      }
+    },
+    {
       "id": "outline",
       "title": "Nested rows",
       "covers": [ "list.row.children", "list.row.children.collapsed", "list.row.children.deep" ],

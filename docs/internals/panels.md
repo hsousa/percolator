@@ -37,7 +37,7 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   daemon's group kill ends them. Argument 1 is the script, inside
   `PERCOLATOR_PANEL_DIR` (absolute or `..` out = exit 64). A fresh JavaScriptCore context per run; `render(input)` (also `const`/arrow, may be `async`
   if it settles synchronously) returns the tree, printed with a trailing newline. Host API: `percolator.run(argv,
-  {stdin})`, `percolator.runAll([argv…])` (parallel, ordered; bare names through `/usr/bin/env`; status 127 not found, 126 couldn't
+  {stdin})`, `percolator.runAll([argv | {argv, stdin, timeout}…])` (parallel, ordered; `timeout` in seconds, then SIGKILL = status 137 for it and what it started, and the call ends even if something still holds its outputs; bare names through `/usr/bin/env`; status 127 not found, 126 couldn't
   start, 128 + n signal n; stdin writes never raise SIGPIPE),
   `percolator.cache.read/write` (plain names ≤ 64 chars in `PERCOLATOR_PANEL_CACHE`; none = null/false), `console.*` to
   stderr. Exit 1 = the script threw or returned no object (message, `file:line`, stack on stderr); 64 usage; 66 unreadable.
@@ -56,6 +56,10 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   Project view's single-select fields are added per run (`shownDetail`), never cached: other scopes share the detail. A run whose `event.on` is only `workItems` reuses the list however old (#1649); it doesn't restart the interval (`keepsInterval`), or sessions coming and going would hold the fetch off. A row's session is the
   first `context.workItems` entry with its address, compared in lower case: the runner can't reach `isSameItem` (ADR 0053),
   so the daemon filters and orders and `MyIssuesPanelTests` holds the comparison to it.
+- My issues, toolbar (#1656): one `source` picker (a scope, `view:<id>`, or `projects` = no view chosen: `defaultView`, or the
+  permission's empty state) and one `filters` menu. A tab stored before it has `scope` and `view` instead (`sourceBefore`). Every
+  fetch of a list also asks for the views (`viewsCommand`, in parallel); `learnViews` keeps them in `views.json`, shared by every
+  tab. The call has a time limit (`VIEWS_TIMEOUT`), or a stalled one would run into the panel's timeout. One that fails never fails the list and keeps the last views; a missing permission forgets them.
 - My issues, Project scope (#1650): GraphQL only (`gh project` lists no views and omits issue field values). Speed (#1655):
   100 items with everything took 2.4-5.6 s, so (a) a page is two calls at once, issues and `fieldValues`, joined by item id (a page missing values is read once more, then noted); (b) only what
   the view uses is asked (`pageCommands`: issue type, parent and milestone cost over 1 s a page, an issue field's options ~0.5 s:
@@ -389,9 +393,9 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   carries the tab's badge (`WorkspacePresentation.Row.badge`, `PanelTabBadge.text`) on its second line.
 - Chrome: the panel publishes its pane bar (`PanelPaneBarChrome`, iOS pane bar in `ui.md`): ⋯ `panel-more` holds
   Select/Done for a multi list and Refresh. iPhone (compact width, `PanelToolbarFold.compact`): segmented controls
-  (and placeholders) stay in the panel's bar, the first search is the navigation bar's `.searchable` (drawer, always
+  (prominent pickers and placeholders too) stay in the panel's bar, the first search is the navigation bar's `.searchable` (drawer, always
   shown, applied from a background so its coming or going never rebuilds the panel), the first primary button the
-  pane bar's (`panel-toolbar-<id>`; while selecting Done takes its place and it leads ⋯), every other item ⋯. iPad
+  pane bar's (`panel-toolbar-<id>`; while selecting Done takes its place and it leads ⋯), the first menu with a symbol a button of its own beside ⋯ (`PanelCompactToolbar.filter`), every other item ⋯. iPad
   (regular): the in-panel bar as the Mac, plus ⋯.
 - Taps: iOS runs no `contextMenu(forSelectionType:)` primary action on a tap outside edit mode, so touch rows take
   their tap (`PanelRowView.onTap`, a button trait) through `PanelListRules.tap`: a row with a detail selects (shown
@@ -458,10 +462,17 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   and primary button (`PanelToolbarFold.layout`); later spacers are ignored, none folds or shows in `…`,
   iPhone ignores them. Older clients draw the unknown mark (no per-peer stripping: harmless).
   Kinds: segmented, picker (menu-style, only its value drawn; its title is the accessibility label and `.help`,
-  and names its submenu in a `…` menu; untitled = inline there), search (field), button (symbol + title; icon-only on
+  and names its submenu in a `…` menu; untitled = inline there), menu, search (field), button (symbol + title; icon-only on
   Mac when the bar is narrow, title in `.help`), toggle (button-style, filled when on).
+- Menu (260, #1656): holds pickers, toggles and buttons (`PanelToolbarMenu.kinds`); any other kind, a menu too, decodes
+  `.unknown`, so the daemon refuses the tree. A picker or toggle in it that states a `default` is a filter: the client counts those away from it
+  (`PanelTabModel.activeFilters`; symbol filled + count) and Clear Filters resets them in one `panel.setState`. Folded into `…`,
+  that menu's symbol is filled instead. States: `toolbar.menu`, `.menu.active`, `.menu.button`.
+- Picker options with a `section` list under that heading by their `shortTitle` (`PanelOptionList`; form and settings pickers ignore
+  both); closed, the picker shows `title`. A stored value no longer offered shows the tree's (`PanelTabModel.shownValue`).
 - Spacing `toolbarSpacing`, padding `toolbarPadding`. Overflow: controls that don't fit fold into a trailing `…` menu
-  from the end, the primary button and search last.
+  from the end, the primary button, search and a `prominent` picker last; before those fold, the picker truncates down to
+  `pickerMinWidth` (`PanelToolbarFold.steps`).
 - States: disabled (dimmed, no hover, `isEnabled` false), pressed, on/off for toggles, busy (a button whose callback
   runs shows a small progress view in its symbol's place; the bar stays usable).
 - Run in flight (#1487, #1539): never in the toolbar (no slot reserved) nor over the content. The tab's icon becomes the
@@ -477,8 +488,8 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   warm only where there is room. A first view that can't be fetched (link down) shows no load until one answers.
 - Keyboard: ⌘F focuses search; Esc in search clears it, then leaves it. Values reach the daemon on change (search
   debounced by the client).
-- Ids: `panel-toolbar-<id>`; buttons without id `panel-toolbar-button-<n>`.
-- iPhone: segmented stays on top under the navigation title; picker, toggles and buttons move into the navigation
+- Ids: `panel-toolbar-<id>`; buttons without id `panel-toolbar-button-<n>`, in a menu `panel-toolbar-<menu>-button-<n>`.
+- iPhone: segmented and prominent pickers stay on top under the navigation title; the first menu with a symbol is a button beside `…`; picker, toggles and buttons move into the navigation
   bar's `…` menu; search becomes the navigation bar search field; primary button = trailing bar button. iPad: as Mac.
 
 ## List, section, row

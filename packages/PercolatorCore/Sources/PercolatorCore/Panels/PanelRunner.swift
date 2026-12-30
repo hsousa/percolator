@@ -301,14 +301,19 @@ enum PanelTreeCheck {
     /// The first thing that decoded as a placeholder: `node "x"`, `toolbar item "x"`, `form field "x"`, `accessory "x"`,
     /// including the fields of a form a button opens (206, #1420).
     static func firstUnknown(in tree: PanelTree) -> String? {
-        for item in tree.toolbar ?? [] {
+        firstUnknown(in: tree.toolbar ?? [], of: "toolbar") ?? firstUnknown(in: tree.body)
+    }
+
+    private static func firstUnknown(in items: [PanelToolbarItem], of place: String) -> String? {
+        for item in items {
             switch item {
-            case .unknown(let kind, _): return "toolbar item \"\(kind)\""
+            case .unknown(let kind, _): return "\(place) item \"\(kind)\""
             case .button(let button): if let found = firstUnknown(in: [button]) { return found }
+            case .menu(let menu): if let found = firstUnknown(in: menu.items, of: "toolbar menu") { return found }
             default: break
             }
         }
-        return firstUnknown(in: tree.body)
+        return nil
     }
 
     /// The first row id a list repeats (sections and nested rows alike: ids are unique across the list, #1436).

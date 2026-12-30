@@ -82,6 +82,59 @@ final class PanelTabUITests: PercolatorUITestCase {
         return XCTWaiter().wait(for: [gone], timeout: timeout) == .completed
     }
 
+    /// The source and filter menus (#1656): a view is picked under its project's heading and named whole when the menu closes; a
+    /// filter counts on the button until Clear Filters.
+    func testASourceMenuSwitchesAndTheFilterMenuCountsAndClears() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        _ = try installPanel(tree: #"""
+        {"panelAPI":1,"toolbar":[{"kind":"picker","id":"source","title":"Show","value":"mine","prominent":true,"options":[
+            {"value":"mine","title":"Assigned","section":"Issues"},{"value":"next","title":"Roadmap › Next","section":"Roadmap","shortTitle":"Next"}]},
+           {"kind":"spacer"},
+           {"kind":"menu","id":"filters","title":"Filter","symbol":"line.3.horizontal.decrease.circle","items":[
+             {"kind":"toggle","id":"drafts","title":"Drafts Only","value":false,"default":false},
+             {"kind":"picker","id":"sort","title":"Sort By","value":"new","options":[{"value":"new","title":"Newest"},{"value":"old","title":"Oldest"}]}]},
+           {"kind":"search","id":"q","placeholder":"Filter"}],
+         "body":{"kind":"list","selection":"single","sections":[{"id":"open","rows":[{"id":"r1","title":"Fix the crash"}]}]}}
+        """#)
+        launchApp()
+        selectRoot(timeout: 20)
+        let tab = try await openPanel(in: seed.root.id)
+        let tabElement = element("tab-\(Surface.panel(tab.id).id)")
+        XCTAssertTrue(tabElement.waitForExistence(timeout: 10), "the panel tab never showed")
+        tabElement.click()
+        XCTAssertTrue(element("panel-row-r1").waitForExistence(timeout: 15), "the list never drew")
+
+        let source = element("panel-toolbar-source"), filters = element("panel-toolbar-filters")
+        XCTAssertTrue(source.waitForExistence(timeout: 5) && filters.exists, "the source or filter menu is missing")
+        XCTAssertTrue(shows(source, "Assigned"), source.debugDescription)
+        source.click()
+        XCTAssertTrue(app.menuItems["Next"].waitForExistence(timeout: 5), "the view isn't listed by its own name")
+        XCTAssertTrue(app.menuItems["Roadmap"].exists || app.menus.staticTexts["Roadmap"].exists, "no heading for the project")
+        app.menuItems["Next"].click()
+        XCTAssertTrue(shows(source, "Roadmap › Next"), source.debugDescription)
+
+        filters.click()
+        XCTAssertTrue(app.menuItems["Drafts Only"].waitForExistence(timeout: 5), "the filter menu didn't open")
+        XCTAssertTrue(app.menuItems["Sort By"].exists)
+        app.menuItems["Drafts Only"].click()
+        XCTAssertTrue(shows(filters, "1 filter active"), filters.debugDescription)
+        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        filters.click()
+        let clear = app.menuItems["Clear Filters"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 5) && clear.isEnabled, "nothing clears the filter")
+        clear.click()
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "NOT (value CONTAINS %@)", "active"), object: filters)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 5), .completed, filters.debugDescription)
+    }
+
+    /// Whether `element`'s accessibility value comes to contain `text`.
+    private func shows(_ element: XCUIElement, _ text: String) -> Bool {
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", text), object: element)
+        return XCTWaiter().wait(for: [shown], timeout: 5) == .completed
+    }
+
     func testAHostPanelDrawsReactsRedrawsFailsAndGoes() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         let home = seed.root.id

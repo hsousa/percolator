@@ -4,14 +4,14 @@ import SwiftUI
 
 /// A panel's toolbar (spec "Toolbar"): leading controls in order, those after a spacer (#1494) and the primary button
 /// trailing; controls that don't fit
-/// fold into a trailing "…" menu from the end (search and primary last). Values reach the daemon through the model
+/// fold into a trailing "…" menu from the end (search, primary and prominent pickers last: `PanelToolbarFold.steps`). Values reach the daemon through the model
 /// (search debounced). Buttons act on a multi selection ("Label 3").
 struct PanelToolbarView: View {
     let items: [PanelToolbarItem]
     let runner: PanelActionRunner
     /// The rows toolbar buttons act on (a multi list's selection), nil otherwise.
     let selectedRows: [String]?
-    /// iPhone (#1422): only these items draw here (segmented, placeholders); the rest are the navigation bar's.
+    /// iPhone (#1422): only these items draw here (segmented, prominent pickers, placeholders); the rest are the navigation bar's.
     var compactInline: [Int]?
     @Environment(\.panelGeometry) private var geometry
 
@@ -19,14 +19,14 @@ struct PanelToolbarView: View {
         Group {
             if let compactInline {
                 HStack(spacing: geometry.toolbarSpacing) {
-                    ForEach(compactInline, id: \.self) { index in control(at: index, iconOnly: true) }
+                    ForEach(compactInline, id: \.self) { index in control(at: index, iconOnly: true, isTight: true) }
                 }
                 .frame(maxWidth: .infinity)
             } else {
                 ViewThatFits(in: .horizontal) {
                     bar(folding: 0, iconOnly: false)
-                    ForEach(0...items.count, id: \.self) { folded in
-                        bar(folding: folded, iconOnly: true)
+                    ForEach(PanelToolbarFold.steps(items), id: \.self) { step in
+                        bar(folding: step.folded, iconOnly: true, isTight: step.isTight)
                     }
                 }
             }
@@ -34,22 +34,24 @@ struct PanelToolbarView: View {
         .padding(geometry.toolbarPadding)
     }
 
-    private func bar(folding folded: Int, iconOnly: Bool) -> some View {
+    private func bar(folding folded: Int, iconOnly: Bool, isTight: Bool = false) -> some View {
         let layout = PanelToolbarFold.layout(items, folding: folded)
         return HStack(spacing: geometry.toolbarSpacing) {
-            ForEach(layout.leading, id: \.self) { index in control(at: index, iconOnly: iconOnly) }
+            ForEach(layout.leading, id: \.self) { index in control(at: index, iconOnly: iconOnly, isTight: isTight) }
             Spacer(minLength: 0)
-            ForEach(layout.trailing, id: \.self) { index in control(at: index, iconOnly: iconOnly) }
+            ForEach(layout.trailing, id: \.self) { index in control(at: index, iconOnly: iconOnly, isTight: isTight) }
             if !layout.menu.isEmpty {
+                let active = activeFilters(layout.menu)
                 Menu {
                     ForEach(layout.menu, id: \.self) { index in menuEntry(at: index) }
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    Image(systemName: active > 0 ? "ellipsis.circle.fill" : "ellipsis.circle")
                 }
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .help(String(localized: "More", bundle: #bundle))
                 .accessibilityLabel(String(localized: "More", bundle: #bundle))
+                .accessibilityValue(PanelText.activeFilters(active))
                 .accessibilityIdentifier("panel-toolbar-more")
             }
             ForEach(layout.primary, id: \.self) { index in control(at: index, iconOnly: false) }
@@ -58,19 +60,28 @@ struct PanelToolbarView: View {
 
     private var multi: Bool { selectedRows != nil }
 
-    @ViewBuilder private func control(at index: Int, iconOnly: Bool) -> some View {
+    /// The active filters of the menus folded into "…".
+    private func activeFilters(_ indices: [Int]) -> Int {
+        indices.reduce(0) { count, index in
+            if case .menu(let menu) = items[index] { count + runner.model.activeFilters(in: menu) } else { count }
+        }
+    }
+
+    @ViewBuilder private func control(at index: Int, iconOnly: Bool, isTight: Bool = false) -> some View {
         switch items[index] {
         case .segmented(let choice):
-            Picker(choice.title ?? "", selection: stringBinding(choice.id)) {
-                ForEach(choice.options, id: \.value) { option in optionLabel(option).tag(option.value) }
+            Picker(choice.title ?? "", selection: runner.model.binding(choice)) {
+                ForEach(choice.options, id: \.value) { option in PanelOptionLabel(option: option).tag(option.value) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
             .accessibilityIdentifier(PanelIDs.toolbar(choice.id))
+        case .picker(let choice) where choice.prominent == true || PanelOptionList.needed(for: choice):
+            PanelPickerMenu(choice: choice, model: runner.model, isTight: isTight && choice.prominent == true)
         case .picker(let choice):
-            Picker(choice.title ?? "", selection: stringBinding(choice.id)) {
-                ForEach(choice.options, id: \.value) { option in optionLabel(option).tag(option.value) }
+            Picker(choice.title ?? "", selection: runner.model.binding(choice)) {
+                ForEach(choice.options, id: \.value) { option in PanelOptionLabel(option: option).tag(option.value) }
             }
             .pickerStyle(.menu)
             // The value says what it is (#1493); the title stays the accessibility label.
@@ -81,7 +92,7 @@ struct PanelToolbarView: View {
         case .search(let search):
             PanelSearchField(search: search, model: runner.model)
         case .toggle(let toggle):
-            Toggle(isOn: boolBinding(toggle.id)) {
+            Toggle(isOn: runner.model.binding(toggle)) {
                 if let symbol = toggle.symbol {
                     Label(toggle.title, systemImage: symbol).labelStyle(iconOnly ? AnyLabelStyle(.iconOnly) : AnyLabelStyle(.titleAndIcon))
                 } else {
@@ -99,6 +110,8 @@ struct PanelToolbarView: View {
                 title: PanelText.toolbarTitle(action.title, selected: selectedRows?.count ?? 0, multi: multi),
                 iconOnly: iconOnly, runner: runner)
             .fixedSize()
+        case .menu(let menu):
+            PanelToolbarMenuButton(menu: menu, selectedRows: selectedRows, runner: runner)
         case .spacer:
             EmptyView()
         case .unknown:
@@ -108,22 +121,6 @@ struct PanelToolbarView: View {
 
     private func menuEntry(at index: Int) -> some View {
         PanelToolbarMenuEntry(item: items[index], index: index, selectedRows: selectedRows, runner: runner)
-    }
-
-    @ViewBuilder private func optionLabel(_ option: PanelOption) -> some View {
-        if let symbol = option.symbol { Label(option.title, systemImage: symbol) } else { Text(option.title) }
-    }
-
-    private func stringBinding(_ id: String) -> Binding<String> {
-        Binding(
-            get: { runner.model.value(of: id)?.stringValue ?? "" },
-            set: { runner.model.setValue(.string($0), for: id, debounced: false) })
-    }
-
-    private func boolBinding(_ id: String) -> Binding<Bool> {
-        Binding(
-            get: { runner.model.value(of: id)?.boolValue ?? false },
-            set: { runner.model.setValue(.bool($0), for: id, debounced: false) })
     }
 }
 

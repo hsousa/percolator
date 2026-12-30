@@ -82,8 +82,9 @@ public enum PanelIDs {
     public static func clearField(_ id: String) -> String { "panel-field-clear-\(id)" }
 
     /// A toolbar button's id: its own, else by position among the toolbar's items.
-    public static func toolbarItem(_ action: PanelAction, at index: Int) -> String {
-        action.id.map(toolbar) ?? toolbarButton(index)
+    /// `menu`: the id of the toolbar menu that holds it.
+    public static func toolbarItem(_ action: PanelAction, at index: Int, menu: String? = nil) -> String {
+        action.id.map(toolbar) ?? menu.map { "\(toolbar($0))-button-\(index)" } ?? toolbarButton(index)
     }
 }
 
@@ -165,6 +166,18 @@ public enum PanelText {
         return "\(title) \(selected)"
     }
 
+    /// A toolbar menu's title where only words show how many of its filters are active (#1656): "Filter (2)".
+    public static func menuTitle(_ title: String, active: Int) -> String { active > 0 ? "\(title) (\(active))" : title }
+
+    /// A menu's accessibility value; empty with no filter active.
+    public static func activeFilters(_ count: Int) -> String {
+        switch count {
+        case ..<1: ""
+        case 1: String(localized: "1 filter active", bundle: #bundle)
+        default: String(localized: "\(count) filters active", bundle: #bundle)
+        }
+    }
+
     /// The "+N" overflow badge's help: the folded badges' texts.
     public static func overflowHelp(_ badges: [PanelBadge], shown: Int) -> String {
         badges.dropFirst(shown).map(\.text).joined(separator: ", ")
@@ -174,6 +187,62 @@ public enum PanelText {
 /// Which toolbar items fold into the trailing "…" menu when the bar is narrow (spec "Toolbar"): from the end, the primary
 /// button and search last. The first spacer (#1494) sends the controls after it to the trailing edge; spacers never fold.
 public enum PanelToolbarFold {
+    /// One way to draw the bar; the first that fits does. `isTight`: prominent pickers truncate their title.
+    public struct Step: Hashable, Sendable {
+        public let folded: Int
+        public let isTight: Bool
+    }
+
+    /// The ways to draw the bar, widest first: items fold until only late ones are left, then a prominent picker truncates,
+    /// then the late ones fold (#1656).
+    public static func steps(_ items: [PanelToolbarItem]) -> [Step] {
+        let order = foldOrder(items)
+        let early = order.count { !isLate(items[$0]) }
+        guard items.contains(where: isProminent) else { return (0...order.count).map { Step(folded: $0, isTight: false) } }
+        return (0...early).map { Step(folded: $0, isTight: false) } + (early...order.count).map { Step(folded: $0, isTight: true) }
+    }
+
+    /// A menu's items in runs of filters (those with a default) and others, by index; placeholders left out.
+    public static func menuSections(_ menu: PanelToolbarMenu) -> [[Int]] {
+        var sections: [[Int]] = []
+        for index in menu.items.indices {
+            if case .unknown = menu.items[index] { continue }
+            if let last = sections.last?.last, isFilter(menu.items[last]) == isFilter(menu.items[index]) {
+                sections[sections.count - 1].append(index)
+            } else {
+                sections.append([index])
+            }
+        }
+        return sections
+    }
+
+    /// Whether a control says which value filters nothing, so a menu holding it offers Clear Filters.
+    public static func isFilter(_ item: PanelToolbarItem) -> Bool {
+        switch item {
+        case .picker(let choice): choice.default != nil
+        case .toggle(let toggle): toggle.default != nil
+        case .segmented, .search, .button, .spacer, .menu, .unknown: false
+        }
+    }
+
+    /// A picker's options by heading: neighbours of one section together, in order.
+    public static func optionSections(_ options: [PanelOption]) -> [PanelOptionSection] {
+        var sections: [PanelOptionSection] = []
+        for option in options {
+            if let last = sections.last, last.title == option.section {
+                sections[sections.count - 1].options.append(option)
+            } else {
+                sections.append(PanelOptionSection(id: sections.count, title: option.section, options: [option]))
+            }
+        }
+        return sections
+    }
+
+    public static func isProminent(_ item: PanelToolbarItem) -> Bool {
+        if case .picker(let choice) = item { return choice.prominent == true }
+        return false
+    }
+
     /// Whether the toolbar draws in the panel: it has items and, on iPhone (`compactInline`), some stay inline.
     public static func draws(items: [PanelToolbarItem]?, compactInline: [Int]?) -> Bool {
         guard let items, !items.isEmpty else { return false }
@@ -214,14 +283,16 @@ public enum PanelToolbarFold {
     }
 
     /// A compact (iPhone) toolbar's parts (spec "Toolbar", iPhone).
-    /// Segmented (and unknown placeholders) stay in the panel; the first search and the first primary button go to the
-    /// navigation bar; the rest, a second search or primary included, to its ⋯ menu; spacers nowhere.
+    /// Segmented, prominent pickers (and unknown placeholders) stay in the panel; the first search, the first primary button
+    /// and the first menu with a symbol (#1656) go to the navigation bar; the rest, a second search or primary included, to its ⋯ menu; spacers nowhere.
     public static func compact(_ items: [PanelToolbarItem]) -> PanelCompactToolbar {
         var result = PanelCompactToolbar(inline: [], search: nil, primary: nil, menu: [])
         for (index, item) in items.enumerated() {
             switch item {
             case .spacer: continue
             case .segmented, .unknown: result.inline.append(index)
+            case .picker where isProminent(item): result.inline.append(index)
+            case .menu(let menu) where result.filter == nil && menu.symbol != nil: result.filter = index
             case .search where result.search == nil: result.search = index
             case .button where result.primary == nil && isPrimary(item): result.primary = index
             default: result.menu.append(index)
@@ -232,8 +303,15 @@ public enum PanelToolbarFold {
 
     private static func isLate(_ item: PanelToolbarItem) -> Bool {
         if case .search = item { return true }
-        return isPrimary(item)
+        return isPrimary(item) || isProminent(item)
     }
+}
+
+/// Options of a toolbar picker listed under one heading (nil: none).
+public struct PanelOptionSection: Equatable, Sendable, Identifiable {
+    public let id: Int
+    public let title: String?
+    public var options: [PanelOption]
 }
 
 /// A regular-width toolbar's parts (#1494): indices into the tree's toolbar items by where each draws, in toolbar order.
@@ -257,19 +335,22 @@ public struct PanelToolbarLayout: Equatable, Sendable {
 
 /// A compact (iPhone) toolbar (#1422): indices into the tree's toolbar items by where each draws.
 public struct PanelCompactToolbar: Equatable, Sendable {
-    /// In the panel, on top: segmented controls (and unknown items' placeholders).
+    /// In the panel, on top: segmented controls and prominent pickers (and unknown items' placeholders).
     public var inline: [Int]
     /// The navigation bar's search field.
     public var search: Int?
     /// The navigation bar's trailing button.
     public var primary: Int?
+    /// The menu with a button of its own beside ⋯.
+    public var filter: Int?
     /// The navigation bar's ⋯ menu, in toolbar order.
     public var menu: [Int]
 
-    public init(inline: [Int], search: Int?, primary: Int?, menu: [Int]) {
+    public init(inline: [Int], search: Int?, primary: Int?, filter: Int? = nil, menu: [Int]) {
         self.inline = inline
         self.search = search
         self.primary = primary
+        self.filter = filter
         self.menu = menu
     }
 }

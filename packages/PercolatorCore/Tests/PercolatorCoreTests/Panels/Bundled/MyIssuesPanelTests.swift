@@ -92,9 +92,8 @@ import Testing
         let list = try #require(gh.calls.first { $0.starts(with: ["issue", "list"]) })
         #expect(list.starts(with: ["issue", "list", "-R", "github.com/me/app", "--state", "open"]))
         #expect(gh.calls.contains { $0.starts(with: ["label", "list", "-R", "github.com/me/app"]) })
-        let scope = try #require(PrintedTree.toolbar(tree, "scope"))
-        #expect(scope["value"] == .string("repo"))
-        #expect(scope["options"]?.arrayValue?.compactMap { $0["value"]?.stringValue } == ["assigned", "created", "mentioned", "repo", "project"])
+        #expect(PrintedTree.toolbar(tree, "source")?["value"] == .string("repo"))
+        #expect(PrintedTree.sources(tree) == ["assigned", "created", "mentioned", "repo", "projects"])
         let labels = try #require(PrintedTree.toolbar(tree, "label"))
         #expect(labels["options"]?.arrayValue?.compactMap { $0["value"]?.stringValue } == ["", "accessibility", "ios"])
         #expect(PrintedTree.rows(tree).first?["id"] == .string("me/app#9"))
@@ -105,9 +104,8 @@ import Testing
         for repo in [nil, "/Users/me/bare.git", "not a remote", "git@gitlab.com:group/app.git", "github-work:me/app"] as [String?] {
             let gh = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
             let tree = try render(PrintedTree.input(state: ["scope": .string("repo")], repo: repo), gh)
-            let scope = try #require(PrintedTree.toolbar(tree, "scope"))
-            #expect(scope["value"] == .string("assigned"))
-            #expect(scope["options"]?.arrayValue?.compactMap { $0["value"]?.stringValue } == ["assigned", "created", "mentioned", "project"])
+            #expect(PrintedTree.toolbar(tree, "source")?["value"] == .string("assigned"))
+            #expect(PrintedTree.sources(tree) == ["assigned", "created", "mentioned", "projects"])
             #expect(gh.calls.first?.starts(with: ["search", "issues", "--assignee", "@me"]) == true)
         }
     }
@@ -227,7 +225,7 @@ import Testing
         let text = try String(contentsOf: file, encoding: .utf8)
         try Data(text.replacingOccurrences(of: #""issues":"#, with: #""issues":"<html>","was":"#).utf8).write(to: file)
         let tree = try render(PrintedTree.input(), gh, cache: temp.url)
-        #expect(PrintedTree.rows(tree).count == 2 && tree["stale"] == nil && gh.calls.count == 2)
+        #expect(PrintedTree.rows(tree).count == 2 && tree["stale"] == nil && gh.calls.count { $0.first == "search" } == 2)
     }
 
     @Test func unknownStateValuesFallBackToDefaults() async throws {
@@ -406,7 +404,7 @@ import Testing
         #expect(on["badge"]?["text"] == .string("2"), "the badge counts what was fetched")
 
         let none = try render(PrintedTree.input(event: state, state: ["hasSession": .bool(true)], workItems: []), gh, cache: temp.url)
-        #expect(none["body"]?["message"] == .string("No issues match these filters."))
+        #expect(none["body"]?["message"] == .string("No issues match these filters. Clear them in the Filter menu."))
     }
 
     @Test func aSessionChangeRedrawsWithoutAskingGitHub() throws {
@@ -431,11 +429,11 @@ import Testing
         for event in [JSONValue.object(["kind": .string("refresh")]), .object(["kind": .string("refresh"), "on": .array([.string("git"), .string("workItems")])])] {
             let timer = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
             _ = try render(PrintedTree.input(event: event, workItems: items), timer, cache: temp.url)
-            #expect(timer.calls.count == 1)
+            #expect(timer.calls.count { $0.first == "search" } == 1)
         }
         let bare = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
         _ = try render(PrintedTree.input(event: changed, workItems: items), bare)
-        #expect(bare.calls.count == 1)
+        #expect(bare.calls.count { $0.first == "search" } == 1)
     }
 
     @Test func startSessionNamesTheIssueWhateverThePromptSays() throws {
@@ -483,8 +481,8 @@ import Testing
         }
         let failed = try render(PrintedTree.input(), FakeCommands(fallback: .failed("HTTP 502: Bad Gateway")))
         #expect(failed["body"]?["message"]?.stringValue?.contains("HTTP 502") == true)
-        // The toolbar stays, so another scope can be picked.
-        #expect(PrintedTree.toolbar(failed, "scope") != nil)
+        // The toolbar stays, so another source can be picked.
+        #expect(PrintedTree.toolbar(failed, "source") != nil)
     }
 
     @Test func ghFailuresReadAsSignInOrTheirLastLine() throws {
@@ -506,7 +504,7 @@ import Testing
         #expect(PrintedTree.toolbar(tree, "query") != nil)
         // The filter sits at the trailing edge (#1494).
         let kinds = tree["toolbar"]?.arrayValue?.compactMap { $0["kind"]?.stringValue }
-        #expect(kinds == ["segmented", "picker", "picker", "picker", "toggle", "spacer", "search"])
+        #expect(kinds == ["picker", "spacer", "menu", "search"])
     }
 
     @Test func badStdinStillPrintsTheDefaultView() async throws {

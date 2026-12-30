@@ -286,7 +286,40 @@ public final class PanelTabModel {
     public func value(of id: String) -> JSONValue? {
         if let edit = edits[id] { return edit }
         if let stored = tab?.state?[id] { return stored }
-        return tree?.toolbar?.lazy.compactMap { Self.treeValue(of: $0, id: id) }.first
+        return tree?.toolbarItems.lazy.compactMap { Self.treeValue(of: $0, id: id) }.first
+    }
+
+    /// A picker's value as shown: a stored one it no longer offers gives way to the tree's, else to its default.
+    public func shownValue(of choice: PanelChoice) -> String {
+        let value = value(of: choice.id)?.stringValue ?? ""
+        return choice.options.contains { $0.value == value } ? value : choice.value ?? choice.default ?? value
+    }
+
+    /// The person picked `value`: stored unless it already is, also when it is what the tree shows on its own.
+    public func pick(_ value: String, for choice: PanelChoice) {
+        guard (edits[choice.id] ?? tab?.state?[choice.id]) != .string(value) else { return }
+        setValue(.string(value), for: choice.id, debounced: false)
+    }
+
+    /// How many of a menu's controls are away from the default they state (#1656).
+    public func activeFilters(in menu: PanelToolbarMenu) -> Int { menu.items.count { clearedValue(of: $0) != nil } }
+
+    /// Sets a menu's active controls back to their defaults, in one change.
+    public func clearFilters(in menu: PanelToolbarMenu) {
+        setValues(Dictionary(menu.items.compactMap(clearedValue), uniquingKeysWith: { first, _ in first }))
+    }
+
+    /// The default an active control goes back to; nil when it states none or shows it.
+    private func clearedValue(of item: PanelToolbarItem) -> (String, JSONValue)? {
+        switch item {
+        case .picker(let choice):
+            guard let cleared = choice.default, shownValue(of: choice) != cleared else { return nil }
+            return (choice.id, .string(cleared))
+        case .toggle(let toggle):
+            guard let cleared = toggle.default, (value(of: toggle.id)?.boolValue ?? toggle.value) != cleared else { return nil }
+            return (toggle.id, .bool(cleared))
+        case .segmented, .search, .button, .spacer, .menu, .unknown: return nil
+        }
     }
 
     // MARK: Lifecycle
@@ -504,6 +537,13 @@ public final class PanelTabModel {
             do { try await clock.sleep(for: Self.searchDebounce) } catch { return }
             self?.sendState()
         }
+    }
+
+    private func setValues(_ values: [String: JSONValue]) {
+        guard !values.isEmpty else { return }
+        edits.merge(values) { $1 }
+        searchTask?.cancel()
+        sendState()
     }
 
     private func sendState() {

@@ -136,6 +136,49 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(allow.waitForExistence(timeout: 10), "a host taken back doesn't ask again: \(app.debugDescription)")
     }
 
+    /// #1656: the source menu stays in the panel and the filter menu has its own button beside ⋯, with its count until cleared.
+    func testAnIPhoneKeepsTheSourceMenuInThePanelAndCountsFiltersInTheBar() async throws {
+        let (app, _) = try await openPanel(tree: #"""
+        {"panelAPI":1,"badge":{"text":"3"},"toolbar":[{"kind":"picker","id":"source","title":"Show","value":"mine","prominent":true,"options":[
+            {"value":"mine","title":"Assigned","section":"Issues"},{"value":"next","title":"Roadmap › Next","section":"Roadmap","shortTitle":"Next"}]},
+           {"kind":"spacer"},
+           {"kind":"menu","id":"filters","title":"Filter","symbol":"line.3.horizontal.decrease.circle","items":[
+             {"kind":"toggle","id":"drafts","title":"Drafts Only","value":false,"default":false},
+             {"kind":"picker","id":"sort","title":"Sort By","value":"new","options":[{"value":"new","title":"Newest"},{"value":"old","title":"Oldest"}]}]},
+           {"kind":"search","id":"q","placeholder":"Filter"}],
+         "body":{"kind":"list","selection":"single","sections":[{"id":"open","rows":[{"id":"r1","title":"Fix the crash"}]}]}}
+        """#)
+        let source = element(app, "panel-toolbar-source"), filters = element(app, "panel-toolbar-filters")
+        XCTAssertTrue(source.waitForExistence(timeout: 5) && filters.exists, app.debugDescription)
+        XCTAssertLessThan(filters.frame.maxY, source.frame.minY, "the filter menu isn't in the navigation bar")
+        source.tap()
+        let next = app.collectionViews.buttons["Next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 5), app.debugDescription)
+        next.tap()
+        XCTAssertTrue(shows(source, "Roadmap › Next"), source.debugDescription)
+
+        filters.tap()
+        let drafts = app.collectionViews.buttons["Drafts Only"]
+        XCTAssertTrue(drafts.waitForExistence(timeout: 5), app.debugDescription)
+        drafts.tap()
+        XCTAssertTrue(shows(filters, "1 filter active"), filters.debugDescription)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        filters.tap()
+        let clear = app.collectionViews.buttons["Clear Filters"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 5) && clear.isEnabled, app.debugDescription)
+        clear.tap()
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "NOT (value CONTAINS %@)", "active"), object: filters)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 5), .completed, filters.debugDescription)
+    }
+
+    /// Whether `element`'s accessibility value comes to contain `text`.
+    private func shows(_ element: XCUIElement, _ text: String) -> Bool {
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", text), object: element)
+        return XCTWaiter().wait(for: [shown], timeout: 5) == .completed
+    }
+
     func testAnIPhonePanelSplitsItsToolbarShowsADetailAndRunsActions() async throws {
         let (app, fixture) = try await openPanel()
 

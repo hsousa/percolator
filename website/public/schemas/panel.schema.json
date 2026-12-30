@@ -23,6 +23,14 @@
       "additionalProperties" : false,
       "description" : "One choice of a segmented control or picker.",
       "properties" : {
+        "section" : {
+          "description" : "Toolbar pickers only: the heading it is listed under.",
+          "type" : "string"
+        },
+        "shortTitle" : {
+          "description" : "Toolbar pickers only: its title under that heading; the closed menu shows title.",
+          "type" : "string"
+        },
         "symbol" : {
           "type" : "string"
         },

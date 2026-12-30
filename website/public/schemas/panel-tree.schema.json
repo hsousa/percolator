@@ -780,6 +780,14 @@
       "additionalProperties" : false,
       "description" : "One choice of a segmented control or picker.",
       "properties" : {
+        "section" : {
+          "description" : "Toolbar pickers only: the heading it is listed under.",
+          "type" : "string"
+        },
+        "shortTitle" : {
+          "description" : "Toolbar pickers only: its title under that heading; the closed menu shows title.",
+          "type" : "string"
+        },
         "symbol" : {
           "type" : "string"
         },
@@ -1081,10 +1089,57 @@
       ],
       "type" : "object"
     },
+    "toolbar.menu" : {
+      "additionalProperties" : false,
+      "description" : "A menu of controls, such as a filter menu: it counts those away from their default and clears them.",
+      "properties" : {
+        "id" : {
+          "type" : "string"
+        },
+        "items" : {
+          "items" : {
+            "oneOf" : [
+              {
+                "$ref" : "#/$defs/toolbar.button"
+              },
+              {
+                "$ref" : "#/$defs/toolbar.picker"
+              },
+              {
+                "$ref" : "#/$defs/toolbar.toggle"
+              }
+            ]
+          },
+          "type" : "array"
+        },
+        "kind" : {
+          "const" : "menu"
+        },
+        "symbol" : {
+          "description" : "Its button's symbol.",
+          "type" : "string"
+        },
+        "title" : {
+          "description" : "Its tooltip, and its name in the … menu.",
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "kind",
+        "id",
+        "title",
+        "items"
+      ],
+      "type" : "object"
+    },
     "toolbar.picker" : {
       "additionalProperties" : false,
       "description" : "A menu picker; its value is the tab's state.",
       "properties" : {
+        "default" : {
+          "description" : "In a menu: the value that filters nothing. Any other counts as an active filter.",
+          "type" : "string"
+        },
         "id" : {
           "type" : "string"
         },
@@ -1096,6 +1151,10 @@
             "$ref" : "#/$defs/option"
           },
           "type" : "array"
+        },
+        "prominent" : {
+          "description" : "Pickers only: what the panel lists depends on it, so it stays visible on iPhone and in a narrow tab.",
+          "type" : "boolean"
         },
         "title" : {
           "type" : "string"
@@ -1138,6 +1197,10 @@
       "additionalProperties" : false,
       "description" : "A segmented control; its value is the tab's state.",
       "properties" : {
+        "default" : {
+          "description" : "In a menu: the value that filters nothing. Any other counts as an active filter.",
+          "type" : "string"
+        },
         "id" : {
           "type" : "string"
         },
@@ -1149,6 +1212,10 @@
             "$ref" : "#/$defs/option"
           },
           "type" : "array"
+        },
+        "prominent" : {
+          "description" : "Pickers only: what the panel lists depends on it, so it stays visible on iPhone and in a narrow tab.",
+          "type" : "boolean"
         },
         "title" : {
           "type" : "string"
@@ -1181,6 +1248,10 @@
       "additionalProperties" : false,
       "description" : "An on/off button; its value is the tab's state.",
       "properties" : {
+        "default" : {
+          "description" : "In a menu: the value that filters nothing. Any other counts as an active filter.",
+          "type" : "boolean"
+        },
         "id" : {
           "type" : "string"
         },
@@ -1223,6 +1294,9 @@
         },
         {
           "$ref" : "#/$defs/toolbar.spacer"
+        },
+        {
+          "$ref" : "#/$defs/toolbar.menu"
         }
       ]
     },

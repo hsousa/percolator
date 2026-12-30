@@ -20,6 +20,7 @@ public enum PanelGallery {
         "root.badge",
         "toolbar.segmented", "toolbar.picker", "toolbar.search", "toolbar.button", "toolbar.button.primary",
         "toolbar.button.disabled", "toolbar.toggle", "toolbar.toggle.on", "toolbar.spacer",
+        "toolbar.picker.prominent", "toolbar.picker.sections", "toolbar.menu", "toolbar.menu.active", "toolbar.menu.button",
         "list.selection.single", "list.selection.multi",
         "list.section", "list.section.footer", "list.section.collapsible", "list.section.empty",
         "list.header.detail", "list.header.form",

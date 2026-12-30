@@ -23,6 +23,8 @@ const MAX_CACHED_LISTS = 8;
 const LIST_FRESH_MS = 5 * 60 * 1000; // a toolbar change reuses a list this young instead of fetching again
 const DETAILS_FILE = "details.json";
 const LISTS_FILE = "lists.json";
+const VIEWS_TIMEOUT = 8; // seconds an issue list waits for the project views
+const VIEWS_FILE = "views.json"; // the project views the source menu offers, as last fetched
 const LAST_FILE = "last-list"; // the list the last run showed, so a filter-only change is known
 const OWED_FILE = "refresh-owed"; // the old list shown last, until a refresh: the run that said so may have been cut short
 const INSTALL_URL = "https://cli.github.com/";
@@ -40,7 +42,7 @@ const SCOPES = [
   { value: "created", title: "Created", flag: "--author", empty: "You have no {state}issues." },
   { value: "mentioned", title: "Mentioned", flag: "--mentions", empty: "No {state}issues mention you." },
   { value: "repo", title: "This Repo", flag: "--assignee", empty: "This repository has no {state}issues." },
-  { value: "project", title: "Project", empty: "This view shows no issues." },
+  { value: "project", empty: "This view shows no issues." }, // of the view chosen: the source menu lists the views
 ];
 const STATES = [
   { value: "open", title: "Open" },
@@ -173,11 +175,14 @@ function loadIssues(query, asked, listed) {
   if (!listed) {
     commands.push(["gh", ...issuesArguments(query)]);
     if (labelArguments(query)) commands.push(["gh", ...labelArguments(query)]);
+    // For the source menu: its failure is never the list's, and the list never waits long for it.
+    commands.push({ argv: viewsCommand(), timeout: VIEWS_TIMEOUT });
   }
   if (asked) commands.push(...detailCommands(asked));
   const results = percolator.runAll(commands);
   const issuesResult = listed ? { output: listed.issues } : gh(results.shift());
   const labelsResult = listed ? (listed.labels == null ? null : { output: listed.labels }) : labelArguments(query) ? gh(results.shift()) : null;
+  if (!listed) learnViews(query, graphqlAnswer(results.shift()));
   const detailRuns = asked ? results : null; // what is left
   if (issuesResult.output == null) return failed(issuesResult, toolbar(query, []));
   const parsed = parseIssues(issuesResult.output, query.scope === "repo" ? query.repo : null);
@@ -237,11 +242,13 @@ function matches(issue, text) {
 // MARK: - Query
 
 // The toolbar values in force. "This Repo" needs the session's repository on github.com: gh reaches another host only
-// once signed in there, and an SSH alias isn't a host.
+// once signed in there, and an SSH alias isn't a host. `source` is a scope, `view:<id>`, or `projects` (no view chosen).
 function readQuery(input) {
   const state = object(input.state);
   const repo = githubRepo(object(input.context).repo);
-  let scope = SCOPES.some((s) => s.value === state.scope) ? state.scope : "assigned";
+  const source = typeof state.source === "string" ? state.source : sourceBefore(state);
+  const view = source.startsWith("view:") && source.length > 5 ? source.slice(5) : null;
+  let scope = view || source === "projects" ? "project" : SCOPES.some((s) => s.value === source && s.flag) ? source : "assigned";
   if (scope === "repo" && !repo) scope = "assigned";
   const isProject = scope === "project"; // its view decides the state and the order
   const sorts = isProject ? [] : sortsFor(scope);
@@ -250,13 +257,20 @@ function readQuery(input) {
     repo,
     sort: sorts.some((s) => s.value === state.sort) ? state.sort : "updated",
     state: isProject ? "all" : STATES.some((s) => s.value === state.state) ? state.state : "open",
-    view: typeof state.view === "string" && state.view !== "" ? state.view : null,
+    view,
+    known: knownViews(),
     label: typeof state.label === "string" && state.label !== "" ? state.label : null,
     text: typeof state.query === "string" && state.query.trim() !== "" ? state.query : null,
     hasSession: state.hasSession === true,
     sessions: sessionsByIssue(object(input.context).workItems),
     props: object(input.props),
   };
+}
+
+// The source of a tab last used when a scope and a project view were two controls.
+function sourceBefore(state) {
+  if (state.scope !== "project") return `${state.scope}`;
+  return typeof state.view === "string" && state.view !== "" ? `view:${state.view}` : "projects";
 }
 
 // The session to show for each issue, by the issue's address in lower case (GitHub ignores case; Percolator already made
@@ -506,13 +520,13 @@ const OPTION_TINTS = {
   GRAY: "#59636E", BLUE: "#0969DA", GREEN: "#1A7F37", YELLOW: "#9A6700", ORANGE: "#BC4C00", RED: "#CF222E", PINK: "#BF3989", PURPLE: "#8250DF",
 };
 
-// The issues of the chosen view (until one is chosen, `defaultView`), as `loadIssues` answers, plus `project`: `{views,
+// The issues of the chosen view (until one is chosen, `defaultView`), as `loadIssues` answers, plus `project`: `{title,
 // view, notes, more, plan}`. The cached entry holds the finished list: already sorted, each issue with its group and fields.
 // Its `plan` (the view as it was, and how many items it had) lets the next run ask for the items without waiting for the
 // views; a view changed since is asked for again.
 function loadProject(query, asked, listed, previous) {
   const kept = listed ? object(listed.project) : {};
-  let project = Array.isArray(kept.issues) && Array.isArray(kept.views) && Array.isArray(kept.notes) ? kept : null;
+  let project = Array.isArray(kept.issues) && typeof kept.view === "string" && Array.isArray(kept.notes) ? kept : null;
   const fetched = !project;
   if (!project) {
     const plan = readPlan(object(object(previous).project).plan, query.view);
@@ -520,18 +534,15 @@ function loadProject(query, asked, listed, previous) {
     const early = plan ? endsToRead(plan.total).flatMap((end) => pageCommands(plan, end)) : [];
     const [viewsRun, ...earlyRuns] = percolator.runAll([viewsCommand(query.repo, guess), ...early]);
     const viewsResult = graphqlAnswer(viewsRun);
-    const projects = object(object(object(viewsResult.data).viewer).projectsV2).nodes;
-    if (!Array.isArray(projects)) return failed(viewsResult, toolbar(query, []));
-    const found = projects.map(object).filter((p) => p.closed !== true)
-      .flatMap((p) => nodes(p.views).map((v) => ({ id: v.id, project: p.id, projectTitle: `${p.title}`, title: `${p.title} › ${v.name}`, filter: v.filter || "" })));
-    const views = found.map(({ id, title }) => ({ id, title }));
+    const found = learnViews(query, viewsResult);
+    if (!found) return failed(viewsResult, toolbar(query, []));
     if (!found.length) return { tree: tree(toolbar(query, []), null, empty("tray", "No Projects", "You have no open GitHub projects of your own.")) };
     const view = query.view ? found.find((v) => v.id === query.view) : defaultView(found, object(viewsResult.data.repository).projectsV2, (query.repo || "").split("/")[1]);
     if (!view) {
-      return { tree: tree(toolbar(query, [], { views, view: query.view }), null, empty("questionmark.folder", "View Not Found",
+      return { tree: tree(toolbar(query, []), null, empty("questionmark.folder", "View Not Found",
         "The view you chose was deleted, or its project was closed or deleted. Choose another view.")) };
     }
-    const bar = toolbar(query, [], { views, view: view.id });
+    const bar = toolbar(query, [], { view: view.id });
     let config = view.id === guess ? viewsResult.data.view : null;
     if (!config) {
       const configResult = graphqlAnswer(percolator.run(configCommand(view.id)));
@@ -542,10 +553,32 @@ function loadProject(query, asked, listed, previous) {
     const isSame = plan && [plan.id, plan.project, plan.filter, JSON.stringify(plan.config)].join() === [now.id, now.project, now.filter, JSON.stringify(config)].join();
     const made = fetchView(now, isSame ? endsToRead(plan.total) : ["first", "last"], isSame ? earlyRuns : null);
     if (!made.issues) return failed(made, bar);
-    project = { views, view: view.id, title: view.title, ...made };
+    project = { view: view.id, title: view.title, ...made };
   }
   const detailRuns = asked ? percolator.runAll(detailCommands(asked)) : null;
   return { issues: project.issues, labels: project.issues.flatMap((i) => i.labels), detailRuns, project, entry: fetched ? { project } : null };
+}
+
+// The views of the open projects in `viewsCommand`'s answer, null when it has none to read; `query.known` and the cache
+// follow it. A call that failed for a passing reason leaves both as they were.
+function learnViews(query, answer) {
+  const projects = object(object(object(answer.data).viewer).projectsV2).nodes;
+  const found = !Array.isArray(projects) ? null : projects.map(object).filter((p) => p.closed !== true)
+    .flatMap((p) => nodes(p.views).map((v) => ({
+      id: v.id, name: `${v.name}`, project: p.id, projectTitle: `${p.title}`, title: `${p.title} › ${v.name}`, filter: v.filter || "",
+    })));
+  if (found || answer.noPermission) {
+    query.known = { views: found ? found.map(({ id, name, projectTitle }) => ({ id, name, projectTitle })) : null };
+    percolator.cache.write(VIEWS_FILE, JSON.stringify(query.known));
+  }
+  return found;
+}
+
+// `{views}` as last learnt; null views: never fetched, or not allowed.
+function knownViews() {
+  const { views } = object(parse(percolator.cache.read(VIEWS_FILE)));
+  if (!Array.isArray(views)) return { views: null };
+  return { views: views.map(object).filter((v) => [v.id, v.name, v.projectTitle].every((t) => typeof t === "string")) };
 }
 
 // A cached plan, when it is one and of the chosen view (any, until one is chosen).
@@ -755,24 +788,36 @@ function nodes(connection) {
   return Array.isArray(list) ? list.filter((n) => n && typeof n === "object") : [];
 }
 
-// One section per value of the field the view is grouped by, else one named after the view.
+// One section per value of the field the view is grouped by, else one without a header (the source menu names the view).
 function projectList(issues, query, details, project) {
+  if (!project.groupName) {
+    return { kind: "list", selection: "single", sections: [{ id: "issues", rows: issues.map((i) => row(i, query, details)) }] };
+  }
   const groups = new Map();
   for (const issue of issues) {
-    const title = !project.groupName ? project.title : issue.group == null ? `No ${project.groupName}` : issue.group;
-    const id = project.groupName && issue.group == null ? "none" : `group:${title}`;
+    const title = issue.group == null ? `No ${project.groupName}` : issue.group;
+    const id = issue.group == null ? "none" : `group:${title}`;
     if (!groups.has(id)) groups.set(id, { id, title, rows: [] });
     groups.get(id).rows.push(row(issue, query, details));
   }
   return { kind: "list", selection: "single", sections: [...groups.values()] };
 }
 
-// The view picker, once the views are known. A chosen view that is gone stays, so the picker shows what was chosen.
-function viewPicker(project) {
-  if (!project) return [];
-  const options = project.views.map((v) => ({ value: v.id, title: v.title }));
-  if (!options.some((o) => o.value === project.view)) options.unshift({ value: project.view, title: "Deleted View" });
-  return [{ kind: "picker", id: "view", title: "Project View", value: project.view, options }];
+// What the panel lists: the scopes, then every project's views. A chosen view that is gone stays, so the menu shows what
+// was chosen. "GitHub Projects…" stands for views that aren't known, and leads to allowing them.
+function sourcePicker(query, project) {
+  const { views } = query.known;
+  const view = project ? project.view : query.view;
+  const value = query.scope !== "project" ? query.scope : view ? `view:${view}` : "projects";
+  const options = SCOPES.filter((s) => s.flag && (s.value !== "repo" || query.repo)).map((s) => ({ value: s.value, title: s.title, section: "Issues" }));
+  for (const v of views || []) {
+    options.push({ value: `view:${v.id}`, title: `${v.projectTitle} › ${v.name}`, section: v.projectTitle, shortTitle: v.name });
+  }
+  if (value.startsWith("view:") && !options.some((o) => o.value === value)) {
+    options.push({ value, title: views ? "Deleted View" : (project && project.title) || "Project View", section: "GitHub Projects" });
+  }
+  if (!views || value === "projects") options.push({ value: "projects", title: "GitHub Projects…", section: "GitHub Projects" });
+  return { kind: "picker", id: "source", title: "Show", value, prominent: true, options };
 }
 
 // MARK: - Tree
@@ -787,22 +832,27 @@ function tree(toolbar, badge, body) {
 function toolbar(query, labels, project) {
   const names = [...new Set([...labels.map((l) => l.name), ...(query.label ? [query.label] : [])])]
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
-  return [
-    { kind: "segmented", id: "scope", title: "Issues", value: query.scope,
-      options: SCOPES.filter((s) => s.value !== "repo" || query.repo).map((s) => ({ value: s.value, title: s.title })) },
-    ...(query.scope === "project" ? viewPicker(project) : [{ kind: "picker", id: "state", title: "State", value: query.state, options: STATES }]),
-    { kind: "picker", id: "label", title: "Label", value: query.label || "",
+  const isProject = query.scope === "project"; // its view decides the state and the order
+  // A sort hides nothing: without a default it never counts as a filter.
+  const filters = [
+    ...(isProject ? [] : [{ kind: "picker", id: "state", title: "State", value: query.state, default: "open", options: STATES }]),
+    { kind: "picker", id: "label", title: "Label", value: query.label || "", default: "",
       options: [{ value: "", title: "All Labels" }, ...names.map((n) => ({ value: n, title: n }))] },
-    ...(query.scope === "project" ? [] : [{ kind: "picker", id: "sort", title: "Sort", value: query.sort,
+    { kind: "toggle", id: "hasSession", title: "With Session", symbol: "bubble.left.and.bubble.right", value: query.hasSession, default: false },
+    ...(isProject ? [] : [{ kind: "picker", id: "sort", title: "Sort By", value: query.sort,
       options: sortsFor(query.scope).map((s) => ({ value: s.value, title: s.title })) }]),
-    { kind: "toggle", id: "hasSession", title: "With Session", symbol: "bubble.left.and.bubble.right", value: query.hasSession },
+  ];
+  return [
+    sourcePicker(query, project),
     { kind: "spacer" },
+    { kind: "menu", id: "filters", title: "Filter", symbol: "line.3.horizontal.decrease.circle", items: filters },
     { kind: "search", id: "query", placeholder: "Filter", ...(query.text ? { value: query.text } : {}) },
   ];
 }
 
 function emptyMessage(query) {
-  if (query.label || query.text || query.hasSession) return "No issues match these filters.";
+  if (query.label || query.hasSession) return "No issues match these filters. Clear them in the Filter menu.";
+  if (query.text) return "No issues match this text.";
   const state = query.state === "all" ? "" : `${query.state} `;
   return SCOPES.find((s) => s.value === query.scope).empty.replace("{state}", state);
 }

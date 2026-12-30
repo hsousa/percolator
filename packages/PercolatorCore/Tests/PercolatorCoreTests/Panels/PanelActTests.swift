@@ -425,7 +425,8 @@ import PercolatorProtocol
         ]
         // A loading body carries nothing; its toolbar still does.
         let toolbar = #"[{"kind":"button","id":"b","title":"Copy","action":{"verb":"copy","text":"x"}}]"#
-        for (body, bar) in bodies.map({ ($0, "[]") }) + [(#"{"kind":"loading"}"#, toolbar)] {
+        let menu = #"[{"kind":"menu","id":"m","title":"M","items":\#(toolbar)}]"#
+        for (body, bar) in bodies.map({ ($0, "[]") }) + [(#"{"kind":"loading"}"#, toolbar), (#"{"kind":"loading"}"#, menu)] {
             let (rig, tab) = try await opened { _ in #"{"panelAPI":1,"toolbar":\#(bar),"body":\#(body)}"# }
             defer { rig.f.temp.remove() }
             #expect(try effect(await click(rig, tab, Self.verb("copy", ["text": .string("x")]))) == .copy("x"), "\(body)")

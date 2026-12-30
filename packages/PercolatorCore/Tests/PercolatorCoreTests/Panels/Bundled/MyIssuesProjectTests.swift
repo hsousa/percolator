@@ -95,16 +95,17 @@ import Testing
     @Test func theFirstViewIsShownUntilOneIsPickedAndItsFilterIsPassedAsWritten() throws {
         let first = gh(try Self.page([Self.issue(1)]))
         let tree = try render(first)
-        let picker = try #require(PrintedTree.toolbar(tree, "view"))
-        #expect(picker["value"] == .string("V1"))
+        let picker = try #require(PrintedTree.toolbar(tree, "source"))
+        #expect(picker["value"] == .string("view:V1"))
         // Closed projects are left out.
-        #expect(picker["options"]?.arrayValue?.compactMap { $0["title"]?.stringValue } == ["Roadmap › Next", "Roadmap › All"])
+        #expect(PrintedTree.sources(tree) == ["assigned", "created", "mentioned", "view:V1", "view:V2"])
         let call = try #require(first.calls.first(where: Self.isItems))
         #expect(call.contains("project=P2") && call.contains("filter=is:open stage:Doing,Ready"))
-        #expect(sections(tree) == ["Roadmap › Next"])
+        // Not grouped: a header would only repeat the source menu.
+        #expect(sections(tree).isEmpty && tree["body"]?["sections"]?.arrayValue?.count == 1)
 
         let second = gh(try Self.page([Self.issue(1)]))
-        #expect(PrintedTree.toolbar(try render(second, view: "V2"), "view")?["value"] == .string("V2"))
+        #expect(PrintedTree.toolbar(try render(second, view: "V2"), "source")?["value"] == .string("view:V2"))
         #expect(second.calls.contains { $0.contains("view=V2") })
         #expect(second.calls.contains { Self.isItems($0) && $0.contains("filter=") })
     }
@@ -121,31 +122,31 @@ import Testing
         }
         func shown(_ linked: String, repo: String?, view: String? = nil, cache: URL? = nil) throws -> JSONValue? {
             let commands = gh(try Self.page([Self.issue(1)], views: views(linked: linked)))
-            return PrintedTree.toolbar(try render(commands, view: view, event: Self.stateEvent, repo: repo, cache: cache), "view")?["value"]
+            return PrintedTree.toolbar(try render(commands, view: view, event: Self.stateEvent, repo: repo, cache: cache), "source")?["value"]
         }
-        #expect(try shown(#"{"id":"P1"}"#, repo: "git@github.com:me/app.git") == .string("V3"))
-        #expect(try shown("", repo: "git@github.com:me/app.git") == .string("V2"))
-        #expect(try shown("", repo: "git@github.com:me/none.git") == .string("V1"))
-        #expect(try shown("", repo: nil) == .string("V1"))
-        #expect(try shown(#"{"id":"P1"}"#, repo: "git@github.com:me/app.git", view: "V1") == .string("V1"))
+        #expect(try shown(#"{"id":"P1"}"#, repo: "git@github.com:me/app.git") == .string("view:V3"))
+        #expect(try shown("", repo: "git@github.com:me/app.git") == .string("view:V2"))
+        #expect(try shown("", repo: "git@github.com:me/none.git") == .string("view:V1"))
+        #expect(try shown("", repo: nil) == .string("view:V1"))
+        #expect(try shown(#"{"id":"P1"}"#, repo: "git@github.com:me/app.git", view: "V1") == .string("view:V1"))
         // Tabs of other repositories share the cache, never the default.
         let temp = try TempDir()
         defer { temp.remove() }
-        #expect(try shown("", repo: nil, cache: temp.url) == .string("V1"))
-        #expect(try shown("", repo: "git@github.com:me/app.git", cache: temp.url) == .string("V2"))
+        #expect(try shown("", repo: nil, cache: temp.url) == .string("view:V1"))
+        #expect(try shown("", repo: "git@github.com:me/app.git", cache: temp.url) == .string("view:V2"))
     }
 
     @Test func theScopeHidesTheStateAndSortPickers() throws {
         let tree = try render(gh(Self.page([Self.issue(1)])), state: ["state": .string("closed"), "sort": .string("number")])
-        #expect(tree["toolbar"]?.arrayValue?.compactMap { $0["id"]?.stringValue } == ["scope", "view", "label", "hasSession", "query"])
-        #expect(PrintedTree.toolbar(tree, "scope")?["value"] == .string("project"))
+        #expect(tree["toolbar"]?.arrayValue?.compactMap { $0["id"]?.stringValue } == ["source", "filters", "query"])
+        #expect(PrintedTree.toolbar(tree, "filters")?["items"]?.arrayValue?.compactMap { $0["id"]?.stringValue } == ["label", "hasSession"])
         #expect(ids(tree) == ["me/app#1"])
     }
 
     @Test func noProjectsAndADeletedViewAreClearEmptyStates() throws {
         let none = try render(gh(Self.page([], views: #"{"data":{"viewer":{"projectsV2":{"nodes":[]}}}}"#)))
         #expect(none["body"]?["kind"] == .string("empty") && none["body"]?["title"] == .string("No Projects"))
-        #expect(PrintedTree.toolbar(none, "scope") != nil && PrintedTree.toolbar(none, "view") == nil)
+        #expect(PrintedTree.toolbar(none, "source")?["value"] == .string("projects") && PrintedTree.sources(none).last == "projects")
 
         // Deleted, and in a project since closed.
         for view in ["V9", "V0"] {
@@ -155,9 +156,8 @@ import Testing
             let gone = try render(commands, view: view)
             #expect(gone["body"]?["kind"] == .string("empty") && gone["body"]?["title"] == .string("View Not Found"))
             // The picker still offers the others.
-            let picker = try #require(PrintedTree.toolbar(gone, "view"))
-            #expect(picker["value"] == .string(view))
-            #expect(picker["options"]?.arrayValue?.compactMap { $0["value"]?.stringValue } == [view, "V1", "V2"])
+            #expect(PrintedTree.toolbar(gone, "source")?["value"] == .string("view:\(view)"))
+            #expect(PrintedTree.sources(gone).suffix(3) == ["view:V1", "view:V2", "view:\(view)"])
             #expect(!commands.calls.contains(where: Self.isItems))
         }
     }
@@ -233,7 +233,7 @@ import Testing
         #expect(note(second).contains("Reviewers"))
         // An unsupported grouping says so too.
         let group = try render(gh(Self.page(items, group: Self.field("Progress", "SUB_ISSUES_PROGRESS"))))
-        #expect(sections(group) == ["Roadmap › Next"] && note(group).contains("Progress"))
+        #expect(sections(group).isEmpty && note(group).contains("Progress"))
     }
 
     // MARK: - Groups
@@ -357,7 +357,7 @@ import Testing
         #expect(ids(label) == ["me/app#2"])
         #expect(PrintedTree.toolbar(label, "label")?["options"]?.arrayValue?.compactMap { $0["value"]?.stringValue } == ["", "bug", "mac"])
         let none = try render(offline, event: Self.stateEvent, state: ["hasSession": .bool(true)], workItems: [], cache: temp.url)
-        #expect(none["body"]?["message"] == .string("No issues match these filters."))
+        #expect(none["body"]?["message"] == .string("No issues match these filters. Clear them in the Filter menu."))
         #expect(offline.calls.isEmpty)
 
         // Another view and a refresh fetch.
@@ -416,7 +416,7 @@ import Testing
         project.failures = [page: .failed("HTTP 502")]
         let tree = try render(gh(project))
         #expect(tree["body"]?["kind"] == .string("error") && tree["body"]?["message"] == .string("HTTP 502"))
-        #expect(PrintedTree.toolbar(tree, "view") != nil)
+        #expect(PrintedTree.toolbar(tree, "source")?["value"] == .string("view:V1"))
     }
 
     /// An issue closed between the calls for the issues and for their fields shifts one of the two.
@@ -544,7 +544,7 @@ import Testing
         #expect(tree["body"]?["kind"] == .string("empty"))
         let action = try #require(tree["body"]?["action"]?["action"])
         #expect(action["verb"] == .string("terminal.run") && action["command"] == .string("gh auth refresh -s read:project"))
-        #expect(PrintedTree.toolbar(tree, "scope")?["options"]?.arrayValue?.count == 4)
+        #expect(PrintedTree.sources(tree) == ["assigned", "created", "mentioned", "projects"])
         #expect(PrintedTree.rows(try MyIssuesPanelTests().render(PrintedTree.input(), commands)).count == 2)
     }
 

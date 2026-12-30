@@ -337,7 +337,7 @@ import PercolatorProtocol
             "column": codec(PanelColumn.self), "detailSection": codec(PanelDetailSection.self), "detailEntry": codec(PanelDetailEntry.self),
             "sheetForm": codec(PanelForm.self),
         ]
-        for kind in ["segmented", "picker", "search", "toggle", "button", "spacer"] { codecs["toolbar.\(kind)"] = codec(PanelToolbarItem.self) }
+        for kind in ["segmented", "picker", "search", "toggle", "button", "spacer", "menu"] { codecs["toolbar.\(kind)"] = codec(PanelToolbarItem.self) }
         for kind in PanelSchema.nodeKinds { codecs[kind] = codec(PanelNode.self) }
         for kind in ["text", "date", "count", "symbol", "progress"] { codecs["accessory.\(kind)"] = codec(PanelAccessory.self, labels: false) }
         for verb in PanelCommand.Verb.allCases { codecs["verb.\(verb.rawValue)"] = codec(PanelVerb.self, labels: false) }

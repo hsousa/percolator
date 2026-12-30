@@ -147,6 +147,8 @@ import Synchronization
             (#"{"panelAPI":1,"body":{"kind":"carousel"}}"#, #"The view tree has a node "carousel" panelAPI 1 doesn't define"#),
             (#"{"panelAPI":1,"toolbar":[{"kind":"slider"}],"body":{"kind":"loading"}}"#,
              #"The view tree has a toolbar item "slider" panelAPI 1 doesn't define"#),
+            (#"{"panelAPI":1,"toolbar":[{"kind":"menu","id":"m","title":"M","items":[{"kind":"search","id":"q"}]}],"body":{"kind":"loading"}}"#,
+             #"The view tree has a toolbar menu item "search" panelAPI 1 doesn't define"#),
             (#"{"panelAPI":1,"body":{"kind":"list","sections":[{"id":"s","rows":[{"id":"r","title":"R","detail":{"kind":"map"}}]}]}}"#,
              #"The view tree has a node "map" panelAPI 1 doesn't define"#),
         ]
@@ -162,6 +164,9 @@ import Synchronization
         let tree = try PercolatorJSON.decoder().decode(PanelTree.self, from: Data(
             #"{"panelAPI":1,"toolbar":[{"kind":"button",\#(Self.sheetButton.dropFirst())],"body":{"kind":"loading"}}"#.utf8))
         #expect(PanelTreeCheck.firstUnknown(in: tree) == #"form field "slider""#)
+        let menu = try PercolatorJSON.decoder().decode(PanelTree.self, from: Data(
+            #"{"panelAPI":1,"toolbar":[{"kind":"menu","id":"m","title":"M","items":[{"kind":"button",\#(Self.sheetButton.dropFirst())]}],"body":{"kind":"loading"}}"#.utf8))
+        #expect(PanelTreeCheck.firstUnknown(in: menu) == #"form field "slider""#)
         let spaced = try PercolatorJSON.decoder().decode(PanelTree.self, from: Data(
             #"{"panelAPI":1,"toolbar":[{"kind":"search","id":"q"},{"kind":"spacer"}],"body":{"kind":"loading"}}"#.utf8))
         #expect(PanelTreeCheck.firstUnknown(in: spaced) == nil, "a spacer (#1494) is a known toolbar item")

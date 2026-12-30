@@ -52,12 +52,15 @@ Saving any file in a panel's folder reruns its open tabs at once, so you can edi
 
 ## My issues
 
-**My issues** lists your GitHub issues through the GitHub CLI (`gh`). Its toolbar picks the issues **Assigned** to
-you, **Created** by you or that **Mentioned** you anywhere on GitHub, grouped by repository, **This Repo**: the
-session's own repository's issues, when its remote is on GitHub, or **Project**: the issues of a
-[GitHub Project view](#a-github-project-view). Filter by state (open, closed, all), by label and by
-text (the filter field sits at the toolbar's trailing edge). **With Session** shows only the
-issues that have a session. **Sort** orders the list by when issues were last **Updated** (the default) or **Created**, by **Number**, or by
+**My issues** lists your GitHub issues through the GitHub CLI (`gh`). The menu at the start of its toolbar says what it
+lists. Under **Issues** it offers those **Assigned** to you, **Created** by you or that **Mentioned** you anywhere on GitHub,
+grouped by repository, and **This Repo**: the session's own repository's issues, when its remote is on GitHub. Below, each of your
+GitHub projects lists its [saved views](#a-github-project-view).
+
+The filter menu, beside the text filter, narrows the list by **State** (open, closed, all) and **Label**, and **With Session**
+shows only the issues that have a session. While filters are on, its button is filled and shows how many; **Clear Filters** in
+the menu turns them off. They stay on when you switch to another list. On iPhone the filter menu is in the navigation bar, beside **⋯**; in a narrow
+tab on the Mac or iPad it moves under **…**. **Sort By**, in the same menu, orders the list by when issues were last **Updated** (the default) or **Created**, by **Number**, or by
 **Comments** (not in This Repo), newest or highest first; each repository's group sits where its first issue falls.
 Changing the sort never fetches again. Labels keep their GitHub colours, and the tab's badge counts the open issues
 shown.
@@ -90,13 +93,11 @@ repository, author or labels.
 
 ### A GitHub Project view
 
-**Project** lists the issues a saved view of one of your GitHub Projects shows, so the plan you keep there is one click
-from a session. The menu beside the scopes, such as **Roadmap › Next**, switches project and view; in a narrow
-tab it is under **…**, as **Project View**. Until you pick one, the panel shows the first view of the project linked to
-the session's repository, else of the project with the repository's name, else of your newest project. The panel follows the view: its
+Pick a view under its project's name, and the panel lists the issues that view shows on GitHub, so the plan you keep there is
+one click from a session. The closed menu names both, such as **Roadmap › Next**. The panel follows the view: its
 filter, its sort order, its grouping (one section per value, or per
 column of a board) and, as coloured badges, its visible single-select fields
-such as Status or Priority, which an issue's details list too. To change any of these, edit the view on GitHub. The State and Sort pickers don't apply here
+such as Status or Priority, which an issue's details list too. To change any of these, edit the view on GitHub. State and Sort By don't apply here
 and are hidden; Label, With Session and the text filter narrow the list without fetching again.
 
 The list holds up to 300 of the view's items (fewer when this panel's prompts are very long) and says when there are more. Draft items and pull requests are left out.
@@ -106,8 +107,10 @@ the panel says so. Only your own open projects are offered, not an organization'
 GitHub doesn't tell other apps when a view is grouped by **Type** or has **Show hierarchy** on, so such a view shows
 ungrouped, with sub-issues as ordinary rows.
 
-The first time, GitHub may ask for one more permission: **Allow** runs `gh auth refresh -s read:project` in a terminal.
-Refresh the tab afterwards. The other scopes work without it.
+GitHub may need to give one more permission first. Until then the menu shows **GitHub Projects…** in place of your projects:
+choose it, and **Allow** runs `gh auth refresh -s read:project` in a terminal. Refresh the tab afterwards, and it shows the first view of
+the project linked to the session's repository, else of the project with the repository's name, else of your newest project. The other
+lists work without the permission.
 
 ### Customizing My issues
 
@@ -454,13 +457,28 @@ A detail with a section:
 ```
 
 Toolbar controls: `segmented` and `picker` (`id`, `title`, `value`, `options`), `search` (`id`, `placeholder`,
-`value`), `toggle` (`id`, `title`, `symbol`, `value`), `button` (an action with an `id`) and `spacer` (no fields).
-The values of all but buttons and spacers come back in `state`. Controls draw from the leading edge in order, the
+`value`), `toggle` (`id`, `title`, `symbol`, `value`), `button` (an action with an `id`), `menu` (`id`, `title`, `symbol`,
+`items`) and `spacer` (no fields). The values of all but buttons, menus and spacers come back in `state`. Controls draw from the leading edge in order, the
 primary button last at the trailing edge; the controls after a `spacer` sit at the trailing edge too, before the
 primary button (only the first spacer counts, and on iPhone it does nothing). Older Percolator apps draw a spacer as a
 small "needs a newer Percolator" mark. A picker in the bar shows only its chosen option; its `title` is its tooltip and VoiceOver
 label, and names its submenu when it moves into the `…` menu, so give options titles that read on their own ("All
-labels", not "All"). With a multi-selection list, toolbar buttons act on the selected rows.
+labels", not "All"). A picker that decides what the panel lists can say `"prominent": true`: it stays visible in a narrow tab
+and on iPhone. Give its options a `section` to list them under headings, and a `shortTitle` for their name there; the closed picker shows
+`title`.
+
+A `menu` holds pickers, toggles and buttons, and nothing else; its button shows its `symbol`. For a filter menu, give each picker and toggle a `default`,
+the value that filters nothing. The button then shows how many are set to something else, and the menu gets **Clear Filters**. Leave
+`default` out for one that hides nothing, such as a sort. Apps older than this show a menu as the "needs a newer Percolator" mark.
+
+```json
+{ "kind": "menu", "id": "filters", "title": "Filter", "symbol": "line.3.horizontal.decrease.circle", "items": [
+  { "kind": "picker", "id": "state", "title": "State", "value": "closed", "default": "open",
+    "options": [ { "value": "open", "title": "Open" }, { "value": "closed", "title": "Closed" } ] },
+  { "kind": "toggle", "id": "mine", "title": "Mine Only", "value": false, "default": false } ] }
+```
+
+With a multi-selection list, toolbar buttons act on the selected rows.
 
 Row and card **accessories**: `text`, `date` (an ISO 8601 date, shown relative), `count` (a number and optional
 `symbol`), `symbol` (with a `label` for VoiceOver) and `progress` (`value` from 0 to 1; without one, a spinner).
@@ -685,8 +703,8 @@ What the script can call:
 
 | Call | Does |
 | --- | --- |
-| `percolator.run(argv, { stdin })` | Runs a command, such as `["gh", "issue", "list"]`, in the session's folder and returns `{ status, stdout, stderr }`. A bare name is looked up on `PATH`; status 127 means it wasn't found. `stdin` is optional text. |
-| `percolator.runAll([argv, …])` | Runs several commands at once and returns their results in order. |
+| `percolator.run(argv, { stdin, timeout })` | Runs a command, such as `["gh", "issue", "list"]`, in the session's folder and returns `{ status, stdout, stderr }`. A bare name is looked up on `PATH`; status 127 means it wasn't found. `stdin` is optional text; `timeout` is an optional number of seconds, after which the command is killed (status 137). |
+| `percolator.runAll([argv, …])` | Runs several commands at once and returns their results in order. An entry may also be `{ argv, stdin, timeout }`. |
 | `percolator.cache.read(name)`, `percolator.cache.write(name, text)` | Keeps text files between runs in the panel's own cache folder. A name is a plain file name, no folders; `read` returns `null` for a missing file. |
 | `console.log(…)` | Writes to standard error, which the tab shows when a run fails. |
 

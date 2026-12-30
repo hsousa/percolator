@@ -427,7 +427,10 @@ public enum ProtocolVersion {
     /// 259: remote images in a panel's detail (#1663, ADR 0071): `panel.image` (`PanelImageParams`) -> `panelImage` (`PanelImage`),
     ///      `panel.setImageHost` (`PanelImageHostParams`) -> `accepted`, both person only; `PanelView.imageHosts` and
     ///      `PanelInfo.imageHosts` (optional, malformed reads nil; nil = an older daemon: images stay links)
-    public static let current = 259
+    /// 260: filter menus in a panel's toolbar (#1656): toolbar item kind `menu` (`PanelToolbarMenu`; an older client draws its
+    ///      unknown placeholder), `PanelChoice.prominent` and `default`, `PanelToggle.default`, `PanelOption.section` and
+    ///      `shortTitle`, all optional
+    public static let current = 260
     /// The first version whose panel details show remote images (#1663).
     public static let panelImages = 259
     /// The first version that finds text in a browser tab's page.

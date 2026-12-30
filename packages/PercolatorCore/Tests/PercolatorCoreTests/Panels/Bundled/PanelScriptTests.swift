@@ -124,6 +124,8 @@ import Testing
     @Test(arguments: [
         "percolator.run(\"gh issue list\")", "percolator.run([])", "percolator.run([\"gh\", 1])",
         "percolator.run([\"gh\"], { stdin: 3 })", "percolator.runAll(\"gh\")", "percolator.runAll([[\"gh\"], \"x\"])",
+        "percolator.runAll([[\"gh\"], null])", "percolator.runAll([{ timeout: 3 }])", "percolator.run([\"gh\"], { timeout: 0 })",
+        "percolator.run([\"gh\"], { timeout: \"3\" })", "percolator.run([\"gh\"], { timeout: NaN })",
     ])
     func aMalformedCommandThrowsWithoutRunningAnything(call: String) {
         let commands = FakeCommands()
@@ -251,6 +253,49 @@ import Testing
         #expect(commands.run([ScriptCommand(arguments: [plain.path])]).first?.status == ProcessScriptCommands.cannotRunStatus)
         // Killed by SIGILL (4): 132, never gh's exit status 4.
         #expect(commands.run([ScriptCommand(arguments: ["/bin/sh", "-c", "kill -ILL $$"])]).first?.status == 128 + SIGILL)
+    }
+
+    @Test func aCommandsOptionsGoWithItInRunAllToo() throws {
+        let commands = FakeCommands()
+        _ = run("""
+        function render() {
+          percolator.runAll([["gh", "a"], { argv: ["gh", "b"], stdin: "in", timeout: 2.5 }]);
+          percolator.run(["gh", "c"], { timeout: 3 });
+          return { panelAPI: 1, body: { kind: "loading" } };
+        }
+        """, commands: commands)
+        #expect(commands.requests == [
+            ScriptCommand(arguments: ["gh", "a"]), ScriptCommand(arguments: ["gh", "b"], stdin: Data("in".utf8), timeout: 2.5),
+            ScriptCommand(arguments: ["gh", "c"], timeout: 3),
+        ])
+    }
+
+    /// #1656: a command past its time is killed; the others of the call finish as usual.
+    @Test func aCommandPastItsTimeoutIsKilledAlone() {
+        let commands = ProcessScriptCommands(environment: ["PATH": "/bin:/usr/bin"])
+        let results = commands.run([
+            ScriptCommand(arguments: ["/bin/sh", "-c", "echo started; exec sleep 600"], timeout: 0.5),
+            ScriptCommand(arguments: ["/bin/sh", "-c", "exit 3"], timeout: 600),
+        ])
+        #expect(results.map(\.status) == [128 + SIGKILL, 3])
+        #expect(results[1].stdout.isEmpty)
+    }
+
+    /// What a command started holds its outputs open past it: a time limit ends the call all the same, and what still belongs
+    /// to the command goes with it. A command that left something behind on its own keeps its status.
+    @Test(arguments: [("sleep 600 & echo $!; wait", 128 + SIGKILL, true), ("(sleep 600 & echo $!); exit 3", 3, false)])
+    func aTimeoutEndsTheCallWhateverTheCommandStarted(script: String, status: Int32, killed: Bool) async throws {
+        let commands = ProcessScriptCommands(environment: ["PATH": "/bin:/usr/bin"])
+        let clock = ContinuousClock(), start = clock.now
+        let result = try #require(commands.run([ScriptCommand(arguments: ["/bin/sh", "-c", script], timeout: 0.5)]).first)
+        #expect(clock.now - start < TestTiming.prompt)
+        #expect(result.status == status)
+        let child = try #require(pid_t(String(decoding: result.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
+        if killed {
+            #expect(await waitFor { kill(child, 0) == -1 })
+        } else {
+            kill(child, SIGKILL)
+        }
     }
 
     @Test func commandsJoinTheRunnersProcessGroupSoKillingItEndsThem() throws {

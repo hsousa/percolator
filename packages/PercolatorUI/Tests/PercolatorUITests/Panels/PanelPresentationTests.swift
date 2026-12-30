@@ -106,10 +106,60 @@ import PercolatorProtocol
         #expect(PanelToolbarFold.compact(items) == PanelCompactToolbar(inline: [0], search: 4, primary: 5, menu: [2]))
     }
 
+    private static let sourceBar = #"""
+        [{"kind":"picker","id":"source","prominent":true,"options":[{"value":"a","title":"A"}]},
+         {"kind":"spacer"},
+         {"kind":"menu","id":"m","title":"Filter","symbol":"star","items":[]},
+         {"kind":"toggle","id":"t","title":"T"},
+         {"kind":"search","id":"q"}]
+        """#
+
+    /// #1656: menus and toggles fold first, then a prominent picker cuts its title, and only then search and it fold.
+    @Test func aProminentPickerTruncatesBeforeItOrTheSearchFolds() throws {
+        let items = try Self.decode([PanelToolbarItem].self, Self.sourceBar)
+        #expect(PanelToolbarFold.foldOrder(items) == [3, 2, 4, 0])
+        let steps = PanelToolbarFold.steps(items)
+        #expect(steps.map(\.folded) == [0, 1, 2, 2, 3, 4])
+        #expect(steps.map(\.isTight) == [false, false, false, true, true, true])
+        #expect(PanelToolbarFold.layout(items, folding: 2) == PanelToolbarLayout(leading: [0], trailing: [4], menu: [2, 3], primary: []))
+        // Without one every fold is as before.
+        let plain = Array(items.dropFirst())
+        #expect(PanelToolbarFold.steps(plain) == (0...3).map { PanelToolbarFold.Step(folded: $0, isTight: false) })
+        #expect(PanelToolbarFold.steps([]).count == 1)
+    }
+
+    /// On iPhone a prominent picker stays in the panel and the first menu with a symbol has the bar's button beside ⋯.
+    @Test func aCompactToolbarKeepsTheSourceInThePanelAndTheFilterInTheBar() throws {
+        let items = try Self.decode([PanelToolbarItem].self, Self.sourceBar)
+        #expect(PanelToolbarFold.compact(items) == PanelCompactToolbar(inline: [0], search: 4, primary: nil, filter: 2, menu: [3]))
+        let menus = try Self.decode([PanelToolbarItem].self, #"""
+        [{"kind":"menu","id":"a","title":"A","items":[]},{"kind":"menu","id":"b","title":"B","symbol":"star","items":[]},
+         {"kind":"menu","id":"c","title":"C","symbol":"star","items":[]}]
+        """#)
+        #expect(PanelToolbarFold.compact(menus) == PanelCompactToolbar(inline: [], search: nil, primary: nil, filter: 1, menu: [0, 2]))
+    }
+
+    @Test func optionsGroupByHeadingAndAMenuSplitsItsFiltersFromTheRest() throws {
+        let options = [PanelOption(value: "a", title: "A", section: "X"), PanelOption(value: "b", title: "B", section: "X"),
+                       PanelOption(value: "c", title: "C"), PanelOption(value: "d", title: "D", section: "X")]
+        let sections = PanelToolbarFold.optionSections(options)
+        #expect(sections.map(\.title) == ["X", nil, "X"] && sections.map { $0.options.map(\.value) } == [["a", "b"], ["c"], ["d"]])
+        #expect(Set(sections.map(\.id)).count == 3 && PanelToolbarFold.optionSections([]).isEmpty)
+        let menu = try Self.decode(PanelToolbarMenu.self, #"""
+        {"id":"m","title":"M","items":[{"kind":"picker","id":"p","default":"a","options":[]},{"kind":"search","id":"q"},
+         {"kind":"toggle","id":"t","title":"T","default":false},{"kind":"picker","id":"s","options":[]},{"kind":"button","title":"B","action":{"verb":"refresh"}}]}
+        """#)
+        #expect(PanelToolbarFold.menuSections(menu) == [[0, 2], [3, 4]])
+        #expect(PanelText.menuTitle("Filter", active: 0) == "Filter" && PanelText.menuTitle("Filter", active: 2) == "Filter (2)")
+        #expect([0, 1, 2].map(PanelText.activeFilters) == ["", "1 filter active", "2 filters active"])
+    }
+
     @Test func idsComeFromNodeIdsAndToolbarButtonsWithoutOneByPosition() throws {
         let buttons = try Self.decode([PanelAction].self, #"[{"id":"new","title":"N","action":{"verb":"refresh"}},{"title":"R","action":{"verb":"refresh"}}]"#)
         #expect(PanelIDs.toolbarItem(buttons[0], at: 0) == "panel-toolbar-new")
         #expect(PanelIDs.toolbarItem(buttons[1], at: 3) == "panel-toolbar-button-3")
+        #expect(PanelIDs.toolbarItem(buttons[0], at: 0, menu: "m") == "panel-toolbar-new")
+        #expect(PanelIDs.toolbarItem(buttons[1], at: 3, menu: "m") == "panel-toolbar-m-button-3")
         #expect(PanelIDs.action("r1", 2) == "panel-action-r1-2")
         #expect(PanelIDs.detailAction(0) == "panel-action-detail-0")
         #expect(PanelIDs.detailAction(0, summary: true) == "panel-action-header-0")

@@ -18,10 +18,15 @@ import Testing
       "toolbar": [
         { "kind": "segmented", "id": "scope", "title": "Scope", "value": "mine",
           "options": [ { "value": "mine", "title": "Mine" }, { "value": "all", "title": "All", "symbol": "tray.full" } ] },
-        { "kind": "picker", "id": "sort", "title": "Sort", "value": "updated", "options": [ { "value": "updated", "title": "Updated" } ] },
+        { "kind": "picker", "id": "sort", "title": "Sort", "value": "updated", "default": "updated", "prominent": true,
+          "options": [ { "value": "updated", "title": "Last Updated", "section": "Dates", "shortTitle": "Updated" } ] },
         { "kind": "search", "id": "query", "placeholder": "Filter", "value": "" },
         { "kind": "toggle", "id": "drafts", "title": "Drafts", "symbol": "pencil.circle", "value": true },
         { "kind": "spacer" },
+        { "kind": "menu", "id": "filters", "title": "Filter", "symbol": "line.3.horizontal.decrease", "items": [
+          { "kind": "picker", "id": "state", "title": "State", "value": "open", "default": "open", "options": [ { "value": "open", "title": "Open" } ] },
+          { "kind": "toggle", "id": "mine", "title": "Mine", "value": true, "default": false },
+          { "kind": "button", "id": "sync", "title": "Sync", "action": { "verb": "refresh" } } ] },
         { "kind": "button", "id": "new", "title": "New", "symbol": "plus", "style": "primary", "disabled": false,
           "confirm": { "title": "Sure?", "message": "Really.", "button": "Go" }, "action": { "verb": "callback", "id": "new" } },
         { "kind": "button", "id": "branch", "title": "New Branch",
@@ -110,7 +115,7 @@ import Testing
         let tree = try decode(PanelTree.self, Self.everyKind)
         #expect(try JSONValue.decoded(json(tree)) == JSONValue.decoded(Self.everyKind))
         #expect(!Self.containsUnknown(tree))
-        #expect(tree.toolbar?.map(\.kind) == ["segmented", "picker", "search", "toggle", "spacer", "button", "button"])
+        #expect(tree.toolbar?.map(\.kind) == ["segmented", "picker", "search", "toggle", "spacer", "menu", "button", "button"])
         guard case .list(let list) = tree.body else { Issue.record("body \(tree.body.kind)"); return }
         #expect(list.selection == .multi)
         #expect(list.header?.map(\.kind) == ["detail", "form"])
@@ -153,6 +158,35 @@ import Testing
         let tree = try decode(PanelTree.self, #"{"panelAPI":1,"toolbar":[{"kind":"spacer","id":"x","width":4}],"body":{"kind":"loading"}}"#)
         #expect(tree.toolbar == [.spacer])
         #expect(try json(tree) == #"{"body":{"kind":"loading"},"panelAPI":1,"toolbar":[{"kind":"spacer"}]}"#)
+    }
+
+    /// #1656: a menu holds pickers, toggles and buttons; anything else, a menu in a menu too, is a kept placeholder.
+    @Test func aMenuHoldsOnlyPickersTogglesAndButtons() throws {
+        let text = #"""
+        {"body":{"kind":"loading"},"panelAPI":1,"toolbar":[{"id":"m","items":[{"id":"q","kind":"search"},{"kind":"spacer"},{"id":"s","kind":"segmented","options":[]},{"id":"n","items":[{"id":"t","kind":"toggle","title":"T","value":true}],"kind":"menu","title":"N"},{"id":"t","kind":"toggle","title":"T","value":true},{"id":"x","kind":"toggle"}],"kind":"menu","title":"M"}]}
+        """#
+        let tree = try decode(PanelTree.self, text)
+        guard case .menu(let menu)? = tree.toolbar?.first else { Issue.record("toolbar \(String(describing: tree.toolbar))"); return }
+        let known = menu.items.map { if case .unknown = $0 { false } else { true } }
+        #expect(known == [false, false, false, false, true, false])
+        #expect(menu.items.map(\.kind) == ["search", "spacer", "segmented", "menu", "toggle", "toggle"])
+        #expect(try json(tree) == text)
+        #expect(tree.toolbarItems.count == 7 && tree.toolbarButtons.isEmpty)
+    }
+
+    @Test func aMenusMalformedFieldsReadNilAndOneWithoutATitleIsAPlaceholder() throws {
+        let tree = try decode(PanelTree.self, #"""
+        {"panelAPI":1,"body":{"kind":"loading"},"toolbar":[{"kind":"menu","id":"m","title":"M","symbol":3,"items":"x"},{"kind":"menu","id":"n"},
+          {"kind":"picker","id":"p","default":4,"prominent":"yes","options":[{"value":"a","title":"A","section":1,"shortTitle":[]}]},
+          {"kind":"toggle","id":"t","title":"T","default":"no"}]}
+        """#)
+        guard case .menu(let menu)? = tree.toolbar?[0], case .unknown? = tree.toolbar?[1], case .picker(let picker)? = tree.toolbar?[2],
+              case .toggle(let toggle)? = tree.toolbar?[3] else { Issue.record("toolbar \(String(describing: tree.toolbar))"); return }
+        #expect(menu.symbol == nil && menu.items.isEmpty)
+        #expect(picker.default == nil && picker.prominent == nil && picker.options == [PanelOption(value: "a", title: "A")])
+        #expect(toggle.default == nil && !toggle.value)
+        let on = try decode(PanelToggle.self, #"{"id":"t","title":"T","default":true}"#)
+        #expect(on.value, "without a value it shows its default")
     }
 
     @Test func unknownToolbarItemsFieldsAndAccessoriesAreKept() throws {

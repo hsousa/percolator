@@ -51,7 +51,7 @@ private struct Clickable {
     var markdown = false
 
     mutating func add(_ tree: PanelTree) {
-        for case .button(let button) in tree.toolbar ?? [] { add(button) }
+        for button in tree.toolbarButtons { add(button) }
         add(tree.body)
     }
 

@@ -140,7 +140,10 @@ enum PanelSchema {
     private static var option: Node {
         object(
             "One choice of a segmented control or picker.",
-            ["value": string(), "title": string(), "symbol": string()], required: ["value", "title"])
+            ["value": string(), "title": string(), "symbol": string(),
+             "section": string("Toolbar pickers only: the heading it is listed under."),
+             "shortTitle": string("Toolbar pickers only: its title under that heading; the closed menu shows title.")],
+            required: ["value", "title"])
     }
 
     // MARK: - View tree
@@ -186,7 +189,7 @@ enum PanelSchema {
                 required: ["title"]),
             "action": action(kind: nil),
             "option": option,
-            "toolbarItem": oneOf(["segmented", "picker", "search", "toggle", "button", "spacer"].map { ref("toolbar.\($0)") }),
+            "toolbarItem": oneOf(["segmented", "picker", "search", "toggle", "button", "spacer", "menu"].map { ref("toolbar.\($0)") }),
             "toolbar.segmented": choice(kind: "segmented"),
             "toolbar.picker": choice(kind: "picker"),
             "toolbar.search": object(
@@ -194,9 +197,14 @@ enum PanelSchema {
                 ["id": string(), "placeholder": string(), "value": string()], required: ["id"], kind: "search"),
             "toolbar.toggle": object(
                 "An on/off button; its value is the tab's state.",
-                ["id": string(), "title": string(), "symbol": string(), "value": boolean()], required: ["id", "title"],
+                ["id": string(), "title": string(), "symbol": string(), "value": boolean(), "default": boolean(defaultValue)], required: ["id", "title"],
                 kind: "toggle"),
             "toolbar.button": action(kind: "button"),
+            "toolbar.menu": object(
+                "A menu of controls, such as a filter menu: it counts those away from their default and clears them.",
+                ["id": string(), "title": string("Its tooltip, and its name in the … menu."), "symbol": string("Its button's symbol."),
+                 "items": list(oneOf(PanelToolbarMenu.kinds.sorted().map { ref("toolbar.\($0)") }))],
+                required: ["id", "title", "items"], kind: "menu"),
             "toolbar.spacer": object(
                 "Pushes the controls after it to the trailing edge, before the primary button; only the first counts.", [:],
                 kind: "spacer"),
@@ -369,10 +377,14 @@ enum PanelSchema {
         return schema
     }
 
+    private static let defaultValue = "In a menu: the value that filters nothing. Any other counts as an active filter."
+
     private static func choice(kind: String) -> Node {
         object(
             kind == "segmented" ? "A segmented control; its value is the tab's state." : "A menu picker; its value is the tab's state.",
-            ["id": string(), "title": string(), "value": string(), "options": list(ref("option"))],
+            ["id": string(), "title": string(), "value": string(), "default": string(defaultValue),
+             "prominent": boolean("Pickers only: what the panel lists depends on it, so it stays visible on iPhone and in a narrow tab."),
+             "options": list(ref("option"))],
             required: ["id", "options"], kind: kind)
     }
 

@@ -54,6 +54,8 @@ public struct PanelGeometry: Equatable, Sendable {
     /// The toolbar search field's width range (it takes what the bar leaves, within these).
     public var searchMinWidth: CGFloat
     public var searchMaxWidth: CGFloat
+    /// The least a prominent toolbar picker's title is cut to before the search folds (#1656).
+    public var pickerMinWidth: CGFloat = 100
     public var toolbarPadding: CGFloat
     public var detailPadding: CGFloat
     /// Width from which a list shows the selected detail beside it, rather than in a sheet (touch) or a covering card (Mac).

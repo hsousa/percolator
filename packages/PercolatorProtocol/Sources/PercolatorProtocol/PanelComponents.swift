@@ -8,7 +8,7 @@ import Foundation
 
 /// A control in the panel's toolbar. Values of segmented, picker, search and toggle controls are the tab's state
 /// (`PanelTab.state`, keyed by control id); a kind this build doesn't know is `.unknown`. `spacer` (220, #1494, no
-/// fields) pushes the controls after it to the trailing edge.
+/// fields) pushes the controls after it to the trailing edge. `menu` (260, #1656) holds pickers, toggles and buttons.
 public enum PanelToolbarItem: Hashable, Sendable {
     case segmented(PanelChoice)
     case picker(PanelChoice)
@@ -16,6 +16,7 @@ public enum PanelToolbarItem: Hashable, Sendable {
     case toggle(PanelToggle)
     case button(PanelAction)
     case spacer
+    case menu(PanelToolbarMenu)
     case unknown(kind: String, raw: JSONValue)
 
     public var kind: String {
@@ -26,24 +27,47 @@ public enum PanelToolbarItem: Hashable, Sendable {
         case .toggle: "toggle"
         case .button: "button"
         case .spacer: "spacer"
+        case .menu: "menu"
         case .unknown(let kind, _): kind
         }
+    }
+}
+
+extension PanelTree {
+    /// The toolbar's items with each menu's own after it.
+    public var toolbarItems: [PanelToolbarItem] {
+        (toolbar ?? []).flatMap { item in if case .menu(let menu) = item { [item] + menu.items } else { [item] } }
+    }
+
+    /// The toolbar's buttons, those in menus too.
+    public var toolbarButtons: [PanelAction] {
+        toolbarItems.compactMap { if case .button(let button) = $0 { button } else { nil } }
     }
 }
 
 extension PanelToolbarItem: Codable {
     public init(from decoder: any Decoder) throws {
         let (kind, raw) = try PanelKinded.read(decoder)
-        let item: PanelToolbarItem? = switch kind {
+        self = Self.known(kind, from: decoder) ?? .unknown(kind: kind, raw: raw)
+    }
+
+    /// An item of a menu: a kind a menu doesn't hold (another menu too, so nesting ends here) reads `.unknown`.
+    fileprivate init(inMenu decoder: any Decoder) throws {
+        let (kind, raw) = try PanelKinded.read(decoder)
+        self = (PanelToolbarMenu.kinds.contains(kind) ? Self.known(kind, from: decoder) : nil) ?? .unknown(kind: kind, raw: raw)
+    }
+
+    private static func known(_ kind: String, from decoder: any Decoder) -> PanelToolbarItem? {
+        switch kind {
         case "segmented": (try? PanelChoice(from: decoder)).map(PanelToolbarItem.segmented)
         case "picker": (try? PanelChoice(from: decoder)).map(PanelToolbarItem.picker)
         case "search": (try? PanelSearch(from: decoder)).map(PanelToolbarItem.search)
         case "toggle": (try? PanelToggle(from: decoder)).map(PanelToolbarItem.toggle)
         case "button": (try? PanelAction(from: decoder)).map(PanelToolbarItem.button)
         case "spacer": .spacer
+        case "menu": (try? PanelToolbarMenu(from: decoder)).map(PanelToolbarItem.menu)
         default: nil
         }
-        self = item ?? .unknown(kind: kind, raw: raw)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -52,6 +76,7 @@ extension PanelToolbarItem: Codable {
         case .search(let value): try PanelKinded.write(value, kind: kind, to: encoder)
         case .toggle(let value): try PanelKinded.write(value, kind: kind, to: encoder)
         case .button(let value): try PanelKinded.write(value, kind: kind, to: encoder)
+        case .menu(let value): try PanelKinded.write(value, kind: kind, to: encoder)
         case .spacer: try JSONValue.object(["kind": .string(kind)]).encode(to: encoder)
         case .unknown(_, let raw): try raw.encode(to: encoder)
         }
@@ -63,15 +88,21 @@ public struct PanelChoice: Codable, Hashable, Sendable {
     public var id: String
     public var title: String?
     public var value: String?
+    /// The value that filters nothing (260, #1656): in a menu, any other counts as active and Clear Filters goes back to it.
+    public var `default`: String?
+    /// Pickers only (260): stays in the bar on iPhone, and folds last with the search in a narrow one.
+    public var prominent: Bool?
     public var options: [PanelOption]
 
-    private enum CodingKeys: String, CodingKey { case id, title, value, options }
+    private enum CodingKeys: String, CodingKey { case id, title, value, `default`, prominent, options }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
         title = container.lossy(forKey: .title)
         value = container.lossy(forKey: .value)
+        `default` = container.lossy(forKey: .default)
+        prominent = container.lossy(forKey: .prominent)
         options = container.decodeLossyList(PanelOption.self, forKey: .options) ?? []
     }
 }
@@ -96,15 +127,45 @@ public struct PanelToggle: Codable, Hashable, Sendable {
     public var title: String
     public var symbol: String?
     public var value: Bool
+    /// As `PanelChoice.default`.
+    public var `default`: Bool?
 
-    private enum CodingKeys: String, CodingKey { case id, title, symbol, value }
+    private enum CodingKeys: String, CodingKey { case id, title, symbol, value, `default` }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
         title = try container.decode(String.self, forKey: .title)
         symbol = container.lossy(forKey: .symbol)
-        value = container.lossy(forKey: .value) ?? false
+        let cleared: Bool? = container.lossy(forKey: .default)
+        `default` = cleared
+        value = container.lossy(forKey: .value) ?? cleared ?? false
+    }
+}
+
+/// A menu of controls (260, #1656), such as a filter menu. Its controls' values are the tab's state as any other's.
+public struct PanelToolbarMenu: Codable, Hashable, Sendable {
+    /// What a menu holds; anything else in `items` is `.unknown`.
+    public static let kinds: Set<String> = ["picker", "toggle", "button"]
+
+    public var id: String
+    public var title: String
+    public var symbol: String?
+    public var items: [PanelToolbarItem]
+
+    private enum CodingKeys: String, CodingKey { case id, title, symbol, items }
+
+    private struct Item: Decodable {
+        let item: PanelToolbarItem
+        init(from decoder: any Decoder) throws { item = try PanelToolbarItem(inMenu: decoder) }
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        symbol = container.lossy(forKey: .symbol)
+        items = (container.decodeLossyList(Item.self, forKey: .items) ?? []).map(\.item)
     }
 }
 

@@ -7,10 +7,13 @@ import Synchronization
 public struct ScriptCommand: Sendable, Equatable {
     public var arguments: [String]
     public var stdin: Data?
+    /// Seconds it may run before it is killed (status 137); nil = until it ends (#1656).
+    public var timeout: Double?
 
-    public init(arguments: [String], stdin: Data? = nil) {
+    public init(arguments: [String], stdin: Data? = nil, timeout: Double? = nil) {
         self.arguments = arguments
         self.stdin = stdin
+        self.timeout = timeout
     }
 }
 
@@ -79,21 +82,75 @@ public struct ProcessScriptCommands: ScriptCommands {
                 status: code == ENOENT ? notFoundStatus : cannotRunStatus,
                 stderr: Data("Couldn't run \(program): \(String(cString: strerror(code)))\n".utf8))
         }
+        let limit = request.timeout.map { TimeLimit(pid: pid, seconds: $0) }
         let errors = Mutex(Data())
         let group = DispatchGroup()
         DispatchQueue.global().async(group: group) {
-            let data = err.fileHandleForReading.readDataToEndOfFile()
+            let data = read(err.fileHandleForReading, until: limit?.deadline)
             errors.withLock { $0 = data }
         }
         let data = request.stdin ?? Data()
-        DispatchQueue.global().async(group: group) {
+        // Not waited for: what a command left behind may hold its input open, unread.
+        DispatchQueue.global().async {
             // A command that exits without reading its input closes the pipe: the write fails, nothing else.
             if !data.isEmpty { try? input.fileHandleForWriting.write(contentsOf: data) }
             try? input.fileHandleForWriting.close()
         }
-        let output = out.fileHandleForReading.readDataToEndOfFile()
+        let output = read(out.fileHandleForReading, until: limit?.deadline)
         group.wait()
+        limit?.end()
         return ScriptCommandResult(status: wait(for: pid), stdout: output, stderr: errors.withLock { $0 })
+    }
+
+    /// All of `handle` until its writers are gone, or what came by `deadline`: a process the command left behind keeps it open.
+    private static func read(_ handle: FileHandle, until deadline: DispatchTime?) -> Data {
+        guard let deadline else { return handle.readDataToEndOfFile() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        while true {
+            let now = DispatchTime.now()
+            let left = now < deadline ? (deadline.uptimeNanoseconds - now.uptimeNanoseconds) / 1_000_000 + 1 : 0
+            var waited = pollfd(fd: handle.fileDescriptor, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&waited, 1, Int32(clamping: left))
+            if ready == -1, errno == EINTR { continue }
+            guard ready > 0 else { return data }
+            let count = Darwin.read(handle.fileDescriptor, &buffer, buffer.count)
+            if count == -1, errno == EINTR { continue }
+            guard count > 0 else { return data }
+            data.append(contentsOf: buffer[..<count])
+        }
+    }
+
+    /// Kills a child that outlives its time, with what it started. `end` waits for the child to exit but leaves it unreaped
+    /// until no kill can come any more, so the pid is never another process's.
+    private final class TimeLimit: Sendable {
+        /// When reading its outputs stops: a moment after the kill, for what it had printed.
+        let deadline: DispatchTime
+        private let pid: pid_t
+        private let hasEnded = Mutex(false)
+
+        init(pid: pid_t, seconds: Double) {
+            self.pid = pid
+            let end = DispatchTime.now() + seconds
+            deadline = end + 0.25
+            DispatchQueue.global().asyncAfter(deadline: end) { [self] in
+                hasEnded.withLock { if !$0 { Self.killTree(pid) } }
+            }
+        }
+
+        func end() {
+            var info = siginfo_t()
+            while waitid(P_PID, id_t(pid), &info, WEXITED | WNOWAIT) == -1 && errno == EINTR {}
+            hasEnded.withLock { $0 = true }
+        }
+
+        /// The children are listed first: they belong to launchd once their parent is gone.
+        private static func killTree(_ pid: pid_t) {
+            var children = [pid_t](repeating: 0, count: 256)
+            let count = proc_listchildpids(pid, &children, Int32(children.count * MemoryLayout<pid_t>.size))
+            kill(pid, SIGKILL)
+            for child in children.prefix(max(0, Int(count))) where child > 0 { killTree(child) }
+        }
     }
 
     /// `posix_spawn` with the pipes as 0-2, every other descriptor closed, default signal handling and the runner's own

@@ -268,13 +268,19 @@ public struct PanelOption: Codable, Hashable, Sendable {
     public var value: String
     public var title: String
     public var symbol: String?
+    /// Toolbar pickers only (260, #1656): the heading it is listed under, and its title there (`title` otherwise, and
+    /// when the menu is closed).
+    public var section: String?
+    public var shortTitle: String?
 
-    private enum CodingKeys: String, CodingKey { case value, title, symbol }
+    private enum CodingKeys: String, CodingKey { case value, title, symbol, section, shortTitle }
 
-    public init(value: String, title: String, symbol: String? = nil) {
+    public init(value: String, title: String, symbol: String? = nil, section: String? = nil, shortTitle: String? = nil) {
         self.value = value
         self.title = title
         self.symbol = symbol
+        self.section = section
+        self.shortTitle = shortTitle
     }
 
     public init(from decoder: any Decoder) throws {
@@ -282,6 +288,8 @@ public struct PanelOption: Codable, Hashable, Sendable {
         value = try container.decode(String.self, forKey: .value)
         title = try container.decode(String.self, forKey: .title)
         symbol = container.lossy(forKey: .symbol)
+        section = container.lossy(forKey: .section)
+        shortTitle = container.lossy(forKey: .shortTitle)
     }
 }
 

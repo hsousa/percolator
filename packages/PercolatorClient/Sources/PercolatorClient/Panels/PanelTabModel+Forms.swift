@@ -180,7 +180,7 @@ extension PanelTabModel {
             default: break
             }
         }
-        for item in tree.toolbar ?? [] { if case .button(let button) = item { visit([button]) } }
+        visit(tree.toolbarButtons)
         visit(tree.body)
         return forms
     }

@@ -39,16 +39,13 @@ struct PanelPaneBarChrome: ViewModifier {
             let items = tree?.toolbar ?? []
             let layout = compact ? PanelToolbarFold.compact(items) : nil
             let multi = Self.isMulti(tree)
-            let ids = items.compactMap(Self.valueID)
+            let all = tree?.toolbarItems ?? []
+            let ids = all.compactMap(Self.valueID)
             let key = PanelPaneBarKey(
                 items: items, compact: layout,
                 // A program may repeat an id: the first wins, never a trap.
                 values: Dictionary(ids.compactMap { id in model.value(of: id).map { (id, $0) } }, uniquingKeysWith: { first, _ in first }),
-                busy: items.indices.compactMap { index in
-                    guard case .button(let action) = items[index] else { return nil }
-                    let id = PanelIDs.toolbarItem(action, at: index)
-                    return model.isBusy(id) ? id : nil
-                },
+                busy: Self.buttonIDs(items).filter(model.isBusy),
                 selected: model.selection.count, multi: multi, selecting: runner.selecting, canRefresh: model.canRefresh, canConfigure: configure != nil)
             content.paneBar(id: ObjectIdentifier(model), key: key) {
                 PanelPaneBar(items: items, layout: layout, multi: multi, runner: runner, configure: configure)
@@ -67,7 +64,17 @@ struct PanelPaneBarChrome: ViewModifier {
         switch item {
         case .segmented(let choice), .picker(let choice): choice.id
         case .toggle(let toggle): toggle.id
-        case .search, .button, .spacer, .unknown: nil
+        case .search, .button, .spacer, .menu, .unknown: nil
+        }
+    }
+
+    private static func buttonIDs(_ items: [PanelToolbarItem], menu: String? = nil) -> [String] {
+        items.indices.flatMap { index -> [String] in
+            switch items[index] {
+            case .button(let action): [PanelIDs.toolbarItem(action, at: index, menu: menu)]
+            case .menu(let held): buttonIDs(held.items, menu: held.id)
+            default: []
+            }
         }
     }
 }
@@ -98,6 +105,9 @@ private struct PanelPaneBar: View {
                     PaneBarGroup { primary(action, at: index) }
                 }
                 PaneBarGroup {
+                    if let index = layout?.filter, case .menu(let menu) = items[index] {
+                        PanelPaneBarMenuButton(menu: menu, selectedRows: selectedRows, runner: runner)
+                    }
                     PaneBarMenu {
                         // While selecting Done holds the primary's place: the primary leads ⋯ (acting on the selection).
                         let entries = (runner.selecting ? [layout?.primary].compactMap(\.self) : []) + (layout?.menu ?? [])
@@ -161,11 +171,24 @@ private struct PanelPaneBar: View {
 struct PanelToolbarMenuEntry: View {
     let item: PanelToolbarItem
     let index: Int
+    /// The toolbar menu that holds it.
+    var menu: String?
     let selectedRows: [String]?
     let runner: PanelActionRunner
 
     var body: some View {
         switch item {
+        case .menu(let menu):
+            Menu(PanelText.menuTitle(menu.title, active: runner.model.activeFilters(in: menu))) {
+                PanelToolbarMenuContent(menu: menu, selectedRows: selectedRows, runner: runner)
+            }
+        case .picker(let choice) where PanelOptionList.needed(for: choice):
+            // Untitled, its options list in place, as any picker's (#1493).
+            if let title = choice.title, !title.isEmpty {
+                Menu(title) { PanelOptionList(choice: choice, model: runner.model) }
+            } else {
+                PanelOptionList(choice: choice, model: runner.model)
+            }
         case .picker(let choice) where choice.title?.isEmpty == false:
             // A submenu named by the title (#1493): iOS drops an inline picker's title.
             picker(choice).pickerStyle(.menu)
@@ -176,9 +199,9 @@ struct PanelToolbarMenuEntry: View {
                 .disabled(true)
                 .help(search.placeholder ?? "")
         case .toggle(let toggle):
-            Toggle(toggle.title, isOn: boolBinding(toggle.id))
+            Toggle(toggle.title, isOn: runner.model.binding(toggle))
         case .button(let action):
-            let id = PanelIDs.toolbarItem(action, at: index)
+            let id = PanelIDs.toolbarItem(action, at: index, menu: menu)
             Button(PanelText.toolbarTitle(action.title, selected: selectedRows?.count ?? 0, multi: selectedRows != nil)) {
                 runner.perform(action, id: id, rows: selectedRows)
                 if selectedRows != nil, runner.selecting { runner.endSelecting() }
@@ -190,23 +213,9 @@ struct PanelToolbarMenuEntry: View {
     }
 
     private func picker(_ choice: PanelChoice) -> some View {
-        Picker(choice.title ?? "", selection: stringBinding(choice.id)) {
-            ForEach(choice.options, id: \.value) { option in
-                if let symbol = option.symbol { Label(option.title, systemImage: symbol).tag(option.value) } else { Text(option.title).tag(option.value) }
-            }
+        Picker(choice.title ?? "", selection: runner.model.binding(choice)) {
+            ForEach(choice.options, id: \.value) { option in PanelOptionLabel(option: option).tag(option.value) }
         }
-    }
-
-    private func stringBinding(_ id: String) -> Binding<String> {
-        Binding(
-            get: { runner.model.value(of: id)?.stringValue ?? "" },
-            set: { runner.model.setValue(.string($0), for: id, debounced: false) })
-    }
-
-    private func boolBinding(_ id: String) -> Binding<Bool> {
-        Binding(
-            get: { runner.model.value(of: id)?.boolValue ?? false },
-            set: { runner.model.setValue(.bool($0), for: id, debounced: false) })
     }
 }
 

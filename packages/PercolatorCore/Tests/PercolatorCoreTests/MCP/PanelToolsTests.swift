@@ -327,12 +327,14 @@ import PercolatorProtocol
         ])
         let misc = try Self.tree(#"""
             {"panelAPI":1,"toolbar":[{"kind":"search","id":"q","value":"bug"},{"kind":"toggle","id":"t","title":"Mine","value":true},
-              {"kind":"spacer"},{"kind":"sparkle"}],
+              {"kind":"spacer"},{"kind":"menu","id":"m","title":"Filter","items":[{"kind":"toggle","id":"u","title":"Unread"},{"kind":"search","id":"s"}]},
+              {"kind":"sparkle"}],
              "body":{"kind":"grid","tiles":[{"id":"g","title":"G"}]}}
             """#)
         #expect(PanelOutline.lines(misc) == [
             "panelAPI 1", "toolbar", "  search \"q\" = \"bug\"", "  toggle \"t\" \"Mine\" = true",
-            "  spacer (what follows sits at the trailing edge)", "  unknown toolbar item \"sparkle\"",
+            "  spacer (what follows sits at the trailing edge)", "  menu \"m\" \"Filter\"", "    toggle \"u\" \"Unread\" = false",
+            "    unknown toolbar item \"search\"", "  unknown toolbar item \"sparkle\"",
             "grid (1 tile)", "  tile \"g\" \"G\"",
         ])
         // Nested rows (#1436) print one level under their parent, a collapsed parent marked.

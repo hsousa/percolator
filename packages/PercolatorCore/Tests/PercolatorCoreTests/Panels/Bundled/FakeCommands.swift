@@ -87,8 +87,15 @@ enum PrintedTree {
         (tree["body"]?["sections"]?.arrayValue ?? []).flatMap { $0["rows"]?.arrayValue ?? [] }
     }
 
+    /// A toolbar control by id, one in a menu too.
     static func toolbar(_ tree: JSONValue, _ id: String) -> JSONValue? {
-        tree["toolbar"]?.arrayValue?.first { $0["id"]?.stringValue == id }
+        let items = tree["toolbar"]?.arrayValue ?? []
+        return (items + items.flatMap { $0["items"]?.arrayValue ?? [] }).first { $0["id"]?.stringValue == id }
+    }
+
+    /// The source menu's values, in order.
+    static func sources(_ tree: JSONValue) -> [String] {
+        toolbar(tree, "source")?["options"]?.arrayValue?.compactMap { $0["value"]?.stringValue } ?? []
     }
 
     static func action(_ row: JSONValue, verb: String) -> JSONValue? {

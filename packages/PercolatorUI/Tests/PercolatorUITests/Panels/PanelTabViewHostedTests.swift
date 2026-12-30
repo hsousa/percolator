@@ -286,6 +286,66 @@ import Testing
         return (first * Int(width) / rep.pixelsWide, (last + 1) * Int(width) / rep.pixelsWide)
     }
 
+    /// #1656: the source and filter menus draw at every width, and a long source title is cut rather than pushed out of the bar.
+    @Test func sourceAndFilterMenusDrawWideAndNarrow() async throws {
+        let model = PanelTabModel(key: PanelTabKey(session: Self.session, tab: Self.tab), source: Source(view { _ in }))
+        let runner = PanelActionRunner(model: model)
+        let title = String(repeating: "Roadmap ", count: 12)
+        let items = try PanelPresentationTests.decode([PanelToolbarItem].self, #"""
+        [{"kind":"picker","id":"source","title":"Show","value":"v","prominent":true,"options":[{"value":"v","title":"\#(title)","section":"S","shortTitle":"N"}]},
+         {"kind":"spacer"},
+         {"kind":"menu","id":"f","title":"Filter","symbol":"line.3.horizontal.decrease.circle","items":[
+           {"kind":"toggle","id":"t","title":"T","value":true,"default":false},{"kind":"button","title":"B","action":{"verb":"refresh"}}]},
+         {"kind":"menu","id":"g","title":"Tools","items":[]},{"kind":"search","id":"q"}]
+        """#)
+        for geometry in [PanelGeometry.mac, .touch] {
+            for width in [1200.0, 420, 300] {
+                let bar = NSHostingView(rootView: PanelToolbarView(items: items, runner: runner, selectedRows: nil).environment(\.panelGeometry, geometry))
+                let ink = try await ink(bar, width: width)
+                #expect(ink.start < 40 && ink.end <= Int(width) && ink.end > Int(width) / 2, "\(width): \(ink)")
+            }
+        }
+        for index in [0, 2] {
+            let entry = NSHostingView(rootView: PanelToolbarMenuEntry(item: items[index], index: index, selectedRows: nil, runner: runner))
+            #expect(entry.fittingSize.height > 0)
+        }
+    }
+
+    /// What the menus list, drawn outside a menu (which builds its content only when open): headings add to a picker's options, and
+    /// Clear Filters shows only for a menu with a default; the iPhone's button widens by its count.
+    @Test func menuContentsDrawHeadingsAndClearFiltersOnlyWithADefault() throws {
+        let model = PanelTabModel(key: PanelTabKey(session: Self.session, tab: Self.tab), source: Source(view { _ in }))
+        let runner = PanelActionRunner(model: model)
+        func height(_ view: some View) -> CGFloat { NSHostingView(rootView: VStack { view }.frame(width: 300)).fittingSize.height }
+        func options(_ section: String) throws -> CGFloat {
+            let choice = try PanelPresentationTests.decode(PanelChoice.self, #"""
+            {"id":"p","value":"a","options":[{"value":"a","title":"A"\#(section)},{"value":"b","title":"B","symbol":"star"\#(section)}]}
+            """#)
+            return height(PanelOptionList(choice: choice, model: model))
+        }
+        #expect(try options(#","section":"S","shortTitle":"s""#) > options(""))
+        // Listed in a menu without a title, its options show in place, never under a nameless submenu.
+        let entries = try [#""title":"P","#, "", #""title":"","#].map { title in
+            let item = try PanelPresentationTests.decode(PanelToolbarItem.self, #"""
+            {"kind":"picker","id":"p",\#(title)"options":[{"value":"a","title":"A","section":"S"},{"value":"b","title":"B","section":"S"},{"value":"c","title":"C","section":"S"}]}
+            """#)
+            return height(PanelToolbarMenuEntry(item: item, index: 0, selectedRows: nil, runner: runner))
+        }
+        #expect(entries[1] == entries[2] && entries[1] > entries[0], "heights: \(entries)")
+        func menu(_ state: String) throws -> PanelToolbarMenu {
+            try PanelPresentationTests.decode(PanelToolbarMenu.self, #"""
+            {"id":"m","title":"M","symbol":"star","items":[{"kind":"toggle","id":"t","title":"T"\#(state)},{"kind":"button","title":"B","action":{"verb":"refresh"}}]}
+            """#)
+        }
+        func content(_ menu: PanelToolbarMenu) -> CGFloat { height(PanelToolbarMenuContent(menu: menu, selectedRows: nil, runner: runner)) }
+        let on = try menu(#","value":true,"default":false"#), off = try menu(#","value":false,"default":false"#)
+        #expect(try content(on) > content(menu("")))
+        func width(_ menu: PanelToolbarMenu) -> CGFloat {
+            NSHostingView(rootView: PanelPaneBarMenuButton(menu: menu, selectedRows: nil, runner: runner)).fittingSize.width
+        }
+        #expect(width(on) > width(off) && width(off) >= PaneBarMetrics.control)
+    }
+
     /// In a `…` menu (#1493) a titled picker is one submenu; an untitled one (a submenu without a name) lists its options.
     @Test func aMenuEntryPickerIsASubmenuOnlyWithATitle() throws {
         let model = PanelTabModel(key: PanelTabKey(session: Self.session, tab: Self.tab), source: Source(view { _ in }))

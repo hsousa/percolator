@@ -4,6 +4,7 @@ How parts of `apps/mac` work, per feature. Read on demand; rules for every chang
 
 ## Browser tab (#320, #398)
 - Clear (`BrowserHostTabView`, menu `browser-menu-clear`, confirm, `-cleared`/`-clear-error`; hidden for IPv6 literals): wording = "cookies and storage" for the site in the shared profile for every project, never "all site data".
+- Hold (#1680): the same badge, without the glow, while `BrowserTab.held`; ids `browser-take-over`, `browser-hand-back`; no button on a daemon before 261.
 - Agent driving (#1679, `BrowserAgentOverlay`, local and remote page, never the inspector): follows `BrowserTab.driver` through `BrowserDriverBadge`; under the failure overlay, so a missing page covers it. Id `browser-agent-badge`; glow = Core Animation, no clicks, not in the AX tree; its corners = `concentricCornerRadii` in the container shape `regionCard()` sets from the card's drawn corners.
 - Ids: `browser-back|forward|reload|url-field|host-chip|servers-button|open-external|menu`, menu `browser-menu-copy|open|reload|appearance(-system|-light|-dark)|inspector|clear|close`.
 - Dev servers: `BrowserServersButton`, a leaf shown only while the session has a server (or its popover is open), so it leases `host.portsSessions` while the toolbar is on screen; + `browser-empty` (`BrowserDaemonEmptyState`, only while tab URL is empty/`about:blank`; leases `host.portsSessions` while on screen; pick = `navigateBrowser`, remote = that host's port, no tunnel).

@@ -77,6 +77,7 @@ import Testing
         case .browserSetKeepAwake: "browser.setKeepAwake"
         case .browserSleepPicture: "browser.sleepPicture"
         case .browserFind: "browser.find"
+        case .browserSetHeld: "browser.setHeld"
         case .browserNotesLookup: "browser.notes.lookup"
         case .browserNotesList: "browser.notes.list"
         case .browserNotesAdd: "browser.notes.add"
@@ -743,6 +744,7 @@ import Testing
         258: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         259: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         260: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        261: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -829,6 +831,7 @@ import Testing
             .browserSetKeepAwake(BrowserSetKeepAwakeParams(tabID: browserTab, keepAwake: true)),
             .browserSleepPicture(BrowserTabTarget(tabID: browserTab)),
             .browserFind(BrowserFindParams(tabID: browserTab, text: "a")),
+            .browserSetHeld(BrowserSetHeldParams(tabID: browserTab, held: true)),
             .browserNotesLookup(BrowserNoteLookupParams(tabID: browserTab, query: PageElementQuery(x: 0, y: 0))),
             .browserNotesList(BrowserTabTarget(tabID: browserTab)),
             .browserNotesAdd(BrowserNoteAddParams(tabID: browserTab, query: PageElementQuery(selector: ["a"]), text: "t")),
@@ -1459,6 +1462,7 @@ import Testing
         258: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         259: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         260: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        261: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1745,6 +1749,7 @@ extension WireSurfaceTests {
         258: [64, 96, 96],
         259: [64, 96, 96],
         260: [64, 96, 96],
+        261: [64, 96, 96],
     ]
 }
 

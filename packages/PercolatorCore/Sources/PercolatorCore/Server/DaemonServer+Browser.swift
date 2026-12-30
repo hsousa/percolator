@@ -16,6 +16,7 @@ extension Request {
         case .browserSetKeepAwake(let params): .tab(params.tabID)
         case .browserSleepPicture(let target): .tab(target.tabID)
         case .browserFind(let params): .tab(params.tabID)
+        case .browserSetHeld(let params): .tab(params.tabID)
         case .browserNavigate(let params): .tab(params.tabID)
         case .browserBack(let target), .browserForward(let target), .browserReload(let target), .browserControl(let target):
             .tab(target.tabID)
@@ -67,11 +68,11 @@ extension Request {
 
     /// Refused to an unverified local caller (ADR 0007, #520): the inspector (DevTools on the person's signed-in tabs) and
     /// anything aimed at its surface (input, video, viewing), answers to a page's prompts (permissions, file choosers),
-    /// `browser.control` (the person taking a tab over from the agent), finding in a page, notes on a page (#1644) and what a tab's sleep holds (#1666).
+    /// `browser.control` (the person taking a tab over from the agent), holding a tab (#1680), finding in a page, notes on a page (#1644) and what a tab's sleep holds (#1666).
     var isBrowserPersonsAlone: Bool {
         if isBrowserNotes || isBrowserSleep { return true }
         return switch self {
-        case .browserInspectorOpen, .browserInspectorClose, .browserNativeAnswer, .browserControl, .browserFind: true
+        case .browserInspectorOpen, .browserInspectorClose, .browserNativeAnswer, .browserControl, .browserFind, .browserSetHeld: true
         case .browserInput(let params): params.surface == .inspector
         case .browserMediaAttach(let params): params.surface == .inspector
         case .browserViewerAttach(let params): params.surface == .inspector

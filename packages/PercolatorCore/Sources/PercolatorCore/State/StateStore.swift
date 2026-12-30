@@ -902,15 +902,17 @@ public actor StateStore {
 
     /// Applies layout operations in order on top of the session's effective layout, then persists and publishes the
     /// session once. All or nothing: an op that fails leaves the stored layout untouched.
-    /// `keepingNotes` (an agent's): `invalidRequest` when it would close a browser or simulator tab with unsent notes (#1644, #1648).
+    /// `byAgent`: `invalidRequest` when it would close a browser or simulator tab with unsent notes (#1644, #1648), `browserHeld`
+    /// for a browser tab the person holds (#1680).
     @discardableResult
-    public func applyLayout(_ ops: [LayoutOp], to id: SessionID, keepingNotes: Bool = false) throws -> Session {
+    public func applyLayout(_ ops: [LayoutOp], to id: SessionID, byAgent: Bool = false) throws -> Session {
         guard let current = sessionsByID[id] else { throw StateError.unknownSession(id) }
         var updated = current
         var layout = current.effectiveLayout
         for op in ops { layout = try LayoutEngine.apply(op, to: layout, in: current) }
         updated.layout = layout
-        if keepingNotes {
+        if byAgent {
+            try BrowserTabs.refuseClosingHeld(by: ops, from: current, layout: layout)
             try BrowserTabs.refuseClosingNotes(by: ops, from: current, layout: layout)
             try SimulatorTabs.refuseClosingNotes(by: ops, from: current, layout: layout)
         }
@@ -1034,16 +1036,6 @@ public actor StateStore {
         let state = BrowserTabState(sessionID: session.id, tab: tabs[index])
         publish(.browserTabState(state))
         return state
-    }
-
-    /// An agent acted on the tab (#319): it is `agentActive`, and `driver` drives it while its turn lasts (#1679; an action
-    /// that finishes after the turn names nobody, and leaves another agent's driving alone).
-    func setBrowserDriven(_ id: BrowserTabID, by driver: BrowserDriver) {
-        let drives = session(containingBrowserTab: id)?.hasTurn(of: driver) == true
-        setBrowserLive(id) {
-            $0.agentActive = true
-            if drives { $0.driver = driver }
-        }
     }
 
     /// Every tab of the session back to no live state (#319: its host tabs are gone), one `browser.tabState` per tab

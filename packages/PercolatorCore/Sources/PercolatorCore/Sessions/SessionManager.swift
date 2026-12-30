@@ -635,7 +635,7 @@ public actor SessionManager {
         guard !params.ops.isEmpty, params.ops.count <= LayoutApplyParams.maxOps else {
             throw ProtocolError(code: .invalidRequest, message: "layout.apply takes 1 to \(LayoutApplyParams.maxOps) ops")
         }
-        return try await store.applyLayout(params.ops, to: params.sessionID, keepingNotes: byAgent)
+        return try await store.applyLayout(params.ops, to: params.sessionID, byAgent: byAgent)
     }
 
     /// `layout.reveal` (#67): checks and publishing in `StateStore.revealTab` (one actor turn, so an archive can't slip in).

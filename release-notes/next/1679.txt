@@ -1,1 +1,1 @@
-NEW: A badge and a glow show which agent is driving a page. (#1679)
+NEW: See which agent is driving a page, take it over and hand it back. (#1679, #1680)

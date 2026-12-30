@@ -580,8 +580,8 @@ public actor DaemonSession: ToolContext {
 
     // MARK: browser pages (#318)
 
-    public func browserCDP(tab: BrowserTabID, method: String, params: JSONValue?, resend: Bool) async throws -> BrowserCdpResult {
-        let response = try await send(.browserCdp(BrowserCdpParams(tabID: tab, method: method, params: params)),
+    public func browserCDP(tab: BrowserTabID, method: String, params: JSONValue?, resend: Bool, reads: Bool) async throws -> BrowserCdpResult {
+        let response = try await send(.browserCdp(BrowserCdpParams(tabID: tab, method: method, params: params, reads: reads ? true : nil)),
                                       resend: resend, what: Self.cdpWhat(method), page: true)
         guard case .browserCdp(let answer) = response else { throw Self.unexpected(response) }
         return answer

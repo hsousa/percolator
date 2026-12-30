@@ -41,11 +41,14 @@ actor BrowserService {
     /// as `.agent`, so the URL meets the agent's gate, not the person's. Consumed by the create; in memory only.
     private var agentOpened: Set<BrowserTabID> = []
     /// A person took these over from the agent since its last request.
-    private var takenOver: Set<BrowserTabID> = []
+    var takenOver: Set<BrowserTabID> = []
     /// Each tab's latest takeover (a value from `nextTakeover`): an agent op sets `agentActive` only when no takeover of its
     /// tab happened while it ran (a later agent op clearing `takenOver` with its `browserTaken` doesn't count as none).
     private var takeovers: [BrowserTabID: Int] = [:]
     private var nextTakeover = 0
+    /// Each tab's latest hold (#1680; never repeats): an agent op that began before it sends nothing after it.
+    var holds: [BrowserTabID: Int] = [:]
+    var nextHold = 0
     /// Connections viewing each tab (`browser.viewer.attach`, #344); the host hears the first attach and the last detach.
     private var viewers: [BrowserTabID: Set<UUID>] = [:]
     /// Native requests the host sent per tab that nobody answered and the host didn't cancel.
@@ -260,6 +263,7 @@ actor BrowserService {
         byHostID = [:]
         takenOver = []
         takeovers = [:]
+        holds = [:]
         viewers = [:]
         pendingNative = [:]
         for entry in appearanceTails.values { entry.task.cancel() }
@@ -608,20 +612,26 @@ actor BrowserService {
     /// - Parameters:
     ///   - agent: Whose tool asked (`origin: .agent`); nil: an agent the daemon can't name.
     ///   - takesOver: A person's op on a tab the agent drives takes it over (false: geometry, zoom, a hover).
+    ///   - reads: An agent's op that only reads the page: runs while the person holds the tab (#1680), any other is refused.
+    ///   - awaitsLoad: Sent once a page this op (or another) just woke (#1666) has its content.
     ///   - needsHostTab: Refused (`invalidRequest`) while the tab has no host tab (input, zoom: nothing to act on yet).
     @discardableResult
     func perform(
         _ id: BrowserTabID, origin: BrowserNavigationOrigin, agent: AgentID? = nil, takesOver: Bool = true, needsHostTab: Bool = false,
+        reads: Bool = false, awaitsLoad: Bool = false,
         createURL: String? = nil, size: (Int, Int)? = nil,
         _ body: (BrowserHostClient, Bool) async throws -> BrowserHostReply?
     ) async throws -> BrowserHostReply? {
         guard !stopped, let client else { throw Self.unavailable }
         beganUse(id)
         defer { endedUse(id, origin: origin) }
+        let hold = holds[id]
         let (session, tab) = try await liveTab(id)
         if needsHostTab, hostTabs[id] == nil, creating[id] == nil {
             throw ProtocolError(code: .invalidRequest, message: "This browser tab isn't loaded yet; navigate or reload it first")
         }
+        let acts = origin == .agent && !reads
+        if acts, tab.held == true { throw Self.held }
         if origin == .agent, takenOver.remove(id) != nil {
             throw ProtocolError(code: .browserTaken, message: "The browser tab was taken over, re-read the page and retry")
         }
@@ -629,14 +639,18 @@ actor BrowserService {
         if origin == .person, takesOver { await takeOverIfAgentDrives(id) }
         let reply: BrowserHostReply?
         do {
-            let created = try await ensureHostTab(tab, in: session.id, client: client, url: createURL, origin: origin, size: size)
+            let created = try await ensureHostTab(tab, in: session.id, client: client, url: createURL, origin: origin, size: size, hold: hold)
+            if awaitsLoad { await pageLoaded(id) }
+            // Taken while this op waited for its page. No await between this and the send.
+            if acts, holds[id] != hold { throw Self.held }
             reply = try await body(client, created)
         } catch {
             throw hostFailure(error)
         }
         // A person may have taken the tab over while this op was in flight (even if a later agent op already got its
         // `browserTaken`): it stays theirs.
-        if origin == .agent, !stopped, hostTabs[id] != nil, takeovers[id] == takeover {
+        // Nor does an op from before a hold drive after it, or one that only read a held page (#1680).
+        if origin == .agent, !stopped, hostTabs[id] != nil, takeovers[id] == takeover, holds[id] == hold, tab.held != true {
             await store.setBrowserDriven(id, by: BrowserDriver(agentID: agent))
         }
         return reply
@@ -658,9 +672,11 @@ actor BrowserService {
         await store.setBrowserLive(id) { ($0.agentActive, $0.driver) = (false, nil) }
     }
 
-    /// True when this call made the host tab. Concurrent first calls share one `createTab`.
+    /// True when this call made the host tab. Concurrent first calls share one `createTab`. `hold`: the tab's when the request
+    /// began (`holds`): an agent's `url` isn't loaded once the person took the tab.
     private func ensureHostTab(
-        _ tab: BrowserTab, in session: SessionID, client: BrowserHostClient, url: String?, origin: BrowserNavigationOrigin, size: (Int, Int)?
+        _ tab: BrowserTab, in session: SessionID, client: BrowserHostClient, url: String?, origin: BrowserNavigationOrigin, size: (Int, Int)?,
+        hold: Int?
     ) async throws -> Bool {
         // A destroy of this id still in flight goes first (the checks below run after it, with no await between).
         if hostTabs[tab.id] == nil, let destroy = destroying[tab.id] {
@@ -681,12 +697,13 @@ actor BrowserService {
         // The agent's URL (no target of its own in this request) loads under the agent's rules whoever's request made the tab.
         let opened = agentOpened.remove(tab.id) != nil
         let page = pageToLoad(tab, target: url, origin: opened && url == nil ? .agent : origin)
+        let ifHeld = origin == .agent && url != nil ? (page: pageToLoad(tab, target: nil, origin: origin), since: hold) : nil
         let width = size?.0 ?? tab.viewport?.w ?? Self.defaultWidth
         let height = size?.1 ?? tab.viewport?.h ?? Self.defaultHeight
         // Actor-isolated and unstructured: a cancelled first caller doesn't cancel the create its waiters share.
         let task = Task {
             defer { self.creating[tab.id] = nil }
-            try await self.createHostTab(tab.id, in: session, client: client, page: page, width: width, height: height)
+            try await self.createHostTab(tab.id, in: session, client: client, page: page, ifHeld: ifHeld, width: width, height: height)
         }
         creating[tab.id] = task
         try await task.value
@@ -695,7 +712,8 @@ actor BrowserService {
 
     /// Makes the host tab and lists it; fails (destroying it) when the tab left the store or the service stopped meanwhile.
     private func createHostTab(
-        _ id: BrowserTabID, in session: SessionID, client: BrowserHostClient, page: BrowserPageHistory, width: Int, height: Int
+        _ id: BrowserTabID, in session: SessionID, client: BrowserHostClient, page: BrowserPageHistory,
+        ifHeld: (page: BrowserPageHistory, since: Int?)?, width: Int, height: Int
     ) async throws {
         // At the host's limit, room first (#1666); below it a create never waits for a tab to fall asleep.
         if sleeping != nil, loadedTabs + destroying.count > BrowserHostClient.maxTabs { await scheduleSleepPass().value }
@@ -703,7 +721,13 @@ actor BrowserService {
         byHostID[id.local] = id
         let wakes = sleep.asleep.contains(id)
         if wakes { beganWaking(id) }
+        var page = page
         do {
+            if let ifHeld {
+                // The launch is the long wait: the check comes after it.
+                try await client.ensureHost()
+                if holds[id] != ifHeld.since { page = ifHeld.page }
+            }
             try await client.createTab(id: id.local, page: page, width: width, height: height)
         } catch {
             if hostTabs[id] == nil { byHostID[id.local] = nil }
@@ -721,7 +745,8 @@ actor BrowserService {
         do {
             _ = try await liveTab(id)
             // Loading from the start: a viewer keeps the last picture until a `loading` says it is done.
-            if wakes { await store.setBrowserLive(id) { $0.asleep = nil; $0.loading = $0.loading ?? (page.url.isEmpty ? nil : true) } }
+            let loads = !page.url.isEmpty
+            if wakes { await store.setBrowserLive(id) { $0.asleep = nil; $0.loading = $0.loading ?? (loads ? true : nil) } }
             if viewers[id] != nil { syncViewer(id) }
         } catch {
             await forget(id, destroy: true)
@@ -983,8 +1008,11 @@ actor BrowserService {
         await dropGonePages()
     }
 
-    /// Viewers of tabs without a host tab that left their session (#344; `forget` drops those with one).
+    /// Viewers of tabs without a host tab that left their session (#344; `forget` drops those with one), and what a hold left.
     private func dropGoneViewers() async {
+        for id in Set(holds.keys).union(takenOver) where hostTabs[id] == nil && creating[id] == nil {
+            if (try? await liveTab(id)) == nil, hostTabs[id] == nil { (holds[id], _) = (nil, takenOver.remove(id)) }
+        }
         for id in Array(viewers.keys) where hostTabs[id] == nil && creating[id] == nil {
             if (try? await liveTab(id)) == nil, hostTabs[id] == nil { viewers[id] = nil }
         }

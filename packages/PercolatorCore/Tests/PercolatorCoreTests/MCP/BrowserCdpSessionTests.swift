@@ -69,6 +69,33 @@ import PercolatorProtocol
         }
     }
 
+    /// #1680: every tool on a tab the person holds: those that read answer, those that act say who has it.
+    @Test func onAHeldTabTheReadingToolsWorkAndTheOthersSayWhoHasIt() async throws {
+        try await Self.withSetup(reply: #"{"result":{"result":{"type":"boolean","value":true}}}"#) { s in
+            let session = DaemonSession(socket: s.rig.socket, token: s.token, sessionID: s.rig.mine.id)
+            let harness = MCPHarness(context: session)
+            #expect(await s.rig.handler.handle(.browserSetHeld(BrowserSetHeldParams(tabID: s.tab, held: true))) == .accepted)
+            let listed = try await Self.eventually { try await session.browserTabs().first?.held == true }
+            #expect(listed)
+            #expect(await harness.callTool(id: 50, "browser_list").text == "browser:\(s.tab.local) https://example.com/ [held by the person]")
+            let tab = "browser:\(s.tab.local)"
+            for (id, call) in [("browser_snapshot", #"{"tab":"\#(tab)"}"#), ("browser_wait_for", #"{"tab":"\#(tab)","text":"a"}"#),
+                               ("browser_wait_for", #"{"tab":"\#(tab)","load":true}"#), ("browser_wait_for", #"{"tab":"\#(tab)","ref":"e1"}"#)].enumerated() {
+                let answer = await harness.callTool(id: id, call.0, arguments: call.1)
+                #expect(answer.isError != true, "\(call.0): \(answer.text ?? "")")
+            }
+            let sent = s.fake.requests(op: BrowserHostOp.cdp).count
+            for (id, call) in [("browser_click", #","ref":"e1""#), ("browser_type", #","ref":"e1","text":"a""#), ("browser_press_key", #","key":"Enter""#),
+                               ("browser_scroll", #","dy":10"#), ("browser_scroll", #","ref":"e1""#), ("browser_navigate", #","url":"https://b.test/""#),
+                               ("browser_back", ""), ("browser_forward", ""), ("browser_reload", "")].enumerated() {
+                let answer = await harness.callTool(id: 100 + id, call.0, arguments: #"{"tab":"\#(tab)"\#(call.1)}"#)
+                #expect(answer.isError == true && answer.text?.contains("Hand Back") == true, "\(call.0): \(answer.text ?? "")")
+            }
+            #expect(s.fake.requests(op: BrowserHostOp.cdp).count == sent)
+            await harness.finish()
+        }
+    }
+
     @Test func aTakeoverClearsTheAgentMarkInTheCachedList() async throws {
         try await Self.withSetup { s in
             let session = DaemonSession(socket: s.rig.socket, token: s.token, sessionID: s.rig.mine.id)
@@ -109,6 +136,14 @@ import PercolatorProtocol
                 #expect(!error.message.contains("connection to Percolator was lost"), "\(error.message)")
             }
             #expect(s.fake.requests(op: BrowserHostOp.cdp).isEmpty)
+        }
+    }
+
+    @Test func withoutAConnectionACallFails() async {
+        let context = MCPLaunch.context(environment: [:])
+        await #expect(throws: ToolError.self) {
+            try await context.browserCDP(
+                tab: BrowserTabID(host: FakeToolContext.host, local: "b1"), method: "Runtime.evaluate", params: nil, resend: true, reads: true)
         }
     }
 

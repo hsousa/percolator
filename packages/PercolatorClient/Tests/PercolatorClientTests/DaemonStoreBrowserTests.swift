@@ -82,6 +82,21 @@ import PercolatorProtocol
         await other.stop()
     }
 
+    /// #1680: Take Over and Hand Back; an older daemon offers neither.
+    @Test(.timeLimit(.minutes(1)))
+    func takingATabAndHandingItBackSendTheirRequests() async throws {
+        let (project, session, tab) = Self.sessionWithTab()
+        let (store, link) = await connected(Fixtures.welcome(projects: [project], sessions: [session])) { _ in .accepted }
+        #expect(store.supportsBrowserHold)
+        try await store.setBrowserHeld(tab, held: true)
+        try await store.setBrowserHeld(tab, held: false)
+        #expect(link.intents.filter { $0.method.hasPrefix("browser.") } == [
+            .browserSetHeld(BrowserSetHeldParams(tabID: tab, held: true)), .browserSetHeld(BrowserSetHeldParams(tabID: tab, held: false)),
+        ])
+        await store.stop()
+        #expect(!ProtocolFeature.isSupported(method: "browser.setHeld", byPeer: 260))
+    }
+
     /// #931: the address bar's local path rides `browser.navigate` `path` with an empty url; a refusal is thrown.
     @Test(.timeLimit(.minutes(1)))
     func navigatingToAPathSendsItAndThrowsARefusal() async throws {

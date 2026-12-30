@@ -56,6 +56,11 @@ import Testing
             == "That branch is already checked out in another worktree. (in /w)")
     }
 
+    @Test func browserHeldSaysThePersonHoldsTheTab() {
+        #expect(ErrorMessage.text(for: ProtocolError(code: .browserHeld, message: ""))
+            == "The person holds this browser tab. It can be read, but not used until they hand it back.")
+    }
+
     /// Only an agent's request gets `browserTaken` (#319): the text names the person, never "you".
     @Test func browserTakenSaysThePersonTookTheTab() {
         #expect(ErrorMessage.text(for: ProtocolError(code: .browserTaken, message: ""))

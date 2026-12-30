@@ -89,6 +89,14 @@ extension DaemonStore {
         try await sendAccepted(.browserControl(BrowserTabTarget(tabID: tab)), tab: tab)
     }
 
+    /// Whether the connected daemon lets the person hold a tab (#1680): UI hides Take Over otherwise.
+    public var supportsBrowserHold: Bool { supports(method: "browser.setHeld") }
+
+    /// `browser.setHeld` (#1680): keeps agents from acting on the tab until it is handed back; comes back as `BrowserTab.held`.
+    public func setBrowserHeld(_ tab: BrowserTabID, held: Bool) async throws {
+        try await sendAccepted(.browserSetHeld(BrowserSetHeldParams(tabID: tab, held: held)), tab: tab)
+    }
+
     /// `browser.viewer.attach` (#344): this connection shows `tab` (its native UI comes here) or stops showing it.
     /// `surface` (#417): `.inspector` places the inspector surface only (it has no native UI); nil = the page.
     public func setBrowserViewer(_ tab: BrowserTabID, attached: Bool, surface: BrowserSurface? = nil) async throws {

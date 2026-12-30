@@ -9,6 +9,11 @@ enum BrowserCdpPolicy {
         "Runtime.evaluate", "Runtime.callFunctionOn", "Page.captureScreenshot", "Page.getLayoutMetrics",
         "Input.dispatchMouseEvent", "Input.dispatchKeyEvent", "Input.insertText",
     ]
+
+    /// Only reads the page, so it runs while the person holds the tab (#1680): a script only when the tool says so, input never.
+    static func reads(_ call: BrowserCdpParams) -> Bool {
+        call.method.hasPrefix("Page.") || (call.method.hasPrefix("Runtime.") && call.reads == true)
+    }
 }
 
 extension BrowserCdpParams {
@@ -65,11 +70,9 @@ extension BrowserService {
         let lane = try await enterCdpLane(params.tabID)
         let request = BrowserHostRequest(op: BrowserHostOp.cdp, tab: params.tabID.local, args: args)
         do {
-            let reply = try await perform(params.tabID, origin: .agent, agent: agent) { client, _ in
-                // A page this call (or another) just woke (#1666): on its content, not on an empty document.
-                await pageLoaded(params.tabID)
-                return try await client.send(request)
-            }
+            let reply = try await perform(
+                params.tabID, origin: .agent, agent: agent, reads: BrowserCdpPolicy.reads(params), awaitsLoad: true
+            ) { client, _ in try await client.send(request) }
             leaveCdpLane(params.tabID, lane: lane)
             return try BrowserCdpResult(hostAnswer: reply?.result?["m"])
         } catch {

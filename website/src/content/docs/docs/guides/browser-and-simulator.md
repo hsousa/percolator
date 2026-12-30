@@ -127,6 +127,8 @@ Agents drive the same browser tabs you see. They can open a page, click, type, s
 
 On the Mac, the page glows around its edge while an agent drives it, and a badge at the top names the agent. Click the badge to go to that agent. Both stay between the agent's actions, and go away when its turn ends or you take over. They also show for a session on another Mac.
 
+After a click or a key press of yours, the agent reads the page again and carries on. To keep it off the page, click **Take Over** in the badge. The badge then says that you have the page, and stays until you click **Hand Back** or close the tab, also after the agent's turn ends or Percolator restarts. Meanwhile agents can still read the page and take screenshots, but they can't click, type, scroll, navigate or close the tab. An agent that tries is told that you have the page, and to ask you for it.
+
 Agents open any site, including `localhost`, local network and tailnet pages, without asking you to approve it.
 
 See [Agent tools](/percolator/docs/reference/agent-tools/) for what agents can do.

@@ -36,6 +36,19 @@ import Testing
         #expect(BrowserDriverBadge(tab: nil, session: session, providers: []) == nil)
     }
 
+    /// #1680: the hold is what counts, whether or not an agent still has a turn.
+    @Test(arguments: [BrowserDriver(), nil]) func aHeldPageIsThePersonsUntilHandedBack(driver: BrowserDriver?) {
+        let session = TabPresentationTests.session()
+        let tab = BrowserTab(id: BrowserTabID(host: Self.host, local: "b"), url: "u", driver: driver, held: true)
+        let held = BrowserDriverBadge(tab: tab, session: session, providers: Self.providers)
+        #expect(held?.isHeld == true && held?.agent == nil)
+        #expect(held?.title == "You have this page" && held?.action == "Hand Back")
+        let driven = badge(BrowserDriver(), in: session)
+        #expect(driven?.isHeld == false && driven?.action == "Take Over")
+        #expect(driven?.actionHelp == "Keep agents from using this page until you hand it back")
+        #expect(held?.actionHelp == "Let agents use this page again")
+    }
+
     @Test func theTextReadsOnEveryAccent() {
         #expect(BrowserDriverBadge.prefersDarkText(red: 1, green: 0.78, blue: 0))
         #expect(!BrowserDriverBadge.prefersDarkText(red: 0, green: 0.48, blue: 1))

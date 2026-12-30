@@ -420,6 +420,25 @@ import PercolatorStore
         }
     }
 
+    /// #1680: the hold outlasts the sleep and doesn't prevent it; a refused act wakes nothing, a read does.
+    @Test func aHeldTabSleepsAndStaysHeld() async throws {
+        try await withBench { bench in
+            let tab = try await bench.open(["t"])[0]
+            try await bench.service.setHeld(BrowserSetHeldParams(tabID: tab, held: true))
+            bench.clock.advance(by: .seconds(25 * 3600))
+            await bench.pass()
+            #expect(await bench.isAsleep(tab))
+            #expect(await bench.tab(tab)?.held == true)
+            let creates = bench.creates(tab).count
+            await #expect(throws: BrowserService.held) { try await bench.service.reload(BrowserTabTarget(tabID: tab), origin: .agent) }
+            #expect(bench.creates(tab).count == creates)
+            try await bench.service.perform(tab, origin: .agent, reads: true) { _, _ in nil }
+            #expect(await !bench.isAsleep(tab))
+            await #expect(throws: BrowserService.held) { try await bench.service.reload(BrowserTabTarget(tabID: tab), origin: .agent) }
+            #expect(await bench.tab(tab)?.held == true)
+        }
+    }
+
     @Test func aTakeoverIsStillToldToTheAgentAfterTheSleep() async throws {
         try await withBench { bench in
             let tab = try await bench.open(["t"])[0]

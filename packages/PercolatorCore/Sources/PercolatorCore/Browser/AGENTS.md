@@ -9,6 +9,7 @@ Host client (`BrowserHostClient`, `UnixSocketHostLauncher`), `BrowserMedia`, `Br
 - `BrowserService.stop()` is required; `start()` after `notifier.start()`, `stop()` after `simulators.shutdownAll()`, media stopped first.
 - Media lane `start` connects OFF `route` (an inline connect stalls the read loop). Sids never reused. `tabGone` is NOT tab closed (also fires for `tab.dropped` and an inspector's end).
 - Live fields only via `StateStore.setBrowserLive`; "an agent drives this tab" = `driver` (#1679), never `agentActive` (acted last; for the takeover); viewer events are notices to local non-tool connections, never state.
+- The person's hold (#1680, `BrowserTab.held`): every agent path that acts on a page goes through `perform`, `reads: true` only when it changes nothing the person sees. Never set or ended by a tool, a timeout or the host. Read `docs/internals/browser-daemon.md` Hold first.
 - An agent's `browser.open` marks the tab (`markAgentOpened`): host tab created `.agent` by the viewer's first request, open and navigate share one gate (#873). A new path creating host tabs from an agent-supplied URL must do the same.
 - No site approval (#1240, ADR 0039): never add a per-site gate, saved decision or prompt without a new ADR. `cdp` is agent-tools only and sends the host no `site`. Unverified local callers (#520, ADR 0007) are agent origin, never the person (a new browser request kind decides it in `handleBrowserLive`).
 - Private hosts (ADR 0024) and local file pages (ADR 0022): host isolation / http(s)->`file://` block is never relaxed.

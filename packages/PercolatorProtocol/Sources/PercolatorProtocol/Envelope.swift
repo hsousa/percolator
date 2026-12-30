@@ -104,6 +104,8 @@ public enum Request: Sendable, Equatable {
     case browserSleepPicture(BrowserTabTarget)
     /// `browser.find`: text in the tab's page: `.browserFound`. Person only.
     case browserFind(BrowserFindParams)
+    /// `browser.setHeld`: the person takes the tab from agents, or hands it back (#1680); `.accepted`. Person only. Added in 261.
+    case browserSetHeld(BrowserSetHeldParams)
     /// The page element a query names, for a note (#1644): `.browserNoteFound`. Never takes the tab over from an agent.
     case browserNotesLookup(BrowserNoteLookupParams)
     /// The tab's unsent notes: `.browserNotes`; changes arrive as the event `browser.notes`.
@@ -505,6 +507,7 @@ public enum Request: Sendable, Equatable {
         case .browserSetKeepAwake: "browser.setKeepAwake"
         case .browserSleepPicture: "browser.sleepPicture"
         case .browserFind: "browser.find"
+        case .browserSetHeld: "browser.setHeld"
         case .browserNotesLookup: "browser.notes.lookup"
         case .browserNotesList: "browser.notes.list"
         case .browserNotesAdd: "browser.notes.add"
@@ -761,6 +764,7 @@ public enum Request: Sendable, Equatable {
         case .browserSetKeepAwake(let params): try container.encode(params, forKey: key)
         case .browserSleepPicture(let params): try container.encode(params, forKey: key)
         case .browserFind(let params): try container.encode(params, forKey: key)
+        case .browserSetHeld(let params): try container.encode(params, forKey: key)
         case .browserNotesLookup(let params): try container.encode(params, forKey: key)
         case .browserNotesList(let params): try container.encode(params, forKey: key)
         case .browserNotesAdd(let params): try container.encode(params, forKey: key)
@@ -988,6 +992,7 @@ public enum Request: Sendable, Equatable {
         case "browser.setKeepAwake": .browserSetKeepAwake(try container.decode(BrowserSetKeepAwakeParams.self, forKey: key))
         case "browser.sleepPicture": .browserSleepPicture(try container.decode(BrowserTabTarget.self, forKey: key))
         case "browser.find": .browserFind(try container.decode(BrowserFindParams.self, forKey: key))
+        case "browser.setHeld": .browserSetHeld(try container.decode(BrowserSetHeldParams.self, forKey: key))
         case "browser.notes.lookup": .browserNotesLookup(try container.decode(BrowserNoteLookupParams.self, forKey: key))
         case "browser.notes.list": .browserNotesList(try container.decode(BrowserTabTarget.self, forKey: key))
         case "browser.notes.add": .browserNotesAdd(try container.decode(BrowserNoteAddParams.self, forKey: key))

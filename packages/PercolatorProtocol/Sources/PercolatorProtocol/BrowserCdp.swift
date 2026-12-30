@@ -13,15 +13,19 @@ public struct BrowserCdpParams: Codable, Hashable, Sendable {
     public var method: String
     /// A JSON object; nil = none.
     public var params: JSONValue?
+    /// A script that only reads the page (261, #1680): it runs while the person holds the tab, any other is refused. A
+    /// malformed value reads nil, so as one that acts.
+    public var reads: Bool?
 
-    public init(tabID: BrowserTabID, method: String, params: JSONValue? = nil) {
+    public init(tabID: BrowserTabID, method: String, params: JSONValue? = nil, reads: Bool? = nil) {
+        self.reads = reads
         self.tabID = tabID
         self.method = method
         self.params = params
     }
 
     private enum CodingKeys: String, CodingKey {
-        case tabID, method, params
+        case tabID, method, params, reads
     }
 
     public init(from decoder: any Decoder) throws {
@@ -30,6 +34,7 @@ public struct BrowserCdpParams: Codable, Hashable, Sendable {
         method = try container.decode(String.self, forKey: .method)
         let decoded = try container.decodeIfPresent(JSONValue.self, forKey: .params)
         params = decoded == .null ? nil : decoded
+        reads = (try? container.decodeIfPresent(Bool.self, forKey: .reads)) ?? nil
         if let problem = validationProblem() {
             throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: decoder.codingPath, debugDescription: problem))
         }

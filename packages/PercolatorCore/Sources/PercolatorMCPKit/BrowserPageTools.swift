@@ -27,7 +27,7 @@ enum BrowserPageTools {
     ) { arguments, context in
         let args = try Arguments(arguments, allowed: ["tab"])
         let tab = try await BrowserTools.tabID(try args.string("tab"), context: context)
-        let page = try await BrowserPage.evaluate(context, tab: tab, BrowserPage.snapshotScript)
+        let page = try await BrowserPage.evaluate(context, tab: tab, BrowserPage.snapshotScript, reads: true)
         return ToolResult(text: BrowserPage.snapshotText(page))
     }
 

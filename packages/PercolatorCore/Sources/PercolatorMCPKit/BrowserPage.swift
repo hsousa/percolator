@@ -55,12 +55,13 @@ enum BrowserPage {
         return name.isEmpty ? "unnamed" : name
     }
 
-    /// `Runtime.evaluate` of `expression`; a refused call or a thrown script is a `ToolError`.
+    /// `Runtime.evaluate` of `expression`; a refused call or a thrown script is a `ToolError`. `reads`: only for a script that
+    /// changes nothing the person sees (no scroll, focus or selection): it runs while they hold the tab (#1680).
     static func evaluate(
-        _ context: any ToolContext, tab: BrowserTabID, _ expression: String, resend: Bool = true, userGesture: Bool = false
+        _ context: any ToolContext, tab: BrowserTabID, _ expression: String, resend: Bool = true, userGesture: Bool = false, reads: Bool = false
     ) async throws -> JSONValue {
         let answer = try await context.browserCDP(
-            tab: tab, method: "Runtime.evaluate", params: evaluateParams(expression, userGesture: userGesture), resend: resend)
+            tab: tab, method: "Runtime.evaluate", params: evaluateParams(expression, userGesture: userGesture), resend: resend, reads: reads)
         return try value(of: answer).get()
     }
 
@@ -144,7 +145,7 @@ enum BrowserPage {
 
     /// The page's state now, nil while it can't be read (mid-navigation).
     static func state(_ context: any ToolContext, tab: BrowserTabID) async throws -> JSONValue? {
-        let answer = try await context.browserCDP(tab: tab, method: "Runtime.evaluate", params: evaluateParams(pageStateScript), resend: true)
+        let answer = try await context.browserCDP(tab: tab, method: "Runtime.evaluate", params: evaluateParams(pageStateScript), resend: true, reads: true)
         guard case .success(let value) = value(of: answer), value.objectValue != nil else { return nil }
         return value
     }
@@ -431,7 +432,7 @@ enum BrowserPage {
 
     /// Whether `script` evaluates to true now; a refused call or a thrown script (a page mid-navigation) is "not yet".
     static func check(_ context: any ToolContext, tab: BrowserTabID, _ script: String) async throws -> Bool {
-        let answer = try await context.browserCDP(tab: tab, method: "Runtime.evaluate", params: evaluateParams(script), resend: true)
+        let answer = try await context.browserCDP(tab: tab, method: "Runtime.evaluate", params: evaluateParams(script), resend: true, reads: true)
         guard case .success(let value) = value(of: answer) else { return false }
         return value.boolValue == true
     }

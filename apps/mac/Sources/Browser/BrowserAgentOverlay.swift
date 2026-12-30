@@ -4,8 +4,9 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// Over a page an agent drives (#1679), on This Mac and on a remote host: a glow around the edge and a badge naming the
-/// agent, which shows it. Only the badge takes clicks. A leaf view: session changes never re-run the tab body.
+/// Over a page an agent drives (#1679) or the person holds (#1680), on This Mac and on a remote host: a badge that says who
+/// has it, shows the agent and takes or hands back the page, and a glow around the edge while an agent drives. Only the badge
+/// takes clicks. A leaf view: session changes never re-run the tab body.
 struct BrowserAgentOverlay: View {
     let key: BrowserTabKey
     let scene: SceneModel
@@ -21,11 +22,13 @@ struct BrowserAgentOverlay: View {
             // Fills the page, so the badge has an edge to sit at (alone it would be centred by the parent).
             Color.clear.allowsHitTesting(false)
             if let session, let badge {
-                BrowserAgentGlow(reduceMotion: reduceMotion)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                    .transition(.opacity)
-                BrowserAgentBadge(badge: badge) { agent in
+                if !badge.isHeld {
+                    BrowserAgentGlow(reduceMotion: reduceMotion)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                }
+                BrowserAgentBadge(badge: badge, onHold: host.store.supportsBrowserHold ? { hold($0) } : nil) { agent in
                     Task { await WorkspaceActions(store: host.store, scene: scene).openAgentTab(agent, in: session) }
                 }
                 .padding(Spacing.m)
@@ -34,14 +37,51 @@ struct BrowserAgentOverlay: View {
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: badge)
     }
+
+    private func hold(_ held: Bool) {
+        let (store, tab) = (host.store, key.tab)
+        Task {
+            do { try await store.setBrowserHeld(tab, held: held) } catch { scene.errorMessage = ErrorMessage.text(for: error) }
+        }
+    }
 }
 
 /// Opaque, with a light rim and a shadow, so it stands out on light and dark pages alike.
 private struct BrowserAgentBadge: View {
     let badge: BrowserDriverBadge
+    /// Takes the page (true) or hands it back; nil: the host's daemon is too old to hold one.
+    let onHold: ((Bool) -> Void)?
     let onShow: (AgentID) -> Void
 
     var body: some View {
+        HStack(spacing: Spacing.s) {
+            who
+            if let onHold {
+                Button { onHold(!badge.isHeld) } label: {
+                    Text(badge.action)
+                        .padding(.horizontal, Spacing.s)
+                        .padding(.vertical, 2)
+                        .background(Self.textColor.opacity(0.2), in: .capsule)
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help(badge.actionHelp)
+                .accessibilityIdentifier(badge.isHeld ? "browser-hand-back" : "browser-take-over")
+            }
+        }
+        .font(.callout.weight(.semibold))
+        .lineLimit(1)
+        .foregroundStyle(Self.textColor)
+        .padding(.leading, Spacing.m)
+        .padding(.trailing, onHold == nil ? Spacing.m : Spacing.xs)
+        .padding(.vertical, Spacing.xs)
+        .background(Color.accentColor, in: .capsule)
+        .overlay { Capsule().strokeBorder(.white.opacity(0.6), lineWidth: 1).allowsHitTesting(false) }
+        .shadow(color: .black.opacity(0.35), radius: 4, y: 1)
+    }
+
+    @ViewBuilder private var who: some View {
         if let agent = badge.agent {
             Button { onShow(agent) } label: { label }
                 .buttonStyle(.plain)
@@ -56,17 +96,9 @@ private struct BrowserAgentBadge: View {
     }
 
     private var label: some View {
-        Label(badge.title, systemImage: "cursorarrow.motionlines")
-            .font(.callout.weight(.semibold))
-            .lineLimit(1)
+        Label(badge.title, systemImage: badge.isHeld ? "hand.raised.fill" : "cursorarrow.motionlines")
             .truncationMode(.middle)
-            .foregroundStyle(Self.textColor)
-            .padding(.horizontal, Spacing.m)
-            .padding(.vertical, Spacing.xs)
-            .background(Color.accentColor, in: .capsule)
-            .overlay { Capsule().strokeBorder(.white.opacity(0.6), lineWidth: 1) }
-            .shadow(color: .black.opacity(0.35), radius: 4, y: 1)
-            .contentShape(.capsule)
+            .contentShape(.rect)
     }
 
     private static var textColor: Color {

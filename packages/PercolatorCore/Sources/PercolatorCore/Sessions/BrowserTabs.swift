@@ -172,6 +172,27 @@ enum BrowserTabs {
         return result
     }
 
+    /// The tab held by the person, or handed back (#1680; stored nil). Taking it ends the agent's driving in the same write.
+    /// Unknown tab `notFound`; the same value returns `session` unchanged.
+    static func setHeld(_ held: Bool, of tabID: BrowserTabID, in session: Session) throws -> Session {
+        guard var tabs = session.browserTabs, let index = tabs.firstIndex(where: { $0.id == tabID }) else {
+            throw ProtocolError(code: .notFound, message: "No such browser tab \(tabID)")
+        }
+        guard (tabs[index].held ?? false) != held else { return session }
+        tabs[index].held = held ? true : nil
+        if held { (tabs[index].agentActive, tabs[index].driver) = (false, nil) }
+        var result = session
+        result.browserTabs = tabs
+        return result
+    }
+
+    /// `browserHeld` when `ops` would close a tab the person holds (#1680): it would end the hold.
+    static func refuseClosingHeld(by ops: [LayoutOp], from session: Session, layout: SessionLayout) throws {
+        let kept = Set((removingClosed(by: ops, from: session, layout: layout) ?? []).map(\.id))
+        guard let tab = session.browserTabs?.first(where: { $0.held == true && !kept.contains($0.id) }) else { return }
+        throw ProtocolError(code: .browserHeld, message: "The person holds browser tab \(tab.id): only they can close it. Leave it open.")
+    }
+
     /// `invalidRequest` when `ops` would close a tab with unsent notes (#1644): the person's words go with the tab.
     static func refuseClosingNotes(by ops: [LayoutOp], from session: Session, layout: SessionLayout) throws {
         let kept = Set((removingClosed(by: ops, from: session, layout: layout) ?? []).map(\.id))

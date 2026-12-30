@@ -2,7 +2,8 @@ import PercolatorClient
 import PercolatorProtocol
 import XCTest
 
-/// #1679: the badge over a page an agent drives names it, shows it when clicked, and goes when the person takes over.
+/// #1679: the badge over a page an agent drives names it, shows it when clicked, and goes when the person takes over. #1680:
+/// its buttons take the page from the agent and hand it back.
 /// Needs the embedded browser host, as `BrowserSurfaceUITests`.
 final class BrowserAgentBadgeUITests: PercolatorUITestCase {
     override func setUp() async throws {
@@ -57,7 +58,9 @@ final class BrowserAgentBadgeUITests: PercolatorUITestCase {
         try await drive()
         XCTAssertTrue(badge.waitForExistence(timeout: 10))
         XCTAssertTrue(badge.label.hasSuffix("is driving this page"), badge.label)
-        XCTAssertLessThan(abs(badge.frame.midX - surface.frame.midX), 4, "centred at the top")
+        let takeOver = element("browser-take-over"), handBack = element("browser-hand-back")
+        let whole = badge.frame.union(takeOver.frame)
+        XCTAssertLessThan(abs(whole.midX - surface.frame.midX), 12, "centred at the top")
         XCTAssertLessThan(badge.frame.maxY - surface.frame.minY, 60, "centred at the top")
         let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
         shot.lifetime = .keepAlways
@@ -71,6 +74,29 @@ final class BrowserAgentBadgeUITests: PercolatorUITestCase {
             try await Task.sleep(for: .milliseconds(50))
         }
         XCTAssertTrue(server.requestPaths.contains { $0.hasPrefix("/e/click") }, "the click at the page's edge never arrived")
+
+        try await drive()
+        XCTAssertTrue(takeOver.waitForExistence(timeout: 10))
+        takeOver.click()
+        XCTAssertTrue(handBack.waitForExistence(timeout: 10))
+        // Plain text, not a button: nobody to show.
+        XCTAssertEqual(badge.value as? String, "You have this page")
+        for _ in 0..<2 {
+            guard case .failure(let error) = try await tool.send(.browserReload(BrowserTabTarget(tabID: tab))) else {
+                XCTFail("the agent reloaded a held page")
+                break
+            }
+            XCTAssertEqual(error.code, .browserHeld)
+        }
+        // Working in the page keeps it.
+        surface.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 5, dy: 90)).click()
+        XCTAssertTrue(handBack.exists)
+        let heldShot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        heldShot.lifetime = .keepAlways
+        add(heldShot)
+        handBack.click()
+        waitUntilGone("browser-hand-back")
+        XCTAssertFalse(badge.exists, "nobody drives until the agent acts")
 
         try await drive()
         XCTAssertTrue(badge.waitForExistence(timeout: 10))

@@ -40,14 +40,17 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
     public var asleep: Bool?
     /// The person keeps this tab from sleeping (254); nil = no.
     public var keepAwake: Bool?
+    /// The person holds the tab (261, #1680): agents read the page but don't act on it, until handed back. Persisted; nil = no.
+    public var held: Bool?
 
     public init(
         id: BrowserTabID, url: String, title: String? = nil, loading: Bool? = nil, canGoBack: Bool? = nil,
         canGoForward: Bool? = nil, contextID: UInt32? = nil, viewport: BrowserViewport? = nil, agentActive: Bool? = nil,
         appearance: BrowserAppearance? = nil, favicon: Data? = nil, inspector: BrowserInspector? = nil,
         openedBy: AgentID? = nil, notesAgent: AgentID? = nil, noteCount: Int? = nil, asleep: Bool? = nil, keepAwake: Bool? = nil,
-        driver: BrowserDriver? = nil
+        driver: BrowserDriver? = nil, held: Bool? = nil
     ) {
+        self.held = held
         self.driver = driver
         self.asleep = asleep
         self.keepAwake = keepAwake
@@ -70,7 +73,7 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, url, title, loading, canGoBack, canGoForward, contextID, viewport, agentActive, appearance, favicon, inspector
-        case openedBy, notesAgent, noteCount, asleep, keepAwake, driver
+        case openedBy, notesAgent, noteCount, asleep, keepAwake, driver, held
     }
 
     /// `id`/`url` required as before; a malformed live field reads as nil (never fails the tab).
@@ -94,6 +97,7 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
         asleep = (try? container.decodeIfPresent(Bool.self, forKey: .asleep)) ?? nil
         keepAwake = (try? container.decodeIfPresent(Bool.self, forKey: .keepAwake)) ?? nil
         driver = (try? container.decodeIfPresent(BrowserDriver.self, forKey: .driver)) ?? nil
+        held = (try? container.decodeIfPresent(Bool.self, forKey: .held)) ?? nil
     }
 }
 
@@ -307,6 +311,17 @@ public struct BrowserSetKeepAwakeParams: Codable, Hashable, Sendable {
     public init(tabID: BrowserTabID, keepAwake: Bool) {
         self.tabID = tabID
         self.keepAwake = keepAwake
+    }
+}
+
+/// `browser.setHeld` (261, #1680): the person takes the tab (`held`) or hands it back. Answered `.accepted`; persisted.
+public struct BrowserSetHeldParams: Codable, Hashable, Sendable {
+    public var tabID: BrowserTabID
+    public var held: Bool
+
+    public init(tabID: BrowserTabID, held: Bool) {
+        self.tabID = tabID
+        self.held = held
     }
 }
 

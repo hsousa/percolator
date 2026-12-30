@@ -151,7 +151,8 @@ public enum BrowserTools {
         name: "browser_list",
         description: """
             List this Percolator session's browser tabs, one per line: tab reference (browser:<id>), address, [agent] when \
-            you are driving it (a person who takes a tab over clears it), title.
+            you are driving it (a person who takes a tab over clears it), [held by the \
+            person] when they keep it (read it, but don't act on it until they hand it back), title.
             """,
         inputSchema: .object([
             "type": .string("object"), "properties": .object([:]), "additionalProperties": .bool(false),
@@ -206,10 +207,11 @@ public enum BrowserTools {
     }
 
     /// `browser:<id> <url> [agent] <title>`; a blank tab shows `about:blank`; `[agent]` while the agent drives it
-    /// (#318); the title on one line.
+    /// (#318); `[held by the person]` while they hold it (#1680); the title on one line.
     static func line(for tab: BrowserTab) -> String {
         var parts = [WorkspaceTab.reference(.browser(tab.id)), tab.url.isEmpty ? "about:blank" : tab.url]
         if tab.agentActive == true { parts.append("[agent]") }
+        if tab.held == true { parts.append("[held by the person]") }
         if let title = tab.title?.split(whereSeparator: \.isNewline).joined(separator: " "), !title.isEmpty {
             parts.append(title)
         }

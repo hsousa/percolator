@@ -25,6 +25,7 @@ New MCP tool needs: entry in its `*Tools` enum + `ToolRegistry` (unique names); 
 
 ## Browser page tools
 
+- A page script passes `reads: true` only when it changes nothing the person sees (no scroll, focus, selection): the daemon runs those while the person holds the tab, and refuses any other (#1680).
 - Refs `^e\d{1,11}$`: `window.__percolatorAgent` is forgeable by a hostile page; nonce/bounds guard accidents only.
 - `browser_click` on iframe/frame/embed/object (`frameTags`) -> error, NO mouse event. Input events never resent; an error between events aborts with no compensating release.
 - `browser_snapshot` caps (`maxSnapshotLines` 600, 20000 nodes, depth 200): names via bounded subtree walk (`textOf`), never innerText/textContent of subtrees. Secrets print `value=(hidden)` (`isSecret`): `type=password` or `autocomplete` token in `secretTokens`; a new secret kind goes there.

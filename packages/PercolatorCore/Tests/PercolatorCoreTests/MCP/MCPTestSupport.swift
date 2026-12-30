@@ -440,6 +440,7 @@ actor FakeToolContext: ToolContext {
         var method: String
         var params: JSONValue?
         var resend: Bool
+        var reads = false
     }
 
     enum PageCall: Equatable, Sendable {
@@ -458,8 +459,8 @@ actor FakeToolContext: ToolContext {
     func respondToCDP(_ responder: @escaping @Sendable (CdpCall) throws -> BrowserCdpResult) { cdpResponder = responder }
     func setTabs(_ tabs: [BrowserTab]) { self.tabs = tabs }
 
-    func browserCDP(tab: BrowserTabID, method: String, params: JSONValue?, resend: Bool) async throws -> BrowserCdpResult {
-        let call = CdpCall(tab: tab, method: method, params: params, resend: resend)
+    func browserCDP(tab: BrowserTabID, method: String, params: JSONValue?, resend: Bool, reads: Bool) async throws -> BrowserCdpResult {
+        let call = CdpCall(tab: tab, method: method, params: params, resend: resend, reads: reads)
         cdpCalls.append(call)
         if let failure { throw failure }
         if let cdpDelay { try await cdpDelay(call) }

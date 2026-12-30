@@ -1,3 +1,4 @@
+import PercolatorClient
 import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
@@ -47,6 +48,23 @@ import Testing
         #expect(driven?.isHeld == false && driven?.action == "Take Over")
         #expect(driven?.actionHelp == "Keep agents from using this page until you hand it back")
         #expect(held?.actionHelp == "Let agents use this page again")
+    }
+
+    /// #1681: both apps read the badge from the store: the tab as it is now, none for a tab or session that is gone.
+    @MainActor @Test func theStoresTabHasTheBadge() async {
+        let tab = BrowserTabID(host: Self.host, local: "b")
+        var session = TabPresentationTests.session()
+        session.browserTabs = [BrowserTab(id: tab, url: "u", driver: BrowserDriver(agentID: session.agents[0].id))]
+        let link = SessionControlsTests.Link(projects: [], sessions: [session]) { _ in .accepted }
+        let store = DaemonStore(connector: SessionControlsTests.Connector(link: link))
+        store.start()
+        #expect(await waitUntil { store.session(session.id) != nil })
+        let badge = BrowserDriverBadge(key: BrowserTabKey(session: session.id, tab: tab), store: store)
+        #expect(badge?.agent == session.agents[0].id && badge?.systemImage == "cursorarrow.motionlines")
+        let other = BrowserTabID(host: Self.host, local: "gone")
+        #expect(BrowserDriverBadge(key: BrowserTabKey(session: session.id, tab: other), store: store) == nil)
+        let gone = SessionID(host: Self.host, local: "gone")
+        #expect(BrowserDriverBadge(key: BrowserTabKey(session: gone, tab: tab), store: store) == nil)
     }
 
     @Test func theTextReadsOnEveryAccent() {

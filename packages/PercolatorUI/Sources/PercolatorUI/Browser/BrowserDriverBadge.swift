@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorClient
 import PercolatorProtocol
 
 /// What a page says about who has it: the agent driving it (#1679), shown exactly while `BrowserTab.driver` is there, or the
@@ -22,6 +23,14 @@ public struct BrowserDriverBadge: Equatable, Sendable {
         agent = driver.agentID.flatMap { id in session.agents.contains { $0.id == id } ? id : nil }
         name = agent.map { TabPresentation(surface: .agent($0), session: session, providers: providers).title }
     }
+
+    /// The badge of `key`'s tab as `store` has it now.
+    @MainActor public init?(key: BrowserTabKey, store: DaemonStore) {
+        guard let session = store.session(key.session) else { return nil }
+        self.init(tab: session.browserTabs?.first { $0.id == key.tab }, session: session, providers: store.providers)
+    }
+
+    public var systemImage: String { isHeld ? "hand.raised.fill" : "cursorarrow.motionlines" }
 
     public var title: String {
         if isHeld { return String(localized: "You have this page", bundle: #bundle) }

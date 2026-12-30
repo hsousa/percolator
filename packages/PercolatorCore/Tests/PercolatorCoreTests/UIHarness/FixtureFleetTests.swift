@@ -154,6 +154,8 @@ import PercolatorMCPKit
         #expect(try await fleet.openBrowser(info.id, open))
         let layout = try #require(try await fleet.layout(info.id, FixtureLayoutRead(session: session)))
         #expect((layout.main + layout.side + layout.bottom).contains { if case .browser = $0 { true } else { false } })
+        // #1681: held from the start, as after Take Over.
+        #expect(try await fleet.openBrowser(info.id, FixtureBrowserOpen(session: session, url: "https://b.test/", held: true)))
         #expect(try await fleet.openBrowser("nope", open) == false)
         await #expect(throws: FixtureError.self) { try await fleet.openBrowser(info.id, FixtureBrowserOpen(session: "bad", url: "https://a.test/")) }
         #expect(await fleet.stop(info.id))

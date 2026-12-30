@@ -17,6 +17,7 @@ covers:
   - apps/mac/Sources/Browser/WorkItemActions.swift
   - apps/ios/Sources/Palette/IssueSessions.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Browser/BrowserDriverBadge.swift
+  - apps/ios/Sources/Browser/BrowserAgentOverlay.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Browser/Notes/PageNotesOverlay.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Browser/Notes/PageNotesOverlay+iOS.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Browser/Notes/PageNotesParts.swift
@@ -125,9 +126,9 @@ A browser tab of a session on another Mac, or on your iPhone, is a video of the 
 
 Agents drive the same browser tabs you see. They can open a page, click, type, scroll, press keys, take screenshots and read the page, and wait for it to load. You watch it happen in the tab, and you can take over at any time: click, type or scroll in the page. Moving the pointer over the page doesn't interrupt the agent.
 
-On the Mac, the page glows around its edge while an agent drives it, and a badge at the top names the agent. Click the badge to go to that agent. Both stay between the agent's actions, and go away when its turn ends or you take over. They also show for a session on another Mac.
+The page glows around its edge while an agent drives it, and a badge names the agent. The badge is at the top of the page, or at the bottom in full screen on iPhone and iPad. Click or tap the badge to go to that agent. Both stay between the agent's actions, and go away when its turn ends or you take over. They also show for a session on another Mac.
 
-After a click or a key press of yours, the agent reads the page again and carries on. To keep it off the page, click **Take Over** in the badge. The badge then says that you have the page, and stays until you click **Hand Back** or close the tab, also after the agent's turn ends or Percolator restarts. Meanwhile agents can still read the page and take screenshots, but they can't click, type, scroll, navigate or close the tab. An agent that tries is told that you have the page, and to ask you for it.
+After a click, a tap or a key press of yours, the agent reads the page again and carries on. To keep it off the page, choose **Take Over** in the badge. The badge then says that you have the page, and stays until you choose **Hand Back** or close the tab, also after the agent's turn ends or Percolator restarts. Meanwhile agents can still read the page and take screenshots, but they can't click, type, scroll, navigate or close the tab. An agent that tries is told that you have the page, and to ask you for it.
 
 Agents open any site, including `localhost`, local network and tailnet pages, without asking you to approve it.
 

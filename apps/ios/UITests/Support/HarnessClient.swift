@@ -197,10 +197,16 @@ struct HarnessClient {
     }
 
     /// Opens a browser tab at `url` in `session` as a plain local client (#1647); the fixture never shows its page.
-    func openBrowser(_ fixture: Fixture, session: String, url: String) async throws {
+    /// `held` (#1681): as after the person's Take Over.
+    func openBrowser(_ fixture: Fixture, session: String, url: String, held: Bool = false) async throws {
+        struct Open: Encodable {
+            var session: String
+            var url: String
+            var held: Bool
+        }
         var request = URLRequest(url: base.appending(path: "daemons/\(fixture.id)/browser-open"))
         request.httpMethod = "POST"
-        request.httpBody = try JSONEncoder().encode(["session": session, "url": url])
+        request.httpBody = try JSONEncoder().encode(Open(session: session, url: url, held: held))
         request.timeoutInterval = 60
         _ = try await send(request, expecting: 204)
     }

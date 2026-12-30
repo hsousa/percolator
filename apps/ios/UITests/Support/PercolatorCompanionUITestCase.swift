@@ -65,12 +65,14 @@ class PercolatorCompanionUITestCase: XCTestCase {
     /// `textSize`: a content size category to launch at (`UICTContentSizeCategoryAccessibilityXL`); nil = the device's.
     /// `attachFile`: what the composer's Files attaches without the system picker.
     @discardableResult
-    func launchApp(pairedWith fixture: Fixture?, textSize: String? = nil, attachFile: URL? = nil) -> XCUIApplication {
+    func launchApp(pairedWith fixture: Fixture?, textSize: String? = nil, attachFile: URL? = nil,
+                   showsBrowserPage: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-UITesting"]
         if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
         if let fixture { app.launchArguments += ["-PercolatorPairingLink", fixture.link] }
         if let attachFile { app.launchArguments += ["-PercolatorUITestAttachFile", attachFile.path] }
+        if showsBrowserPage { app.launchArguments.append("-PercolatorUITestBrowserPage") }
         app.launch()
         return app
     }

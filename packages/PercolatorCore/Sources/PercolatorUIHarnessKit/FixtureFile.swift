@@ -74,10 +74,13 @@ public struct FixtureBrowserOpen: Codable, Equatable, Sendable {
     /// Host-qualified (`host:local`), as `FixtureInfo.sessions`.
     public var session: String
     public var url: String
+    /// #1681: the person holds the tab (`browser.setHeld`), as after Take Over.
+    public var held: Bool?
 
-    public init(session: String, url: String) {
+    public init(session: String, url: String, held: Bool? = nil) {
         self.session = session
         self.url = url
+        self.held = held
     }
 
     /// Why it can't be opened, nil when it can.
@@ -104,8 +107,11 @@ extension FixtureDaemon {
     func openBrowser(_ open: FixtureBrowserOpen) async throws {
         guard let id = SessionID(string: open.session) else { throw FixtureError.unexpectedResponse("session \(open.session)") }
         try await withClient { client in
-            guard case .browserTab = try await client.request(.browserOpen(BrowserOpenParams(sessionID: id, url: open.url)))
+            guard case .browserTab(let tab) = try await client.request(.browserOpen(BrowserOpenParams(sessionID: id, url: open.url)))
             else { throw FixtureError.unexpectedResponse("browser.open \(open.url)") }
+            guard open.held == true else { return }
+            guard case .accepted = try await client.request(.browserSetHeld(BrowserSetHeldParams(tabID: tab, held: true)))
+            else { throw FixtureError.unexpectedResponse("browser.setHeld \(tab)") }
         }
     }
 

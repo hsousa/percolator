@@ -8,6 +8,7 @@ import SwiftUI
 /// `BrowserSiteClear`, `BrowserAppearanceChoice`, `BrowserHistoryStep`); no inspector. Without its record (closed) it
 /// says so. Keyed `.id(scope, tab)` by the workspace. Full screen (#1266) is its own cover on the same media session.
 /// Notes mode (#1647): its panel takes the capsule's place; full screen has none.
+/// The agent's badge (#1681) is at the pane's top, away from the capsule; full screen has its pill there, so at the bottom.
 struct BrowserTab: View {
     let tabID: BrowserTabID
     let session: Session
@@ -15,7 +16,7 @@ struct BrowserTab: View {
     /// The window's notes mode of this tab (`SceneViewMemory.notes`), and the agent it last viewed here.
     let notes: TabNotesModel
     let lastViewed: AgentID?
-    /// Opens an agent's tab: the one the notes went to.
+    /// Opens an agent's tab: the one the notes went to, or the one driving the page.
     let showAgent: @MainActor (AgentID) -> Void
     /// The workspace's full screen for this tab (#1266, the title menu's Full Screen).
     @Binding var fullScreen: Bool
@@ -49,6 +50,8 @@ private struct BrowserTabContent: View {
     @State private var keyboardShown = false
     /// Bumped by Reload / Try Again: the media view restarts an ended stream.
     @State private var restartRequests = 0
+    /// The page's video shows here (`BrowserTabAgentGlow`).
+    @State private var pageShows = false
     @State private var capsule = BrowserCapsuleState()
     @State private var paneWidth: CGFloat = 0
     @State private var inWindow = false
@@ -62,6 +65,7 @@ private struct BrowserTabContent: View {
 
     private nonisolated static let space = "browser-tab"
 
+    private var key: BrowserTabKey { BrowserTabKey(session: session.id, tab: tabID) }
     private var layout: PageNotesLayout { PageNotesLayout(paneWidth: paneWidth) }
     private var pageLives: Bool { !fullScreen && (grace?.live ?? true) }
 
@@ -69,7 +73,7 @@ private struct BrowserTabContent: View {
         ZStack(alignment: .bottom) {
             // Edge to edge (#1284): the page runs under the home indicator, the capsule floats over it within the safe
             // area. Only the symmetric letterbox of the host's viewport is left around it.
-            BrowserTabMedia(key: BrowserTabKey(session: session.id, tab: tabID), session: session, scope: scope,
+            BrowserTabMedia(key: key, session: session, scope: scope, pageShows: $pageShows,
                             keyboardShown: $keyboardShown, restartRequests: restartRequests,
                             report: { errorMessage = $0 },
                             onInput: { [capsule, notes] input in
@@ -81,6 +85,8 @@ private struct BrowserTabContent: View {
                 .ignoresSafeArea(.container, edges: .bottom)
             // Full screen (#1266) has its own pill: the pane keeps its lease, draws neither page nor capsule.
             if !fullScreen {
+                BrowserTabAgentBadge(key: key, store: scope.store, pageShows: pageShows, report: { errorMessage = $0 }, showAgent: showAgent)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 VStack(spacing: Spacing.s) {
                     NoticeStack(
                         [notes.notice(in: session, providers: scope.store.providers, show: showAgent)].compactMap(\.self),
@@ -124,7 +130,10 @@ private struct BrowserTabContent: View {
             .accessibilityIdentifier("browser-surface")
             // Its own lease on the same key: the ref-counted media session (one stream) outlives the pane's going under it.
             .fullScreenCover(isPresented: $fullScreen) {
-                BrowserFullScreen(tabID: tabID, session: session, scope: scope, errorMessage: $errorMessage) { fullScreen = false }
+                BrowserFullScreen(tabID: tabID, session: session, scope: scope, errorMessage: $errorMessage, showAgent: { agent in
+                    fullScreen = false
+                    showAgent(agent)
+                }, exit: { fullScreen = false })
             }
             // Under the cover its own alert shows the message.
             .alert("Browser", isPresented: Binding(get: { errorMessage != nil && !fullScreen }, set: { if !$0 { errorMessage = nil } })) {
@@ -532,20 +541,31 @@ private struct BrowserFullScreen: View {
     let session: Session
     let scope: HostScope
     @Binding var errorMessage: String?
+    /// Leaves full screen for the driving agent's tab.
+    let showAgent: @MainActor (AgentID) -> Void
     let exit: () -> Void
     @State private var keyboardShown = false
     @State private var restartRequests = 0
+    @State private var pageShows = false
     @State private var editing = false
+
+    private var key: BrowserTabKey { BrowserTabKey(session: session.id, tab: tabID) }
 
     var body: some View {
         FullScreenCover(holdsControls: editing, exit: exit) {
-            BrowserTabMedia(key: BrowserTabKey(session: session.id, tab: tabID), session: session, scope: scope,
+            BrowserTabMedia(key: key, session: session, scope: scope, pageShows: $pageShows,
                             keyboardShown: $keyboardShown, restartRequests: restartRequests,
                             report: { errorMessage = $0 }, onInput: { _ in }, background: .black)
         } controls: {
             BrowserFullScreenControls(tabID: tabID, session: session, scope: scope, editing: $editing,
                                       report: { errorMessage = $0 },
                                       reload: { restartRequests += 1 })
+        }
+        .overlay(alignment: .bottom) {
+            // Not while an address is typed: over the keyboard it would reach the pill on a phone on its side.
+            BrowserTabAgentBadge(
+                key: key, store: scope.store, pageShows: pageShows && !editing, report: { errorMessage = $0 }, showAgent: showAgent)
+                .accessibilityAction(.escape) { exit() }
         }
         .alert("Browser", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
@@ -641,6 +661,7 @@ private struct BrowserTabMedia: View {
     let key: BrowserTabKey
     let session: Session
     let scope: HostScope
+    @Binding var pageShows: Bool
     @Binding var keyboardShown: Bool
     let restartRequests: Int
     let report: @MainActor (String) -> Void
@@ -668,6 +689,7 @@ private struct BrowserTabMedia: View {
                                   notes: notes?.input, onInput: onInput)
                     .modifier(BrowserTabNotesPlacement(notes: notes, viewport: viewport))
                 BrowserTabSleepPicture(media: media, key: key, store: scope.store)
+                BrowserTabAgentGlow(media: media, key: key, store: scope.store, pageShows: $pageShows)
                 BrowserTabOverlay(media: media, restarts: restarts, tabExists: tab != nil)
                 if BrowserDaemonTabURL.showsEmptyState(
                     tab, overlayShowsFailure: BrowserRemoteOverlayContent.of(phase: media.phase, hasVideo: media.hasPicture).isFailure) {

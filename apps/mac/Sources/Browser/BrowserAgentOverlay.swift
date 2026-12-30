@@ -15,9 +15,7 @@ struct BrowserAgentOverlay: View {
 
     var body: some View {
         let session = host.store.session(key.session)
-        let badge = session.flatMap { session in
-            BrowserDriverBadge(tab: session.browserTabs?.first { $0.id == key.tab }, session: session, providers: host.store.providers)
-        }
+        let badge = BrowserDriverBadge(key: key, store: host.store)
         ZStack(alignment: .top) {
             // Fills the page, so the badge has an edge to sit at (alone it would be centred by the parent).
             Color.clear.allowsHitTesting(false)
@@ -96,7 +94,7 @@ private struct BrowserAgentBadge: View {
     }
 
     private var label: some View {
-        Label(badge.title, systemImage: badge.isHeld ? "hand.raised.fill" : "cursorarrow.motionlines")
+        Label(badge.title, systemImage: badge.systemImage)
             .truncationMode(.middle)
             .contentShape(.rect)
     }
@@ -132,79 +130,42 @@ private struct BrowserAgentGlowSurface: NSViewRepresentable {
     }
 }
 
-/// The accent line and its fade inwards. It pulses on a repeating Core Animation, so the render server animates and the
-/// main thread does nothing per frame (as `GlyphSpinnerArc`); under Reduce Motion it stands still. Never takes a click.
+/// Hosts `BrowserAgentGlowDrawing`; never takes a click.
 final class BrowserAgentGlowView: NSView {
-    static let animationKey = "percolator.browser.agent-glow"
-    static let depth: CGFloat = 16
-    private static let lineWidth: CGFloat = 2
     var corners = RectangleCornerRadii() {
         didSet { if corners != oldValue { needsLayout = true } }
     }
-    private let glow = CALayer()
-    private let line = CAShapeLayer()
-    private let fades = (0..<4).map { _ in CAGradientLayer() }
+    private let drawing = BrowserAgentGlowDrawing(yPointsUp: true)
     private var reduceMotion = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.addSublayer(glow)
-        glow.masksToBounds = true
-        line.fillColor = nil
-        line.lineWidth = Self.lineWidth * 2 // Its outer half is cut off: by the bounds, at a corner by the card.
-        // Top, bottom, left, right (y points up): each fades from its edge inwards.
-        let ends: [(CGPoint, CGPoint)] = [
-            (CGPoint(x: 0.5, y: 1), CGPoint(x: 0.5, y: 0)), (CGPoint(x: 0.5, y: 0), CGPoint(x: 0.5, y: 1)),
-            (CGPoint(x: 0, y: 0.5), CGPoint(x: 1, y: 0.5)), (CGPoint(x: 1, y: 0.5), CGPoint(x: 0, y: 0.5)),
-        ]
-        for (fade, end) in zip(fades, ends) {
-            (fade.startPoint, fade.endPoint) = end
-            glow.addSublayer(fade)
-        }
-        glow.addSublayer(line)
+        layer?.addSublayer(drawing.layer)
         setAccessibilityElement(false)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not from a nib") }
 
-    var isPulsing: Bool { glow.animation(forKey: Self.animationKey) != nil }
+    var isPulsing: Bool { drawing.isPulsing }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func update(reduceMotion: Bool) {
         self.reduceMotion = reduceMotion
         applyColor()
-        applyMotion()
+        drawing.applyMotion(reduceMotion: reduceMotion)
     }
 
     override func layout() {
         super.layout()
-        Self.withoutAnimation {
-            glow.frame = bounds
-            // y points up here, down in the shape: top and bottom swap.
-            let path = UnevenRoundedRectangle(
-                topLeadingRadius: corners.bottomLeading, bottomLeadingRadius: corners.topLeading,
-                bottomTrailingRadius: corners.topTrailing, topTrailingRadius: corners.bottomTrailing,
-                style: .circular // As the card's own corners.
-            ).path(in: bounds).cgPath
-            // No mask of its own at the corners: two antialiased edges on one curve let the page through between them.
-            line.frame = bounds
-            line.path = path
-            let depth = min(Self.depth, bounds.width / 2, bounds.height / 2)
-            let (across, up) = (bounds.width, bounds.height)
-            fades[0].frame = CGRect(x: 0, y: up - depth, width: across, height: depth)
-            fades[1].frame = CGRect(x: 0, y: 0, width: across, height: depth)
-            fades[2].frame = CGRect(x: 0, y: 0, width: depth, height: up)
-            fades[3].frame = CGRect(x: across - depth, y: 0, width: depth, height: up)
-        }
+        drawing.layout(in: bounds, corners: corners)
     }
 
-    /// The system may strip the animation while the view is out of a window.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        applyMotion()
+        drawing.applyMotion(reduceMotion: reduceMotion)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -213,34 +174,6 @@ final class BrowserAgentGlowView: NSView {
     }
 
     private func applyColor() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            let accent = NSColor.controlAccentColor
-            Self.withoutAnimation {
-                line.strokeColor = accent.cgColor
-                for fade in fades { fade.colors = [accent.withAlphaComponent(0.55).cgColor, accent.withAlphaComponent(0).cgColor] }
-            }
-        }
-    }
-
-    private func applyMotion() {
-        if reduceMotion {
-            glow.removeAnimation(forKey: Self.animationKey)
-        } else if !isPulsing {
-            let pulse = CABasicAnimation(keyPath: "opacity")
-            (pulse.fromValue, pulse.toValue) = (1, 0.45)
-            pulse.duration = 1.4
-            pulse.autoreverses = true
-            pulse.repeatCount = .infinity
-            pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            pulse.isRemovedOnCompletion = false
-            glow.add(pulse, forKey: Self.animationKey)
-        }
-    }
-
-    private static func withoutAnimation(_ change: () -> Void) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        change()
-        CATransaction.commit()
+        effectiveAppearance.performAsCurrentDrawingAppearance { drawing.apply(accent: NSColor.controlAccentColor.cgColor) }
     }
 }

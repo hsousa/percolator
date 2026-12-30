@@ -87,6 +87,7 @@ private struct PanelDetailControlsView: View {
             Image(systemName: symbol).font(BarSymbol.font).modifier(PanelBarControl())
         }
         .buttonStyle(.plain)
+        .modifier(PanelBarHover())
         .help(title)
         .accessibilityLabel(title)
         .accessibilityIdentifier(id)
@@ -122,6 +123,27 @@ struct PanelBarControl: ViewModifier {
     func body(content: Content) -> some View {
         let side = Self.side(geometry)
         content.frame(minWidth: side, minHeight: side).contentShape(.rect)
+    }
+}
+
+/// A bar control lights up under the pointer, as the system's toolbar buttons do: interactive glass alone doesn't on the Mac.
+/// Goes outside the button, so a menu's shows too.
+struct PanelBarHover: ViewModifier {
+    /// It has a fill of its own, which hides what is behind it.
+    var filled = false
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        let lit = hovering && isEnabled
+        content
+            .background(lit && !filled ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: .capsule)
+            .brightness(lit && filled ? 0.08 : 0)
+            .onHover { hovering = $0 }
+        #else
+        content
+        #endif
     }
 }
 
@@ -187,7 +209,7 @@ struct PanelDetailActionMenu: View {
         .accessibilityValue(failure ?? "")
         .accessibilityIdentifier(PanelIDs.moreDetail)
         if inBar {
-            menu.menuStyle(.button).buttonStyle(.plain).fixedSize()
+            menu.menuStyle(.button).buttonStyle(.plain).fixedSize().modifier(PanelBarHover())
         } else {
             menu
         }

@@ -155,6 +155,24 @@ import Testing
         await stand.close()
     }
 
+    /// #1689: the card slides out over the content. It once dropped behind it as it left, so it seemed to vanish.
+    @Test(arguments: [false, true]) func aLeavingCardStaysOverTheContent(board: Bool) async throws {
+        let stand = try await Stand(board ? Self.board(Self.detail) : Self.list(Self.detail), width: 500)
+        let content = Set(stand.views(NSScrollView.self).map(ObjectIdentifier.init))
+        stand.model.select(["a"])
+        await runMainLoop(for: 0.6)
+        let card = try #require(stand.views(NSScrollView.self).last { !content.contains(ObjectIdentifier($0)) })
+        #expect(stand.views(NSScrollView.self).last === card)
+        stand.model.select([])
+        await runMainLoop(for: 0.03)
+        let leaving = stand.views(NSScrollView.self)
+        #expect(leaving.contains { $0 === card }, "gone at once")
+        #expect(leaving.last === card, "behind the content")
+        await runMainLoop(for: 1)
+        #expect(!stand.views(NSScrollView.self).contains { $0 === card })
+        await stand.close()
+    }
+
     /// #1587: a title sits right under the bar whatever its text: Markdown that measured taller than it drew once pushed it down.
     @Test func aDetailsTitleStaysAtTheTopWhateverItsText() async throws {
         // Long list items of mixed words, plain, bold and in code chips: some line only just fits.

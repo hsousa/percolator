@@ -746,7 +746,8 @@ final class PanelTabUITests: PercolatorUITestCase {
         _ = try installPanel(tree: #"""
             {"panelAPI":1,"body":{"kind":"list","selection":"single","sections":[{"id":"s","rows":[
               {"id":"long","title":"Long issue","detail":{"kind":"detail","title":"Long issue","text":"\#(text)",
-                "actions":[{"title":"Archive","action":{"verb":"callback","id":"archive"}}]}},
+                "actions":[{"title":"Archive","action":{"verb":"callback","id":"archive"}},
+                           {"title":"Lock","symbol":"lock","disabled":true,"action":{"verb":"callback","id":"lock"}}]}},
               {"id":"reply","title":"Reply","detail":{"kind":"form","id":"f","fields":[{"kind":"text","id":"t","label":"Text"}],
                 "submit":{"title":"Send","action":{"verb":"callback","id":"send"}}}}]}]}}
             """#)
@@ -764,6 +765,19 @@ final class PanelTabUITests: PercolatorUITestCase {
         let action = element("panel-action-detail-0"), close = element("panel-detail-close")
         XCTAssertTrue(action.waitForExistence(timeout: 5), "the detail never showed: \(app.debugDescription)")
         XCTAssertTrue(action.isHittable, "the detail's action needs scrolling")
+        // The control under the pointer lights up, unless it is disabled.
+        let lock = element("panel-action-detail-1")
+        XCTAssertTrue(lock.waitForExistence(timeout: 5), "the disabled action isn't in the bar")
+        tabElement.hover()
+        let shades = try (shade(of: close), shade(of: lock))
+        lock.hover()
+        XCTAssertEqual(try shade(of: lock), shades.1, accuracy: 0.015, "a disabled control lit up")
+        close.hover()
+        XCTAssertGreaterThan(abs(try shade(of: close) - shades.0), 0.015, "Close didn't light up")
+        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        shot.name = "panel-detail-glass"
+        shot.lifetime = .keepAlways
+        add(shot)
         close.click()
         XCTAssertTrue(waitGone(close), "Close didn't close the detail")
         long.click()
@@ -792,6 +806,23 @@ final class PanelTabUITests: PercolatorUITestCase {
         XCTAssertTrue(discard.waitForExistence(timeout: 5), "Close didn't ask about the typed values")
         discard.click()
         XCTAssertTrue(waitGone(field), "Discard didn't close the form")
+    }
+
+    /// The mean brightness (0-1) of what `element` draws, half a second after the pointer moved.
+    private func shade(of element: XCUIElement) throws -> Double {
+        Thread.sleep(forTimeInterval: 0.5)
+        let shot = element.screenshot().image
+        let image = try XCTUnwrap(shot.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        var pixels = [UInt8](repeating: 0, count: image.width * image.height)
+        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(
+                data: bytes.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return true
+        }
+        XCTAssertTrue(drawn)
+        return pixels.reduce(0) { $0 + Double($1) } / Double(pixels.count) / 255
     }
 
     private func keepScreenshot(_ name: String) {

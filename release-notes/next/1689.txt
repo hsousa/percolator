@@ -1,0 +1,1 @@
+FIXED mac: A panel's detail card has a lighter glass surface, its buttons react to the pointer, and it slides out when it closes (#1689)

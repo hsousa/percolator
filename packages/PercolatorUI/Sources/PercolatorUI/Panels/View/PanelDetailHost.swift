@@ -81,16 +81,17 @@ struct PanelDetailHost<Content: View>: View {
             .frame(maxHeight: .infinity)
             // Clicks between its controls never reach the content behind.
             .background { Color.clear.contentShape(.rect).onTapGesture {} }
-            // A thick material, not glass: the bar is glass, which doesn't sample glass, and what is behind would tint it.
-            .background(.thickMaterial, in: shape)
             .clipShape(shape)
-            .overlay { shape.strokeBorder(.separator).allowsHitTesting(false) }
-            .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+            // The composer's and the palette's glass, under most of the pane's background: a selected row behind would tint it.
+            .background(.background.opacity(0.8), in: shape)
+            .glassEffect(.regular, in: shape)
             #if os(macOS)
             .background { PanelSecondClick { runPrimary(shown.id) }.frame(width: 0, height: 0).id(shown.id) }
             #endif
             .padding(inset)
             .transition(.move(edge: .trailing).combined(with: .opacity))
+            // Without it the leaving card drops behind the content, and seems to vanish.
+            .zIndex(1)
     }
 }
 

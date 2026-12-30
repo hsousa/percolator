@@ -467,7 +467,10 @@ struct PanelActionButton: View {
     var inBar = false
     let runner: PanelActionRunner
 
-    var body: some View {
+    // Outside everything, so the bar's hover knows it too.
+    var body: some View { button.disabled(action.disabled == true) }
+
+    @ViewBuilder private var button: some View {
         let key = key ?? id
         let busy = runner.model.isBusy(key)
         let failure = busy ? nil : runner.model.actFailure(key)
@@ -487,16 +490,16 @@ struct PanelActionButton: View {
             }
             .modifier(PanelBarLabel(inBar: inBar, iconOnly: iconOnly, filled: action.style == .primary))
         }
-        .disabled(action.disabled == true)
         .allowsHitTesting(!busy)
         .help(failure.map { PanelText.actFailed(label, $0) } ?? label)
         .accessibilityLabel(label)
         .accessibilityValue(failure.map { PanelText.actFailed(label, $0) } ?? "")
         .accessibilityIdentifier(id)
         if action.style == .primary {
-            button.buttonStyle(.borderedProminent).buttonBorderShape(inBar ? .capsule : .automatic)
+            let filled = button.buttonStyle(.borderedProminent).buttonBorderShape(inBar ? .capsule : .automatic)
+            if inBar { filled.modifier(PanelBarHover(filled: true)) } else { filled }
         } else if inBar {
-            button.buttonStyle(.plain)
+            button.buttonStyle(.plain).modifier(PanelBarHover())
         } else {
             button
         }

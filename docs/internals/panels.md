@@ -546,8 +546,9 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   iPad 700; `splitListWidth`: 40%, 320-480). From `detailSplitMinWidth` (Mac 720) a board has a card floating at its trailing side (`trailingDetailWidth`: 60% up to 840). Narrower: a card covering all but
   `floatingDetailInset` on the Mac, a sheet on touch. A wide list with any detail in it always keeps the split
   (`keepsDetailRoom`), with words in place of the detail (`panel-detail-placeholder`); else it has the whole pane. Covered content is hidden from VoiceOver.
-- The floating card is a thick material, not glass: its bar is glass, which doesn't sample glass, and a selected row behind
-  would tint it. The second click of the double-click that opened it is the row's (`PanelSecondClick`).
+- The floating card is regular glass, as the composer and the palette, under most of the pane's background (a selected row
+  behind would tint it), and stays above the content while it leaves (`zIndex`).
+  Its bar's controls light up under the Mac's pointer (`PanelBarHover`). The second click of the double-click that opened it is the row's (`PanelSecondClick`).
 - Closing (#1660, #1587), one way for all: `PanelActionRunner.closeDetail`, from Close, Esc, a click on the content's empty
   space or a swipe on the sheet; it clears the selection and gives the keys to the list or board. `PanelTabModel.detailClosing` decides: a form
   with typed values asks first (Discard, Keep Editing), one whose submit runs stays. Esc in another form's field (a list

@@ -199,7 +199,12 @@ public struct PanelSettingsDetail: View {
             }
         }
         PanelSettingsForm(info: info, model: model, store: store, editable: editable, run: run)
-        if !inProject { lastRun(info) }
+        if !inProject {
+            PanelImageHostsSection(hosts: info.imageHosts ?? [], editable: editable) { host in
+                run("") { [model] in try await model.removeImageHost(info.name, host) }
+            }
+            lastRun(info)
+        }
     }
 
     /// What the panel is, where it came from and where it lives (Reveal in Finder on This Mac, else Copy Path), with what
@@ -320,6 +325,34 @@ public struct PanelSettingsDetail: View {
         case .bundled?: return loc("\(source), replaces the bundled one")
         case .host?: return loc("\(source), replaces This Mac's")
         default: return source
+        }
+    }
+}
+
+/// The hosts whose images the person let the panel's details load (#1663, ADR 0071), each with Remove; nothing without any.
+struct PanelImageHostsSection: View {
+    let hosts: [String]
+    let editable: Bool
+    let remove: (String) -> Void
+
+    var body: some View {
+        if !hosts.isEmpty {
+            Section {
+                ForEach(hosts, id: \.self) { host in
+                    LabeledContent {
+                        Button(loc("Remove")) { remove(host) }
+                            .disabled(!editable)
+                            .accessibilityLabel(loc("Remove \(host)"))
+                            .accessibilityIdentifier("panel-settings-image-host-remove-\(host)")
+                    } label: {
+                        Text(verbatim: host).accessibilityIdentifier("panel-settings-image-host-\(host)")
+                    }
+                }
+            } header: {
+                Text(loc("Images"))
+            } footer: {
+                Text(loc("Images from these hosts load in this panel. A host you remove asks again."))
+            }
         }
     }
 }

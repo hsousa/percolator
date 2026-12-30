@@ -30,6 +30,8 @@ public protocol PanelTabSource: AnyObject {
     func actInPanel(session: SessionID, tab: PanelTabID, input: PanelUserInput, key: String?) async throws -> PanelActed
     func trustPanel(session: SessionID, panel: String, hash: String) async throws
     func refreshPanel(session: SessionID, tab: PanelTabID) async throws
+    func panelImage(session: SessionID, tab: PanelTabID, url: String) async throws -> PanelImage
+    func setPanelImageHost(session: SessionID, tab: PanelTabID, host: String, allowed: Bool) async throws
 }
 
 extension DaemonStore: PanelTabSource {
@@ -112,6 +114,8 @@ public final class PanelTabModel {
     public private(set) var view: PanelView? { didSet { syncLoading() } }
     /// The view's `customization`, apart: the tab's menu reads it without waking on every view (#1430).
     public private(set) var customization: PanelCustomization?
+    /// The view's `imageHosts`, apart: images don't wake on every view (#1663).
+    public private(set) var imageHosts: [String]?
     public private(set) var phase: Phase = .loading { didSet { syncLoading() } }
     public private(set) var selection: Set<String> = []
     /// The last failed act or state change, until dismissed or the next one.
@@ -156,6 +160,15 @@ public final class PanelTabModel {
     @ObservationIgnored var submitsAnswered: [PanelFormKey: Date?] = [:]
     /// The form whose field has keyboard focus (set by the view): list keys leave typing alone.
     @ObservationIgnored public var editingForm: PanelFormKey?
+
+    /// Remote images shown, by address (`PanelTabModel+Images`).
+    @ObservationIgnored var images: [URL: PanelImageEntry] = [:]
+    @ObservationIgnored var imageUses = 0
+    @ObservationIgnored var imageAsks = 0
+    /// Image requests not answered yet.
+    @ObservationIgnored var imageLoads = 0
+    /// Hosts whose Always Load click isn't answered yet.
+    var allowingImageHosts: Set<String> = []
 
     @ObservationIgnored let source: any PanelTabSource
     @ObservationIgnored private let clock: any Clock<Duration>
@@ -306,6 +319,7 @@ public final class PanelTabModel {
                 guard generation != seen else { continue }
                 seen = generation
                 self.ask()
+                self.retryWaitingImages()
             }
         }
     }
@@ -358,6 +372,10 @@ public final class PanelTabModel {
         if view.updatedAt != previous { detailsGained = Self.detailsGained(by: view.tree, since: tree) }
         self.view = view
         if customization != view.customization { customization = view.customization }
+        if imageHosts != view.imageHosts {
+            imageHosts = view.imageHosts
+            imageHostsChanged()
+        }
         if unanswered { unanswered = false }
         if phase != .live { phase = .live }
         let runEnded = runSeen && !view.running
@@ -365,6 +383,7 @@ public final class PanelTabModel {
         followOwnRun(view)
         guard view.updatedAt != previous || runEnded else { return }
         viewSettles += 1
+        retryWaitingImages()
         selection = liftingHiddenSelection(selection.intersection(selectableIDs))
         for id in checks.keys where !checksInFlight.contains(id) { checks[id] = nil }
         settleMoves()

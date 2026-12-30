@@ -146,6 +146,50 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    @Test func theSheetListsTheHostsWhoseImagesLoadAndTakesOneBack() async throws {
+        let session = session()
+        let listed = panel(.host)
+        let (store, link) = await connected(session) { request in
+            switch request {
+            case .panelList: return .panels([listed])
+            case .panelView(let target):
+                var view = PanelView(sessionID: target.sessionID, tabID: target.tabID)
+                view.imageHosts = ["a.example", "b.example"]
+                return .panelView(view)
+            case .panelSetImageHost(let params) where params.host == "b.example":
+                return .failure(ProtocolError(code: .internalError, message: "no"))
+            default: return .accepted
+            }
+        }
+        let sheet = try #require(PanelSettingsSheetModel(store: store, key: key(session)))
+        await sheet.load()
+        #expect(sheet.imageHosts == ["a.example", "b.example"])
+        try await sheet.removeImageHost("a.example")
+        await #expect(throws: ProtocolError.self) { try await sheet.removeImageHost("b.example") }
+        #expect(sheet.imageHosts == ["b.example"])
+        #expect(link.intents.contains(.panelSetImageHost(
+            PanelImageHostParams(sessionID: session.id, tabID: key(session).tab, host: "a.example", allowed: false))))
+        await store.stop()
+    }
+
+    @Test(arguments: [true, false]) func aPageTakesBackAHostInItsScope(ofProject: Bool) async throws {
+        let (store, link) = await connected(session()) { request in
+            switch request {
+            case .panelCatalog: .panels([])
+            case .panelSetImageHost(let params) where params.host == "kept.example": .failure(ProtocolError(code: .internalError, message: "no"))
+            default: .accepted
+            }
+        }
+        let model = PanelSettingsModel(store: store, scope: ofProject ? .project(project) : .host)
+        try await model.removeImageHost("prs", "a.example")
+        #expect(link.intents.contains(.panelSetImageHost(
+            PanelImageHostParams(panel: "prs", projectID: ofProject ? project : nil, host: "a.example", allowed: false))))
+        #expect(model.panels == [], "listed again")
+        await #expect(throws: ProtocolError.self) { try await model.removeImageHost("prs", "kept.example") }
+        #expect(link.intents.count { if case .panelCatalog = $0 { true } else { false } } == (ofProject ? 4 : 2), "listed again after a refusal too")
+        await store.stop()
+    }
+
     @Test func aPanelOrTabThatIsGoneSaysSo() async throws {
         let session = session()
         let (store, _) = await connected(session) { request in

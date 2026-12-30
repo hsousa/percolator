@@ -147,6 +147,7 @@ actor PanelService {
     private(set) var stopped = false
     /// Each `panel.check` program in flight, for `stop()` to end (#1426).
     var checks: [UUID: OutsideRun] = [:]
+    var images: PanelImages
     /// The Mac apps that draw `panel.check` pictures (#1427, ADR 0052); `DaemonServer` adds and removes them.
     nonisolated let renderers: PanelRenderers
     private let log = Logger(subsystem: "dev.percolator.daemon", category: "panels")
@@ -155,8 +156,10 @@ actor PanelService {
         store: StateStore, catalog: PanelCatalog, origins: URL, runner: PanelRunner, hostID: HostID,
         watching: any FileWatching = FSEventsWatching(latency: 0.2, youthRescans: nil), now: @escaping @Sendable () -> Date = Date.init,
         clock: any Clock<Duration> = ContinuousClock(), coalesce: Duration = PanelRefreshScheduler.defaultCoalesce,
-        renderers: PanelRenderers? = nil, trash: @escaping @Sendable (URL) throws -> Void = PanelCustomizer.moveToTrash
+        renderers: PanelRenderers? = nil, trash: @escaping @Sendable (URL) throws -> Void = PanelCustomizer.moveToTrash,
+        imageHosts: PanelImageHosts? = nil, imageFetcher: PanelImageFetcher = PanelImageFetcher()
     ) {
+        images = PanelImages(hosts: imageHosts ?? PanelImageHosts(database: nil, host: hostID), fetcher: imageFetcher)
         self.renderers = renderers ?? PanelRenderers(clock: clock)
         self.store = store
         self.catalog = catalog
@@ -447,7 +450,8 @@ actor PanelService {
         entries[target.tabID]?.workItemsGiven.reset()
         entries[target.tabID]?.declared = manifest
         setRefresh(target.tabID, panel: definition.name, scope: scope, spec: manifest.refresh, checkout: checkout)
-        await update(target.tabID) { $0.approval = nil; $0.running = true }
+        let imageHosts = images.hosts.hosts(of: PanelImageKey(scope: scope, panel: definition.name))
+        await update(target.tabID) { $0.approval = nil; $0.running = true; $0.imageHosts = imageHosts }
         // Read after `setRefresh`: a change from here on reruns the tab.
         let context = await context(manifest: manifest, session: session, project: project, checkout: checkout)
         if manifest.refresh.on.contains(.sessions) {
@@ -536,6 +540,16 @@ actor PanelService {
         if entry.view != before { await store.publishNotice(.panelView(entry.view)) }
     }
 
+    /// The panel the tab runs, as its images are kept; with a `url`, only while its last good tree draws Markdown.
+    func imagePanel(of tab: PanelTabID, drawing url: String? = nil) -> PanelImageKey? {
+        guard let entry = entries[tab], let panel = entry.panel,
+              url.map({ url in entry.view.tree.map { PanelTreeCheck.carries(.link(url: url), in: $0) } ?? false }) ?? true else { return nil }
+        return PanelImageKey(scope: entry.scope, panel: panel)
+    }
+
+    func publishImageHosts(of key: PanelImageKey) async {
+        for tab in entries.keys where imagePanel(of: tab) == key { await update(tab) { $0.imageHosts = images.hosts.hosts(of: key) } }
+    }
     /// The tab is gone (closed, its session archived or removed): its entry and the watches only it needed go.
     private func forget(_ tab: PanelTabID, generation: Int) {
         guard entries[tab]?.generation == generation else { return }
@@ -890,20 +904,6 @@ actor PanelService {
         for (tab, entry) in entries where entry.projectID == project && entry.refresh?.on.contains(.sessions) == true {
             if entries[tab]?.sessionsGiven.changed(id, to: session) == true { scheduler.trigger(tab, cause: .events([.sessions])) }
         }
-    }
-
-    /// A run's `context`: where it runs, plus the state its manifest's `context` declares (#1479).
-    /// `session` may have been read a while ago: its tabs are read again here.
-    func context(manifest: PanelManifest, session: Session?, project: Project?, checkout: URL) async -> PanelContext {
-        var context = PanelContext(host: hostID, project: project, session: session, checkout: checkout, branch: session.flatMap(Self.branch(of:)))
-        let fields = manifest.contextFields
-        if fields.contains(.sessions), let project { context.sessions = await store.sessions(in: project.id) }
-        if fields.contains(.workItems) { context.workItems = await store.sessionsOnWorkItems }
-        if fields.contains(.tabs), let session {
-            context.tabs = true
-            context.session = await store.session(session.id) ?? session
-        }
-        return context
     }
 
     /// Starts following `session` (its tab runs): its next upsert is compared with what it is now.

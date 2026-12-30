@@ -50,6 +50,9 @@ extension PanelService {
         if fields["kind"] == .string(Self.choicesEvent) {
             return try await checkChoices(params, event: event, definition: definition, manifest: manifest, project: project, context: context)
         }
+        if fields["kind"] == .string(Self.imageEvent) {
+            return try await checkImage(params, event: event, definition: definition, manifest: manifest, project: project, context: context)
+        }
         let runner = runner
         let started = Self.instant(clock)
         let scope = PanelScope(definition, in: project.id)

@@ -110,6 +110,18 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   its view and unused watches; daemon stop waits for every program to go and refuses new runs. Views are memory-only: after a
   restart a tab runs again on its next `panel.view`.
 
+### Remote images (#1663, ADR 0071)
+- `panel.image{sessionID,tabID,url}` (`PanelService+Images`): only while the tab's last good tree draws Markdown, else `panelActionGone`.
+  Order: address (`PanelImageAddress.host(of:)`), the person's permission (`PanelImageHosts`, `EntityTable.panelImageHost`, key `PanelImageKey` =
+  scope + panel), cache (64 MB LRU, memory), then one shared fetch per address behind `LookupSlots`. Checked again after each wait and after the fetch: a host taken back answers `notAllowed`, and its loads are cancelled.
+- `PanelImageFetcher`: ephemeral session, https, `AddressPolicy.reach` on the address and each redirect (3 at most), size and time caps, the type
+  by the bytes; `PanelImagePicture` shrinks stills to `PanelImage.longEdge` (2048 x 2048 pixels in any shape, 8192 px at most, so long screenshots stay readable) and sends a GIF as is up to 8 MiB, else its first frame.
+- `images: true` in `panel.json`: before a fetch the program runs with `event` `{kind: "image", url}` outside the tab (no view, verb or last run) and
+  prints `{"panelAPI":1,"image":{"url"?,"headers"?}}` (`PanelImageAnswer`). The headers go to that address's host only, are gone for good after a redirect to
+  another, and are never logged, stored or sent to a client.
+- `panel.setImageHost` (person only) by tab, or by panel and scope from Settings; the panel's tabs get a `panel.view` with the new `imageHosts`.
+  `panel.catalog` fills `PanelInfo.imageHosts`; `panel.list`, which tools may ask, doesn't, and a tool's `panel.view` answer is sent without them (`DaemonServer.asSeen`).
+
 ## Props (#1486, ADR 0055)
 
 - `props.<name>` = a descriptor `{default, ask, kind, label, help, options}` or, any value but an object, shorthand for a
@@ -586,13 +598,21 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   paragraph stays, `--`, `...` and quotes stay as written (a bare URL would break). A redrawn text keeps the previous
   blocks until it is parsed (`PanelMarkdownPrevious`): no skeleton, no lost scroll position.
 - `markdown: true` (253, #1659) draws the paragraph with `PanelMarkdown` (it wins over `monospaced`; ignored in a list
-  header, which has no paragraph). The text is other people's: raw HTML is text, a remote image is its alt text and host
-  linked to it, never fetched (ADR 0007). A text cut anywhere draws: an open code block ends at the end, half a table is
+  header, which has no paragraph). The text is other people's: raw HTML is text but for `<img>`, remote images are below. A text cut anywhere draws: an open code block ends at the end, half a table is
   a table or its source. An older app shows the source.
 - A link click is `panel.act` `link(url)`, never the system's open: web addresses only (the client sends no other, the
   daemon refuses it), only while the last good tree has a detail with Markdown text (its own or an entry's), and then exactly the panel's own
   `open.url` (its capability, a browser tab behind the agent gate). The daemon has no Markdown parser, so it doesn't check that the
   text holds that link; `panel.act` is person only. On the Mac a hovered link's address shows in the detail's bubble.
+- Remote images (259, #1663, ADR 0071): the parser makes each http(s) image and `<img>` (`HTMLImageTag`: `src`, `alt`, `width`, `height`)
+  a `.remoteImage` block at its paragraph's indent; in a heading, table or emphasis it stays a link. `PanelRemoteImage` draws it when
+  the view has `imageHosts` (nil = older daemon: links). `PanelTabModel+Images` holds one `PanelImageEntry` per address: asked once a view
+  shows it (`onScrollVisibilityChange`), kept across refreshes, 48 MB of data at most (what is on screen stays), 4 asked
+  at a time (`maxImageLoads`; one scrolled past before its turn isn't asked), asked again on a new link when the old one dropped it, and with
+  the next run's view after `panelActionGone` (a restarted daemon has no tree yet). Decoded pictures: `PanelImagePictures` (96 MB). States: box with Always Load, spinner, Try Again or the
+  reason; the loaded picture never larger than its pixels, `PanelImageSize`; the box takes the room the tag or an earlier picture says.
+  A click opens `ImageViewerSheet`, or follows the link the image is. A GIF loops while seen (`PanelImagePlayer`), with Play/Pause instead
+  under Reduce Motion or with animated images off. Pictures (`panel_check`) have no allowed host. Ids `panel-image[-place|-retry|-play]-<url>`, `panel-image-allow-<host>`.
 - `sections` (255, #1661) under the paragraph, for anything a detail lists: comments, reviews, steps. A section: title (`.headline`),
   `note` (secondary, plain), then a bordered card per entry: icon, title and absolute date on a line, badges, and its text drawn as the
   detail's (`PanelParagraph`: Markdown, monospaced or plain). An entry has no actions. Section ids unique in the detail, entry ids in the section: a repeat fails the run (`PanelTreeCheck.firstRepeatedDetailId`). Past 30 entries a section is lazy (`perf.md`). A list header draws none; an older app leaves them out.

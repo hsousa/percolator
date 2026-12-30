@@ -74,6 +74,21 @@ enum AddressPolicy {
         await resolvesPublic(host, limiter: sharedLimiter, resolve: resolveAll)
     }
 
+    /// What a host's resolution says about reaching it.
+    enum Reach: Sendable, Equatable {
+        /// At least one address, every one public.
+        case isPublic
+        /// An address that isn't public, or a name that can't be a host.
+        case refused
+        /// No answer (offline, unknown name, too many lookups, cancelled): it may be another one later.
+        case unresolved
+    }
+
+    /// `resolvesPublic`, telling a refused host from one that didn't resolve.
+    static func reach(_ host: String) async -> Reach {
+        await reach(host, limiter: sharedLimiter, resolve: resolveAll)
+    }
+
     /// At most this many blocking lookups run on GCD at once (abandoned ones included); more are refused (false).
     static let maxConcurrentLookups = 8
     static let sharedLimiter = LookupLimiter(limit: maxConcurrentLookups)
@@ -100,25 +115,30 @@ enum AddressPolicy {
     static func resolvesPublic(
         _ host: String, limiter: LookupLimiter = sharedLimiter, resolve: @escaping @Sendable (String) -> [Address]?
     ) async -> Bool {
+        await reach(host, limiter: limiter, resolve: resolve) == .isPublic
+    }
+
+    static func reach(_ host: String, limiter: LookupLimiter, resolve: @escaping @Sendable (String) -> [Address]?) async -> Reach {
         let name = unbracketed(host)
         // getaddrinfo would send anything else to DNS; refuse what cannot be a hostname or literal.
-        guard !name.isEmpty, name.utf8.allSatisfy(isHostByte) else { return false }
+        guard !name.isEmpty, name.utf8.allSatisfy(isHostByte) else { return .refused }
         let gate = ResolveGate()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 if gate.install(continuation) { return }  // cancelled before start: already resumed
                 guard limiter.acquire() else {
-                    gate.complete(false)
+                    gate.complete(.unresolved)
                     return
                 }
                 DispatchQueue.global(qos: .utility).async {
                     let addresses = resolve(name)
                     limiter.release()
-                    gate.complete(addresses.map { !$0.isEmpty && $0.allSatisfy(isPublic) } ?? false)
+                    let found = addresses ?? []
+                    gate.complete(found.isEmpty ? .unresolved : found.allSatisfy(isPublic) ? .isPublic : .refused)
                 }
             }
         } onCancel: {
-            gate.complete(false)
+            gate.complete(.unresolved)
         }
     }
 
@@ -126,15 +146,15 @@ enum AddressPolicy {
     private final class ResolveGate: Sendable {
         private enum State {
             case idle
-            case waiting(CheckedContinuation<Bool, Never>)
-            case done(Bool)
+            case waiting(CheckedContinuation<Reach, Never>)
+            case done(Reach)
         }
 
         private let state = Mutex<State>(.idle)
 
         /// True when the gate was already done (the continuation is resumed here); the caller must then not start work.
-        func install(_ continuation: CheckedContinuation<Bool, Never>) -> Bool {
-            let early: Bool? = state.withLock { current in
+        func install(_ continuation: CheckedContinuation<Reach, Never>) -> Bool {
+            let early: Reach? = state.withLock { current in
                 if case .done(let value) = current { return value }
                 current = .waiting(continuation)
                 return nil
@@ -144,8 +164,8 @@ enum AddressPolicy {
             return true
         }
 
-        func complete(_ value: Bool) {
-            let waiting: CheckedContinuation<Bool, Never>? = state.withLock { current in
+        func complete(_ value: Reach) {
+            let waiting: CheckedContinuation<Reach, Never>? = state.withLock { current in
                 switch current {
                 case .done: return nil
                 case .idle:

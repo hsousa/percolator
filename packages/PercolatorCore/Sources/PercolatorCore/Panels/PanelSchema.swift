@@ -78,6 +78,9 @@ enum PanelSchema {
                     ],
                     "The verbs the panel's buttons may run: a click on any other is refused. [] declares none; the program itself isn't limited.",
                     maxItems: 32),
+                "images": boolean(
+                    "true: before fetching a picture its Markdown names, Percolator runs the program with an image event, and it may answer "
+                        + "another address and request headers. Without it pictures are fetched as written."),
                 "context": list(
                     enumeration(
                         PanelContextField.allCases.map(\.rawValue),

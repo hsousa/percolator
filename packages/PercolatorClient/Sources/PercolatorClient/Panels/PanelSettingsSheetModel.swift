@@ -20,6 +20,8 @@ public final class PanelSettingsSheetModel: Identifiable {
     /// The panel's name.
     public let panel: String
     public private(set) var phase: Phase = .loading
+    /// The hosts whose images load in the panel (#1663); empty also when the tab's view couldn't be read.
+    public private(set) var imageHosts: [String] = []
     @ObservationIgnored private let project: ProjectID
 
     /// Nil when the tab or its session is gone.
@@ -44,8 +46,21 @@ public final class PanelSettingsSheetModel: Identifiable {
             }
             let scope: PanelSettingsPresentation.Scope = info.source == .project ? .project(project) : .hostPanel(in: project)
             phase = .loaded(info, PanelSettingsModel(store: store, scope: scope, listsHostPanels: false, session: key.session))
+            await loadImageHosts()
         } catch {
             phase = .failed(error)
         }
+    }
+
+    /// `panel.list` leaves the hosts out (a tool may ask it): the tab's view has them.
+    private func loadImageHosts() async {
+        guard let view = try? await store.panelView(session: key.session, tab: key.tab) else { return }
+        imageHosts = view.imageHosts ?? []
+    }
+
+    /// Takes back `host`'s images in the tab's panel.
+    public func removeImageHost(_ host: String) async throws {
+        try await store.setPanelImageHost(session: key.session, tab: key.tab, host: host, allowed: false)
+        imageHosts.removeAll { $0 == host }
     }
 }

@@ -112,6 +112,8 @@ public struct ProtocolFeature: Hashable, Sendable {
         ProtocolFeature(method: "browser.setKeepAwake", since: ProtocolVersion.browserSleep),
         ProtocolFeature(method: "browser.sleepPicture", since: ProtocolVersion.browserSleep),
         ProtocolFeature(method: "browser.find", since: ProtocolVersion.browserFind),
+        ProtocolFeature(method: "panel.image", since: ProtocolVersion.panelImages),
+        ProtocolFeature(method: "panel.setImageHost", since: ProtocolVersion.panelImages),
     ]
 
     /// Whether a peer speaking `peerVersion` knows `method`: true for any method without an entry in `table`.

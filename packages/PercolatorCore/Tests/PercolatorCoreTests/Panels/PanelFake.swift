@@ -6,7 +6,8 @@ import PercolatorProtocol
 /// (stdin, `PERCOLATOR_*` environment, working directory, a run count) in `$PANEL_TEST_DIR`, then behaves as files
 /// there say: `stderr` goes to standard error, `hang` makes it sleep until killed (`hang-refresh`: only a `refresh` run), `big` prints 2 MB, `out.json` is
 /// printed, `status` is the exit status. A `callback` or `detail` run (#1424) appends its stdin to `seen.all`, waits while
-/// `gate` exists, then exits with `callback-status` when there is one, else prints `callback.json` when there is one.
+/// `gate` exists, then exits with `callback-status` when there is one, else prints `callback.json` when there is one. An
+/// `image` run (#1663) prints `image.json` when there is one.
 enum PanelFake {
     static let script = #"""
     #!/bin/sh
@@ -21,6 +22,7 @@ enum PanelFake {
     else
       cat "$t/seen.json" >> "$t/seen.all"; echo >> "$t/seen.all"
     fi
+    if grep -q '"kind":"image"' "$t/seen.json" && [ -f "$t/image.json" ]; then cat "$t/image.json"; exit 0; fi
     env | grep '^PERCOLATOR_' | LC_ALL=C sort > "$t/seen.env"
     pwd -P > "$t/seen.cwd"
     echo run >> "$t/runs"

@@ -81,6 +81,10 @@ extension DaemonDatabase {
             if try db.tableExists(EntityTable.device.rawValue) {
                 try db.execute(sql: "DELETE FROM device")
             }
+            // A host removed from a panel since the backup must not be allowed again (#1663).
+            if try db.tableExists(EntityTable.panelImageHost.rawValue) {
+                try db.execute(sql: "DELETE FROM panelImageHost")
+            }
             if try db.tableExists(EntityTable.rememberedProject.rawValue) {
                 try db.execute(sql: "DELETE FROM rememberedProject WHERE NOT json_valid(CAST(json AS TEXT))")
                 try db.execute(sql: """

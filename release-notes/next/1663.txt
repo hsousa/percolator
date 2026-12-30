@@ -1,0 +1,1 @@
+NEW: Panels show the images in an issue's text and comments, such as screenshots, once you allow the site they come from. (#1663)

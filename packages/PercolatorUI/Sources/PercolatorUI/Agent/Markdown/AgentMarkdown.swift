@@ -14,6 +14,8 @@ enum AgentMarkdownBlock: Equatable, Sendable {
     case rule
     /// A paragraph that is only an image in the file-image scheme (`TranscriptFileLinks.scheme`).
     case image(path: String?, caption: String?)
+    /// An http(s) image of a panel's text (`Style.verbatim` only, ADR 0071).
+    case remoteImage(MarkdownRemoteImage)
 }
 
 /// One row of a prose block, drawn as one `Text` (ADR 0010): a run of headings and paragraphs at one indent (a
@@ -132,14 +134,14 @@ enum AgentMarkdown {
         /// Agent text: a line break in a paragraph is a space, `--` and quotes become typographic.
         case prose
         /// A panel's text (#1659), as issue trackers draw it: a line break stays, punctuation stays as written (a bare URL
-        /// or a flag keeps its `--`).
+        /// or a flag keeps its `--`); remote images and `<img>` tags are blocks (#1663).
         case verbatim
     }
 
     /// Text nested too deep to parse (`MarkdownNesting`) is one plain paragraph.
     static func parse(_ text: String, imageScheme: String?, style: Style = .prose) -> [AgentMarkdownBlock] {
         MarkdownNesting.parse(text) {
-            var builder = Builder(imageScheme: imageScheme, softBreak: style == .verbatim ? "\n" : " ")
+            var builder = Builder(imageScheme: imageScheme, softBreak: style == .verbatim ? "\n" : " ", remoteImages: style == .verbatim)
             let document = Document(parsing: text, options: style == .verbatim ? [.disableSmartOpts] : [])
             for child in document.children { builder.block(child, depth: 0, at: Place()) }
             builder.flush()
@@ -148,10 +150,10 @@ enum AgentMarkdown {
     }
 
     /// Inline markup as attributes SwiftUI `Text` draws: emphasis and strikethrough as presentation intents, links as
-    /// links, code spans per `codeSpans`.
+    /// links, code spans per `codeSpans`. `imgTags`: an `<img>` tag of a remote image reads as a Markdown one, not as its text.
     static func appendInline(
         _ markup: any Markup, intent: InlinePresentationIntent = [], link: URL? = nil, codeSpans: CodeSpans, softBreak: String = " ",
-        to text: inout AttributedString
+        imgTags: Bool = false, to text: inout AttributedString
     ) {
         func run(_ string: String, _ intent: InlinePresentationIntent, code: Bool = false) {
             var run = AttributedString(string)
@@ -179,7 +181,15 @@ enum AgentMarkdown {
             }
         case is SoftBreak: run(softBreak, intent)
         case is LineBreak: run("\n", intent)
-        case let html as InlineHTML: run(html.rawHTML, intent)
+        case let html as InlineHTML:
+            if imgTags, var image = MarkdownRemoteImage.images(in: html)?.first {
+                image.link = link
+                var label = image.text
+                if !intent.isEmpty { label.inlinePresentationIntent = intent }
+                text += label
+            } else {
+                run(html.rawHTML, intent)
+            }
         default:
             var intent = intent
             var link = link
@@ -198,7 +208,7 @@ enum AgentMarkdown {
             default: break  // any other image shows its alt text (its children); one inside a link keeps that link
             }
             for child in markup.children {
-                appendInline(child, intent: intent, link: link, codeSpans: codeSpans, softBreak: softBreak, to: &text)
+                appendInline(child, intent: intent, link: link, codeSpans: codeSpans, softBreak: softBreak, imgTags: imgTags, to: &text)
             }
             if let remoteHost, let image = markup as? Markdown.Image {
                 var label = AttributedString(image.plainText.allSatisfy(\.isWhitespace) ? remoteHost : " (\(remoteHost))")
@@ -253,6 +263,7 @@ enum AgentMarkdown {
     private struct Builder {
         let imageScheme: String?
         let softBreak: String
+        let remoteImages: Bool
         var out: [AgentMarkdownBlock] = []
         var rows: [ProseRow] = []
 
@@ -312,13 +323,13 @@ enum AgentMarkdown {
                 out.append(.code(code.code.hasSuffix("\n") ? String(code.code.dropLast()) : code.code, language: language))
             case let table as Markdown.Table:
                 flush()
-                out.append(.table(MarkdownTableModel(table)))
+                out.append(.table(MarkdownTableModel(table, imgTags: remoteImages)))
             case is ThematicBreak:
                 flush()
                 out.append(.rule)
             case let html as HTMLBlock:
                 let raw = html.rawHTML.hasSuffix("\n") ? String(html.rawHTML.dropLast()) : html.rawHTML
-                add(AttributedString(raw), at: place)
+                if remoteImages { self.html(raw, at: place) } else { add(AttributedString(raw), at: place) }
             default:
                 for child in markup.children { block(child, depth: depth, at: place) }
             }
@@ -343,38 +354,97 @@ enum AgentMarkdown {
             }
             var children = Array(item.children)
             var line = AttributedString()
+            var after: [Segment] = []
             if let paragraph = children.first as? Paragraph {
-                line = inline(paragraph.children)
+                if remoteImages {
+                    after = segments(paragraph)
+                    if case .text(let text)? = after.first {
+                        line = text
+                        after.removeFirst()
+                    }
+                } else {
+                    line = inline(paragraph.children)
+                }
                 children.removeFirst()
             }
             add(line, at: place, marker: shown, column: column, gap: gap)
+            for segment in after { self.add(segment, at: place.nested(column)) }
             for child in children { block(child, depth: depth + 1, at: place.nested(column)) }
         }
 
-        /// A paragraph; each file image in it is an `.image` block, the text around it prose (cmark makes consecutive
-        /// image lines one paragraph).
-        mutating func paragraph(_ paragraph: Paragraph, at place: Place) {
-            var segment = AttributedString()
-            for child in paragraph.children {
-                if let image = fileImage(child) {
-                    addSegment(segment, at: place)
-                    segment = AttributedString()
-                    flush()
-                    out.append(image)
-                } else {
-                    AgentMarkdown.appendInline(child, codeSpans: .chip, softBreak: softBreak, to: &segment)
-                }
-            }
-            addSegment(segment, at: place)
+        /// A piece of a paragraph: its images are blocks, the text around them prose (cmark makes consecutive image lines
+        /// one paragraph).
+        enum Segment {
+            case text(AttributedString)
+            case image(AgentMarkdownBlock)
         }
 
-        /// Text of a paragraph up to or after a file image, without the spaces and breaks next to the image.
-        private mutating func addSegment(_ segment: AttributedString, at place: Place) {
+        mutating func paragraph(_ paragraph: Paragraph, at place: Place) {
+            for segment in segments(paragraph) { add(segment, at: place) }
+        }
+
+        mutating func add(_ segment: Segment, at place: Place) {
+            switch segment {
+            case .text(let text): add(text, at: place)
+            case .image(.remoteImage(let image)): add(image, at: place)
+            case .image(let block):
+                flush()
+                out.append(block)
+            }
+        }
+
+        private mutating func add(_ image: MarkdownRemoteImage, at place: Place) {
+            var image = image
+            image.leading = place.leading
+            image.quoteBar = place.quoteBar
+            flush()
+            out.append(.remoteImage(image))
+        }
+
+        func segments(_ paragraph: Paragraph) -> [Segment] {
+            var segments: [Segment] = []
+            var text = AttributedString()
+            for child in paragraph.children {
+                let images = fileImage(child).map { [$0] } ?? (remoteImages ? MarkdownRemoteImage.images(in: child)?.map { .remoteImage($0) } : nil)
+                if let images {
+                    // Without the spaces and breaks next to the image.
+                    if let text = trimmed(text) { segments.append(.text(text)) }
+                    text = AttributedString()
+                    segments += images.map { .image($0) }
+                } else {
+                    AgentMarkdown.appendInline(child, codeSpans: .chip, softBreak: softBreak, imgTags: remoteImages, to: &text)
+                }
+            }
+            if let text = trimmed(text) { segments.append(.text(text)) }
+            return segments
+        }
+
+        private func trimmed(_ text: AttributedString) -> AttributedString? {
             // A code span's no-break-space padding is part of its chip, not space to trim.
             func kept(_ character: Character) -> Bool { !character.isWhitespace || String(character) == AgentMarkdown.chipPad }
-            let chars = segment.characters
-            guard let first = chars.firstIndex(where: kept), let last = chars.lastIndex(where: kept) else { return }
-            add(AttributedString(segment[first ... last]), at: place)
+            let chars = text.characters
+            guard let first = chars.firstIndex(where: kept), let last = chars.lastIndex(where: kept) else { return nil }
+            return AttributedString(text[first ... last])
+        }
+
+        /// A block of HTML in a panel's text: its `<img>` tags are images, everything else stays as written.
+        private mutating func html(_ raw: String, at place: Place) {
+            var text = ""
+            func shown(_ text: String) -> AttributedString? { trimmed(AttributedString(text)) }
+            for piece in HTMLImageTag.pieces(of: raw) {
+                switch piece {
+                case .text(let string): text += string
+                case .tag(let tag, let source):
+                    guard let image = MarkdownRemoteImage(tag) else {
+                        text += source
+                        continue
+                    }
+                    if let text = shown(text) { add(text, at: place) }
+                    text = ""
+                    add(image, at: place)
+                }
+            }
+            if let text = shown(text) { add(text, at: place) }
         }
 
         func fileImage(_ markup: any Markup) -> AgentMarkdownBlock? {
@@ -385,7 +455,7 @@ enum AgentMarkdown {
 
         func inline(_ children: MarkupChildren) -> AttributedString {
             var text = AttributedString()
-            for child in children { AgentMarkdown.appendInline(child, codeSpans: .chip, softBreak: softBreak, to: &text) }
+            for child in children { AgentMarkdown.appendInline(child, codeSpans: .chip, softBreak: softBreak, imgTags: remoteImages, to: &text) }
             return text
         }
     }

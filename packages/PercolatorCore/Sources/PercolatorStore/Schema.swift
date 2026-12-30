@@ -17,6 +17,7 @@ enum Schema {
         migrator.registerMigration("9-browser-notes", migrate: browserNotes)
         migrator.registerMigration("10-simulator-notes", migrate: simulatorNotes)
         migrator.registerMigration("11-browser-history", migrate: browserHistory)
+        migrator.registerMigration("12-panel-image-hosts", migrate: panelImageHosts)
         return migrator
     }
 
@@ -193,6 +194,18 @@ enum Schema {
                 json BLOB NOT NULL
             );
             CREATE INDEX browserHistory_session ON browserHistory(sessionID);
+            """)
+    }
+
+    /// The hosts a person lets a panel's images load from (#1663, ADR 0071): an `EntityTable`, by scope and panel.
+    private static func panelImageHosts(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE panelImageHost (
+                owner TEXT NOT NULL DEFAULT '',
+                id TEXT NOT NULL,
+                json BLOB NOT NULL,
+                PRIMARY KEY (owner, id)
+            )
             """)
     }
 

@@ -90,6 +90,7 @@ extension PanelService {
                 }
             }
             info.lastRun = lastRuns[scope]?[definition.name]
+            info.imageHosts = images.hosts.hosts(of: PanelImageKey(scope: scope, panel: definition.name))
             return info
         }
     }
@@ -128,6 +129,8 @@ extension PanelService {
     /// The project was removed: its panels' last runs and settings go.
     func forget(project: ProjectID) {
         forgetSettings(of: project)
+        images.hosts.forget(project: project)
+        images.cache.remove { $0.panel.scope == .project(project) }
         lastRuns[.project(project)] = nil
     }
 

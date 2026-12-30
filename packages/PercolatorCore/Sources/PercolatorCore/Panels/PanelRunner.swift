@@ -146,6 +146,18 @@ struct PanelRunner: Sendable {
         return PanelChoicesOutput(options: try Self.options(from: printed.stdout, manifest: manifest, stderr: printed.stderr), stderr: printed.stderr)
     }
 
+    /// How to fetch a picture (#1663): the same run with an `image` event, whose program prints an address and headers.
+    func image(
+        _ panel: PanelDefinition, manifest: PanelManifest, event: JSONValue, state: [String: JSONValue]?, props: [String: JSONValue], context: PanelContext
+    ) async throws -> (answer: PanelImageAnswer, stderr: String?) {
+        let printed = try await output(of: panel, manifest: manifest, event: event, state: state, props: props, context: context)
+        do {
+            return (try PanelImageAnswer(printed: printed.stdout, panelAPI: manifest.panelAPI), printed.stderr)
+        } catch {
+            throw PanelRunFailure(message: error.message, stderr: printed.stderr, exitCode: 0)
+        }
+    }
+
     /// One run of the program: its standard output, whole, and the tail of its standard error.
     private func output(
         of panel: PanelDefinition, manifest: PanelManifest, event: JSONValue, state: [String: JSONValue]?, props: [String: JSONValue], context: PanelContext

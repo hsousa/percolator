@@ -68,8 +68,9 @@ struct PanelParagraph: View {
 
     var body: some View {
         if markdown {
-            // Raw HTML stays text and images stay links (ADR 0007). A link opens through the daemon, never the system.
+            // Raw HTML but `<img>` stays text; images load by ADR 0071. A link opens through the daemon, never the system.
             PanelMarkdown(text: text)
+                .environment(\.panelImageRunner, runner)
                 .environment(\.openURL, OpenURLAction { url in
                     runner.openLink(url)
                     return .handled

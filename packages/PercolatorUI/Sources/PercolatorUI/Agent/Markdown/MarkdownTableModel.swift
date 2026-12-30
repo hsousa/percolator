@@ -18,14 +18,15 @@ struct MarkdownTableModel: Hashable, Sendable {
 
 extension MarkdownTableModel {
     /// Rows shorter or longer than the header are padded or cut to its width.
-    init(_ table: Markdown.Table) {
-        let header = Array(table.head.cells.map(Self.cell))
+    init(_ table: Markdown.Table, imgTags: Bool = false) {
+        func cell(_ cell: Markdown.Table.Cell) -> Cell { Self.cell(cell, imgTags: imgTags) }
+        let header = Array(table.head.cells.map(cell))
         let width = max(header.count, table.columnAlignments.count)
         func padded(_ cells: [Cell]) -> [Cell] {
             Array((cells + Array(repeating: Cell(text: AttributedString()), count: max(0, width - cells.count))).prefix(width))
         }
         self.header = padded(header)
-        rows = table.body.rows.map { padded(Array($0.cells.map(Self.cell))) }
+        rows = table.body.rows.map { padded(Array($0.cells.map(cell))) }
         alignments = (0..<width).map { column -> Alignment in
             switch column < table.columnAlignments.count ? table.columnAlignments[column] : nil {
             case .center: .center
@@ -36,9 +37,9 @@ extension MarkdownTableModel {
     }
 
     /// A cell's inline markup; code spans as the `.code` intent (`MarkdownTableView.styled` draws them).
-    private static func cell(_ cell: Markdown.Table.Cell) -> Cell {
+    private static func cell(_ cell: Markdown.Table.Cell, imgTags: Bool) -> Cell {
         var text = AttributedString()
-        for child in cell.children { AgentMarkdown.appendInline(child, codeSpans: .intent, to: &text) }
+        for child in cell.children { AgentMarkdown.appendInline(child, codeSpans: .intent, imgTags: imgTags, to: &text) }
         return Cell(text: text)
     }
 }

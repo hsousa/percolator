@@ -18,8 +18,10 @@ import Testing
         let welcome: Welcome
         let events = AsyncStream<SequencedEvent> { _ in }
         let panels: Response
+        let imageHosts: [String]
 
-        init(settings: ProjectSettings?, panels: Response) {
+        init(settings: ProjectSettings?, panels: Response, imageHosts: [String]) {
+            self.imageHosts = imageHosts
             var project = Project(id: PanelSettingsSheetHostedTests.project, name: "p", path: "/p", isGitRepository: true)
             project.settings = settings
             var session = Session(
@@ -34,6 +36,11 @@ import Testing
 
         func request(_ request: Request) async throws -> Response {
             if case .panelList = request { return panels }
+            if case .panelView(let target) = request {
+                var view = PanelView(sessionID: target.sessionID, tabID: target.tabID)
+                view.imageHosts = imageHosts
+                return .panelView(view)
+            }
             return .accepted
         }
 
@@ -52,15 +59,15 @@ import Testing
     }
 
     /// Hosts the sheet over `panels` until it left `loading`, and answers its phase and the laid out content's height.
-    private func shown(_ panels: Response, settings: ProjectSettings? = nil) async throws -> (phase: PanelSettingsSheetModel.Phase, height: CGFloat) {
-        let store = DaemonStore(connector: Connector(link: Link(settings: settings, panels: panels)))
+    private func shown(_ panels: Response, settings: ProjectSettings? = nil, imageHosts: [String] = []) async throws -> (phase: PanelSettingsSheetModel.Phase, height: CGFloat) {
+        let store = DaemonStore(connector: Connector(link: Link(settings: settings, panels: panels, imageHosts: imageHosts)))
         store.start()
         #expect(await waitFor { store.session(Self.key.session) != nil })
         let model = try #require(PanelSettingsSheetModel(store: store, key: Self.key))
         let window = TestWindow(width: 560, height: 700)
         window.contentView = NSHostingView(rootView: PanelSettingsSheet(model: model) {})
         window.show()
-        #expect(await waitFor { if case .loading = model.phase { false } else { true } })
+        #expect(await waitFor { if case .loading = model.phase { false } else { model.imageHosts == imageHosts } })
         await runMainLoop(for: 0.1)
         var views = window.contentView.map { [$0] } ?? []
         var height: CGFloat = 0
@@ -84,6 +91,8 @@ import Testing
         let refused = try await shown(.failure(ProtocolError(code: .unsupported, message: "no")))
         guard case .failed = refused.phase else { Issue.record("not failed: \(refused.phase)"); return }
         #expect(gone.height < full.height && refused.height < full.height, "\(gone.height) \(refused.height) \(full.height)")
+        let images = try await shown(.panels([panel()]), settings: ProjectSettings(panels: ["prs": layers]), imageHosts: ["img.example.com"])
+        #expect(images.height > full.height, "the hosts whose images load, with Remove")
         var broken = panel()
         broken.propFields = nil
         broken.error = "panel.json is missing"

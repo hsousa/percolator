@@ -225,6 +225,41 @@ final class PanelTabUITests: PercolatorUITestCase {
         XCTAssertEqual(opened.url, "https://example.invalid/report")
     }
 
+    /// #1663: a remote image asks before it loads; Always Load is kept with the panel and the settings sheet takes it back. The
+    /// host answers nobody, so an allowed image ends at Try Again.
+    func testARemoteImageAsksOnceAndTheSettingsTakeItsHostBack() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        _ = try installPanel(tree: #"""
+            {"panelAPI":1,"body":{"kind":"detail","title":"Issue","markdown":true,
+              "text":"Before\n\n![The board](https://images.invalid/board.png)\n\n<img width=\"200\" height=\"100\" src=\"http://plain.invalid/a.png\">",
+              "actions":[{"title":"Configure","style":"primary","action":{"verb":"settings.open"}}]}}
+            """#)
+        launchApp()
+        selectRoot(timeout: 20)
+        let tab = try await openPanel(in: seed.root.id)
+        let tabElement = element("tab-\(Surface.panel(tab.id).id)")
+        XCTAssertTrue(tabElement.waitForExistence(timeout: 10), "the panel tab never showed")
+        tabElement.click()
+        let allow = element("panel-image-allow-images.invalid")
+        XCTAssertTrue(allow.waitForExistence(timeout: 15), "the image doesn't ask")
+        XCTAssertTrue(element("panel-image-place-http://plain.invalid/a.png").exists, "the http image has no box")
+        XCTAssertFalse(element("panel-image-allow-plain.invalid").exists, "an http image can be allowed")
+        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        allow.click()
+        XCTAssertTrue(element("panel-image-retry-https://images.invalid/board.png").waitForExistence(timeout: 30), "the allowed image was never tried")
+        XCTAssertFalse(allow.exists, "it still asks")
+
+        element("panel-action-detail-0").click()
+        let remove = element("panel-settings-image-host-remove-images.invalid")
+        XCTAssertTrue(remove.waitForExistence(timeout: 10), "the settings don't list the host")
+        remove.click()
+        XCTAssertTrue(remove.waitForNonExistence(timeout: 10), "the host stayed")
+        element("panel-settings-sheet-done").click()
+        XCTAssertTrue(allow.waitForExistence(timeout: 10), "a host taken back doesn't ask again")
+    }
+
     /// #1661: a detail's sections draw their heading, note and entries, each with its title, badge and text.
     func testADetailsSectionsDrawTheirEntries() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])

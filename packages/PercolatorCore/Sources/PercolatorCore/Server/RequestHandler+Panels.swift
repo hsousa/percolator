@@ -14,7 +14,7 @@ extension RequestHandler {
     }
 
     /// Panel tabs (#1416, ADR 0050). `panel.list` and `panel.check` (#1426) are the agent tools': a check runs the program
-    /// once without a tab and never a verb. `panel.act`, `panel.trust` and `panel.refresh` are person only: tools are denied by `allows`'s default,
+    /// once without a tab and never a verb. `panel.act`, `panel.trust`, `panel.refresh`, `panel.image` and `panel.setImageHost` (#1663) are person only: tools are denied by `allows`'s default,
     /// and must stay so (a program's output or a prompt injection must never reach a verb or approve a panel). The runner
     /// (#1417, `PanelService`) runs a tab on its first view and on each state change; a click (`panel.act`, #1424) runs what
     /// the tab's tree carries through `PanelService.act` and `performPanelVerb`.
@@ -73,6 +73,13 @@ extension RequestHandler {
         case .panelChoices(let params):
             guard let panels else { return .failure(ProtocolError(code: .unsupported, message: "This host's Percolator can't run panels")) }
             return .panelChoices(try await panels.choices(params))
+        case .panelImage(let params):
+            guard let panels else { return .failure(ProtocolError(code: .unsupported, message: "This host's Percolator can't run panels")) }
+            return .panelImage(try await panels.image(params))
+        case .panelSetImageHost(let params):
+            guard let panels else { return .failure(ProtocolError(code: .unsupported, message: "This host's Percolator can't run panels")) }
+            try await panels.setImageHost(params)
+            return .accepted
         case .panelRenderAnswer(let params):
             guard let panels else { return .failure(ProtocolError(code: .unsupported, message: "This host's Percolator can't run panels")) }
             guard let connection else { return .failure(ProtocolError(code: .invalidRequest, message: "No picture was asked of this caller")) }

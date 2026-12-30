@@ -30,6 +30,8 @@ struct PanelManifest: Sendable, Equatable {
     var capabilities: [String] = []
     /// `context` as written (trimmed, duplicates dropped): the Percolator state the program reads (#1479).
     var context: [String] = []
+    /// `images`: the program answers `image` events, saying how to fetch a picture its Markdown names (#1663, ADR 0071).
+    var images = false
 
     /// The `context` fields this Percolator knows.
     var contextFields: Set<PanelContextField> { Set(context.compactMap(PanelContextField.init(rawValue:))) }
@@ -74,6 +76,10 @@ struct PanelManifest: Sendable, Equatable {
         manifest.context = try parseContext(object["context"])
         // Reading a field reruns on its event, whether or not `refresh.on` names it.
         manifest.refresh.on.formUnion(manifest.contextFields.map(\.event))
+        if let images = object["images"], images != .null {
+            guard case .bool(let answers) = images else { throw .invalid("panel.json's images is true or false") }
+            manifest.images = answers
+        }
         if let timeout = object["timeout"] {
             guard case .number(let seconds) = timeout, seconds.isFinite, seconds > 0 else {
                 throw .invalid("panel.json's timeout is a number of seconds above 0")

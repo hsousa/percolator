@@ -128,6 +128,27 @@ extension DaemonStore {
         try await sendPlain(.panelResetToBundled(PanelBundledParams(panel: panel)))
     }
 
+    /// `panel.image` (#1663, ADR 0071): the image at `url` in the tab's detail, fetched by the daemon from a host the person
+    /// allowed for its panel; a refusal or failure is an answer. `unsupported` before 259.
+    public func panelImage(session: SessionID, tab: PanelTabID, url: String) async throws -> PanelImage {
+        switch try await send(.panelImage(PanelImageParams(sessionID: session, tabID: tab, url: url)), holdingTopicOf: session) {
+        case .panelImage(let image): return image
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
+    /// `panel.setImageHost` (#1663): the person allows `host`'s images in the tab's panel, or takes that back; its tabs' views
+    /// arrive with the panel's hosts. Only ever from the person's own click or tap, as the one below.
+    public func setPanelImageHost(session: SessionID, tab: PanelTabID, host: String, allowed: Bool) async throws {
+        try await sendAccepted(.panelSetImageHost(PanelImageHostParams(sessionID: session, tabID: tab, host: host, allowed: allowed)), session: session)
+    }
+
+    /// The same from Settings, for a panel its catalog lists: `project`'s own, nil = the host's.
+    public func setPanelImageHost(panel: String, project: ProjectID?, host: String, allowed: Bool) async throws {
+        try await sendPlain(.panelSetImageHost(PanelImageHostParams(panel: panel, projectID: project, host: host, allowed: allowed)))
+    }
+
     private func sendPlain(_ request: Request) async throws {
         switch try await send(request) {
         case .accepted: return

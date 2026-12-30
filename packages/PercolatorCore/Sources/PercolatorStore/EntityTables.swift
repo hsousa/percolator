@@ -5,7 +5,8 @@ internal import GRDB
 /// namespace. What each daemon store keeps in it: `AGENTS.md` beside this file. A new table needs a case here and its
 /// own migration in `Schema` (migrations name tables literally).
 public enum EntityTable: String, CaseIterable, Sendable {
-    case account, retiredAccount, accountDefault, device, hostCache, rememberedProject, worktreeSlot, trustedFiles
+    case account, retiredAccount, accountDefault, device, hostCache, rememberedProject, worktreeSlot, trustedFiles,
+        panelImageHost
 }
 
 /// One row. Values read back are coerced to these types whatever the file holds: the store checks what they say.

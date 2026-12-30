@@ -207,7 +207,7 @@ private final class SharedLookup: Sendable {
 }
 
 /// A counting semaphore whose waits end with `CancellationError` when their task is cancelled.
-private final class LookupSlots: Sendable {
+final class LookupSlots: Sendable {
     private struct State {
         var running = 0
         var next: UInt64 = 0

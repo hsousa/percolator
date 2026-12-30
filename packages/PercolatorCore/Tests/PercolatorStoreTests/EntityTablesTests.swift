@@ -129,6 +129,8 @@ import Testing
         try database.writeEntities { writer in
             try writer.put(EntityRow(id: "d-1", json: Data("{}".utf8)), in: .device)
             try writer.put(EntityRow(id: "work", json: Data("{}".utf8)), in: .account)
+            // #1663: a host removed from a panel since the backup.
+            try writer.put(EntityRow(id: "prs", json: Data(#"["a.example"]"#.utf8)), in: .panelImageHost)
         }
         _ = try BackupRotation.backUp(database, into: backups, now: Date(timeIntervalSince1970: 0))
         try database.close()
@@ -141,6 +143,7 @@ import Testing
             return
         }
         #expect(try restored.entities(.device).isEmpty)
+        #expect(try restored.entities(.panelImageHost).isEmpty)
         #expect(try restored.entities(.account).map(\.id) == ["work"])
         #expect(try mode(url) == 0o600)
         #expect(!FileManager.default.fileExists(atPath: url.path + ".restoring"))

@@ -130,4 +130,18 @@ extension PanelService {
         if let failure = error as? PanelRunFailure { return Self.runError(failure, at: now()) }
         return PanelRunError(message: error.localizedDescription, at: now())
     }
+
+    /// A run's `context`: where it runs, plus the state its manifest's `context` declares (#1479).
+    /// `session` may have been read a while ago: its tabs are read again here.
+    func context(manifest: PanelManifest, session: Session?, project: Project?, checkout: URL) async -> PanelContext {
+        var context = PanelContext(host: hostID, project: project, session: session, checkout: checkout, branch: session.flatMap(Self.branch(of:)))
+        let fields = manifest.contextFields
+        if fields.contains(.sessions), let project { context.sessions = await store.sessions(in: project.id) }
+        if fields.contains(.workItems) { context.workItems = await store.sessionsOnWorkItems }
+        if fields.contains(.tabs), let session {
+            context.tabs = true
+            context.session = await store.session(session.id) ?? session
+        }
+        return context
+    }
 }

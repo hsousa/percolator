@@ -192,6 +192,19 @@ private actor SessionAnswering: RequestHandling {
         #expect(!DaemonServer.isLocalOnly(.accountsUpdated([])))
     }
 
+    /// The hosts a person allowed are theirs (ADR 0071): their devices see them, a tool doesn't.
+    @Test func aToolsPanelViewHasNoImageHosts() {
+        let view = PanelView(
+            sessionID: SessionID(host: Self.host, local: "s"), tabID: PanelTabID(host: Self.host, local: "p"), running: true, imageHosts: ["a.example"])
+        func seen(remote: Bool, scoped: Bool) -> PanelView? {
+            guard case .panelView(let view) = DaemonServer.asSeen(.panelView(view), remote: remote, scoped: scoped, deviceID: { nil }) else { return nil }
+            return view
+        }
+        #expect(seen(remote: true, scoped: false) == view)
+        let tool = seen(remote: false, scoped: true)
+        #expect(tool != nil && tool?.imageHosts == nil && tool?.running == true)
+    }
+
     @Test func answersCarryingASessionAreStrippedForRemote() {
         var session = Session(
             id: SessionID(host: Self.host, local: "s"), projectID: ProjectID(host: Self.host, local: "p"), name: "s", workspace: .root,

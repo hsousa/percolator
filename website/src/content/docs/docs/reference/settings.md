@@ -300,7 +300,8 @@ You rarely edit these by hand. **Settings > Panels** lists the panels on a host:
 waits for approval. Below them are the host's panels as that project uses them: set a prop or the refresh there and only
 that project changes. A host panel's page names the projects with their own settings for it. Each panel's page shows where it comes from and where its folder is, lists what its buttons can do (its
 [capabilities](/percolator/docs/guides/panels/#capabilities)), edits its props, sets how it refreshes while hidden and how
-often, and shows its last run with its output and any warnings. A bundled panel's page also has
+often, lists the sites you let its [images](/percolator/docs/guides/panels/#images) load from, with Remove, and shows its last run with
+its output and any warnings. A bundled panel's page also has
 **Customize**, and your copy's page **Compare** and **Reset to Bundled**; see
 [Customize a bundled panel](/percolator/docs/guides/panels/#customize-a-bundled-panel).
 

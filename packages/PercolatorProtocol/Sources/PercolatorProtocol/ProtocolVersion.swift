@@ -424,7 +424,12 @@ public enum ProtocolVersion {
     /// 257: find in a browser tab's page: `browser.find` (`BrowserFindParams`) -> `browserFound` (`BrowserFound`), person only;
     ///      `BrowserTabTarget.ignoringCache` (optional; `browser.reload` only: an older daemon reloads from its cache)
     /// 258: the agent driving a browser tab (#1679): `BrowserTab.driver` (`BrowserDriver`, live), optional, malformed reads nil
-    public static let current = 258
+    /// 259: remote images in a panel's detail (#1663, ADR 0071): `panel.image` (`PanelImageParams`) -> `panelImage` (`PanelImage`),
+    ///      `panel.setImageHost` (`PanelImageHostParams`) -> `accepted`, both person only; `PanelView.imageHosts` and
+    ///      `PanelInfo.imageHosts` (optional, malformed reads nil; nil = an older daemon: images stay links)
+    public static let current = 259
+    /// The first version whose panel details show remote images (#1663).
+    public static let panelImages = 259
     /// The first version that finds text in a browser tab's page.
     public static let browserFind = 257
     /// The first version whose hidden browser tabs sleep (#1666).

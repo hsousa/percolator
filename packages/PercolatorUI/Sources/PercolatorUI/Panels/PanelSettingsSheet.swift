@@ -75,6 +75,9 @@ public struct PanelSettingsSheet: View {
                 Section { Text(verbatim: error).foregroundStyle(.statusError) }
             }
             PanelSettingsForm(info: info, model: settings, store: model.store, tab: model.tabProps, editable: true, run: failures.run)
+            PanelImageHostsSection(hosts: model.imageHosts, editable: true) { host in
+                failures.run("image-host-\(host)") { [model] in try await model.removeImageHost(host) }
+            }
         }
     }
 }

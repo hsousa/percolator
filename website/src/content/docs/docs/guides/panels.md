@@ -62,7 +62,8 @@ issues that have a session. **Sort** orders the list by when issues were last **
 Changing the sort never fetches again. Labels keep their GitHub colours, and the tab's badge counts the open issues
 shown.
 
-Select an issue to read it, with its Markdown formatted; images show as links. Above the text are its status (Open or
+Select an issue to read it, with its Markdown formatted. Its images load once you allow
+their site ([Images](#images)), private ones with your `gh` login. Above the text are its status (Open or
 Closed when it has none), its issue fields, such as Priority, and who it is assigned to. Below it are the comments,
 oldest first: the latest 30 at most, fewer when they are long. The panel says when earlier comments are
 left out, marks a very long one **Shortened**, and shows a comment hidden on GitHub without its text, such as
@@ -302,7 +303,7 @@ Standard input is one JSON object:
 
 - `event.kind` says why it runs: `open` (the tab opened or needs its first view), `state` (a toolbar control changed),
   `reload` (a file in the panel's folder changed, or you approved it), `refresh` (its own [refresh](#refresh)),
-  `choices` (its settings need a prop's [choices](#choices-from-your-program)), and for clicks `callback` or `detail` (see
+  `choices` (its settings need a prop's [choices](#choices-from-your-program)), `image` (an [image](#images-that-need-a-login) is about to load), and for clicks `callback` or `detail` (see
   [Callbacks](#callbacks)).
 - `state` holds the values of the toolbar's controls by id. It is stored with the tab, so it survives a restart and is
   the same on every device.
@@ -412,8 +413,8 @@ Every component draws with the platform's own controls; a panel never sets fonts
     don't fit fold into a `+N` badge.
 - **detail**: `title`, `subtitle`, `fields` (label/value lines, each with an optional `role`, `monospaced`, or
   `format: "date"`), `text` (a plain paragraph; `monospaced: true` for logs and stack traces, `markdown: true` for
-  Markdown) and `actions`. Markdown draws headings, lists, task lists, quotes, tables and code blocks, and keeps your line breaks. HTML shows as
-  text, and an image shows as a link to it. A web link opens in a browser tab of the session, so declare `open.url` in
+  Markdown) and `actions`. Markdown draws headings, lists, task lists, quotes, tables, code blocks and [images](#images), and keeps your line breaks. HTML other than
+  `<img>` shows as text. A web link opens in a browser tab of the session, so declare `open.url` in
   `capabilities`; other links do nothing.
   `sections` adds groups of entries under the text, such as comments, reviews or the steps of a run. A section has an `id`,
   a `title`, an optional `note` (say here when you left some out) and `entries`; an entry has an `id`, a `title`, and optional `icon`, `badges`, `date` (ISO
@@ -524,6 +525,38 @@ without `capabilities` doesn't run.
 The list says what the panel's buttons can do, not what its program can: the program runs as you and can run any
 command. Checking a panel (an agent's `panel_check`, or the last run in **Panels** settings) warns about a button whose
 verb isn't listed and about a name Percolator doesn't know.
+
+## Images
+
+An image in a detail's Markdown, or in an entry of its sections, is drawn in its place: `![alt](https://…)` or an `<img>` tag with
+`src`, `alt`, `width` and `height`. In a heading or a table it stays a link.
+
+Loading an image tells its site your IP address and when you read the page, so nothing loads until you say so. Until then a box shows
+where the image is from. **Always Load from** *site* loads every image of that exact site in this panel, now and later, on all your
+devices. Clicking the site's name opens the image in the browser instead. The panel's settings list the sites you allowed, each with **Remove**.
+
+- The Mac that runs the panel fetches the image. Only `https` addresses on the public internet load, also when the site redirects:
+  an image on a private network never shows.
+- PNG, JPEG, WebP, HEIC and GIF load; SVG doesn't. Animated GIFs play while they are on screen. With Reduce Motion on they wait for **Play**.
+- Click an image to see it larger. An image that is a link opens its link; its context menu has **View Image**.
+- Images are kept in memory only, and a refresh doesn't load them again.
+
+### Images that need a login
+
+If your images need a login, add `"images": true` to `panel.json`. Before Percolator loads one from a site you allowed, it runs the program with:
+
+```json
+{ "event": { "kind": "image", "url": "https://tracker.example.com/files/12.png" } }
+```
+
+Print where to fetch it and with which headers. Both are optional: without `url` the address stays as it is.
+
+```json
+{ "panelAPI": 1, "image": { "url": "https://tracker.example.com/api/files/12", "headers": { "Authorization": "Bearer …" } } }
+```
+
+The headers go only to the site in that address. They are dropped when it redirects to another one, and are never saved or sent to your
+devices. Check the address before you add a login: whoever wrote the text chose it.
 
 ## Callbacks
 

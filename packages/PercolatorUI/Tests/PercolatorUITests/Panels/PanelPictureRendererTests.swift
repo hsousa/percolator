@@ -69,6 +69,14 @@ import Testing
         #expect(MarkdownBlockCache.panels.cached(text, linkingFiles: false)?.isEmpty == false)
     }
 
+    /// #1663: a picture never fetches: its images show the box that asks.
+    @Test func aRemoteImageDrawsItsBoxAndAsksForNothing() async throws {
+        let tree = try PanelTabViewHostedTests.markdownTree("![a](https://x.example/a.png)")
+        let drawn = await PanelPictureRenderer.picture(Self.render(tree), clock: ContinuousClock())
+        #expect(drawn.png != nil && drawn.source.refused.isEmpty)
+        #expect(try await drawn.source.panelView(session: PanelPictureSource.key.session, tab: PanelPictureSource.key.tab).imageHosts == [])
+    }
+
     /// A detail's actions sit in a glass bar, which a capture leaves out with its symbols: pictures draw it plain (#1587).
     @Test func aDetailsActionsShow() async throws {
         func picture(_ actions: String) async throws -> NSBitmapImageRep {
@@ -104,7 +112,11 @@ import Testing
         await #expect(throws: ProtocolError.self) { try await source.setPanelState(session: key.session, tab: key.tab, state: [:]) }
         await #expect(throws: ProtocolError.self) { try await source.trustPanel(session: key.session, panel: "p", hash: "h") }
         await #expect(throws: ProtocolError.self) { try await source.refreshPanel(session: key.session, tab: key.tab) }
-        #expect(source.refused == ["act", "state", "trust", "refresh"])
+        await #expect(throws: ProtocolError.self) { _ = try await source.panelImage(session: key.session, tab: key.tab, url: "https://x.example/a.png") }
+        await #expect(throws: ProtocolError.self) {
+            try await source.setPanelImageHost(session: key.session, tab: key.tab, host: "x.example", allowed: true)
+        }
+        #expect(source.refused == ["act", "state", "trust", "refresh", "image", "imageHost"])
         #expect(!source.supports(method: "panel.act"))
         #expect(source.projects.isEmpty && source.linkGeneration == 0)
         #expect(source.session(SessionID(host: PanelPictureSource.host, local: "other")) == nil)

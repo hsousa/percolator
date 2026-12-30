@@ -132,10 +132,14 @@ extension DaemonServer {
     }
 
     /// A request's answer as this connection gets it: a remote one's `devices` marked for its device, remote and scoped
-    /// (tool) ones without `contextID`.
+    /// (tool) ones without `contextID`, a tool's panel view without the hosts the person allowed (ADR 0071).
     static func asSeen(_ response: Response, remote: Bool, scoped: Bool, deviceID: () -> String?) -> Response {
         var response = response
         if remote, case .devices(let devices) = response { response = .devices(markCurrent(devices, deviceID: deviceID())) }
+        if scoped, case .panelView(var view) = response {
+            view.imageHosts = nil
+            return .panelView(view)
+        }
         return remote || scoped ? withoutBrowserContext(response) : response
     }
 
@@ -446,6 +450,8 @@ extension Request {
         case .panelList(let params): params.sessionID
         case .panelCheck(let params): params.sessionID
         case .panelChoices(let params): params.sessionID
+        case .panelImage(let params): params.sessionID
+        case .panelSetImageHost(let params): params.sessionID
         default: nil
         }
     }

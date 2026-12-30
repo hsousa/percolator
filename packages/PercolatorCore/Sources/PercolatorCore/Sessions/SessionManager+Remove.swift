@@ -125,12 +125,13 @@ extension SessionManager {
         return ProjectRemoval(projectID: id, keptWorktrees: kept)
     }
 
-    /// The removed project's pool slots and trust review list (a re-added folder starts without them).
+    /// The removed project's pool slots, trust review list and its panels' image hosts (a re-added folder starts without them).
     private func forgetProjectRows(_ id: ProjectID) {
         do {
             try database?.writeEntities { writer in
                 try writer.replace(.worktreeSlot, owner: id.local, with: [])
                 try writer.delete(.trustedFiles, id: id.local)
+                try writer.replace(.panelImageHost, owner: id.local, with: [])
             }
         } catch {
             Self.logger.error("Couldn't delete the rows of \(id, privacy: .public): \(String(describing: error), privacy: .public)")

@@ -50,6 +50,8 @@ import Testing
         func actInPanel(session: SessionID, tab: PanelTabID, input: PanelUserInput, key: String?) async throws -> PanelActed { PanelActed() }
         func trustPanel(session: SessionID, panel: String, hash: String) async throws {}
         func refreshPanel(session: SessionID, tab: PanelTabID) async throws {}
+        func panelImage(session: SessionID, tab: PanelTabID, url: String) async throws -> PanelImage { PanelImage(state: .failed) }
+        func setPanelImageHost(session: SessionID, tab: PanelTabID, host: String, allowed: Bool) async throws {}
     }
 
     @MainActor private final class Stand {

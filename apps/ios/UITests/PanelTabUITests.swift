@@ -108,6 +108,34 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
         XCTAssertEqual(app.state, .runningForeground, "the link left the app")
     }
 
+    /// #1663: a remote image asks before it loads, and the settings take its host back. The host answers nobody, so an allowed
+    /// image ends at Try Again.
+    func testARemoteImageAsksOnceAndTheSettingsTakeItsHostBack() async throws {
+        let (app, _) = try await openPanel(tree: #"""
+            {"panelAPI":1,"badge":{"text":"3"},"body":{"kind":"detail","title":"Issue","markdown":true,
+             "text":"Before\n\n![The board](https://images.invalid/board.png)"}}
+            """#, firstRow: "panel-image-allow-images.invalid")
+        let allow = element(app, "panel-image-allow-images.invalid")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        allow.tap()
+        XCTAssertTrue(
+            element(app, "panel-image-retry-https://images.invalid/board.png").waitForExistence(timeout: 30),
+            "the allowed image was never tried: \(app.debugDescription)")
+
+        element(app, "panel-more").tap()
+        let settings = app.collectionViews.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5), "⋯ has no Settings: \(app.debugDescription)")
+        settings.tap()
+        let remove = element(app, "panel-settings-image-host-remove-images.invalid")
+        XCTAssertTrue(remove.waitForExistence(timeout: 10), "the settings don't list the host: \(app.debugDescription)")
+        remove.tap()
+        XCTAssertTrue(remove.waitForNonExistence(timeout: 10), "the host stayed")
+        element(app, "panel-settings-sheet-done").tap()
+        XCTAssertTrue(allow.waitForExistence(timeout: 10), "a host taken back doesn't ask again: \(app.debugDescription)")
+    }
+
     func testAnIPhonePanelSplitsItsToolbarShowsADetailAndRunsActions() async throws {
         let (app, fixture) = try await openPanel()
 

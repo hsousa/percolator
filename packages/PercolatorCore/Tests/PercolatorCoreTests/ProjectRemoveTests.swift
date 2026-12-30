@@ -90,6 +90,9 @@ private actor HookRecorder {
             SessionCreateParams(projectID: project.id, name: "pooled", workspace: .newWorktree(branch: nil, baseRef: nil)))
         try seedRow(f.database, .worktreeSlot, owner: "other", id: "/other/ptr-01", #"{"path":"/other/ptr-01"}"#)
         try seedRow(f.database, .trustedFiles, id: "other", #"{"files":[]}"#)
+        // #1663: the image hosts of its own panels go too, the host panels' stay.
+        try seedRow(f.database, .panelImageHost, owner: project.id.local, id: "prs", #"["a.example"]"#)
+        try seedRow(f.database, .panelImageHost, id: "prs", #"["b.example"]"#)
         #expect(try storedRows(f.database, .worktreeSlot, owner: project.id.local).count == 1)
         #expect(try storedRows(f.database, .trustedFiles).keys.sorted() == ["other", project.id.local].sorted())
 
@@ -98,6 +101,7 @@ private actor HookRecorder {
         #expect(try storedRows(f.database, .worktreeSlot, owner: project.id.local).isEmpty)
         #expect(try storedRows(f.database, .worktreeSlot).keys.sorted() == ["/other/ptr-01"])
         #expect(try storedRows(f.database, .trustedFiles).keys.sorted() == ["other"])
+        #expect(try storedRows(f.database, .panelImageHost) == ["prs": #"["b.example"]"#])
     }
 
     /// The rows are cleanup: failing to delete them never fails a committed removal.

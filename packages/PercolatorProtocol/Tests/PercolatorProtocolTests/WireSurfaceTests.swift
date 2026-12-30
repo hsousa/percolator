@@ -170,6 +170,8 @@ import Testing
         case .panelCustomize: "panel.customize"
         case .panelCompare: "panel.compare"
         case .panelChoices: "panel.choices"
+        case .panelImage: "panel.image"
+        case .panelSetImageHost: "panel.setImageHost"
         case .panelKeepCustomized: "panel.keepCustomized"
         case .panelResetToBundled: "panel.resetToBundled"
         case .panelCheck: "panel.check"
@@ -354,6 +356,7 @@ import Testing
         case .panelChecked: "panelChecked"
         case .panelComparison: "panelComparison"
         case .panelChoices: "panelChoices"
+        case .panelImage: "panelImage"
         case .mergeQueueTicket: "mergeQueueTicket"
         case .mergeQueueLog: "mergeQueueLog"
         case .accounts: "accounts"
@@ -738,6 +741,7 @@ import Testing
         256: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         257: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         258: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        259: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -897,6 +901,8 @@ import Testing
             .panelCustomize(PanelBundledParams(panel: "p")),
             .panelCompare(PanelBundledParams(panel: "p")),
             .panelChoices(PanelChoicesParams(panel: "p", prop: "x")),
+            .panelImage(PanelImageParams(sessionID: session.id, tabID: PanelTabID(host: session.id.host, local: "pn"), url: "https://a.example/i.png")),
+            .panelSetImageHost(PanelImageHostParams(panel: "p", projectID: nil, host: "a.example", allowed: true)),
             .panelKeepCustomized(PanelKeepCustomizedParams(panel: "p", version: "v")),
             .panelResetToBundled(PanelBundledParams(panel: "p")),
             .panelCheck(PanelCheckParams(sessionID: session.id, panel: "p")),
@@ -1087,6 +1093,7 @@ import Testing
             .panelChecked(PanelCheckResult()),
             .panelComparison(PanelComparison(panel: "p", version: "v", files: [])),
             .panelChoices(PanelChoices(options: [])),
+            .panelImage(PanelImage(state: .failed)),
             .mergeQueueTicket(MergeQueueWireTests.ticket), .mergeQueueLog(MergeQueueWireTests.log),
             .accounts([]),
             .account(Account(id: "default", label: "Default", createdAt: Date(timeIntervalSince1970: 0))),
@@ -1449,6 +1456,7 @@ import Testing
         256: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         257: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         258: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        259: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1733,6 +1741,7 @@ extension WireSurfaceTests {
         256: [64, 96, 96],
         257: [64, 96, 96],
         258: [64, 96, 96],
+        259: [64, 96, 96],
     ]
 }
 

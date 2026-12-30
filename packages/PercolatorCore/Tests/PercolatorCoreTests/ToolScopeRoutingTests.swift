@@ -572,6 +572,12 @@ import PercolatorProtocol
                 input: .action(PanelVerb(verb: "session.create"), rows: nil))),
             // #1417: approving a project panel lets its program run: never a tool's to give.
             .panelTrust(PanelTrustParams(sessionID: rig.mine.id, panel: "prs", hash: "h")),
+            // #1663: what is loaded from the web for a panel, and from whom, is the person's to say.
+            .panelImage(PanelImageParams(
+                sessionID: rig.mine.id, tabID: PanelTabID(host: rig.mine.id.host, local: "pn"), url: "https://images.example/a.png")),
+            .panelSetImageHost(PanelImageHostParams(
+                sessionID: rig.mine.id, tabID: PanelTabID(host: rig.mine.id.host, local: "pn"), host: "images.example", allowed: true)),
+            .panelSetImageHost(PanelImageHostParams(panel: "prs", projectID: nil, host: "images.example", allowed: true)),
             // #1427: a picture answer is a Mac app's, never a tool's.
             .panelRenderAnswer(PanelRenderAnswerParams(token: "t", png: Data([1]))),
             // #1429: Settings > Panels and approving from there are the person's.
@@ -692,7 +698,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 244
+    static let kindCount = 246
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -1005,6 +1011,8 @@ import PercolatorProtocol
         case .simulatorNotesClear: 238
         case .simulatorNotesSetAgent: 239
         case .simulatorNotesSend: 240
+        case .panelImage: 244
+        case .panelSetImageHost: 245
         }
     }
 }

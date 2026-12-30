@@ -15,6 +15,8 @@ public final class PanelSettingsModel {
     public typealias Reset = @MainActor (_ panel: String) async throws -> Void
     /// Asks the panel's program for a prop's choices, given the form's values (#1569).
     public typealias Choices = PanelPropChoicesModel.Ask
+    /// Takes back a host's images in the panel (#1663).
+    public typealias RemoveImageHost = @MainActor (_ panel: String, _ host: String) async throws -> Void
     public typealias Level = PanelSettingsPresentation.Level
     /// Writes one value to `level`'s file alone.
     public typealias SetSetting = @MainActor (_ panel: String, _ field: PanelSettingField, _ value: HostSettingValue, _ level: Level) async throws -> Void
@@ -37,12 +39,14 @@ public final class PanelSettingsModel {
     @ObservationIgnored private let sendCustomize: Customize
     @ObservationIgnored private let sendReset: Reset
     @ObservationIgnored private let sendChoices: Choices
+    @ObservationIgnored private let sendRemoveImageHost: RemoveImageHost
 
     public init(
         scope: PanelSettingsPresentation.Scope, catalog: @escaping Catalog, hostCatalog: @escaping HostCatalog = { nil },
         approve: @escaping Approve, setSetting: @escaping SetSetting,
         customize: @escaping Customize = { _ in throw ClientError.unexpectedResponse }, reset: @escaping Reset = { _ in throw ClientError.unexpectedResponse },
-        choices: @escaping Choices = { _, _, _, _ in throw ClientError.unexpectedResponse }
+        choices: @escaping Choices = { _, _, _, _ in throw ClientError.unexpectedResponse },
+        removeImageHost: @escaping RemoveImageHost = { _, _ in throw ClientError.unexpectedResponse }
     ) {
         self.scope = scope
         self.catalog = catalog
@@ -52,6 +56,7 @@ public final class PanelSettingsModel {
         sendCustomize = customize
         sendReset = reset
         sendChoices = choices
+        sendRemoveImageHost = removeImageHost
     }
 
     /// `listsHostPanels`: whether a project's page also lists the host's (the list does, one panel's page doesn't). `session`: the
@@ -81,7 +86,8 @@ public final class PanelSettingsModel {
             customize: { try await store.customizePanel($0) }, reset: { try await store.resetPanelToBundled($0) },
             choices: { panel, prop, values, ask in
                 try await store.panelChoices(session: session, project: session == nil ? scope.project : nil, panel: panel, prop: prop, values: values, ask: ask)
-            })
+            },
+            removeImageHost: { try await store.setPanelImageHost(panel: $0, project: project, host: $1, allowed: false) })
     }
 
     /// The panel `name` of the last answer.
@@ -145,6 +151,15 @@ public final class PanelSettingsModel {
     /// Moves the host's copy to the Trash (#1430), then lists again: the bundled panel is back.
     public func resetToBundled(_ panel: String) async throws {
         do { try await sendReset(panel) } catch {
+            await load()
+            throw error
+        }
+        await load()
+    }
+
+    /// Takes back `host`'s images in the panel (#1663), then lists again.
+    public func removeImageHost(_ panel: String, _ host: String) async throws {
+        do { try await sendRemoveImageHost(panel, host) } catch {
             await load()
             throw error
         }

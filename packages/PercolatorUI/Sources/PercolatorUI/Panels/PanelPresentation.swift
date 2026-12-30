@@ -60,6 +60,12 @@ public enum PanelIDs {
     /// The act key of a button in `owner`'s detail (a row's or card's id): its accessibility id names only its place, which
     /// the next item's button shares. nil = a body's or header's button, its id alone.
     public static func actKey(_ id: String, owner: String?) -> String { owner.map { "\(id)@\($0)" } ?? id }
+    /// A detail's remote image (#1663): the loaded one, the box standing for it, and their buttons.
+    public static func image(_ url: URL) -> String { "panel-image-\(url.absoluteString)" }
+    public static func imagePlace(_ url: URL) -> String { "panel-image-place-\(url.absoluteString)" }
+    public static func allowImages(_ host: String) -> String { "panel-image-allow-\(host)" }
+    public static func retryImage(_ url: URL) -> String { "panel-image-retry-\(url.absoluteString)" }
+    public static func playImage(_ url: URL) -> String { "panel-image-play-\(url.absoluteString)" }
     public static let empty = "panel-empty"
     public static let loading = "panel-loading"
     public static let error = "panel-error"

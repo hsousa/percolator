@@ -32,6 +32,7 @@ const VIEW_FIELDS = "assignees,author,body,createdAt,labels,milestone,number,sta
 const SEARCH_FIELDS = "author,commentsCount,createdAt,labels,number,repository,state,title,updatedAt,url";
 const LIST_FIELDS = "author,createdAt,labels,number,state,title,updatedAt,url";
 const HOST = "github.com";
+const ATTACHMENTS = "https://github.com/user-attachments/assets/";
 const PROJECT_PERMISSION = "gh auth refresh -s read:project";
 
 const SCOPES = [
@@ -56,8 +57,9 @@ const SORTS = [
 ];
 
 function render(input) {
-  const query = readQuery(input);
   const event = object(input.event);
+  if (event.kind === "image") return imageAnswer(event.url);
+  const query = readQuery(input);
   const asked = event.kind === "detail" ? issueRef(event.row) : null;
 
   // Selecting a row or changing the toolbar prints the whole tree again: reuse the list it came from (GitHub's search
@@ -352,6 +354,17 @@ function issueRef(id) {
   const match = id.match(/^(.+)#([0-9]{1,9})$/);
   if (!match || !isRepo(match[1]) || Number(match[2]) <= 0) return null;
   return { repo: match[1], number: Number(match[2]), id };
+}
+
+// MARK: - Pictures
+
+// How Percolator fetches a picture an issue shows: GitHub gives a private repository's attachments only to a signed-in
+// person, so those, and nothing else, are asked for with gh's login. Without one the address is tried as written.
+function imageAnswer(url) {
+  if (typeof url !== "string" || !url.startsWith(ATTACHMENTS)) return { panelAPI: 1, image: null };
+  const token = percolator.run(["gh", "auth", "token", "--hostname", HOST]);
+  const login = token.status === 0 ? token.stdout.trim() : "";
+  return { panelAPI: 1, image: login ? { headers: { Authorization: `token ${login}` } } : null };
 }
 
 // MARK: - gh

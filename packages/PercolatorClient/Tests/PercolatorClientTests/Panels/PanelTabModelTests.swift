@@ -84,6 +84,30 @@ import PercolatorProtocol
             try refreshResult.get()
         }
 
+        var imageAnswers: [String: Result<PanelImage, any Error>] = [:]
+        var imageRequests: [String] = []
+        var holdsImages = false
+        var heldImages: [CheckedContinuation<Void, Never>] = []
+        var imageHostChanges: [(host: String, allowed: Bool)] = []
+        var imageHostResult: Result<Void, ProtocolError> = .success(())
+
+        func panelImage(session: SessionID, tab: PanelTabID, url: String) async throws -> PanelImage {
+            imageRequests.append(url)
+            if holdsImages { await withCheckedContinuation { heldImages.append($0) } }
+            return try (imageAnswers[url] ?? .success(PanelImage(state: .loaded, data: Data(url.utf8)))).get()
+        }
+
+        func resumeImages() {
+            let held = heldImages
+            heldImages = []
+            for continuation in held { continuation.resume() }
+        }
+
+        func setPanelImageHost(session: SessionID, tab: PanelTabID, host: String, allowed: Bool) async throws {
+            imageHostChanges.append((host, allowed))
+            try imageHostResult.get()
+        }
+
         var reloadsPanelDetails = true
 
         func supports(method: String) -> Bool { !refusedMethods.contains(method) }

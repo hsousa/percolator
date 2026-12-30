@@ -281,6 +281,24 @@
       }
     },
     {
+      "id": "detail-images",
+      "title": "Detail with remote images",
+      "covers": [ "detail.image.asks", "detail.image.loading", "detail.image.loaded", "detail.image.animated", "detail.image.failed", "detail.image.refused" ],
+      "tree": {
+        "panelAPI": 1,
+        "body": {
+          "kind": "detail", "title": "Pictures from other sites", "markdown": true,
+          "text": "Waiting for the person:\n\n![The new board](https://asks.example/board.png)\n\n- On its way: ![](https://loading.example/list.png)\n- Here, and a link: [![Coverage](https://loaded.example/coverage.png)](https://loaded.example/report)\n\n> Moving:\n>\n> ![The drag](https://animated.example/drag.gif)",
+          "sections": [
+            { "id": "comments", "title": "Comments", "entries": [
+              { "id": "c1", "title": "kim", "markdown": true,
+                "text": "<img width=\"640\" height=\"360\" alt=\"A crash\" src=\"https://failed.example/crash.png\" />\n\nand ![Router](http://refused.example/router.png)" }
+            ] }
+          ]
+        }
+      }
+    },
+    {
       "id": "form",
       "title": "Form",
       "covers": [ "form.text", "form.textarea", "form.picker", "form.segmented", "form.toggle", "form.required", "form.error",

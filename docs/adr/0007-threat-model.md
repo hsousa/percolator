@@ -1,6 +1,6 @@
 # 0007. Threat model and accepted residuals
 
-- Status: Accepted; browser site approval superseded by 0039
+- Status: Accepted; browser site approval superseded by 0039; remote images in panel details amended by 0071
 - Issue: #486
 - Amended in place: #962 (agents use public websites without approval by default)
 

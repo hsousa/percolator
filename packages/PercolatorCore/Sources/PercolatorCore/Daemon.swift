@@ -393,7 +393,7 @@ public final class Daemon: Sendable {
             diffs: diffSummaries, gate: gitGate
         )
         // A removed project's sessions: their diff streams end and their git watches stop (#242).
-        let panels = await Self.makePanels(store: store, paths: paths, environment: base, hostID: hostID, visibility: visibility, hub: hub)
+        let panels = await Self.makePanels(store: store, paths: paths, environment: base, hostID: hostID, visibility: visibility, hub: hub, version: version)
         await manager.setSessionsRemovedHook { ids in
             await diffs.forget(ids)
             await gitStatusService.forget(ids)
@@ -757,13 +757,16 @@ public final class Daemon: Sendable {
     /// for background refresh (#1418).
     private static func makePanels(
         store: StateStore, paths: PercolatorPaths, environment: @escaping @Sendable () async -> [String: String], hostID: HostID,
-        visibility: SessionVisibility, hub: EventHub
+        visibility: SessionVisibility, hub: EventHub, version: String
     ) async -> PanelService {
         let bundled = await BlockingIO.runToCompletion { BundledPanels.root(paths: paths, source: BundledPanels.source()) }
+        let database = store.database
+        let imageHosts = await BlockingIO.runToCompletion { PanelImageHosts(database: database, host: hostID) }
         let scriptRunner: @Sendable () -> URL? = { BundledExecutable.locate(PanelRunner.scriptRunnerName) }
         let panels = PanelService(
             store: store, catalog: PanelCatalog(bundled: bundled, host: paths.panels), origins: paths.panelOrigins,
-            runner: PanelRunner(cacheRoot: paths.panelCache, scriptRunner: scriptRunner, environment: environment), hostID: hostID)
+            runner: PanelRunner(cacheRoot: paths.panelCache, scriptRunner: scriptRunner, environment: environment), hostID: hostID,
+            imageHosts: imageHosts, imageFetcher: PanelImageFetcher(userAgent: "Percolator/\(version) (panel image)"))
         await panels.start(visibility: visibility, hub: hub)
         return panels
     }

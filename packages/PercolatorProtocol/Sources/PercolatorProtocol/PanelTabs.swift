@@ -323,11 +323,14 @@ public struct PanelView: Codable, Hashable, Sendable {
     public var acts: [String: PanelActState]?
     /// How the panel stands to the bundled one of its name (#1430), as the tab's last run found it. Added in 224.
     public var customization: PanelCustomization?
+    /// The hosts whose images the person allowed in this panel (ADR 0071), sorted; nil from a daemon that fetches none, and
+    /// until the tab's panel is known. Added in 259 (#1663).
+    public var imageHosts: [String]?
 
     public init(
         sessionID: SessionID, tabID: PanelTabID, tree: PanelTree? = nil, running: Bool = false, error: PanelRunError? = nil,
         updatedAt: Date? = nil, approval: PanelApproval? = nil, folder: String? = nil, problem: PanelProblem? = nil,
-        acts: [String: PanelActState]? = nil, customization: PanelCustomization? = nil
+        acts: [String: PanelActState]? = nil, customization: PanelCustomization? = nil, imageHosts: [String]? = nil
     ) {
         self.sessionID = sessionID
         self.tabID = tabID
@@ -340,9 +343,10 @@ public struct PanelView: Codable, Hashable, Sendable {
         self.problem = problem
         self.acts = acts
         self.customization = customization
+        self.imageHosts = imageHosts
     }
 
-    private enum CodingKeys: String, CodingKey { case sessionID, tabID, tree, running, error, updatedAt, approval, folder, problem, acts, customization }
+    private enum CodingKeys: String, CodingKey { case sessionID, tabID, tree, running, error, updatedAt, approval, folder, problem, acts, customization, imageHosts }
 
     /// Tolerant: a tree, error or date that doesn't decode reads nil, a missing `running` false.
     public init(from decoder: any Decoder) throws {
@@ -358,6 +362,7 @@ public struct PanelView: Codable, Hashable, Sendable {
         problem = container.lossy(forKey: .problem)
         acts = container.decodeLossyActs(forKey: .acts)
         customization = container.lossy(forKey: .customization)
+        imageHosts = container.lossy(forKey: .imageHosts)
     }
 }
 

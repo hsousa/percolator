@@ -17,7 +17,10 @@ final class PanelPictureSource: PanelTabSource {
     private(set) var refused: [String] = []
 
     init(_ render: PanelRender) {
-        view = PanelView(sessionID: Self.key.session, tabID: Self.key.tab, tree: render.tree, updatedAt: Date(timeIntervalSince1970: 0))
+        var view = PanelView(sessionID: Self.key.session, tabID: Self.key.tab, tree: render.tree, updatedAt: Date(timeIntervalSince1970: 0))
+        // No host is allowed: each remote image draws the box that asks.
+        view.imageHosts = []
+        self.view = view
         var session = Session(
             id: Self.key.session, projectID: ProjectID(host: Self.host, local: "picture"), name: "", workspace: .root, status: .idle,
             agents: [], createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0))
@@ -50,6 +53,16 @@ final class PanelPictureSource: PanelTabSource {
 
     func refreshPanel(session: SessionID, tab: PanelTabID) async throws {
         refused.append("refresh")
+        throw Self.refusal
+    }
+
+    func panelImage(session: SessionID, tab: PanelTabID, url: String) async throws -> PanelImage {
+        refused.append("image")
+        throw Self.refusal
+    }
+
+    func setPanelImageHost(session: SessionID, tab: PanelTabID, host: String, allowed: Bool) async throws {
+        refused.append("imageHost")
         throw Self.refusal
     }
 }

@@ -142,6 +142,8 @@ enum CodeBlockStack {
                 place(PieceLayout(texts: [], quoteBar: nil, height: TranscriptLayoutBuilder.ruleThickness,
                                   decorations: [.rule(CGRect(x: 0, y: 0, width: inner.width,
                                                              height: TranscriptLayoutBuilder.ruleThickness))]))
+            // Only a panel's text has them.
+            case .remoteImage: break
             case .image(let path, let caption):
                 let fonts = TranscriptFontsCache.fonts(bodySize: inner.bodySize)
                 place(textPiece(TranscriptText.plain(InlineImageSlot.name(path: path, caption: caption), font: fonts.body,

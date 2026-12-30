@@ -32,6 +32,7 @@ public enum PanelGallery {
         "list.row.children", "list.row.children.collapsed", "list.row.children.deep",
         "list.detail.inline", "list.detail.lazy", "list.detail.form",
         "detail.fields", "detail.text", "detail.text.monospaced", "detail.text.markdown", "detail.actions", "detail.sections",
+        "detail.image.asks", "detail.image.loading", "detail.image.loaded", "detail.image.animated", "detail.image.failed", "detail.image.refused",
         "form.text", "form.textarea", "form.picker", "form.segmented", "form.toggle", "form.required", "form.error",
         "form.disabled", "form.help", "form.submit", "form.cancel", "form.date", "form.date.time", "form.sheet",
         "grid.tile", "grid.tile.tinted", "grid.tile.badges", "grid.tile.long", "grid.tile.actions", "grid.tile.bare",

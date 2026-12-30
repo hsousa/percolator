@@ -159,7 +159,7 @@ struct MarkdownSkeletonLayout: Layout {
 }
 
 /// Agent Markdown blocks (finished or streaming): prose as `ProseText`, code as `HighlightedCodeBlock`, tables as
-/// `MarkdownTableView`, file images as `InlineFileImage`.
+/// `MarkdownTableView`, file images as `InlineFileImage`, a panel's remote ones as `PanelRemoteImage`.
 struct AgentMarkdownBlocks: View {
     let blocks: [AgentMarkdownBlock]
     /// The transcript row file images are cached under; nil: no images (streaming text has none).
@@ -176,6 +176,7 @@ struct AgentMarkdownBlocks: View {
                 case .rule: Divider()
                 case .image(let path, let caption):
                     if let fileRow { InlineFileImage(path: path, caption: caption, row: fileRow) }
+                case .remoteImage(let image): PanelRemoteImage(image: image)
                 }
             }
         }

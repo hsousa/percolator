@@ -56,12 +56,15 @@ public struct PanelInfo: Codable, Hashable, Sendable {
     public var propValues: [String: JSONValue]?
     /// `panel.catalog` only: how the panel stands to the bundled one of its name (#1430). Added in 224.
     public var customization: PanelCustomization?
+    /// The hosts whose images the person allowed in this panel's details (ADR 0071), sorted; nil from an older daemon and for
+    /// tools. Added in 259 (#1663).
+    public var imageHosts: [String]?
 
     public init(
         name: String, title: String? = nil, symbol: String? = nil, source: Source?, folder: String, error: String? = nil,
         needsApproval: Bool = false, props: [String: JSONValue]? = nil, shadows: Source? = nil, refresh: PanelRefreshInfo? = nil,
         lastRun: PanelLastRun? = nil, approval: PanelApproval? = nil, capabilities: [String]? = nil, propFields: [PanelProp]? = nil,
-        propValues: [String: JSONValue]? = nil, customization: PanelCustomization? = nil
+        propValues: [String: JSONValue]? = nil, customization: PanelCustomization? = nil, imageHosts: [String]? = nil
     ) {
         self.name = name
         self.title = title
@@ -79,11 +82,12 @@ public struct PanelInfo: Codable, Hashable, Sendable {
         self.propFields = propFields
         self.propValues = propValues
         self.customization = customization
+        self.imageHosts = imageHosts
     }
 
     private enum CodingKeys: String, CodingKey {
         case name, title, symbol, source, folder, error, needsApproval, props, shadows, refresh, lastRun, approval, capabilities, propFields
-        case propValues, customization
+        case propValues, customization, imageHosts
     }
 
     /// Tolerant: an unknown source and malformed optional fields read nil, a missing `needsApproval` false.
@@ -105,6 +109,7 @@ public struct PanelInfo: Codable, Hashable, Sendable {
         propFields = container.decodeLossyList(PanelProp.self, forKey: .propFields)
         propValues = container.lossy(forKey: .propValues)
         customization = container.lossy(forKey: .customization)
+        imageHosts = container.lossy(forKey: .imageHosts)
     }
 }
 

@@ -259,6 +259,8 @@ enum TranscriptLayoutBuilder {
                                         decorations: [.rule(CGRect(x: 0, y: 0, width: context.width, height: ruleThickness))])
                 placed.append(.init(layout: piece, origin: CGPoint(x: 0, y: y), quoteBarAbove: 0))
                 y += piece.height
+            // Only a panel's text has them.
+            case .remoteImage: break
             case .image(let path, let caption):
                 let height = InlineImageMetrics.thumbnailHeight
                 let slot = InlineImageSlot(rect: CGRect(x: 0, y: 0, width: context.width, height: height), path: path,

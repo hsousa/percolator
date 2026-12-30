@@ -40,7 +40,7 @@ extension Composer {
             typeAhead: typeAhead, typeAheadKeptDigits: typeAheadKeptDigits,
             typeAheadClaimsClicks: typeAheadClaimsClicks, surfaceHasFocus: surfaceHasFocus)
             .opacity(Self.fieldOpacity(isDisabled: isDisabled))
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { slashFieldFrame = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { slashFrames.field = $0 }
             .background { pasteMonitor }
             .task(id: chipThumbnailKey) { await loadChipThumbnails() }
         #else
@@ -59,7 +59,7 @@ extension Composer {
             typeAheadClaimsClicks: typeAheadClaimsClicks, surfaceHasFocus: surfaceHasFocus,
             onPasteAttachments: attachmentsInput != nil && !isDisabled ? { paste($0) } : nil)
             .opacity(Self.fieldOpacity(isDisabled: isDisabled))
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { slashFieldFrame = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { slashFrames.field = $0 }
             .task(id: chipThumbnailKey) { await loadChipThumbnails() }
         #endif
     }

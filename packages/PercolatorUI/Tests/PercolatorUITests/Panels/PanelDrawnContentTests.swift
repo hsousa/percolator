@@ -53,7 +53,7 @@ import Testing
 
     private func image(_ view: some View, width: CGFloat, scale: CGFloat, scheme: ColorScheme, draws: Bool) throws -> CGImage {
         let renderer = ImageRenderer(content: view
-            .environment(\.panelDraws, draws).environment(\.panelGeometry, .mac).environment(\.panelRowWidth, width)
+            .environment(\.panelDraws, draws).environment(\.panelGeometry, .mac).environment(\.panelRowRoom, PanelRowRoom(width: width, geometry: .mac))
             .environment(\.colorScheme, scheme).environment(\.panelNow, Date(timeIntervalSince1970: 1_800_000_000))
             .frame(width: width).fixedSize(horizontal: false, vertical: true)
             .background(scheme == .dark ? Color.black : .white))
@@ -96,11 +96,11 @@ import Testing
     private func check(_ kind: String, _ name: String, _ view: some View, width: CGFloat, scale: CGFloat, scheme: ColorScheme) throws {
         let found = try difference(view, width: width, scale: scale, scheme: scheme, name: "\(kind) \(name)")
         #expect(!found.size, "\(kind) \(name) \(width) \(scale): another size")
-        // Text on another part of a pixel; one whole pixel off is several times this.
-        #expect(found.share < 0.005, "\(kind) \(name) \(width) \(scale)")
+        // Text on another part of a pixel, more of the picture at 1x; one whole pixel off is several times this.
+        #expect(found.share < (scale == 1 ? 0.01 : 0.005), "\(kind) \(name) \(width) \(scale): \(found.share)")
     }
 
-    @Test(arguments: [(640.0, 2.0, ColorScheme.light), (380, 1, .dark)]) func aDrawnRowLooksAsItsViews(width: Double, scale: Double, scheme: ColorScheme) async throws {
+    @Test(arguments: [(640.0, 2.0, ColorScheme.light), (640, 1, .dark), (380, 1, .dark), (400, 2, .light), (500, 2, .light)]) func aDrawnRowLooksAsItsViews(width: Double, scale: Double, scheme: ColorScheme) async throws {
         let runner = await runner()
         for (name, row) in try items(PanelRow.self) {
             try check("row", name, PanelRowView(row: row, runner: runner, selected: false), width: width, scale: scale, scheme: scheme)
@@ -132,7 +132,7 @@ import Testing
         read(true)
         defer { read(false) }
         let window = TestWindow(width: 640, height: 200)
-        let host = NSHostingView(rootView: view.environment(\.panelDraws, draws).environment(\.panelRowWidth, 640).environment(\.panelGeometry, .mac).frame(width: 640))
+        let host = NSHostingView(rootView: view.environment(\.panelDraws, draws).environment(\.panelRowRoom, PanelRowRoom(width: 640, geometry: .mac)).environment(\.panelGeometry, .mac).frame(width: 640))
         window.contentView = host
         window.show()
         await runMainLoop(for: 0.1)
@@ -183,6 +183,8 @@ import Testing
     @Test func mostOfThemDraw() throws {
         let rows = try items(PanelRow.self), tiles = try items(PanelTile.self)
         #expect(rows.filter { PanelDrawn.draws($0.item) }.count > rows.count / 2)
+        let narrow = PanelRowRoom(width: 400, geometry: .mac)
+        #expect(rows.filter { PanelDrawn.draws(stacked: $0.item, depth: 0, in: narrow, geometry: .mac) }.count > rows.count / 3)
         #expect(tiles.filter { PanelDrawn.draws(tile: $0.item) }.count > tiles.count / 2)
         #expect(tiles.filter { PanelDrawn.draws(card: $0.item) }.count > tiles.count / 4)
     }
@@ -224,6 +226,32 @@ import Testing
         }
         #expect(PanelDrawn.draws(try row(1)))
         #expect(!PanelDrawn.draws(try row(2)), "they shorten to the room they get")
+    }
+
+    /// A narrow row is as tall as its width says once it has a body, or accessories that may go under the subtitle.
+    @Test func aNarrowRowWhoseHeightDependsOnItsWidthDrawsAsViews() throws {
+        func draws(_ rest: String, width: CGFloat = 400, depth: Int = 0) throws -> Bool {
+            let row = try PanelPresentationTests.decode(PanelRow.self, #"{"id":"r","title":"a","subtitle":"b","badges":[{"text":"bug"}]\#(rest)}"#)
+            return PanelDrawn.draws(stacked: row, depth: depth, in: PanelRowRoom(width: width, geometry: .mac), geometry: .mac)
+        }
+        let count = #","accessories":[{"kind":"count","value":3,"symbol":"bubble.left"},{"kind":"date","value":"2026-01-01T00:00:00Z"}]"#
+        #expect(try draws(count))
+        #expect(try draws("", width: 100))
+        #expect(try !draws(#","body":"b""#))
+        #expect(try !draws(count, width: 300), "no room for sure")
+        #expect(try !draws(count, depth: 12))
+        let counts = Array(repeating: #"{"kind":"count","value":3,"symbol":"bubble.left"}"#, count: 6).joined(separator: ",")
+        #expect(try !draws(#","accessories":[\#(counts)]"#))
+    }
+
+    /// A drawing never shortens an accessory to the row, the views do.
+    @Test func aNarrowRowsAccessoriesAloneDrawOnlyWithRoomForAll() throws {
+        let row = try PanelPresentationTests.decode(PanelRow.self, #"""
+        {"id":"r","title":"a","icon":{"symbol":"circle"},"accessories":[{"kind":"text","value":"\#(Self.long)"},{"kind":"count","value":12},{"kind":"count","value":345}]}
+        """#)
+        func draws(_ width: CGFloat) -> Bool { PanelDrawn.draws(stacked: row, depth: 0, in: PanelRowRoom(width: width, geometry: .mac), geometry: .mac) }
+        #expect(!draws(220))
+        #expect(draws(560))
     }
 
     @MainActor private final class Seen { var dates: [Date] = [] }

@@ -213,9 +213,9 @@ import PercolatorProtocol
     @Test func rowsStackWhenNarrowOrWithABodyAndTheDateLeadsTheFirstLine() throws {
         let plain = try Self.decode(PanelRow.self, #"{"id":"r","title":"T"}"#)
         let withBody = try Self.decode(PanelRow.self, #"{"id":"r","title":"T","body":"text"}"#)
-        #expect(PanelListRules.layout(of: plain, width: 800, geometry: .mac) == .inline)
-        #expect(PanelListRules.layout(of: plain, width: 300, geometry: .mac) == .stacked)
-        #expect(PanelListRules.layout(of: withBody, width: 800, geometry: .mac) == .stacked)
+        #expect(PanelRowRoom(width: 800, geometry: .mac).layout(of: plain, depth: 0) == .inline)
+        #expect(PanelRowRoom(width: 300, geometry: .mac).layout(of: plain, depth: 0) == .stacked)
+        #expect(PanelRowRoom(width: 800, geometry: .mac).layout(of: withBody, depth: 0) == .stacked)
         let split = PanelListRules.stackedAccessories([.text("a"), .date("2026-01-01T00:00:00Z"), .count(1, symbol: nil)])
         #expect(split.date == .date("2026-01-01T00:00:00Z") && split.rest == [.text("a"), .count(1, symbol: nil)])
         #expect(PanelListRules.stackedAccessories([.text("a")]).date == nil)
@@ -224,7 +224,8 @@ import PercolatorProtocol
     /// #1587: wide, beside a list and over a board; narrow, a covering card on the Mac and a sheet on touch.
     @Test func theDetailsPlaceFollowsWidthContentAndPlatform() {
         func placement(_ width: CGFloat, board: Bool, expanded: Bool = false, _ geometry: PanelGeometry) -> PanelDetailPlacement {
-            PanelListRules.detailPlacement(width: width, board: board, expanded: expanded, geometry: geometry)
+            PanelListRules.detailPlacement(
+                wide: PanelListRules.isWide(width, board: board, geometry: geometry), board: board, expanded: expanded, geometry: geometry)
         }
         #expect(placement(900, board: false, .mac) == .split)
         #expect(placement(899, board: false, .mac) == .covering)
@@ -240,7 +241,7 @@ import PercolatorProtocol
             #expect(placement(402, board: board, expanded: true, .touch) == .sheet)
         }
         // An iPhone on its side: wide, but its board still pages.
-        #expect(PanelListRules.detailPlacement(width: 850, board: true, pages: true, geometry: .touch) == .sheet)
+        #expect(PanelListRules.detailPlacement(wide: true, board: true, pages: true, geometry: .touch) == .sheet)
     }
 
     /// #1587: 40% of the width, within what a row reads well at.

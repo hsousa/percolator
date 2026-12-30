@@ -164,6 +164,37 @@ import Testing
         await hosted.close()
     }
 
+    /// #1676: a step of a divider's drag sizes the regions and runs nothing else of the workspace again.
+    @Test func aDividersDragReRunsNoWorkspaceOrTabBar() async throws {
+        var session = Self.session()
+        session.layout = SessionLayout(main: [.agent(Self.agent)], side: [.diff], bottomCollapsed: true, sideCollapsed: false)
+        let app = AppModel(options: F.options(), hosts: F.hosts(local: Connector(link: Link(session: session))))
+        app.hosts.startAll()
+        #expect(await F.eventually { app.store.session(session.id) != nil })
+        let stored = try #require(app.store.session(session.id))
+        let probe = BodyProbe(), drag = RegionDrag(), window = TestWindow(size: NSSize(width: 1000, height: 700))
+        let content = NSHostingView(rootView: SessionWorkspaceView(
+            facts: WorkspaceFacts(session: stored, projects: app.store.projects, providers: []), scene: SceneModel(), host: app.local, testDrag: drag)
+            .environment(app).environment(\.bodyProbe, probe))
+        window.contentView = content
+        window.show()
+        #expect(await F.eventually { probe.count(.agentSurface) > 0 })
+        await settle(probe)
+        func scrollViews(_ view: NSView) -> [NSView] { (view is NSScrollView ? [view] : []) + view.subviews.flatMap(scrollViews) }
+        func widths() -> [CGFloat] { scrollViews(content).map(\.frame.width) }
+        let ran = Self.watched.map(probe.count), shown = widths()
+        for step in 1 ... 10 {
+            drag.side = 0.5 - Double(step) * 0.01
+            content.layoutSubtreeIfNeeded()
+        }
+        #expect(await F.eventually { widths() != shown }, "the regions follow the drag")
+        await settle(probe)
+        #expect(Self.watched.map(probe.count) == ran)
+        window.orderOut(nil)
+        window.contentView = nil
+        await app.hosts.stopAll()
+    }
+
     /// The control: a change the tab bar shows (a terminal's name) does re-run it (its title: `WorkspaceFactsTests`).
     @Test func aTerminalRenameReRunsTheStripThatShowsIt() async {
         let hosted = await hosted()

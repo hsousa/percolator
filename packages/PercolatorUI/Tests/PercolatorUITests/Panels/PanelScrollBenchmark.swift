@@ -95,7 +95,7 @@ struct PanelScrollBenchmark {
     }
 
     /// Instructions this process retired, in millions: unlike CPU time, the same on a busy Mac or an efficiency core.
-    private static func instructions() -> Double {
+    static func instructions() -> Double {
         var info = rusage_info_v4()
         _ = withUnsafeMutablePointer(to: &info) { pointer in
             pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0) }
@@ -103,7 +103,7 @@ struct PanelScrollBenchmark {
         return Double(info.ri_instructions) / 1_000_000
     }
 
-    private static func cpu() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1_000_000 }
+    static func cpu() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1_000_000 }
 
     /// Milliseconds of main-thread CPU to show the content, then per frame of `step` points.
     private func measure(_ content: some View, width: CGFloat, height: CGFloat = 800, step: CGFloat = 20, frames: Int = 500) async throws -> Result {

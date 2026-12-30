@@ -79,9 +79,37 @@ extension PanelListRules {
         }
     }
 
-    /// A row's layout at its own width: the list's less its indent.
-    public static func layout(of row: PanelRow, width: CGFloat, depth: Int, geometry: PanelGeometry) -> PanelGeometry.RowLayout {
-        layout(of: row, width: width - geometry.outlineInset(depth: depth), geometry: geometry)
+    /// How deep the list's rows nest, collapsed ones included (0 = a flat list).
+    public static func deepest(_ list: PanelList) -> Int {
+        func depth(_ rows: [PanelRow]) -> Int {
+            rows.map { row in row.children.map { $0.isEmpty ? 0 : 1 + depth($0) } ?? 0 }.max() ?? 0
+        }
+        return list.sections.map { depth($0.rows) }.max() ?? 0
+    }
+}
+
+/// What a list's width gives its rows (#1676), never the width itself: that changes at every step of a resize, and every
+/// row would run again.
+public struct PanelRowRoom: Equatable, Sendable {
+    /// The deepest level whose rows draw inline; nil = every row is stacked.
+    public let inlineDepth: Int?
+    /// What a row bounds its badges by (`PanelListRules.badgeLimit`): the list's width or up to `badgeStep` more.
+    public let badgeWidth: CGFloat
+
+    static let badgeStep: CGFloat = 160
+    /// The list is at least this wide.
+    var leastWidth: CGFloat { max(0, badgeWidth - Self.badgeStep) }
+
+    /// `width` 0 = a list not measured yet. `deepest`: how deep its rows nest.
+    public init(width: CGFloat, deepest: Int = 0, geometry: PanelGeometry) {
+        inlineDepth = (0...max(0, deepest)).last { geometry.rowLayout(width: width - geometry.outlineInset(depth: $0)) == .inline }
+        badgeWidth = (width / Self.badgeStep).rounded(.up) * Self.badgeStep
+    }
+
+    /// Whether a row draws stacked: narrow at its own width (the list's less its indent), or it has a body.
+    public func layout(of row: PanelRow, depth: Int) -> PanelGeometry.RowLayout {
+        guard row.body?.isEmpty != false, let inlineDepth, depth <= inlineDepth else { return .stacked }
+        return .inline
     }
 }
 

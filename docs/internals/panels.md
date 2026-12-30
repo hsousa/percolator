@@ -668,7 +668,7 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
 
 ## Drawn at rest (Mac, #1673)
 
-- A row (inline layout), tile or card at rest is ONE drawing (`PanelDrawnRow`/`Tile`/`Card` through `PanelPen`), not a view per badge, text and icon: most of a
+- A row, tile or card at rest is ONE drawing (`PanelDrawnRow`/`Tile`/`Card` through `PanelPen`), not a view per badge, text and icon: most of a
   scrolled frame's cost (`perf.md`). A card's icon and title stay views (the title wraps).
 - The views stay the definition of the look and draw a selected row, a busy or failed tile or card, right to left, and
   what `PanelDrawn.draws` refuses: text outside Latin, line breaks, emoji (fallback fonts can be taller), progress and
@@ -676,6 +676,13 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
 - A change to a view's look goes in `PanelPen` too: `PanelDrawnContentTests` compares both pixel by pixel, size included.
 - Tooltips: the item's title shows wherever the pointer is on it, with views too (its `.help` hides those of its badges
   and accessories), so a drawing loses none.
+- Resizing (#1676): a step's width reaches no row, card or list body. No panel view keeps it as state (that costs a second pass per step): `Layout`s size the split, the floating card and the uncovered board;
+  lists and boards keep `wide` (room for a detail), rows `PanelRowRoom` (how deep rows draw inline, a coarse
+  bound for badges). `PanelResolved` keeps an item's resolved texts and icons until the item, the appearance, the font, the scale or the
+  clock changes. A row drawn at a second width draws in parts from then on (title, subtitle line, accessories): only a part
+  too narrow for all it holds draws again, during a divider's drag (`\.panesResizing`) only every 16 pt, each row at its own widths
+  (`PanelRowPartsLayout`). A stacked row draws only where its height can't depend on its width: no body, and room for sure for its
+  accessories beside the subtitle (`PanelDrawn.draws(stacked:)`). `PanelResizeTests` counts all of it through `\.panelProbe`.
 - Relative dates read `\.panelNow`, renewed every minute by the panel's one `PanelClock` (its schedule's start is fixed: from the
   current time it would renew at every update).
 

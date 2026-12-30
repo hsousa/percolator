@@ -35,7 +35,7 @@ import Testing
         prominence: BackgroundProminence = .standard
     ) -> some View {
         PanelRowView(row: row, runner: runner, selected: selected)
-            .environment(\.panelRowWidth, width)
+            .environment(\.panelRowRoom, PanelRowRoom(width: width, deepest: 1, geometry: geometry))
             .environment(\.panelGeometry, geometry)
             .environment(\.backgroundProminence, prominence)
             .environment(\.colorScheme, .light)
@@ -107,7 +107,7 @@ import Testing
         let nested = PanelListRules.outline(try PanelOutlineTests.rows()) { _ in false }
         func draw(_ title: String) throws -> TintedBadges {
             try tintedBadges(PanelRowView(row: row(title: title, badges(["bug"])), runner: runner, selected: false, outline: nested[1])
-                .environment(\.panelRowWidth, width).environment(\.panelGeometry, geometry).environment(\.colorScheme, .light)
+                .environment(\.panelRowRoom, PanelRowRoom(width: width, deepest: 1, geometry: geometry)).environment(\.panelGeometry, geometry).environment(\.colorScheme, .light)
                 .frame(width: width).fixedSize(horizontal: false, vertical: true))
         }
         #expect(try draw("Fix") == draw(Self.longTitle), "nested")

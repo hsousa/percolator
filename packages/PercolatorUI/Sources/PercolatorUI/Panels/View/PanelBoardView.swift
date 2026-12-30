@@ -29,27 +29,23 @@ struct PanelBoardView: View {
     /// The page picked last (pages layout) and where it was then: a column gone from a new tree shows its neighbour.
     @State private var page: String?
     @State private var pageIndex: Int?
-    @State private var size: CGSize = .zero
+    /// Room for a detail over the trailing side; nil before the first layout. Never the width itself (#1676): each step of a
+    /// resize would build the cards again.
+    @State private var wide: Bool?
     @State private var closed = PanelClosedDetail()
     /// The card's detail covers a wide board, until it closes.
     @State private var expanded = false
 
     private var model: PanelTabModel { runner.model }
-    private var width: CGFloat { size.width }
     private var tab: String { String(describing: model.key.tab) }
 
     private var placement: PanelDetailPlacement {
-        PanelListRules.detailPlacement(width: width, board: true, pages: layout == .pages, expanded: expanded, geometry: geometry)
-    }
-
-    /// What a trailing detail takes of the board.
-    private func covered(_ shown: String?) -> CGFloat {
-        shown != nil && placement == .trailing ? geometry.trailingDetailWidth(in: width) + 2 * geometry.floatingDetailInset : 0
+        PanelListRules.detailPlacement(wide: wide == true, board: true, pages: layout == .pages, expanded: expanded, geometry: geometry)
     }
 
     /// The card whose detail shows. None before the first layout: a wide pane would open a sheet first.
     private func shownCard(in board: PanelBoard) -> String? {
-        guard width > 0, let id = selectedCard(in: board)?.id, !closed.hides(id), model.shownDetail(of: id) != nil else { return nil }
+        guard wide != nil, let id = selectedCard(in: board)?.id, !closed.hides(id), model.shownDetail(of: id) != nil else { return nil }
         return id
     }
 
@@ -65,13 +61,15 @@ struct PanelBoardView: View {
         if let board = model.board {
             let shown = shownCard(in: board)
             PanelDetailHost(
-                placement: placement, shown: shown.map { PanelShownItem(id: $0) }, runner: runner, width: width,
-                expanded: width >= geometry.detailSplitMinWidth ? $expanded : nil, dismiss: dismiss, runPrimary: runPrimary) {
+                placement: placement, shown: shown.map { PanelShownItem(id: $0) }, runner: runner,
+                expanded: wide == true ? $expanded : nil, dismiss: dismiss, runPrimary: runPrimary) {
                 boardBody(board)
             }
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: shown != nil)
             .onChange(of: shown == nil) { _, gone in if gone { expanded = false } }
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+            .onGeometryChange(for: Bool?.self) { [geometry] proxy in
+                proxy.size.width > 0 ? PanelListRules.isWide(proxy.size.width, board: true, geometry: geometry) : nil
+            } action: { wide = $0 }
             .onChange(of: model.selection) { closed.selectionChanged(to: model.selection) }
         }
     }
@@ -154,6 +152,7 @@ struct PanelBoardView: View {
     /// Columns side by side, scrolling sideways (Mac, iPad).
     private func columns(_ board: PanelBoard) -> some View {
         let shown = shownCard(in: board)
+        let trails = shown != nil && placement == .trailing
         return ScrollView([.horizontal, .vertical]) {
             HStack(alignment: .top, spacing: geometry.boardColumnSpacing) {
                 ForEach(board.columns) { column in
@@ -161,10 +160,7 @@ struct PanelBoardView: View {
                 }
             }
             .padding(geometry.boardColumnSpacing)
-            // At least the pane, so its empty space takes clicks (the native scroll view swallows those beside its content). Its
-            // cards take their own. Less the scroll bars' room, or it would always scroll.
-            .frame(minWidth: max(0, size.width - covered(shown) - ScrollBarRoom.width),
-                   minHeight: max(0, size.height - ScrollBarRoom.width), alignment: .topLeading)
+            .modifier(PanelBoardFill())
             .contentShape(.rect)
             .onTapGesture {
                 if placement.floats, let shown { runner.closeDetail(shown, dismiss: dismiss) }
@@ -174,7 +170,7 @@ struct PanelBoardView: View {
             // takes the whole board's frame (#174).
             .accessibilityElement(children: .contain)
         }
-        .modifier(PanelBoardReveal(card: shown.map { PanelCardDragID(tab: tab, card: $0) }, width: width, covered: covered(shown)))
+        .modifier(PanelBoardReveal(card: shown.map { PanelCardDragID(tab: tab, card: $0) }, trails: trails))
         // Around the scroll view, never inside it (#1673): inside, SwiftUI updates every built card on each scrolled frame.
         .modifier(PanelBoardDrag(model: model, tab: tab))
     }
@@ -291,32 +287,66 @@ struct PanelBoardView: View {
     }
 }
 
+/// The columns at least as large as the scroll view, so its empty space takes clicks (the native scroll view swallows those
+/// beside its content). Its cards take their own. Less the scroll bars' room, or it would always scroll.
+private struct PanelBoardFill: ViewModifier {
+    func body(content: Content) -> some View {
+        let bars = ScrollBarRoom.width
+        ZStack(alignment: .topLeading) {
+            Color.clear
+                .containerRelativeFrame([.horizontal, .vertical]) { length, _ in max(0, length - bars) }
+                .accessibilityHidden(true)
+            content
+        }
+    }
+}
+
 /// Brings the card whose detail opens in sight, scrolling as little as it takes. The scroll view ends where a trailing detail
 /// starts, so what the detail covers doesn't count as in sight; its columns still draw behind.
 private struct PanelBoardReveal: ViewModifier {
     let card: PanelCardDragID?
-    let width: CGFloat
-    let covered: CGFloat
+    let trails: Bool
+    @Environment(\.panelGeometry) private var geometry
+    @Environment(\.panesResizing) private var panesResizing
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         ScrollViewReader { proxy in
-            content
-                .scrollClipDisabled(covered > 0)
-                .frame(width: covered > 0 ? max(0, width - covered) : nil)
-                // At once: a scroll is measured against the native view's size, and nothing shows the change.
-                .transaction(value: covered) { $0.animation = nil }
-                // Once the narrower board is laid out: before, the card may count as in sight.
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in reveal(proxy) }
-                .onChange(of: card) { reveal(proxy) }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .clipped()
+            PanelUncoveredLayout(trails: trails, geometry: geometry) {
+                content
+                    .scrollClipDisabled(trails)
+                    // Once the narrower board is laid out: before, the card may count as in sight. Never per step of a
+                    // divider's drag (#1676): each would start a scroll.
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in if !panesResizing { reveal(proxy) } }
+            }
+            // At once: a scroll is measured against the native view's size, and nothing shows the change.
+            .transaction(value: trails) { $0.animation = nil }
+            .onChange(of: card) { reveal(proxy) }
+            .onChange(of: panesResizing) { _, resizing in if !resizing { reveal(proxy) } }
+            .clipped()
         }
     }
 
     private func reveal(_ proxy: ScrollViewProxy) {
         guard let card else { return }
         withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { proxy.scrollTo(card) }
+    }
+}
+
+/// The board in what a trailing detail leaves of the pane.
+private struct PanelUncoveredLayout: Layout {
+    let trails: Bool
+    let geometry: PanelGeometry
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let covered = trails ? geometry.trailingDetailWidth(in: bounds.width) + 2 * geometry.floatingDetailInset : 0
+        for subview in subviews {
+            subview.place(at: bounds.origin, proposal: ProposedViewSize(width: max(0, bounds.width - covered), height: bounds.height))
+        }
     }
 }
 

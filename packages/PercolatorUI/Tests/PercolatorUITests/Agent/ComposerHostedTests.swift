@@ -67,6 +67,36 @@ import Testing
         hosted.window.contentView?.layoutSubtreeIfNeeded()
     }
 
+    /// #1676: a region's drag moves and resizes the composer on every step; the slash popover's frames ran it all again.
+    @Test func aResizeRunsNoComposerAgain() async throws {
+        let source = IncrementalTranscriptTests.Source([.user(UserMessage(id: "u", text: "go", parentToolUseID: nil))])
+        let session = AgentSession(agent: IncrementalTranscriptTests.Source.agent, source: { source }, flushInterval: .zero)
+        session.start()
+        #expect(await waitUntil { session.phase == .live })
+        let probe = ComposerProbe()
+        let view = AgentSurfaceView(
+            session: session, activity: AgentActivity(), onDraftChange: { _ in }, onClear: {}, attachments: nil, state: AgentSurfaceState())
+        let window = TestWindow(width: 600, height: 400)
+        let host = NSHostingView(rootView: view.environment(\.composerProbe, probe))
+        host.sizingOptions = []
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        host.frame = container.bounds
+        container.addSubview(host)
+        window.contentView = container
+        window.show()
+        #expect(await waitUntil { probe.bodies > 0 })
+        await runMainLoop(for: 0.5)
+        probe.bodies = 0
+        for step in 1 ... 10 {
+            host.frame = NSRect(x: step * 6, y: 0, width: 600 - step * 6, height: 400)
+            host.layoutSubtreeIfNeeded()
+            await runMainLoop(for: 0.02)
+        }
+        #expect(probe.bodies == 0)
+        window.close()
+        await session.stop()
+    }
+
     /// ↑ in the empty field recalls the agent's sent prompt through the surface's history source (#613; nothing queued),
     /// ↓ past it brings the empty draft back.
     @Test func arrowsRecallTheAgentsPromptThroughTheSurface() async throws {

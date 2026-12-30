@@ -384,14 +384,19 @@ public enum PanelListRules {
     /// the middle of a scroll drops frames, all of them at once only slow the opening. Many would slow it too much.
     static func buildsLazily(entries: Int) -> Bool { entries > 30 }
 
+    /// Whether a pane has room for a detail beside its list or over its board's trailing side.
+    public static func isWide(_ width: CGFloat, board: Bool, geometry: PanelGeometry) -> Bool {
+        width >= (board ? geometry.detailSplitMinWidth : geometry.listSplitMinWidth)
+    }
+
     /// From `listSplitMinWidth` beside a list, from `detailSplitMinWidth` over a board's trailing side (all of it while
     /// `expanded`); narrower, a sheet on touch and a covering card on the Mac. A board in `pages` (an iPhone, however wide)
     /// has one column, nothing to show beside a card: a sheet.
     public static func detailPlacement(
-        width: CGFloat, board: Bool, pages: Bool = false, expanded: Bool = false, geometry: PanelGeometry
+        wide: Bool, board: Bool, pages: Bool = false, expanded: Bool = false, geometry: PanelGeometry
     ) -> PanelDetailPlacement {
         if board && pages { return .sheet }
-        guard width >= (board ? geometry.detailSplitMinWidth : geometry.listSplitMinWidth) else {
+        guard wide else {
             return geometry.rowActions == .swipe ? .sheet : .covering
         }
         guard board else { return .split }
@@ -456,11 +461,6 @@ public enum PanelListRules {
         guard row.disabled != true, let actions = row.actions,
               let index = actions.firstIndex(where: { $0.style == .destructive && $0.disabled != true }) else { return nil }
         return (actions[index], index)
-    }
-
-    /// Whether a row draws stacked: narrow, or it has a body.
-    public static func layout(of row: PanelRow, width: CGFloat, geometry: PanelGeometry) -> PanelGeometry.RowLayout {
-        row.body?.isEmpty == false ? .stacked : geometry.rowLayout(width: width)
     }
 
     /// The most badges that could ever fit a line, however many the program sent: a row builds no more. Always one.

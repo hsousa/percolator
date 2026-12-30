@@ -92,8 +92,27 @@ import PercolatorProtocol
         #expect(PanelGeometry.touch.outlineIndent > 0)
         let row = try PanelPresentationTests.decode(PanelRow.self, #"{"id":"r","title":"T"}"#)
         let width = geometry.inlineRowMinWidth + geometry.outlineIndent / 2
-        #expect(PanelListRules.layout(of: row, width: width, depth: 0, geometry: geometry) == .inline)
-        #expect(PanelListRules.layout(of: row, width: width, depth: 1, geometry: geometry) == .stacked)
+        #expect(PanelRowRoom(width: width, deepest: 2, geometry: geometry).layout(of: row, depth: 0) == .inline)
+        #expect(PanelRowRoom(width: width, deepest: 2, geometry: geometry).layout(of: row, depth: 1) == .stacked)
+        #expect(PanelRowRoom(width: width + geometry.outlineIndent, deepest: 2, geometry: geometry).layout(of: row, depth: 1) == .inline)
+        #expect(PanelRowRoom(width: 0, deepest: 2, geometry: geometry).layout(of: row, depth: 0) == .stacked, "not measured yet")
+    }
+
+    @Test func aListIsAsDeepAsItsDeepestRow() throws {
+        func deepest(_ rows: String) throws -> Int {
+            PanelListRules.deepest(try PanelPresentationTests.decode(PanelList.self, #"{"sections":[{"id":"e","rows":[]},{"id":"s","rows":[\#(rows)]}]}"#))
+        }
+        #expect(try deepest("") == 0)
+        #expect(try deepest(#"{"id":"a","title":"A","children":[]}"#) == 0)
+        #expect(try deepest(#"{"id":"a","title":"A"},{"id":"b","title":"B","children":[{"id":"c","title":"C","children":[{"id":"d","title":"D"}]}]}"#) == 2)
+    }
+
+    /// Most steps of a resize change nothing for the rows (#1676), and their badges' bound is never short of the width.
+    @Test func aRowsRoomChangesOnlyWhereItsLayoutMay() {
+        let rooms = stride(from: 300.0, through: 1100, by: 4).map { (width: $0, room: PanelRowRoom(width: $0, geometry: .mac)) }
+        #expect(zip(rooms, rooms.dropFirst()).count { $0.room != $1.room } <= 7)
+        #expect(rooms.allSatisfy { $0.room.badgeWidth >= $0.width })
+        #expect(PanelRowRoom(width: 0, geometry: .mac).badgeWidth == 0)
     }
 
     @Test func aNestedRowReadsItsLevelAndDisclosure() throws {

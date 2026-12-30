@@ -238,15 +238,15 @@ struct Composer: View {
     @State var chipThumbnails: [Int: ComposerChipThumbnails.Entry] = [:]
     @State var canPasteImage = false
     @State var dropTargeted = false
-    /// The glass capsule's frame (global), which the surface floats the popover above.
-    @State private var slashCapsuleFrame: CGRect = .zero
-    /// The field's global frame: the popover's token anchor is reported in it (an attach button may precede it).
-    @State var slashFieldFrame: CGRect = .zero
+    /// Where the slash popover is placed by. `body` reads them only while it shows (#1676): they change with every step of
+    /// a region's resize, and would run the whole composer again.
+    @State var slashFrames = ComposerSlashFrames()
     /// The field's last measurement of the token's `/` (`ComposerTextView.onAnchor`, field coordinates); used only while it
     /// matches the current token (`SlashAnchorRules.anchor`).
     @State var slashAnchorReport: ComposerAnchor?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.providerInfo) private var providerInfo
+    @Environment(\.composerProbe) private var probe
 
     init(
         session: any ComposerAgent, isTurnActive: Bool, focus: Binding<Bool>, disabled: ComposerDisabledReason? = nil,
@@ -355,6 +355,8 @@ struct Composer: View {
     }
 
     var body: some View {
+        // swiftlint:disable:next redundant_discardable_let - a view builder takes no Void statement
+        let _ = probe?.bodies += 1
         let state = bodySlashState()
         // The popover isn't drawn here: the capsule hands it, with the global frames it is placed by, to the agent surface,
         // which floats it from a full-size layer (`SlashPopoverLayer`). Showing it never resizes or moves the composer. It
@@ -362,15 +364,15 @@ struct Composer: View {
         // for this token and text arrives the anchor is `pending` and the layer draws nothing (never a frame at a wrong spot).
         let anchorOffset = state.map { SlashAnchorRules.offset(of: $0.token, in: text) }
         let anchor = anchorOffset.map { SlashAnchorRules.anchor(for: slashAnchorReport, offset: $0, in: text) }
-            .map { $0.offsetBy(dx: slashFieldFrame.minX, dy: slashFieldFrame.minY) } ?? .pending
+            .map { $0.offsetBy(dx: slashFrames.field.minX, dy: slashFrames.field.minY) } ?? .pending
         let drawn = ComposerState.showsCapsule(
             hasField: Self.hasField, hasToolbar: toolbar != nil, isTurnActive: isTurnActive,
             hasMessage: notice != nil || session.failure != nil)
         attachmentHandling(Group { if drawn { capsule(slashAnchor: anchorOffset) } })
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { slashCapsuleFrame = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { slashFrames.capsule = $0 }
             .preference(key: SlashPopoverRequestKey.self, value: state.map { state in
                 SlashPopoverRequest(
-                    capsule: slashCapsuleFrame, field: slashFieldFrame, anchor: anchor, rows: state.rows, providerName: providerName,
+                    capsule: slashFrames.capsule, field: slashFrames.field, anchor: anchor, rows: state.rows, providerName: providerName,
                     highlighted: SlashPopoverRules.highlightedIndex(model.slashHighlightID, in: state.rows),
                     onHover: { [model] in model.slashHighlightID = $0 }, onPick: { pickSlash($0) })
             })
@@ -748,4 +750,22 @@ extension View {
             .contentShape(.circle)
             .glassEffect(glass, in: .circle)
     }
+}
+
+extension EnvironmentValues {
+    /// Set by tests only.
+    @Entry var composerProbe: ComposerProbe?
+}
+
+/// What tests count (#1676): the composer bodies run.
+@MainActor final class ComposerProbe {
+    var bodies = 0
+}
+
+/// The global frames the slash popover is placed by.
+@Observable @MainActor final class ComposerSlashFrames {
+    /// The glass capsule's, which the surface floats the popover above.
+    var capsule: CGRect = .zero
+    /// The field's: the popover's token anchor is reported in it (an attach button may precede it).
+    var field: CGRect = .zero
 }

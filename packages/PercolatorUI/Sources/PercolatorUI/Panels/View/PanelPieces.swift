@@ -220,7 +220,8 @@ struct PanelBadges: View {
 struct PanelSubtitleLine: View {
     let subtitle: String?
     let badges: [PanelBadge]
-    let rowWidth: CGFloat
+    /// `PanelRowRoom.badgeWidth`.
+    let badgeWidth: CGFloat
     @Environment(\.panelGeometry) private var geometry
 
     private var text: String? { subtitle?.isEmpty == false ? subtitle : nil }
@@ -229,7 +230,7 @@ struct PanelSubtitleLine: View {
         if badges.isEmpty {
             subtitleText
         } else {
-            let limit = PanelListRules.badgeLimit(count: badges.count, width: rowWidth, geometry: geometry)
+            let limit = PanelListRules.badgeLimit(count: badges.count, width: badgeWidth, geometry: geometry)
             let fewest = text == nil ? 1 : 0
             PanelBadgeLine(hasSubtitle: text != nil, count: badges.count, built: limit, geometry: geometry) {
                 subtitleText
@@ -348,6 +349,19 @@ struct PanelIconView: View {
 extension EnvironmentValues {
     /// The time a panel's dates are relative to, renewed every minute (`PanelClock`); nil = now.
     @Entry var panelNow: Date?
+}
+
+/// What tests count (#1676): the row, tile and card bodies run, and the texts and icons their
+/// drawings resolved, and the drawings of rows made.
+@MainActor final class PanelProbe {
+    var bodies = 0
+    var resolved = 0
+    var drawn = 0
+}
+
+extension EnvironmentValues {
+    /// Set by tests only.
+    @Entry var panelProbe: PanelProbe?
 }
 
 /// Renews `\.panelNow` every minute: one clock per panel (#1673), not a `TimelineView` per date.

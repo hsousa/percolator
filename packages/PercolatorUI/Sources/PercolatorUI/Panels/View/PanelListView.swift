@@ -12,7 +12,9 @@ struct PanelListView: View {
     let runner: PanelActionRunner
     @Environment(\.panelGeometry) private var geometry
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var width: CGFloat = 0
+    /// Room for a detail beside the list; nil before the first layout. Never the width itself (#1676): each step of a resize
+    /// would build the list again.
+    @State private var wide: Bool?
     @State private var detailHidden = false
     /// The native list dropped its selection, the model kept it: for one update the list hears so, else it never shows it again.
     @State private var dropped = false
@@ -26,14 +28,15 @@ struct PanelListView: View {
         let shown = shownRow(in: rows)
         let keepsRoom = PanelListRules.keepsDetailRoom(list)
         PanelDetailHost(
-            placement: placement, shown: shown.map { PanelShownItem(id: $0) }, runner: runner, width: width,
+            placement: placement, shown: shown.map { PanelShownItem(id: $0) }, runner: runner, rowDepth: PanelListRules.deepest(list),
             placeholder: keepsRoom ? placeholder(rows) : nil, dismiss: dismiss, runPrimary: { primaryAction([$0]) },
             content: {
-                list(rows).environment(
-                    \.panelRowWidth, placement == .split && (keepsRoom || shown != nil) ? geometry.splitListWidth(in: width) : width)
+                list(rows)
             })
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: shown != nil)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: Bool?.self) { [geometry] proxy in
+            proxy.size.width > 0 ? PanelListRules.isWide(proxy.size.width, board: false, geometry: geometry) : nil
+        } action: { wide = $0 }
         .onChange(of: model.selection) { detailHidden = false }
     }
 
@@ -42,12 +45,12 @@ struct PanelListView: View {
     }
 
     private var placement: PanelDetailPlacement {
-        PanelListRules.detailPlacement(width: width, board: false, geometry: geometry)
+        PanelListRules.detailPlacement(wide: wide == true, board: false, geometry: geometry)
     }
 
     /// The row whose detail shows. None before the first layout: a wide pane would open a sheet first.
     private func shownRow(in rows: [PanelRow]) -> String? {
-        guard width > 0, !detailHidden, let row = PanelListRules.detailRow(selection: model.selection, in: rows),
+        guard wide != nil, !detailHidden, let row = PanelListRules.detailRow(selection: model.selection, in: rows),
               model.shownDetail(of: row.id) != nil else { return nil }
         // Edit mode never opens a sheet over the rows being picked.
         return placement == .sheet && runner.selecting ? nil : row.id
@@ -270,8 +273,8 @@ private struct PanelSingleView<Content: View>: View {
 }
 
 extension EnvironmentValues {
-    /// The list's width, so every row picks inline or stacked from one measure (no per-row geometry reads).
-    @Entry var panelRowWidth: CGFloat = 0
+    /// What the list's width gives its rows, from one measure (no per-row geometry reads).
+    @Entry var panelRowRoom = PanelRowRoom(width: 0, geometry: .mac)
 }
 
 /// One list row (spec "Row anatomy", "Layout by row width"): [check] [icon] title / subtitle / body [badges]
@@ -285,7 +288,8 @@ struct PanelRowView: View {
     /// In a section whose rows nest (#1436): the row's depth and disclosure; nil = a flat list, drawn as before.
     var outline: PanelOutlineRow?
     @Environment(\.panelGeometry) private var geometry
-    @Environment(\.panelRowWidth) private var width
+    @Environment(\.panelRowRoom) private var room
+    @Environment(\.panelProbe) private var probe
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(macOS)
     @Environment(\.backgroundProminence) private var prominence
@@ -294,8 +298,11 @@ struct PanelRowView: View {
 
     /// At rest, its icon and texts in one drawing (`PanelDrawn`).
     private func draws(_ layout: PanelGeometry.RowLayout) -> Bool {
-        drawing && layout == .inline && !selected && prominence != .increased
-            && layoutDirection == .leftToRight && PanelDrawn.draws(row)
+        guard drawing, !selected, prominence != .increased, layoutDirection == .leftToRight else { return false }
+        return switch layout {
+        case .inline: PanelDrawn.draws(row)
+        case .stacked: PanelDrawn.draws(stacked: row, depth: outline?.depth ?? 0, in: room, geometry: geometry)
+        }
     }
     #endif
 
@@ -310,14 +317,16 @@ struct PanelRowView: View {
     }
 
     var body: some View {
+        // swiftlint:disable:next redundant_discardable_let - a view builder takes no Void statement
+        let _ = probe?.bodies += 1
         let status = PanelActMarks.rowStatus(row, in: model)
-        let layout = PanelListRules.layout(of: row, width: width, depth: outline?.depth ?? 0, geometry: geometry)
+        let layout = room.layout(of: row, depth: outline?.depth ?? 0)
         HStack(alignment: layout == .stacked ? .top : .center, spacing: geometry.rowSpacing) {
             if let outline { disclosure(outline) }
             if row.check != nil { checkBox }
             #if os(macOS)
             if draws(layout) {
-                PanelDrawnRow(row: row)
+                PanelDrawnRow(row: row, layout: layout)
             } else {
                 views(layout)
             }
@@ -447,7 +456,7 @@ struct PanelRowView: View {
     /// Nothing without a subtitle and badges. It shortens and folds to what it gets, asking for `subtitleMinWidth` only.
     @ViewBuilder private var subtitleLine: some View {
         if row.subtitle?.isEmpty == false || row.badges?.isEmpty == false {
-            PanelSubtitleLine(subtitle: row.subtitle, badges: row.badges ?? [], rowWidth: width)
+            PanelSubtitleLine(subtitle: row.subtitle, badges: row.badges ?? [], badgeWidth: room.badgeWidth)
                 .frame(minWidth: 0, idealWidth: geometry.subtitleMinWidth, maxWidth: .infinity, alignment: .leading)
         }
     }

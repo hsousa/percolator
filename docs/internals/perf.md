@@ -59,6 +59,34 @@
 - AppKit reference: recycled layer-backed cells drawing the same item once into a bitmap, no interaction. M instructions per item with CoreText / with `NSAttributedString` / drawing nothing: list 15.7 / 20.5 / 13.6, grid 12.6 / 18.2 / 8.4, board 21.2 / 26.5 / 14.0. A frame where nothing comes into view: 0.9, SwiftUI 2.0-3.0. Cells no cheaper than the drawn SwiftUI ones: a rewrite would gain 1-2 M a frame at most.
 - What is left: a grid's tiles come into view a whole line at once, and a board's cards of all columns nearly so, so their p95 frame holds 4 to 7 of them.
 
+### Resizing the region (#1676)
+
+- `PanelResizeBenchmark` (PercolatorUI, opt-in, off-screen, 100 items, steps of 4 pt), M instructions a step, before to after: list 265
+  to 65, narrow list (stacked rows, views then) 227 to 158, list 480 pt wide beside room for a detail 55 to 27, with its detail 63 to 35, board 72 to
+  32, with a detail over it 105 to 74. Run it alone: instructions count the whole process.
+- Cause: the width was state of the list and the board, so each step built every row and card again; rows then drew again,
+  resolving every text, badge and date. For the list: no body runs again and nothing is resolved again 265 to 138, one drawing per
+  part 138 to 65.
+- That benchmark misses most of it. In the whole window on a 120 Hz screen (temporary code calling the side divider's own drag function per
+  display-link tick, 500 pt/s, 100 items, an empty agent beside, optimized dev build, load average 13-42, `main` and branch alternated, medians of
+  3), frames/s: list 12 to 26, with its detail 9 to 16, narrow list 22 to 31, board 29 to 57, with a detail 20 to 33. M instructions a
+  frame: 496 to 189, 558 to 317, 364 to 162, 189 to 61, 269 to 106. Not 120 yet.
+- Causes outside the items: the drag was `@State` of `SessionWorkspaceView` (toolbar and tab bars again per step); the composer kept
+  its global frames in `@State` for the slash popover; panel hosts stored their width as state, so each step was two passes (now
+  `Layout`s); a board with a detail started an animated scroll per step (now once the drag ends).
+- With both regions empty the window holds 120 frames/s at 3 ms (6.8 M). An agent beside costs ~22 M, composer and transcript.
+- Rows since those runs, same window stepped by a timer instead (no display ticks, so no frames/s: a locked Mac can run it), M instructions a step:
+  list 120 to 104, with its detail 248 to 130, narrow 160 to 105. Stacked rows as drawings alone made the narrow list worse (204): drawing a
+  cut text costs more than laying it out. Cut parts drawn every 16 pt of a drag, and a `Layout` placing the parts, are the gain.
+  Resolving a badge's dynamic colour once, as a `Color.Resolved`, cost 23 M more.
+  Scrolling the narrow list (`PanelScrollBenchmark` `narrow`): 25.7 to 16.2 M a row coming into view.
+- After those, on screen again (120 Hz, the agent pane's composer shown, load average 5-8, `main` at 2514c59fc and branch alternated twice),
+  frames/s: list 17 to 46, with its detail 22 to 48, narrow list 28 to 69, board 41 to 95, with a detail 30 to 59; with My issues' toolbar:
+  list 16 to 44, narrow 26 to 56, list with a detail and its images 21 to 49.
+- What is left, by leaving parts out (same runs): the composer's message field (list 47 to ~80, with its detail 48 to 72, narrow 69 to 86),
+  the whole agent pane (list 97, with its detail 84, narrow 98, one row 114). No hot spot in our code: window layout, maybe twice a frame.
+- What is left of a list: ~2.7 M a visible row in SwiftUI's and AppKit's own layout of its hosting view, no hot spot. Then a detail's text layout.
+
 ### A detail's sections (#1661)
 
 - `PanelScrollBenchmark/scrollingADetailsSections` (off-screen, 640 pt wide, 20 pt a frame, main-thread CPU), entries all built at once against

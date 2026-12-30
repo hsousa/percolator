@@ -1,0 +1,2 @@
+FIXED mac: Dragging the edge of a region is faster while it shows a panel with a list or a board. (#1676)
+INTERNAL ios: Mac panel resizing change in the shared UI package. (#1676)

@@ -39,7 +39,7 @@ struct TabDropOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TabDropTintLayer(scene: scene, geometry: frames.geometry(for: layout), reduceMotion: reduceMotion)
+        TabDropTintLayer(scene: scene, frames: frames, layout: layout, reduceMotion: reduceMotion)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .allowsHitTesting(false)
     }
@@ -49,12 +49,13 @@ struct TabDropOverlay: View {
 /// tint changes through `TabDropMotion` (fade in, slide between zones, fade out).
 private struct TabDropTintLayer: View {
     let scene: SceneModel
-    let geometry: TabDropGeometry
+    let frames: TabDropFrames
+    let layout: SessionLayout
     let reduceMotion: Bool
     @State private var shown: TabDropTint?
 
     var body: some View {
-        let tint = Self.card(TabDropPresentation.tint(for: scene.tabDrag?.target, in: geometry), in: geometry)
+        let tint = tint
         ZStack(alignment: .topLeading) {
             if let shown {
                 TabDropTintRect(tint: shown)
@@ -71,6 +72,13 @@ private struct TabDropTintLayer: View {
 }
 
 extension TabDropTintLayer {
+    /// The frames are read during a tab drag only (#1676): they change with every step of a region's resize.
+    private var tint: TabDropTint? {
+        guard let target = scene.tabDrag?.target else { return nil }
+        let geometry = frames.geometry(for: layout)
+        return Self.card(TabDropPresentation.tint(for: target, in: geometry), in: geometry)
+    }
+
     /// The tint over exactly the region's card (#1501): main's hit rect also holds the gutter above a shown bottom
     /// region (its resize handle), which the card leaves out.
     static func card(_ tint: TabDropTint?, in geometry: TabDropGeometry) -> TabDropTint? {

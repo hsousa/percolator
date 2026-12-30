@@ -50,21 +50,21 @@ struct PanelDetailPage: View {
     var showsBar = true
     /// The Markdown link under the pointer, for the bubble at the detail's bottom.
     @State private var hover = LinkHoverDestination()
-    @State private var width: CGFloat = 0
+    /// What the bar leaves the title. Never the detail's width (#1676): each step of a resize would build the detail again.
+    @State private var room = PanelTitleRoom()
     @State private var bar: CGSize = .zero
     @Environment(\.panelGeometry) private var geometry
 
-    private static let columnWidth = ContentWidth.statePanel * 2
+    private nonisolated static let columnWidth = ContentWidth.statePanel * 2
 
     private var hasBar: Bool { showsBar && (controls != nil || detail.actions?.isEmpty == false) }
 
     var body: some View {
-        let shares = hasBar && detail.title != nil && PanelDetailBar.sharesLine(width: width, bar: bar.width)
+        let shares = hasBar && detail.title != nil && room.shares
         ScrollView {
             PanelDetailContent(
                 detail: detail, owner: owner, runner: runner, summary: false,
-                // The bar takes less of the column in a pane wider than it.
-                headerRoom: shares ? CGSize(width: max(0, bar.width - max(0, width - Self.columnWidth)), height: bar.height - geometry.detailPadding) : .zero)
+                headerRoom: shares ? CGSize(width: room.taken, height: bar.height - geometry.detailPadding) : .zero)
                 .padding([.horizontal, .bottom], geometry.detailPadding)
                 .padding(.top, hasBar && !shares ? bar.height : geometry.detailPadding)
                 // `.top`: text can measure a line taller than it draws, and centred content would start lower.
@@ -73,15 +73,54 @@ struct PanelDetailPage: View {
         }
         .overlay(alignment: .topTrailing) {
             if hasBar {
-                PanelDetailBarView(actions: detail.actions ?? [], owner: owner, runner: runner, controls: controls, width: width)
-                    .onGeometryChange(for: CGSize.self) { $0.size } action: { bar = $0 }
+                PanelDetailBarLayer(actions: detail.actions ?? [], owner: owner, runner: runner, controls: controls) { bar = $0 }
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: PanelTitleRoom.self) { [bar] in
+            PanelTitleRoom(width: $0.size.width, bar: bar.width, column: Self.columnWidth)
+        } action: { room = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(PanelIDs.detail)
         .environment(\.linkHoverDestination, hover)
         .overlay { LinkHoverBubbleLayer(hover: hover) }
+    }
+}
+
+/// A detail's bar over its top trailing corner. It knows the detail's width down to a whole step: each step of a resize would
+/// build the bar again (#1676).
+private struct PanelDetailBarLayer: View {
+    let actions: [PanelAction]
+    let owner: String?
+    let runner: PanelActionRunner
+    let controls: PanelDetailControls?
+    let sized: (CGSize) -> Void
+    @State private var width: CGFloat = 0
+
+    /// A divisor of the widths where `PanelDetailBar.maxIcons` changes.
+    private nonisolated static let step: CGFloat = 20
+
+    var body: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .onGeometryChange(for: CGFloat.self) { ($0.size.width / Self.step).rounded(.down) * Self.step } action: { width = $0 }
+            .overlay(alignment: .topTrailing) {
+                PanelDetailBarView(actions: actions, owner: owner, runner: runner, controls: controls, width: width)
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { sized($0) }
+            }
+    }
+}
+
+/// Whether a detail's title sits on its bar's line, and what the bar takes of the text's column there: less in a pane wider
+/// than the column.
+private struct PanelTitleRoom: Equatable {
+    var shares = false
+    var taken: CGFloat = 0
+
+    init() {}
+
+    nonisolated init(width: CGFloat, bar: CGFloat, column: CGFloat) {
+        shares = PanelDetailBar.sharesLine(width: width, bar: bar)
+        taken = max(0, bar - max(0, width - column))
     }
 }
 

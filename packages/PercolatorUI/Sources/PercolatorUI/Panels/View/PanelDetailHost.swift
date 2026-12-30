@@ -10,8 +10,8 @@ struct PanelDetailHost<Content: View>: View {
     /// The row or card whose detail shows; nil = the content alone.
     let shown: PanelShownItem?
     let runner: PanelActionRunner
-    /// The pane's width.
-    let width: CGFloat
+    /// How deep a list's rows nest (`PanelRowRoom`).
+    var rowDepth = 0
     /// The words beside a list that keeps room for a detail (`PanelListRules.keepsDetailRoom`) while none shows.
     var placeholder: String?
     /// A wide board's: whether the card covers it.
@@ -22,26 +22,31 @@ struct PanelDetailHost<Content: View>: View {
     let runPrimary: (String) -> Void
     @ViewBuilder let content: Content
     @Environment(\.panelGeometry) private var geometry
+    /// The content's. Never the width itself (#1676): widths come from the layouts below, so a step of a resize is one
+    /// layout pass, not a state change and another pass.
+    @State private var room: PanelRowRoom?
 
     private var splits: Bool { placement == .split && (shown != nil || placeholder != nil) }
 
     var body: some View {
-        // Each part takes the pane's width whatever its own: `width` is measured on this view, so a part sized by the last
-        // one would hold a pane that shrinks at its old width.
         ZStack {
-            HStack(spacing: 0) {
+            PanelSplitLayout(geometry: geometry) {
                 content
-                    .frame(width: splits ? geometry.splitListWidth(in: width) : nil)
-                    .frame(maxWidth: splits ? nil : .infinity, maxHeight: .infinity)
+                    .environment(\.panelRowRoom, room ?? PanelRowRoom(width: 0, deepest: rowDepth, geometry: geometry))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onGeometryChange(for: PanelRowRoom.self) { [rowDepth, geometry] in
+                        PanelRowRoom(width: $0.size.width, deepest: rowDepth, geometry: geometry)
+                    } action: { room = $0 }
                     // Covered: VoiceOver reads the detail only.
                     .accessibilityHidden(placement == .covering && shown != nil)
                 if splits {
-                    Rectangle().fill(.separator).frame(width: 1).accessibilityHidden(true)
-                    side.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Rectangle().fill(.separator).accessibilityHidden(true)
+                    ZStack { side }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            if placement.floats, let shown { card(shown).frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing) }
+            PanelFloatingLayout(covers: placement == .covering, geometry: geometry) {
+                if placement.floats, let shown { card(shown) }
+            }
         }
         .onKeyPress(.escape) {
             guard let shown, runner.model.escapeClosesDetail(of: shown.id) else { return .ignored }
@@ -77,8 +82,7 @@ struct PanelDetailHost<Content: View>: View {
         let shape = RoundedRectangle(cornerRadius: geometry.floatingDetailRadius, style: .continuous)
         let inset = geometry.floatingDetailInset
         return detail(shown)
-            .frame(width: placement == .covering ? max(0, width - 2 * inset) : geometry.trailingDetailWidth(in: width))
-            .frame(maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             // Clicks between its controls never reach the content behind.
             .background { Color.clear.contentShape(.rect).onTapGesture {} }
             .clipShape(shape)
@@ -92,6 +96,46 @@ struct PanelDetailHost<Content: View>: View {
             .transition(.move(edge: .trailing).combined(with: .opacity))
             // Without it the leaving card drops behind the content, and seems to vanish.
             .zIndex(1)
+    }
+}
+
+/// The content, alone or beside a separator and the detail's side. It takes the pane's size whatever its parts': a part laid
+/// out for the last width never holds a pane that shrinks.
+private struct PanelSplitLayout: Layout {
+    let geometry: PanelGeometry
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let separator: CGFloat = 1
+        let content = subviews.count > 1 ? geometry.splitListWidth(in: bounds.width) : bounds.width
+        let widths = [content, separator, max(0, bounds.width - content - separator)]
+        var x = bounds.minX
+        for (subview, width) in zip(subviews, widths) {
+            subview.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
+            x += width
+        }
+    }
+}
+
+/// The floating card, inset included, over the pane's trailing side or all of it.
+private struct PanelFloatingLayout: Layout {
+    let covers: Bool
+    let geometry: PanelGeometry
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let width = covers ? bounds.width : geometry.trailingDetailWidth(in: bounds.width) + 2 * geometry.floatingDetailInset
+        for subview in subviews {
+            subview.place(
+                at: CGPoint(x: bounds.maxX, y: bounds.minY), anchor: .topTrailing,
+                proposal: ProposedViewSize(width: width, height: bounds.height))
+        }
     }
 }
 

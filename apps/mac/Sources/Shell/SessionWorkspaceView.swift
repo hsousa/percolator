@@ -11,8 +11,11 @@ struct SessionWorkspaceView: View {
     let facts: WorkspaceFacts
     let scene: SceneModel
     let host: HostScope
-    @State private var dragFraction: Double?
-    @State private var sideDragFraction: Double?
+    /// Set by tests only, to drag without a pointer. Not `ownDrag` itself: a new one per init would run `body` per upsert.
+    var testDrag: RegionDrag?
+    /// The dragged sizes. Never read in `body` (#1676): each step of a drag would run it again, toolbar and tab bars with
+    /// it; only `DraggedHeight` and `DraggedWidth` follow them.
+    @State private var ownDrag = RegionDrag()
     /// The side divider is being dragged: the regions it resizes rewrap as a live resize's (`\.panesResizing`).
     @GestureState private var draggingSide = false
     /// Live region frames for the tab drag (#265); only drag callbacks and `TabDropOverlay` read them.
@@ -20,6 +23,8 @@ struct SessionWorkspaceView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.bodyProbe) private var bodyProbe
     @Environment(\.openTabPalette) private var openTabPalette
+
+    private var drag: RegionDrag { testDrag ?? ownDrag }
 
     /// Whether a dragged size still overrides the daemon's: until the daemon's value catches up with it.
     static func localFraction(drag: Double?, daemon: Double) -> Double? {
@@ -52,7 +57,7 @@ struct SessionWorkspaceView: View {
                             VStack(spacing: 0) {
                                 divider(height: proxy.size.height)
                                 BottomRegion(facts: facts, selected: selection.bottom, scene: scene, host: host, frames: frames)
-                                    .frame(height: bottomHeight(layout: layout, total: proxy.size.height))
+                                    .modifier(DraggedHeight(drag: drag, daemon: layout.bottomFraction, total: proxy.size.height))
                                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: {
                                         frames.bottom = $0
                                     }
@@ -66,7 +71,7 @@ struct SessionWorkspaceView: View {
                 if !layout.sideCollapsed {
                     sideDivider(width: row.size.width, daemon: layout.sideFraction)
                     SideRegion(facts: facts, selected: selection.side, scene: scene, host: host, frames: frames)
-                        .frame(width: sideWidth(layout: layout, total: row.size.width))
+                        .modifier(DraggedWidth(drag: drag, daemon: layout.sideFraction, total: row.size.width))
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: { frames.side = $0 }
                         .transition(.move(edge: .trailing))
                 }
@@ -103,15 +108,15 @@ struct SessionWorkspaceView: View {
             transaction.disablesAnimations = true
         }
         .onChange(of: facts.sessionID) { // the view is reused across sessions: a drag is per session
-            dragFraction = nil
-            sideDragFraction = nil
+            drag.bottom = nil
+            drag.side = nil
             scene.endTabDrag() // a tab drag of the session left behind must not drop into this one
         }
         .onChange(of: layout.bottomFraction) { _, daemon in
-            dragFraction = Self.localFraction(drag: dragFraction, daemon: daemon)
+            drag.bottom = Self.localFraction(drag: drag.bottom, daemon: daemon)
         }
         .onChange(of: layout.sideFraction) { _, daemon in
-            sideDragFraction = Self.localFraction(drag: sideDragFraction, daemon: daemon)
+            drag.side = Self.localFraction(drag: drag.side, daemon: daemon)
         }
         .accessibilityElement(children: .contain)
         // The element's frame is this view's own bounds: left to its content it also took in the area under the
@@ -208,11 +213,6 @@ struct SessionWorkspaceView: View {
 
     private var actions: WorkspaceActions { WorkspaceActions(store: host.store, scene: scene) }
 
-    private func bottomHeight(layout: SessionLayout, total: CGFloat) -> CGFloat {
-        let daemon = layout.bottomFraction
-        return TabDropFrames.panelHeight(fraction: Self.localFraction(drag: dragFraction, daemon: daemon) ?? daemon, total: total)
-    }
-
     /// The drag handle between the main card and the bottom region's. The size follows the drag locally and is
     /// sent to the daemon once, when the drag ends.
     private func divider(height: CGFloat) -> some View {
@@ -227,16 +227,16 @@ struct SessionWorkspaceView: View {
                     .pointerStyle(.rowResize)
                     .gesture(
                         DragGesture(coordinateSpace: .named("workspace"))
-                            .onChanged { value in dragFraction = fraction(forDragY: cardTop(value.location.y), height: height) }
+                            .onChanged { value in drag.bottom = fraction(forDragY: cardTop(value.location.y), height: height) }
                             .onEnded { value in
                                 let fraction = fraction(forDragY: cardTop(value.location.y), height: height)
-                                dragFraction = fraction
+                                drag.bottom = fraction
                                 guard let session = current else { return }
                                 Task {
                                     let updated = await actions.setFraction(.bottom, fraction, in: session)
                                     guard scene.shows(session) else { return } // switched away meanwhile
                                     // Keep the dragged size until the daemon's agrees; drop it if the change failed.
-                                    dragFraction = Self.localFraction(
+                                    drag.bottom = Self.localFraction(
                                         drag: updated == nil ? nil : fraction,
                                         daemon: updated?.effectiveLayout.bottomFraction ?? fraction
                                     )
@@ -245,11 +245,6 @@ struct SessionWorkspaceView: View {
                     )
                     .accessibilityIdentifier("bottom-divider")
             }
-    }
-
-    private func sideWidth(layout: SessionLayout, total: CGFloat) -> CGFloat {
-        let daemon = layout.sideFraction
-        return SideRegionWidth.width(fraction: Self.localFraction(drag: sideDragFraction, daemon: daemon) ?? daemon, total: total)
     }
 
     /// The drag handle between the main column and the side region; as `divider(height:)`, sent once the drag ends.
@@ -271,7 +266,7 @@ struct SessionWorkspaceView: View {
                         DragGesture(coordinateSpace: .named("workspace-row"))
                             .updating($draggingSide) { _, dragging, _ in dragging = true }
                             .onChanged { value in
-                                dragSide(to: sideFraction(forDragX: value.location.x, total: width), shown: sideDragFraction ?? daemon)
+                                dragSide(to: sideFraction(forDragX: value.location.x, total: width), shown: drag.side ?? daemon)
                             }
                             .onEnded { value in
                                 sendSideFraction(sideFraction(forDragX: value.location.x, total: width))
@@ -293,22 +288,22 @@ struct SessionWorkspaceView: View {
     private func dragSide(to fraction: Double, shown: Double) {
         let snap = SessionLayout.defaultSideFraction
         guard (fraction == snap) != (shown == snap) else {
-            sideDragFraction = fraction
+            drag.side = fraction
             return
         }
         if fraction == snap { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
-        withAnimation(Motion.dropSlide(reduceMotion: reduceMotion)) { sideDragFraction = fraction }
+        withAnimation(Motion.dropSlide(reduceMotion: reduceMotion)) { drag.side = fraction }
     }
 
     /// Shows `fraction` at once (animated by `animation`) and sends it; keeps it until the daemon's agrees, drops it if
     /// the change failed.
     private func sendSideFraction(_ fraction: Double, animation: Animation? = nil) {
-        withAnimation(animation) { sideDragFraction = fraction }
+        withAnimation(animation) { drag.side = fraction }
         guard let session = current else { return }
         Task {
             let updated = await actions.setFraction(.side, fraction, in: session)
             guard scene.shows(session) else { return }
-            sideDragFraction = Self.localFraction(
+            drag.side = Self.localFraction(
                 drag: updated == nil ? nil : fraction,
                 daemon: updated?.effectiveLayout.sideFraction ?? fraction
             )
@@ -319,6 +314,36 @@ struct SessionWorkspaceView: View {
         guard height > 0 else { return SessionLayout.defaultBottomFraction }
         let range = SessionLayout.fractionRange
         return min(max(Double((height - offset) / height), range.lowerBound), range.upperBound)
+    }
+}
+
+/// The region sizes a divider's drag shows (nil: the daemon's), until the daemon has them.
+@Observable @MainActor final class RegionDrag {
+    var bottom: Double?
+    var side: Double?
+}
+
+/// The bottom region's height, following its divider's drag.
+private struct DraggedHeight: ViewModifier {
+    let drag: RegionDrag
+    let daemon: Double
+    let total: CGFloat
+
+    func body(content: Content) -> some View {
+        let fraction = SessionWorkspaceView.localFraction(drag: drag.bottom, daemon: daemon) ?? daemon
+        content.frame(height: TabDropFrames.panelHeight(fraction: fraction, total: total))
+    }
+}
+
+/// The side region's width, following its divider's drag.
+private struct DraggedWidth: ViewModifier {
+    let drag: RegionDrag
+    let daemon: Double
+    let total: CGFloat
+
+    func body(content: Content) -> some View {
+        let fraction = SessionWorkspaceView.localFraction(drag: drag.side, daemon: daemon) ?? daemon
+        content.frame(width: SideRegionWidth.width(fraction: fraction, total: total))
     }
 }
 

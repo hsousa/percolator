@@ -74,6 +74,7 @@ struct PanelTileView: View {
     /// A click or tap selected it, also when it already was.
     var onSelect: () -> Void = {}
     @Environment(\.panelGeometry) private var geometry
+    @Environment(\.panelProbe) private var probe
     @State private var hovering = false
     #if os(macOS)
     @Environment(\.layoutDirection) private var layoutDirection
@@ -92,6 +93,8 @@ struct PanelTileView: View {
     private var touch: Bool { geometry.rowActions == .swipe }
 
     var body: some View {
+        // swiftlint:disable:next redundant_discardable_let - a view builder takes no Void statement
+        let _ = probe?.bodies += 1
         content
             .padding(style == .tile ? geometry.gridSpacing : geometry.cardPadding)
             .frame(maxWidth: .infinity, alignment: .topLeading)

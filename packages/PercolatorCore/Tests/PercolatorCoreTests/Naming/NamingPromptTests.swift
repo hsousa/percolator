@@ -47,7 +47,7 @@ import Testing
         let expected = """
         Name this coding session.
         Rules:
-        - title: 3 to 5 words, Title Case. Start with a verb that names the outcome ("Fix", "Add", "Speed Up"); for a question or exploration use a noun phrase instead. Never use the words Session, Task, Help, Claude.
+        - title: 3 to 5 words, Title Case. Start with a verb that names the outcome ("Add", "Improve", "Speed Up"; "Fix" only when something is broken, never for something new or improved); for a question or exploration use a noun phrase instead. Never use the words Session, Task, Help, Claude.
         - branch: 2 to 5 lowercase words joined by hyphens, the gist of the title. No type prefix (no feat/ or fix/), no slashes, no issue numbers.
         - Name what the work is about and its outcome. Leave out how the agent is told to work (proceed, use your best recommendation, run a command when done, review, commit, open a PR) unless that is the work itself.
         - Keep the user's own names for files, types and features (WebSocket, DaemonStore, keychain).

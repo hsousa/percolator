@@ -120,6 +120,21 @@ import Testing
         #expect(task.hasPrefix("Issue #50: Capture: steps scroll\n\"Capture\" is the area of the app, not an action."))
     }
 
+    /// Features came out as "Fix …": the issue's kind tells the model which verb fits.
+    @Test func theIssueTaskSaysWhatKindOfIssueItIs() {
+        func task(_ kind: ResolvedIssue.Kind?) -> String {
+            NamingPrompt.issueTask(label: "#7", issue: ResolvedIssue(title: "Hold a tab", body: "", kind: kind))
+        }
+        #expect(task(nil) == "Issue #7: Hold a tab")
+        #expect(task(.feature).hasPrefix("Issue #7: Hold a tab\nThis issue is a feature, not a bug"))
+        #expect(task(.feature).hasSuffix("never with Fix."))
+        #expect(task(.task).hasSuffix("never with Fix."))
+        #expect(task(.bug).contains("start the title with Fix"))
+        // A task that is itself a fix keeps its verb.
+        let repair = ResolvedIssue(title: "Fix the compile warnings", body: "", kind: .task)
+        #expect(NamingPrompt.issueTask(label: "#7", issue: repair) == "Issue #7: Fix the compile warnings")
+    }
+
     /// A prompt with words of its own is named from them: an incidental `#2` ("rename tab #2") never pulls in issue 2.
     @Test func aPromptWithWordsIsNamedFromItsWordsNotTheIssue() async throws {
         let r = try await Rig(issue: Self.issue)

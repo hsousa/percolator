@@ -6,15 +6,51 @@ protocol ReferenceResolving: Sendable {
     /// `argv` is the reference's `resolve` (already trust-filtered by `ProjectConfigs`), run in `directory`. Nil for
     /// anything but a clean, non-empty answer.
     func resolve(_ argv: [String], id: String, in directory: URL) async -> String?
-    /// The built-in `#N` reference (#612): the GitHub issue's title and body through `gh`. Nil for anything but a clean
+    /// The built-in `#N` reference (#612): the GitHub issue's title, body and kind through `gh`. Nil for anything but a clean
     /// answer (no `gh`, a remote that isn't GitHub's, a missing issue, a timeout).
     func resolveIssue(_ number: String, in directory: URL) async -> ResolvedIssue?
 }
 
-/// A GitHub issue as `gh issue view` gives it: a one-line title and a capped body (untrusted text: reference data).
+/// A GitHub issue as `gh issue view` gives it: a one-line title and a capped body (untrusted text: reference data), and
+/// what its type or labels say it is.
 struct ResolvedIssue: Equatable, Sendable {
+    /// What an issue asks for. Only this reaches the naming prompt, never a type's or label's own text.
+    enum Kind: Equatable, Sendable {
+        case bug, feature, task
+
+        /// The issue type decides; without one GitHub's (or the repository's) labels do: `enhancement`, `type: bug`,
+        /// `kind/feature`. Nil when neither says, or the labels disagree.
+        init?(type: String?, labels: [String]) {
+            if let type, let kind = Self.named(type) {
+                self = kind
+                return
+            }
+            let kinds = labels.compactMap(Self.labelled)
+            guard let first = kinds.first, kinds.allSatisfy({ $0 == first }) else { return nil }
+            self = first
+        }
+
+        private static func named(_ name: String) -> Kind? {
+            switch name.trimmingCharacters(in: .whitespaces).lowercased() {
+            case "bug", "defect", "regression": .bug
+            case "feature", "enhancement", "feature request", "feature-request": .feature
+            case "task", "chore", "refactor", "documentation", "docs": .task
+            default: nil
+            }
+        }
+
+        /// A whole label, or what follows a `type` or `kind` prefix (`area:docs` says where, not what).
+        private static func labelled(_ label: String) -> Kind? {
+            guard let separator = label.firstIndex(where: { $0 == ":" || $0 == "/" }) else { return named(label) }
+            let prefix = label[..<separator].trimmingCharacters(in: .whitespaces).lowercased()
+            guard prefix == "type" || prefix == "kind" else { return nil }
+            return named(String(label[label.index(after: separator)...]))
+        }
+    }
+
     var title: String
     var body: String
+    var kind: Kind?
 }
 
 /// Runs `sessions.autoName.references[].resolve` through `ProcessRunner`: an explicit argv (no shell), `{id}` substituted
@@ -79,11 +115,22 @@ struct ReferenceResolver: ReferenceResolving {
     static let maxIssueOutputBytes = 1 << 20
 
     private struct IssueJSON: Decodable {
+        struct Named: Decodable {
+            var name: String?
+        }
+
         var title: String?
         var body: String?
+        var issueType: Named?
+        var labels: [Named]?
     }
 
-    /// `gh issue view <number> --json title,body` in `directory` (gh finds the repository from its remotes and refuses one
+    /// One request, whatever the fields. A `gh` too old to know `issueType` refuses it before any request, a GitHub
+    /// Enterprise Server without it in its answer; both name the field.
+    static let issueFields = "title,body,labels,issueType"
+    static let issueFieldsWithoutType = "title,body,labels"
+
+    /// `gh issue view <number> --json <issueFields>` in `directory` (gh finds the repository from its remotes and refuses one
     /// that isn't GitHub's), with the shell environment and `timeout`. `number` must be a plain issue number.
     func resolveIssue(_ number: String, in directory: URL) async -> ResolvedIssue? {
         guard Self.isIssueNumber(number) else { return nil }
@@ -92,11 +139,12 @@ struct ReferenceResolver: ReferenceResolving {
             Self.logger.info("gh not found; #\(number, privacy: .public) stays unresolved")
             return nil
         }
-        let result: CommandResult
+        var result: CommandResult
         do {
-            result = try await runner.run(
-                gh, arguments: ["issue", "view", number, "--json", "title,body"], currentDirectory: directory, environment: environment, timeout: timeout
-            )
+            result = try await viewIssue(number, fields: Self.issueFields, gh: gh, in: directory, environment: environment)
+            if result.status != 0, result.stderr.contains("issueType") {
+                result = try await viewIssue(number, fields: Self.issueFieldsWithoutType, gh: gh, in: directory, environment: environment)
+            }
         } catch {
             Self.logger.info("gh issue view \(number, privacy: .public) failed: \(String(describing: error), privacy: .public)")
             return nil
@@ -108,6 +156,14 @@ struct ReferenceResolver: ReferenceResolving {
         return Self.issue(fromJSON: result.stdout)
     }
 
+    private func viewIssue(
+        _ number: String, fields: String, gh: URL, in directory: URL, environment: [String: String]
+    ) async throws -> CommandResult {
+        try await runner.run(
+            gh, arguments: ["issue", "view", number, "--json", fields], currentDirectory: directory, environment: environment, timeout: timeout
+        )
+    }
+
     /// The decoded answer: the title's first line (control characters dropped, capped), the body with control characters
     /// other than line breaks dropped, trimmed and capped to `maxIssueBodyLength` characters. Nil without a title.
     static func issue(fromJSON output: String) -> ResolvedIssue? {
@@ -117,7 +173,8 @@ struct ReferenceResolver: ReferenceResolving {
         let body = String(String.UnicodeScalarView((decoded.body ?? "").unicodeScalars.filter {
             $0 == "\n" || !$0.properties.generalCategory.isControl
         })).trimmingCharacters(in: .whitespacesAndNewlines)
-        return ResolvedIssue(title: String(title.prefix(maxIssueTitleLength)), body: String(body.prefix(maxIssueBodyLength)))
+        let kind = ResolvedIssue.Kind(type: decoded.issueType?.name, labels: (decoded.labels ?? []).compactMap(\.name))
+        return ResolvedIssue(title: String(title.prefix(maxIssueTitleLength)), body: String(body.prefix(maxIssueBodyLength)), kind: kind)
     }
 
     /// 1 to 9 digits, no leading zero: what the built-in reference matches, never an option.

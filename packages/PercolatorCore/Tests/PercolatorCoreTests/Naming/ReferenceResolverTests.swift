@@ -138,8 +138,45 @@ import Testing
         defer { r.temp.remove() }
         try r.script(named: "gh", Self.echoingGH)
         let issue = try #require(await r.resolver().resolveIssue("596", in: r.workspace))
-        #expect(issue.title == "issue view 596 --json title,body @ \(r.workspace.path)")
+        #expect(issue.title == "issue view 596 --json title,body,labels,issueType @ \(r.workspace.path)")
         #expect(issue.body == "Rows get hover actions.\nAnd a chip.")
+    }
+
+    @Test func theKindComesFromTheTypeThenTheLabels() {
+        typealias Kind = ResolvedIssue.Kind
+        #expect(Kind(type: "Feature", labels: ["bug"]) == .feature)
+        #expect(Kind(type: "Bug", labels: []) == .bug)
+        #expect(Kind(type: "Task", labels: []) == .task)
+        #expect(Kind(type: "Epic", labels: ["enhancement"]) == .feature)
+        #expect(Kind(type: nil, labels: ["area:mac", "type: bug"]) == .bug)
+        #expect(Kind(type: nil, labels: ["kind/feature"]) == .feature)
+        // Where, not what; labels that disagree; nothing at all.
+        #expect(Kind(type: nil, labels: ["area:docs"]) == nil)
+        #expect(Kind(type: nil, labels: ["bug", "enhancement"]) == nil)
+        #expect(Kind(type: nil, labels: []) == nil)
+    }
+
+    @Test func theKindIsReadFromTheSameAnswer() {
+        let typed = ReferenceResolver.issue(fromJSON: #"{"title":"T","body":"","issueType":{"name":"Feature"},"labels":[]}"#)
+        #expect(typed?.kind == .feature)
+        let labelled = ReferenceResolver.issue(fromJSON: #"{"title":"T","body":"","issueType":null,"labels":[{"name":"bug"}]}"#)
+        #expect(labelled?.kind == .bug)
+    }
+
+    /// An older `gh`, or a server without issue types, refuses the field: asked again without it. Any other failure isn't.
+    @Test(arguments: [#"Unknown JSON field: "issueType""#, "GraphQL: Field issueType does not exist on type Issue"])
+    func issueTypesUnknownToGhOrTheServerAreAskedAgainWithoutThem(refusal: String) async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.script(named: "gh", #"""
+        case "$*" in *issueType*) echo '\#(refusal)' >&2; exit 1;; esac
+        printf '{"title":"Queue rows","body":"","labels":[{"name":"enhancement"}]}'
+        """#)
+        #expect(await r.resolver().resolveIssue("596", in: r.workspace) == ResolvedIssue(title: "Queue rows", body: "", kind: .feature))
+
+        try r.script(named: "gh", #"echo x >> "\#(r.marker.path)"; echo 'not logged in' >&2; exit 1"#)
+        #expect(await r.resolver().resolveIssue("596", in: r.workspace) == nil)
+        #expect(try String(contentsOf: r.marker, encoding: .utf8) == "x\n")
     }
 
     @Test func theBodyIsCappedAndControlCharactersDropped() async throws {

@@ -1,0 +1,1 @@
+FIXED: New sessions for features are no longer named "Fix …". (#1691)

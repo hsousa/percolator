@@ -31,6 +31,8 @@ import Testing
     /// Also redraws: `emit`.
     @MainActor private final class PanelTabModelSource: PanelTabSource {
         let view: PanelView
+        var acted = PanelActed()
+        var refusal: ProtocolError?
         private var events: AsyncStream<PanelView>.Continuation?
         init(_ view: PanelView) { self.view = view }
         var linkGeneration: Int { 0 }
@@ -47,7 +49,10 @@ import Testing
         }
         func panelView(session: SessionID, tab: PanelTabID) async throws -> PanelView { view }
         func setPanelState(session: SessionID, tab: PanelTabID, state: [String: JSONValue]) async throws {}
-        func actInPanel(session: SessionID, tab: PanelTabID, input: PanelUserInput, key: String?) async throws -> PanelActed { PanelActed() }
+        func actInPanel(session: SessionID, tab: PanelTabID, input: PanelUserInput, key: String?) async throws -> PanelActed {
+            if let refusal { throw refusal }
+            return acted
+        }
         func trustPanel(session: SessionID, panel: String, hash: String) async throws {}
         func refreshPanel(session: SessionID, tab: PanelTabID) async throws {}
         func panelImage(session: SessionID, tab: PanelTabID, url: String) async throws -> PanelImage { PanelImage(state: .failed) }
@@ -493,6 +498,83 @@ import Testing
         await stand.close()
     }
 
+    /// #1695: only the answer says that a callback, or a form's submit, opened a tab. The sheet goes, then the tab shows.
+    @Test(arguments: [false, true]) func aTabOpenedByACallbackOrASubmitTakesTheSheetAway(submits: Bool) async throws {
+        let stand = try await Stand(Self.list(Self.form("f")), width: 402, geometry: .touch)
+        guard case .list(let list)? = stand.model.tree?.body else { Issue.record("no list"); return }
+        let runner = PanelActionRunner(model: stand.model), window = stand.window
+        var shown: [Surface] = [], shownUnderSheet = false
+        let page = Surface.browser(BrowserTabID(host: PanelTabViewHostedTests.session.host, local: "b"))
+        window.contentView = NSHostingView(rootView: PanelListView(list: list, runner: runner)
+            .environment(\.panelGeometry, .touch).frame(width: 402, height: 600))
+        await runMainLoop(for: 0.2)
+        runner.claim(PanelHostActions(show: { _ in }, showOpened: { [weak runner] tab in
+            shownUnderSheet = runner?.detailSheetShown != false
+            shown.append(tab)
+        }))
+        // Another window's claim since: the click's own window still gets it.
+        stand.model.effects = nil
+        stand.model.select(["a"])
+        #expect(await waitUntil { runner.detailSheetShown })
+        guard case .node(.form(let form))? = stand.model.shownDetail(of: "a") else { Issue.record("no form"); return }
+        let input = PanelTabModel.inputs(of: form)[0]
+        if submits { stand.model.setFormValue(.string("typed"), for: input, in: form) }
+        let callback = try PanelPresentationTests.decode(PanelAction.self, #"{"title":"A","action":{"verb":"callback","id":"go"}}"#)
+        func act() async {
+            if submits { runner.submit(form) } else { runner.perform(callback, id: "x", rows: nil) }
+            #expect(await waitUntil { !stand.model.isBusy("x") && !stand.model.isSubmitting(form) })
+            await runMainLoop(for: 0.3)
+        }
+
+        // Nothing opened, then a failure: the sheet and what was typed stay.
+        await act()
+        #expect(runner.detailSheetShown && stand.model.selection == ["a"])
+        stand.source.refusal = ProtocolError(code: .launchFailed, message: "No network")
+        await act()
+        #expect(runner.detailSheetShown && stand.model.actionError == "No network" && shown.isEmpty)
+        if submits { #expect(stand.model.formValue(input, in: form) == .string("typed")) }
+
+        stand.source.refusal = nil
+        stand.source.acted = PanelActed(openedTab: page)
+        await act()
+        #expect(await waitUntil { shown == [page] })
+        #expect(!shownUnderSheet && !runner.detailSheetShown && window.attachedSheet == nil && stand.model.selection.isEmpty)
+        await stand.close()
+    }
+
+    /// #1695: another window keeps the shared model running after this one left the panel.
+    @Test func aWindowThatLeftThePanelIsNotTakenToTheTabItsClickOpened() async throws {
+        let stand = try await Stand(#"{"kind":"loading"}"#, width: 500)
+        let runner = PanelActionRunner(model: stand.model)
+        var shown: [Surface] = []
+        runner.claim(PanelHostActions(show: { _ in }, showOpened: { shown.append($0) }))
+        stand.source.acted = PanelActed(openedTab: .diff)
+        let callback = try PanelPresentationTests.decode(PanelAction.self, #"{"title":"A","action":{"verb":"callback","id":"go"}}"#)
+        runner.perform(callback, id: "x", rows: nil)
+        runner.release()
+        #expect(await waitUntil { !stand.model.isBusy("x") })
+        await runMainLoop(for: 0.1)
+        #expect(shown.isEmpty)
+        // A stray disappear (#1280): a click proves the window still shows the panel.
+        runner.perform(callback, id: "x", rows: nil)
+        #expect(await waitUntil { shown == [.diff] })
+        await stand.close()
+    }
+
+    /// #1695: an answer's tab once replaced the click already waiting for the sheet to go.
+    @Test func everythingWaitingForTheSheetRunsInOrder() async throws {
+        let stand = try await Stand(#"{"kind":"loading"}"#, width: 500)
+        let runner = PanelActionRunner(model: stand.model)
+        var log: [Int] = []
+        runner.detailSheetOpened {}
+        runner.outsideDetailSheet { log.append(1) }
+        runner.outsideDetailSheet { log.append(2) }
+        #expect(log.isEmpty)
+        runner.detailSheetClosed()
+        #expect(log == [1, 2])
+        await stand.close()
+    }
+
     /// Closing asks only for typed values, and Discard closes only the item it asked about.
     @Test func discardClosesOnlyTheItemItAskedAbout() async throws {
         let stand = try await Stand(Self.list(Self.form("f")), width: 500)
@@ -526,6 +608,13 @@ import Testing
         actions.show(session)
         actions.configure?(stand.model.key)
         #expect(log == ["show", "configure"])
+        // A client that shows the tab itself, or not (the Mac): its sheet goes either way.
+        let bare = PanelHostActions(show: { _ in }).outsideDetailSheet(of: runner)
+        var closed = 0
+        runner.detailSheetOpened { closed += 1 }
+        bare.showOpened?(.diff)
+        #expect(closed == 1)
+        runner.detailSheetClosed()
         runner.detailSheetOpened { log.append("close") }
         actions.show(session)
         #expect(log == ["show", "configure", "close"])

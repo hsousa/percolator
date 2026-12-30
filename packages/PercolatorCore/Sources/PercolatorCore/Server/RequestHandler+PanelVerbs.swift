@@ -4,7 +4,8 @@ import PercolatorProtocol
 extension RequestHandler {
     /// Runs one panel verb a person's click named (#1424, ADR 0050), in the panel tab's session. Only `PanelService.act`
     /// calls it, after checking the click against the tab's tree; never reachable from a tool or from panel output alone.
-    /// Every tab it opens is revealed (the person asked for it). What only the client can do comes back as an effect.
+    /// Every tab it opens is revealed (the person asked for it), and answered as `.opened`: the window that clicked goes to it.
+    /// What only the client can do comes back as an effect.
     func performPanelVerb(_ command: PanelCommand, in target: PanelTabTarget) async throws -> PanelService.VerbOutcome {
         switch command {
         case .copy(let text):
@@ -23,20 +24,20 @@ extension RequestHandler {
             let tab = try await manager.openPanelTab(params)
             if let panels { _ = try await panels.view(of: PanelTabTarget(sessionID: target.sessionID, tabID: tab.id)) }
             _ = try await manager.revealTab(LayoutRevealParams(sessionID: target.sessionID, surface: .panel(tab.id)))
-            return .done(nil)
+            return .opened(.panel(tab.id))
         case .openURL(let url):
             let tab = try await manager.openBrowser(BrowserOpenParams(sessionID: target.sessionID, url: url))
             // The program chose the URL, not the person (Browser AGENTS.md): the agent gate applies.
             await browser?.markAgentOpened(tab)
             _ = try await manager.revealTab(LayoutRevealParams(sessionID: target.sessionID, surface: .browser(tab)))
-            return .done(nil)
+            return .opened(.browser(tab))
         case .openFile(let path, let line, let column):
             guard let files else { throw ProtocolError(code: .invalidRequest, message: "File previews aren't available") }
             let resolved = try await files.previewPath(target.sessionID, path: path, touchedByCaller: false)
             let tab = try await manager.openPreviewTab(path: resolved, region: nil, in: target.sessionID)
             let selection = line.map { EditorLineRange(line: $0, column: column) }
             _ = try await manager.revealTab(LayoutRevealParams(sessionID: target.sessionID, surface: .preview(tab.id), selection: selection))
-            return .done(nil)
+            return .opened(.preview(tab.id))
         case .sessionCreate(let create):
             return try await createSession(create, from: target)
         case .sessionOpen(let session, let branch):
@@ -45,7 +46,7 @@ extension RequestHandler {
             switch try await manager.runPanelTerminal(run, tab: target.tabID, in: target.sessionID) {
             case .started(let info):
                 _ = try await manager.revealTab(LayoutRevealParams(sessionID: target.sessionID, surface: .terminal(info.id)))
-                return .done(nil)
+                return .opened(.terminal(info.id))
             case .busy(let info):
                 // Shown, not run twice: the click fails with why, on the button.
                 guard let info else { throw ProtocolError(code: .invalidRequest, message: "That command is already starting") }

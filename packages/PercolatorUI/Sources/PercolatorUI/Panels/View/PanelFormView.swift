@@ -56,7 +56,7 @@ struct PanelFormView: View {
         }
         .confirmationDialog(form.submit.confirm?.title ?? "", isPresented: $confirming, titleVisibility: .visible) {
             Button(form.submit.confirm?.button ?? form.submit.title, role: form.submit.confirm?.isDestructive(for: form.submit) == true ? .destructive : nil) {
-                model.submit(form)
+                runner.submit(form)
             }
             Button(String(localized: "Cancel", bundle: #bundle), role: .cancel) {}
         } message: {
@@ -224,7 +224,7 @@ struct PanelFormView: View {
         if form.submit.confirm != nil {
             confirming = true
         } else {
-            model.submit(form)
+            runner.submit(form)
         }
     }
 

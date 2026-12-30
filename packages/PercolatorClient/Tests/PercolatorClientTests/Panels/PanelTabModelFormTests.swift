@@ -380,4 +380,112 @@ import PercolatorProtocol
         #expect(model.sheet == nil)
         await model.stop()
     }
+
+    /// #1695: its sheet would cover the tab, and no newer tree comes to close it.
+    @Test func aSheetsSubmitThatOpensATabClosesItAndOneThatFailsOrOpensNothingKeepsIt() async throws {
+        let source = FakeSource()
+        source.answer = .success(PanelTabModelTests.view(try Self.sheetTree()))
+        let effects = PanelTabModelActsTests.Effects()
+        let model = await started(source)
+        model.effects = effects
+        guard case .button(let button)? = model.tree?.toolbar?.first else { throw PanelFormTestError.noForm }
+        model.run(button, id: "panel-toolbar-new", rows: nil)
+        let sheet = try #require(model.sheet)
+        let title = try input(sheet, "title")
+        model.setFormValue(.string("typed"), for: title, in: sheet)
+
+        source.actResult = .failure(ProtocolError(code: .launchFailed, message: "No network"))
+        model.submit(sheet)
+        await waitUntil { model.actionError == "No network" && !model.isSubmitting(sheet) }
+        #expect(model.sheet != nil && model.formValue(title, in: sheet) == .string("typed"))
+
+        source.actResult = .success(PanelActed())
+        model.submit(sheet)
+        await waitUntil { source.acts.count == 2 && !model.isSubmitting(sheet) }
+        #expect(model.sheet != nil && model.formValue(title, in: sheet) == .string("typed") && effects.opened.isEmpty)
+
+        let page = Surface.browser(BrowserTabID(host: Fixtures.host, local: "b"))
+        source.actResult = .success(PanelActed(openedTab: page))
+        model.submit(sheet)
+        await waitUntil { effects.opened == [page] }
+        #expect(model.sheet == nil && !model.isSubmitting(sheet))
+        await model.stop()
+    }
+
+    /// #1695: a callback that prints a field error and still opens a tab: the person has a field to fix.
+    @Test func aSubmitWithAFieldErrorKeepsItsSheetWhateverItOpened() async throws {
+        let source = FakeSource()
+        source.answer = .success(PanelTabModelTests.view(try Self.sheetTree()))
+        let effects = PanelTabModelActsTests.Effects()
+        let model = await started(source)
+        model.effects = effects
+        guard case .button(let button)? = model.tree?.toolbar?.first else { throw PanelFormTestError.noForm }
+        model.run(button, id: "panel-toolbar-new", rows: nil)
+        let sheet = try #require(model.sheet)
+        let title = try input(sheet, "title")
+        model.setFormValue(.string("dup"), for: title, in: sheet)
+        source.actResult = .success(PanelActed(openedTab: .diff))
+        source.holdsActs = true
+        model.submit(sheet)
+        await waitUntil { source.heldActs.count == 1 }
+        source.emit(PanelTabModelTests.view(try Self.sheetTree(titleError: "Exists"), at: 2))
+        await waitUntil { model.view?.updatedAt == Date(timeIntervalSince1970: 2) }
+        source.resumeActs()
+        await waitUntil { !model.hasActInFlight }
+        #expect(model.sheet != nil && model.fieldFocus?.field == "title" && effects.opened.isEmpty)
+        #expect(model.formValue(title, in: sheet) == .string("dup"))
+
+        // The next submit opens a tab and prints no tree yet: the old error doesn't hold the person.
+        model.submit(try #require(model.sheet))
+        await waitUntil { source.heldActs.count == 1 }
+        source.resumeActs()
+        await waitUntil { effects.opened == [.diff] }
+        #expect(model.sheet == nil)
+        await model.stop()
+    }
+
+    /// #1695: a slow click's tab never takes away a form the person types in since; the reveal's dot says it is there.
+    @Test(arguments: [false, true]) func aTabOpenedByAnotherClickLeavesTheFormBeingTypedIn(inSheet: Bool) async throws {
+        let source = FakeSource()
+        source.answer = .success(PanelTabModelTests.view(try PanelTabModelTests.tree(#"""
+        {"panelAPI":1,"body":{"kind":"list","selection":"single","sections":[{"id":"s","rows":[
+          {"id":"a","title":"A","actions":[{"title":"Go","action":{"verb":"callback","id":"go"}}]},
+          {"id":"b","title":"B","actions":[{"title":"Edit","form":{"id":"e","fields":[{"kind":"text","id":"t","label":"T"}],
+             "submit":{"title":"Save","action":{"verb":"callback","id":"save"}}}}],
+           "detail":{"kind":"form","id":"f","fields":[{"kind":"text","id":"t","label":"T"}],
+             "submit":{"title":"Send","action":{"verb":"callback","id":"send"}}}}]}]}}
+        """#)))
+        let effects = PanelTabModelActsTests.Effects()
+        let model = await started(source)
+        model.effects = effects
+        let go = try #require(model.row("a")?.actions?.first)
+        source.actResult = .success(PanelActed(openedTab: .diff))
+        source.holdsActs = true
+        model.run(go, id: "go", rows: nil)
+        await waitUntil { source.heldActs.count == 1 }
+        let form: PanelForm
+        if inSheet {
+            model.run(try #require(model.row("b")?.actions?.first), id: "edit", rows: nil)
+            form = try #require(model.sheet)
+        } else {
+            model.select(["b"])
+            guard case .node(.form(let detail))? = model.shownDetail(of: "b") else { throw PanelFormTestError.noForm }
+            form = detail
+        }
+        model.setFormValue(.string("typed"), for: try input(form, "t"), in: form)
+        source.resumeActs()
+        await waitUntil { !model.hasActInFlight }
+        let field = try input(form, "t")
+        #expect(effects.opened.isEmpty && model.formValue(field, in: form) == .string("typed"))
+        #expect(inSheet ? model.sheet != nil : model.selection == ["b"])
+
+        // Nothing typed: the person goes.
+        model.setFormValue(nil, for: field, in: form)
+        model.run(go, id: "go", rows: nil)
+        await waitUntil { source.heldActs.count == 1 }
+        source.resumeActs()
+        await waitUntil { effects.opened == [.diff] }
+        #expect(model.sheet == nil)
+        await model.stop()
+    }
 }

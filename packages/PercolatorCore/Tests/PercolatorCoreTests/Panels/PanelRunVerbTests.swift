@@ -75,8 +75,9 @@ import PercolatorProtocol
     @Test func aRunOpensAShownTerminalWithTheCommandLinkedToItsTabWithoutAPreset() async throws {
         let (rig, tab) = try await Self.opened()
         defer { rig.f.temp.remove() }
-        #expect(try effect(await click(rig, tab, Self.run)) == nil)
+        let answer = await click(rig, tab, Self.run)
         let info = try #require(await terminals(rig).first)
+        #expect(answer == .panelActed(PanelActed(openedTab: .terminal(info.id))))
         #expect(info.command == "make test" && info.preset == nil && info.name == "make test" && info.state == .running)
         #expect(info.panelRun == PanelRunLink(tabID: tab.id, name: "make test"))
         #expect(info.cwd == rig.session.workspace(in: try #require(await rig.f.store.project(rig.session.projectID))).path)
@@ -95,7 +96,7 @@ import PercolatorProtocol
         #expect(await terminals(rig).count == 1)
         #expect(try await exit(rig, first.id, code: 3) == 3)
 
-        #expect(try effect(await click(rig, tab, Self.run)) == nil)
+        #expect(await click(rig, tab, Self.run) == .panelActed(PanelActed(openedTab: .terminal(first.id))))
         let again = await terminals(rig)
         #expect(again.map(\.id) == [first.id] && again.first?.state == .running && again.first?.exitCode == nil)
         await rig.f.terminals.stop([first.id])

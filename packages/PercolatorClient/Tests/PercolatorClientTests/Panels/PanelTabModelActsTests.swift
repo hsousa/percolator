@@ -14,6 +14,8 @@ import PercolatorProtocol
         var shown: [SessionID] = []
         var inserted: [(PanelComposerInsert, SessionID)] = []
         var configured: [PanelTabKey] = []
+        var opened: [Surface] = []
+        func showOpened(_ tab: Surface) { opened.append(tab) }
         func showSettings(of tab: PanelTabKey) { configured.append(tab) }
         func copy(_ text: String) { copied.append(text) }
         func show(session: SessionID) { shown.append(session) }
@@ -88,6 +90,39 @@ import PercolatorProtocol
         await waitUntil { effects.configured == [PanelTabModelTests.key] }
         #expect(model.actionError == nil)
         await model.stop()
+    }
+
+    /// #1695: a click, a link and a callback's `then` alike: the answer alone says a tab opened.
+    @Test func theTabAClickOpenedIsShownByTheWindowThatClicked() async throws {
+        let source = FakeSource()
+        source.answer = .success(PanelTabModelTests.view(try PanelTabModelTests.listTree()))
+        let effects = Effects()
+        let model = await started(source, effects: effects)
+        let action = try #require(model.row("b")?.actions?.first)
+        model.run(action, id: "panel-action-b-0", rows: nil)
+        await waitUntil { !model.hasActInFlight && source.acts.count == 1 }
+        #expect(effects.opened.isEmpty, "nothing opened")
+
+        let page = Surface.browser(BrowserTabID(host: Fixtures.host, local: "b"))
+        source.actResult = .success(PanelActed(openedTab: page))
+        model.run(action, id: "panel-action-b-0", rows: nil)
+        await waitUntil { effects.opened == [page] }
+        model.openLink(try #require(URL(string: "https://example.com")))
+        await waitUntil { effects.opened == [page, page] }
+
+        source.actResult = .failure(ProtocolError(code: .invalidRequest, message: "No"))
+        model.run(action, id: "panel-action-b-0", rows: nil)
+        await waitUntil { model.actionError == "No" }
+        #expect(effects.opened.count == 2)
+
+        // The tab was left while the program ran: nobody is taken anywhere.
+        source.actResult = .success(PanelActed(openedTab: page))
+        source.holdsActs = true
+        model.run(action, id: "panel-action-b-0", rows: nil)
+        await waitUntil { source.heldActs.count == 1 }
+        await model.stop()
+        source.resumeActs()
+        #expect(await staysFalse(for: .milliseconds(100)) { effects.opened.count > 2 })
     }
 
     @Test func anInsertGoesToTheHostWithThePanelsSession() async throws {

@@ -68,6 +68,8 @@ actor PanelService {
     /// What the daemon did for a click's verb (`PanelCommand`, run by `RequestHandler`).
     enum VerbOutcome: Sendable {
         case done(PanelClientEffect?)
+        /// It opened a tab, or showed the one it already had: `PanelActed.openedTab` (#1695).
+        case opened(Surface)
         /// `session.create` with a remote matching several or none of this host's projects: the person picks.
         case pick(remote: String, projects: [ProjectID], create: PanelSessionCreate)
     }
@@ -596,9 +598,9 @@ actor PanelService {
         guard !stopped else { throw ProtocolError(code: .unsupported, message: "Percolator is stopping") }
         await setAct(target.tabID, key: params.key, to: .running)
         do {
-            let effect = try await click(params.input, on: target, perform: perform)
+            let acted = try await click(params.input, on: target, perform: perform)
             await setAct(target.tabID, key: params.key, to: nil)
-            return PanelActed(effect: effect)
+            return acted
         } catch {
             let message = (error as? ProtocolError)?.message ?? error.localizedDescription
             await setAct(target.tabID, key: params.key, to: .failed(message))
@@ -606,7 +608,7 @@ actor PanelService {
         }
     }
 
-    private func click(_ input: PanelUserInput, on target: PanelTabTarget, perform: Perform) async throws -> PanelClientEffect? {
+    private func click(_ input: PanelUserInput, on target: PanelTabTarget, perform: Perform) async throws -> PanelActed {
         if case .pick(let token, let project) = input {
             guard let pending = entries[target.tabID]?.pick, pending.token == token else {
                 throw ProtocolError(code: .panelActionGone, message: "That choice is no longer open: click the panel's button again")
@@ -623,7 +625,7 @@ actor PanelService {
             var create = pending.create
             create.remote = nil
             create.project = project
-            return try await effect(of: perform(.sessionCreate(create), target), on: target)
+            return try await answer(to: perform(.sessionCreate(create), target), on: target)
         }
         guard let tree = entries[target.tabID]?.view.tree, PanelTreeCheck.carries(input, in: tree) else {
             throw ProtocolError(code: .panelActionGone, message: "The panel changed: what you clicked isn't there anymore")
@@ -650,9 +652,9 @@ actor PanelService {
             // The client asked by itself: no click, so no `then` (ADR 0050) and no refresh for a `stale` answer (#1655: the
             // client asks again after each refresh whose tree lacks the detail).
             _ = try await callback(Self.detailEvent(row), on: target, isClick: false)
-            return nil
+            return PanelActed()
         case .pick:
-            return nil
+            return PanelActed()
         case .link(let url):
             // Whoever wrote the text chose the address: checked, declared and opened as the panel's own `open.url`.
             return try await run(PanelVerb(verb: PanelCommand.Verb.openURL.rawValue, arguments: ["url": .string(url)]), extra: [:], on: target, perform: perform)
@@ -662,11 +664,11 @@ actor PanelService {
     private static func detailEvent(_ row: String) -> JSONValue { .object(["kind": .string("detail"), "row": .string(row)]) }
 
     /// Runs the clicked verb: a callback with the click's fields (`extra`), then its `then`; any other verb as is.
-    private func run(_ verb: PanelVerb, extra: [String: JSONValue], on target: PanelTabTarget, perform: Perform) async throws -> PanelClientEffect? {
+    private func run(_ verb: PanelVerb, extra: [String: JSONValue], on target: PanelTabTarget, perform: Perform) async throws -> PanelActed {
         let command = try PanelCommand.parse(verb)
         try permit(verb, on: target)
         guard case .callback(let id, let arguments) = command else {
-            return try await effect(of: perform(command, target), on: target)
+            return try await answer(to: perform(command, target), on: target)
         }
         var event = extra
         event["kind"] = .string("callback")
@@ -676,8 +678,8 @@ actor PanelService {
     }
 
     /// A callback's `then`, under the same click: any verb but another callback or a refresh.
-    private func runThen(of tree: PanelTree, on target: PanelTabTarget, perform: Perform) async throws -> PanelClientEffect? {
-        guard let then = tree.then else { return nil }
+    private func runThen(of tree: PanelTree, on target: PanelTabTarget, perform: Perform) async throws -> PanelActed {
+        guard let then = tree.then else { return PanelActed() }
         let next: PanelCommand
         do {
             next = try PanelCommand.parse(then)
@@ -688,7 +690,7 @@ actor PanelService {
             throw ProtocolError(code: .invalidRequest, message: "The panel's then can't be \(then.verb): only one callback runs per click")
         }
         try permit(then, on: target)
-        return try await effect(of: perform(next, target), on: target)
+        return try await answer(to: perform(next, target), on: target)
     }
 
     /// Refuses a verb that needs declaring (`PanelCommand.Verb.needsCapability`) and the manifest of the tab's tree doesn't
@@ -701,14 +703,16 @@ actor PanelService {
     }
 
     /// A pick waits for the person (one per tab: a newer one replaces it).
-    private func effect(of outcome: VerbOutcome, on target: PanelTabTarget) -> PanelClientEffect? {
+    private func answer(to outcome: VerbOutcome, on target: PanelTabTarget) -> PanelActed {
         switch outcome {
         case .done(let effect):
-            return effect
+            return PanelActed(effect: effect)
+        case .opened(let tab):
+            return PanelActed(openedTab: tab)
         case .pick(let remote, let projects, let create):
             let token = UUID().uuidString.lowercased()
             entries[target.tabID]?.pick = PendingPick(token: token, projects: projects, create: create)
-            return .pickProject(token: token, remote: remote, projects: projects)
+            return PanelActed(effect: .pickProject(token: token, remote: remote, projects: projects))
         }
     }
 

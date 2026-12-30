@@ -61,4 +61,25 @@ import PercolatorProtocol
         #expect(await waitFor { store.layoutRevealStreamCount == 0 })
         await store.stop()
     }
+
+    /// #1695: the tab a panel click opened can be in the answer before it is in the mirror, or closed already.
+    @Test func aTabIsWaitedForUntilItArrivesOrTheLimit() async throws {
+        let project = Fixtures.project()
+        var session = Fixtures.session("main", in: project)
+        session.layout = SessionLayout(main: [])
+        let (store, link) = await connected(Fixtures.welcome(projects: [project], sessions: [session]))
+        let clock = ManualClock()
+        let late = Task { await store.tabArrives(.files, in: session.id, within: .seconds(5), clock: clock) }
+        await clock.waitForSleepers(1)
+        session.layout = SessionLayout(main: [.files])
+        link.emit(1, .sessionUpserted(session))
+        #expect(await late.value)
+        #expect(await store.tabArrives(.files, in: session.id, clock: clock), "open already")
+
+        let gone = Task { await store.tabArrives(.diff, in: session.id, within: .seconds(5), clock: clock) }
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(5))
+        #expect(await !gone.value)
+        await store.stop()
+    }
 }

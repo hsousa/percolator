@@ -286,6 +286,10 @@ struct SessionWorkspace: View {
         } else if case .panel(let id)? = surface {
             if let scope, scope.store === host.store {
                 PanelTab(tabID: id, session: session, scope: scope, close: { await actions.close(.panel(id)) })
+                    // The width at the answer: the panel keeps these actions while it is on screen.
+                    .transformEnvironment(\.panelHostActions) { [width] host in
+                        host?.showOpened = { tab in Task { await self.actions(width.value).showOpened(tab) } }
+                    }
                     .id(PanelTabViewKey(scope: ObjectIdentifier(scope), tab: id))
                     .paneBarSurface(.panel(id))
             } else {

@@ -266,6 +266,12 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   but `copy` and `settings.open`; `PanelActed.effect` asks the clicking client for `copy`, `settings` (this tab's sheet),
   `show` (a session the click created or opened),
   `pickProject` and `insert`, carried out by the window that was active when the click was sent (`PanelHostActions`).
+- `PanelActed.openedTab` (264, #1695): the tab the click opened or showed again by `open.url`, `open.file`, `panel.open`, `terminal.run`
+  or a link, itself or as a callback's `then`; nil from an older daemon. The clicking window goes to it
+  (`PanelHostActions.showOpened`): iOS through `WorkspaceActions.showOpened`, as `layout.revealed` alone never switches its
+  one pane (an agent may have caused it); the Mac sets none, the reveal selects the tab there. The person stays (the tab only
+  revealed) when the window left the panel meanwhile, the submit came back with a field `error`, another form in front holds typed
+  values or a running submit (`PanelTabModel.formHoldsPerson`), or the tab is closed again.
 - `terminal.run` (#1425): `command` (<= 8 KiB, run by the login shell `-c` like a preset's), `terminal` (name <= 64,
   default: the command), `cwd` (workspace-relative or absolute, not confined: the command can `cd` anyway; must exist,
   else `launchFailed`), `close: never|onSuccess`. A terminal belongs to its panel tab and name (`TerminalInfo.panelRun`):
@@ -405,7 +411,9 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   (`panel-detail-close`) are its toolbar. iOS presents nothing from the view under a sheet, so `PanelDialogs` and refusal
   notices have two hosts, the panel and the sheet (`PanelActionRunner.detailSheetShown` picks the live one), and what the app
   shows itself (a session, a sheet) first closes the sheet (`outsideDetailSheet`), as do a link and an action that opens a
-  tab (`PanelListRules.opensTab`). A paged board always uses the sheet, also on an iPhone on its side. Swiping away typed values asks
+  tab (`PanelListRules.opensTab`). A callback or a form's submit closes it only once the answer names an `openedTab` (#1695):
+  one that opens nothing, or fails, keeps the sheet and what was typed. A paged board always uses the sheet, also on an
+  iPhone on its side. Swiping away typed values asks
   (`PanelSheetSwipe`: UIKit's `presentationControllerDidAttemptToDismiss`, passed on to SwiftUI's own delegate;
   `dismissalConfirmationDialog` of iOS 27 lets the sheet go without asking).
 - Multi selection: Select enters edit mode (`PanelActionRunner.selecting`, the list's `editMode`) from an empty
@@ -659,7 +667,9 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   are disabled and submit shows progress. Then the next newer tree decides: a field with `error` keeps the values (and
   the sheet open, drawn from the tree's copy of the form) and takes focus; a clean tree, or the form gone, clears the
   values and closes the sheet (also when the run's tree arrives before the act's answer). A refused act or a failed run
-  keeps everything (the notice says why). A sheet can't be swiped away while its submit runs.
+  keeps everything (the notice says why). A submit that opened a tab, without a field `error`,
+  closes its sheet at once (#1695). A sheet can't be
+  swiped away while its submit runs.
 - Keyboard: Tab/⇧Tab between fields, ↵ submits from a one-line field, ⌘↵ from anywhere in the form, Esc cancels; ⌘↵
   and Esc belong to a sheet's form or the form holding focus only. In a row's or card's detail Esc closes the detail
   instead, asking before typed values go (Detail). Space in a focused field types (the list's Space

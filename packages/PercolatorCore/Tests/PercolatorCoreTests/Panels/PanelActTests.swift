@@ -268,6 +268,37 @@ import PercolatorProtocol
         #expect(try await rig.view(tab).acts == nil)
     }
 
+    private func opened(_ response: Response) throws -> Surface? {
+        guard case .panelActed(let acted) = response else { throw PanelServiceTests.Unexpected(response: response) }
+        return acted.openedTab
+    }
+
+    /// #1695: the answer names the tab, whether the click's own verb, a callback's `then` (a button's, a submit's) or a link
+    /// opened it; anything else names none.
+    @Test func theAnswerNamesTheTabTheClickOpened() async throws {
+        let (rig, tab) = try await Self.opened()
+        defer { rig.f.temp.remove() }
+        func session() async throws -> Session { try #require(await rig.f.store.session(rig.session.id)) }
+        let web = try opened(await click(rig, tab, Self.verb("open.url", ["url": .string("https://example.com/1")])))
+        #expect(try await web == session().browserTabs?.first.map { .browser($0.id) } && web != nil)
+        let file = Self.verb("open.file", ["path": .string("README.md"), "line": .number(1), "column": .number(2)])
+        let preview = try opened(await click(rig, tab, file))
+        #expect(try await preview == session().previewTabs?.first.map { .preview($0.id) } && preview != nil)
+        #expect(try opened(await click(rig, tab, file)) == preview, "shown again")
+        let panel = try opened(await click(rig, tab, Self.verb("panel.open", ["panel": .string("prs"), "props": .object(["n": .number(2)])])))
+        #expect(try await panel == session().panelTabs?.last.map { .panel($0.id) } && panel != .panel(tab.id))
+
+        #expect(try opened(await click(rig, tab, Self.verb("copy", ["text": .string("one")]))) == nil)
+        #expect(try opened(await click(rig, tab, Self.close)) == nil, "a callback without a then")
+        try rig.write(Self.tree(then: #"{"verb":"copy","text":"abc"}"#), "callback.json")
+        #expect(try opened(await click(rig, tab, Self.close)) == nil)
+        try rig.write(Self.tree(then: #"{"verb":"open.url","url":"https://example.com/2"}"#), "callback.json")
+        let then = try opened(await click(rig, tab, Self.close))
+        #expect(try await then == session().browserTabs?.first { $0.url.hasSuffix("/2") }.map { .browser($0.id) } && then != nil)
+        let submitted = try opened(await act(rig, tab, .submit(form: "reply", action: Self.send, values: ["t": .string("x")])))
+        guard case .browser? = submitted else { Issue.record("a submit's then: \(String(describing: submitted))"); return }
+    }
+
     @Test func sessionCreateMakesAWorktreeSessionAndSessionOpenFindsOrMakesOne() async throws {
         let (rig, tab) = try await Self.opened()
         defer { rig.f.temp.remove() }
@@ -509,8 +540,9 @@ import PercolatorProtocol
             #expect(code(await act(rig, tab, .link(url: bad))) == .invalidRequest, "\(bad)")
         }
         #expect(await rig.f.store.session(rig.session.id)?.browserTabs?.isEmpty != false)
-        #expect(try effect(await act(rig, tab, .link(url: "https://example.com/docs"))) == nil)
-        #expect(await rig.f.store.session(rig.session.id)?.browserTabs?.map(\.url) == ["https://example.com/docs"])
+        let page = try opened(await act(rig, tab, .link(url: "https://example.com/docs")))
+        let tabs = await rig.f.store.session(rig.session.id)?.browserTabs
+        #expect(tabs?.map(\.url) == ["https://example.com/docs"] && page == tabs?.first.map { .browser($0.id) })
     }
 
     /// #1661: an entry's Markdown has links too, whatever the detail's own text is.

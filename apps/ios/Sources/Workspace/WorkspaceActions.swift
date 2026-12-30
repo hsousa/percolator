@@ -271,6 +271,13 @@ struct WorkspaceActions {
         }
     }
 
+    /// The tab a panel's click opened (#1695): the pane goes to it, unlike after a `layout.revealed` alone, which any agent can
+    /// cause. One already closed again (a terminal whose command is over) leaves the pane as it is.
+    func showOpened(_ surface: Surface) async {
+        guard await store.tabArrives(surface, in: session.id) else { return }
+        show(surface)
+    }
+
     /// A tab opened here: shown where `show` puts it (a split's right half, else the one pane).
     private func place(_ surface: Surface, in target: Session) {
         if let next = presentation(of: target).splitPlacing(surface) { scene.setSplit(next, for: session.id) }

@@ -403,7 +403,8 @@ public enum PanelListRules {
         return expanded ? .covering : .trailing
     }
 
-    /// Whether running `action` itself opens a tab in the session (a callback's `then` isn't known before it runs).
+    /// Whether running `action` itself opens a tab in the session (a callback's `then` is known only from the
+    /// answer, `PanelActed.openedTab`).
     static func opensTab(_ action: PanelAction) -> Bool {
         action.form == nil && ["open.url", "open.file", "panel.open", "terminal.run"].contains(action.action?.verb)
     }

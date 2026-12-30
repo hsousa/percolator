@@ -500,6 +500,7 @@ VoiceOver.
 ## Actions
 
 A button's `action` is a verb Percolator runs when a person clicks. A panel's output never runs anything by itself.
+A click that opens a tab takes you to it, on iPhone and iPad too.
 
 | Verb | Fields | What it does |
 | --- | --- | --- |

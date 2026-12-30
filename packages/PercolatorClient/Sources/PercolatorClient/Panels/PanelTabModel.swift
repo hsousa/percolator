@@ -48,6 +48,8 @@ public protocol PanelEffects: AnyObject {
     func insert(_ insert: PanelComposerInsert, in session: SessionID)
     /// `settings.open` (#1568): the tab's settings sheet, in this window.
     func showSettings(of tab: PanelTabKey)
+    /// The tab the click opened (#1695): this window takes the person to it.
+    func showOpened(_ tab: Surface)
 }
 
 /// A `session.create` whose remote matched several of the host's projects, or none: the person picks one (or adds one,
@@ -652,7 +654,8 @@ public final class PanelTabModel {
     /// The projects `pick` offers (`PanelProjectPick.choices`).
     public func choices(for pick: PanelProjectPick) -> [Project] { pick.choices(in: source.projects) }
 
-    /// Sends the click; once answered, carries out what only this client can do (`effect`), then `done`.
+    /// Sends the click; once answered, carries out what only this client can do (`effect`), then `done`, then goes to the tab
+    /// the click opened.
     func send(_ input: PanelUserInput, key clickKey: String? = nil, then done: @escaping @MainActor ((any Error)?) -> Void) {
         actsInFlight += 1
         // The window that clicked: one claiming the tab meanwhile doesn't take this click's effect.
@@ -665,9 +668,19 @@ public final class PanelTabModel {
             self.actsInFlight -= 1
             if let effect = acted?.effect, !self.stopped { self.perform(effect, key: clickKey, effects: effects) }
             done(failure)
+            if let tab = acted?.openedTab, !self.stopped { self.showOpened(tab, by: input, effects: effects) }
             // A click in a kept detail the tree no longer carries: load it again, so the next one runs.
             if (failure as? ProtocolError)?.code == .panelActionGone, !self.stopped { self.reloadSelectedDetail() }
         }
+    }
+
+    /// #1695: goes to the tab, unless a form holds the person here (the tab stays revealed). A form's sheet closes: it would cover
+    /// the tab, and maybe no newer tree comes to close it.
+    private func showOpened(_ tab: Surface, by input: PanelUserInput, effects: (any PanelEffects)?) {
+        let submitted: PanelFormKey? = if case .submit(let form, let verb, _) = input { PanelFormKey(id: form, submit: verb) } else { nil }
+        guard !formHoldsPerson(submitted: submitted) else { return }
+        sheet = nil
+        effects?.showOpened(tab)
     }
 
     private func perform(_ effect: PanelClientEffect, key: String?, effects: (any PanelEffects)?) {

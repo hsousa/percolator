@@ -38,16 +38,22 @@ extension PanelActState: Codable {
 /// `panel.act`'s answer (`.panelActed`) once the click's work is done. `effect` nil: the daemon did everything.
 public struct PanelActed: Codable, Hashable, Sendable {
     public var effect: PanelClientEffect?
+    /// The tab the click opened, or showed again (264, #1695): the clicking window takes the person to it. Nil when it opened
+    /// none, or from an older daemon.
+    public var openedTab: Surface?
 
-    public init(effect: PanelClientEffect? = nil) {
+    public init(effect: PanelClientEffect? = nil, openedTab: Surface? = nil) {
         self.effect = effect
+        self.openedTab = openedTab
     }
 
-    private enum CodingKeys: String, CodingKey { case effect }
+    private enum CodingKeys: String, CodingKey { case effect, openedTab }
 
-    /// Tolerant: an effect this build doesn't know reads nil (nothing to do).
+    /// Tolerant: an effect this build doesn't know, or a malformed tab, reads nil (nothing to do).
     public init(from decoder: any Decoder) throws {
-        effect = try decoder.container(keyedBy: CodingKeys.self).lossy(forKey: .effect)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        effect = container.lossy(forKey: .effect)
+        openedTab = container.lossy(forKey: .openedTab)
     }
 }
 

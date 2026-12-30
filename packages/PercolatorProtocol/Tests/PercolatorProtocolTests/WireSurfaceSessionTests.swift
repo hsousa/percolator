@@ -2488,5 +2488,5 @@ extension WireSurfaceTests {
             "SetAccountParams": ["accountID", "agentID", "restart", "sessionID"],
         ],
     ].merging(Dictionary(uniqueKeysWithValues: (228...244).map { ($0, promptFirstFields228) })) { $1 }
-        .merging([245: promptFirstFields245, 246: promptFirstFields245, 247: promptFirstFields245, 248: promptFirstFields245, 249: promptFirstFields245, 250: promptFirstFields245, 251: promptFirstFields245, 252: promptFirstFields245, 253: promptFirstFields245, 254: promptFirstFields245, 255: promptFirstFields245, 256: promptFirstFields245, 257: promptFirstFields245, 258: promptFirstFields245, 259: promptFirstFields245, 260: promptFirstFields245, 261: promptFirstFields245, 262: promptFirstFields245, 263: promptFirstFields245]) { $1 }
+        .merging([245: promptFirstFields245, 246: promptFirstFields245, 247: promptFirstFields245, 248: promptFirstFields245, 249: promptFirstFields245, 250: promptFirstFields245, 251: promptFirstFields245, 252: promptFirstFields245, 253: promptFirstFields245, 254: promptFirstFields245, 255: promptFirstFields245, 256: promptFirstFields245, 257: promptFirstFields245, 258: promptFirstFields245, 259: promptFirstFields245, 260: promptFirstFields245, 261: promptFirstFields245, 262: promptFirstFields245, 263: promptFirstFields245, 264: promptFirstFields245]) { $1 }
 }

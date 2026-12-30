@@ -54,6 +54,16 @@ import Testing
         #expect(picked == .pickProject(token: "t", remote: "r", projects: [Self.project]))
     }
 
+    /// 264, #1695.
+    @Test func anAnswerNamesTheTabItOpenedAndAMalformedOneReadsNil() throws {
+        let opened = PanelActed(openedTab: .browser(BrowserTabID(host: Self.host, local: "b")))
+        #expect(try json(opened) == #"{"openedTab":{"id":"h:b","kind":"browser"}}"#)
+        #expect(try roundTrip(opened) == opened)
+        for malformed in ["7", #""browser""#, "null", "[]"] {
+            #expect(try decode(PanelActed.self, #"{"effect":{"kind":"settings"},"openedTab":\#(malformed)}"#) == PanelActed(effect: .settings), "\(malformed)")
+        }
+    }
+
     @Test func anInsertCarriesTextOrOneAttachmentNeverBoth() throws {
         let agent = AgentID(host: Self.host, local: "a")
         let text = PanelClientEffect.insert(PanelComposerInsert(agentID: agent, content: .text("Fix #12")))

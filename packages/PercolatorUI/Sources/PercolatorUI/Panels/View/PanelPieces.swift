@@ -34,7 +34,8 @@ final class PanelActionRunner {
     /// A detail's sheet is up (#1587).
     private(set) var detailSheetShown = false
     @ObservationIgnored private var closeDetailSheet: (() -> Void)?
-    @ObservationIgnored private var afterDetailSheet: (() -> Void)?
+    /// What waits for the detail's sheet to go, in order.
+    @ObservationIgnored private var afterDetailSheet: [() -> Void] = []
     /// Touch edit mode (#1422): a multi-selection list's taps select instead of acting. Client-only.
     private(set) var selecting = false
 
@@ -50,7 +51,10 @@ final class PanelActionRunner {
     }
 
     private func claimModel() {
-        if let effects { model.effects = effects }
+        guard let effects else { return }
+        // A click or activation here: a disappear before it was a stray one (#1280).
+        effects.hasLeft = false
+        model.effects = effects
     }
 
     /// This window became active (the person is about to click in it): its clicks' effects come here.
@@ -58,6 +62,7 @@ final class PanelActionRunner {
 
     /// This window stops showing the tab: its effects no longer take other windows' clicks.
     func release() {
+        effects?.hasLeft = true
         if let effects, model.effects === effects { model.effects = nil }
     }
 
@@ -85,15 +90,15 @@ final class PanelActionRunner {
     func detailSheetClosed() {
         detailSheetShown = false
         closeDetailSheet = nil
-        let after = afterDetailSheet
-        afterDetailSheet = nil
-        after?()
+        let waiting = afterDetailSheet
+        afterDetailSheet = []
+        for action in waiting { action() }
     }
 
     /// Runs what the app shows itself (a session, its own sheet) once no detail's sheet is in the way.
     func outsideDetailSheet(_ action: @escaping () -> Void) {
         guard detailSheetShown, let closeDetailSheet else { return action() }
-        afterDetailSheet = action
+        afterDetailSheet.append(action)
         closeDetailSheet()
     }
 
@@ -117,6 +122,12 @@ final class PanelActionRunner {
         }
     }
 
+    /// The sheet waits for the answer, even when the submit's own verb opens a tab: a failure keeps it and what was typed.
+    func submit(_ form: PanelForm) {
+        claimModel()
+        model.submit(form)
+    }
+
     func perform(_ action: PanelAction, id: String, rows: [String]?) {
         guard action.disabled != true, !model.isBusy(id) else { return }
         claimModel()
@@ -127,7 +138,8 @@ final class PanelActionRunner {
         }
     }
 
-    /// One that opens a tab runs once the detail's sheet is gone: the tab would open under it.
+    /// One that opens a tab runs once the detail's sheet is gone: the tab would open under it. For any other the answer says
+    /// whether one opened (`PanelHostActions.showOpened`).
     private func run(_ action: PanelAction, id: String, rows: [String]?) {
         guard PanelListRules.opensTab(action) else { return model.run(action, id: id, rows: rows) }
         outsideDetailSheet { [weak self] in

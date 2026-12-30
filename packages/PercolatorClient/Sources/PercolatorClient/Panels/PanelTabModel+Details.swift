@@ -71,7 +71,7 @@ extension PanelTabModel {
     }
 
     /// The form in the detail of `id`, also a kept one behind a failed reload: Retry brings its typed values back.
-    private func detailForm(of id: String) -> PanelForm? {
+    func detailForm(of id: String) -> PanelForm? {
         if case .node(.form(let form))? = shownDetail(of: id) { return form }
         guard keptDetail?.id == id, case .form(let form)? = keptDetail?.node else { return nil }
         return form

@@ -436,7 +436,8 @@ public enum ProtocolVersion {
     ///      lane `config`, sent only to viewers that list it (an older daemon drops it from the list)
     /// 263: the agent's cursor on a browser page (#1682): `BrowserCdpParams.pointer` (`BrowserAgentPointer`, optional, malformed
     ///      reads nil) and the event `browser.agentPointer` (`BrowserAgentPointerEvent`; an older client skips it)
-    public static let current = 263
+    /// 264: the tab a panel click opened (#1695): `PanelActed.openedTab` (`Surface`), optional, malformed reads nil
+    public static let current = 264
     /// The first version whose browser tabs can be held.
     public static let browserHold = 261
     /// The first version whose panel details show remote images (#1663).

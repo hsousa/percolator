@@ -1,0 +1,2 @@
+FIXED ios: A panel button, link or form that opens a tab now takes you to it, instead of leaving it behind the detail sheet (#1695)
+FIXED mac: A panel form's sheet closes when submitting it opens a tab (#1695)

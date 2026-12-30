@@ -14,13 +14,18 @@ public struct PanelHostActions: Sendable {
     public var insert: (@MainActor @Sendable (PanelComposerInsert, SessionID) -> Void)?
     /// Shows the tab's `PanelSettingsSheet` (#1568): `settings.open`, and iOS's ⋯ > Settings. Nil from a daemon too old for it.
     public var configure: (@MainActor @Sendable (PanelTabKey) -> Void)?
+    /// Takes the person to the tab a click opened (#1695). Set by a client whose `layout.revealed` doesn't switch the pane (iOS);
+    /// nil: the reveal showed it.
+    public var showOpened: (@MainActor @Sendable (Surface) -> Void)?
 
     public init(
         pasteboard: MessagePasteboard = .system, show: @escaping @MainActor @Sendable (SessionID) -> Void,
         addProject: (@MainActor @Sendable () -> Void)? = nil,
         insert: (@MainActor @Sendable (PanelComposerInsert, SessionID) -> Void)? = nil,
-        configure: (@MainActor @Sendable (PanelTabKey) -> Void)? = nil
+        configure: (@MainActor @Sendable (PanelTabKey) -> Void)? = nil,
+        showOpened: (@MainActor @Sendable (Surface) -> Void)? = nil
     ) {
+        self.showOpened = showOpened
         self.configure = configure
         self.pasteboard = pasteboard
         self.show = show
@@ -45,6 +50,11 @@ public struct PanelHostActions: Sendable {
                 Self.run(outside: runner) { configure(tab) }
             }
         }
+        // Set or not: the sheet would cover the tab (#1695).
+        let showOpened = showOpened
+        actions.showOpened = { [weak runner] (tab: Surface) in
+            Self.run(outside: runner) { showOpened?(tab) }
+        }
         return actions
     }
 
@@ -61,6 +71,8 @@ extension EnvironmentValues {
 @MainActor
 final class PanelHostEffects: PanelEffects {
     let actions: PanelHostActions
+    /// The window left the panel (another may keep its model running): a tab a slow click opens no longer moves it (#1695).
+    var hasLeft = false
 
     init(_ actions: PanelHostActions) { self.actions = actions }
 
@@ -68,6 +80,7 @@ final class PanelHostEffects: PanelEffects {
     func show(session: SessionID) { actions.show(session) }
     func insert(_ insert: PanelComposerInsert, in session: SessionID) { actions.insert?(insert, session) }
     func showSettings(of tab: PanelTabKey) { actions.configure?(tab) }
+    func showOpened(_ tab: Surface) { if !hasLeft { actions.showOpened?(tab) } }
 }
 
 /// The project pick's words (#1424): which remote, and what to do when none of the host's projects holds it.

@@ -748,6 +748,7 @@ import Testing
         261: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         262: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         263: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        264: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -1470,6 +1471,7 @@ import Testing
         261: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         262: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         263: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        264: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1759,6 +1761,7 @@ extension WireSurfaceTests {
         261: [64, 96, 96],
         262: [64, 96, 96],
         263: [64, 96, 96],
+        264: [64, 96, 96],
     ]
 }
 

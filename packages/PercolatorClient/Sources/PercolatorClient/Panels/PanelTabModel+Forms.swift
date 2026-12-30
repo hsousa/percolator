@@ -11,6 +11,12 @@ public struct PanelFormKey: Hashable, Sendable {
         id = form.id
         submit = form.submit.action
     }
+
+    /// The form a `PanelUserInput.submit` came from.
+    init(id: String, submit: PanelVerb) {
+        self.id = id
+        self.submit = submit
+    }
 }
 
 /// Where a form asks the person to look after a submit: its first field the program marked with an error.
@@ -127,6 +133,18 @@ extension PanelTabModel {
             }
             let known = Set(Self.inputs(of: form).map(\.id))
             formEdits[key] = fields.filter { known.contains($0.key) }
+        }
+    }
+
+    /// Whether the person stays although a click's answer opened a tab (#1695): its own form (`submitted`) came back with a field
+    /// error, or another form is in front (a sheet's, the open detail's) with typed values or a submit under way.
+    func formHoldsPerson(submitted: PanelFormKey?) -> Bool {
+        // Settled by the tree its run printed, not one from before it (`submitsAnswered` still waits then).
+        if let submitted, !submitsAnswered.keys.contains(submitted), let form = tree.map(Self.forms(in:))?[submitted],
+           Self.inputs(of: form).contains(where: { $0.error != nil }) { return true }
+        let detail = selection.count == 1 ? selection.first.flatMap(detailForm(of:)) : nil
+        return [sheet, detail].compactMap(\.self).contains {
+            PanelFormKey($0) != submitted && (hasEdits($0) || isSubmitting($0))
         }
     }
 

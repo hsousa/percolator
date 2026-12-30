@@ -82,6 +82,46 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
         return events[count - 1]
     }
 
+    /// Waits until the one pane left the panel for the tab a click opened (#1695).
+    private func assertTheNewTabShows(_ app: XCUIApplication, _ what: String) {
+        XCTAssertTrue(element(app, "panel-detail-close").waitForNonExistence(timeout: 15), "\(what): the detail's sheet covers the new tab")
+        let title = element(app, "workspace.tabs")
+        let moved = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND NOT (label CONTAINS %@) AND NOT (label CONTAINS %@)", "Pull requests", "new tab revealed"),
+            object: title)
+        XCTAssertEqual(XCTWaiter().wait(for: [moved], timeout: 15), .completed, "\(what): the new tab doesn't show: \(app.debugDescription)")
+        XCTAssertFalse(element(app, "panel-row-r1").exists, "\(what): the panel is still on screen")
+    }
+
+    /// #1695: a callback's `then` and a form's submit open a tab from a detail's sheet: it closes and the tab shows. The
+    /// fixture prints the same tree for every run; only a click's callback runs its `then`.
+    func testATabOpenedFromADetailsSheetByACallbackOrASubmitShows() async throws {
+        let (app, _) = try await openPanel(tree: #"""
+            {"panelAPI":1,"badge":{"text":"3"},"then":{"verb":"open.url","url":"https://example.invalid/report"},
+             "body":{"kind":"list","selection":"single","sections":[{"id":"s","rows":[
+              {"id":"r1","title":"Callback","detail":{"kind":"detail","title":"Callback","text":"Body",
+               "actions":[{"title":"Make Report","style":"primary","action":{"verb":"callback","id":"report"}}]}},
+              {"id":"r2","title":"Form","detail":{"kind":"form","id":"f","fields":[{"kind":"text","id":"name","label":"Name"}],
+               "submit":{"title":"Send Report","action":{"verb":"callback","id":"send"}}}}]}]}}
+            """#)
+        element(app, "panel-row-r1").tap()
+        let make = app.buttons["Make Report"].firstMatch
+        XCTAssertTrue(make.waitForExistence(timeout: 10), "the detail didn't open: \(app.debugDescription)")
+        make.tap()
+        assertTheNewTabShows(app, "a callback")
+
+        openTabsMenu(app)
+        let panel = app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Pull requests")).firstMatch
+        XCTAssertTrue(panel.waitForExistence(timeout: 10), app.debugDescription)
+        panel.tap()
+        XCTAssertTrue(element(app, "panel-row-r2").waitForExistence(timeout: 10), app.debugDescription)
+        element(app, "panel-row-r2").tap()
+        let send = element(app, "panel-submit")
+        XCTAssertTrue(send.waitForExistence(timeout: 10), "the form didn't open: \(app.debugDescription)")
+        send.tap()
+        assertTheNewTabShows(app, "a submit")
+    }
+
     /// #1659: a detail draws its Markdown, and its link opens a browser tab of the session, not the system browser.
     func testAMarkdownDetailDrawsAndItsLinkStaysInTheApp() async throws {
         let (app, _) = try await openPanel(tree: #"""
@@ -100,10 +140,7 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
         let link = app.links["Report"].firstMatch
         XCTAssertTrue(link.waitForExistence(timeout: 5), "the link isn't a link: \(app.debugDescription)")
         link.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        // The sheet goes by itself: it would hide the title menu, where the new browser tab waits (one pane keeps what it shows).
-        XCTAssertTrue(element(app, "panel-detail-close").waitForNonExistence(timeout: 10), "the detail's sheet hides the new tab")
-        let revealed = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "workspace.tabs", "new tab revealed")).firstMatch
-        XCTAssertTrue(revealed.waitForExistence(timeout: 15), "no browser tab opened: \(app.debugDescription)")
+        assertTheNewTabShows(app, "a link")
         XCTAssertFalse(element(app, "panel-notice").exists, "a link that opened showed a notice")
         XCTAssertEqual(app.state, .runningForeground, "the link left the app")
     }

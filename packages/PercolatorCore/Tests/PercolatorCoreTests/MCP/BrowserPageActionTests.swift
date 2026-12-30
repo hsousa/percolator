@@ -16,7 +16,8 @@ import PercolatorProtocol
     }
 
     @Test func clickResolvesTheRefThenMovesPressesAndReleasesAtItsCentre() async throws {
-        let context = await Self.context(evaluating: .object(["x": .number(40), "y": .number(12.5), "covered": .null]))
+        let at = JSONValue.object(["x": .number(0.25), "y": .number(0.75)])
+        let context = await Self.context(evaluating: .object(["x": .number(40), "y": .number(12.5), "at": at, "covered": .null]))
         let harness = MCPHarness(context: context)
         let result = await harness.callTool(id: 1, "browser_click", arguments: #"{\#(T.tabArgument), "ref": "e7"}"#)
         #expect(result.isError == false)
@@ -32,6 +33,33 @@ import PercolatorProtocol
         #expect(calls[3].params == .object([
             "type": .string("mouseReleased"), "x": .number(40), "y": .number(12.5), "button": .string("left"), "clickCount": .number(1),
         ]))
+        #expect(calls.map(\.pointer) == [
+            nil, BrowserAgentPointer(kind: .move, x: 0.25, y: 0.75), BrowserAgentPointer(kind: .click, x: 0.25, y: 0.75), nil,
+        ])
+        await harness.finish()
+    }
+
+    /// #1682: the move waited for the cursor while the page moved the element, or slid a frame over it.
+    @Test(arguments: [nil, "iframe"]) func aClickThatWaitedLooksAgainWhereItsElementIs(cover: String?) async throws {
+        let looks = Mutex(0)
+        let context = await T.context { call in
+            guard call.method == "Runtime.evaluate" else {
+                return BrowserCdpResult(result: .object([:]), waited: call.params?["type"] == .string("mouseMoved") ? true : nil)
+            }
+            let first = looks.withLock { $0 += 1; return $0 == 1 }
+            let share = JSONValue.number(first ? 0.1 : 0.9)
+            return T.evaluated(.object([
+                "x": .number(first ? 10 : 90), "y": .number(5), "at": .object(["x": share, "y": share]),
+                "covered": first ? .null : cover.map(JSONValue.string) ?? .null,
+            ]))
+        }
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "browser_click", arguments: #"{\#(T.tabArgument), "ref": "e7"}"#)
+        let inputs = await context.cdpCalls.filter { $0.method == "Input.dispatchMouseEvent" }
+        #expect(looks.withLock { $0 } == 2)
+        #expect(result.isError == (cover != nil))
+        #expect(inputs.map { $0.params?["x"] } == (cover == nil ? [.number(10), .number(90), .number(90)] : [.number(10)]))
+        if cover == nil { #expect(inputs.map(\.pointer?.x) == [0.1, 0.9, nil]) }
         await harness.finish()
     }
 
@@ -127,7 +155,9 @@ import PercolatorProtocol
     }
 
     @Test func scrollByAmountWheelsAtTheViewportCentre() async throws {
-        let context = await Self.context(evaluating: .object(["x": .number(400), "y": .number(300)]))
+        let context = await Self.context(evaluating: .object([
+            "x": .number(400), "y": .number(300), "at": .object(["x": .number(0.5), "y": .number(0.5)]),
+        ]))
         let harness = MCPHarness(context: context)
         let result = await harness.callTool(id: 1, "browser_scroll", arguments: #"{\#(T.tabArgument), "dy": 600}"#)
         #expect(result.text == "Scrolled by 0, 600 pixels.")
@@ -137,6 +167,7 @@ import PercolatorProtocol
         #expect(calls[1].params == .object([
             "type": .string("mouseWheel"), "x": .number(400), "y": .number(300), "deltaX": .number(0), "deltaY": .number(600),
         ]))
+        #expect(calls.map(\.pointer) == [nil, BrowserAgentPointer(kind: .scroll, x: 0.5, y: 0.5)])
         await harness.finish()
     }
 
@@ -148,6 +179,7 @@ import PercolatorProtocol
         try #require(calls.count == 1)
         #expect(calls[0].resend == false)
         #expect(calls[0].params?["expression"]?.stringValue?.hasSuffix(#"})("e4")"#) == true)
+        #expect(calls[0].pointer == BrowserAgentPointer(kind: .scroll, x: 0.5, y: 0.5))
         await harness.finish()
     }
 

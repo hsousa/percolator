@@ -132,6 +132,9 @@ extension DaemonStore {
         return stream
     }
 
+    /// `browser.agentPointer` (#1682) for `tab`: where an agent acts on its page, for `BrowserAgentCursor`. Nothing is replayed.
+    public func browserAgentPointers(for tab: BrowserTabID) -> AsyncStream<BrowserAgentPointer> { browserPointerStreams.stream(for: tab) }
+
     /// Test seam: live viewer streams over every tab.
     var browserViewerStreamCount: Int { browserViewerStreams.values.reduce(0) { $0 + $1.count } }
 

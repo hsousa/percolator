@@ -35,6 +35,21 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    /// #1682: a click that follows its move at once isn't lost.
+    @Test func anAgentsPointersAllReachTheirTab() async throws {
+        let (store, link, session) = await connected()
+        var pointers = store.browserAgentPointers(for: Self.tab).makeAsyncIterator()
+        let sent = try [BrowserAgentPointer.Kind.move, .click].map { try #require(BrowserAgentPointer(kind: $0, x: 0.5, y: 0.5)) }
+        let other = BrowserTabID(host: Fixtures.host, local: "c")
+        link.emit(1, .browserAgentPointer(BrowserAgentPointerEvent(sessionID: session.id, tabID: other, pointer: sent[1])))
+        for (index, pointer) in sent.enumerated() {
+            link.emit(UInt64(index + 2), .browserAgentPointer(BrowserAgentPointerEvent(sessionID: session.id, tabID: Self.tab, pointer: pointer)))
+        }
+        #expect(await pointers.next() == sent[0])
+        #expect(await pointers.next() == sent[1])
+        await store.stop()
+    }
+
     @Test func anEndedStreamIsDropped() async {
         let (store, _, _) = await connected()
         let task = Task { for await _ in store.browserNotesEvents(for: Self.tab) {} }

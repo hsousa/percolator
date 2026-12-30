@@ -69,13 +69,18 @@ extension BrowserService {
         let args = ["m": try params.hostMessage()]
         let lane = try await enterCdpLane(params.tabID)
         let request = BrowserHostRequest(op: BrowserHostOp.cdp, tab: params.tabID.local, args: args)
+        let reads = BrowserCdpPolicy.reads(params)
         do {
             let reply = try await perform(
-                params.tabID, origin: .agent, agent: agent, reads: BrowserCdpPolicy.reads(params), awaitsLoad: true
+                params.tabID, origin: .agent, agent: agent, reads: reads, awaitsLoad: true, pointer: reads ? nil : params.pointer
             ) { client, _ in try await client.send(request) }
+            let waited = waitedForCursor.remove(params.tabID) != nil
             leaveCdpLane(params.tabID, lane: lane)
-            return try BrowserCdpResult(hostAnswer: reply?.result?["m"])
+            var answer = try BrowserCdpResult(hostAnswer: reply?.result?["m"])
+            if waited { answer.waited = true }
+            return answer
         } catch {
+            waitedForCursor.remove(params.tabID)
             leaveCdpLane(params.tabID, lane: lane)
             throw error
         }

@@ -75,10 +75,12 @@ import PercolatorProtocol
         #expect(try Self.decoded(try Self.frame(shared)) == SequencedEvent(seq: 1, event: .browserViewer(viewer)))
     }
 
-    /// #1644: what the person wrote and the page's text. A remote connection needs the session's topic for them.
+    /// #1644: what the person wrote and the page's text; #1682: where an agent acts on it. A remote connection needs the session's topic for them.
     @Test(arguments: [
         Event.browserNotes(BrowserNotes(sessionID: session.id, tabID: tabID, notes: [])),
         .simulatorNotes(SimulatorNotes(sessionID: session.id, tabID: SimulatorTabID(host: session.id.host, local: "m"), notes: [])),
+        .browserAgentPointer(BrowserAgentPointerEvent(
+            sessionID: session.id, tabID: tabID, pointer: BrowserAgentPointer(kind: .move, x: 0.5, y: 0.5)!)),
     ])
     func notesNeedAKnownPersonAndTheSessionsTopic(notes: Event) throws {
         let shared = SharedEvent(SequencedEvent(seq: 1, event: notes))

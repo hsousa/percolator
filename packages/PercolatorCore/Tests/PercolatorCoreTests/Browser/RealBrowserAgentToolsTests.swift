@@ -17,7 +17,9 @@ actor HostToolContext: ToolContext {
         self.tabs = tabs
     }
 
-    func browserCDP(tab: BrowserTabID, method: String, params: JSONValue?, resend: Bool, reads: Bool) async throws -> BrowserCdpResult {
+    func browserCDP(
+        tab: BrowserTabID, method: String, params: JSONValue?, resend: Bool, reads: Bool, pointer: BrowserAgentPointer?
+    ) async throws -> BrowserCdpResult {
         let call = BrowserCdpParams(tabID: tab, method: method, params: params)
         let reply = try await client.send(BrowserHostRequest(op: BrowserHostOp.cdp, tab: tab.local, args: ["m": try call.hostMessage()]))
         return try BrowserCdpResult(hostAnswer: reply.result?["m"])

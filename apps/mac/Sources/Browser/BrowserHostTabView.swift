@@ -50,6 +50,7 @@ struct BrowserHostTabView: View {
                         .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { pageSize = $0 })
                         BrowserHostSleepPicture(model: model, store: host.store)
                         // Under the overlay: a page that isn't there covers it.
+                        BrowserAgentCursorLayer(key: model.key, store: host.store, geometry: PageNotesGeometry(filling: pageSize))
                         BrowserAgentOverlay(key: model.key, scene: scene, host: host)
                         BrowserHostOverlay(model: model) { BrowserHostToolbar.reload(tabID, host: host, scene: scene) }
                         BrowserStatusBar(model: model)

@@ -67,6 +67,7 @@ public final class EventHub: Sendable {
         case let .layoutRevealed(reveal): .keys([CoalescingKey.session(reveal.sessionID)])
         case let .sessionRemoved(removed): .keys([CoalescingKey.session(removed.sessionID)])
         case let .browserViewer(viewer): .keys([CoalescingKey.session(viewer.sessionID)])
+        case let .browserAgentPointer(event): .keys([CoalescingKey.session(event.sessionID)])
         case let .browserApprovalRequested(request): .keys([CoalescingKey.session(request.sessionID)])
         case let .heldMessageHeld(held): .keys([CoalescingKey.session(held.from), CoalescingKey.session(held.to)])
         case let .mergeQueueUpdated(queue): .keys((queue.entries + queue.recent).map { CoalescingKey.session($0.sessionID) })

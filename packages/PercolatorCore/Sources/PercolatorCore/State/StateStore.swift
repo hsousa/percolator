@@ -1417,6 +1417,7 @@ public actor StateStore {
         case .sessionRemoved(let removed): [removed.sessionID]
         case .browserTabState(let state): [state.sessionID]
         case .browserNotes(let notes): [notes.sessionID]
+        case .browserAgentPointer(let event): [event.sessionID]
         case .simulatorNotes(let notes): [notes.sessionID]
         case .panelView(let view): [view.sessionID]
         case .layoutRevealed(let reveal): [reveal.sessionID]

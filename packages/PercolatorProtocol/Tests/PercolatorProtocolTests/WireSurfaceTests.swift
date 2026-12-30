@@ -412,6 +412,7 @@ import Testing
         case .browserNotes: "browser.notes"
         case .simulatorNotes: "simulator.notes"
         case .browserViewer: "browser.viewer"
+        case .browserAgentPointer: "browser.agentPointer"
         case .browserApprovalRequested: "browser.approval"
         case .browserApprovalResolved: "browser.approval.resolved"
         case .layoutRevealed: "layout.revealed"
@@ -746,6 +747,7 @@ import Testing
         260: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         261: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         262: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        263: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -1138,6 +1140,8 @@ import Testing
             .browserNotes(BrowserNotes(sessionID: session.id, tabID: browserTab, notes: [])),
             .simulatorNotes(SimulatorNotes(sessionID: session.id, tabID: simulatorTab, notes: [])),
             .browserViewer(BrowserViewerEvent(sessionID: session.id, tabID: browserTab, kind: .cursor(2))),
+            .browserAgentPointer(BrowserAgentPointerEvent(
+                sessionID: session.id, tabID: browserTab, pointer: BrowserAgentPointer(kind: .move, x: 0.5, y: 0.5)!)),
             .browserApprovalRequested(BrowserApprovalRequest(id: "r", sessionID: session.id, tabID: browserTab, project: "/p", site: "example.com", url: "https://example.com/", firstGrant: true)),
             .browserApprovalResolved("r"),
             .layoutRevealed(LayoutRevealParams(sessionID: session.id, surface: .diff)),
@@ -1465,6 +1469,7 @@ import Testing
         260: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         261: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         262: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        263: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1753,6 +1758,7 @@ extension WireSurfaceTests {
         260: [64, 96, 96],
         261: [64, 96, 96],
         262: [64, 96, 96],
+        263: [64, 96, 96],
     ]
 }
 

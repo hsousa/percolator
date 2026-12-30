@@ -252,10 +252,12 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     @ObservationIgnored var topicHolds: [SessionID: Int] = [:]
     /// `browser.viewer` streams per tab (#323, `DaemonStore+Browser.swift`; internal for that extension). Not observed.
     @ObservationIgnored var browserViewerStreams: [BrowserTabID: [UUID: BrowserViewerStream]] = [:]
+    /// `browser.agentPointer` streams per tab (#1682, `DaemonStore+Browser.swift`). Not observed.
+    @ObservationIgnored let browserPointerStreams = TabStreams<BrowserTabTag, BrowserAgentPointer>(buffer: 16)
     /// `browser.notes` streams per tab (`DaemonStore+BrowserNotes.swift`). Not observed.
-    @ObservationIgnored let browserNotesStreams = NotesStreams<BrowserTabTag, BrowserNotes>()
+    @ObservationIgnored let browserNotesStreams = TabStreams<BrowserTabTag, BrowserNotes>()
     /// `simulator.notes`, the same (`DaemonStore+SimulatorNotes.swift`).
-    @ObservationIgnored let simulatorNotesStreams = NotesStreams<SimulatorTabTag, SimulatorNotes>()
+    @ObservationIgnored let simulatorNotesStreams = TabStreams<SimulatorTabTag, SimulatorNotes>()
     /// `layout.revealed` streams (#67, `DaemonStore+LayoutReveal.swift`). Not observed, not state.
     @ObservationIgnored let layoutRevealFanOut = EventFanOut<LayoutRevealParams>(buffer: 16)
     /// Backs `lowSpaceReports()` (`DaemonStore+LowSpace.swift`, #806).
@@ -854,6 +856,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
             if event.drain != nil { olderDaemonDrainSeen = true }
         case .browserTabState(let state): applyBrowserTabState(state)
         case .browserViewer(let event): deliverBrowserViewer(event)
+        case .browserAgentPointer(let event): browserPointerStreams.deliver(event.pointer, to: event.tabID)
         case .layoutRevealed(let reveal): layoutRevealFanOut.yield(reveal)
         case .browserApprovalRequested, .browserApprovalResolved: break  // site approval is gone; an older daemon may still send these
         case .personApprovalRequested, .personApprovalResolved: break  // applied above, before the seq guard

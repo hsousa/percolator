@@ -221,6 +221,8 @@ import PercolatorProtocol
         expectDenied(await scoped(rig, .browserInput(BrowserInputParams(tabID: tab, args: magnify))))
         expectDenied(await scoped(rig, .browserGeometry(BrowserGeometryParams(tabID: tab, w: 8, h: 6, x: 1, y: 2, below: 3))))
         #expect(!rig.scope.admits(.browserViewer(BrowserViewerEvent(sessionID: rig.mine.id, tabID: tab, kind: .cursor(1)))))
+        let pointer = try #require(BrowserAgentPointer(kind: .move, x: 0, y: 0))
+        #expect(!rig.scope.admits(.browserAgentPointer(BrowserAgentPointerEvent(sessionID: rig.mine.id, tabID: tab, pointer: pointer))))
         #expect(!rig.scope.admits(.browserNotes(BrowserNotes(sessionID: rig.mine.id, tabID: tab, notes: []))))
     }
 

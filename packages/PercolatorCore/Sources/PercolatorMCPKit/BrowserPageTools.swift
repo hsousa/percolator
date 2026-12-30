@@ -118,7 +118,9 @@ enum BrowserPageTools {
         let dy = try args.number("dy", in: -10000...10000)
         if let ref {
             guard dx == nil, dy == nil else { throw ToolError("pass either ref, or dx and/or dy") }
-            let scrolled = try await BrowserPage.evaluate(context, tab: tab, BrowserPage.scrollRefScript(ref), resend: false)
+            // It goes to the middle of the page, as far as the page can scroll.
+            let scrolled = try await BrowserPage.evaluate(
+                context, tab: tab, BrowserPage.scrollRefScript(ref), resend: false, pointer: BrowserAgentPointer(kind: .scroll, x: 0.5, y: 0.5))
             if let reason = scrolled["error"]?.stringValue { throw BrowserPage.elementError(ref, reason) }
             return ToolResult(text: "Scrolled \(ref) into view.")
         }
@@ -127,7 +129,7 @@ enum BrowserPageTools {
         let x = centre["x"]?.doubleValue ?? 0, y = centre["y"]?.doubleValue ?? 0
         try await BrowserPage.input(context, tab: tab, "Input.dispatchMouseEvent", [
             "type": .string("mouseWheel"), "x": .number(x), "y": .number(y), "deltaX": .number(dx ?? 0), "deltaY": .number(dy ?? 0),
-        ])
+        ], pointer: BrowserPage.pointer(.scroll, centre))
         return ToolResult(text: "Scrolled by \(SimulatorFormat.degrees(dx ?? 0)), \(SimulatorFormat.degrees(dy ?? 0)) pixels.")
     }
 

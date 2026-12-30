@@ -85,10 +85,10 @@ extension DaemonServer {
 
     /// Events that show a browser page (#520): `contextID` carriers and `browser.viewer`. An unverified local client gets
     /// the first without `contextID` (it could host the page's pixels) and never the second (keys, menus, prompts), nor
-    /// `browser.notes` and `simulator.notes` (what the person wrote and the page's or app's text).
+    /// `browser.agentPointer`, `browser.notes` and `simulator.notes` (what the person wrote and the page's or app's text).
     static func showsBrowserPage(_ event: Event) -> Bool {
         switch event {
-        case .sessionUpserted, .browserTabState, .browserViewer, .browserNotes, .simulatorNotes: true
+        case .sessionUpserted, .browserTabState, .browserViewer, .browserAgentPointer, .browserNotes, .simulatorNotes: true
         default: false
         }
     }
@@ -100,11 +100,13 @@ extension DaemonServer {
     /// invitation removed) is encoded here. `unverifiedLocal` matters only for `showsBrowserPage` events,
     /// `hidesInvitation` only for one `withoutInvitation` strips (callers ask the async gates for those alone).
     /// The session whose topic a hub event needs on a remote connection, nil for one every connection gets: a panel's
-    /// view is a per-session stream (#1416) like an agent's or a terminal's, and so are a tab's notes (#1644).
+    /// view is a per-session stream (#1416) like an agent's or a terminal's, and so are a tab's notes (#1644)
+    /// and its agent's cursor (#1682).
     static func topicOwner(of event: Event) -> SessionID? {
         switch event {
         case .panelView(let view): view.sessionID
         case .browserNotes(let notes): notes.sessionID
+        case .browserAgentPointer(let event): event.sessionID
         case .simulatorNotes(let notes): notes.sessionID
         default: nil
         }
@@ -117,7 +119,7 @@ extension DaemonServer {
         let unverifiedPage = unverifiedLocal && showsBrowserPage(event)
         if unverifiedPage {
             switch event {
-            case .browserViewer, .browserNotes, .simulatorNotes: return nil
+            case .browserViewer, .browserAgentPointer, .browserNotes, .simulatorNotes: return nil
             default: break
             }
         }

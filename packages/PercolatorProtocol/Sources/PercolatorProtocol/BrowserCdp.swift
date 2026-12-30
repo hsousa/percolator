@@ -16,8 +16,11 @@ public struct BrowserCdpParams: Codable, Hashable, Sendable {
     /// A script that only reads the page (261, #1680): it runs while the person holds the tab, any other is refused. A
     /// malformed value reads nil, so as one that acts.
     public var reads: Bool?
+    /// Where a page input acts (263, #1682), for the cursor clients draw. A malformed value reads nil: no cursor.
+    public var pointer: BrowserAgentPointer?
 
-    public init(tabID: BrowserTabID, method: String, params: JSONValue? = nil, reads: Bool? = nil) {
+    public init(tabID: BrowserTabID, method: String, params: JSONValue? = nil, reads: Bool? = nil, pointer: BrowserAgentPointer? = nil) {
+        self.pointer = pointer
         self.reads = reads
         self.tabID = tabID
         self.method = method
@@ -25,7 +28,7 @@ public struct BrowserCdpParams: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case tabID, method, params, reads
+        case tabID, method, params, reads, pointer
     }
 
     public init(from decoder: any Decoder) throws {
@@ -35,6 +38,7 @@ public struct BrowserCdpParams: Codable, Hashable, Sendable {
         let decoded = try container.decodeIfPresent(JSONValue.self, forKey: .params)
         params = decoded == .null ? nil : decoded
         reads = (try? container.decodeIfPresent(Bool.self, forKey: .reads)) ?? nil
+        pointer = (try? container.decodeIfPresent(BrowserAgentPointer.self, forKey: .pointer)) ?? nil
         if let problem = validationProblem() {
             throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: decoder.codingPath, debugDescription: problem))
         }
@@ -65,10 +69,21 @@ public struct BrowserCdpParams: Codable, Hashable, Sendable {
 public struct BrowserCdpResult: Codable, Hashable, Sendable {
     public var result: JSONValue?
     public var error: BrowserCdpError?
+    /// The call was held back while the cursor went to its `pointer` (263, #1682): the page may have changed since the tool looked.
+    /// nil = it wasn't, or a malformed value.
+    public var waited: Bool?
 
-    public init(result: JSONValue? = nil, error: BrowserCdpError? = nil) {
+    public init(result: JSONValue? = nil, error: BrowserCdpError? = nil, waited: Bool? = nil) {
         self.result = result
         self.error = error
+        self.waited = waited
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        result = try container.decodeIfPresent(JSONValue.self, forKey: .result)
+        error = try container.decodeIfPresent(BrowserCdpError.self, forKey: .error)
+        waited = (try? container.decodeIfPresent(Bool.self, forKey: .waited)) ?? nil
     }
 }
 

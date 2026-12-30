@@ -82,7 +82,7 @@ struct BrowserRemoteMediaView<Accessory: View>: View {
                     viewport: viewport, actions: Self.actions(media), onFocus: focusHandler(), surface: key.surface,
                     onHistory: historyHandler(), notes: notesInput, focusRequests: notesFocus.page + pageFindRequests)
                 if isPage { BrowserRemoteSleepPicture(media: media, key: key, store: host.store) }
-                if isPage { BrowserRemoteAgentOverlay(media: media, key: key, scene: scene, host: host) }
+                if isPage { BrowserRemoteAgentOverlay(media: media, key: key, scene: scene, host: host, viewport: viewport) }
                 BrowserRemoteOverlay(media: media, restarts: restarts, tabExists: surfaceExists, surface: key.surface)
             } else {
                 Color.clear
@@ -159,10 +159,7 @@ private struct BrowserRemoteNotesLayer: View {
     @Binding var focus: PageNotesFocus
 
     var body: some View {
-        let mapping = viewport.mapping
-        BrowserNotesLayer(
-            model: model, scene: scene, host: host,
-            geometry: mapping.videoRect.isEmpty ? nil : PageNotesGeometry(display: mapping.displayRect, clip: mapping.videoRect), focus: $focus)
+        BrowserNotesLayer(model: model, scene: scene, host: host, geometry: viewport.pageGeometry, focus: $focus)
     }
 }
 
@@ -196,15 +193,17 @@ private struct BrowserRemoteSleepPicture: View {
     }
 }
 
-/// The driving agent's badge and glow while the page's video shows (not under "Reconnecting…"). A leaf view.
+/// The driving agent's cursor, badge and glow while the page's video shows (not under "Reconnecting…"). A leaf view.
 private struct BrowserRemoteAgentOverlay: View {
     let media: BrowserMediaSession
     let key: BrowserTabKey
     let scene: SceneModel
     let host: HostScope
+    let viewport: BrowserRemoteViewport
 
     var body: some View {
         if BrowserRemoteOverlayContent.of(phase: media.phase, hasVideo: media.hasPicture) == .none {
+            BrowserAgentCursorLayer(key: key, store: host.store, geometry: viewport.pageGeometry)
             BrowserAgentOverlay(key: key, scene: scene, host: host)
         }
     }

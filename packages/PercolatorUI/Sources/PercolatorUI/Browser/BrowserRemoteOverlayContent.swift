@@ -105,4 +105,9 @@ public final class BrowserRemoteViewport {
     public var mapping = BrowserVideoMapping(viewSize: .zero, videoSize: .zero)
 
     public init() {}
+
+    /// Where the page is drawn, for what is placed on it (notes, the agent's cursor); nil while there is no picture.
+    public var pageGeometry: PageNotesGeometry? {
+        mapping.videoRect.isEmpty ? nil : PageNotesGeometry(display: mapping.displayRect, clip: mapping.videoRect)
+    }
 }

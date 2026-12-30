@@ -235,8 +235,9 @@ actor BrowserMedia {
     var relaunchPending: Bool { relaunching != nil }
 
     /// Some connection watches the tab's page or inspector, or is about to (#1666).
-    func isWatched(_ tab: BrowserTabID) -> Bool {
-        sessions.keys.contains { $0.tab == tab } || attaching.keys.contains { $0.tab == tab }
+    func isWatched(_ tab: BrowserTabID, surface: BrowserSurface? = nil) -> Bool {
+        func watches(_ watched: BrowserTabID, _ its: BrowserSurface) -> Bool { watched == tab && (surface == nil || its == surface) }
+        return sessions.keys.contains { watches($0.tab, $0.surface) } || attaching.keys.contains { watches($0.tab, $0.surface) }
     }
 
     // MARK: Requests

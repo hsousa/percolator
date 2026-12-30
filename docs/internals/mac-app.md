@@ -4,6 +4,7 @@ How parts of `apps/mac` work, per feature. Read on demand; rules for every chang
 
 ## Browser tab (#320, #398)
 - Clear (`BrowserHostTabView`, menu `browser-menu-clear`, confirm, `-cleared`/`-clear-error`; hidden for IPv6 literals): wording = "cookies and storage" for the site in the shared profile for every project, never "all site data".
+- Agent's cursor (#1682, `BrowserAgentCursorLayer`, Mac local and remote page, iOS page; never the inspector): `BrowserAgentCursor` (Client) turns `DaemonStore.browserAgentPointers(for:)` into place, glide, ripples and fade (1.5 s after the last action); hidden at once when the tab is held or its driver ends. Never hit-tested, hidden from accessibility, drawn outside the page so no screenshot has it.
 - Hold (#1680): the same badge, without the glow, while `BrowserTab.held`; ids `browser-take-over`, `browser-hand-back`; no button on a daemon before 261.
 - Agent driving (#1679, `BrowserAgentOverlay`, local and remote page, never the inspector): follows `BrowserTab.driver` through `BrowserDriverBadge`; under the failure overlay, so a missing page covers it. Id `browser-agent-badge`; glow = PercolatorUI `BrowserAgentGlowDrawing` (shared with iOS), no clicks, not in the AX tree; its corners = `concentricCornerRadii` in the container shape `regionCard()` sets from the card's drawn corners.
 - Ids: `browser-back|forward|reload|url-field|host-chip|servers-button|open-external|menu`, menu `browser-menu-copy|open|reload|appearance(-system|-light|-dark)|inspector|clear|close`.

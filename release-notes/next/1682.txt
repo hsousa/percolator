@@ -1,0 +1,1 @@
+NEW: See where an agent clicks and scrolls on a page. (#1682)

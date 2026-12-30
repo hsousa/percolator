@@ -77,7 +77,9 @@ struct UnavailableContext: ToolContext {
     func searchHistory(_ params: HistorySearchParams) async throws -> HistorySearchResults { throw ToolError(message) }
     func readHistory(_ params: HistoryReadParams) async throws -> HistoryReadPage { throw ToolError(message) }
     func closeTerminal(_ id: TerminalID) async throws { throw ToolError(message) }
-    func browserCDP(tab: BrowserTabID, method: String, params: JSONValue?, resend: Bool, reads: Bool) async throws -> BrowserCdpResult {
+    func browserCDP(
+        tab: BrowserTabID, method: String, params: JSONValue?, resend: Bool, reads: Bool, pointer: BrowserAgentPointer?
+    ) async throws -> BrowserCdpResult {
         throw ToolError(message)
     }
     func navigateBrowser(tab: BrowserTabID, url: String) async throws { throw ToolError(message) }

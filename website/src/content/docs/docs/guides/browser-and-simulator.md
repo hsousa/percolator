@@ -128,6 +128,8 @@ Agents drive the same browser tabs you see. They can open a page, click, type, s
 
 The page glows around its edge while an agent drives it, and a badge names the agent. The badge is at the top of the page, or at the bottom in full screen on iPhone and iPad. Click or tap the badge to go to that agent. Both stay between the agent's actions, and go away when its turn ends or you take over. They also show for a session on another Mac.
 
+A cursor shows where the agent acts, on the Mac and on iPhone and iPad. It moves to the place the agent clicks before the click happens, ripples on the click, and fades shortly after the last action. When the agent scrolls, the cursor shows in the middle of the page. The cursor isn't part of the page, so it never gets in the way of your clicks and isn't in the agent's screenshots. With **Reduce Motion** on, it goes to each place without gliding.
+
 After a click, a tap or a key press of yours, the agent reads the page again and carries on. To keep it off the page, choose **Take Over** in the badge. The badge then says that you have the page, and stays until you choose **Hand Back** or close the tab, also after the agent's turn ends or Percolator restarts. Meanwhile agents can still read the page and take screenshots, but they can't click, type, scroll, navigate or close the tab. An agent that tries is told that you have the page, and to ask you for it.
 
 Agents open any site, including `localhost`, local network and tailnet pages, without asking you to approve it.

@@ -58,10 +58,12 @@ enum BrowserPage {
     /// `Runtime.evaluate` of `expression`; a refused call or a thrown script is a `ToolError`. `reads`: only for a script that
     /// changes nothing the person sees (no scroll, focus or selection): it runs while they hold the tab (#1680).
     static func evaluate(
-        _ context: any ToolContext, tab: BrowserTabID, _ expression: String, resend: Bool = true, userGesture: Bool = false, reads: Bool = false
+        _ context: any ToolContext, tab: BrowserTabID, _ expression: String, resend: Bool = true, userGesture: Bool = false, reads: Bool = false,
+        pointer: BrowserAgentPointer? = nil
     ) async throws -> JSONValue {
         let answer = try await context.browserCDP(
-            tab: tab, method: "Runtime.evaluate", params: evaluateParams(expression, userGesture: userGesture), resend: resend, reads: reads)
+            tab: tab, method: "Runtime.evaluate", params: evaluateParams(expression, userGesture: userGesture), resend: resend, reads: reads,
+            pointer: pointer)
         return try value(of: answer).get()
     }
 
@@ -316,10 +318,27 @@ enum BrowserPage {
 
     static let snapshotScript = "(() => {\n" + statePrelude + "\n" + snapshotBody + "\n})()"
 
-    /// Scrolls `ref` into view and answers the centre of its visible part `{x, y, covered}` (CSS pixels of the viewport;
-    /// `covered` = the tag of another element on top there, else null) or `{error}`.
+    /// `shownAt(x, y)`: a point of the viewport (CSS pixels) as a fraction of what is on screen, for the cursor the person sees
+    /// (#1682): the whole viewport, or the part a pinch zoomed to. Page zoom scales both sides, so it needs no say here.
+    private static let shownAtPrelude = #"""
+        const shownAt = (x, y) => {
+          const seen = typeof visualViewport === 'undefined' ? null : visualViewport;
+          return seen && seen.scale !== 1
+            ? { x: (x - seen.offsetLeft) / seen.width, y: (y - seen.offsetTop) / seen.height }
+            : { x: x / innerWidth, y: y / innerHeight };
+        };
+        """#
+
+    /// The place a script answered as `at`; nil (no cursor) when the page answered anything else.
+    static func pointer(_ kind: BrowserAgentPointer.Kind, _ answer: JSONValue) -> BrowserAgentPointer? {
+        guard let x = answer["at"]?["x"]?.doubleValue, let y = answer["at"]?["y"]?.doubleValue else { return nil }
+        return BrowserAgentPointer(kind: kind, x: x, y: y)
+    }
+
+    /// Scrolls `ref` into view and answers the centre of its visible part `{x, y, at, covered}` (CSS pixels of the viewport;
+    /// `at` = `shownAt`; `covered` = the tag of another element on top there, else null) or `{error}`.
     static func pointScript(_ ref: String) -> String {
-        "((ref) => {\n" + findPrelude + "\n" + #"""
+        "((ref) => {\n" + findPrelude + "\n" + shownAtPrelude + "\n" + #"""
               el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
               const rect = el.getBoundingClientRect();
               const left = Math.max(rect.left, 0), top = Math.max(rect.top, 0);
@@ -334,7 +353,7 @@ enum BrowserPage {
               }
               let over = hit;
               while (over && over !== el) over = over.parentNode || over.host;
-              return { x, y, covered: hit && !over ? hit.tagName.toLowerCase() : null };
+              return { x, y, at: shownAt(x, y), covered: hit && !over ? hit.tagName.toLowerCase() : null };
             """# + "\n})(" + literal(ref) + ")"
     }
 
@@ -384,7 +403,11 @@ enum BrowserPage {
     }
 
     static let loadScript = "document.readyState === 'complete'"
-    static let viewportScript = "({ x: innerWidth / 2, y: innerHeight / 2 })"
+    /// The middle of the viewport, where a wheel event goes: `{x, y, at}`.
+    static let viewportScript = "(() => {\n" + shownAtPrelude + "\n" + #"""
+          const x = innerWidth / 2, y = innerHeight / 2;
+          return { x, y, at: shownAt(x, y) };
+        """# + "\n})()"
 
     // MARK: input
 
@@ -398,36 +421,57 @@ enum BrowserPage {
         }
     }
 
-    /// One CDP input call, never resent (it may have reached the page); a refused one is a `ToolError`.
-    static func input(_ context: any ToolContext, tab: BrowserTabID, _ method: String, _ params: [String: JSONValue]) async throws {
-        let answer = try await context.browserCDP(tab: tab, method: method, params: .object(params), resend: false)
+    /// One CDP input call, never resent (it may have reached the page); a refused one is a `ToolError`. Answers whether the daemon
+    /// held it back for the cursor to get there.
+    @discardableResult
+    static func input(
+        _ context: any ToolContext, tab: BrowserTabID, _ method: String, _ params: [String: JSONValue], pointer: BrowserAgentPointer? = nil
+    ) async throws -> Bool {
+        let answer = try await context.browserCDP(tab: tab, method: method, params: .object(params), resend: false, pointer: pointer)
         if let error = answer.error {
             throw ToolError("The browser refused \(method): \(SimulatorFormat.sanitized(error.message, max: 200))")
         }
+        return answer.waited == true
     }
 
-    /// Clicks `ref` at its centre (move, press, release); answers the covering element's (plain) tag name, if any, and sends
-    /// nothing when a frame covers it. Any failure between
-    /// the events stops there: no later event and no compensating release (a takeover must send nothing more), so a failure
-    /// after the press may leave the button down; the tool tells the agent to check the page.
-    static func click(_ context: any ToolContext, tab: BrowserTabID, ref: String) async throws -> String? {
+    /// Where a click on `ref` goes, looked up now.
+    private struct ClickPoint {
+        var at: [String: JSONValue]
+        var covered: String?
+        /// The page's whole answer, for `pointer`.
+        var answer: JSONValue
+    }
+
+    /// Scrolls `ref` into view and finds its centre; a `ToolError` when it is gone, hidden or covered by a frame.
+    private static func clickPoint(_ context: any ToolContext, tab: BrowserTabID, ref: String) async throws -> ClickPoint {
         let point = try await evaluate(context, tab: tab, pointScript(ref))
         if let reason = point["error"]?.stringValue { throw elementError(ref, reason) }
         guard let x = point["x"]?.doubleValue, let y = point["y"]?.doubleValue, x.isFinite, y.isFinite else {
             throw ToolError("The page didn't say where \(ref) is: re-run browser_snapshot.")
         }
-        // A frame on top is another document (the usual clickjacking overlay): abort before any mouse event.
+        // A frame on top is another document (the usual clickjacking overlay): abort before any mouse button.
         if let tag = point["covered"]?.stringValue?.lowercased(), frameTags.contains(tag) {
             throw ToolError("Element \(ref) is covered by an <\(tag)> (another document), so a click would land there, not on it. "
                 + "Nothing was clicked: scroll it clear of the frame or use another element.")
         }
-        let at: [String: JSONValue] = ["x": .number(x), "y": .number(y)]
+        return ClickPoint(at: ["x": .number(x), "y": .number(y)], covered: point["covered"]?.stringValue, answer: point)
+    }
+
+    /// Clicks `ref` at its centre (move, press, release); answers the covering element's (plain) tag name, if any, and presses
+    /// nothing when a frame covers it. When the move waited for the cursor (#1682) the page had time to change, so the press looks
+    /// again where `ref` is. Any failure between the events stops there: no later event and no compensating release (a takeover must
+    /// send nothing more), so a failure after the press may leave the button down; the tool tells the agent to check the page.
+    static func click(_ context: any ToolContext, tab: BrowserTabID, ref: String) async throws -> String? {
+        var point = try await clickPoint(context, tab: tab, ref: ref)
         let button: [String: JSONValue] = ["button": .string("left"), "clickCount": .number(1)]
-        try await input(context, tab: tab, "Input.dispatchMouseEvent", at.merging(["type": .string("mouseMoved")]) { $1 })
-        try await input(context, tab: tab, "Input.dispatchMouseEvent", at.merging(button) { $1 }.merging(["type": .string("mousePressed")]) { $1 })
-        let release = at.merging(button) { $1 }.merging(["type": .string("mouseReleased")]) { $1 }
+        let waited = try await input(context, tab: tab, "Input.dispatchMouseEvent", point.at.merging(["type": .string("mouseMoved")]) { $1 },
+                                     pointer: pointer(.move, point.answer))
+        if waited { point = try await clickPoint(context, tab: tab, ref: ref) }
+        let press = point.at.merging(button) { $1 }.merging(["type": .string("mousePressed")]) { $1 }
+        try await input(context, tab: tab, "Input.dispatchMouseEvent", press, pointer: pointer(.click, point.answer))
+        let release = point.at.merging(button) { $1 }.merging(["type": .string("mouseReleased")]) { $1 }
         try await input(context, tab: tab, "Input.dispatchMouseEvent", release)
-        return point["covered"]?.stringValue.map(coveringName)
+        return point.covered.map(coveringName)
     }
 
     /// Whether `script` evaluates to true now; a refused call or a thrown script (a page mid-navigation) is "not yet".

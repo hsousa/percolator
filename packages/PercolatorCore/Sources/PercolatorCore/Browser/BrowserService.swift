@@ -49,6 +49,10 @@ actor BrowserService {
     /// Each tab's latest hold (#1680; never repeats): an agent op that began before it sends nothing after it.
     var holds: [BrowserTabID: Int] = [:]
     var nextHold = 0
+    /// Where each tab's agent last pointed (#1682, `BrowserService+Pointer`).
+    var pointers: [BrowserTabID: BrowserAgentPointer] = [:]
+    /// Tabs whose current `cdp` call waited for the cursor; that call takes its own entry.
+    var waitedForCursor: Set<BrowserTabID> = []
     /// Connections viewing each tab (`browser.viewer.attach`, #344); the host hears the first attach and the last detach.
     private var viewers: [BrowserTabID: Set<UUID>] = [:]
     /// Native requests the host sent per tab that nobody answered and the host didn't cancel.
@@ -264,6 +268,7 @@ actor BrowserService {
         takenOver = []
         takeovers = [:]
         holds = [:]
+        pointers = [:]
         viewers = [:]
         pendingNative = [:]
         for entry in appearanceTails.values { entry.task.cancel() }
@@ -614,11 +619,13 @@ actor BrowserService {
     ///   - takesOver: A person's op on a tab the agent drives takes it over (false: geometry, zoom, a hover).
     ///   - reads: An agent's op that only reads the page: runs while the person holds the tab (#1680), any other is refused.
     ///   - awaitsLoad: Sent once a page this op (or another) just woke (#1666) has its content.
+    ///   - pointer: Where an agent's op acts (#1682): shown first, and nothing is sent when the tab went to the person or closed
+    ///     meanwhile.
     ///   - needsHostTab: Refused (`invalidRequest`) while the tab has no host tab (input, zoom: nothing to act on yet).
     @discardableResult
     func perform(
         _ id: BrowserTabID, origin: BrowserNavigationOrigin, agent: AgentID? = nil, takesOver: Bool = true, needsHostTab: Bool = false,
-        reads: Bool = false, awaitsLoad: Bool = false,
+        reads: Bool = false, awaitsLoad: Bool = false, pointer: BrowserAgentPointer? = nil,
         createURL: String? = nil, size: (Int, Int)? = nil,
         _ body: (BrowserHostClient, Bool) async throws -> BrowserHostReply?
     ) async throws -> BrowserHostReply? {
@@ -633,7 +640,7 @@ actor BrowserService {
         let acts = origin == .agent && !reads
         if acts, tab.held == true { throw Self.held }
         if origin == .agent, takenOver.remove(id) != nil {
-            throw ProtocolError(code: .browserTaken, message: "The browser tab was taken over, re-read the page and retry")
+            throw Self.taken
         }
         let takeover = takeovers[id]
         if origin == .person, takesOver { await takeOverIfAgentDrives(id) }
@@ -641,6 +648,11 @@ actor BrowserService {
         do {
             let created = try await ensureHostTab(tab, in: session.id, client: client, url: createURL, origin: origin, size: size, hold: hold)
             if awaitsLoad { await pageLoaded(id) }
+            if let pointer, holds[id] == hold {
+                try checkStillAgents(id, since: takeover)
+                try await show(pointer, on: id, in: session.id)
+                try checkStillAgents(id, since: takeover)
+            }
             // Taken while this op waited for its page. No await between this and the send.
             if acts, holds[id] != hold { throw Self.held }
             reply = try await body(client, created)
@@ -655,6 +667,16 @@ actor BrowserService {
         }
         return reply
     }
+
+    /// Before a cursor shows and again once it got there: the tab is open and the person didn't take it over since `takeover`.
+    private func checkStillAgents(_ id: BrowserTabID, since takeover: Int?) throws {
+        guard hostTabs[id] != nil else { throw Self.noSuchTab(id) }
+        guard takeovers[id] != takeover else { return }
+        takenOver.remove(id)
+        throw Self.taken
+    }
+
+    static let taken = ProtocolError(code: .browserTaken, message: "The browser tab was taken over, re-read the page and retry")
 
     /// The tab's driver (#1679) has its turn running, not waiting on the person: the person's hover is dropped, so it opens
     /// no menu under the agent (#1678). Never by `agentActive`, which outlasts the turn, when hover effects should work.
@@ -1048,6 +1070,7 @@ actor BrowserService {
         crashClosesPending.remove(id)
         // Values never repeat (`nextTakeover`): dropping the entry can't make an older capture match a later takeover.
         takeovers[id] = nil
+        pointers[id] = nil
         var pending: Task<Void, Never>?
         if destroy, let client {
             let task = Task {

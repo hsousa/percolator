@@ -68,16 +68,19 @@ extension DaemonStore: BrowserNotesSource {
     }
 }
 
-/// The streams of one kind of tab's notes, by tab: only the newest waits. Nothing is replayed (list again after a reconnect);
-/// one ends when its consumer stops iterating.
+/// Streams of one kind of event, by tab (notes, an agent's pointer): the newest `buffer` wait. Nothing is replayed (notes: list
+/// again after a reconnect); one ends when its consumer stops iterating.
 @MainActor
-final class NotesStreams<Tag, Notes: Sendable> {
-    private var streams: [QualifiedID<Tag>: [UUID: AsyncStream<Notes>.Continuation]] = [:]
+final class TabStreams<Tag, Element: Sendable> {
+    private let buffer: Int
+    private var streams: [QualifiedID<Tag>: [UUID: AsyncStream<Element>.Continuation]] = [:]
+
+    init(buffer: Int = 1) { self.buffer = buffer }
 
     var count: Int { streams.values.reduce(0) { $0 + $1.count } }
 
-    func stream(for tab: QualifiedID<Tag>) -> AsyncStream<Notes> {
-        let (stream, continuation) = AsyncStream.makeStream(of: Notes.self, bufferingPolicy: .bufferingNewest(1))
+    func stream(for tab: QualifiedID<Tag>) -> AsyncStream<Element> {
+        let (stream, continuation) = AsyncStream.makeStream(of: Element.self, bufferingPolicy: .bufferingNewest(buffer))
         let id = UUID()
         streams[tab, default: [:]][id] = continuation
         continuation.onTermination = { [weak self] _ in
@@ -86,8 +89,8 @@ final class NotesStreams<Tag, Notes: Sendable> {
         return stream
     }
 
-    func deliver(_ notes: Notes, to tab: QualifiedID<Tag>) {
-        for stream in (streams[tab] ?? [:]).values { stream.yield(notes) }
+    func deliver(_ element: Element, to tab: QualifiedID<Tag>) {
+        for stream in (streams[tab] ?? [:]).values { stream.yield(element) }
     }
 
     private func drop(_ tab: QualifiedID<Tag>, _ id: UUID) {

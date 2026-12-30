@@ -1651,6 +1651,8 @@ public enum Event: Sendable, Equatable {
     /// The browser host's cursor, caret or unhandled command-key for one tab's viewer. Carries no state; local, non-tool
     /// connections only. Added in 71 (#323).
     case browserViewer(BrowserViewerEvent)
+    /// Where an agent acts on a page (#1682).
+    case browserAgentPointer(BrowserAgentPointerEvent)
     /// An agent's browser tool needs the person's approval for a site; shown until `browserApprovalResolved`. Added in 77 (#321).
     case browserApprovalRequested(BrowserApprovalRequest)
     /// The approval with this request id was answered, cancelled or timed out; clients drop it. Added in 77 (#321).
@@ -1714,6 +1716,7 @@ public enum Event: Sendable, Equatable {
         case .browserNotes: "browser.notes"
         case .simulatorNotes: "simulator.notes"
         case .browserViewer: "browser.viewer"
+        case .browserAgentPointer: "browser.agentPointer"
         case .browserApprovalRequested: "browser.approval"
         case .browserApprovalResolved: "browser.approval.resolved"
         case .layoutRevealed: "layout.revealed"
@@ -1763,6 +1766,7 @@ public enum Event: Sendable, Equatable {
         case .browserNotes(let notes): try container.encode(notes, forKey: key)
         case .simulatorNotes(let notes): try container.encode(notes, forKey: key)
         case .browserViewer(let event): try container.encode(event, forKey: key)
+        case .browserAgentPointer(let event): try container.encode(event, forKey: key)
         case .browserApprovalRequested(let request): try container.encode(request, forKey: key)
         case .browserApprovalResolved(let id): try container.encode(id, forKey: key)
         case .layoutRevealed(let params): try container.encode(params, forKey: key)
@@ -1810,6 +1814,7 @@ public enum Event: Sendable, Equatable {
         case "browser.notes": .browserNotes(try container.decode(BrowserNotes.self, forKey: key))
         case "simulator.notes": .simulatorNotes(try container.decode(SimulatorNotes.self, forKey: key))
         case "browser.viewer": .browserViewer(try container.decode(BrowserViewerEvent.self, forKey: key))
+        case "browser.agentPointer": .browserAgentPointer(try container.decode(BrowserAgentPointerEvent.self, forKey: key))
         case "browser.approval": .browserApprovalRequested(try container.decode(BrowserApprovalRequest.self, forKey: key))
         case "browser.approval.resolved": .browserApprovalResolved(try container.decode(String.self, forKey: key))
         case "layout.revealed": .layoutRevealed(try container.decode(LayoutRevealParams.self, forKey: key))

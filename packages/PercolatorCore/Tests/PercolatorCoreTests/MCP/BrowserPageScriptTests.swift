@@ -686,7 +686,28 @@ import PercolatorProtocol
 
     @Test func viewportScriptIsTheCentreOfTheViewport() throws {
         let value = try Self.run("document = page(h('body'));", script: BrowserPage.viewportScript)
-        #expect(value == .object(["x": .number(500), "y": .number(400)]))
+        #expect(value == .object(["x": .number(500), "y": .number(400), "at": .object(["x": .number(0.5), "y": .number(0.5)])]))
+    }
+
+    /// #1682: the cursor's place is a share of what is on screen: CSS pixels shrink with page zoom on both sides, and a pinch shows
+    /// only a part of the viewport.
+    @Test func aPointsPlaceHoldsAtAnyPageZoomAndPinch() throws {
+        let context = try Self.snapshotted("document = page(h('body', {}, {}, [h('button', {}, { rect: R(250, 200, 350, 280) }, ['A'])]));")
+        func at(_ setup: String) throws -> [Double?] {
+            context.evaluateScript(setup)
+            let at = try Self.point(context)["at"]
+            return [at?["x"]?.doubleValue, at?["y"]?.doubleValue]
+        }
+        #expect(try at("") == [0.3, 0.3])
+        #expect(try at("innerWidth = 500; innerHeight = 400;") == [0.6, 0.6], "zoomed to 200 %")
+        #expect(try at("globalThis.visualViewport = { scale: 1, offsetLeft: 9, offsetTop: 9, width: 1, height: 1 };") == [0.6, 0.6])
+        #expect(try at("globalThis.visualViewport = { scale: 2, offsetLeft: 200, offsetTop: 200, width: 250, height: 200 };") == [0.4, 0.2])
+    }
+
+    @Test func aPlaceThePageDidNotGiveIsNoPointer() {
+        #expect(BrowserPage.pointer(.move, .object(["at": .object(["x": .string("1"), "y": .number(0)])])) == nil)
+        #expect(BrowserPage.pointer(.move, .object([:])) == nil)
+        #expect(BrowserPage.pointer(.move, .object(["at": .object(["x": .number(9), "y": .number(0)])])) == BrowserAgentPointer(kind: .move, x: 1, y: 0))
     }
 
     private static func shown(_ context: JSContext, _ ref: String) throws -> Bool {

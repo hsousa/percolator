@@ -181,8 +181,7 @@ private struct BrowserTabNotesPlacement: ViewModifier {
 
     private var geometry: PageNotesGeometry? {
         guard let notes, notes.model.isActive else { return nil }
-        let mapping = viewport.mapping
-        return mapping.videoRect.isEmpty ? nil : PageNotesGeometry(display: mapping.displayRect, clip: mapping.videoRect)
+        return viewport.pageGeometry
     }
 
     private func lift(_ geometry: PageNotesGeometry?) -> CGFloat {
@@ -687,6 +686,7 @@ private struct BrowserTabMedia: View {
             if drawsPage, let media = lease?.session, let decoder = scope.browserMediaDecoders.decoder(for: key) {
                 BrowserRemotePage(media: media, decoder: decoder, viewport: viewport, keyboardShown: $keyboardShown,
                                   notes: notes?.input, onInput: onInput)
+                    .overlay { BrowserTabAgentCursor(media: media, key: key, store: scope.store, viewport: viewport) }
                     .modifier(BrowserTabNotesPlacement(notes: notes, viewport: viewport))
                 BrowserTabSleepPicture(media: media, key: key, store: scope.store)
                 BrowserTabAgentGlow(media: media, key: key, store: scope.store, pageShows: $pageShows)
@@ -747,6 +747,20 @@ private struct BrowserTabSleepPicture: View {
             tabID: key.tab, tab: store.session(key.session)?.browserTabs?.first { $0.id == key.tab }, store: store,
             pageShows: media.hasPicture,
             failed: BrowserRemoteOverlayContent.of(phase: media.phase, hasVideo: media.hasPicture).isFailure, fits: true)
+    }
+}
+
+/// The cursor of an agent acting on the page (#1682), while its video shows. A leaf view, like the overlay.
+private struct BrowserTabAgentCursor: View {
+    let media: BrowserMediaSession
+    let key: BrowserTabKey
+    let store: DaemonStore
+    let viewport: BrowserRemoteViewport
+
+    var body: some View {
+        if BrowserRemoteOverlayContent.of(phase: media.phase, hasVideo: media.hasPicture) == .none {
+            BrowserAgentCursorLayer(key: key, store: store, geometry: viewport.pageGeometry)
+        }
     }
 }
 

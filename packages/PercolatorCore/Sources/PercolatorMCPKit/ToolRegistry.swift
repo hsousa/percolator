@@ -90,8 +90,10 @@ public protocol ToolContext: Sendable {
     // Browser page tools (#318): one CDP call on a tab this session holds (the daemon checks the method allowlist,
     // takeover and pacing; a page-side CDP error is the answer's `error`), and the tab's navigation. `resend` false:
     // never sent again after a lost connection (it may have reached the page). `reads`: a script that only reads, so it runs
-    // while the person holds the tab (#1680).
-    func browserCDP(tab: BrowserTabID, method: String, params: JSONValue?, resend: Bool, reads: Bool) async throws -> BrowserCdpResult
+    // while the person holds the tab (#1680). `pointer`: where it acts, for the cursor the person sees (#1682).
+    func browserCDP(
+        tab: BrowserTabID, method: String, params: JSONValue?, resend: Bool, reads: Bool, pointer: BrowserAgentPointer?
+    ) async throws -> BrowserCdpResult
     func navigateBrowser(tab: BrowserTabID, url: String) async throws
     func browserHistory(tab: BrowserTabID, step: BrowserHistoryStep) async throws
 
@@ -358,7 +360,13 @@ public struct ToolRegistry: Sendable {
 
 extension ToolContext {
     /// A call that isn't marked as reading: page input, a script that acts, or a `Page.*` read the daemon knows by its method.
-    func browserCDP(tab: BrowserTabID, method: String, params: JSONValue?, resend: Bool) async throws -> BrowserCdpResult {
-        try await browserCDP(tab: tab, method: method, params: params, resend: resend, reads: false)
+    func browserCDP(
+        tab: BrowserTabID, method: String, params: JSONValue?, resend: Bool, pointer: BrowserAgentPointer? = nil
+    ) async throws -> BrowserCdpResult {
+        try await browserCDP(tab: tab, method: method, params: params, resend: resend, reads: false, pointer: pointer)
+    }
+
+    func browserCDP(tab: BrowserTabID, method: String, params: JSONValue?, resend: Bool, reads: Bool) async throws -> BrowserCdpResult {
+        try await browserCDP(tab: tab, method: method, params: params, resend: resend, reads: reads, pointer: nil)
     }
 }

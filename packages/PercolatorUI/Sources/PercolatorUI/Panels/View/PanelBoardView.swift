@@ -76,10 +76,10 @@ struct PanelBoardView: View {
         }
     }
 
-    /// The selection clears, and the board takes the keys.
+    /// The selection clears, and the board takes the keys. Never `withAnimation` here: see `PanelListView.clear`.
     private func dismiss() {
         focused = true
-        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { model.select([]) }
+        model.select([])
     }
 
     private func boardBody(_ board: PanelBoard) -> some View {

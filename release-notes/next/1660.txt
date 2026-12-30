@@ -1,1 +1,1 @@
-NEW: Panel details open beside lists, over boards or in a sheet, buttons on top. (#1660, #1587)
+NEW: Panel details open beside lists, over boards or in a sheet, buttons on top. (#1660, #1587, #1690)

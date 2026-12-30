@@ -555,6 +555,10 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   header's) is that field's (`escapeClosesDetail`). Close and Esc over a covered multi-selection list keep its selection, so a
   ⌘-click can add to it. A native list drops its selection on such a click by itself: when the detail stays, the list
   hears an empty selection for one update (`dropped`), else it shows none.
+- Never `withAnimation { model.select(…) }` (#1690). The selection's `willSet` opens an animated transaction, and SwiftUI first
+  applies what waits in the plain one: the focus leaves the form's field, which writes its text back, and that redraws the list
+  or board while the selection still holds its old value. The change is then lost: the detail and its row stay, though the model
+  has no selection. The hosts' `.animation(value: shown != nil)` animates the detail.
 - A loaded detail stays shown (and its form's typed values stay) when a later tree leaves it out and says `lazyDetail`
   (whether or not the tree that had it said so), while it is asked for again (`PanelTabModel+Details`, `keptDetail`, rows
   and cards); a failed ask shows the error with Retry and asks no more. A tree that brought another item's detail, lazy

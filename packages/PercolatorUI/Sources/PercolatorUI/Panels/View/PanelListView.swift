@@ -70,9 +70,11 @@ struct PanelListView: View {
         clear()
     }
 
+    /// Never `withAnimation` around `select` (#1690): SwiftUI first applies what waits (the focus), which can redraw this view
+    /// with the old selection and lose the new one. The body's `.animation(value:)` moves the detail.
     private func clear() {
         if placement != .sheet { focused = true }
-        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { model.select([]) }
+        model.select([])
     }
 
     /// A tap or double-click's primary action. Touch (outside edit mode) follows `PanelListRules.tap`; the Mac's
@@ -86,7 +88,7 @@ struct PanelListView: View {
         }
         switch PanelListRules.tap(on: row, placement: placement) {
         case .select:
-            withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { model.select([row.id]) }
+            model.select([row.id])
         case .run(let index):
             guard let action = row.actions?[index] else { return }
             runner.perform(action, id: PanelIDs.action(row.id, index), rows: [row.id])
@@ -196,12 +198,11 @@ struct PanelListView: View {
         guard model.editingForm == nil else { return .ignored }
         let outline = list.sections.filter { !model.isCollapsed($0) }.flatMap { PanelListRules.outline($0.rows) { model.isCollapsed($0) } }
         guard let move = PanelListRules.outlineMove(key, selection: model.selection, in: outline) else { return .ignored }
-        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) {
-            switch move {
-            case .expand(let id): model.row(id).map { model.setCollapsed($0, false) }
-            case .collapse(let id): model.row(id).map { model.setCollapsed($0, true) }
-            case .select(let id): model.select([id])
-            }
+        let motion = Motion.toggle(reduceMotion: reduceMotion)
+        switch move {
+        case .expand(let id): withAnimation(motion) { model.row(id).map { model.setCollapsed($0, false) } }
+        case .collapse(let id): withAnimation(motion) { model.row(id).map { model.setCollapsed($0, true) } }
+        case .select(let id): model.select([id])
         }
         return .handled
     }

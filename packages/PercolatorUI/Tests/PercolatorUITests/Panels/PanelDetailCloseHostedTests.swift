@@ -311,6 +311,60 @@ import Testing
         await stand.close()
     }
 
+    /// #1690: the field losing the keys redrew the panel while the selection was being set, with the old one, and the form stayed
+    /// for good. Some rounds only, and only from the real dialog: hence several.
+    @Test(arguments: [false, true]) func discardTakesTheFormAwayEveryTime(board: Bool) async throws {
+        let stand = try await Stand(board ? Self.board(Self.form("f")) : Self.list(Self.form("f")), width: 500)
+        let window = stand.window, model = stand.model
+        for round in 0 ..< 6 {
+            model.select(["a"])
+            await runMainLoop(for: 0.3)
+            guard case .node(.form(let form))? = model.shownDetail(of: "a") else { Issue.record("no form"); return }
+            try await stand.focusField()
+            model.setFormValue(.string("typed"), for: PanelTabModel.inputs(of: form)[0], in: form)
+            await runMainLoop(for: 0.1)
+            try await stand.escape()
+            #expect(await waitUntil { window.attachedSheet != nil })
+            await runMainLoop(for: 0.1 + 0.05 * Double(round))
+            let discard = try #require(stand.views(NSButton.self, in: window.attachedSheet?.contentView).first { $0.title == PanelText.discard })
+            discard.sendAction(discard.action, to: discard.target)
+            #expect(await waitUntil { window.attachedSheet == nil })
+            await runMainLoop(for: 0.9)
+            #expect(model.selection.isEmpty)
+            let fields = stand.views(NSTextField.self).filter { $0.isEditable }
+            #expect(fields.isEmpty, "round \(round): the form stayed")
+            #expect(model.detailClosing(of: "a") == .now, "round \(round): the typed value came back")
+            if !board { #expect(stand.views(NSTableView.self).first?.selectedRow == -1, "round \(round): the row stayed selected") }
+        }
+        await stand.close()
+    }
+
+    /// ← goes to the parent, then collapses it; → expands it.
+    @Test func arrowsWalkANestedList() async throws {
+        let stand = try await Stand(
+            #"{"kind":"list","selection":"single","sections":[{"id":"s","rows":[{"id":"run","title":"Run","children":[{"id":"job","title":"Job"}]}]}]}"#,
+            width: 500)
+        let model = stand.model
+        let run = try #require(model.row("run"))
+        model.select(["job"])
+        await runMainLoop(for: 0.3)
+        stand.window.makeFirstResponder(try #require(stand.views(NSTableView.self).first))
+        func press(_ key: Int, _ code: UInt16) async throws {
+            let text = String(UnicodeScalar(UInt32(key)).map(Character.init) ?? " ")
+            stand.window.sendEvent(try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.function, .numericPad], timestamp: 0, windowNumber: stand.window.windowNumber,
+                context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)))
+            await runMainLoop(for: 0.4)
+        }
+        try await press(NSLeftArrowFunctionKey, 123)
+        #expect(model.selection == ["run"] && !model.isCollapsed(run))
+        try await press(NSLeftArrowFunctionKey, 123)
+        #expect(model.selection == ["run"] && model.isCollapsed(run))
+        try await press(NSRightArrowFunctionKey, 124)
+        #expect(model.selection == ["run"] && !model.isCollapsed(run))
+        await stand.close()
+    }
+
     /// A trailing detail covers the board's end: its card scrolls clear of it.
     @Test func aBoardsCardScrollsClearOfItsDetail() async throws {
         let columns = (0 ..< 4).map { #"{"id":"k\#($0)","title":"C","cards":[{"id":"c\#($0)","title":"T","detail":\#(Self.detail)}]}"# }

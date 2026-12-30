@@ -1,5 +1,8 @@
-// PBHEncoder: low-latency hardware H.264 for remote viewers of a browser tab.
+// PBHEncoder: low-latency hardware video for remote viewers of a browser tab: H.264 4:2:0, or HEVC 4:4:4 (`fullColour`,
+// #1528) for a link that can carry it.
 //
+// 4:4:4 exists only outside VideoToolbox's low-latency mode: that encoder has no LTR (every refresh is a keyframe) and
+// its rate is capped by DataRateLimits. The rest is H.264's:
 // VideoToolbox in real time: no frame reordering, low-latency rate control,
 // Constrained High profile, keyframes only when asked, speed over quality,
 // long-term references (LTR) on. Frames come out as AVCC (4-byte big-endian
@@ -29,6 +32,7 @@ typedef struct {
   int width, height;
   uint64_t ltr;  // the frame's LTR token + 1 (0: not an LTR frame)
   uint32_t content;  // as given with the frame
+  BOOL hevc;         // HEVC (VPS, SPS and PPS in front of a keyframe), else H.264
 } PBHFrameInfo;
 
 typedef void (^PBHEncoderOutput)(NSData *avcc, PBHFrameInfo info);
@@ -41,6 +45,9 @@ typedef void (^PBHEncoderOutput)(NSData *avcc, PBHFrameInfo info);
 // (not a rate-control drop) makes the next one a keyframe.
 // Output is called on the main queue.
 - (instancetype)initWithBitrate:(int)bitsPerSecond fps:(int)fps maxPixels:(int)maxPixels output:(PBHEncoderOutput)output;
+// HEVC 4:4:4 instead of H.264. Set before the first frame; never the process's first VideoToolbox session
+// (PBHEncoderWarmUp).
+@property(nonatomic) BOOL fullColour;
 - (void)encodePixelBuffer:(CVPixelBufferRef)buffer;  // content 0
 // `content` = which picture this is (#1521): comes out in PBHFrameInfo.content.
 - (void)encodePixelBuffer:(CVPixelBufferRef)buffer content:(uint32_t)content;
@@ -51,6 +58,7 @@ typedef void (^PBHEncoderOutput)(NSData *avcc, PBHFrameInfo info);
 - (NSUInteger)acknowledgeLTR:(NSArray<NSNumber *> *)tokens;
 // Pixel budget of the encoded frame (0 = source size). A change restarts the session on the next frame, as a keyframe
 // (frames in flight still come out first).
+@property(nonatomic, copy) void (^onDropped)(void);  // main queue: the encoder dropped a frame (or failed it)
 @property(nonatomic) int maxPixels;
 @property(nonatomic) int bitrate;
 @property(nonatomic) int fps;

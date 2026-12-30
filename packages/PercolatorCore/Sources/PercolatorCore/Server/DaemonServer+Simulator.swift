@@ -80,7 +80,8 @@ extension DaemonServer.Served {
     /// nothing here drops the connection.
     func routeVideo(_ input: TerminalData, topics: Set<SessionID>, send: @escaping LaneSend) async {
         if videoStreams?.owner(connection: connectionID, id: input.streamID) == .browser {
-            await browserMedia?.route(connection: connectionID, data: input, isRemote: kind.isRemote, topics: topics, send: send)
+            await browserMedia?.route(connection: connectionID, device: deviceID(), data: input, isRemote: kind.isRemote, topics: topics,
+                                      send: send)
         } else {
             await simulatorLanes?.route(connection: connectionID, data: input, isRemote: kind.isRemote, topics: topics, send: send)
         }

@@ -1164,7 +1164,7 @@ class TabManagerImpl final : public TabManager {
   void SendFrame(const std::string& sid, NSData* avcc, const PBHFrameInfo& info) {
     MediaRecord r;
     r.sid = sid;
-    r.flags = static_cast<uint8_t>((info.keyframe ? kMediaKeyframe : 0) | (info.refresh ? kMediaRefresh : 0));
+    r.flags = static_cast<uint8_t>((info.keyframe ? kMediaKeyframe : 0) | (info.refresh ? kMediaRefresh : 0) | (info.hevc ? kMediaHevc : 0));
     r.pts_us = info.ptsMicros;
     r.w = static_cast<uint16_t>(std::clamp(info.width, 0, 65535));
     r.h = static_cast<uint16_t>(std::clamp(info.height, 0, 65535));
@@ -1322,6 +1322,7 @@ class TabManagerImpl final : public TabManager {
                                                        }];
     s.held = held;
     s.stills = c.stills;
+    s.fullColour = c.full_colour;
     s.onFailed = ^{
       if (gManager) gManager->MediaEncoderFailed(sid, gen);
     };
@@ -1738,6 +1739,7 @@ class TabManagerImpl final : public TabManager {
       t->cast.bitrate = static_cast<int>(bitrate);
     }
     t->cast.quality = static_cast<int>(quality);
+    t->cast.lossless = Arg(a, "lossless") && *Arg(a, "lossless") == "true";
     [t->cast startWithPixels:t->Pixels() maxW:static_cast<int>(mw) maxH:static_cast<int>(mh)];
     reply(OpReply::Ok({{"casting", "true"}, {"maxw", Num(mw)}, {"maxh", Num(mh)}}));
   }

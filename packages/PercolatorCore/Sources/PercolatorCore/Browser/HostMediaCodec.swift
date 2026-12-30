@@ -20,12 +20,13 @@ struct HostMediaRecord: Equatable, Sendable {
     var isKeyframe: Bool { flags & Self.keyframe != 0 }
     var isRefresh: Bool { flags & Self.refresh != 0 }
     var isStill: Bool { flags & Self.still != 0 }
+    var isHEVC: Bool { flags & Self.hevc != 0 }
     var isEnded: Bool { flags & Self.ended != 0 }
 }
 
 /// Daemon → host control line on the media connection (host `ParseMediaControl`: exact args, decimal text).
 enum HostMediaControl: Equatable, Sendable {
-    case encode(tab: String, sid: String, bitrate: Int, fps: Int, maxPixels: Int, stills: Bool = false)
+    case encode(tab: String, sid: String, bitrate: Int, fps: Int, maxPixels: Int, stills: Bool = false, fullColour: Bool = false)
     case rate(sid: String, bitrate: Int, fps: Int)
     case keyframe(sid: String), refresh(sid: String), stop(sid: String)
     /// Token + 1 values as the records carry them.
@@ -43,7 +44,7 @@ enum HostMediaControl: Equatable, Sendable {
     var isValid: Bool {
         guard HostMediaCodec.isValidSid(sid) else { return false }
         switch self {
-        case let .encode(tab, _, bitrate, fps, maxPixels, _): return !tab.isEmpty && Self.bitrateRange.contains(bitrate) && Self.fpsRange.contains(fps)
+        case let .encode(tab, _, bitrate, fps, maxPixels, _, _): return !tab.isEmpty && Self.bitrateRange.contains(bitrate) && Self.fpsRange.contains(fps)
                 && Self.maxPixelsRange.contains(maxPixels)
         case let .rate(_, bitrate, fps): return Self.bitrateRange.contains(bitrate) && Self.fpsRange.contains(fps)
         case let .ltr(_, tokens): return (1 ... HostMediaCodec.maxLtrTokens).contains(tokens.count) && !tokens.contains(0)
@@ -53,7 +54,7 @@ enum HostMediaControl: Equatable, Sendable {
 
     var sid: String {
         switch self {
-        case let .encode(_, sid, _, _, _, _), let .rate(sid, _, _), let .keyframe(sid), let .refresh(sid), let .stop(sid),
+        case let .encode(_, sid, _, _, _, _, _), let .rate(sid, _, _), let .keyframe(sid), let .refresh(sid), let .stop(sid),
              let .ltr(sid, _), let .hold(sid, _):
             sid
         }
@@ -73,9 +74,10 @@ enum HostMediaControl: Equatable, Sendable {
 
     var args: [String: String] {
         switch self {
-        case let .encode(tab, sid, bitrate, fps, maxPixels, stills):
+        case let .encode(tab, sid, bitrate, fps, maxPixels, stills, fullColour):
             ["tab": tab, "sid": sid, "bitrate": String(bitrate), "fps": String(fps), "maxPixels": String(maxPixels)]
                 .merging(stills ? ["stills": "true"] : [:]) { $1 }
+                .merging(fullColour ? ["codec": "hevc444"] : [:]) { $1 }
         case let .rate(sid, bitrate, fps): ["sid": sid, "bitrate": String(bitrate), "fps": String(fps)]
         case let .keyframe(sid), let .refresh(sid), let .stop(sid): ["sid": sid]
         case let .ltr(sid, tokens): ["sid": sid, "tokens": tokens.map(String.init).joined(separator: ",")]
@@ -215,9 +217,9 @@ enum HostMediaCodec {
         return line
     }
 
-    /// SPS (7) and PPS (8) NAL units of an AVCC keyframe (4-byte lengths), and the payload without them; nil = malformed
+    /// SPS (7) and PPS (8) NAL units of an AVCC keyframe (4-byte lengths; `hevc`: VPS 32, SPS 33, PPS 34), and the payload without them; nil = malformed
     /// (a zero length, a length past the end, a cut length field).
-    static func splitParameterSets(_ avcc: Data) -> (sets: [Data], rest: Data)? {
+    static func splitParameterSets(_ avcc: Data, hevc: Bool = false) -> (sets: [Data], rest: Data)? {
         var sets: [Data] = []
         var rest = Data()
         var position = avcc.startIndex
@@ -226,9 +228,11 @@ enum HostMediaCodec {
             let length = Int(readBE(avcc, at: position, bytes: 4))
             let unit = position + 4
             guard length > 0, avcc.endIndex - unit >= length else { return nil }
-            switch avcc[unit] & 0x1F {
-            case 7, 8: sets.append(Data(avcc[unit ..< unit + length]))
-            default: rest.append(avcc[position ..< unit + length])
+            let isSet = hevc ? (32 ... 34).contains(avcc[unit] >> 1 & 0x3F) : (7 ... 8).contains(avcc[unit] & 0x1F)
+            if isSet {
+                sets.append(Data(avcc[unit ..< unit + length]))
+            } else {
+                rest.append(avcc[position ..< unit + length])
             }
             position = unit + length
         }

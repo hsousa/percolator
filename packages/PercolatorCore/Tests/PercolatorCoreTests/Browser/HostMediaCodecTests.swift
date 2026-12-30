@@ -241,6 +241,8 @@ import PercolatorProtocol
         let rows: [(HostMediaControl, String, [String: String])] = [
             (.encode(tab: "t", sid: "s", bitrate: 100_000, fps: 1, maxPixels: 4096), "encode",
              ["tab": "t", "sid": "s", "bitrate": "100000", "fps": "1", "maxPixels": "4096"]),
+            (.encode(tab: "t", sid: "s", bitrate: 100_000, fps: 1, maxPixels: 4096, fullColour: true), "encode",
+             ["tab": "t", "sid": "s", "bitrate": "100000", "fps": "1", "maxPixels": "4096", "codec": "hevc444"]),
             (.encode(tab: "t", sid: "s", bitrate: 100_000, fps: 1, maxPixels: 4096, stills: true), "encode",
              ["tab": "t", "sid": "s", "bitrate": "100000", "fps": "1", "maxPixels": "4096", "stills": "true"]),
             (.rate(sid: "s", bitrate: 2_000_000, fps: 30), "rate", ["sid": "s", "bitrate": "2000000", "fps": "30"]),
@@ -330,6 +332,11 @@ import PercolatorProtocol
         // A sliced input (non-zero start index).
         let sliced = (Data([1, 2]) + Data(Self.nal(0x67, [4]))).dropFirst(2)
         #expect(try #require(HostMediaCodec.splitParameterSets(sliced)).sets == [Data([0x67, 4])])
+        // HEVC (#1528): VPS 32, SPS 33, PPS 34 (type in bits 1-6); a SEI (39) and the picture (IDR 19) stay.
+        let hevc = Data(Self.nal(32 << 1, [1]) + Self.nal(33 << 1, [2]) + Self.nal(34 << 1, [3]) + Self.nal(39 << 1, [4]) + Self.nal(19 << 1, [5]))
+        let full = try #require(HostMediaCodec.splitParameterSets(hevc, hevc: true))
+        #expect(full.sets == [Data([64, 1]), Data([66, 2]), Data([68, 3])])
+        #expect(full.rest == Data(Self.nal(39 << 1, [4]) + Self.nal(19 << 1, [5])))
         // Malformed: a zero-length unit, a truncated length, a huge length.
         #expect(HostMediaCodec.splitParameterSets(Data([0, 0, 0, 0])) == nil)
         #expect(HostMediaCodec.splitParameterSets(Data(Self.nal(0x65, [1]) + [0, 0])) == nil)

@@ -1,7 +1,8 @@
 import Foundation
 
 /// `browser.media.attach` (#317, v74): a viewer asks for a tab as video. `maxPixels` = its pixel budget (encoded
-/// w x h <= it), `maxFps` its frame rate, `codecs` in preference order (unknown raw values dropped; v1 serves h264).
+/// w x h <= it), `maxFps` its frame rate, `codecs` in preference order (unknown raw values dropped): h264 is
+/// required, hevc444 (259, #1528) allows full colour while the link carries it; each lane `config` names the one in use.
 public struct BrowserMediaAttachParams: Codable, Hashable, Sendable {
     public static let maxPixelsRange = 4096...(4096 * 2304)
     public static let fpsRange = 1...60

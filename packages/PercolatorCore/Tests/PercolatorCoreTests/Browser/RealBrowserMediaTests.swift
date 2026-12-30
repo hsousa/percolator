@@ -17,7 +17,7 @@ extension RealBrowserHostTests {
     /// One viewer connection's lane.
     final class MediaViewer: Sendable {
         enum Item: Sendable {
-            case config(width: Int, height: Int)
+            case config(width: Int, height: Int, codec: SimulatorCodec)
             case frame(seq: UInt32, keyframe: Bool, refresh: Bool, ptsUs: UInt64, bytes: Int)
         }
 
@@ -34,6 +34,9 @@ extension RealBrowserHostTests {
             var gated = false
             var parked: [CheckedContinuation<Void, Never>] = []
             var attached: BrowserMediaAttached?
+            var keeping = false
+            var config: EncoderConfig?
+            var kept: [EncodedFrame] = []
         }
 
         let connection: UUID
@@ -60,11 +63,15 @@ extension RealBrowserHostTests {
         }
 
         func configs(after mark: Int = 0) -> [(width: Int, height: Int)] {
-            received.dropFirst(mark).compactMap { if case let .config(w, h) = $0.item { (w, h) } else { nil } }
+            received.dropFirst(mark).compactMap { if case let .config(w, h, _) = $0.item { (w, h) } else { nil } }
         }
 
-        func attach(_ service: BrowserService, tab: BrowserTabID, maxPixels: Int, maxFps: Int = 60, surface: BrowserSurface? = nil) async throws {
-            let params = BrowserMediaAttachParams(tabID: tab, maxPixels: maxPixels, maxFps: maxFps, codecs: [.h264], surface: surface)
+        /// The codec of every config, in order.
+        var codecs: [SimulatorCodec] { received.compactMap { if case let .config(_, _, codec) = $0.item { codec } else { nil } } }
+
+        func attach(_ service: BrowserService, tab: BrowserTabID, maxPixels: Int, maxFps: Int = 60, surface: BrowserSurface? = nil,
+                    codecs: [SimulatorCodec] = [.h264]) async throws {
+            let params = BrowserMediaAttachParams(tabID: tab, maxPixels: maxPixels, maxFps: maxFps, codecs: codecs, surface: surface)
             let attached = try await service.attachMedia(params, connection: connection)
             state.withLock { $0.attached = attached }
             await lane(.start(version: SimulatorLaneMessage.laneVersion, epoch: attached.epoch, maxLongSide: 0, codecPrefs: [.h264]))
@@ -86,6 +93,10 @@ extension RealBrowserHostTests {
             for seq in late { await lane(.ack(epoch: epoch, seq: seq, receiptUs: Self.nowUs())) }
         }
 
+        /// From the next config on, the newest one and its frames are kept to be decoded.
+        func keepVideo() { state.withLock { $0.keeping = true } }
+        var video: (config: EncoderConfig, frames: [EncodedFrame])? { state.withLock { s in s.config.map { ($0, s.kept) } } }
+
         /// Gated: frame sends park (never return) until ungated: a stalled connection.
         func setGated(_ on: Bool) {
             let waiting = state.withLock { s -> [CheckedContinuation<Void, Never>] in
@@ -103,9 +114,14 @@ extension RealBrowserHostTests {
                 if let data = TerminalData(frame: frame), let message = SimulatorLaneMessage(data: data) {
                     let ack = state.withLock { s -> (UInt32, UInt32)? in
                         switch message {
-                        case let .config(_, w, h, _, _, _, _):
-                            s.received.append(Received(item: .config(width: Int(w), height: Int(h)), receiptUs: now))
+                        case let .config(codec, w, h, _, _, _, sets):
+                            if s.keeping {
+                                s.config = EncoderConfig(codec: codec, pixelWidth: Int(w), pixelHeight: Int(h), parameterSets: sets)
+                                s.kept = []
+                            }
+                            s.received.append(Received(item: .config(width: Int(w), height: Int(h), codec: codec), receiptUs: now))
                         case let .frame(seq, key, pts, payload, refresh, _, _):
+                            if s.config != nil { s.kept.append(EncodedFrame(payload: payload, keyframe: key)) }
                             s.received.append(Received(item: .frame(seq: seq, keyframe: key, refresh: refresh, ptsUs: pts, bytes: payload.count),
                                                        receiptUs: now))
                             guard let epoch = s.attached?.epoch else { return nil }
@@ -197,7 +213,7 @@ extension RealBrowserHostTests {
             let big = rig.viewer(), small = rig.viewer()
             try await big.attach(rig.service, tab: rig.tab, maxPixels: 1280 * 720)
             try await Self.waitFor("first frame of the big viewer") { !big.frames().isEmpty }
-            guard case .config(let w, let h)? = big.received.first?.item, let first = big.frames().first else {
+            guard case .config(let w, let h, _)? = big.received.first?.item, let first = big.frames().first else {
                 Issue.record("first lane message is no config: \(big.received.prefix(2))")
                 return
             }
@@ -354,6 +370,71 @@ extension RealBrowserHostTests {
             _ = try await rig.service.remoteInput(tab, selectAll)
             let copied = try await rig.service.remoteInput(tab, .copy)
             #expect(copied?.text == "hello remote")
+        }
+    }
+
+    // #1528: a looping animation on a good link reaches full colour; a viewer that stops answering drops to H.264 and, once
+    // it answers again, comes back.
+    @Test func fullColourOnAGoodLink() async throws {
+        try await withMediaRig { rig in
+            let viewer = rig.viewer()
+            try await viewer.attach(rig.service, tab: rig.tab, maxPixels: 1280 * 720, codecs: [.hevc444, .h264])
+            try await Self.waitFor("full colour") { viewer.codecs == [.h264, .hevc444] }
+            // From its config on: the keyframe may be in already.
+            let up = try #require(viewer.received.firstIndex { if case .config(_, _, .hevc444) = $0.item { true } else { false } })
+            try await Self.waitFor("full colour frames") { viewer.frames(after: up).count > 30 }
+            #expect(viewer.frames(after: up).first?.keyframe == true)
+            #expect(viewer.frames(after: up).dropFirst().filter(\.keyframe).isEmpty)
+            await viewer.setAcking(false)
+            try await Self.waitFor("H.264 again") { viewer.codecs == [.h264, .hevc444, .h264] }
+            await viewer.setAcking(true)
+            try await Self.waitFor("full colour again") { viewer.codecs == [.h264, .hevc444, .h264, .hevc444] }
+            #expect(viewer.ended.isEmpty)
+            #expect(try await rig.stats()["media_sessions"] == "1")
+        }
+    }
+
+    // #1528: the page's own colours come out of the received video. 4:2:0 anywhere on the way (Chromium's JPEG, the encoder)
+    // turns columns one pixel wide purple.
+    @Test func fullColourKeepsThePagesColours() async throws {
+        try await withMediaRig(path: "/colour.html") { rig in
+            try await rig.service.reload(BrowserTabTarget(tabID: rig.tab), origin: .person)
+            try await rig.geometry(width: 640, height: 400)
+            let viewer = rig.viewer()
+            viewer.keepVideo()
+            try await viewer.attach(rig.service, tab: rig.tab, maxPixels: 1280 * 800, codecs: [.hevc444, .h264])
+            /// The least red - blue on red columns and blue - red on blue ones, in the middle of the strip.
+            func contrast(_ codec: SimulatorCodec) async throws -> Int {
+                try await Self.waitFor("\(codec) frames") { viewer.video.map { $0.config.codec == codec && $0.frames.count > 30 } ?? false }
+                let video = try #require(viewer.video)
+                let last = try #require(try await RoundTrip.decodeOffPool(video.frames, config: video.config).last)
+                let row = last.width * 4 * 20
+                func signed(_ x: Int) -> Int { Int(last.pixels[row + x * 4 + 2]) - Int(last.pixels[row + x * 4]) }
+                return (200..<400).map { signed($0) * ($0 % 2 == 0 ? 1 : -1) }.min() ?? 0
+            }
+            let first = try await contrast(.h264), full = try await contrast(.hevc444)
+            print("MEASURED colour columns: \(first) in H.264, \(full) in 4:4:4")
+            #expect(first < 60 && full > 150)
+        }
+    }
+
+    // #1528: the cast alone on dense coloured text scrolling every frame, JPEG and PNG (printed).
+    @Test func castMeasurements() async throws {
+        try await withMediaRig(path: "/colour.html") { rig in
+            try await rig.service.reload(BrowserTabTarget(tabID: rig.tab), origin: .person)
+            for scale in [1, 2] {
+                try await rig.geometry(width: 1280, height: 800, scale: scale)
+                for lossless in ["false", "true"] {
+                    func cast(_ args: [String: String]) async throws -> [String: String] {
+                        try await rig.host.client.send(BrowserHostRequest(op: "screencast", tab: rig.tab.local, args: args)).result ?? [:]
+                    }
+                    _ = try await cast(["on": "true", "maxw": String(1280 * scale), "maxh": String(800 * scale), "lossless": lossless])
+                    try await Task.sleep(for: .seconds(4))
+                    let sum = try await cast(["on": "false"])
+                    let keys = ["captured_fps", "decoded_fps", "delivered_fps", "jpeg_bytes_avg", "decode_ms_avg", "f2pb_ms_p50", "f2pb_ms_p99", "cpu_pct_one_core"]
+                    print("MEASURED cast scale \(scale) lossless \(lossless):", keys.map { "\($0)=\(sum[$0] ?? "?")" }.joined(separator: " "))
+                }
+            }
         }
     }
 

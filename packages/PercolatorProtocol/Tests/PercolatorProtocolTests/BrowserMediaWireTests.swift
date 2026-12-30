@@ -52,6 +52,18 @@ import Testing
         #expect(try PercolatorJSON.decoder().decode(BrowserMediaAttachParams.self, from: Data(ok.utf8)).codecs == [.h264])
     }
 
+    /// 262 (#1528): full colour is asked for in the codec list; an older daemon drops the unknown 3 and answers H.264.
+    @Test func fullColourIsACodec() throws {
+        let params = BrowserMediaAttachParams(tabID: tab, maxPixels: 4096, maxFps: 30, codecs: [.hevc444, .h264])
+        let text = try json(params)
+        #expect(text == #"{"codecs":[3,2],"maxFps":30,"maxPixels":4096,"tabID":"mac:t1"}"#)
+        #expect(try PercolatorJSON.decoder().decode(BrowserMediaAttachParams.self, from: Data(text.utf8)) == params)
+        let config = SimulatorLaneMessage.config(codec: .hevc444, pixelWidth: 4, pixelHeight: 2, displayScale: 1, orientationDegrees: 0,
+                                                 epoch: 1, parameterSets: [Data([1]), Data([2]), Data([3])])
+        let data = try #require(TerminalData(frame: config.frame(streamID: 0x4000_0001)))
+        #expect(SimulatorLaneMessage(data: data) == config)
+    }
+
     @Test func attachParamsHostileInput() {
         for raw in [
             #"{"tabID":"mac:t1","maxFps":30,"codecs":[2]}"#,

@@ -40,9 +40,9 @@ struct LaneDecoderTests {
         #expect(decoder.lastOutcome == .enqueued)
     }
 
-    @Test(.enabled(if: TestStream.canEncode(.hevc), "no HEVC encoder on this machine"))
-    func hevcDecodes() async throws {
-        let stream = try stream(.hevc)
+    @Test(.enabled(if: TestStream.canEncode(.hevc), "no HEVC encoder on this machine"), arguments: [SimulatorCodec.hevc, .hevc444])
+    func hevcDecodes(codec: SimulatorCodec) async throws {
+        let stream = try stream(codec)
         let decoder = LaneDecoder()
         await decoder.configure(stream.config)
         #expect(CMFormatDescriptionGetMediaSubType(try #require(decoder.formatDescription)) == kCMVideoCodecType_HEVC)

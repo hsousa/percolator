@@ -24,7 +24,7 @@ struct TestStream {
     }
 
     private static func codecType(_ codec: SimulatorCodec) -> CMVideoCodecType {
-        codec == .hevc ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264
+        codec == .h264 ? kCMVideoCodecType_H264 : kCMVideoCodecType_HEVC
     }
 
     /// The encoder's output handler runs on its own thread; `CMSampleBuffer` isn't Sendable, so a plain lock.
@@ -46,6 +46,11 @@ struct TestStream {
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: 1000 as CFNumber)
+        // As the browser host encodes it (`encoder.m`): the SDK headers don't declare this profile.
+        if codec == .hevc444 {
+            guard VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel,
+                                       value: "HEVC_Main444_AutoLevel" as CFString) == noErr else { return nil }
+        }
         let outputs = Outputs()
         for index in 0..<count {
             guard let pixels = gradient(width: width, height: height, shift: index * 8) else { return nil }
@@ -87,7 +92,7 @@ struct TestStream {
     private static func parameterSets(_ format: CMFormatDescription, codec: SimulatorCodec) -> [Data]? {
         typealias Getter = (CMFormatDescription, Int, UnsafeMutablePointer<UnsafePointer<UInt8>?>?, UnsafeMutablePointer<Int>?,
                             UnsafeMutablePointer<Int>?, UnsafeMutablePointer<Int32>?) -> OSStatus
-        let get: Getter = codec == .hevc
+        let get: Getter = codec != .h264
             ? { CMVideoFormatDescriptionGetHEVCParameterSetAtIndex($0, parameterSetIndex: $1, parameterSetPointerOut: $2,
                                                                    parameterSetSizeOut: $3, parameterSetCountOut: $4,
                                                                    nalUnitHeaderLengthOut: $5) }

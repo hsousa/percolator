@@ -42,6 +42,8 @@ public enum SimulatorRingLayout {
 public enum SimulatorCodec: UInt8, Sendable {
     case hevc = 1
     case h264 = 2
+    /// 259 (#1528): HEVC 4:4:4, remote browser pages only.
+    case hevc444 = 3
 }
 
 public enum SimulatorLaneStopReason: UInt8, Sendable {

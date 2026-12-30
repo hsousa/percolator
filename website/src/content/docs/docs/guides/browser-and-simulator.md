@@ -119,7 +119,7 @@ A page that wakes up starts from the top. To keep one loaded, such as a call or 
 
 ### Tabs on another Mac
 
-A browser tab of a session on another Mac, or on your iPhone, is a video of the page. It stays light while the page moves. As soon as the page rests, the video is replaced by an exact picture of it, so text and colors look the way they do on that Mac. On a slow connection the picture is skipped and the video sharpens instead.
+A browser tab of a session on another Mac, or on your iPhone, is a video of the page. It stays light while the page moves. On a good connection the moving video is also in full color, so colored text stays sharp while you scroll or while something on the page is animated. As soon as the page rests, the video is replaced by an exact picture of it, so text and colors look the way they do on that Mac. On a slow connection the picture is skipped and the video sharpens instead.
 
 ### Agents and the browser
 

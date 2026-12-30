@@ -1,6 +1,7 @@
 #include "media_channel.h"
 
 #include <algorithm>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <system_error>
@@ -69,6 +70,37 @@ std::optional<std::pair<int, int>> PngSize(std::string_view png) {
   if (png.substr(0, pos) != kHead || !GetBe(png, &pos, 4, &w) || !GetBe(png, &pos, 4, &h)) return std::nullopt;
   if (w == 0 || h == 0 || w > 65535 || h > 65535) return std::nullopt;
   return std::pair<int, int>(static_cast<int>(w), static_cast<int>(h));
+}
+
+bool DropGuard::Encoded(bool dropped, double bitrate, int pixels) {
+  recent_ = (recent_ << 1 | (dropped ? 1u : 0u)) & ((1u << kWindow) - 1);
+  if (std::popcount(recent_) < (rested_ > 0 ? kDropsAgain : kDrops) || pixels <= kMinPixels) return false;
+  recent_ = 0;
+  // Always clearly smaller: the page is harder than the measured one if it drops at that size too.
+  cap_ = rested_ > 0 ? rested_ : std::max(kMinPixels, static_cast<int>(std::min(bitrate / kBitsPerPixel, pixels * 0.7)));
+  if (rested_ == 0) at_ = bitrate;
+  rested_ = 0;
+  return true;
+}
+
+bool DropGuard::Rate(double bitrate, int full) {
+  if ((cap_ == 0 && rested_ == 0) || bitrate < 2 * at_) return false;
+  recent_ = 0;
+  rested_ = 0;
+  if (cap_ == 0) return false;
+  const int before = cap_;
+  const double wanted = std::min(cap_ * (bitrate / at_), bitrate / kBitsPerPixel);
+  at_ = bitrate;
+  cap_ = wanted >= full ? 0 : std::max(cap_, static_cast<int>(wanted));
+  return cap_ != before;
+}
+
+bool DropGuard::Rest() {
+  if (cap_ == 0) return false;
+  rested_ = cap_;
+  cap_ = 0;
+  recent_ = 0;
+  return true;
 }
 
 double SettleBitrate(double bitrate) { return std::max(bitrate, std::min(bitrate * 4, kMaxSettleBitrate)); }
@@ -159,6 +191,11 @@ std::optional<MediaControl> ParseMediaControl(const Request& req) {
     if (auto stills = a.find("stills"); stills != a.end()) {
       if (stills->second != "true" && stills->second != "false") return std::nullopt;
       c.stills = stills->second == "true";
+      keys++;
+    }
+    if (auto codec = a.find("codec"); codec != a.end()) {
+      if (codec->second != "h264" && codec->second != "hevc444") return std::nullopt;
+      c.full_colour = codec->second == "hevc444";
       keys++;
     }
   } else if (req.op == "rate") {

@@ -248,7 +248,7 @@ public final class LaneDecoder: SimulatorFrameSink, @unchecked Sendable {
     /// Length-prefixed NAL units covering the payload exactly; each non-empty, header forbidden bit clear (HEVC's
     /// header is 2 bytes).
     static func isWellFramed(_ payload: Data, codec: SimulatorCodec) -> Bool {
-        let minimumNAL = codec == .hevc ? 2 : 1
+        let minimumNAL = codec == .h264 ? 1 : 2
         return payload.withUnsafeBytes { raw -> Bool in
             var offset = 0
             let count = raw.count
@@ -281,7 +281,7 @@ public final class LaneDecoder: SimulatorFrameSink, @unchecked Sendable {
             CMVideoFormatDescriptionCreateFromH264ParameterSets(
                 allocator: kCFAllocatorDefault, parameterSetCount: pointers.count, parameterSetPointers: pointers,
                 parameterSetSizes: sizes, nalUnitHeaderLength: Int32(nalLengthSize), formatDescriptionOut: &made)
-        case .hevc:
+        case .hevc, .hevc444:
             CMVideoFormatDescriptionCreateFromHEVCParameterSets(
                 allocator: kCFAllocatorDefault, parameterSetCount: pointers.count, parameterSetPointers: pointers,
                 parameterSetSizes: sizes, nalUnitHeaderLength: Int32(nalLengthSize), extensions: nil,

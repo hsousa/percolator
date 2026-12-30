@@ -432,7 +432,9 @@ public enum ProtocolVersion {
     ///      `shortTitle`, all optional
     /// 261: the person holds a browser tab (#1680): `BrowserTab.held` (optional, persisted), `browser.setHeld` -> `accepted`
     ///      (person only), `BrowserCdpParams.reads` (optional), the error `browserHeld`
-    public static let current = 261
+    /// 262: remote browser pages in full colour (#1528): `SimulatorCodec.hevc444` (3) in `BrowserMediaAttachParams.codecs` and a
+    ///      lane `config`, sent only to viewers that list it (an older daemon drops it from the list)
+    public static let current = 262
     /// The first version whose browser tabs can be held.
     public static let browserHold = 261
     /// The first version whose panel details show remote images (#1663).

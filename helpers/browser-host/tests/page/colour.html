@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>colour</title>
+<!-- Full colour on the video path (#1528). Fixed strip on top: 1-device-pixel red/blue columns (4:2:0 turns them purple). Below, dense coloured text that scrolls every frame. -->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #fff }
+  #strip { position: fixed; top: 0; left: 0; width: 100%; height: 40px; z-index: 1 }
+  #text { font: 12px/15px Menlo, monospace; white-space: pre; will-change: transform }
+</style>
+<canvas id="strip"></canvas>
+<div id="text"></div>
+<script>
+  const strip = document.getElementById('strip');
+  function stripes() {
+    strip.width = Math.round(innerWidth * devicePixelRatio);
+    strip.height = Math.round(40 * devicePixelRatio);
+    const c = strip.getContext('2d');
+    for (let x = 0; x < strip.width; x++) {
+      c.fillStyle = x % 2 ? '#0000ff' : '#ff0000';
+      c.fillRect(x, 0, 1, strip.height);
+    }
+  }
+  stripes();
+  addEventListener('resize', stripes);
+  let seed = 7;
+  const next = n => (seed = (seed * 48271) % 2147483647) % n;
+  let html = '';
+  for (let line = 0; line < 400; line++) {
+    for (let word = 0; word < 40; word++) {
+      let w = '';
+      for (let i = 0, n = 2 + next(8); i < n; i++) w += String.fromCharCode(97 + next(26));
+      html += `<span style="color:hsl(${next(360)} 80% 40%)">${w}</span> `;
+    }
+    html += '\n';
+  }
+  const text = document.getElementById('text');
+  text.innerHTML = html;
+  let y = 0;
+  (function scroll() {
+    y = (y + 9) % 4000;
+    text.style.transform = `translateY(${-y}px)`;
+    requestAnimationFrame(scroll);
+  })();
+</script>

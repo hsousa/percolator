@@ -4,6 +4,9 @@
 #import <QuartzCore/QuartzCore.h>
 #import <VideoToolbox/VideoToolbox.h>
 
+// kVTProfileLevel_HEVC_Main444_AutoLevel: VideoToolbox exports it, the SDK headers don't declare it.
+static const CFStringRef kProfileHEVCMain444 = CFSTR("HEVC_Main444_AutoLevel");
+
 static double gRetryInterval = 1;
 
 void PBHEncoderSetRetryIntervalForTesting(double seconds) { gRetryInterval = seconds; }
@@ -87,7 +90,13 @@ static uint64_t hostMicros(void) {
 
 - (void)setBitrate:(int)bitrate {
   _bitrate = bitrate;
-  if (_session) VTSessionSetProperty(_session, kVTCompressionPropertyKey_AverageBitRate, (__bridge CFNumberRef) @(bitrate));
+  if (_session) [self applyBitrate];
+}
+
+- (void)applyBitrate {
+  VTSessionSetProperty(_session, kVTCompressionPropertyKey_AverageBitRate, (__bridge CFNumberRef) @(_bitrate));
+  // Outside low-latency mode the average alone overshoots. Bytes per second: a shorter window made larger peaks.
+  if (_fullColour) VTSessionSetProperty(_session, kVTCompressionPropertyKey_DataRateLimits, (__bridge CFArrayRef) @[ @(_bitrate / 8), @1 ]);
 }
 
 - (void)setFps:(int)fps {
@@ -147,6 +156,10 @@ static void outputCallback(void *refcon, void *frameRefcon, OSStatus status, VTE
     // references behind the encoder's: a keyframe.
     __weak PBHEncoder *w = enc;
     BOOL failed = status != noErr;  // noErr with no sample is a drop
+    dispatch_async(dispatch_get_main_queue(), ^{
+      PBHEncoder *e = w;
+      if (e.onDropped) e.onDropped();
+    });
     if (recovery == kRecoveryKey || (recovery == 0 && failed)) {
       if (recovery == 0) PBHLogNS(@"encoder: frame failed (%d), keyframe next", (int)status);
       dispatch_async(dispatch_get_main_queue(), ^{ [w requestKeyframe]; });
@@ -174,14 +187,14 @@ static CFStringRef PrimariesOf(CVPixelBufferRef buffer) {
     _width = ((int)(srcW * k)) & ~1;
     _height = ((int)(srcH * k)) & ~1;
   }
-  // The hardware H.264 encoder: 4096 a side and a 4K frame's area.
+  // The hardware encoder: 4096 a side and a 4K frame's area.
   double fit = MIN(1.0, MIN(4096.0 / _width, 4096.0 / _height));
   fit = MIN(fit, sqrt(4096.0 * 2304.0 / ((double)_width * _height)));
   if (fit < 1) {
     _width = ((int)(_width * fit)) & ~1;
     _height = ((int)(_height * fit)) & ~1;
   }
-  // 4:2:0 needs even sizes: an odd one is encoded one pixel smaller, on
+  // 4:2:0 needs even sizes (4:4:4 keeps to them, so a switch never resizes): an odd one is encoded one pixel smaller, on
   // purpose (else the decoder crops it anyway). Callers should send even
   // sizes; the screencast crops its frames to even before they get here.
   if ((_width | _height) & 1) {
@@ -196,9 +209,18 @@ static CFStringRef PrimariesOf(CVPixelBufferRef buffer) {
   }
   PBHEncoderBox *box = [PBHEncoderBox new];
   box.encoder = self;
-  NSDictionary *spec = @{(__bridge NSString *)kVTVideoEncoderSpecification_EnableLowLatencyRateControl : @YES};
-  OSStatus s = VTCompressionSessionCreate(NULL, _width, _height, kCMVideoCodecType_H264, (__bridge CFDictionaryRef)spec, NULL, NULL,
-                                          outputCallback, (__bridge void *)box, &_session);
+  CFStringRef mode = _fullColour ? kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder
+                                 : kVTVideoEncoderSpecification_EnableLowLatencyRateControl;
+  NSDictionary *spec = @{(__bridge NSString *)mode : @YES};
+  OSStatus s = VTCompressionSessionCreate(NULL, _width, _height, _fullColour ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264,
+                                          (__bridge CFDictionaryRef)spec, NULL, NULL, outputCallback, (__bridge void *)box, &_session);
+  if (s == noErr && _fullColour) {
+    s = VTSessionSetProperty(_session, kVTCompressionPropertyKey_ProfileLevel, kProfileHEVCMain444);
+    if (s != noErr) {  // it would encode 4:2:0
+      VTCompressionSessionInvalidate(_session);
+      CFRelease(_session);
+    }
+  }
   if (s != noErr) {
     if (_failedAt == 0) PBHLogNS(@"encoder: VTCompressionSessionCreate %d (trying again each second)", (int)s);
     _failedAt = CFAbsoluteTimeGetCurrent();
@@ -211,10 +233,11 @@ static CFStringRef PrimariesOf(CVPixelBufferRef buffer) {
   _box = (__bridge_retained void *)box;
   VTSessionSetProperty(_session, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
   VTSessionSetProperty(_session, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
-  if (VTSessionSetProperty(_session, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_ConstrainedHigh_AutoLevel) != noErr) {
+  if (!_fullColour &&
+      VTSessionSetProperty(_session, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_ConstrainedHigh_AutoLevel) != noErr) {
     VTSessionSetProperty(_session, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel);
   }
-  VTSessionSetProperty(_session, kVTCompressionPropertyKey_AverageBitRate, (__bridge CFNumberRef) @(_bitrate));
+  [self applyBitrate];
   VTSessionSetProperty(_session, kVTCompressionPropertyKey_ExpectedFrameRate, (__bridge CFNumberRef) @(_fps));
   // Keyframes only when asked (a new viewer, a lost frame).
   VTSessionSetProperty(_session, kVTCompressionPropertyKey_MaxKeyFrameInterval, (__bridge CFNumberRef) @(INT32_MAX));
@@ -224,7 +247,7 @@ static CFStringRef PrimariesOf(CVPixelBufferRef buffer) {
   VTSessionSetProperty(_session, kVTCompressionPropertyKey_TransferFunction, kCMFormatDescriptionTransferFunction_sRGB);
   VTSessionSetProperty(_session, kVTCompressionPropertyKey_YCbCrMatrix, kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2);
   // Long-term references for loss recovery (tokens belong to this session).
-  _ltrEnabled = VTSessionSetProperty(_session, kVTCompressionPropertyKey_EnableLTR, kCFBooleanTrue) == noErr;
+  _ltrEnabled = !_fullColour && VTSessionSetProperty(_session, kVTCompressionPropertyKey_EnableLTR, kCFBooleanTrue) == noErr;
   _anyAcked = NO;
   [_acked removeAllObjects];
   [_issued removeAllObjects];
@@ -319,14 +342,17 @@ static void appendNAL(NSMutableData *out, const void *bytes, size_t len) {
   }
   NSMutableData *out = [NSMutableData data];
   CMFormatDescriptionRef fmt = CMSampleBufferGetFormatDescription(sample);
+  BOOL hevc = CMFormatDescriptionGetMediaSubType(fmt) == kCMVideoCodecType_HEVC;
   if (key) {
     size_t count = 0;
     int nalLen = 4;
-    CMVideoFormatDescriptionGetH264ParameterSetAtIndex(fmt, 0, NULL, NULL, &count, &nalLen);
+    OSStatus (*parameterSet)(CMFormatDescriptionRef, size_t, const uint8_t **, size_t *, size_t *, int *) =
+        hevc ? CMVideoFormatDescriptionGetHEVCParameterSetAtIndex : CMVideoFormatDescriptionGetH264ParameterSetAtIndex;
+    parameterSet(fmt, 0, NULL, NULL, &count, &nalLen);
     for (size_t i = 0; i < count; i++) {
       const uint8_t *ps;
       size_t len;
-      if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(fmt, i, &ps, &len, NULL, NULL) == noErr) appendNAL(out, ps, len);
+      if (parameterSet(fmt, i, &ps, &len, NULL, NULL) == noErr) appendNAL(out, ps, len);
     }
   }
   CMBlockBufferRef bb = CMSampleBufferGetDataBuffer(sample);
@@ -344,7 +370,8 @@ static void appendNAL(NSMutableData *out, const void *bytes, size_t len) {
                         .width = dim.width,
                         .height = dim.height,
                         .ltr = ltr,
-                        .content = content};
+                        .content = content,
+                        .hevc = hevc};
   PBHEncoderOutput o = _output;
   // _gen is only written by start: (main), after the previous session finished all its frames (invalidate).
   uint64_t gen = _gen;

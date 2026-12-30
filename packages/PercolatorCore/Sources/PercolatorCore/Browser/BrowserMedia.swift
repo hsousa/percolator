@@ -66,6 +66,7 @@ actor BrowserMedia {
     private enum Connect { case connected, noHost, refused }
 
     private struct ConfigKey: Equatable {
+        let codec: SimulatorCodec
         let width: UInt16
         let height: UInt16
         let sets: [Data]
@@ -82,7 +83,11 @@ actor BrowserMedia {
         let hostTab: String
         /// The inspector's epoch (inspector sessions): only its own close ends it.
         let inspectorEpoch: Int?
+        /// Whose link it is (`links`).
+        var viewer: String
+        var startedAt: Duration?
         var sender: BrowserMediaSender
+        var tier: BrowserVideoTier
         var still = BrowserStillSender()
         /// The current host encoder; nil before `start`, while no media connection runs, and while parked.
         var sid: String?
@@ -90,11 +95,21 @@ actor BrowserMedia {
         var started = false
         /// The host ended its encoders with the tab still alive (renderer crash): restarted at the page's next `ctx`.
         var parked = false
+        /// Since when the current encoder, which replaces one of the other tier, has sent nothing.
+        var switchingSince: Duration?
         var inFlight = false
         var outbox: [BrowserMediaSender.Outgoing] = []
         var configKey: ConfigKey?
 
         var queuedBytes: Int { outbox.reduce(0) { $0 + $1.record.payload.count } }
+    }
+
+    /// How far a viewer's last video got: its next one starts there, not at the guess that takes seconds of soft pictures to
+    /// climb from (#1528).
+    private struct Link {
+        let bitrate: Int
+        let fullColour: Bool
+        let at: Duration
     }
 
     private enum Control {
@@ -105,6 +120,13 @@ actor BrowserMedia {
 
     static let tick: Duration = .milliseconds(100)
     static let maxSessionsPerConnection = 16
+    /// For full colour's first frame (about 0.1 s).
+    private static let switchDeadline: Duration = .seconds(2)
+    private static let linkLasts: Duration = .seconds(60)
+    /// Before that a video's bitrate is still the guess.
+    private static let linkMeasured: Duration = .seconds(3)
+    /// At most this at once, should the viewer have changed networks: enough for full colour.
+    private static let linkBitrate = BrowserVideoTier.Limits().upBitrate
     private static let unavailable = ProtocolError(code: .browserUnavailable, message: "The browser isn't available")
 
     private let host: any BrowserMediaHost
@@ -120,6 +142,7 @@ actor BrowserMedia {
     private var streams: [StreamKey: Key] = [:]
     private var sids: [String: Key] = [:]
     private var epochs: [Key: UInt32] = [:]
+    private var links: [String: Link] = [:]
     private var attaching: [Target: Attaching] = [:]
     /// The newest inspector epoch closed per tab (#418): an attach that prepared an epoch up to it registers nothing.
     private var closedInspectors: [BrowserTabID: Int] = [:]
@@ -251,6 +274,7 @@ actor BrowserMedia {
         nextToken += 1
         let streamID: UInt32
         if let old = sessions[key] {
+            remember(old)
             // Supersede: same stream, new epoch; the old encoder stops.
             streamID = old.streamID
             starting.removeValue(forKey: key)?.task.cancel()
@@ -260,8 +284,9 @@ actor BrowserMedia {
             streams[StreamKey(connection: connection, streamID: streamID)] = key
         }
         sessions[key] = Session(streamID: streamID, epoch: epoch, token: nextToken, session: session, params: params, hostTab: prepared.hostID,
-                                inspectorEpoch: prepared.inspectorEpoch,
-                                sender: BrowserMediaSender(limits: limits))
+                                inspectorEpoch: prepared.inspectorEpoch, viewer: connection.uuidString,
+                                sender: BrowserMediaSender(limits: limits),
+                                tier: BrowserVideoTier(available: params.codecs.contains(.hevc444)))
         stopTickerIfIdle()
         return BrowserMediaAttached(streamID: streamID, epoch: epoch)
     }
@@ -278,8 +303,8 @@ actor BrowserMedia {
     }
 
     /// One lane data frame on a browser stream id. Garbage, another connection's id, and a remote connection without
-    /// the session's topic: ignored.
-    func route(connection: UUID, data: TerminalData, isRemote: Bool, topics: Set<SessionID>, send: @escaping LaneSend) async {
+    /// the session's topic: ignored. `device`: the paired device's id, the same after a reconnect.
+    func route(connection: UUID, device: String? = nil, data: TerminalData, isRemote: Bool, topics: Set<SessionID>, send: @escaping LaneSend) async {
         guard let message = SimulatorLaneMessage(data: data),
               let key = streams[StreamKey(connection: connection, streamID: data.streamID)], let session = sessions[key]
         else { return }
@@ -289,6 +314,7 @@ actor BrowserMedia {
             guard epoch == session.epoch, !session.started else { return }
             sessions[key]?.started = true
             sessions[key]?.send = send
+            resume(key, viewer: device ?? connection.uuidString)
             ensureTicker()
             // The server awaits `route` in the connection's read loop: the connect (up to the media connect timeout) runs
             // off it, so that connection's other frames (acks, terminal input) and other connections' starts go on.
@@ -477,6 +503,7 @@ actor BrowserMedia {
     /// Ends the session: host encoder stopped, id released, the ended envelope to the viewer when `notify` and started.
     private func end(_ key: Key, _ reason: BrowserMediaEndReason, notify: Bool) {
         guard let session = sessions.removeValue(forKey: key) else { return }
+        remember(session)
         starting.removeValue(forKey: key)?.task.cancel()
         streams[StreamKey(connection: key.connection, streamID: session.streamID)] = nil
         if !hasPageSessions(key.tab) {
@@ -493,6 +520,21 @@ actor BrowserMedia {
         stopTickerIfIdle()
     }
 
+    /// Before the session's first encoder: where its viewer's last video got.
+    private func resume(_ key: Key, viewer: String) {
+        sessions[key]?.viewer = viewer
+        guard let session = sessions[key], let link = links[viewer], laneClock.elapsed() - link.at <= Self.linkLasts else { return }
+        sessions[key]?.sender = BrowserMediaSender(limits: limits, bitrate: link.bitrate)
+        sessions[key]?.tier = BrowserVideoTier(available: session.params.codecs.contains(.hevc444), resumes: link.fullColour)
+    }
+
+    private func remember(_ session: Session) {
+        let now = laneClock.elapsed()
+        links = links.filter { now - $0.value.at <= Self.linkLasts }
+        guard let start = session.startedAt, now - start >= Self.linkMeasured else { return }
+        links[session.viewer] = Link(bitrate: min(session.sender.bitrate, Self.linkBitrate), fullColour: session.tier.isFullColour, at: now)
+    }
+
     private func retire(_ sid: String, stopHost: Bool) {
         sids[sid] = nil
         holdSent[sid] = nil
@@ -500,22 +542,30 @@ actor BrowserMedia {
     }
 
     /// A new host encoder for a started session: the old sid stops, the sender restarts (generation + 1, need keyframe)
-    /// before any record of the new sid, the outbox and config go.
-    private func startEncoder(_ key: Key) {
+    /// before any record of the new sid, the outbox and config go. `switching`: the session's tier changed (else it starts
+    /// over at H.264).
+    private func startEncoder(_ key: Key, switching: Bool = false) {
         guard var session = sessions[key], session.started, media != nil else { return }
-        if let old = session.sid { retire(old, stopHost: true) }
+        let old = session.sid
+        if let old, !switching { retire(old, stopHost: true) }
+        if !switching { session.tier.restarted() }
         nextSid += 1
         let sid = "m\(nextSid)"
         session.sender.encoderRestarted()
         session.sid = sid
+        if session.startedAt == nil { session.startedAt = laneClock.elapsed() }
         session.parked = false
+        session.switchingSince = switching ? laneClock.elapsed() : nil
         session.outbox = []
         session.still.cancel()
         session.configKey = nil
         sessions[key] = session
         sids[sid] = key
         enqueue(.send(.encode(tab: session.hostTab, sid: sid, bitrate: session.sender.bitrate, fps: session.params.maxFps,
-                              maxPixels: session.params.maxPixels, stills: session.params.stills == true)))
+                              maxPixels: session.params.maxPixels, stills: session.params.stills == true,
+                              fullColour: session.tier.isFullColour)))
+        // After the new one: a tab without an encoder stops casting.
+        if let old, switching { retire(old, stopHost: true) }
     }
 
     private func restartStarted() async {
@@ -567,6 +617,7 @@ actor BrowserMedia {
             return
         }
         guard session.started, !session.parked, session.send != nil else { return }
+        session.switchingSince = nil
         let now = laneClock.elapsed()
         if record.isStill {
             guard session.params.stills == true else { return }
@@ -579,7 +630,7 @@ actor BrowserMedia {
         // A slow viewer (the host may encode a few frames past a `hold`): the queue holds at most the hold budget plus one
         // frame; past that frames go and a keyframe is due.
         if session.queuedBytes > holdBytes(session) {
-            let actions = session.sender.keyframeRequested(now: now)
+            let actions = session.sender.overflowed(now: now)
             sessions[key] = session
             perform(actions, key)
             return
@@ -598,6 +649,12 @@ actor BrowserMedia {
         retire(sid, stopHost: false)
         sessions[key]?.sid = nil
         guard let token = sessions[key]?.token else { return }
+        // Full colour it can't encode, or no room for a second encoder while switching: this viewer goes on with H.264.
+        if reason != "tabClosed", reason != "unknownTab", let session = sessions[key], session.tier.isFullColour || session.switchingSince != nil {
+            if session.tier.isFullColour { sessions[key]?.tier.encoderFailed() }
+            startEncoder(key)
+            return
+        }
         // The inspector's surface went (closed, its page crashed, destroyed): so did its stream, never parked (#418). Gone
         // without its `inspector.closed` (`unknownTab`): the service ends that inspector too.
         if key.surface == .inspector, let epoch = sessions[key]?.inspectorEpoch {
@@ -643,19 +700,19 @@ actor BrowserMedia {
             var frames: [Frame] = []
             var config: ConfigKey?
             if record.isKeyframe {
-                guard let split = HostMediaCodec.splitParameterSets(record.payload) else {
+                guard let split = HostMediaCodec.splitParameterSets(record.payload, hevc: record.isHEVC) else {
                     dropUndeliverable(key, session, seq: next.seq)
                     continue
                 }
                 payload = split.rest
-                config = ConfigKey(width: record.width, height: record.height, sets: split.sets)
+                config = ConfigKey(codec: record.isHEVC ? .hevc444 : .h264, width: record.width, height: record.height, sets: split.sets)
             }
             guard payload.count <= SimulatorWire.maxFramePayload else {
                 dropUndeliverable(key, session, seq: next.seq)
                 continue
             }
             if let config, config != session.configKey {
-                frames.append(SimulatorLaneMessage.config(codec: .h264, pixelWidth: config.width, pixelHeight: config.height, displayScale: 1,
+                frames.append(SimulatorLaneMessage.config(codec: config.codec, pixelWidth: config.width, pixelHeight: config.height, displayScale: 1,
                                                           orientationDegrees: 0, epoch: session.epoch, parameterSets: config.sets)
                     .frame(streamID: session.streamID))
                 session.configKey = config
@@ -743,8 +800,17 @@ actor BrowserMedia {
             if unacked > 0, session.sender.unackedCount == 0, !actions.isEmpty { session.outbox = [] }
             session.still.dropIfSlow(now: now)
             if rate { actions += session.sender.rateTick(now: now) }
+            let switched = session.tier.update(bitrate: session.sender.bitrate, giveUps: session.sender.giveUps,
+                                               carries: session.sender.carriesFullColour, isMoving: session.sender.isMoving(now: now), now: now)
+            // An encoder that starts but gives nothing would leave the viewer on the last picture.
+            let silent = session.tier.isFullColour && session.switchingSince.map { now - $0 >= Self.switchDeadline } == true
+            if silent { session.tier.encoderFailed() }
             sessions[key] = session
-            perform(actions, key)
+            if switched || silent {
+                startEncoder(key, switching: true)  // the actions were for the old encoder
+            } else {
+                perform(actions, key)
+            }
         }
     }
 

@@ -94,6 +94,57 @@ import Testing
         #expect(recovered.send?.seq == 3 && s.need == .none)
     }
 
+    /// What `BrowserVideoTier` reads (#1528).
+    @Test func countsGiveUpsAndKnowsAMovingPage() {
+        var s = BrowserMediaSender()
+        #expect(!s.isMoving(now: ms(0)))
+        var frame = rec(key: true)
+        frame.content = 1
+        _ = s.admit(frame, generation: 0, now: ms(0))
+        #expect(s.isMoving(now: ms(150)) && !s.isMoving(now: ms(151)))
+        #expect(s.pace(now: ms(400)).isEmpty && s.giveUps == 0)
+        _ = s.pace(now: ms(401))
+        #expect(s.giveUps == 1)
+        _ = s.keyframeRequested(now: ms(800))
+        #expect(s.giveUps == 1, "the viewer's own request is no slow link")
+        #expect(s.overflowed(now: ms(1200)) == [.keyframe] && s.giveUps == 2)
+        // A settled page's pass shows nothing new.
+        _ = s.admit(frame, generation: 0, now: ms(1500))
+        #expect(!s.isMoving(now: ms(1500)))
+    }
+
+    /// #1528: small frames prove nothing; a big one that came quickly does, until one doesn't.
+    @Test func bigFramesProveTheLink() {
+        var s = BrowserMediaSender()
+        var seq: UInt32 = 0
+        var now = 0
+        func send(_ bytes: Int, key: Bool = false, taking latency: Int) {
+            _ = s.admit(rec(key: key, bytes: bytes), generation: 0, now: ms(now))
+            _ = s.ack(seq: seq, now: ms(now + latency))
+            seq += 1
+            now += latency
+        }
+        #expect(!s.carriesFullColour)
+        send(100_000, key: true, taking: 270)  // 3 Mbit/s
+        for _ in 0 ..< 50 { send(500, taking: 5) }
+        #expect(!s.carriesFullColour, "a spinner's frames")
+        send(60_000, taking: 20)
+        #expect(s.carriesFullColour)
+        send(40_000, taking: 300)
+        #expect(!s.carriesFullColour)
+        send(1_000, key: true, taking: 10)
+        #expect(s.carriesFullColour, "a simple page's keyframe is all it has to carry")
+        var far = BrowserMediaSender()
+        for (seq, latency) in [(UInt32(0), 160), (1, 150)] {  // a long way, but a fast one
+            _ = far.admit(rec(key: seq == 0, bytes: seq == 0 ? 100_000 : 500), generation: 0, now: ms(Int(seq) * 200))
+            _ = far.ack(seq: seq, now: ms(Int(seq) * 200 + latency))
+        }
+        #expect(far.carriesFullColour)
+        _ = s.admit(rec(bytes: 200_000), generation: 0, now: ms(now))
+        _ = s.pace(now: ms(now + 401))
+        #expect(!s.carriesFullColour, "given up")
+    }
+
     @Test func abandonBoundaryIsExactly400msKept() {
         var s = BrowserMediaSender()
         _ = s.admit(rec(key: true), generation: 0, now: ms(0))

@@ -6,8 +6,10 @@
 #include <string>
 
 #include "../src/args.h"
+#include "../src/cast_frame.h"
 #include "../src/media_channel.h"
 #include "../src/protocol.h"
+#include "png_fixture.h"
 #include "test_main.h"
 
 using namespace pbh;
@@ -206,6 +208,12 @@ static void TestControlParsing() {
   };
   CHECK(st("true") && st("true")->stills && st("false") && !st("false")->stills && !st("") && !st("1"));
   CHECK(!ParseMediaControl(Req("rate", {{"sid", "m1"}, {"bitrate", "4000000"}, {"fps", "30"}, {"stills", "true"}})));
+  auto codec = [](const char* v) {
+    return ParseMediaControl(Req("encode", {{"tab", "t1"}, {"sid", "m1"}, {"bitrate", "4000000"}, {"fps", "60"}, {"maxPixels", "2073600"}, {"stills", "true"}, {"codec", v}}));
+  };
+  CHECK(codec("hevc444") && codec("hevc444")->full_colour && codec("hevc444")->stills);
+  CHECK(codec("h264") && !codec("h264")->full_colour && !codec("") && !codec("hevc"));
+  CHECK(!ParseMediaControl(Req("rate", {{"sid", "m1"}, {"bitrate", "4000000"}, {"fps", "30"}, {"codec", "hevc444"}})));
   auto e = ParseMediaControl(Req("encode", {{"tab", "t1"}, {"sid", "m1"}, {"bitrate", "4000000"}, {"fps", "60"}, {"maxPixels", "2073600"}}));
   CHECK(e && e->kind == MediaControl::Kind::Encode && e->tab == "t1" && e->max_pixels == 2073600);
   CHECK(!ParseMediaControl(Req("encode", {{"tab", "t1"}, {"sid", "m1"}, {"bitrate", "4000000"}, {"fps", "61"}, {"maxPixels", "2073600"}})));
@@ -501,7 +509,139 @@ static void TestMediaSids() {
   CHECK(ShrunkMediaBudget(64, 64) == kMinMediaPixels && ShrunkMediaBudget(-1, 5) == kMinMediaPixels);
 }
 
+// #1528: a dropping encoder's picture shrinks to what the rate carries, and grows back with it.
+static void TestDropGuard() {
+  constexpr int kFull = 2560 * 1600;
+  DropGuard g;
+  // A drop now and then is nothing.
+  for (int i = 0; i < 60; i++) CHECK(!g.Encoded(i % 3 == 0, 4e6, kFull));
+  CHECK(g.cap() == 0);
+  for (int i = 0; i < 12; i++) g.Encoded(false, 4e6, kFull);
+  for (int i = 0; i < 5; i++) CHECK(!g.Encoded(true, 4e6, kFull));
+  CHECK(g.Encoded(true, 4e6, kFull) && g.cap() == static_cast<int>(4e6 / 2.7));
+  // Still dropping: smaller again, from a fresh window, but never under the least.
+  int cap = g.cap();
+  for (int i = 0; i < 5; i++) CHECK(!g.Encoded(true, 4e6, cap));
+  CHECK(g.Encoded(true, 4e6, cap) && g.cap() == static_cast<int>(cap * 0.7));
+  for (int i = 0; i < 100; i++) g.Encoded(true, 1e5, g.cap());
+  CHECK(g.cap() == DropGuard::kMinPixels);
+  // Up again only at twice the rate it was set at, however much that carries: the size was too much for this page.
+  DropGuard hard;
+  for (int i = 0; i < 6; i++) hard.Encoded(true, 4e6, 1280 * 800);
+  cap = hard.cap();
+  CHECK(cap == static_cast<int>(1280 * 800 * 0.7) && !hard.Rate(3.9e6, 1280 * 800) && !hard.Rate(7.9e6, 1280 * 800) && hard.cap() == cap);
+  CHECK(hard.Rate(8e6, 1280 * 800) && hard.cap() == 0 && !hard.Rate(50e6, 1280 * 800));
+  DropGuard big;
+  for (int i = 0; i < 6; i++) big.Encoded(true, 4e6, kFull);
+  CHECK(big.Rate(8e6, kFull) && big.cap() == static_cast<int>(8e6 / 2.7) && !big.Rate(15e6, kFull) && big.Rate(16e6, kFull) && big.cap() == 0);
+  // At rest it is whole, and stays so over a caret's blinks; dense movement brings the size back at once.
+  DropGuard rest;
+  CHECK(!rest.Rest());
+  for (int i = 0; i < 6; i++) rest.Encoded(true, 4e6, kFull);
+  cap = rest.cap();
+  CHECK(rest.Rest() && rest.cap() == 0 && !rest.Rest() && !rest.Rate(4e6, kFull));
+  for (int i = 0; i < 30; i++) CHECK(!rest.Encoded(i % 12 == 0, 4e6, kFull));
+  CHECK(rest.Encoded(true, 4e6, kFull) && rest.cap() == cap);
+  // A better link meanwhile: nothing left of it.
+  CHECK(rest.Rest() && !rest.Rate(8e6, kFull));
+  for (int i = 0; i < 5; i++) CHECK(!rest.Encoded(true, 8e6, kFull));
+}
+
+static void TestSplitCastMessage() {
+  auto m = SplitCastMessage(R"({"data":"QUJD","metadata":{"timestamp":1.5},"sessionId":7})");
+  CHECK(m && m->base64 == "QUJD" && m->rest == R"({"metadata":{"timestamp":1.5},"sessionId":7})");
+  // Another order, spacing, an escape, nothing after the picture, cut short: the whole JSON is parsed instead.
+  for (std::string_view other : {R"({"sessionId":7,"data":"QUJD"})", R"({ "data":"QUJD","sessionId":7})", R"({"data":"QU\"JD","sessionId":7})",
+                                 R"({"data":"QUJD"})", R"({"data":"","sessionId":7})", R"({"data":"QUJD)", R"({"data":")", R"({"data":"QUJD")", ""}) {
+    CHECK_CTX(!SplitCastMessage(other), std::string(other).c_str());
+  }
+}
+
+static std::vector<uint8_t> Noise(size_t n) {
+  std::mt19937 rng(7);
+  std::vector<uint8_t> v(n);
+  for (uint8_t& b : v) b = static_cast<uint8_t>(rng());
+  return v;
+}
+
+static void TestCastPng() {
+  using pbh_test::MakePng;
+  using pbh_test::PngSpec;
+  constexpr int w = 37, h = 71;  // odd, and over two bands of rows
+  for (int channels : {3, 4}) {
+    std::vector<uint8_t> px = Noise(static_cast<size_t>(w * h * channels));
+    for (std::vector<uint8_t> filters : {std::vector<uint8_t>{0}, {1}, {2}, {2, 0, 1, 2, 2}}) {
+      for (size_t idat : {size_t{1}, size_t{1000}, size_t{1} << 20}) {
+        std::string png = MakePng({w, h, channels, filters, idat}, px);
+        auto info = CastPngInfo(png);
+        CHECK(info && info->width == w && info->height == h && info->channels == channels);
+        // Cropped to even, rows padded: nothing written past a row's pixels.
+        constexpr size_t cw = w - 1, ch = h - 1, stride = cw * 4 + 12;
+        std::vector<uint8_t> out(stride * ch, 9);
+        CHECK(DecodeCastPng(png, cw, ch, out.data(), stride));
+        bool right = true;
+        for (size_t y = 0; y < ch; y++) {
+          for (size_t x = 0; x < cw; x++) {
+            const uint8_t *a = &px[(y * w + x) * static_cast<size_t>(channels)], *b = &out[y * stride + x * 4];
+            right = right && b[0] == a[2] && b[1] == a[1] && b[2] == a[0] && b[3] == 255;
+          }
+          for (size_t i = cw * 4; i < stride; i++) right = right && out[y * stride + i] == 9;
+        }
+        CHECK(right);
+      }
+    }
+  }
+}
+
+static void TestCastPngRefused() {
+  using pbh_test::MakePng;
+  constexpr int w = 40, h = 40;
+  std::vector<uint8_t> px = Noise(w * h * 3), out(w * h * 4);
+  auto decodes = [&](const std::string& png) { return DecodeCastPng(png, w, h, out.data(), w * 4); };
+  const std::string good = MakePng({w, h, 3, {2}, 1000}, px);
+  CHECK(decodes(good));
+  // More than the picture has, a row that does not fit, nothing.
+  CHECK(!DecodeCastPng(good, w + 1, h, out.data(), w * 8) && !DecodeCastPng(good, w, h + 1, out.data(), w * 4));
+  CHECK(!DecodeCastPng(good, w, h, out.data(), w * 4 - 1) && !DecodeCastPng(good, 0, h, out.data(), w * 4) && !DecodeCastPng(good, w, -1, out.data(), w * 4));
+  // Kinds left to ImageIO: Average and Paeth rows, 16 bits, interlaced, a palette or grey.
+  CHECK(!decodes(MakePng({w, h, 3, {2, 3}, 1000}, px)) && !decodes(MakePng({w, h, 3, {4}, 1000}, px)));
+  CHECK(!CastPngInfo(MakePng({w, h, 3, {2}, 1000, 16}, px)) && !CastPngInfo(MakePng({w, h, 3, {2}, 1000, 8, 1}, px)));
+  for (char type : {char{0}, char{3}, char{4}}) {
+    std::string other = good;
+    other[25] = type;
+    CHECK(!CastPngInfo(other) && !decodes(other));
+  }
+  // Sides of 0 or past the limit.
+  for (size_t at : {16u, 20u}) {
+    std::string big = good, none = good;
+    big[at] = 1;
+    none[at + 3] = 0;
+    CHECK(!CastPngInfo(big) && !CastPngInfo(none));
+  }
+  CHECK(!CastPngInfo("") && !CastPngInfo("\xff\xd8\xff") && !decodes(good.substr(0, 8)));
+  // Cut anywhere, or bytes changed anywhere: refused or decoded, never past a buffer (ASan).
+  for (size_t n = 0; n < good.size(); n++) {
+    bool ok = decodes(std::string(good.data(), n));
+    if (n < good.size() / 2) CHECK(!ok);
+  }
+  std::mt19937 rng(3);
+  for (int i = 0; i < 4000; i++) {
+    std::string bad = good;
+    for (int k = 0; k < 3; k++) bad[rng() % bad.size()] = static_cast<char>(rng());
+    decodes(bad);
+  }
+  // Too little picture data for the size it says.
+  std::string tall = good;
+  tall[23] = 41;
+  std::vector<uint8_t> more(w * 41 * 4);
+  CHECK(!DecodeCastPng(tall, w, 41, more.data(), w * 4));
+}
+
 int main() {
+  TestDropGuard();
+  TestSplitCastMessage();
+  TestCastPng();
+  TestCastPngRefused();
   TestCastBudget();
   TestCastBox();
   TestCastSizer();

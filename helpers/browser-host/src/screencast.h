@@ -19,7 +19,8 @@
 // A settled page's lossless picture for one viewer: a PNG at the page's own pixels, showing `content`.
 typedef void (^PBHStillOutput)(NSString *sid, NSData *png, int width, int height, uint32_t content);
 
-// Page.startScreencast (JPEG) -> decoded off the main thread into BGRA IOSurface pixel buffers (newest frame wins
+// Page.startScreencast (JPEG, or PNG while a session is full colour: Chromium's JPEG is 4:2:0 at any quality, #1528)
+// -> decoded off the main thread into BGRA IOSurface pixel buffers (newest frame wins
 // while one decodes) -> fanned out, at most 60 frames a second, to every encoder session (media_session.h): the media
 // sessions of remote viewers (#317, by sid) and the `screencast` op's own run (an internal session named "op", never
 // in the sid table: its frames only count, in `stats` and stop's summary). Acks paced to 60 a second, also for frames
@@ -36,6 +37,7 @@ typedef void (^PBHStillOutput)(NSString *sid, NSData *png, int width, int height
 @property(nonatomic, copy) NSString *label;
 @property(nonatomic) int bitrate;  // the op's bits/s (default 4 Mbit/s)
 @property(nonatomic) int quality;  // JPEG quality asked of Chromium, 1...100 (default 85)
+@property(nonatomic) BOOL lossless;  // the op's frames as PNG (a full-colour session always gets PNG)
 @property(nonatomic) double restartDelay;  // debounce of a size change, s (default 0.15; tests shorten it)
 @property(nonatomic) double settleDelay;   // s after the last change (default pbh::kSettleDelay; tests move it)
 // The colour space of the page's pixels: Chromium casts display pixels as a JPEG without a profile. Main thread; nil block

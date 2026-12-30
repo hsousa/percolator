@@ -82,6 +82,7 @@ for f in "${sources[@]}"; do
   case "$f" in
     *.mm) "${cxx[@]}" -fobjc-arc -fobjc-exceptions -x objective-c++ -c "$f" -o "$o" ;;
     *.m) clang "${common[@]}" -fobjc-arc -x objective-c -c "$f" -o "$o" ;;
+    */cast_frame.cc) "${cxx[@]}" -O3 -c "$f" -o "$o" ;;  # every pixel of every frame: optimised in debug too
     *.cc) "${cxx[@]}" -c "$f" -o "$o" ;;
   esac
   if [ "$rel" = helper.cc ]; then helper_obj="$o"; else host_objs+=("$o"); fi
@@ -96,7 +97,7 @@ plist() { # name executable bundle-id background-key
 rm -rf "$app" "$out/dSYMs"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks"
 frameworks=(-framework AppKit -framework QuartzCore -framework CoreGraphics -framework VideoToolbox -framework CoreMedia
-            -framework CoreVideo -framework ImageIO -framework Security)
+            -framework CoreVideo -framework ImageIO -framework Security -lz)
 clang++ -arch arm64 -mmacosx-version-min=$min -o "$app/Contents/MacOS/$name" "${host_objs[@]}" "$wrapper" \
   "${frameworks[@]}" -Wl,-ObjC
 # Background only: never activated, never frontmost (main.mm).

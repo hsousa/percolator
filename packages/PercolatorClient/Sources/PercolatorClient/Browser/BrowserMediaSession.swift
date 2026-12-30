@@ -315,7 +315,7 @@ public final class BrowserMediaSession {
 
     private func attachOnce(_ id: Int) async -> Outcome {
         guard let source = provider() else { return .retry(streamed: false) }
-        let params = BrowserMediaAttachParams(tabID: key.tab, maxPixels: maxPixels, maxFps: maxFps, codecs: [.h264], surface: key.wireSurface,
+        let params = BrowserMediaAttachParams(tabID: key.tab, maxPixels: maxPixels, maxFps: maxFps, codecs: [.hevc444, .h264], surface: key.wireSurface,
                                               stills: true)
         attachSentOn = source
         attachSeq += 1

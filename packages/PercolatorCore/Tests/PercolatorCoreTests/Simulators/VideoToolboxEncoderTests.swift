@@ -489,7 +489,7 @@ enum RoundTrip {
             status = CMVideoFormatDescriptionCreateFromH264ParameterSets(
                 allocator: nil, parameterSetCount: sets.count, parameterSetPointers: pointers, parameterSetSizes: sizes,
                 nalUnitHeaderLength: 4, formatDescriptionOut: &format)
-        case .hevc:
+        case .hevc, .hevc444:
             status = CMVideoFormatDescriptionCreateFromHEVCParameterSets(
                 allocator: nil, parameterSetCount: sets.count, parameterSetPointers: pointers, parameterSetSizes: sizes,
                 nalUnitHeaderLength: 4, extensions: nil, formatDescriptionOut: &format)

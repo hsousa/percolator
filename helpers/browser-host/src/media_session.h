@@ -21,10 +21,13 @@ typedef void (^PBHMediaOutput)(NSString *sid, NSData *avcc, PBHFrameInfo info);
                   maxPixels:(int)maxPixels
                      output:(PBHMediaOutput)output;
 @property(nonatomic, readonly, copy) NSString *sid;
-// A change restarts the encoder at the new size with a keyframe (PBHEncoder.maxPixels).
+// A change restarts the encoder at the new size with a keyframe (PBHEncoder.maxPixels). H.264 is encoded smaller than this
+// while the encoder drops frames at its size (pbh::DropGuard, #1528).
 @property(nonatomic) int maxPixels;
 @property(nonatomic, readonly) int bitrate, fps;
 @property(nonatomic, readonly) BOOL ltrEnabled;
+// HEVC 4:4:4 (encoder.h fullColour): set before the first frame.
+@property(nonatomic) BOOL fullColour;
 // Held (the daemon's viewer is backed up): frames are not encoded, the newest one is remembered as `dirty`.
 @property(nonatomic) BOOL held;
 // A frame was skipped while held: on release the caller re-encodes the latest frame (PBHScreencast encodeLatestFor:).
@@ -44,6 +47,10 @@ typedef void (^PBHMediaOutput)(NSString *sid, NSData *avcc, PBHFrameInfo info);
 // stays the viewer's).
 @property(nonatomic) int passesLeft;
 @property(nonatomic) BOOL settling;
+// The page settled: encoded whole again if drops had shrunk it.
+- (void)rest;
+// The next frame starts over at another size, which takes the lossless still off the viewer's screen.
+@property(nonatomic, readonly) BOOL resized;
 // This viewer takes lossless stills; `stillContent` = the last one it was given (0 = none).
 @property(nonatomic) BOOL stills;
 @property(nonatomic) uint32_t stillContent;
@@ -56,7 +63,7 @@ typedef void (^PBHMediaOutput)(NSString *sid, NSData *avcc, PBHFrameInfo info);
 - (void)invalidate;
 // Frames in flight still come out (queued on main ahead of anything the caller queues next), then silent.
 - (void)finish;
-// Called once (main queue, later turn) when the encoder failed kPBHMaxEncoderStartFailures starts in a row: the caller
+// Called once (main queue, later turn) when the encoder failed kPBHMaxEncoderStartFailures starts in a row (fullColour: one): the caller
 // ends the session (ended `encoderFailed`). Never after invalidate.
 @property(nonatomic, copy) void (^onFailed)(void);
 // Live instances (stats `media_sessions`; a leak shows as a count that never drops).

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "args.h"
+#include "cast_frame.h"
 #include "media_channel.h"
 
 static double cpuSeconds() {
@@ -103,7 +104,7 @@ struct Tally {
 @implementation PBHScreencast {
   id<PBHCastChannel> dt_;
   dispatch_queue_t queue_;
-  // Decode queue only.
+  // Decode queue, two frames at once: under @synchronized(self).
   CVPixelBufferPoolRef pool_;
   int poolW_, poolH_;
   CGColorSpaceRef space_, drawSpace_;  // the page's, and the one frames are drawn in (equal = pixels copied as they are)
@@ -112,7 +113,8 @@ struct Tally {
   NSSize px_;
   int maxW_, maxH_;  // the live cast box
   CFTimeInterval lastAck_;
-  BOOL decoding_;
+  int decoding_;  // frames being decoded, at most kDecodes
+  uint64_t submitted_, delivered_;  // a frame that comes out after a newer one is dropped
   NSData *pending_;
   CVPixelBufferRef frame_;
   CFTimeInterval lastEncode_;
@@ -125,6 +127,7 @@ struct Tally {
   std::pair<int, int> opBox_;  // {0,0}: the op is not running
   BOOL pageResized_;           // a restart is due for the page size even if the box stays
   int jpegW_, jpegH_, frameW_, frameH_;
+  BOOL png_;                    // the running cast's format
   uint64_t restartGen_;
   // Bumped on every start and stop: a decode begun under another cast is dropped.
   uint64_t castGen_;
@@ -182,7 +185,8 @@ static std::atomic<NSInteger> gLiveCasts{0};
   if ((self = [super init])) {
     gLiveCasts++;
     dt_ = devtools;
-    queue_ = dispatch_queue_create("dev.percolator.browser-host.screencast", DISPATCH_QUEUE_SERIAL);
+    queue_ = dispatch_queue_create("dev.percolator.browser-host.screencast",
+                                   dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_CONCURRENT, QOS_CLASS_USER_INTERACTIVE, 0));
     _bitrate = 4000000;
     _quality = 85;
     _label = @"cast";
@@ -219,14 +223,23 @@ static std::atomic<NSInteger> gLiveCasts{0};
   mh = std::clamp(mh, 1, 4096);
   PBHLogNS(@"cast %@ start page %.0fx%.0f px, limit %dx%d -> maxWidth %d maxHeight %d", self.label, w, h, maxW_, maxH_, mw,
            mh);
+  png_ = [self wantsLossless];
   [dt_ send:@"Page.startScreencast"
       params:@{
-        @"format" : @"jpeg",
+        @"format" : png_ ? @"png" : @"jpeg",
         @"quality" : @(std::clamp(self.quality, 1, 100)),
         @"maxWidth" : @(mw),
         @"maxHeight" : @(mh),
         @"everyNthFrame" : @1
       }];
+}
+
+- (BOOL)wantsLossless {
+  if (cur_ && _lossless) return YES;
+  for (PBHMediaSession *s in sessions_.allValues) {
+    if (s.fullColour) return YES;
+  }
+  return NO;
 }
 
 #pragma mark Cast size
@@ -263,7 +276,7 @@ static std::atomic<NSInteger> gLiveCasts{0};
       }
       break;
     case pbh::CastSizer::Act::None:
-      if (restartSame && _casting) [self restartAt:sizer_.live()];
+      if (_casting && (restartSame || png_ != [self wantsLossless])) [self restartAt:sizer_.live()];
       break;
   }
 }
@@ -455,12 +468,21 @@ static std::atomic<NSInteger> gLiveCasts{0};
 - (void)encodeLatest:(PBHMediaSession *)s {
   BOOL fresh = s.recoveryAsked || s.lastContent != content_;
   if (fresh) s.settling = NO;
-  [s encode:frame_ content:content_];
+  [self encodeSame:s];
   if (fresh) {
     [self settle:s];
   } else if (s.passesLeft > 0) {
     [self scheduleSettle];
   }
+}
+
+// The picture on screen once more. At another size the viewer loses its still: it gets a new one.
+- (void)encodeSame:(PBHMediaSession *)s {
+  BOOL again = s.resized && !s.held && s.stillContent == content_;
+  [s encode:frame_ content:content_];
+  if (!again) return;
+  s.stillContent = 0;
+  [self scheduleStill];
 }
 
 #pragma mark Settled page
@@ -504,8 +526,9 @@ static std::atomic<NSInteger> gLiveCasts{0};
       continue;
     }
     s.passesLeft--;
+    [s rest];
     s.settling = YES;
-    [s encode:frame_ content:content_];
+    [self encodeSame:s];
     if (s.passesLeft > 0) more = YES;
   }
   if (more) [self scheduleSettleIn:pbh::kSettlePassInterval];
@@ -610,15 +633,34 @@ static std::atomic<NSInteger> gLiveCasts{0};
   [self submit:raw];
 }
 
-// Decodes off the main thread (every page runs on it); while one frame decodes, later ones replace each other: the
+// Two at once: one alone (13 ms at 2560x1600) holds a dense page under 60 frames a second and makes each wait for the last.
+static const int kDecodes = 2;
+
+// The picture and the rest of a Page.screencastFrame's params.
+static NSData *PictureOf(NSData *raw, NSDictionary **rest) {
+  if (auto m = pbh::SplitCastMessage(std::string_view(static_cast<const char *>(raw.bytes), raw.length))) {
+    NSData *b64 = [NSData dataWithBytesNoCopy:const_cast<char *>(m->base64.data()) length:m->base64.size() freeWhenDone:NO];
+    if (NSData *picture = [[NSData alloc] initWithBase64EncodedData:b64 options:0]) {
+      id d = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:m->rest.data() length:m->rest.size()] options:0 error:nil];
+      *rest = [d isKindOfClass:NSDictionary.class] ? d : nil;
+      return picture;
+    }
+  }
+  id d = [NSJSONSerialization JSONObjectWithData:raw options:0 error:nil];
+  *rest = [d isKindOfClass:NSDictionary.class] ? d : nil;
+  NSString *b64 = [(*rest)[@"data"] isKindOfClass:NSString.class] ? (*rest)[@"data"] : nil;
+  return b64 ? [[NSData alloc] initWithBase64EncodedString:b64 options:0] : nil;
+}
+
+// Decodes off the main thread (every page runs on it); while kDecodes frames decode, later ones replace each other: the
 // newest wins.
 - (void)submit:(NSData *)raw {
-  if (decoding_) {
+  if (decoding_ >= kDecodes) {
     pending_ = raw;
     return;
   }
-  decoding_ = YES;
-  uint64_t gen = castGen_;
+  decoding_++;
+  uint64_t gen = castGen_, n = ++submitted_;
   __weak PBHScreencast *weak = self;
   CGColorSpaceRef space = _pageColorSpace ? CGColorSpaceRetain(_pageColorSpace()) : NULL;
   CVPixelBufferRef last = frame_ ? CVPixelBufferRetain(frame_) : NULL;
@@ -629,35 +671,35 @@ static std::atomic<NSInteger> gLiveCasts{0};
       CVPixelBufferRelease(last);
       return;
     }
-    NSDictionary *params = [NSJSONSerialization JSONObjectWithData:raw options:0 error:nil];
-    if (![params isKindOfClass:NSDictionary.class]) params = nil;
-    NSString *b64 = [params[@"data"] isKindOfClass:NSString.class] ? params[@"data"] : nil;
-    NSData *jpeg = b64 ? [[NSData alloc] initWithBase64EncodedString:b64 options:0] : nil;
+    CFTimeInterval t0 = CACurrentMediaTime();
+    NSDictionary *params = nil;
+    NSData *picture = PictureOf(raw, &params);
     NSDictionary *meta = [params[@"metadata"] isKindOfClass:NSDictionary.class] ? params[@"metadata"] : nil;
     double stamp = [meta[@"timestamp"] isKindOfClass:NSNumber.class] ? [meta[@"timestamp"] doubleValue] : 0;
-    CFTimeInterval t0 = CACurrentMediaTime();
     int jw = 0, jh = 0;
-    CVPixelBufferRef pb = jpeg.length ? [s decode:jpeg space:space width:&jw height:&jh] : NULL;
+    CVPixelBufferRef pb = picture.length ? [s decode:picture space:space width:&jw height:&jh] : NULL;
     BOOL same = pb && last && SamePixels(pb, last);
     CGColorSpaceRelease(space);
-    CVPixelBufferRelease(last);
     double took = (CACurrentMediaTime() - t0) * 1000;
     double lag = stamp > 0 ? (NSDate.date.timeIntervalSince1970 - stamp) * 1000 : -1;
-    NSUInteger bytes = jpeg.length;
+    NSUInteger bytes = picture.length;
     dispatch_async(dispatch_get_main_queue(), ^{
-      s->decoding_ = NO;
+      s->decoding_--;
       // Only for the cast it was begun under.
       if (s->_casting && s->castGen_ == gen) {
-        if (pb) {
+        if (pb && n > s->delivered_) {
+          s->delivered_ = n;
           s->jpegW_ = jw;
           s->jpegH_ = jh;
-          [s decoded:pb same:same ms:took lag:lag bytes:bytes];
-        } else {
+          // Compared with `last`: another frame shown meanwhile makes it a change.
+          [s decoded:pb same:same && last == s->frame_ ms:took lag:lag bytes:bytes];
+        } else if (!pb) {
           s->sec_.decodeErrors++;
           if (s->cur_) s->cur_->run.decodeErrors++;
         }
       }
       if (pb) CVPixelBufferRelease(pb);
+      if (last) CVPixelBufferRelease(last);
       NSData *next = s->pending_;
       s->pending_ = nil;
       if (next && s->_casting) [s submit:next];
@@ -683,67 +725,98 @@ static std::atomic<NSInteger> gLiveCasts{0};
   drawSpace_ = draw;
 }
 
-// Decode queue: the JPEG as a BGRA IOSurface-backed pixel buffer marked with its colours (useSpace:). An odd width
-// or height is cropped to even (the right column / bottom row), so the encoder never has to resample for 4:2:0.
-- (CVPixelBufferRef)decode:(NSData *)jpeg space:(CGColorSpaceRef)space width:(int *)jw height:(int *)jh CF_RETURNS_RETAINED {
-  CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)jpeg, NULL);
+static CGImageRef ImageOf(NSData *picture) CF_RETURNS_RETAINED {
+  CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)picture, NULL);
   if (!src) return NULL;
   CGImageRef img = CGImageSourceCreateImageAtIndex(
       src, 0, (__bridge CFDictionaryRef) @{(__bridge NSString *)kCGImageSourceShouldCacheImmediately : @YES});
   CFRelease(src);
-  if (!img) return NULL;
-  // The JPEG has no profile and ImageIO calls it sRGB; the pixels are the display's.
-  [self useSpace:space];
-  if (CGImageRef own = CGImageCreateCopyWithColorSpace(img, space_)) {
-    CGImageRelease(img);
-    img = own;
+  return img;
+}
+
+// Decode queue: the picture as a BGRA IOSurface-backed pixel buffer marked with its colours (useSpace:). An odd width
+// or height is cropped to even (the right column / bottom row), so the encoder never has to resample for 4:2:0.
+- (CVPixelBufferRef)decode:(NSData *)picture space:(CGColorSpaceRef)space width:(int *)jw height:(int *)jh CF_RETURNS_RETAINED {
+  std::string_view data(static_cast<const char *>(picture.bytes), picture.length);
+  CGImageRef img = NULL;
+  std::optional<pbh::CastPng> png = pbh::CastPngInfo(data);
+  if (png) {
+    *jw = png->width;
+    *jh = png->height;
+  } else {
+    if (!(img = ImageOf(picture))) return NULL;
+    *jw = (int)CGImageGetWidth(img);
+    *jh = (int)CGImageGetHeight(img);
   }
-  int iw = (int)CGImageGetWidth(img), ih = (int)CGImageGetHeight(img);
-  int w = iw & ~1, h = ih & ~1;
-  *jw = iw;
-  *jh = ih;
-  if (w < 2 || h < 2) {
-    CGImageRelease(img);
-    return NULL;
-  }
-  if (!pool_ || poolW_ != w || poolH_ != h) {
-    if (pool_) CVPixelBufferPoolRelease(pool_);
-    pool_ = NULL;
-    NSDictionary *attrs = @{
-      (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
-      (__bridge NSString *)kCVPixelBufferWidthKey : @(w),
-      (__bridge NSString *)kCVPixelBufferHeightKey : @(h),
-      (__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey : @{}
-    };
-    CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)attrs, &pool_);
-    poolW_ = w;
-    poolH_ = h;
-  }
-  CVPixelBufferRef pb = NULL;
-  if (!pool_ || CVPixelBufferPoolCreatePixelBuffer(NULL, pool_, &pb) != kCVReturnSuccess) {
+  int w = *jw & ~1, h = *jh & ~1;
+  BOOL p3 = NO, asIs = NO;
+  CGColorSpaceRef page = NULL, draw = NULL;
+  CVPixelBufferRef pb = w >= 2 && h >= 2 ? [self bufferWidth:w height:h space:space page:&page draw:&draw p3:&p3] : NULL;
+  if (!pb) {
     CGImageRelease(img);
     return NULL;
   }
+  asIs = CFEqual(page, draw);
   CVPixelBufferLockBaseAddress(pb, 0);
-  CGColorSpaceRef cs = drawSpace_;
-  CGContextRef ctx = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(pb), (size_t)w, (size_t)h, 8, CVPixelBufferGetBytesPerRow(pb), cs,
-                                           (CGBitmapInfo)kCGImageAlphaNoneSkipFirst | (CGBitmapInfo)kCGBitmapByteOrder32Little);
-  if (ctx) {
-    CGContextSetBlendMode(ctx, kCGBlendModeCopy);
-    // Top-left aligned (context origin is bottom-left): the extra bottom row and right column fall outside.
-    CGContextDrawImage(ctx, CGRectMake(0, h - ih, iw, ih), img);
-    CGContextRelease(ctx);
+  uint8_t *to = static_cast<uint8_t *>(CVPixelBufferGetBaseAddress(pb));
+  size_t stride = CVPixelBufferGetBytesPerRow(pb);
+  BOOL done = png && asIs && pbh::DecodeCastPng(data, w, h, to, stride);
+  if (!done && !img) img = ImageOf(picture);
+  if (!done && img) {
+    // The picture has no profile and ImageIO calls it sRGB; the pixels are the display's.
+    if (CGImageRef own = CGImageCreateCopyWithColorSpace(img, page)) {
+      CGImageRelease(img);
+      img = own;
+    }
+    CGContextRef ctx = CGBitmapContextCreate(to, (size_t)w, (size_t)h, 8, stride, draw,
+                                             (CGBitmapInfo)kCGImageAlphaNoneSkipFirst | (CGBitmapInfo)kCGBitmapByteOrder32Little);
+    if (ctx) {
+      CGContextSetBlendMode(ctx, kCGBlendModeCopy);
+      // Top-left aligned (context origin is bottom-left): the extra bottom row and right column fall outside.
+      CGContextDrawImage(ctx, CGRectMake(0, h - *jh, *jw, *jh), img);
+      CGContextRelease(ctx);
+      done = YES;
+    }
   }
   CVPixelBufferUnlockBaseAddress(pb, 0);
   CGImageRelease(img);
-  if (!ctx) {
+  CGColorSpaceRelease(page);
+  CGColorSpaceRelease(draw);
+  if (!done) {
     CVPixelBufferRelease(pb);
     return NULL;
   }
   CVBufferSetAttachment(pb, kCVImageBufferColorPrimariesKey,
-                        p3_ ? kCVImageBufferColorPrimaries_P3_D65 : kCVImageBufferColorPrimaries_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
+                        p3 ? kCVImageBufferColorPrimaries_P3_D65 : kCVImageBufferColorPrimaries_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
   CVBufferSetAttachment(pb, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_sRGB, kCVAttachmentMode_ShouldPropagate);
   return pb;
+}
+
+// A buffer from the pool, and (retained) the colours `space` means.
+- (CVPixelBufferRef)bufferWidth:(int)w height:(int)h space:(CGColorSpaceRef)space page:(CGColorSpaceRef *)page
+                           draw:(CGColorSpaceRef *)draw p3:(BOOL *)p3 CF_RETURNS_RETAINED {
+  @synchronized(self) {
+    if (!pool_ || poolW_ != w || poolH_ != h) {
+      if (pool_) CVPixelBufferPoolRelease(pool_);
+      pool_ = NULL;
+      NSDictionary *attrs = @{
+        (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
+        (__bridge NSString *)kCVPixelBufferWidthKey : @(w),
+        (__bridge NSString *)kCVPixelBufferHeightKey : @(h),
+        (__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey : @{}
+      };
+      CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)attrs, &pool_);
+      poolW_ = w;
+      poolH_ = h;
+    }
+    CVPixelBufferRef pb = NULL;
+    if (!pool_ || CVPixelBufferPoolCreatePixelBuffer(NULL, pool_, &pb) != kCVReturnSuccess) return NULL;
+    [self useSpace:space];
+    *page = CGColorSpaceRetain(space_);
+    *draw = CGColorSpaceRetain(drawSpace_);
+    *p3 = p3_;
+    return pb;
+  }
 }
 
 - (void)decoded:(CVPixelBufferRef)pb same:(BOOL)same ms:(double)ms lag:(double)lag bytes:(NSUInteger)bytes {

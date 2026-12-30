@@ -57,6 +57,15 @@ struct BrowserMediaSender: Sendable {
         let token: UInt64
     }
 
+    /// How the newest big frame got through: what the rate can't tell, as it climbs on small frames over any link.
+    private struct Proof: Sendable {
+        let bytes: Int
+        /// nil = given up.
+        let latency: Duration?
+    }
+
+    /// Under the host's still delay (`StillPacer::kStillDelay`): a page about to get its still is not moving.
+    private static let movingWithin: Duration = .milliseconds(150)
     /// Window of deliveries the link-bandwidth estimate sums.
     private static let linkWindow: Duration = .seconds(1)
 
@@ -75,16 +84,30 @@ struct BrowserMediaSender: Sendable {
     private var lastTick: Duration?
     private var lastSentBitrate: Int
     private var lastContent: UInt32?
+    /// Times frames were given up because the viewer didn't get them in time.
+    private(set) var giveUps = 0
+    /// When the last frame showing something new was admitted.
+    private var lastChange: Duration?
+    private var proof: Proof?
 
-    init(limits: Limits = Limits()) {
+    init(limits: Limits = Limits(), bitrate start: Int? = nil) {
         self.limits = limits
-        bitrate = limits.startBitrate
-        lastSentBitrate = limits.startBitrate
+        bitrate = min(limits.maxBitrate, max(limits.minBitrate, start ?? limits.startBitrate))
+        lastSentBitrate = bitrate
     }
 
     var unackedBytes: Int { unacked.reduce(0) { $0 + $1.bytes } }
     var unackedCount: Int { unacked.count }
     private var holdBytes: Int { Int(Double(bitrate) / 8 * Self.seconds(limits.holdWindow)) }
+
+    func isMoving(now: Duration) -> Bool { lastChange.map { now - $0 <= Self.movingWithin } ?? false }
+
+    /// A full-colour keyframe (up to twice the bytes of the H.264 one seen) would arrive well before `abandonAfter`.
+    var carriesFullColour: Bool {
+        guard let latency = proof?.latency else { return false }
+        let floor = min(latency, samples.map(\.latency).min() ?? .zero)
+        return floor + (latency - floor) * 2 <= limits.abandonAfter * 3 / 4
+    }
 
     mutating func setNextSequenceForTesting(_ n: UInt64) { nextN = n }
 
@@ -107,6 +130,7 @@ struct BrowserMediaSender: Sendable {
         if record.ltr != 0 { ltrs.append(Token(n: n, token: record.ltr)) }
         let repeats = record.content != nil && record.content == lastContent
         lastContent = record.content
+        if !repeats { lastChange = now }
         let measures = !repeats && !linkShared && !unacked.contains(where: \.repeats)
         unacked.append(Pending(n: n, bytes: record.payload.count, sentAt: now, keyframe: record.isKeyframe, repeats: repeats, measures: measures))
         let actions = holdAction().map { [$0] } ?? []
@@ -121,6 +145,9 @@ struct BrowserMediaSender: Sendable {
         // A receipt before the send (clock skew, reordering) counts as zero latency, never a negative floor.
         if done.measures { samples.append(Sample(at: now, latency: max(.zero, now - done.sentAt), bytes: done.bytes)) }
         samples.removeAll { now - $0.at > limits.minLatencyWindow }
+        if done.measures, done.keyframe || proof.map({ done.bytes * 2 >= $0.bytes }) ?? false {
+            proof = Proof(bytes: done.bytes, latency: max(.zero, now - done.sentAt))
+        }
         var actions: [Action] = []
         // Tokens of frames before the first unacked one: that frame and every earlier one reached the viewer.
         let boundary = unacked.first?.n ?? nextN
@@ -134,10 +161,12 @@ struct BrowserMediaSender: Sendable {
     /// Every 100 ms: abandon and recovery re-requests.
     mutating func pace(now: Duration) -> [Action] {
         if let oldest = unacked.first, now - oldest.sentAt > limits.abandonAfter {
+            giveUps += 1
             var actions: [Action] = []
             let gap = oldest.n
             // An older keyframe's ack must not make a refresh stand in for a newer keyframe lost with the gap.
             let pendingKey = unacked.contains(where: \.keyframe)
+            proof = Proof(bytes: unacked.map(\.bytes).max() ?? 0, latency: nil)
             unacked.removeAll()
             ltrs.removeAll { $0.n >= gap }
             bitrate = max(limits.minBitrate, Int((Double(bitrate) * 0.6).rounded()))
@@ -178,6 +207,12 @@ struct BrowserMediaSender: Sendable {
         bitrate = min(limits.maxBitrate, max(limits.minBitrate, Int((Double(bitrate) * factor).rounded())))
         // A new rate moves the hold budget: re-evaluate against the unacked bytes.
         return [rateAction(), holdAction()].compactMap { $0 }
+    }
+
+    /// The caller dropped a frame because too much already waits for this viewer.
+    mutating func overflowed(now: Duration) -> [Action] {
+        giveUps += 1
+        return keyframeRequested(now: now)
     }
 
     /// The viewer asked for a keyframe (lane keyframeRequest; the client rate-limits, this coalesces per recoveryRetry).

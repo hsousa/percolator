@@ -1,0 +1,1 @@
+NEW: Pages from another Mac stay sharp in full color while they move, on a good connection. (#1528)

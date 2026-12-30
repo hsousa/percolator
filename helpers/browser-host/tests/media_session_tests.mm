@@ -9,6 +9,7 @@
 #import <ImageIO/ImageIO.h>
 #import <VideoToolbox/VideoToolbox.h>
 
+#include <algorithm>
 #include <functional>
 #include <string>
 #include <vector>
@@ -16,6 +17,7 @@
 #import "../src/media_session.h"
 #import "../src/screencast.h"
 #include "../src/media_channel.h"
+#include "png_fixture.h"
 #include "test_main.h"
 
 extern "C" void PBHLogNS(NSString *fmt, ...) {
@@ -244,6 +246,16 @@ void TestEncoderFailure() {
     [t invalidate];
     Spin(0.1);
     CHECK(tFailed == 0);
+    // Full colour gives up at the first failed start (#1528).
+    PBHMediaSession *u = [[PBHMediaSession alloc] initWithSid:@"h" bitrate:2000000 fps:60 maxPixels:0 output:c.Block()];
+    u.fullColour = YES;
+    __block int uFailed = 0;
+    u.onFailed = ^{
+      uFailed++;
+    };
+    [u encode:tiny];
+    Spin(0.1);
+    CHECK(uFailed == 1);
     CVPixelBufferRelease(tiny);
     CVPixelBufferRelease(good);
   }
@@ -669,6 +681,19 @@ void TestStills() {
   [ch answer:YES json:PngJson(1280, 800)];
   Spin(2, [&] { return shots.size() == 2; });
   CHECK(shots.size() == 2 && shots[1].sid == "b" && shots[1].content == 5);
+  // The same picture at another size takes the still off the viewer's screen: it gets it again, once; a keyframe alone doesn't.
+  [b requestKeyframe];
+  [cast encodeLatestFor:@"b"];
+  Spin(0.4);
+  CHECK([ch count:kShot] == 5);
+  b.maxPixels = 160 * 100;
+  [b requestKeyframe];
+  [cast encodeLatestFor:@"b"];
+  Spin(2, [&] { return [ch count:kShot] == 6; });
+  [ch answer:YES json:PngJson(1280, 800)];
+  Spin(2, [&] { return shots.size() == 3; });
+  Spin(0.4);
+  CHECK(shots.size() == 3 && shots[2].content == 5 && [ch count:kShot] == 6);
   [cast stopAll];
 }
 
@@ -746,6 +771,221 @@ void TestColour() {
   for (CGColorSpaceRef used : spaces) CGColorSpaceRelease(used);
 }
 
+using Frames = std::vector<std::pair<NSData *, PBHFrameInfo>>;
+
+// `count` frames from out[0], a keyframe with its parameter sets in front, through one decoder: how far the last one's columns
+// (one pixel wide: red, blue, red, blue) are from their colours.
+int ColumnsOff(const Frames &out, size_t count, bool full) {
+  size_t want = full ? 3 : 2, at = 0;
+  const uint8_t *bytes = (const uint8_t *)out[0].first.bytes;
+  const uint8_t *sets[3];
+  size_t sizes[3];
+  for (size_t i = 0; i < want; i++) {
+    sizes[i] = (size_t)bytes[at] << 24 | (size_t)bytes[at + 1] << 16 | (size_t)bytes[at + 2] << 8 | bytes[at + 3];
+    sets[i] = bytes + at + 4;
+    at += 4 + sizes[i];
+  }
+  CMVideoFormatDescriptionRef fmt = NULL;
+  OSStatus made = full ? CMVideoFormatDescriptionCreateFromHEVCParameterSets(NULL, want, sets, sizes, 4, NULL, &fmt)
+                       : CMVideoFormatDescriptionCreateFromH264ParameterSets(NULL, want, sets, sizes, 4, &fmt);
+  CHECK(made == noErr);
+  if (made != noErr) return 255;
+  VTDecompressionSessionRef dec = NULL;
+  VTDecompressionSessionCreate(NULL, fmt, NULL,
+                               (__bridge CFDictionaryRef) @{(__bridge NSString *)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA)},
+                               NULL, &dec);
+  __block int decoded = 0, off = 0;
+  for (size_t i = 0; i < count; i++) {
+    size_t skip = i == 0 ? at : 0, n = out[i].first.length - skip;
+    CMBlockBufferRef block = NULL;
+    CMBlockBufferCreateWithMemoryBlock(NULL, NULL, n, NULL, NULL, 0, n, kCMBlockBufferAssureMemoryNowFlag, &block);
+    CMBlockBufferReplaceDataBytes((const uint8_t *)out[i].first.bytes + skip, block, 0, n);
+    CMSampleBufferRef sample = NULL;
+    CMSampleBufferCreateReady(NULL, block, fmt, 1, 0, NULL, 0, NULL, &sample);
+    VTDecompressionSessionDecodeFrameWithOutputHandler(dec, sample, 0, NULL, ^(OSStatus st, VTDecodeInfoFlags, CVImageBufferRef img, CMTime, CMTime) {
+      if (st != noErr || !img) return;
+      decoded++;
+      off = 0;
+      CVPixelBufferLockBaseAddress(img, kCVPixelBufferLock_ReadOnly);
+      const uint8_t *q = (const uint8_t *)CVPixelBufferGetBaseAddress(img) + 100 * CVPixelBufferGetBytesPerRow(img) + 100 * 4;
+      for (int x = 0; x < 8; x++) off = std::max(off, 255 - q[x * 4 + (x % 2 ? 0 : 2)]);
+      CVPixelBufferUnlockBaseAddress(img, kCVPixelBufferLock_ReadOnly);
+    });
+    VTDecompressionSessionWaitForAsynchronousFrames(dec);
+    CFRelease(sample);
+    CFRelease(block);
+  }
+  CHECK(decoded == (int)count);
+  VTDecompressionSessionInvalidate(dec);
+  CFRelease(dec);
+  CFRelease(fmt);
+  return off;
+}
+
+// HEVC 4:4:4 (#1528): thin coloured lines keep their colour, which 4:2:0 averages away; a refresh is a keyframe (no LTR);
+// settled passes and P frames decode after the keyframe.
+void TestFullColour() {
+  CHECK(PBHEncoderWarmUp() >= 0);
+  int worst[2] = {0, 0};
+  for (int full = 0; full < 2; full++) {
+    Frames out;
+    auto *sink = &out;
+    PBHMediaSession *s = [[PBHMediaSession alloc] initWithSid:@"f" bitrate:16000000 fps:60 maxPixels:0
+                                                       output:^(NSString *, NSData *avcc, PBHFrameInfo info) {
+                                                         sink->push_back({avcc, info});
+                                                       }];
+    s.fullColour = full == 1;
+    // Columns one pixel wide: red, blue, red, blue.
+    CVPixelBufferRef pb = MakeBuffer(320, 200, 0);
+    CVPixelBufferLockBaseAddress(pb, 0);
+    for (size_t y = 0; y < 200; y++) {
+      uint8_t *row = (uint8_t *)CVPixelBufferGetBaseAddress(pb) + y * CVPixelBufferGetBytesPerRow(pb);
+      for (size_t x = 0; x < 320; x++) row[x * 4 + (x % 2 ? 0 : 2)] = 255;
+    }
+    CVPixelBufferUnlockBaseAddress(pb, 0);
+    [s encode:pb content:1];
+    Spin(3, [&] { return out.size() >= 1; });
+    s.settling = YES;
+    [s encode:pb content:1];
+    Spin(3, [&] { return out.size() >= 2; });
+    [s requestRefresh];
+    [s encode:pb content:1];
+    Spin(3, [&] { return out.size() >= 3; });
+    CHECK(out.size() == 3);
+    if (out.size() != 3) return;
+    CHECK(out[0].second.keyframe && !out[1].second.keyframe && out[2].second.keyframe);
+    for (auto &[data, info] : out) CHECK((bool)info.hevc == (full == 1) && info.content == 1 && info.width == 320 && info.height == 200);
+    if (full) CHECK(!s.ltrEnabled && out[0].second.ltr == 0 && out[1].second.ltr == 0);
+    worst[full] = ColumnsOff(out, 2, full);
+    CVPixelBufferRelease(pb);
+    [s invalidate];
+  }
+  CHECK_CTX(worst[1] <= 25 && worst[0] >= 80, ([NSString stringWithFormat:@"off by %d in 4:2:0, %d in 4:4:4", worst[0], worst[1]].UTF8String));
+}
+
+// A Page.screencastFrame with a PNG of `rgb`.
+NSData *PngFrame(int w, int h, const std::vector<uint8_t> &rgb, int sessionId) {
+  std::string png = pbh_test::MakePng({w, h, 3, {2}, 4096}, rgb);
+  NSString *b64 = [[NSData dataWithBytes:png.data() length:png.size()] base64EncodedStringWithOptions:0];
+  return [[NSString stringWithFormat:@"{\"data\":\"%@\",\"metadata\":{\"timestamp\":0},\"sessionId\":%d}", b64, sessionId]
+      dataUsingEncoding:NSUTF8StringEncoding];
+}
+
+// Chromium's JPEG is 4:2:0 at every quality (#1528): the cast is PNG while, and only while, a session or the op needs true
+// colours, and those reach the 4:4:4 stream.
+void TestLosslessCast() {
+  FakeChannel *ch = [FakeChannel new];
+  PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:ch];
+  cast.settleDelay = 60;
+  Collector c;
+  NSSize page = NSMakeSize(320, 200);
+  auto format = [&] { return std::string([[ch last:@"Page.startScreencast"][@"format"] UTF8String]); };
+  [cast addSession:Session(c, @"a", 0) pagePixels:page];
+  CHECK(format() == "jpeg" && [ch count:@"Page.startScreencast"] == 1);
+  Frames out;
+  auto *sink = &out;
+  PBHMediaSession *full = [[PBHMediaSession alloc] initWithSid:@"f" bitrate:16000000 fps:60 maxPixels:0
+                                                        output:^(NSString *, NSData *avcc, PBHFrameInfo info) {
+                                                          sink->push_back({avcc, info});
+                                                        }];
+  full.fullColour = YES;
+  [cast addSession:full pagePixels:page];
+  CHECK(format() == "png" && [ch count:@"Page.startScreencast"] == 2 && [ch count:@"Page.stopScreencast"] == 1);
+  std::vector<uint8_t> columns(320 * 200 * 3, 0);
+  for (size_t i = 0; i < 320 * 200; i++) columns[i * 3 + (i % 2 ? 2 : 0)] = 255;
+  [cast frame:PngFrame(320, 200, columns, 1)];
+  Spin(3, [&] { return out.size() >= 1 && c.CountFor("a") >= 1; });
+  CHECK(out.size() == 1 && out[0].second.keyframe && c.CountFor("a") == 1);
+  if (!out.empty()) {
+    int off = ColumnsOff(out, 1, true);
+    CHECK_CTX(off <= 25, std::to_string(off).c_str());
+  }
+  // Another viewer changes nothing; the last full-colour one leaving does.
+  [cast addSession:Session(c, @"b", 0) pagePixels:page];
+  CHECK([ch count:@"Page.startScreencast"] == 2);
+  [cast removeSession:@"f"];
+  CHECK(format() == "jpeg" && [ch count:@"Page.startScreencast"] == 3);
+  // The op with `lossless`.
+  cast.lossless = YES;
+  CHECK([ch count:@"Page.startScreencast"] == 3);
+  [cast startWithPixels:page maxW:320 maxH:200];
+  CHECK(format() == "png");
+  [cast stop:nil];
+  CHECK(format() == "jpeg" && cast.casting);
+  [cast stopAll];
+}
+
+// Two frames decode at once: a slow one that comes out after a newer one is dropped.
+void TestDecodesKeepOrder() {
+  FakeChannel *ch = [FakeChannel new];
+  PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:ch];
+  cast.settleDelay = 60;
+  Collector c;
+  [cast addSession:Session(c, @"a", 0) pagePixels:NSMakeSize(2000, 1200)];
+  std::vector<uint8_t> noise(2000 * 1200 * 3);
+  uint32_t seed = 1;
+  for (uint8_t &b : noise) b = (uint8_t)((seed = seed * 1664525 + 1013904223) >> 24);
+  NSData *slow = PngFrame(2000, 1200, noise, 1), *fast = PngFrame(320, 200, std::vector<uint8_t>(320 * 200 * 3, 80), 2);
+  [cast frame:slow];
+  [cast frame:fast];
+  Spin(3, [&] { return c.CountFor("a") >= 1; });
+  Spin(0.5);
+  CHECK(c.LastFor("a") && c.LastFor("a")->w == 320);
+  // Three waiting: the newest is decoded, the one before it never.
+  size_t before = c.CountFor("a");
+  for (int i = 0; i < 4; i++) [cast frame:ScreencastFrame(320, 200, (uint8_t)(i * 60), 3 + i)];
+  Spin(1);
+  CHECK(c.CountFor("a") > before && c.CountFor("a") <= before + 3);
+  [cast stopAll];
+}
+
+// Pictures the rate can't carry (#1528): a smaller size instead of dropped frames, and the full one when the rate allows.
+void TestDropsShrink() {
+  Collector c;
+  PBHMediaSession *s = [[PBHMediaSession alloc] initWithSid:@"d" bitrate:300000 fps:60 maxPixels:0 output:c.Block()];
+  std::vector<CVPixelBufferRef> noise;
+  uint32_t seed = 1;
+  for (int i = 0; i < 4; i++) {
+    CVPixelBufferRef pb = MakeBuffer(1280, 800, 0);
+    CVPixelBufferLockBaseAddress(pb, 0);
+    uint8_t *p = (uint8_t *)CVPixelBufferGetBaseAddress(pb);
+    for (size_t n = 0; n < CVPixelBufferGetBytesPerRow(pb) * 800; n++) p[n] = (uint8_t)((seed = seed * 1664525 + 1013904223) >> 24);
+    CVPixelBufferUnlockBaseAddress(pb, 0);
+    noise.push_back(pb);
+  }
+  for (size_t i = 0; i < 180 && !(c.LastFor("d") && c.LastFor("d")->w < 1280); i++) {
+    [s encode:noise[i % 4]];
+    Spin(1.0 / 60);
+  }
+  const Out *last = c.LastFor("d");
+  CHECK(last && last->w < 1280 && last->w * last->h <= pbh::DropGuard::kMinPixels && last->key);
+  CHECK(s.maxPixels == 0);  // the viewer's own budget, which sizes the cast
+  // At rest: whole again, its keyframe no larger than the plain rate makes it, and only once.
+  [s rest];
+  CHECK(s.resized);
+  s.settling = YES;
+  size_t rested = c.frames.size();
+  [s encode:noise[0]];
+  Spin(3, [&] { return c.frames.size() > rested && c.LastFor("d")->w == 1280; });
+  CHECK(c.LastFor("d")->w == 1280 && c.LastFor("d")->key && !s.resized);
+  [s rest];
+  CHECK(!s.resized);
+  s.settling = NO;
+  // Moving again: small again.
+  for (size_t i = 0; i < 60 && c.LastFor("d")->w == 1280; i++) {
+    [s encode:noise[i % 4]];
+    Spin(1.0 / 60);
+  }
+  CHECK(c.LastFor("d")->w < 1280);
+  [s setRate:50000000 fps:60];
+  size_t before = c.frames.size();
+  [s encode:noise[0]];
+  Spin(3, [&] { return c.frames.size() > before && c.LastFor("d")->w == 1280; });
+  CHECK(c.LastFor("d")->w == 1280 && c.LastFor("d")->h == 800);
+  for (CVPixelBufferRef pb : noise) CVPixelBufferRelease(pb);
+  [s invalidate];
+}
+
 }  // namespace
 
 int main() {
@@ -763,6 +1003,10 @@ int main() {
     TestPassesBackOff();
     TestStills();
     TestColour();
+    TestFullColour();
+    TestLosslessCast();
+    TestDecodesKeepOrder();
+    TestDropsShrink();
   }
   return pbh_test::TestExit("media_session");
 }

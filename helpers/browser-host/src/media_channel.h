@@ -55,8 +55,9 @@ struct MediaControl {
   std::vector<uint64_t> tokens;  // Ltr (token + 1 values as sent in records)
   bool on = false;               // Hold
   bool stills = false;           // Encode (optional arg `stills` "true"|"false"): send lossless stills
+  bool full_colour = false;      // Encode (optional arg `codec` "h264"|"hevc444"): HEVC 4:4:4 (#1528), records with kMediaHevc
 };
-// op encode{tab,sid,bitrate,fps,maxPixels[,stills]} | rate{sid,bitrate,fps} | keyframe{sid} | refresh{sid} | ltr{sid,tokens:"a,b"}
+// op encode{tab,sid,bitrate,fps,maxPixels[,stills][,codec]} | rate{sid,bitrate,fps} | keyframe{sid} | refresh{sid} | ltr{sid,tokens:"a,b"}
 // | hold{sid,on:true|false} | stop{sid}. Exactly these args (no extra), bitrate kMinCastBitrate...kMaxCastBitrate,
 // fps 1...60, maxPixels kMinMediaPixels...kMaxCastArea, tokens 1...kMaxLtrTokens decimal u64 >= 1. nullopt = refused.
 // The request's top-level `tab` is ignored (encode carries its tab as an arg).
@@ -101,6 +102,30 @@ inline constexpr int kSettlePasses = 12;
 // 4x the session's rate, so a slow link's passes stay proportional to it; at most kMaxSettleBitrate (or the rate itself).
 inline constexpr double kMaxSettleBitrate = 50e6;
 double SettleBitrate(double bitrate);
+
+// The size of low-latency H.264 (#1528). Under some bits a pixel its rate control drops frames rather than quality: dense text
+// scrolling at 2560x1600 and 4 Mbit/s came out at 3 frames a second. Only then the picture shrinks to what the rate carries
+// (measured: 2.4 bit/s a pixel still drops, 2.7 doesn't), and grows back each time the rate has doubled since. A page at rest
+// is encoded whole; it stays so until it drops again, which then takes fewer drops (a blinking caret must not resize it).
+class DropGuard {
+ public:
+  static constexpr double kBitsPerPixel = 2.7;
+  static constexpr int kWindow = 12, kDrops = 6, kDropsAgain = 2, kMinPixels = 640 * 360;
+  // Pixels at most, 0 = no limit.
+  int cap() const { return cap_; }
+  // One frame of `pixels` given to the encoder at `bitrate`. True = cap() changed.
+  bool Encoded(bool dropped, double bitrate, int pixels);
+  // True = cap() changed. `full` = the size without a limit.
+  bool Rate(double bitrate, int full);
+  // The page settled. True = cap() went.
+  bool Rest();
+
+ private:
+  int cap_ = 0;
+  int rested_ = 0;  // the cap before Rest
+  double at_ = 0;   // the bitrate the cap was set at
+  uint32_t recent_ = 0;  // the last kWindow frames, 1 = dropped
+};
 
 // When a settled page's lossless still is due: kStillDelay after the last change (its passes wait the same extra time over
 // kSettleDelay). One outdated within kStillWorth s (a blinking caret, a ticking clock) doubles the wait, up to kMaxStillDelay; one that lasted resets it.

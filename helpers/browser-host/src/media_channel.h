@@ -141,39 +141,6 @@ class StillPacer {
   std::optional<double> captured_;
 };
 
-// Cast size (Page.startScreencast maxWidth, maxHeight) for a tab's media sessions (spec decision 5: viewers never
-// resize the page; the cast carries the largest viewer budget, each encoder scales down to its own). m = largest of
-// `max_pixels`: the page's aspect scaled down so w*h <= m (never up), each side floor'ed, then clamped to 1...4096
-// (even rounding left to Chromium). Page unknown (a side <= 0): m as a 16:9 box. Empty list: {0,0} = no cast.
-std::pair<int, int> CastBudget(const std::vector<double>& max_pixels, double page_w_px, double page_h_px);
-// The box a tab casts at: CastBudget of the media sessions or the `screencast` op's own box (op {0,0} = not running),
-// whichever puts more page pixels on the cast once the page is fitted inside (as Page.startScreencast fits it: scaled
-// down, aspect kept). {0,0} = nothing wants a cast.
-std::pair<int, int> CastBox(const std::vector<double>& max_pixels, std::pair<int, int> op_box, double page_w_px,
-                            double page_h_px);
-
-// When a tab's screencast starts, restarts and stops (screencast.mm drives it; the debounce timer is its own).
-class CastSizer {
- public:
-  enum class Act {
-    None,      // nothing to do (also: changed back to the live box, so a pending restart does nothing)
-    Start,     // not casting, a box is wanted: start at once at live()
-    Stop,      // casting, nothing wanted ({0,0}): stop at once
-    Schedule,  // casting, the wanted box differs from live(): restart after the debounce (Fire)
-  };
-  Act Update(std::pair<int, int> box);
-  // Debounce elapsed: the box to restart at (now live()), nullopt when not casting or already there.
-  std::optional<std::pair<int, int>> Fire();
-  // The cast stopped from outside (tab closed): not casting, nothing pending.
-  void Reset() { *this = CastSizer(); }
-  bool casting() const { return casting_; }
-  std::pair<int, int> live() const { return live_; }
-
- private:
-  bool casting_ = false;
-  std::pair<int, int> live_{0, 0}, want_{0, 0};
-};
-
 // Media session ids (host-global, one media connection at a time) -> tab. A sid is never reused on a connection: once
 // stopped or ended it is retired (an encode naming it is refused), so the socket's per-sid accounting
 // (SocketServer::ForgetMediaSid keeps a record already on the wire; its later byte count would land on a new stream of

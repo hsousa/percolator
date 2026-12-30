@@ -11,7 +11,7 @@ CEF host `Percolator Browser Host.app` (embedded `Contents/Helpers`), owned by t
 
 ## Invariants
 - Token never in argv/env/logs; token fd always closed. The token is the only real gate: `PeerVerifier` is defence in depth (#483, refusal = `kPeerRefusedLine`), never relax the token because of it. Socket bound BEFORE `CefInitialize`. Never set `CefSettings.no_sandbox`/`--no-sandbox`; `ForbiddenSwitches()` refused (exit 64), never stripped.
-- Never block the CEF UI thread (only the held `<select>` nested run loop). `media_mu` never held across a wait. Signal the host pid alone, never its process group first. Never `_exit` inside `CefShutdown` (drops profile writes; #453 kills only the network service child).
+- Never block the CEF UI thread (only the held `<select>` nested run loop): every local frame passes it (ADR 0072). A page's IOSurface is read synchronously or not at all. `media_mu` never held across a wait. Signal the host pid alone, never its process group first. Never `_exit` inside `CefShutdown` (drops profile writes; #453 kills only the network service child).
 - Person-path ops (`input`, `remoteinput`, `appearance`, `element`, `capture`, `sleep.check`, inspector frontend) dispatch in `Handle` BEFORE the `GivesAgentControl` line; any `cdp` op (even refused) flips the tab to Agent rules: never send person actions as `cdp`.
 - Agent `Network.*`/`Storage.*` never enabled or forwarded; no debugging port except `InspectorBridge`; inspector secret/frontend URL never logged or in an event.
 - `element` (ADR 0069): isolated world only, adds nothing to the page, never answers a form value (only filled or not; a password field: label only), also inside an ancestor's text or HTML. DOM properties are read through their prototypes.
@@ -20,4 +20,4 @@ CEF host `Percolator Browser Host.app` (embedded `Contents/Helpers`), owned by t
 - Background-only: never key/main/frontmost; integral points, even pixel sizes.
 
 ## Read `docs/internals/browser-host.md` before changing
-Build/sign/test mechanics; args/auth/media connection/quit order; page origin rules; tab windows and synthetic NSEvent/magnify injection; swipe nav (`swipe_nav.h`); native UI broker, `<select>` hook, window guard; CDP gate and `DevToolsRouter`; inspector; screencast/encoder limits; remote input; appearance; page notes (`element`, `capture`); history and `sleep.check`; favicon; `site.clear`; `ClassifyUrl`; launch/sandbox switches.
+Build/sign/test mechanics; args/auth/media connection/quit order; page origin rules; tab windows and synthetic NSEvent/magnify injection; swipe nav (`swipe_nav.h`); native UI broker, `<select>` hook, window guard; CDP gate and `DevToolsRouter`; inspector; page surface/screencast/encoder limits; remote input; appearance; page notes (`element`, `capture`); history and `sleep.check`; favicon; `site.clear`; `ClassifyUrl`; launch/sandbox switches.

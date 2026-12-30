@@ -779,7 +779,7 @@ def drag_block():
 # Two-finger history swipe (#374, swipe_nav.h). PBH_SWIPE=1: only ready + t1 + this block. Tab sw: tall.html?first then
 # tall.html (no horizontal scroll). A phased horizontal gesture (begin 8 + 12 x 30 pt, 16 ms apart, end, then momentum)
 # at the left edge goes back; the mirror one right after goes forward (url events). After each history step (swipes and
-# the back op) the shown page's new context goes out and a wheel reaches it (a back/forward cache restore keeps the left
+# the back op) the viewer sees the shown page and a wheel reaches it (a back/forward cache restore keeps the left
 # page as a hidden view first in the window: measured, ctx and input went to it). No navigation for: a page with
 # overscroll-behavior-x none, a gesture the page scrolls first (wide page at scrollX 300: it ends at 0, the edge, still
 # no navigation), a gesture short of the travel threshold (8 + 2 x 30), a phase-less wheel. Hooks installed (no "swipe
@@ -816,12 +816,14 @@ def swipe_block():
         with cv: cs = [e["data"]["id"] for e in allev if e["event"] == "ctx" and e.get("tab") == "sw"]
         return cs[-1] if cs else None
     def shown(what, ctx_before):
-        # The page now shown is the one the viewer hosts and input reaches (a back/forward cache restore keeps the page
-        # it left as a hidden view with its own context, first in the window: measured, both went to it).
-        ctx = None
+        # The page now shown is the one the viewer sees and input reaches (a back/forward cache restore keeps the page
+        # it left as a hidden view with its own layer, first in the window: measured, both went to it).
+        # Its own context: a new id is what makes the viewer drop input queued for the old page and send the focus again.
         end = time.time() + 3
-        while time.time() < end and (ctx := last_ctx()) == ctx_before: time.sleep(0.05)
-        check(ctx is not None and ctx != ctx_before, "%s: the shown page's context goes out (ctx %s -> %s)" % (what, ctx_before, ctx))
+        while time.time() < end and last_ctx() == ctx_before: time.sleep(0.05)
+        hidden = req("stats")["result"]["surfaces_hidden"]
+        check(hidden == "0", "%s: the viewer sees the shown page (%s tabs show a hidden one)" % (what, hidden))
+        check(ctx_before is not None and last_ctx() != ctx_before, "%s: the shown page's context goes out (%s -> %s)" % (what, ctx_before, last_ctx()))
         js("window.__sw = 0, addEventListener('wheel', e => e.isTrusted && __sw++, {passive: true}), 1")
         for i in range(3): req("input", "sw", type="scroll", x=300, y=250, dx=0, dy=-20, precise="true"); time.sleep(0.016)
         time.sleep(0.4)
@@ -867,6 +869,22 @@ def swipe_block():
     check(url_after(m_g, 5) == first, "back op goes back")
     wait_event(ev("loading", "sw", loading="false"), m_g, timeout=10)
     shown("back op", c0)
+    # The page after it crashes, and Back shows the one Chromium kept: its picture comes back though it draws nothing new.
+    RENDERER = "Percolator Browser Host Helper (Renderer)"
+    m_g = mark()
+    req("nav", "sw", url=ORIGIN + "/tall.html?third")
+    wait_event(ev("loading", "sw", loading="false"), m_g, timeout=10); time.sleep(0.5)
+    m_c = mark()
+    for x in sorted(pids(RENDERER), reverse=True):  # newest first: this page's, or a spare one
+        os.kill(x, signal.SIGKILL)
+        if wait_event(ev("tab.crashed", "sw"), m_c, timeout=0.7): break
+    check(wait_event(ev("tab.crashed", "sw"), m_c, timeout=0) is not None, "the third page crashed")
+    time.sleep(0.3)
+    check(wait_event(ev("ctx", "sw"), m_c, timeout=0) is None, "the crashed page is not shown again")
+    m_g = mark()
+    req("back", "sw", origin="person")
+    check(url_after(m_g, 5) == first, "back after a crash goes back")
+    check(wait_event(ev("ctx", "sw"), m_g, timeout=3) is not None, "back after a crash: the shown page's context goes out")
     req("tab.destroy", "sw")
 
 def inspector_block():
@@ -983,6 +1001,17 @@ def media_round(x, op_secs):
     print("screencast stats:", st)
     r = req("screencast", "t1", on="false")
     print("screencast summary:", r)
+    copied = float(r["result"].get("copy_ms_avg", "0"))
+    check(0 < copied < 8, "a frame is read within its slot (%s ms)" % copied)
+    # Chromium's GPU process dies: a new one, told the same (helper.cc), and the page is drawn again (#325).
+    gpu = pids("--type=gpu-process")
+    for pid in gpu: os.kill(pid, signal.SIGKILL)
+    end = time.time() + 10
+    while time.time() < end and not [x for x in pids("--type=gpu-process") if x not in gpu]: time.sleep(0.1)
+    time.sleep(1)
+    req("screencast", "t1", on="true", maxw=1280, maxh=800); time.sleep(1.5)
+    after = req("screencast", "t1", on="false")["result"]
+    check(len(gpu) == 1 and int(after.get("frames_captured", "0")) > 10, "GPU process killed: the page keeps drawing %s" % after)
     check(r["ok"] and int(r["result"].get("frames_encoded", "0")) > 0, "screencast encoded frames (%s, %s fps)" % (r["result"].get("frames_encoded"), r["result"].get("delivered_fps")))
 
     # Second connection (auth, then `media`), per-viewer encoder sessions on one cast, binary records.

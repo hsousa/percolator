@@ -7,10 +7,10 @@
 #   page_element  src/page_element.cc (+ protocol, args, policy, page_rules, tab_manager, log)  tests/page_element_tests.cc
 #   page_sleep  src/page_history.cc, src/page_sleep.cc (+ protocol, page_rules, policy)  tests/page_sleep_tests.cc
 #   page_input  src/page_drag.cc, src/page_find.cc  tests/page_input_tests.cc
-#   media     src/media_channel.cc, src/cast_frame.cc (+ protocol, args, policy, log)  tests/media_tests.cc
+#   media     src/media_channel.cc (+ protocol, args, policy, log)  tests/media_tests.cc
 #   socket    src/socket_server.mm (+ media_channel.cc, args.cc for SocketDirIsOurs; Foundation + dispatch, real sockets; fake PeerVerifier, never peer_verify.mm) tests/socket_server_tests.mm
 #   inspector_bridge  src/inspector_bridge.mm (+ ws_codec, inspector_secret, log; Foundation + dispatch, real loopback TCP) tests/inspector_bridge_tests.mm
-#   media_session  src/media_session.mm, src/screencast.mm, src/encoder.m (+ media_channel, args, policy, protocol, log; Foundation, VideoToolbox, real encoder, fake DevTools channel) tests/media_session_tests.mm
+#   media_session  src/media_session.mm, src/screencast.mm, src/page_surface.mm, src/encoder.m (+ media_channel, args, policy, protocol, log; Foundation, VideoToolbox, real encoder, surfaces of its own, fake DevTools channel) tests/media_session_tests.mm
 #   peer_verify  src/peer_verify.mm (+ log.cc; Foundation + Security, real AF_UNIX connection to itself) tests/peer_verify_tests.mm
 # Usage: scripts/browser-host/test.sh   (CXX overrides the compiler, default clang++)
 set -euo pipefail
@@ -46,7 +46,7 @@ build page_element "$src/page_element.cc" "$src/protocol.cc" "$src/args.cc" "$sr
 build page_sleep "$src/page_history.cc" "$src/page_sleep.cc" "$src/protocol.cc" "$src/page_rules.cc" "$src/policy.cc" \
   "$host/tests/page_sleep_tests.cc" && run page_sleep
 build page_input "$src/page_drag.cc" "$src/page_find.cc" "$host/tests/page_input_tests.cc" && run page_input
-build media "$src/media_channel.cc" "$src/cast_frame.cc" "$src/protocol.cc" "$src/args.cc" "$src/policy.cc" "$src/log.cc" "$host/tests/media_tests.cc" -lz && run media
+build media "$src/media_channel.cc" "$src/protocol.cc" "$src/args.cc" "$src/policy.cc" "$src/log.cc" "$host/tests/media_tests.cc" && run media
 # Objective-C++ (ARC, blocks), Foundation only.
 build socket -fobjc-arc -x objective-c++ "$src/socket_server.mm" "$host/tests/socket_server_tests.mm" -x none \
   "$src/protocol.cc" "$src/output_budget.cc" "$src/media_channel.cc" "$src/log.cc" "$src/args.cc" "$src/policy.cc" -framework Foundation && run socket
@@ -63,10 +63,10 @@ encoder_o() {
     return 1
   fi
 }
-encoder_o && build media_session -fobjc-arc -x objective-c++ "$src/media_session.mm" "$src/screencast.mm" \
-  "$host/tests/media_session_tests.mm" -x none "$out/encoder.o" "$src/media_channel.cc" "$src/cast_frame.cc" "$src/protocol.cc" "$src/args.cc" "$src/policy.cc" \
+encoder_o && build media_session -fobjc-arc -x objective-c++ "$src/media_session.mm" "$src/screencast.mm" "$src/page_surface.mm" \
+  "$host/tests/media_session_tests.mm" -x none "$out/encoder.o" "$src/media_channel.cc" "$src/protocol.cc" "$src/args.cc" "$src/policy.cc" \
   "$src/log.cc" -framework Foundation -framework VideoToolbox -framework CoreMedia -framework CoreVideo \
-  -framework CoreGraphics -framework ImageIO -framework QuartzCore -lz && run media_session
+  -framework CoreGraphics -framework ImageIO -framework QuartzCore -framework IOSurface -framework AppKit && run media_session
 # Real PeerVerifier (Security), separate so the socket suite never links it. The linker's ad-hoc signature gives the
 # binary identifier peer_verify_tests (asserted by the suite).
 build peer_verify -fobjc-arc -x objective-c++ "$src/peer_verify.mm" "$host/tests/peer_verify_tests.mm" -x none \

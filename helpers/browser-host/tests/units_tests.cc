@@ -926,14 +926,13 @@ void TestOpRanges() {
   auto cast = [](pbh::ArgMap m) { return pbh::CastArgsFrom(m, 4e6); };
   std::optional<pbh::CastArgs> c = cast({});
   // Default 4096x4096 budget is scaled into the 4096x2304 encoder area (aspect kept, even).
-  CHECK(c && c->quality == 85 && c->bitrate == 4e6 && c->maxw * c->maxh <= 4096.0 * 2304.0 &&
+  CHECK(c && c->bitrate == 4e6 && c->maxw * c->maxh <= 4096.0 * 2304.0 &&
         static_cast<int>(c->maxw) % 2 == 0 && c->maxw == c->maxh);
-  c = cast({{"maxw", "1280"}, {"maxh", "800"}, {"quality", "1"}, {"bitrate", "100000"}});
-  CHECK(c && c->maxw == 1280 && c->maxh == 800 && c->quality == 1 && c->bitrate == 1e5);
-  c = cast({{"maxw", "4096"}, {"maxh", "2304"}, {"quality", "100"}, {"bitrate", "100000000"}});
-  CHECK(c && c->maxw == 4096 && c->maxh == 2304 && c->quality == 100 && c->bitrate == 1e8);
-  for (auto bad : std::vector<pbh::ArgMap>{{{"maxw", "0"}}, {{"maxh", "4097"}}, {{"quality", "0"}},
-                                            {{"quality", "101"}}, {{"bitrate", "99999"}}, {{"bitrate", "1e9"}},
+  c = cast({{"maxw", "1280"}, {"maxh", "800"}, {"bitrate", "100000"}});
+  CHECK(c && c->maxw == 1280 && c->maxh == 800 && c->bitrate == 1e5);
+  c = cast({{"maxw", "4096"}, {"maxh", "2304"}, {"bitrate", "100000000"}});
+  CHECK(c && c->maxw == 4096 && c->maxh == 2304 && c->bitrate == 1e8);
+  for (auto bad : std::vector<pbh::ArgMap>{{{"maxw", "0"}}, {{"maxh", "4097"}}, {{"bitrate", "99999"}}, {{"bitrate", "1e9"}},
                                             {{"maxw", "wide"}}}) {
     CHECK_CTX(!cast(bad), bad.begin()->first.c_str());
   }

@@ -219,11 +219,11 @@ std::optional<double> ZoomArg(const ArgMap& args) {
 }
 
 std::optional<CastArgs> CastArgsFrom(const ArgMap& args, double default_bitrate) {
-  CastArgs c{kMaxCastSide, kMaxCastSide, 85, default_bitrate};
-  bool p1, p2, p3, p4;
+  CastArgs c{kMaxCastSide, kMaxCastSide, default_bitrate};
+  bool p1, p2, p3;
   if (!NumArg(args, "maxw", &c.maxw, &p1) || !NumArg(args, "maxh", &c.maxh, &p2) ||
-      !NumArg(args, "quality", &c.quality, &p3) || !NumArg(args, "bitrate", &c.bitrate, &p4) ||
-      !InRange(c.maxw, 1, kMaxCastSide) || !InRange(c.maxh, 1, kMaxCastSide) || !InRange(c.quality, 1, 100) ||
+      !NumArg(args, "bitrate", &c.bitrate, &p3) ||
+      !InRange(c.maxw, 1, kMaxCastSide) || !InRange(c.maxh, 1, kMaxCastSide) ||
       !InRange(c.bitrate, kMinCastBitrate, kMaxCastBitrate)) {
     return std::nullopt;
   }

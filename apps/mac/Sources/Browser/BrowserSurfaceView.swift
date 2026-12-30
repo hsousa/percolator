@@ -14,7 +14,7 @@ private struct BrowserSurfaceState: Equatable, Sendable {
     var native: BrowserNativeUI?
 }
 
-/// A daemon-owned browser tab on this Mac (#323): Chromium's GPU context hosted through the private `CALayerHost`
+/// A daemon-owned browser tab on this Mac (#323): the host's layer context hosted through the private `CALayerHost`
 /// (resolved by name; missing = an empty surface, fail closed) in a geometry-flipped container, identity transform, no
 /// scale fix (spike #315). Native input becomes host input descriptions (`BrowserInputMapping`) sent through the shared
 /// `BrowserTabModel`; text input runs here (`interpretKeyEvents`), its calls recorded and replayed host-side. The

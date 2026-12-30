@@ -6,10 +6,8 @@
 #include <string>
 
 #include "../src/args.h"
-#include "../src/cast_frame.h"
 #include "../src/media_channel.h"
 #include "../src/protocol.h"
-#include "png_fixture.h"
 #include "test_main.h"
 
 using namespace pbh;
@@ -375,74 +373,6 @@ static void TestBacklogEdges() {
   CHECK(c.OverConnectionLimit());
 }
 
-static void TestCastBudget() {
-  CHECK((CastBudget({}, 2000, 1400) == std::pair<int, int>{0, 0}));
-  // Page 2000x1400 px, largest budget 1280x720 = 921600 px: scaled k = sqrt(921600 / 2.8e6).
-  auto b = CastBudget({640.0 * 360, 1280.0 * 720}, 2000, 1400);
-  CHECK(b.first * b.second <= 1280 * 720 && b.first >= 1140 && b.first <= 1150);
-  // Budget larger than the page: page size, never upscaled.
-  CHECK((CastBudget({4096.0 * 2304}, 1000, 700) == std::pair<int, int>{1000, 700}));
-  // Absurd page: sides capped at 4096.
-  auto c = CastBudget({4096.0 * 2304}, 16384, 100);
-  CHECK(c.first <= 4096 && c.second >= 1);
-  // Unknown page size (0): the budget as a 16:9 box.
-  auto d = CastBudget({1280.0 * 720}, 0, 0);
-  CHECK(d.first == 1280 && d.second == 720);
-  // Order of budgets does not matter; exact values (floor).
-  CHECK((CastBudget({1280.0 * 720, 640.0 * 360}, 2000, 1400) == std::pair<int, int>{1147, 803}));
-  // Tiny budget on a huge page: never 0 a side.
-  auto e = CastBudget({kMinMediaPixels}, 16384, 2);
-  CHECK(e.first >= 1 && e.second >= 1 && e.first <= 4096);
-  // One side unknown counts as unknown.
-  CHECK((CastBudget({1280.0 * 720}, 1000, 0) == std::pair<int, int>{1280, 720}));
-}
-
-static void TestCastBox() {
-  using P = std::pair<int, int>;
-  // Nothing wants a cast.
-  CHECK((CastBox({}, {0, 0}, 1800, 1402) == P{0, 0}));
-  // The screencast op alone: its own box (Page.startScreencast fits the page into it).
-  CHECK((CastBox({}, {1280, 800}, 1800, 1402) == P{1280, 800}));
-  // Media alone: CastBudget.
-  CHECK((CastBox({1280.0 * 720}, {0, 0}, 1800, 1402) == CastBudget({1280.0 * 720}, 1800, 1402)));
-  // Both: whichever puts more page pixels on the cast. 1280x720 budget (~920k fitted) beats the op's 1280x800 box
-  // (1027x800 fitted); a 640x360 budget loses to it.
-  CHECK((CastBox({1280.0 * 720}, {1280, 800}, 1800, 1402) == CastBudget({1280.0 * 720}, 1800, 1402)));
-  CHECK((CastBox({640.0 * 360}, {1280, 800}, 1800, 1402) == P{1280, 800}));
-  // Page unknown: the op box's own area counts.
-  CHECK((CastBox({640.0 * 360}, {1280, 800}, 0, 0) == P{1280, 800}));
-}
-
-static void TestCastSizer() {
-  using A = CastSizer::Act;
-  using P = std::pair<int, int>;
-  CastSizer s;
-  CHECK(!s.casting() && s.Update({0, 0}) == A::None && !s.Fire());
-  // First session: start at once.
-  CHECK(s.Update({1280, 720}) == A::Start && s.casting() && (s.live() == P{1280, 720}));
-  // Same box again (a second session with a smaller budget): nothing.
-  CHECK(s.Update({1280, 720}) == A::None && !s.Fire());
-  // A bigger budget: debounced restart; several changes in the window coalesce to the last one.
-  CHECK(s.Update({1920, 1080}) == A::Schedule);
-  CHECK(s.Update({1600, 900}) == A::Schedule);
-  auto f = s.Fire();
-  CHECK(f && (*f == P{1600, 900}) && (s.live() == P{1600, 900}));
-  CHECK(!s.Fire());  // a second timer of the same window: nothing left to do
-  // Changed and changed back before the timer: no restart.
-  CHECK(s.Update({800, 450}) == A::Schedule);
-  CHECK(s.Update({1600, 900}) == A::None);
-  CHECK(!s.Fire());
-  // Last session gone: stop at once; a pending restart then does nothing.
-  CHECK(s.Update({640, 360}) == A::Schedule);
-  CHECK(s.Update({0, 0}) == A::Stop && !s.casting());
-  CHECK(!s.Fire() && s.Update({0, 0}) == A::None);
-  // Start again after a stop: at once, at the new box.
-  CHECK(s.Update({640, 360}) == A::Start && (s.live() == P{640, 360}));
-  // Stopped from outside (tab closed): Reset forgets the live box.
-  s.Reset();
-  CHECK(!s.casting() && !s.Fire() && s.Update({640, 360}) == A::Start);
-}
-
 static void TestMediaSids() {
   using V = MediaSids::Verdict;
   MediaSids m;
@@ -547,104 +477,8 @@ static void TestDropGuard() {
   for (int i = 0; i < 5; i++) CHECK(!rest.Encoded(true, 8e6, kFull));
 }
 
-static void TestSplitCastMessage() {
-  auto m = SplitCastMessage(R"({"data":"QUJD","metadata":{"timestamp":1.5},"sessionId":7})");
-  CHECK(m && m->base64 == "QUJD" && m->rest == R"({"metadata":{"timestamp":1.5},"sessionId":7})");
-  // Another order, spacing, an escape, nothing after the picture, cut short: the whole JSON is parsed instead.
-  for (std::string_view other : {R"({"sessionId":7,"data":"QUJD"})", R"({ "data":"QUJD","sessionId":7})", R"({"data":"QU\"JD","sessionId":7})",
-                                 R"({"data":"QUJD"})", R"({"data":"","sessionId":7})", R"({"data":"QUJD)", R"({"data":")", R"({"data":"QUJD")", ""}) {
-    CHECK_CTX(!SplitCastMessage(other), std::string(other).c_str());
-  }
-}
-
-static std::vector<uint8_t> Noise(size_t n) {
-  std::mt19937 rng(7);
-  std::vector<uint8_t> v(n);
-  for (uint8_t& b : v) b = static_cast<uint8_t>(rng());
-  return v;
-}
-
-static void TestCastPng() {
-  using pbh_test::MakePng;
-  using pbh_test::PngSpec;
-  constexpr int w = 37, h = 71;  // odd, and over two bands of rows
-  for (int channels : {3, 4}) {
-    std::vector<uint8_t> px = Noise(static_cast<size_t>(w * h * channels));
-    for (std::vector<uint8_t> filters : {std::vector<uint8_t>{0}, {1}, {2}, {2, 0, 1, 2, 2}}) {
-      for (size_t idat : {size_t{1}, size_t{1000}, size_t{1} << 20}) {
-        std::string png = MakePng({w, h, channels, filters, idat}, px);
-        auto info = CastPngInfo(png);
-        CHECK(info && info->width == w && info->height == h && info->channels == channels);
-        // Cropped to even, rows padded: nothing written past a row's pixels.
-        constexpr size_t cw = w - 1, ch = h - 1, stride = cw * 4 + 12;
-        std::vector<uint8_t> out(stride * ch, 9);
-        CHECK(DecodeCastPng(png, cw, ch, out.data(), stride));
-        bool right = true;
-        for (size_t y = 0; y < ch; y++) {
-          for (size_t x = 0; x < cw; x++) {
-            const uint8_t *a = &px[(y * w + x) * static_cast<size_t>(channels)], *b = &out[y * stride + x * 4];
-            right = right && b[0] == a[2] && b[1] == a[1] && b[2] == a[0] && b[3] == 255;
-          }
-          for (size_t i = cw * 4; i < stride; i++) right = right && out[y * stride + i] == 9;
-        }
-        CHECK(right);
-      }
-    }
-  }
-}
-
-static void TestCastPngRefused() {
-  using pbh_test::MakePng;
-  constexpr int w = 40, h = 40;
-  std::vector<uint8_t> px = Noise(w * h * 3), out(w * h * 4);
-  auto decodes = [&](const std::string& png) { return DecodeCastPng(png, w, h, out.data(), w * 4); };
-  const std::string good = MakePng({w, h, 3, {2}, 1000}, px);
-  CHECK(decodes(good));
-  // More than the picture has, a row that does not fit, nothing.
-  CHECK(!DecodeCastPng(good, w + 1, h, out.data(), w * 8) && !DecodeCastPng(good, w, h + 1, out.data(), w * 4));
-  CHECK(!DecodeCastPng(good, w, h, out.data(), w * 4 - 1) && !DecodeCastPng(good, 0, h, out.data(), w * 4) && !DecodeCastPng(good, w, -1, out.data(), w * 4));
-  // Kinds left to ImageIO: Average and Paeth rows, 16 bits, interlaced, a palette or grey.
-  CHECK(!decodes(MakePng({w, h, 3, {2, 3}, 1000}, px)) && !decodes(MakePng({w, h, 3, {4}, 1000}, px)));
-  CHECK(!CastPngInfo(MakePng({w, h, 3, {2}, 1000, 16}, px)) && !CastPngInfo(MakePng({w, h, 3, {2}, 1000, 8, 1}, px)));
-  for (char type : {char{0}, char{3}, char{4}}) {
-    std::string other = good;
-    other[25] = type;
-    CHECK(!CastPngInfo(other) && !decodes(other));
-  }
-  // Sides of 0 or past the limit.
-  for (size_t at : {16u, 20u}) {
-    std::string big = good, none = good;
-    big[at] = 1;
-    none[at + 3] = 0;
-    CHECK(!CastPngInfo(big) && !CastPngInfo(none));
-  }
-  CHECK(!CastPngInfo("") && !CastPngInfo("\xff\xd8\xff") && !decodes(good.substr(0, 8)));
-  // Cut anywhere, or bytes changed anywhere: refused or decoded, never past a buffer (ASan).
-  for (size_t n = 0; n < good.size(); n++) {
-    bool ok = decodes(std::string(good.data(), n));
-    if (n < good.size() / 2) CHECK(!ok);
-  }
-  std::mt19937 rng(3);
-  for (int i = 0; i < 4000; i++) {
-    std::string bad = good;
-    for (int k = 0; k < 3; k++) bad[rng() % bad.size()] = static_cast<char>(rng());
-    decodes(bad);
-  }
-  // Too little picture data for the size it says.
-  std::string tall = good;
-  tall[23] = 41;
-  std::vector<uint8_t> more(w * 41 * 4);
-  CHECK(!DecodeCastPng(tall, w, 41, more.data(), w * 4));
-}
-
 int main() {
   TestDropGuard();
-  TestSplitCastMessage();
-  TestCastPng();
-  TestCastPngRefused();
-  TestCastBudget();
-  TestCastBox();
-  TestCastSizer();
   TestMediaSids();
   TestRecordGolden();
   TestRecordBounds();

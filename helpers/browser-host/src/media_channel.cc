@@ -285,65 +285,6 @@ bool MediaBacklog::IsLost(const std::string& sid) const {
   return it != entries_.end() && it->second.lost;
 }
 
-std::pair<int, int> CastBudget(const std::vector<double>& max_pixels, double page_w_px, double page_h_px) {
-  if (max_pixels.empty()) return {0, 0};
-  double m = std::max(1.0, *std::max_element(max_pixels.begin(), max_pixels.end()));
-  double w, h;
-  if (!(page_w_px > 0) || !(page_h_px > 0)) {
-    w = std::round(std::sqrt(m * 16 / 9));
-    h = std::round(w * 9 / 16);
-  } else {
-    double k = std::min(1.0, std::sqrt(m / (page_w_px * page_h_px)));
-    w = std::floor(page_w_px * k);
-    h = std::floor(page_h_px * k);
-  }
-  return {static_cast<int>(std::clamp(w, 1.0, 4096.0)), static_cast<int>(std::clamp(h, 1.0, 4096.0))};
-}
-
-namespace {
-
-// Page pixels Page.startScreencast puts on a cast limited to box (page scaled down into it, aspect kept).
-double FittedArea(std::pair<int, int> box, double pw, double ph) {
-  double bw = box.first, bh = box.second;
-  if (!(pw > 0) || !(ph > 0)) return bw * bh;
-  double k = std::min({1.0, bw / pw, bh / ph});
-  return pw * k * ph * k;
-}
-
-}  // namespace
-
-std::pair<int, int> CastBox(const std::vector<double>& max_pixels, std::pair<int, int> op_box, double page_w_px,
-                            double page_h_px) {
-  std::pair<int, int> media = CastBudget(max_pixels, page_w_px, page_h_px);
-  bool op = op_box.first > 0 && op_box.second > 0;
-  if (!op) return media;
-  if (media.first <= 0) return op_box;
-  return FittedArea(media, page_w_px, page_h_px) > FittedArea(op_box, page_w_px, page_h_px) ? media : op_box;
-}
-
-CastSizer::Act CastSizer::Update(std::pair<int, int> box) {
-  bool wanted = box.first > 0 && box.second > 0;
-  want_ = wanted ? box : std::pair<int, int>{0, 0};
-  if (!casting_) {
-    if (!wanted) return Act::None;
-    casting_ = true;
-    live_ = box;
-    return Act::Start;
-  }
-  if (!wanted) {
-    casting_ = false;
-    live_ = {0, 0};
-    return Act::Stop;
-  }
-  return box == live_ ? Act::None : Act::Schedule;
-}
-
-std::optional<std::pair<int, int>> CastSizer::Fire() {
-  if (!casting_ || want_ == live_) return std::nullopt;
-  live_ = want_;
-  return live_;
-}
-
 MediaSids::Verdict MediaSids::Encode(const std::string& sid, const std::string& tab, std::string* old_tab,
                                      uint64_t* gen) {
   if (retired_.count(sid)) return Verdict::Retired;

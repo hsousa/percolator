@@ -1,8 +1,9 @@
 // Tests for media_session.h + screencast.h (#317) with the real VideoToolbox encoder and a fake DevTools channel: per
 // viewer sessions (hold/dirty, maxPixels restart = keyframe, issued-LTR filter, invalidate vs finish), fan-out of one
-// cast (first session starts, last stops, debounced restart on a bigger budget, still page fed from the cached frame,
-// replace, held sessions skipped), the `screencast` op's run beside media sessions, acks of frames after a stop.
-// Spins the main run loop (encoder output and paced acks hop to the main queue).
+// page's surface (first session starts, last stops, a new size once it lasts, still page fed at once, replace, held
+// sessions skipped), the `screencast` op's run beside media sessions; page_surface.h's hook and context (#325).
+// Spins the main run loop (encoder output and paced frames hop to the main queue).
+#import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
@@ -15,9 +16,9 @@
 #include <vector>
 
 #import "../src/media_session.h"
+#import "../src/page_surface.h"
 #import "../src/screencast.h"
 #include "../src/media_channel.h"
-#include "png_fixture.h"
 #include "test_main.h"
 
 extern "C" void PBHLogNS(NSString *fmt, ...) {
@@ -96,37 +97,48 @@ CVPixelBufferRef MakeBuffer(int w, int h, uint8_t shade) {
   return pb;
 }
 
-// A Page.screencastFrame params object: a w x h JPEG of one shade without a colour profile, sessionId last (as Chromium
-// writes it).
-NSData *ScreencastFrame(int w, int h, uint8_t shade, int sessionId) {
-  CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-  CGContextRef ctx = CGBitmapContextCreate(NULL, (size_t)w, (size_t)h, 8, 0, cs, (CGBitmapInfo)kCGImageAlphaNoneSkipFirst);
-  CGContextSetRGBFillColor(ctx, shade / 255.0, 0.5, 1 - shade / 255.0, 1);
-  CGContextFillRect(ctx, CGRectMake(0, 0, w, h));
-  CGImageRef img = CGBitmapContextCreateImage(ctx);
-  NSMutableData *jpeg = [NSMutableData data];
-  CGImageDestinationRef dst = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)jpeg, CFSTR("public.jpeg"), 1, NULL);
-  CGImageDestinationAddImage(dst, img, NULL);
-  CGImageDestinationFinalize(dst);
-  CFRelease(dst);
-  CGImageRelease(img);
-  CGContextRelease(ctx);
-  CGColorSpaceRelease(cs);
-  // ImageIO always writes a profile: its APP2 segment goes.
-  const uint8_t *b = (const uint8_t *)jpeg.bytes;
-  for (NSUInteger at = 2; at + 4 < jpeg.length && b[at] == 0xff && b[at + 1] != 0xda;) {
-    NSUInteger n = 2 + ((NSUInteger)b[at + 2] << 8 | b[at + 3]);
-    if (b[at + 1] == 0xe2) {
-      [jpeg replaceBytesInRange:NSMakeRange(at, n) withBytes:NULL length:0];
-      b = (const uint8_t *)jpeg.bytes;
-    } else {
-      at += n;
-    }
+// A page: what Chromium shows, drawn over in place like Chromium does.
+struct Page {
+  IOSurfaceRef surface = NULL;
+  explicit Page(PBHScreencast *cast) {
+    Page *me = this;
+    cast.surface = ^IOSurfaceRef {
+      return me->surface;
+    };
   }
-  NSString *json = [NSString stringWithFormat:@"{\"data\":\"%@\",\"metadata\":{\"timestamp\":0},\"sessionId\":%d}",
-                                              [jpeg base64EncodedStringWithOptions:0], sessionId];
-  return [json dataUsingEncoding:NSUTF8StringEncoding];
-}
+  ~Page() {
+    if (surface) CFRelease(surface);
+  }
+  Page(const Page &) = delete;
+  Page &operator=(const Page &) = delete;
+  uint8_t *Pixel(int x, int y) {
+    return static_cast<uint8_t *>(IOSurfaceGetBaseAddress(surface)) + (size_t)y * IOSurfaceGetBytesPerRow(surface) + (size_t)x * 4;
+  }
+  void Size(int w, int h, uint32_t format = kCVPixelFormatType_32BGRA) {
+    if (surface && IOSurfaceGetWidth(surface) == (size_t)w && IOSurfaceGetHeight(surface) == (size_t)h && IOSurfaceGetPixelFormat(surface) == format)
+      return;
+    if (surface) CFRelease(surface);
+    surface = IOSurfaceCreate((__bridge CFDictionaryRef) @{
+      (__bridge NSString *)kIOSurfaceWidth : @(w),
+      (__bridge NSString *)kIOSurfaceHeight : @(h),
+      (__bridge NSString *)kIOSurfaceBytesPerElement : @4,
+      (__bridge NSString *)kIOSurfacePixelFormat : @(format),
+    });
+  }
+  // One colour: (shade, 128, 255 - shade).
+  void Draw(PBHScreencast *cast, int w, int h, uint8_t shade) {
+    Size(w, h);
+    IOSurfaceLock(surface, 0, NULL);
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        const uint8_t bgra[4] = {(uint8_t)(255 - shade), 128, shade, 255};
+        memcpy(Pixel(x, y), bgra, 4);
+      }
+    }
+    IOSurfaceUnlock(surface, 0, NULL);
+    [cast surfaceChanged];
+  }
+};
 
 struct Out {
   std::string sid;
@@ -318,32 +330,26 @@ PBHMediaSession *Session(Collector &c, NSString *sid, int maxPixels) {
 void TestFanOut() {
   NSInteger casts0 = PBHScreencast.liveCount, sessions0 = PBHMediaSession.liveCount;
   @autoreleasepool {
-    FakeChannel *ch = [FakeChannel new];
-    PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:ch];
+    PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:[FakeChannel new]];
+    Page page(cast);
     cast.settleDelay = 60;  // counts single encodes
-    cast.restartDelay = 0.05;
     Collector c;
-    NSSize page = NSMakeSize(640, 400);
     CHECK(!cast.casting && [cast removeSession:@"nope"] == NO && ![cast encodeLatestFor:@"nope"]);
-    // First session: the cast starts at once at its budget (page fits: page size).
-    [cast addSession:Session(c, @"a", 640 * 400) pagePixels:page];
-    CHECK(cast.casting && cast.sessionCount == 1 && [ch count:@"Page.startScreencast"] == 1);
-    CHECK([[ch last:@"Page.startScreencast"][@"maxWidth"] intValue] == 640);
-    // No frame yet: nothing to re-encode.
-    CHECK(![cast encodeLatestFor:@"a"]);
-    [cast frame:ScreencastFrame(640, 400, 10, 7)];
+    // Drawn with nobody watching: nothing read.
+    page.Draw(cast, 640, 400, 200);
+    CFRelease(page.surface);
+    page.surface = NULL;
+    // First session, no page yet: nothing to encode; its first frame is.
+    [cast addSession:Session(c, @"a", 640 * 400)];
+    CHECK(cast.casting && cast.sessionCount == 1 && ![cast encodeLatestFor:@"a"]);
+    page.Draw(cast, 640, 400, 10);
     Spin(3, [&] { return c.CountFor("a") >= 1; });
     CHECK(c.CountFor("a") == 1 && c.LastFor("a")->key && c.LastFor("a")->w == 640);
-    Spin(0.1);
-    CHECK([ch count:@"Page.screencastFrameAck"] == 1 && [[ch last:@"Page.screencastFrameAck"][@"sessionId"] intValue] == 7);
-    // A second, smaller viewer on a still page: fed the cached frame at once (no new screencast frame), scaled to its
-    // own budget; the cast box stays (no restart).
-    [cast addSession:Session(c, @"b", 320 * 200) pagePixels:NSZeroSize];
+    // A second, smaller viewer on a still page: fed at once, scaled to its own budget.
+    [cast addSession:Session(c, @"b", 320 * 200)];
     Spin(3, [&] { return c.CountFor("b") >= 1; });
     CHECK(c.CountFor("b") == 1 && c.LastFor("b")->key && c.LastFor("b")->w == 320);
-    Spin(0.1);
-    CHECK([ch count:@"Page.startScreencast"] == 1 && [ch count:@"Page.stopScreencast"] == 0);
-    // Keyframe on a still page: from the cached frame.
+    // Keyframe on a still page.
     PBHMediaSession *a = [cast sessionNamed:@"a"];
     [a requestKeyframe];
     CHECK([cast encodeLatestFor:@"a"]);
@@ -352,7 +358,7 @@ void TestFanOut() {
     // One new frame: every session encodes it; a held one only marks itself dirty.
     [cast sessionNamed:@"b"].held = YES;
     size_t a0 = c.CountFor("a"), b0 = c.CountFor("b");
-    [cast frame:ScreencastFrame(640, 400, 60, 8)];
+    page.Draw(cast, 640, 400, 60);
     Spin(3, [&] { return c.CountFor("a") > a0; });
     Spin(0.2);
     CHECK(c.CountFor("a") == a0 + 1 && c.CountFor("b") == b0 && [cast sessionNamed:@"b"].dirty);
@@ -361,46 +367,28 @@ void TestFanOut() {
     CHECK([cast encodeLatestFor:@"b"]);
     Spin(3, [&] { return c.CountFor("b") > b0; });
     CHECK(c.CountFor("b") == b0 + 1 && c.CountFor("a") == a0 + 1 && ![cast sessionNamed:@"b"].dirty);
-    // Bigger budgets in a burst: one debounced restart at the largest box (still the page size: never upscaled).
-    [cast addSession:Session(c, @"c", 1280 * 800) pagePixels:NSMakeSize(1280, 800)];
-    [cast addSession:Session(c, @"d", 1280 * 800) pagePixels:NSZeroSize];
-    CHECK([ch count:@"Page.startScreencast"] == 1);
-    Spin(0.5);
-    CHECK([ch count:@"Page.startScreencast"] == 2 && [ch count:@"Page.stopScreencast"] == 1);
-    CHECK([[ch last:@"Page.startScreencast"][@"maxWidth"] intValue] == 1280);
-    // Removing a session that does not change the box: no restart. Removing all but a small one: one restart, smaller.
-    CHECK([cast removeSession:@"d"]);
-    Spin(0.2);
-    CHECK([ch count:@"Page.startScreencast"] == 2);
-    CHECK([cast removeSession:@"c"] && [cast removeSession:@"a"]);
-    Spin(0.3);
-    CHECK([ch count:@"Page.startScreencast"] == 3 && cast.casting && cast.sessionCount == 1);
-    CHECK([[ch last:@"Page.startScreencast"][@"maxWidth"] intValue] < 1280);
     // A removed session never gets another frame.
+    CHECK([cast removeSession:@"a"] && cast.casting);
     size_t aGone = c.CountFor("a");
-    [cast frame:ScreencastFrame(640, 400, 120, 9)];
+    page.Draw(cast, 640, 400, 120);
     Spin(3, [&] { return c.CountFor("b") > b0 + 1; });
     Spin(0.2);
     CHECK(c.CountFor("a") == aGone && cast.casting);
     // Replace: the same sid again invalidates the old session (silent), the new one is fed.
     PBHMediaSession *oldB = [cast sessionNamed:@"b"];
-    [cast addSession:Session(c, @"b", 320 * 200) pagePixels:NSZeroSize];
+    [cast addSession:Session(c, @"b", 320 * 200)];
     CHECK(oldB.invalidated && cast.sessionCount == 1 && [cast sessionNamed:@"b"] != oldB);
-    // Last session gone: the cast stops at once (no debounce), the cached frame goes.
-    int stops = [ch count:@"Page.stopScreencast"];
-    CHECK([cast removeSession:@"b"] && !cast.casting && [ch count:@"Page.stopScreencast"] == stops + 1);
-    // A frame arriving after the stop is still acked (else a restarted cast stalls), and encodes nothing.
-    size_t total = c.frames.size();
-    int acks = [ch count:@"Page.screencastFrameAck"];
-    [cast frame:ScreencastFrame(640, 400, 200, 11)];
-    Spin(0.3);
-    CHECK([ch count:@"Page.screencastFrameAck"] == acks + 1 && c.frames.size() == total);
-    // A pending debounced restart is void after the stop.
+    // Last session gone: the cast stops at once; the page drawing on encodes nothing.
     Spin(0.2);
-    CHECK([ch count:@"Page.startScreencast"] == 3);
-    // Starting again: at once; no stale cached frame (encodeLatestFor has nothing until a new frame).
-    [cast addSession:Session(c, @"e", 640 * 400) pagePixels:NSZeroSize];
-    CHECK(cast.casting && [ch count:@"Page.startScreencast"] == 4 && ![cast encodeLatestFor:@"e"]);
+    size_t total = c.frames.size();
+    CHECK([cast removeSession:@"b"] && !cast.casting);
+    page.Draw(cast, 640, 400, 200);
+    Spin(0.3);
+    CHECK(c.frames.size() == total);
+    // Starting again on the still page: fed what it shows now.
+    [cast addSession:Session(c, @"e", 640 * 400)];
+    Spin(3, [&] { return c.CountFor("e") >= 1; });
+    CHECK(cast.casting && c.CountFor("e") == 1 && c.LastFor("e")->key);
     [cast stopAll];
     CHECK(!cast.casting && cast.sessionCount == 0);
   }
@@ -409,47 +397,82 @@ void TestFanOut() {
   CHECK(PBHMediaSession.liveCount == sessions0);
 }
 
-void TestResizeRestart() {
-  FakeChannel *ch = [FakeChannel new];
-  PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:ch];
-  cast.restartDelay = 0.05;
+// A live resize: many sizes, the encoder starts over once, at the last. An odd side loses its last row or column.
+void TestResize() {
+  PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:[FakeChannel new]];
+  Page page(cast);
+  cast.settleDelay = 60;
   Collector c;
-  [cast addSession:Session(c, @"r", 640 * 400) pagePixels:NSMakeSize(640, 400)];
-  // A live resize: many sizes, one restart once it settles.
-  for (int i = 1; i <= 5; i++) [cast resize:NSMakeSize(640 + 10 * i, 400)];
-  CHECK([ch count:@"Page.startScreencast"] == 1);
-  Spin(0.4);
-  CHECK([ch count:@"Page.startScreencast"] == 2 && [ch count:@"Page.stopScreencast"] == 1);
-  // Same size: nothing.
-  [cast resize:NSMakeSize(690, 400)];
+  [cast addSession:Session(c, @"r", 0)];
+  page.Draw(cast, 640, 400, 40);
+  Spin(3, [&] { return c.CountFor("r") >= 1; });
+  for (int i = 1; i <= 10; i++) {
+    page.Draw(cast, 640 + 10 * i, 400, (uint8_t)(40 + i));
+    Spin(0.03);
+  }
+  CHECK(c.CountFor("r") == 1);
+  Spin(3, [&] { return c.CountFor("r") >= 2; });
   Spin(0.2);
-  CHECK([ch count:@"Page.startScreencast"] == 2);
+  CHECK(c.CountFor("r") == 2 && c.LastFor("r")->w == 740 && c.LastFor("r")->key);
+  page.Draw(cast, 641, 401, 90);
+  Spin(3, [&] { return c.CountFor("r") >= 3; });
+  CHECK(c.CountFor("r") == 3 && c.LastFor("r")->w == 640 && c.LastFor("r")->h == 400);
+  [cast stopAll];
+}
+
+// A page drawing at 120 frames a second is encoded at 60, and its last frame always.
+void TestSixtyASecond() {
+  PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:[FakeChannel new]];
+  Page page(cast);
+  cast.settleDelay = 60;
+  Collector c;
+  [cast addSession:Session(c, @"s", 0)];
+  CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
+  for (int i = 0; i < 120; i++) {
+    page.Draw(cast, 320, 200, (uint8_t)(i * 2));
+    Spin(start + (i + 1) / 120.0 - CFAbsoluteTimeGetCurrent());
+  }
+  double took = CFAbsoluteTimeGetCurrent() - start;
+  Spin(0.3);
+  size_t n = c.CountFor("s");
+  CHECK_CTX(n >= 45 && (double)n <= took * 60 + 3, std::to_string(n).c_str());
+  [cast startWithMaxW:320 maxH:200];
+  CHECK([cast sessionNamed:@"s"].lastContent == c.LastFor("s")->content);
+  // Read again: the page shows what was read last.
+  uint32_t last = c.LastFor("s")->content;
+  [cast surfaceChanged];
+  Spin(0.2);
+  CHECK([cast sessionNamed:@"s"].lastContent == last);
   [cast stopAll];
 }
 
 void TestOpRunBesideSessions() {
-  FakeChannel *ch = [FakeChannel new];
-  PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:ch];
+  PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:[FakeChannel new]];
+  Page page(cast);
   cast.settleDelay = 60;  // counts single encodes
-  cast.restartDelay = 0.05;
   int opFrames = 0;
   int *opp = &opFrames;
   cast.onFrame = ^(NSData *, PBHFrameInfo) {
     (*opp)++;
   };
-  // The op alone: as before #317 (stats, summary).
-  [cast startWithPixels:NSMakeSize(640, 400) maxW:640 maxH:400];
-  CHECK(cast.casting && [ch count:@"Page.startScreencast"] == 1);
-  [cast frame:ScreencastFrame(640, 400, 30, 1)];
+  // The op alone (stats, summary).
+  [cast startWithMaxW:640 maxH:400];
+  CHECK(cast.casting);
+  page.Draw(cast, 640, 400, 30);
   Spin(3, [&] { return opFrames >= 1; });
   CHECK(opFrames == 1 && [[cast stats][@"frames_encoded"] intValue] == 1);
   // A media session joins: both get the next frame; the op's frames never reach the session's output.
   Collector c;
-  [cast addSession:Session(c, @"m", 640 * 400) pagePixels:NSZeroSize];
+  [cast addSession:Session(c, @"m", 640 * 400)];
   Spin(3, [&] { return c.CountFor("m") >= 1; });  // fed the cached frame
-  [cast frame:ScreencastFrame(640, 400, 90, 2)];
+  page.Draw(cast, 640, 400, 90);
   Spin(3, [&] { return opFrames >= 2 && c.CountFor("m") >= 2; });
   CHECK(opFrames == 2 && c.CountFor("m") == 2 && c.CountFor("op") == 0);
+  // A smaller box: the page fitted inside, for the op alone.
+  [cast startWithMaxW:320 maxH:400];
+  page.Draw(cast, 640, 400, 140);
+  Spin(3, [&] { return opFrames >= 3 && c.CountFor("m") >= 3; });
+  CHECK(([[cast stats][@"encoded_size"] isEqualToString:@"320x200"]) && c.LastFor("m")->w == 640);
   // Op stop: summary, the cast goes on for the session.
   NSMutableArray *got = [NSMutableArray array];
   [cast stop:^(NSDictionary *s) {
@@ -457,7 +480,8 @@ void TestOpRunBesideSessions() {
   }];
   Spin(2, [&] { return got.count > 0; });
   NSDictionary *summary = got.firstObject;
-  CHECK(summary && [summary[@"frames_encoded"] intValue] == 2 && [summary[@"limit"] isEqualToString:@"640x400"]);
+  CHECK(summary && [summary[@"frames_encoded"] intValue] == 3 && [summary[@"limit"] isEqualToString:@"320x400"] &&
+        [summary[@"frame_size"] isEqualToString:@"640x400"]);
   CHECK(cast.casting && [cast stats].count == 0);
   // A second stop: empty summary at once.
   NSMutableArray *got2 = [NSMutableArray array];
@@ -468,28 +492,6 @@ void TestOpRunBesideSessions() {
   CHECK(again && again.count == 0);
   [cast removeSession:@"m"];
   CHECK(!cast.casting);
-  // The op restarts while casting (op asks again): restart at once.
-  [cast startWithPixels:NSMakeSize(640, 400) maxW:320 maxH:200];
-  int starts = [ch count:@"Page.startScreencast"];
-  [cast startWithPixels:NSMakeSize(640, 400) maxW:640 maxH:400];
-  CHECK([ch count:@"Page.startScreencast"] == starts + 1);
-  // With a media viewer watching: the op asking again with the same box restarts nothing; a box that changes the
-  // cast restarts it (at once).
-  Collector c2;
-  [cast addSession:Session(c2, @"w", 320 * 200) pagePixels:NSZeroSize];
-  Spin(0.2);
-  starts = [ch count:@"Page.startScreencast"];
-  int stops = [ch count:@"Page.stopScreencast"];
-  [cast startWithPixels:NSMakeSize(640, 400) maxW:640 maxH:400];
-  Spin(0.2);
-  CHECK([ch count:@"Page.startScreencast"] == starts && [ch count:@"Page.stopScreencast"] == stops);
-  [cast startWithPixels:NSMakeSize(640, 400) maxW:400 maxH:250];
-  CHECK([ch count:@"Page.startScreencast"] == starts + 1 && [[ch last:@"Page.startScreencast"][@"maxWidth"] intValue] == 400);
-  [cast stop:nil];
-  Spin(0.1);
-  CHECK(cast.casting);  // the viewer keeps it
-  [cast removeSession:@"w"];
-  CHECK(!cast.casting);
 }
 
 // encodeLatestFor: (keyframe/refresh/hold release from control lines) is paced per session like the fan-out: a burst
@@ -497,10 +499,11 @@ void TestOpRunBesideSessions() {
 void TestLatestPaced() {
   FakeChannel *ch = [FakeChannel new];
   PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:ch];
+  Page page(cast);
   cast.settleDelay = 60;  // counts single encodes
   Collector c;
-  [cast addSession:Session(c, @"p", 320 * 200) pagePixels:NSMakeSize(320, 200)];
-  [cast frame:ScreencastFrame(320, 200, 50, 1)];
+  [cast addSession:Session(c, @"p", 320 * 200)];
+  page.Draw(cast, 320, 200, 50);
   Spin(3, [&] { return c.CountFor("p") >= 1; });
   Spin(0.1);
   PBHMediaSession *p = [cast sessionNamed:@"p"];
@@ -546,26 +549,31 @@ struct Shot {
 
 // A settled page (#1521): the last frame encoded kSettlePasses more times at the raised bitrate, all the same content;
 // the same picture cast again is no change; a new picture takes the viewer's own bitrate back and starts over.
-void TestSettledPasses() {
+// On any display, one whose pixels are converted too (`display`: ProPhoto).
+void TestSettledPasses(CGColorSpaceRef display) {
   FakeChannel *ch = [FakeChannel new];
   PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:ch];
+  cast.pageColorSpace = ^CGColorSpaceRef {
+    return display;
+  };
+  Page page(cast);
   Collector c;
-  [cast addSession:Session(c, @"s", 640 * 400) pagePixels:NSMakeSize(640, 400)];
+  [cast addSession:Session(c, @"s", 640 * 400)];
   PBHMediaSession *s = [cast sessionNamed:@"s"];
-  [cast frame:ScreencastFrame(640, 400, 40, 1)];
+  page.Draw(cast, 640, 400, 40);
   Spin(3, [&] { return s.lastContent == 1; });
   CHECK(s.lastContent == 1 && s.passesLeft == pbh::kSettlePasses && !s.settling);
   Spin(3, [&] { return s.passesLeft == 0; });
   CHECK(s.passesLeft == 0 && s.settling && s.bitrate == 2000000);
   Spin(0.2);
   CHECK(c.frames.size() >= 2 && c.LastFor("s")->content == 1);  // rate control may drop some passes
-  // Chromium casting the same picture again (a screenshot does that): acked, not a change.
+  // Chromium drawing the same picture again (a screenshot does that): not a change.
   CFTimeInterval at = s.lastEncodeAt;
-  [cast frame:ScreencastFrame(640, 400, 40, 2)];
+  page.Draw(cast, 640, 400, 40);
   Spin(0.3);
-  CHECK([ch count:@"Page.screencastFrameAck"] == 2 && s.lastContent == 1 && s.lastEncodeAt == at && s.passesLeft == 0);
+  CHECK(s.lastContent == 1 && s.lastEncodeAt == at && s.passesLeft == 0);
   // A new picture.
-  [cast frame:ScreencastFrame(640, 400, 200, 3)];
+  page.Draw(cast, 640, 400, 200);
   Spin(3, [&] { return s.lastContent == 2; });
   CHECK(s.lastContent == 2 && !s.settling && s.passesLeft == pbh::kSettlePasses);
   // Held during a pass: the pass is skipped and the passes stop; release resumes the ones left, never all of them.
@@ -591,11 +599,12 @@ void TestSettledPasses() {
 // Two viewers, one held through the other's passes: its own wait for it.
 void TestPassesWaitForAHeldViewer() {
   PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:[FakeChannel new]];
+  Page page(cast);
   Collector c;
-  [cast addSession:Session(c, @"fast", 640 * 400) pagePixels:NSMakeSize(640, 400)];
-  [cast addSession:Session(c, @"slow", 640 * 400) pagePixels:NSMakeSize(640, 400)];
+  [cast addSession:Session(c, @"fast", 640 * 400)];
+  [cast addSession:Session(c, @"slow", 640 * 400)];
   PBHMediaSession *fast = [cast sessionNamed:@"fast"], *slow = [cast sessionNamed:@"slow"];
-  [cast frame:ScreencastFrame(640, 400, 40, 1)];
+  page.Draw(cast, 640, 400, 40);
   Spin(3, [&] { return slow.lastContent == 1; });
   slow.held = YES;
   Spin(3, [&] { return fast.passesLeft == 0; });
@@ -610,12 +619,13 @@ void TestPassesWaitForAHeldViewer() {
 // A caret blinking every 0.4 s: after a few blinks it costs one frame each, no passes; a page that then rests gets them.
 void TestPassesBackOff() {
   PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:[FakeChannel new]];
+  Page page(cast);
   Collector c;
-  [cast addSession:Session(c, @"s", 640 * 400) pagePixels:NSMakeSize(640, 400)];
+  [cast addSession:Session(c, @"s", 640 * 400)];
   PBHMediaSession *s = [cast sessionNamed:@"s"];
   int left = 0;
   for (int blink = 0; blink < 6; blink++) {
-    [cast frame:ScreencastFrame(640, 400, blink % 2 ? 40 : 200, blink + 1)];
+    page.Draw(cast, 640, 400, blink % 2 ? 40 : 200);
     Spin(0.4);
     left = s.passesLeft;
   }
@@ -628,6 +638,7 @@ void TestPassesBackOff() {
 void TestStills() {
   FakeChannel *ch = [FakeChannel new];
   PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:ch];
+  Page page(cast);
   std::vector<Shot> shots, *sp = &shots;
   cast.onStill = ^(NSString *sid, NSData *png, int w, int h, uint32_t content) {
     CHECK(png.length > 24);
@@ -636,28 +647,28 @@ void TestStills() {
   NSString *const kShot = @"Page.captureScreenshot";
   Collector c;
   // No viewer takes stills: none taken.
-  [cast addSession:Session(c, @"old", 640 * 400) pagePixels:NSMakeSize(640, 400)];
-  [cast frame:ScreencastFrame(640, 400, 40, 1)];
+  [cast addSession:Session(c, @"old", 640 * 400)];
+  page.Draw(cast, 640, 400, 40);
   Spin(0.5);
   CHECK([ch count:kShot] == 0);
   // One joins the settled page: taken at once, for it alone, at the page's own size.
   PBHMediaSession *a = Session(c, @"a", 320 * 200);
   a.stills = YES;
-  [cast addSession:a pagePixels:NSZeroSize];
+  [cast addSession:a];
   Spin(2, [&] { return [ch count:kShot] == 1; });
   CHECK([ch count:kShot] == 1 && [[ch last:kShot][@"format"] isEqualToString:@"png"]);
   [ch answer:YES json:PngJson(1280, 800)];
   Spin(2, [&] { return !shots.empty(); });
   CHECK(shots.size() == 1 && shots[0].sid == "a" && shots[0].w == 1280 && shots[0].h == 800 && shots[0].content == 1);
   // The frame that taking it caused shows the same picture: no loop.
-  [cast frame:ScreencastFrame(640, 400, 40, 2)];
+  page.Draw(cast, 640, 400, 40);
   Spin(0.6);
   CHECK([ch count:kShot] == 1 && shots.size() == 1);
   Spin(0.6);  // the still lasted: the next change waits the short delay again
   // The page changes while one is taken: that one is dropped, the new picture gets its own.
-  [cast frame:ScreencastFrame(640, 400, 90, 3)];
+  page.Draw(cast, 640, 400, 90);
   Spin(2, [&] { return [ch count:kShot] == 2; });
-  [cast frame:ScreencastFrame(640, 400, 140, 4)];
+  page.Draw(cast, 640, 400, 140);
   Spin(2, [&] { return a.lastContent == 3; });
   [ch answer:YES json:PngJson(1280, 800)];
   Spin(2, [&] { return [ch count:kShot] == 3; });
@@ -667,13 +678,13 @@ void TestStills() {
   Spin(0.5);
   CHECK(shots.size() == 1 && [ch count:kShot] == 3);
   // The cast ends while one is taken: nothing comes out, and the next cast takes its own.
-  [cast frame:ScreencastFrame(640, 400, 190, 5)];
+  page.Draw(cast, 640, 400, 190);
   Spin(2, [&] { return [ch count:kShot] == 4; });
   [cast stopAll];
   PBHMediaSession *b = Session(c, @"b", 320 * 200);
   b.stills = YES;
-  [cast addSession:b pagePixels:NSZeroSize];
-  [cast frame:ScreencastFrame(640, 400, 190, 6)];
+  [cast addSession:b];
+  page.Draw(cast, 640, 400, 190);
   Spin(2, [&] { return b.lastContent == 5; });
   [ch answer:YES json:PngJson(1280, 800)];
   Spin(3, [&] { return [ch count:kShot] == 5; });
@@ -697,11 +708,12 @@ void TestStills() {
   [cast stopAll];
 }
 
-// Chromium's JPEG has the display's pixels and no profile. Said in the stream (SPS -> format description): sRGB with no
+// The surface has the display's pixels. Said in the stream (SPS -> format description): sRGB with no
 // or an sRGB space, P3 for a P3 display, both with the pixels as they are; a display far from both is converted to P3.
 void TestColour() {
   FakeChannel *ch = [FakeChannel new];
   PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:ch];
+  Page page(cast);
   __block CGColorSpaceRef space = NULL;
   cast.pageColorSpace = ^CGColorSpaceRef {
     return space;
@@ -716,8 +728,8 @@ void TestColour() {
                                                        output:^(NSString *, NSData *avcc, PBHFrameInfo info) {
                                                          if (info.keyframe) [keys addObject:avcc];
                                                        }];
-    [cast addSession:s pagePixels:NSMakeSize(640, 400)];
-    [cast frame:ScreencastFrame(640, 400, 255, 1)];  // (255, 128, 0)
+    [cast addSession:s];
+    page.Draw(cast, 640, 400, 255);  // (255, 128, 0)
     Spin(3, [&] { return keys.count > 0; });
     NSData *key = keys.firstObject;
     CHECK(key != nil);
@@ -863,80 +875,78 @@ void TestFullColour() {
   CHECK_CTX(worst[1] <= 25 && worst[0] >= 80, ([NSString stringWithFormat:@"off by %d in 4:2:0, %d in 4:4:4", worst[0], worst[1]].UTF8String));
 }
 
-// A Page.screencastFrame with a PNG of `rgb`.
-NSData *PngFrame(int w, int h, const std::vector<uint8_t> &rgb, int sessionId) {
-  std::string png = pbh_test::MakePng({w, h, 3, {2}, 4096}, rgb);
-  NSString *b64 = [[NSData dataWithBytes:png.data() length:png.size()] base64EncodedStringWithOptions:0];
-  return [[NSString stringWithFormat:@"{\"data\":\"%@\",\"metadata\":{\"timestamp\":0},\"sessionId\":%d}", b64, sessionId]
-      dataUsingEncoding:NSUTF8StringEncoding];
-}
-
-// Chromium's JPEG is 4:2:0 at every quality (#1528): the cast is PNG while, and only while, a session or the op needs true
-// colours, and those reach the 4:4:4 stream.
-void TestLosslessCast() {
-  FakeChannel *ch = [FakeChannel new];
-  PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:ch];
-  cast.settleDelay = 60;
-  Collector c;
-  NSSize page = NSMakeSize(320, 200);
-  auto format = [&] { return std::string([[ch last:@"Page.startScreencast"][@"format"] UTF8String]); };
-  [cast addSession:Session(c, @"a", 0) pagePixels:page];
-  CHECK(format() == "jpeg" && [ch count:@"Page.startScreencast"] == 1);
-  Frames out;
-  auto *sink = &out;
-  PBHMediaSession *full = [[PBHMediaSession alloc] initWithSid:@"f" bitrate:16000000 fps:60 maxPixels:0
-                                                        output:^(NSString *, NSData *avcc, PBHFrameInfo info) {
-                                                          sink->push_back({avcc, info});
-                                                        }];
-  full.fullColour = YES;
-  [cast addSession:full pagePixels:page];
-  CHECK(format() == "png" && [ch count:@"Page.startScreencast"] == 2 && [ch count:@"Page.stopScreencast"] == 1);
-  std::vector<uint8_t> columns(320 * 200 * 3, 0);
-  for (size_t i = 0; i < 320 * 200; i++) columns[i * 3 + (i % 2 ? 2 : 0)] = 255;
-  [cast frame:PngFrame(320, 200, columns, 1)];
-  Spin(3, [&] { return out.size() >= 1 && c.CountFor("a") >= 1; });
-  CHECK(out.size() == 1 && out[0].second.keyframe && c.CountFor("a") == 1);
-  if (!out.empty()) {
-    int off = ColumnsOff(out, 1, true);
-    CHECK_CTX(off <= 25, std::to_string(off).c_str());
+// The page's own colours reach the 4:4:4 stream, one-pixel columns too; a surface that isn't BGRA is converted first.
+void TestSurfaceColours() {
+  for (uint32_t format : {(uint32_t)kCVPixelFormatType_32BGRA, (uint32_t)kCVPixelFormatType_ARGB2101010LEPacked}) {
+    PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:[FakeChannel new]];
+    Page page(cast);
+    cast.settleDelay = 60;
+    page.Size(320, 200, format);
+    IOSurfaceLock(page.surface, 0, NULL);
+    for (int y = 0; y < 200; y++) {
+      for (int x = 0; x < 320; x++) {
+        uint32_t px = format == kCVPixelFormatType_32BGRA ? (x % 2 ? 0xff0000ffu : 0xffff0000u) : (x % 2 ? 0xc00003ffu : 0xfff00000u);
+        memcpy(page.Pixel(x, y), &px, 4);
+      }
+    }
+    IOSurfaceUnlock(page.surface, 0, NULL);
+    Frames out;
+    auto *sink = &out;
+    PBHMediaSession *full = [[PBHMediaSession alloc] initWithSid:@"f" bitrate:16000000 fps:60 maxPixels:0
+                                                          output:^(NSString *, NSData *avcc, PBHFrameInfo info) {
+                                                            sink->push_back({avcc, info});
+                                                          }];
+    full.fullColour = YES;
+    [cast addSession:full];
+    Spin(3, [&] { return out.size() >= 1; });
+    CHECK(out.size() == 1 && out[0].second.keyframe);
+    if (!out.empty()) {
+      int off = ColumnsOff(out, 1, true);
+      CHECK_CTX(off <= 25, std::to_string(off).c_str());
+    }
+    [cast stopAll];
   }
-  // Another viewer changes nothing; the last full-colour one leaving does.
-  [cast addSession:Session(c, @"b", 0) pagePixels:page];
-  CHECK([ch count:@"Page.startScreencast"] == 2);
-  [cast removeSession:@"f"];
-  CHECK(format() == "jpeg" && [ch count:@"Page.startScreencast"] == 3);
-  // The op with `lossless`.
-  cast.lossless = YES;
-  CHECK([ch count:@"Page.startScreencast"] == 3);
-  [cast startWithPixels:page maxW:320 maxH:200];
-  CHECK(format() == "png");
-  [cast stop:nil];
-  CHECK(format() == "jpeg" && cast.casting);
-  [cast stopAll];
 }
 
-// Two frames decode at once: a slow one that comes out after a newer one is dropped.
-void TestDecodesKeepOrder() {
-  FakeChannel *ch = [FakeChannel new];
-  PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:ch];
-  cast.settleDelay = 60;
-  Collector c;
-  [cast addSession:Session(c, @"a", 0) pagePixels:NSMakeSize(2000, 1200)];
-  std::vector<uint8_t> noise(2000 * 1200 * 3);
-  uint32_t seed = 1;
-  for (uint8_t &b : noise) b = (uint8_t)((seed = seed * 1664525 + 1013904223) >> 24);
-  NSData *slow = PngFrame(2000, 1200, noise, 1), *fast = PngFrame(320, 200, std::vector<uint8_t>(320 * 200 * 3, 80), 2);
-  [cast frame:slow];
-  [cast frame:fast];
-  Spin(3, [&] { return c.CountFor("a") >= 1; });
-  Spin(0.5);
-  CHECK(c.LastFor("a") && c.LastFor("a")->w == 320);
-  // Three waiting: the newest is decoded, the one before it never.
-  size_t before = c.CountFor("a");
-  for (int i = 0; i < 4; i++) [cast frame:ScreencastFrame(320, 200, (uint8_t)(i * 60), 3 + i)];
-  Spin(1);
-  CHECK(c.CountFor("a") > before && c.CountFor("a") <= before + 3);
-  [cast stopAll];
+std::vector<CALayer *> gShown;
+
+// page_surface.h: a surface put in a layer is reported (the host's own context never), found in its window, and hosted
+// under one id.
+void TestPageSurface() {
+  CHECK(pbh::InstallSurfaceHook([](CALayer *layer) { gShown.push_back(layer); }));
+  CHECK(pbh::InstallSurfaceHook(nullptr));  // once: the first stays
+  PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:[FakeChannel new]];
+  Page page(cast);
+  page.Size(64, 40);
+  NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 32, 20) styleMask:NSWindowStyleMaskBorderless
+                                                   backing:NSBackingStoreBuffered defer:YES];
+  window.releasedWhenClosed = NO;
+  window.contentView.wantsLayer = YES;
+  CALayer *root = window.contentView.layer, *holder = [CALayer layer], *layer = [CALayer layer];
+  PBHPageSurface *shown = [PBHPageSurface new];
+  [shown show:layer scale:2];  // nothing in it yet
+  CHECK(shown.contextId == 0 && !pbh::FindSurfaceLayer(root) && !pbh::FindSurfaceLayer(nil));
+  layer.contents = (__bridge id)page.surface;
+  CHECK(gShown.size() == 1 && gShown[0] == layer && !pbh::WindowOfLayer(layer));  // not in a window yet
+  [holder addSublayer:layer];
+  [root addSublayer:holder];
+  CHECK(pbh::FindSurfaceLayer(root) == layer && pbh::WindowOfLayer(layer) == window);
+  [shown show:layer scale:2];
+  uint32_t ctx = shown.contextId;
+  CHECK(ctx != 0 && shown.source == layer);
+  // Chromium sizes its layer after the contents: the surface tells the size.
+  CHECK(CGSizeEqualToSize(layer.bounds.size, CGSizeZero) && CGSizeEqualToSize(shown.size, CGSizeMake(32, 20)));
+  layer.contents = (__bridge id)page.surface;  // new pixels
+  [shown show:layer scale:2];
+  CHECK(shown.contextId == ctx && gShown.size() == 2);
+  page.Size(80, 60);
+  layer.contents = (__bridge id)page.surface;  // resized
+  [shown show:layer scale:2];
+  CHECK(shown.contextId == ctx && gShown.size() == 3 && CGSizeEqualToSize(shown.size, CGSizeMake(40, 30)));
+  // No surface: not reported.
+  layer.contents = nil;
+  CHECK(gShown.size() == 3 && !pbh::FindSurfaceLayer(root));
+  gShown.clear();
 }
 
 // Pictures the rate can't carry (#1528): a smaller size instead of dropped frames, and the full one when the rate allows.
@@ -995,17 +1005,19 @@ int main() {
     TestEncoderFailure();
     TestSessionLtrFilter();
     TestFanOut();
-    TestResizeRestart();
+    TestResize();
+    TestSixtyASecond();
     TestOpRunBesideSessions();
     TestLatestPaced();
-    TestSettledPasses();
+    TestSettledPasses(NULL);
+    TestSettledPasses(CGColorSpaceCreateWithName(kCGColorSpaceROMMRGB));
     TestPassesWaitForAHeldViewer();
     TestPassesBackOff();
     TestStills();
     TestColour();
     TestFullColour();
-    TestLosslessCast();
-    TestDecodesKeepOrder();
+    TestSurfaceColours();
+    TestPageSurface();
     TestDropsShrink();
   }
   return pbh_test::TestExit("media_session");

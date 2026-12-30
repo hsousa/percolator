@@ -82,9 +82,9 @@ std::optional<GeometryArgs> GeometryArgsFrom(const ArgMap& args, double default_
 std::optional<double> ZoomArg(const ArgMap& args);
 
 struct CastArgs {
-  double maxw, maxh, quality, bitrate;
+  double maxw, maxh, bitrate;
 };
-// screencast{on:true}: maxw/maxh 1...kMaxCastSide (absent 4096), quality 1...100 (absent 85), bitrate
+// screencast{on:true}: maxw/maxh 1...kMaxCastSide (absent 4096), bitrate
 // kMinCastBitrate...kMaxCastBitrate (absent default_bitrate). A budget over kMaxCastArea is scaled into it (aspect
 // kept, each side even, >= 2).
 std::optional<CastArgs> CastArgsFrom(const ArgMap& args, double default_bitrate);

@@ -3,7 +3,7 @@ import PercolatorProtocol
 import XCTest
 
 /// #323: a local tab shown by the daemon's browser host. The page reports what it receives
-/// by fetching `/e/<what>` from the fixture server (the surface is another process's layer: XCUITest can't read it).
+/// by fetching `/e/<what>` from the fixture server (the surface is another process's layer: only a screenshot shows it).
 /// Needs the embedded host (`Contents/Helpers/Percolator Browser Host.app`, absent when CEF couldn't be fetched): skipped
 /// otherwise. Clicks at offsets inside the one opaque surface element (its content isn't in the AX tree).
 final class BrowserSurfaceUITests: PercolatorUITestCase {
@@ -94,5 +94,68 @@ final class BrowserSurfaceUITests: PercolatorUITestCase {
         let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)).withOffset(CGVector(dx: -2, dy: -2))
         corner.click(forDuration: 0.3, thenDragTo: corner.withOffset(CGVector(dx: -160, dy: -100)))
         _ = try await path(server, "/e/size/") { $0 != first }
+    }
+
+    /// #325: what is on screen is the page, upright, at its own scale, still after a resize and after Back (a page Chromium
+    /// kept): a green square in the top left, red beside it, blue in the bottom right corner, white between.
+    func testThePageIsDrawnWhereItIs() async throws {
+        let server = try FixtureHTTPServer(html: """
+        <!doctype html><title>Corners</title><style>
+        html,body{margin:0;background:#fff}div{position:fixed;width:80px;height:80px}
+        #a{left:0;top:0;background:#0f0}#b{left:80px;top:0;background:#f00}#c{right:0;bottom:0;background:#00f}
+        a{position:fixed;left:0;top:200px;width:200px;height:60px;background:#fff}
+        </style><div id="a"></div><div id="b"></div><div id="c"></div><a href="/second">.</a><script>
+        if (location.pathname == '/second') document.getElementById('b').style.background = '#ff0';
+        const size = () => fetch('/e/size/' + innerWidth + 'x' + innerHeight).catch(() => {});
+        addEventListener('resize', size); size();
+        </script>
+        """)
+        try await server.start()
+        addTeardownBlock { server.stop() }
+        let surface = try await openSurface(server)
+        try await waitForColours(surface, "first page", second: "red")
+        let first = try await path(server, "/e/size/")
+        let corner = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)).withOffset(CGVector(dx: -2, dy: -2))
+        corner.click(forDuration: 0.3, thenDragTo: corner.withOffset(CGVector(dx: -160, dy: -100)))
+        _ = try await path(server, "/e/size/") { $0 != first }
+        try await waitForColours(surface, "resized", second: "red")
+        surface.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 100, dy: 230)).click()
+        try await waitForColours(surface, "second page", second: "yellow")
+        app.descendants(matching: .any)["browser-back"].firstMatch.click()
+        try await waitForColours(surface, "back", second: "red")
+    }
+
+    /// The colours at the square's centres and just past the first two (a page at another scale misses them).
+    private func waitForColours(_ surface: XCUIElement, _ what: String, second: String) async throws {
+        let want = ["green", second, "white", "white", "blue"]
+        var seen: [String] = []
+        let deadline = ContinuousClock.now + .seconds(15)
+        while ContinuousClock.now < deadline {
+            let size = surface.frame.size
+            let shot = surface.screenshot()
+            let image = try XCTUnwrap(NSBitmapImageRep(data: shot.pngRepresentation))
+            let scale = CGFloat(image.pixelsWide) / size.width
+            let points = [(40, 40), (120, 40), (175, 40), (40, 95), (size.width - 40, size.height - 40)] as [(CGFloat, CGFloat)]
+            seen = points.map { Self.name(image.colorAt(x: Int($0.0 * scale), y: Int($0.1 * scale))) }
+            if seen == want { return }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTFail("\(what): \(seen), not \(want)")
+    }
+
+    private static func name(_ color: NSColor?) -> String {
+        guard let c = color?.usingColorSpace(.sRGB) else { return "none" }
+        let bits = [c.redComponent, c.greenComponent, c.blueComponent].map { $0 > 0.6 }
+        return switch bits {
+        case [true, true, true]: "white"
+        case [true, true, false]: "yellow"
+        case [true, false, false]: "red"
+        case [false, true, false]: "green"
+        case [false, false, true]: "blue"
+        default: "other"
+        }
     }
 }

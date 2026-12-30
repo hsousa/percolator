@@ -1,0 +1,1 @@
+FIXED: Watching a page from another Mac uses about a seventh of the processor time on the Mac it runs on, and moves more smoothly. (#325)

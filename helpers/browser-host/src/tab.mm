@@ -2,9 +2,8 @@
 //
 // One windowed Alloy browser per tab, a child of an invisible borderless PBHShadowWindow (alpha 0, ignores the mouse,
 // sharingType none, ordered back only, never key/main, parked off every display without a viewer). What a viewer
-// shows is Chromium's own GPU-process CAContext: Chromium already displays it in our window through a CALayerHost, so
-// the manager polls each window's layer tree (30 Hz) and emits `ctx{id,scale}` whenever the context id or backing
-// scale changes.
+// shows is the host's own CAContext holding the IOSurface Chromium displays in our window (page_surface.h): `ctx{id,
+// scale}` when the context or the backing scale changes.
 //
 // Ops (args are strings; numbers as decimal text; booleans "true"/"false"):
 //   tab.create{id,url,w,h[,origin][,restore]}  reply {w,h} (adjusted size, points)
@@ -14,7 +13,7 @@
 //   input{type:key|mouse|scroll,…} (input_policy.h descriptions; key also [calls]; a page tab's phased scroll may
 //   swipe back/forward, swipe_nav.h) | input{type:text,calls} | input{type:focus,on}
 //   zoom{level}  (Chromium zoom level, 0 = 100 %, |level| <= 10)
-//   screencast{on[,quality][,maxw,maxh][,bitrate][,label]} | screencast{keyframe:"true"} | screencast{} (stats)
+//   screencast{on[,maxw,maxh][,bitrate][,label]} | screencast{keyframe:"true"} | screencast{} (stats)
 //   cdp{m}  m = {"method":…[,"params":{…}]} -> reply {m: {"result":…} | {"error":…}}
 //   viewer{attached}  reply {attached}  (#344: native UI to the viewer; without one the window is parked)
 //   answer{id, index|paths|allow}  reply {applied}  (unknown/answered/expired id: applied false)
@@ -70,6 +69,7 @@
 #include "site_clear.h"
 #include "page_sleep.h"
 #include "swipe_nav.h"
+#import "page_surface.h"
 #import "shadow_window.h"
 #import "select_hook.h"
 #import "window_guard.h"
@@ -181,21 +181,10 @@ StringMap Stringify(NSDictionary* d) {
   return m;
 }
 
-#pragma mark - Layer finder
-
-// Chromium's CALayerHost (private QuartzCore class) under the window's content layer.
-CALayer* FindLayerHost(CALayer* l) {
-  static Class cls = NSClassFromString(@"CALayerHost");
-  if (!cls || !l) return nil;
-  if ([l isKindOfClass:cls]) return l;
-  for (CALayer* s in l.sublayers) {
-    if (CALayer* h = FindLayerHost(s)) return h;
-  }
-  return nil;
-}
+#pragma mark - View finder
 
 // The shown view of class `name` (#374): a back/forward cache restore keeps the page it left as a hidden sibling
-// RenderWidgetHostViewCocoa (its own CALayerHost, its own renderer), ahead of the shown one in subview order. Measured
+// RenderWidgetHostViewCocoa (its own layer, its own renderer), ahead of the shown one in subview order. Measured
 // CEF 156: the first match was the hidden page after a back, so input and the ctx went to it (blank viewer, stuck
 // scroll). Falls back to the first match when none is shown.
 NSView* FindView(NSView* v, NSString* name) {
@@ -632,6 +621,9 @@ struct Tab final : PageObserver {
   CefRefPtr<PageClient> client;
   CefRefPtr<CefBrowser> browser;
   PBHShadowWindow* window = nil;
+  PBHPageSurface* surface = nil;  // what a viewer on this Mac hosts
+  __weak NSView* surfaceView = nil;  // the page's view it shows
+  bool awaitsFrame = false;       // that page crashed: its last picture is not shown again
   uint32_t lastCtx = 0;
   double lastBacking = 0;
   bool closing = false;  // tab.destroy / quit: close as soon as the browser exists
@@ -743,13 +735,8 @@ struct Tab final : PageObserver {
     InstallSwipeHooks(v);
     return v;
   }
-  NSSize Pixels() {
-    NSSize pt = window.contentView.bounds.size;
-    double s = window.backingScaleFactor ?: 2;
-    return NSMakeSize(std::round(pt.width * s), std::round(pt.height * s));
-  }
   void Close();
-  void PollLayer();
+  void PollLayer(bool fresh = false);
   void StartDevTools();
   void Replay(const StringMap& args, OpReply* r);
   void DragIntercepted(const void* params, size_t size);
@@ -1030,6 +1017,7 @@ class TabManagerImpl final : public TabManager {
             {"devtools_dropped", std::to_string(rs.dropped)},
             {"closing", std::to_string(closing_.size())},
             {"devtools", std::to_string(static_cast<long>(PBHDevTools.liveCount))},
+            {"surfaces_hidden", std::to_string(HiddenSurfaces())},
             {"screencasts", std::to_string(static_cast<long>(PBHScreencast.liveCount))},
             {"media_sessions", std::to_string(static_cast<long>(PBHMediaSession.liveCount))},
             {"resources_blocked", std::to_string(blocked)},
@@ -1326,7 +1314,7 @@ class TabManagerImpl final : public TabManager {
     s.onFailed = ^{
       if (gManager) gManager->MediaEncoderFailed(sid, gen);
     };
-    [t->cast addSession:s pagePixels:t->Pixels()];
+    [t->cast addSession:s];
     Log("tab %s: media session %s (%.0f bit/s, %.0f fps, %.0f px)", t->id.c_str(), sid.c_str(), c.bitrate, c.fps,
         c.max_pixels);
   }
@@ -1334,8 +1322,6 @@ class TabManagerImpl final : public TabManager {
  public:
   void EnsurePoller() {
     if (poller_ || quitting_) return;
-    // Chromium's context id changes when the GPU process recreates the surface (navigation, resize to a new size
-    // class, GPU restart): poll.
     poller_ = [NSTimer scheduledTimerWithTimeInterval:1.0 / 30
                                               repeats:YES
                                                 block:^(NSTimer*) {
@@ -1344,6 +1330,32 @@ class TabManagerImpl final : public TabManager {
                                                     if (t->inspector) t->inspector->PollLayer();
                                                   }
                                                 }];
+  }
+
+  // Tabs whose viewer sees another page than the one shown (one kept for Back/Forward).
+  size_t HiddenSurfaces() {
+    size_t n = 0;
+    for (auto& [id, t] : tabs_) {
+      CALayer* shown = FindView(t->window.contentView, @"RenderWidgetHostViewCocoa").layer;
+      CALayer* l = t->surface.source;
+      while (l && l != shown) l = l.superlayer;
+      if (t->surface && !l) n++;
+    }
+    return n;
+  }
+
+  // Chromium changed a page's surface (page_surface.h).
+  void SurfaceShown(CALayer* layer) {
+    if (NSWindow* w = WindowOfLayer(layer)) {
+      Tab* t = TabForWindow(w);
+      // Not a page kept for Back/Forward in the same window.
+      if (t && FindSurfaceLayer(FindView(w.contentView, @"RenderWidgetHostViewCocoa").layer) == layer) t->PollLayer(true);
+      return;
+    }
+    // A new layer gets its surface before its place: look again once it has one.
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (NSWindow* w = WindowOfLayer(layer); w && gManager) gManager->SurfaceShown(layer);
+    });
   }
 
   // A live tab or inspector surface by its window.
@@ -1466,6 +1478,10 @@ class TabManagerImpl final : public TabManager {
   void InstallGuards() {
     static bool hooked = InstallSelectHook(&RunSelectPopup, &SelectPopupEnded, broker_.timeout() + kHoldGrace);
     (void)hooked;
+    static bool shown = InstallSurfaceHook([](CALayer* layer) {
+      if (gManager) gManager->SurfaceShown(layer);
+    });
+    (void)shown;
     static bool guarded = InstallWindowGuard(&IsHostTabWindow, &ParkedOriginFor);
     (void)guarded;
   }
@@ -1667,7 +1683,6 @@ class TabManagerImpl final : public TabManager {
     if (viewed && g->has_below && g->below > 0) [t->window orderWindow:NSWindowBelow relativeTo:t->viewerBelow];
     if (t->browser) t->browser->GetHost()->WasResized();
     t->PollLayer();
-    [t->cast resize:t->Pixels()];
     reply(OpReply::Ok({{"w", Num(w)}, {"h", Num(h)}, {"backing", Num(t->window.backingScaleFactor)}}));
   }
 
@@ -1727,20 +1742,18 @@ class TabManagerImpl final : public TabManager {
     }
     if (*on != "true") return reply(OpReply::Error(kCodeInvalidRequest, "on must be true or false"));
     // The H.264 encoder takes at most a 4K frame's area (4096x2304): CastArgsFrom scales a larger budget into it, so
-    // the screencast never sends more pixels than get encoded.
+    // no frame is asked for that the encoder can't take.
     std::optional<CastArgs> ca = CastArgsFrom(a, t->cast.bitrate);
     if (!ca) {
-      return reply(OpReply::Error(kCodeInvalidRequest, "maxw/maxh 1...4096, quality 1...100, bitrate 1e5...1e8"));
+      return reply(OpReply::Error(kCodeInvalidRequest, "maxw/maxh 1...4096, bitrate 1e5...1e8"));
     }
-    double mw = ca->maxw, mh = ca->maxh, quality = ca->quality, bitrate = ca->bitrate;
+    double mw = ca->maxw, mh = ca->maxh, bitrate = ca->bitrate;
     if (!t->cast.casting) {
       NSString* label = Arg(a, "label") ? NS(*Arg(a, "label")) : NS(t->id);
       t->cast.label = label.length <= 64 ? label : [label substringToIndex:64];
       t->cast.bitrate = static_cast<int>(bitrate);
     }
-    t->cast.quality = static_cast<int>(quality);
-    t->cast.lossless = Arg(a, "lossless") && *Arg(a, "lossless") == "true";
-    [t->cast startWithPixels:t->Pixels() maxW:static_cast<int>(mw) maxH:static_cast<int>(mh)];
+    [t->cast startWithMaxW:static_cast<int>(mw) maxH:static_cast<int>(mh)];
     reply(OpReply::Ok({{"casting", "true"}, {"maxw", Num(mw)}, {"maxh", Num(mh)}}));
   }
 
@@ -2547,8 +2560,9 @@ void Tab::OnRenderProcessTerminated(CefRefPtr<CefBrowser>, cef_termination_statu
   AnswerFind();
   find.Stop();
   mgr->EndTabMedia(this);                     // #317: ended (tabClosed); the daemon restarts after its reload
-  // The daemon drops the tab's context on a crash; the next poll must re-emit ctx even if Chromium kept the id
-  // (measured CEF 156: a new id after crash + reload, so this is defensive).
+  // The daemon drops the tab's context on a crash: a new one with the next page's first frame.
+  surface = nil;
+  awaitsFrame = true;
   lastCtx = 0;
   lastBacking = 0;
   const char* s = status == TS_ABNORMAL_TERMINATION ? "abnormal"
@@ -2862,14 +2876,28 @@ void Tab::OnPermissionDismissed(CefRefPtr<CefBrowser>, uint64_t prompt_id) {
   }
 }
 
-void Tab::PollLayer() {
+// The page's surface to the viewer's context, one context per page view: its new id tells the viewer to drop input queued
+// for the old page and send the focus again. `fresh`: Chromium just showed a frame. Polled too: a page restored by
+// Back/Forward may come back without drawing.
+void Tab::PollLayer(bool fresh) {
   if (!window || closing) return;
-  // The shown page's own CALayerHost (FindView: a back/forward cache page keeps its hidden one in the same window).
+  // The shown page's own view (FindView: a back/forward cache page keeps its hidden one in the same window).
   NSView* web = FindView(window.contentView, @"RenderWidgetHostViewCocoa");
-  CALayer* h = FindLayerHost(web ? web.layer : window.contentView.layer);
-  uint32_t ctx = h ? [[h valueForKey:@"contextId"] unsignedIntValue] : 0;
+  if (awaitsFrame && !fresh && (web == surfaceView || web.hiddenOrHasHiddenAncestor)) return;
+  CALayer* shown = web ? FindSurfaceLayer(web.layer) : nil;
+  if (shown && (fresh || shown != surface.source)) {
+    awaitsFrame = false;
+    if (!surface || web != surfaceView) {
+      // The old page stays until the viewer has the new one.
+      if (PBHPageSurface* old = surface) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ (void)old; });
+      surface = [PBHPageSurface new];
+      surfaceView = web;
+    }
+    [surface show:shown scale:window.backingScaleFactor];
+    [cast surfaceChanged];
+  }
+  uint32_t ctx = surface.contextId;
   if (!ctx) return;
-  // The window's device pixel ratio (the CALayerHost's own transform scale is meaningless, spike results #2).
   double backing = window.backingScaleFactor;
   if (ctx == lastCtx && backing == lastBacking) return;
   lastCtx = ctx;
@@ -2888,18 +2916,16 @@ void Tab::StartDevTools() {
     NSColorSpace* space = w.screen.colorSpace ?: NSScreen.screens.firstObject.colorSpace;  // parked: the main display's
     return space.CGColorSpace;
   };
+  Tab* tab = this;  // the Tab outlives devtools (closed in OnBeforeClose), which outlives the cast's sessions
+  cast.surface = ^IOSurfaceRef {
+    CALayer* shown = tab->surface.source;
+    return shown ? (__bridge IOSurfaceRef)shown.contents : nullptr;
+  };
   cast.onStill = ^(NSString* sid, NSData* png, int width, int height, uint32_t content) {
     if (gManager) gManager->SendStill(Std(sid), png, width, height, content);
   };
-  // The screencast's frames never reach the owner here; other events only once it sent a cdp call on this tab.
-  // Weak: the screencast holds the devtools, the devtools hold this block (a strong capture leaked both per tab).
-  __weak PBHScreencast* c = cast;
-  Tab* tab = this;  // the Tab outlives devtools (closed in OnBeforeClose)
+  // Page events reach the owner only once it sent a cdp call on this tab.
   devtools.onEvent = ^(NSString* method, const void* params, size_t size) {
-    if ([method isEqualToString:@"Page.screencastFrame"]) {
-      [c frame:[NSData dataWithBytes:params length:size]];
-      return;
-    }
     if ([method isEqualToString:@"Input.dragIntercepted"]) return tab->DragIntercepted(params, size);
     if (IsDroppedDevToolsEvent(Std(method))) return;  // Network.*: never to the owner
     if (!tab->cdpEvents || tab->closing || size > kMaxCDPEvent) return;

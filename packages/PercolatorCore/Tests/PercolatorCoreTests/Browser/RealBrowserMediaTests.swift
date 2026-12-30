@@ -418,22 +418,31 @@ extension RealBrowserHostTests {
         }
     }
 
-    // #1528: the cast alone on dense coloured text scrolling every frame, JPEG and PNG (printed).
+    // #325: the cast alone on dense coloured text scrolling every frame (printed). Through DevTools it took 3.5 cores.
     @Test func castMeasurements() async throws {
         try await withMediaRig(path: "/colour.html") { rig in
             try await rig.service.reload(BrowserTabTarget(tabID: rig.tab), origin: .person)
             for scale in [1, 2] {
                 try await rig.geometry(width: 1280, height: 800, scale: scale)
-                for lossless in ["false", "true"] {
-                    func cast(_ args: [String: String]) async throws -> [String: String] {
-                        try await rig.host.client.send(BrowserHostRequest(op: "screencast", tab: rig.tab.local, args: args)).result ?? [:]
-                    }
-                    _ = try await cast(["on": "true", "maxw": String(1280 * scale), "maxh": String(800 * scale), "lossless": lossless])
-                    try await Task.sleep(for: .seconds(4))
-                    let sum = try await cast(["on": "false"])
-                    let keys = ["captured_fps", "decoded_fps", "delivered_fps", "jpeg_bytes_avg", "decode_ms_avg", "f2pb_ms_p50", "f2pb_ms_p99", "cpu_pct_one_core"]
-                    print("MEASURED cast scale \(scale) lossless \(lossless):", keys.map { "\($0)=\(sum[$0] ?? "?")" }.joined(separator: " "))
+                // Host and all its Chromium processes, % of one core (#325); first the page alone, with no cast.
+                func runCPU() -> Int64 { rig.host.pids().map(Self.cpuNanoseconds).reduce(0, +) }
+                func percent(_ since: Int64) -> String { String(format: "%.0f", Double(runCPU() - since) / 4e9 * 100) }
+                try await Task.sleep(for: .seconds(1))
+                let idle = runCPU()
+                try await Task.sleep(for: .seconds(4))
+                print("MEASURED cast scale \(scale) none: run_cpu=\(percent(idle))")
+                func cast(_ args: [String: String]) async throws -> [String: String] {
+                    try await rig.host.client.send(BrowserHostRequest(op: "screencast", tab: rig.tab.local, args: args)).result ?? [:]
                 }
+                _ = try await cast(["on": "true", "maxw": String(1280 * scale), "maxh": String(800 * scale)])
+                let start = runCPU()
+                try await Task.sleep(for: .seconds(4))
+                let run = percent(start)
+                let sum = try await cast(["on": "false"])
+                let keys = ["captured_fps", "delivered_fps", "copy_ms_avg", "encode_ms_avg", "cpu_pct_one_core"]
+                print("MEASURED cast scale \(scale): run_cpu=\(run)", keys.map { "\($0)=\(sum[$0] ?? "?")" }.joined(separator: " "))
+                #expect(Double(sum["delivered_fps"] ?? "").map { $0 > 45 } ?? false)
+                #expect(Double(run).map { $0 < 150 } ?? false)
             }
         }
     }

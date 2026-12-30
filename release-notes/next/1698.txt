@@ -1,0 +1,1 @@
+INTERNAL: The browser host test of a replaced media connection no longer races it. (#1698)

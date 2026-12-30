@@ -1161,6 +1161,7 @@ void TestMediaCandidateReplaceOwnerLoss() {
     if (poll(&p, 1, 50) > 0 && read(m2, &ch, 1) == 1) ready += ch;
   }
   CHECK(ready == kMediaReady);
+  CHECK(rig.Stats().media);  // a barrier: the reply is written before the old connection is closed, same queue (#1698)
   CHECK(rig.s->SendMedia("s", rec, true) == Send::NoChannel);
   bool eof = false;
   CHECK(ReadFor(m1, 1, &eof).empty() && eof);

@@ -1,0 +1,1 @@
+INTERNAL: The panel settings form test waits for the choices to be laid out. (#1686)

@@ -42,43 +42,80 @@ import Testing
 
     // MARK: choices (#1569)
 
-    /// The form over a panel whose program answers `answer`: how many questions it asked, and its height.
-    private func choicesForm(needsApproval: Bool = false, _ answer: @escaping @MainActor () throws -> PanelChoices) async -> (asked: Int, height: CGFloat) {
-        let info = PanelInfo(name: "prs", source: .host, folder: "/p/prs", needsApproval: needsApproval, propFields: [
-            PanelProp(name: "project", defaultValue: .string("")),
-            PanelProp(name: "view", defaultValue: .string(""), choices: PanelPropChoices(dependsOn: ["project"])),
-        ])
-        var asked = 0
-        let model = PanelSettingsModel(
-            scope: .host, catalog: { [] }, approve: { _, _ in }, setSetting: { _, _, _, _ in Issue.record("wrote on its own") },
-            choices: { panel, prop, values, _ in
-                #expect(panel == "prs" && prop == "view" && values == ["project": .string("P"), "view": .string("kept")])
-                asked += 1
-                return try answer()
+    /// The form over a panel whose program lists a prop's choices, its window open for `check`. The program answers `answer`
+    /// once `released`, so the form is seen loading first, however late a loaded Mac lays it out (#1686).
+    @MainActor private final class ChoicesForm {
+        private(set) var asked = 0
+        var released = false
+        private var hosting: NSView?
+
+        var height: CGFloat { hosting?.fittingSize.height ?? 0 }
+
+        func show(needsApproval: Bool = false, settings: PanelSettingsValues, answer: PanelChoices, _ check: () async -> Void) async {
+            let info = PanelInfo(name: "prs", source: .host, folder: "/p/prs", needsApproval: needsApproval, propFields: [
+                PanelProp(name: "project", defaultValue: .string("")),
+                PanelProp(name: "view", defaultValue: .string(""), choices: PanelPropChoices(dependsOn: ["project"])),
+            ])
+            let model = PanelSettingsModel(
+                scope: .host, catalog: { [] }, approve: { _, _ in }, setSetting: { _, _, _, _ in Issue.record("wrote on its own") },
+                choices: { panel, prop, values, _ in
+                    #expect(panel == "prs" && prop == "view" && values == ["project": .string("P"), "view": .string("kept")])
+                    self.asked += 1
+                    _ = await waitFor { self.released }
+                    return answer
+                })
+            let window = TestWindow(width: 500, height: 900)
+            let hosting = NSHostingView(rootView: VStack {
+                PanelPropsSections(info: info, model: model, settings: settings, level: .host, editable: true) { _, _ in }
             })
-        let settings = values(["project": .string("P"), "view": .string("kept")])
-        let window = TestWindow(width: 500, height: 900)
-        let hosting = NSHostingView(rootView: VStack {
-            PanelPropsSections(info: info, model: model, settings: settings, level: .host, editable: true) { _, _ in }
-        })
-        window.contentView = hosting
-        window.show()
-        await runMainLoop(for: 0.2)
-        let height = hosting.fittingSize.height
-        window.close()
-        await runMainLoop(for: 0.05)
-        return (asked, height)
+            self.hosting = hosting
+            window.contentView = hosting
+            window.show()
+            await check()
+            released = true
+            window.close()
+            await runMainLoop(for: 0.05)
+        }
     }
 
-    @Test func aShownFormAsksForTheChoicesOnceAndAFailureAddsWhy() async {
-        let listed = await choicesForm { PanelChoices(options: [PanelOption(value: "v", title: "View", symbol: "tray")]) }
-        let failed = await choicesForm {
-            PanelChoices(error: PanelRunError(message: "The panel exited with status 4", stderr: "a\nb", exitCode: 4, at: Date(timeIntervalSince1970: 0)))
+    private static let listed = PanelChoices(options: [PanelOption(value: "v", title: "View", symbol: "tray")])
+    private static let failure = PanelRunError(message: "The panel exited with status 4", stderr: "a\nb", exitCode: 4, at: Date(timeIntervalSince1970: 0))
+
+    @Test func aShownFormAsksForTheChoicesOnceAndShowsTheAnswer() async {
+        let settings = values(["project": .string("P"), "view": .string("kept")])
+        // Not approved: nothing is asked, and the prop is a plain field.
+        let plain = ChoicesForm()
+        var plainHeight: CGFloat = 0
+        await plain.show(needsApproval: true, settings: settings, answer: Self.listed) {
+            #expect(await staysFalse(for: .milliseconds(200)) { plain.asked > 0 })
+            plainHeight = plain.height
         }
-        #expect(listed.asked == 1 && failed.asked == 1)
-        #expect(listed.height < failed.height, "\(listed.height) \(failed.height)")
-        #expect(await choicesForm { PanelChoices(options: []) }.height > listed.height, "nothing says that there are no choices")
-        #expect(await choicesForm(needsApproval: true) { PanelChoices(options: []) }.asked == 0)
+        // The line saying that the choices load goes once they are listed, and gives way to a longer one saying why they aren't.
+        let answers: [(PanelChoices, (_ height: CGFloat, _ loading: CGFloat) -> Bool)] = [
+            (Self.listed, { $0 < $1 }), (PanelChoices(error: Self.failure), { $0 > $1 }),
+        ]
+        for (answer, isShown) in answers {
+            let form = ChoicesForm()
+            await form.show(settings: settings, answer: answer) {
+                #expect(await waitFor { form.height > plainHeight }, "nothing says that the choices load")
+                let loading = form.height
+                form.released = true
+                #expect(await waitFor { isShown(form.height, loading) }, "\(form.height) after \(loading)")
+                #expect(form.asked == 1)
+            }
+        }
+    }
+
+    @Test func aFailureAndAnEmptyListAddALineUnderTheMenu() {
+        let info = PanelInfo(name: "prs", source: .host, folder: "/p/prs", propFields: [PanelProp(name: "view", defaultValue: .string(""))])
+        let row = PanelSettingsPresentation.propRows(info, scope: .host, settings: values(["view": .string("kept")]))[0]
+        func height(_ choices: PanelPropChoicesModel.State) -> CGFloat {
+            NSHostingView(rootView: PanelPropEditor(row: row, editable: true, choices: choices) { _, _ in }.frame(width: 500)).fittingSize.height
+        }
+        let listed = height(.loaded(Self.listed.options ?? []))
+        let (none, failed) = (height(.loaded([])), height(.failed(.run(Self.failure))))
+        #expect(listed < none, "nothing says that there are no choices: \(listed) \(none)")
+        #expect(none < failed, "\(none) \(failed)")
     }
 
     @Test func aValueThatIsntListedStaysInTheMenuAsItIs() {

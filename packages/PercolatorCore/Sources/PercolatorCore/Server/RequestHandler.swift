@@ -1073,6 +1073,7 @@ public struct RequestHandler: RequestHandling {
         switch request {
         case .browserSetKeepAwake(let params):
             try await store.setBrowserKeepAwake(params)
+            if params.keepAwake { await browser?.endBackground(params.tabID) }
             return .accepted
         case .browserSleepPicture(let target):
             guard let browser else { return .failure(BrowserService.unavailable) }

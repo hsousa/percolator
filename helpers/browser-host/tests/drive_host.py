@@ -31,7 +31,7 @@
 # window during the run.
 # Page notes (#1643, PBH_NOTES=1 alone): `element` (shadow roots, frames, fields, hostile page, scroll, zoom, hover, hung
 # page, navigation and close during a lookup) and `capture`; the tab stays the person's.
-# Sleep (#1666, PBH_SLEEP=1 alone): saved Back/Forward, `sleep.check`, `capture` as JPEG.
+# Sleep (#1666, PBH_SLEEP=1 alone): saved Back/Forward, `sleep.check`, `capture` as JPEG; `background` (#1667).
 # Drags, find, ⌘-keys (PBH_DRAG=1 alone): drags inside the page run through CDP (local and remote input, flick, Escape,
 # viewer gone, on another site), never a system drag; `find`; the viewer's editing commands on ⌘-keys.
 # Links (#1228): link context menu (Open Link in New Tab -> background popup, Copy Link -> nothing host-side), middle
@@ -678,6 +678,61 @@ def sleep_block():
     check(not req("capture", "sm", format="png")["ok"], "capture refuses another format")
     req("tab.destroy", "sm")
 
+# Background (#1667, page_background.h): a hidden page stops drawing and keeps its timers and requests; every use brings it
+# back before it runs; a page in use or with sound is not hidden. PBH_SLEEP=1 runs it too.
+def background_block():
+    def cpu():
+        o = subprocess.run(["ps", "-o", "time=", "-p", ",".join(map(str, pids()))], capture_output=True, text=True).stdout
+        return sum(functools.reduce(lambda t, x: t * 60 + float(x), l.strip().split(":"), 0.0) for l in o.splitlines())
+    def cost(seconds=5):
+        c, t = cpu(), time.time(); time.sleep(seconds)
+        return 100 * (cpu() - c) / (time.time() - t)
+    base = cost()  # the other tabs of this run
+    m = mark(); req("tab.create", id="bg", url=ORIGIN + "/background.html", w=800, h=600)
+    # Before any cdp call: an agent's tab may not load a loopback page.
+    check(wait_event(ev("loading", "bg", loading="false"), m) is not None, "background: page loaded")
+    hidden = lambda: req("stats")["result"]["pages_background"] == "1"
+    def count():
+        r, m = cdp("bg", "Runtime.evaluate", expression="JSON.stringify(n)", returnByValue=True)
+        try: return json.loads(m["result"]["result"]["value"])
+        except Exception: return {"raf": 0, "timer": 0, "poll": 0, "vis": [], "keys": ""}
+    check(poll(lambda: count()["raf"] > 0), "background: it draws")
+    def hide(rest=5.2):
+        time.sleep(rest)
+        r = req("background", "bg", on="true")
+        return r["result"]["background"] if r["ok"] else r
+    check(hide(0) == "0" and not hidden(), "background: a page just used stays")
+    shown = cost() - base
+    before = count()
+    check(hide() == "1" and hidden(), "background: an idle page is hidden")
+    back = cost() - base
+    check(req("capture", "bg", format="jpeg")["ok"] and req("sleep.check", "bg")["ok"] and hidden(), "background: capture and sleep.check leave it hidden")
+    check(shown > 5 and back < shown / 3, "background: CPU %.1f%% shown, %.1f%% hidden (other tabs %.1f%%)" % (shown, back, base))
+    after = count()
+    check(not hidden(), "background: an agent's call brings it back")
+    ran = after["timer"] - before["timer"]
+    check(ran > 80 and after["poll"] - before["poll"] > 5, "background: timers (%d) and requests (%d) went on" % (ran, after["poll"] - before["poll"]))
+    check(poll(lambda: count()["raf"] > after["raf"] + 5) and count()["vis"][-2:] == ["hidden", "visible"], "background: it draws again")
+    for name, use in (("viewer", lambda: req("viewer", "bg", attached="true")), ("screencast", lambda: req("screencast", "bg", on="true", maxw=400, maxh=300)),
+                      ("inspector", lambda: req("inspector.open", "bg"))):
+        check(hide() == "1", "background: hidden before the %s" % name)
+        use()
+        check(not hidden(), "background: the %s brings it back" % name)
+        check(hide() == "0" and not hidden(), "background: not while in use by the %s" % name)
+        {"viewer": lambda: req("viewer", "bg", attached="false"), "screencast": lambda: req("screencast", "bg", on="false"),
+         "inspector": lambda: req("inspector.close", "bg")}[name]()
+    req("input", "bg", type="focus", on="true")
+    check(hide() == "1", "background: a focused page")
+    r = req("input", "bg", type="key", phase="down", code=0, chars="a", charsIgnoring="a", mods=0)
+    req("input", "bg", type="key", phase="up", code=0, chars="a", charsIgnoring="a", mods=0)
+    check(poll(lambda: count()["keys"] == "a"), "background: back with its focus, the first key reaches it %s %s" % (count().get("keys"), r))
+    check(hide() == "1" and req("background", "bg", on="false")["ok"] and not hidden(), "background: off")
+    check(hide(0) == "0" and not hidden(), "background: an ask right after off is refused")
+    cdp("bg", "Runtime.evaluate", expression="sound()", userGesture=True); time.sleep(0.3)
+    check(hide() == "0", "background: a page playing sound stays")
+    for bad in ({}, {"on": "1"}, {"on": "true", "x": "1"}): check(not req("background", "bg", **bad)["ok"], "background refuses %s" % bad)
+    req("tab.destroy", "bg")
+
 # Drags (page_drag.h), `find` (page_find.h) and ⌘-key editing commands on tests/page/drag.html (600 x 500, boxes placed by
 # hand: #img 20,20 100x100; #box 20,200 100x60 draggable; #target 300,20 100x100; #ta a text area).
 DRAG_ONLY = os.environ.get("PBH_DRAG") == "1"
@@ -1202,13 +1257,16 @@ try:
     if not SWIPE_ONLY and not INSPECTOR_ONLY and not SLEEP_ONLY and not DRAG_ONLY: notes_block()
     if NOTES_ONLY: raise StressDone()
     if not SWIPE_ONLY and not INSPECTOR_ONLY and not DRAG_ONLY: sleep_block()
-    if SLEEP_ONLY: raise StressDone()
+    if SLEEP_ONLY:
+        background_block()
+        raise StressDone()
     swipe_block()
     if SWIPE_ONLY: raise StressDone()
     if not INSPECTOR_ONLY: drag_block()
     if DRAG_ONLY: raise StressDone()
     inspector_block()
     if INSPECTOR_ONLY: raise StressDone()
+    background_block()  # opens an inspector: after inspector_block's "none yet"
 
     r = req("tab.create", id="t1", url="about:blank")
     check(r and not r["ok"] and r["code"] == "tabExists", "duplicate id -> tabExists %s" % r)

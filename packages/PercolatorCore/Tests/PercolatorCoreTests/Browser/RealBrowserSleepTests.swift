@@ -86,6 +86,21 @@ extension RealBrowserHostTests {
             try await input(.text(.init(calls: #"[{"op":"insert","s":"hello","r":[-1,0]}]"#)))
             await sleepPass()
             #expect(await now()?.asleep == nil)
+
+            // Awake, it goes to the background (#1667); shown again, it is the page it was.
+            func inBackground() async throws -> Bool {
+                try await host.client.send(BrowserHostRequest(op: "stats")).result?["pages_background"] == "1"
+            }
+            clock.advance(by: .seconds(61))
+            try await host.waitUntil("the page is in the background") {
+                await service.backgroundPass()
+                return try await inBackground()
+            }
+            try await show()
+            #expect(try await !inBackground())
+            try await host.waitUntil("the page knows it is shown") {
+                try await host.evaluate(tab.local, "document.visibilityState") as? String == "visible"
+            }
             await service.stop()
         }
     }

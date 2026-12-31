@@ -49,6 +49,9 @@ import PercolatorStore
             fake.emit(BrowserHostEvent(event: event, tab: id.local, data: data))
         }
         func creates(_ id: BrowserTabID) -> [BrowserHostRequest] { fake.requests(op: BrowserHostOp.tabCreate).filter { $0.args["id"] == id.local } }
+        func background(_ id: String) -> [String] {
+            fake.requests(op: BrowserHostOp.background).filter { $0.tab == id }.compactMap { $0.args["on"] }
+        }
         func destroyed() -> [String] { fake.requests(op: BrowserHostOp.tabDestroy).compactMap(\.tab) }
     }
 
@@ -255,6 +258,57 @@ import PercolatorStore
             bench.clock.advance(by: .seconds(25 * 3600))
             await bench.pass()
             #expect(await !bench.isAsleep(tab))
+        }
+    }
+
+    // MARK: Awake in the background (#1667)
+
+    /// The ticker does it, also for a dev server's page and with sleeping off.
+    @Test func aTabHiddenAMinuteGoesToTheBackgroundOnItsOwn() async throws {
+        try await withBench { bench in
+            bench.memory.state.withLock { $0.isOn = false }
+            _ = try await bench.open(["t"], url: "http://localhost:3000/", step: .zero)
+            await bench.service.backgroundPass()
+            #expect(bench.background("t").isEmpty, "just seen")
+            await bench.clock.waitForSleepers()
+            bench.clock.advance(by: .seconds(60))
+            #expect(await waitFor { bench.background("t") == ["true"] })
+        }
+    }
+
+    @Test func aTabInUseNeverGoesToTheBackground() async throws {
+        try await withBench { bench in
+            bench.fake.useFakeMedia()
+            await bench.service.installMedia(ids: VideoStreamIDs())
+            let tabs = try await bench.open(["viewed", "phone", "agent", "inspected"])
+            let viewer = UUID(), phone = UUID()
+            try await bench.service.attachViewer(BrowserViewerAttachParams(tabID: tabs[0], attached: true), connection: viewer)
+            _ = try await bench.service.attachMedia(
+                BrowserMediaAttachParams(tabID: tabs[1], maxPixels: 1280 * 720, maxFps: 30, codecs: [.h264]), connection: phone)
+            try await bench.service.reload(BrowserTabTarget(tabID: tabs[2]), origin: .agent)
+            try await bench.service.openInspector(BrowserTabTarget(tabID: tabs[3]))
+            bench.clock.advance(by: .seconds(1799))
+            await bench.service.backgroundPass()
+            #expect(bench.fake.requests(op: BrowserHostOp.background).isEmpty)
+            await bench.service.connectionEnded(viewer)
+            try await bench.service.detachMedia(BrowserMediaDetachParams(tabID: tabs[1]), connection: phone)
+            bench.clock.advance(by: .seconds(61))
+            await bench.service.backgroundPass()
+            #expect(["viewed", "phone", "agent"].allSatisfy { bench.background($0).last == "true" })
+            #expect(bench.background("inspected").isEmpty)
+        }
+    }
+
+    /// Turned on for a tab already in the background, it brings the page back.
+    @Test func keepAwakeKeepsAPageOutOfTheBackground() async throws {
+        try await withBench { bench in
+            let tab = try await bench.open(["t"])[0]
+            bench.clock.advance(by: .seconds(61))
+            await bench.service.backgroundPass()
+            #expect(bench.background("t").last == "true")
+            try await bench.rig.store.setBrowserKeepAwake(BrowserSetKeepAwakeParams(tabID: tab, keepAwake: true))
+            await bench.service.backgroundPass()
+            #expect(bench.background("t").last == "false")
         }
     }
 

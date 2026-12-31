@@ -118,6 +118,8 @@ A tab stays awake while you see it on any device, for 30 minutes after an agent 
 
 A page that wakes up starts from the top. To keep one loaded, such as a call or a page that works in the background, turn on **Keep Awake** in the tab's **⋯** menu. To turn sleeping off for all tabs, use **Sleep hidden tabs** in Settings > Agents, or in the host's settings on iPhone and iPad.
 
+A hidden tab that is still awake uses less of the processor: after a minute its page stops drawing, but keeps loading data. Some pages pause while hidden and catch up when you show them. This doesn't happen to a tab with **Keep Awake** on, one that plays sound, or one an agent used in the last 30 minutes, and turning sleeping off doesn't change it.
+
 ### Tabs on another Mac
 
 A browser tab of a session on another Mac, or on your iPhone, is a video of the page. It stays light while the page moves. On a good connection the moving video is also in full color, so colored text stays sharp while you scroll or while something on the page is animated. As soon as the page rests, the video is replaced by an exact picture of it, so text and colors look the way they do on that Mac. On a slow connection the picture is skipped and the video sharpens instead.

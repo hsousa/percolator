@@ -28,6 +28,7 @@
 #include "../src/nav_policy.h"
 #include "../src/native_ui.h"
 #include "../src/output_budget.h"
+#include "../src/page_background.h"
 #include "../src/page_rules.h"
 #include "../src/rate_limiter.h"
 #include "../src/remote_input.h"
@@ -2201,10 +2202,32 @@ void TestTabOps() {
   CHECK(!pbh::GivesAgentControl("remoteinput"));
   CHECK(!pbh::GivesAgentControl("appearance"));  // the person's override never hands the tab to the agent rules
   for (const char* op : {"tab.create", "tab.destroy", "nav", "back", "forward", "reload", "geometry", "input", "zoom",
-                         "screencast", "cdp", "viewer", "answer", "remoteinput", "site.clear", "appearance"}) {
+                         "screencast", "cdp", "viewer", "answer", "remoteinput", "site.clear", "appearance", "background"}) {
     CHECK_CTX(pbh::IsTabOp(op), op);
   }
   for (const char* op : {"hello", "stats", "auth", "Viewer", ""}) CHECK_CTX(!pbh::IsTabOp(op), op);
+}
+
+// #1667: which pages may be hidden, and what brings one back.
+void TestPageBackground() {
+  CHECK(!pbh::GivesAgentControl("background"));
+  CHECK(!pbh::IsInspectorSurfaceOp("background"));
+  for (const char* op : {"background", "sleep.check", "capture", "appearance", "tab.destroy"}) CHECK_CTX(!pbh::BringsPageBack(op), op);
+  for (const char* op : {"viewer", "geometry", "input", "remoteinput", "cdp", "nav", "back", "forward", "reload", "zoom", "screencast",
+                         "answer", "element", "find", "inspector.open", "inspector.close", "a.new.op"}) {
+    CHECK_CTX(pbh::BringsPageBack(op), op);
+  }
+  using pbh::MayHidePage;
+  CHECK(MayHidePage({.idle = pbh::kBackgroundAfterUseSeconds}));
+  CHECK(!MayHidePage({.idle = pbh::kBackgroundAfterUseSeconds - 0.1}));
+  CHECK(!MayHidePage({.viewed = true, .idle = 1000}));
+  CHECK(!MayHidePage({.casting = true, .idle = 1000}));
+  CHECK(!MayHidePage({.inspected = true, .idle = 1000}));
+  CHECK(!MayHidePage({.prompting = true, .idle = 1000}));
+  CHECK(pbh::BackgroundArg({{"on", "true"}}) == true && pbh::BackgroundArg({{"on", "false"}}) == false);
+  for (const pbh::ArgMap& bad : {pbh::ArgMap{}, {{"on", "1"}}, {{"on", ""}}, {{"attached", "true"}}, {{"on", "true"}, {"x", "1"}}}) {
+    CHECK(!pbh::BackgroundArg(bad));
+  }
 }
 
 void TestSiteClear() {
@@ -2608,6 +2631,7 @@ int main() {
   TestRemoteInput();
   TestAppearanceScheme();
   TestTabOps();
+  TestPageBackground();
   TestStallWatch();
   TestShutdownChildren();
   TestSwipeNav();

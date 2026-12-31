@@ -1,0 +1,28 @@
+<!doctype html><title>background</title>
+<canvas id="c" width="700" height="400"></canvas><p id="t"></p>
+<script>
+const n = { raf: 0, timer: 0, poll: 0, vis: [], keys: '' };
+const x = c.getContext('2d');
+(function draw() {
+  n.raf++;
+  x.clearRect(0, 0, 700, 400);
+  x.beginPath();
+  for (let i = 0; i < 700; i++) x.lineTo(i, 200 + 150 * Math.sin((i + n.raf) / 20));
+  x.stroke();
+  requestAnimationFrame(draw);
+})();
+setInterval(() => { t.textContent = ++n.timer; }, 100);
+setInterval(() => fetch('/hit/background').then(() => n.poll++), 1000);
+document.addEventListener('visibilitychange', () => n.vis.push(document.visibilityState));
+addEventListener('keydown', e => { n.keys += e.key; });
+function sound() {
+  const rate = 8000, len = rate * 2, b = new DataView(new ArrayBuffer(44 + len));
+  const s = (o, v) => [...v].forEach((ch, i) => b.setUint8(o + i, ch.charCodeAt(0)));
+  s(0, 'RIFF'); b.setUint32(4, 36 + len, true); s(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true);
+  b.setUint32(24, rate, true); b.setUint32(28, rate, true); b.setUint16(32, 1, true); b.setUint16(34, 8, true); s(36, 'data'); b.setUint32(40, len, true);
+  for (let i = 0; i < len; i++) b.setUint8(44 + i, 128);
+  const a = document.body.appendChild(new Audio(URL.createObjectURL(new Blob([b.buffer], { type: 'audio/wav' }))));
+  a.loop = true;
+  a.play();
+}
+</script>

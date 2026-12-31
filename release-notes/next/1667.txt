@@ -1,0 +1,1 @@
+NEW: Hidden browser tabs use much less of the processor. (#1667)

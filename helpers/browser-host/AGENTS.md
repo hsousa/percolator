@@ -17,7 +17,8 @@ CEF host `Percolator Browser Host.app` (embedded `Contents/Helpers`), owned by t
 - `element` (ADR 0069): isolated world only, adds nothing to the page, never answers a form value (only filled or not; a password field: label only), also inside an ancestor's text or HTML. DOM properties are read through their prototypes.
 - Declined permission prompts are DISMISSED, never DENY (DENY only for the person's explicit Deny). Nothing native opens from the host.
 - Never fetch a favicon outside CEF `DownloadImage` (redirects must be classified). Host classifies Chromium's canonical URL (`OnBeforeBrowse`, redirects), not only the `nav` input.
+- `background` (#1667): only an op that works on a hidden page and is no use of it may be listed in `BringsPageBack`.
 - Background-only: never key/main/frontmost; integral points, even pixel sizes.
 
 ## Read `docs/internals/browser-host.md` before changing
-Build/sign/test mechanics; args/auth/media connection/quit order; page origin rules; tab windows and synthetic NSEvent/magnify injection; swipe nav (`swipe_nav.h`); native UI broker, `<select>` hook, window guard; CDP gate and `DevToolsRouter`; inspector; page surface/screencast/encoder limits; remote input; appearance; page notes (`element`, `capture`); history and `sleep.check`; favicon; `site.clear`; `ClassifyUrl`; launch/sandbox switches.
+Build/sign/test mechanics; args/auth/media connection/quit order; page origin rules; tab windows and synthetic NSEvent/magnify injection; swipe nav (`swipe_nav.h`); native UI broker, `<select>` hook, window guard; CDP gate and `DevToolsRouter`; inspector; page surface/screencast/encoder limits; remote input; appearance; page notes (`element`, `capture`); history, `sleep.check` and `background`; favicon; `site.clear`; `ClassifyUrl`; launch/sandbox switches.

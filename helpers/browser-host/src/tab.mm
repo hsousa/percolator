@@ -56,6 +56,7 @@
 #include "inspector_bridge.h"
 #include "inspector_secret.h"
 #include "log.h"
+#include "page_background.h"
 #include "nav_policy.h"
 #include "native_ui.h"
 #include "page_drag.h"
@@ -716,6 +717,13 @@ struct Tab final : PageObserver {
              bool holds = false);
   void Answer(uint64_t nid, const NativeAnswer* answer);  // nullptr = refuse
   void Cancel(const std::vector<NativePending>& gone, bool notify);
+  // #1667 (page_background.h): Chromium takes a hidden page view for a background tab's.
+  PageUse Use() const;
+  void SetHidden(bool hide);
+  void BringBack();
+  bool pageHidden = false;
+  __weak NSResponder* hiddenFocus = nil;  // AppKit takes the focus from a view it hides
+  std::chrono::steady_clock::time_point used = std::chrono::steady_clock::now();
   void Place();  // parked (no viewer) or at the viewer's pane
 
   void Emit(const char* event, const StringMap& data);
@@ -906,6 +914,9 @@ class TabManagerImpl final : public TabManager {
     auto it = tabs_.find(req.tab);
     if (it == tabs_.end()) return reply(OpReply::Error(kCodeUnknownTab, "no tab " + req.tab));
     Tab* t = it->second.get();
+    if (BringsPageBack(req.op)) t->BringBack();
+    // #1667: the daemon knows nobody looks at the page. Not a use: never agent control, origin untouched.
+    if (req.op == "background") return BackgroundOp(t, a, std::move(reply));
     // #317 remote viewer input: a person's input, so before (and never part of) the agent-control rule below; the tab
     // origin is left as it is.
     if (req.op == "remoteinput") return RemoteInputOp(t, a, std::move(reply));
@@ -1018,6 +1029,7 @@ class TabManagerImpl final : public TabManager {
             {"closing", std::to_string(closing_.size())},
             {"devtools", std::to_string(static_cast<long>(PBHDevTools.liveCount))},
             {"surfaces_hidden", std::to_string(HiddenSurfaces())},
+            {"pages_background", std::to_string(std::count_if(tabs_.begin(), tabs_.end(), [](const auto& t) { return t.second->pageHidden; }))},
             {"screencasts", std::to_string(static_cast<long>(PBHScreencast.liveCount))},
             {"media_sessions", std::to_string(static_cast<long>(PBHMediaSession.liveCount))},
             {"resources_blocked", std::to_string(blocked)},
@@ -1257,6 +1269,7 @@ class TabManagerImpl final : public TabManager {
         break;
     }
     Tab* t = FindTab(c.tab);
+    if (t) t->BringBack();
     if (verdict == MediaSids::Verdict::Replace) {
       // Replace = same stream (not forgotten). On the same live tab addSession swaps the session in place (the cast
       // keeps running, its cached frame feeds the new one); otherwise the old session goes first.
@@ -1336,6 +1349,7 @@ class TabManagerImpl final : public TabManager {
   size_t HiddenSurfaces() {
     size_t n = 0;
     for (auto& [id, t] : tabs_) {
+      if (t->pageHidden) continue;
       CALayer* shown = FindView(t->window.contentView, @"RenderWidgetHostViewCocoa").layer;
       CALayer* l = t->surface.source;
       while (l && l != shown) l = l.superlayer;
@@ -2102,6 +2116,32 @@ class TabManagerImpl final : public TabManager {
     });
   }
 
+  // background{on} (page_background.h) → {background: "0"|"1"}, how the page is now. A page in use or playing sound is
+  // shown again instead; one that is loading, hung or gone fails and stays as it is.
+  void BackgroundOp(Tab* t, const StringMap& a, ReplyFn reply) {
+    std::optional<bool> on = BackgroundArg(a);
+    if (!on) return reply(OpReply::Error(kCodeInvalidRequest, "background needs on (true|false)"));
+    if (!t->browser || !t->devtools) return reply(OpReply::Error(kCodeInvalidRequest, "tab has no page yet"));
+    if (!*on) t->BringBack();  // a use: an ask to hide already on its way is refused
+    if (!MayHidePage(t->Use())) {
+      t->SetHidden(false);
+      return reply(OpReply::Ok({{"background", "0"}}));
+    }
+    if (t->loading) return reply(OpReply::Error(kCodeBusy, "the page is loading"));
+    ReplyFn done = Deadline(std::move(reply), kElementTimeoutSeconds, "background check timed out");
+    const std::string id = t->id;
+    const uint64_t serial = t->serial;
+    Evaluate(t->devtools, NS(SleepScript(t->typed, t->heard)), ^(NSString* value) {
+      std::optional<ArgMap> clean;
+      if (value) clean = CleanSleep(Std(value));
+      Tab* now = gManager ? gManager->Live(id, serial) : nullptr;
+      if (!clean || !now || now->closing || !now->browser) return done(OpReply::Error(kCodeInvalidRequest, "background check failed"));
+      const bool hide = (*clean)["media"] == "0" && MayHidePage(now->Use());  // used meanwhile
+      now->SetHidden(hide);
+      done(OpReply::Ok({{"background", hide ? "1" : "0"}}));
+    });
+  }
+
   // The view as shown, at the page's device pixels: PNG, or JPEG when the PNG is over the DevTools reply limit.
   void CaptureOp(Tab* t, const StringMap& a, ReplyFn reply) {
     // `format: jpeg` (#1666): a small one, for the picture a sleeping tab shows while it wakes.
@@ -2758,6 +2798,37 @@ void Tab::OnCommitted(bool restored) {
   heard = false;
 }
 
+PageUse Tab::Use() const {
+  return {.viewed = mgr->broker().ViewerAttached(id),
+          .casting = static_cast<bool>(cast.casting),
+          .inspected = inspector != nullptr,
+          .prompting = !native.empty(),
+          .idle = std::chrono::duration<double>(std::chrono::steady_clock::now() - used).count()};
+}
+
+void Tab::SetHidden(bool hide) {
+  if (hide == pageHidden || !browser) return;
+  NSView* page = (__bridge NSView*)browser->GetHost()->GetWindowHandle();
+  if (!page) return;
+  pageHidden = hide;
+  if (hide) {
+    NSResponder* focus = window.firstResponder;
+    hiddenFocus = [focus isKindOfClass:NSView.class] && [static_cast<NSView*>(focus) isDescendantOf:page] ? focus : nil;
+  }
+  page.hidden = hide;
+  if (!hide) {
+    if (NSResponder* focus = hiddenFocus) [window makeFirstResponder:focus];
+    hiddenFocus = nil;
+    PollLayer();
+  }
+  Log("tab %s: page %s", id.c_str(), hide ? "in the background" : "back");
+}
+
+void Tab::BringBack() {
+  used = std::chrono::steady_clock::now();
+  SetHidden(false);
+}
+
 void Tab::Place() {
   if (!window) return;
   NSRect f = window.frame;
@@ -2880,7 +2951,8 @@ void Tab::OnPermissionDismissed(CefRefPtr<CefBrowser>, uint64_t prompt_id) {
 // for the old page and send the focus again. `fresh`: Chromium just showed a frame. Polled too: a page restored by
 // Back/Forward may come back without drawing.
 void Tab::PollLayer(bool fresh) {
-  if (!window || closing) return;
+  // Hidden (#1667), no page view counts as shown: the last picture stays.
+  if (!window || closing || pageHidden) return;
   // The shown page's own view (FindView: a back/forward cache page keeps its hidden one in the same window).
   NSView* web = FindView(window.contentView, @"RenderWidgetHostViewCocoa");
   if (awaitsFrame && !fresh && (web == surfaceView || web.hiddenOrHasHiddenAncestor)) return;

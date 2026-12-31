@@ -95,6 +95,7 @@ extension BrowserService {
         sleep.ticker = Task {
             while (try? await self.clock.sleep(for: BrowserSleepPolicy.interval)) != nil {
                 await self.scheduleSleepPass().value
+                await self.backgroundPass()
             }
         }
     }
@@ -128,6 +129,31 @@ extension BrowserService {
                 if reason == .memory { break }
             }
         }
+    }
+
+    /// Tabs still awake that nobody uses stop drawing (#1667), whatever `browser.sleepTabs` says and local pages too. Asked
+    /// again each pass, so nothing here tracks which are in the background; the host ends it on any use and refuses it
+    /// for a page in use, so a use during this pass wins. A page kept awake must go on as if shown (some pause themselves).
+    func backgroundPass() async {
+        guard let client, let launch = hostLaunch else { return }
+        for id in Array(hostTabs.keys) {
+            guard !stopped, !Task.isCancelled else { return }
+            let request: BrowserHostRequest
+            if (try? await liveTab(id))?.tab.keepAwake == true {
+                request = .background(tab: id.local, on: false)
+            } else if let hidden = await candidate(id)?.hiddenFor, hidden >= BrowserSleepPolicy.backgroundAfter {
+                request = .background(tab: id.local, on: true)
+            } else {
+                continue
+            }
+            _ = try? await client.sendToRunningHost(request, launch: launch)
+        }
+    }
+
+    /// Keep Awake was turned on: the page goes on at once, not with the next pass.
+    func endBackground(_ id: BrowserTabID) async {
+        guard hostTabs[id] != nil, let client, let launch = hostLaunch else { return }
+        _ = try? await client.sendToRunningHost(.background(tab: id.local, on: false), launch: launch)
     }
 
     /// True once the tab sleeps.

@@ -53,6 +53,7 @@ Daemon-internal, no wire. Host = `helpers/browser-host/` CEF app; started only b
 - `createTab(page:)` carries `back`/`forward` as the host wrote them; `BrowserHostClient` replays them after a crash too. `pageToLoad`: an agent's page stays `.agent` unless the request names its own target.
 - History: host event `history` → table `browserHistory` (migration `11-browser-history`); loaded at `start()`; `dropGonePages` removes rows of tabs their session no longer holds (an archived session keeps them).
 - Log: category `browser-sleep`, one notice per sleep (reason, hidden time, loaded tabs, page memory) and per wake; never an address or title. Read it with `/usr/bin/log show --predicate 'category == "browser-sleep"'` (zsh has a `log` builtin).
+- Background (#1667): after each ticker pass `backgroundPass` sends the host `background{on: true}` for every awake tab unused for a minute (same `candidate` rules; also with sleeping off and for localhost pages), and `false` for Keep Awake tabs, whose pages must not pause themselves (at once when it is turned on: `endBackground`). Sent again each pass, no state here: the host ends it on any use.
 - Client: `BrowserSleepCover` (PercolatorClient) shows the picture until the page shows and has loaded, at most 5 s over a page that never finishes; the daemon marks a woken tab `loading` at once so the picture doesn't drop early.
 
 ## Page notes (#1644, #1648, ADR 0069)

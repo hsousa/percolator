@@ -20,6 +20,8 @@ enum BrowserSleepPolicy {
     /// How long a tab an agent used stays the agent's.
     static let agentHold: Duration = .seconds(30 * 60)
     static let interval: Duration = .seconds(60)
+    /// How long a tab is hidden before its page stops drawing (#1667).
+    static let backgroundAfter: Duration = .seconds(60)
     /// How long an agent's call waits for a page it woke.
     static let wakeLimit: Duration = .seconds(10)
     static let maxPictures = 24

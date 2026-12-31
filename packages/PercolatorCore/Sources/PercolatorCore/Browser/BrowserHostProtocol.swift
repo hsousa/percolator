@@ -140,6 +140,9 @@ public enum BrowserHostOp {
     /// `sleep.check{}` (#1666, ADR 0070): whether unloading the page would lose something: `{input, media, post}`, each "1"
     /// or "0" (typed input, an audio or video element playing, a form's result). Fails while the page loads. Person path.
     public static let sleepCheck = "sleep.check"
+    /// `background{on}` (#1667): nobody looks at the tab: the host stops drawing its page (timers and requests go on) until the
+    /// next use, answered `{background}` "1" or "0". The host refuses it by itself for a page in use or playing sound.
+    public static let background = "background"
 }
 
 /// Inspector surface ids (#415) = host `inspector_secret.h`: `<tab>#inspector`; a host tab id never contains `#` (host
@@ -217,6 +220,10 @@ public enum BrowserHostEventName {
 
 extension BrowserHostRequest {
     public static func sleepCheck(tab: String) -> BrowserHostRequest { BrowserHostRequest(op: BrowserHostOp.sleepCheck, tab: tab) }
+
+    public static func background(tab: String, on: Bool) -> BrowserHostRequest {
+        BrowserHostRequest(op: BrowserHostOp.background, tab: tab, args: ["on": on ? "true" : "false"])
+    }
 
     /// `viewer{attached}` (#344) for `tab`.
     public static func viewer(tab: String, attached: Bool) -> BrowserHostRequest {

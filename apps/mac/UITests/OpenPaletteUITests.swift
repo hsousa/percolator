@@ -12,6 +12,14 @@ final class OpenPaletteUITests: PercolatorUITestCase {
             .write(to: folder.appending(path: "panel.json"), atomically: true, encoding: .utf8)
     }
 
+    /// The whole screen: the palette is its own panel over the window.
+    private func attachScreen(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     private func layout(of session: SessionID) async throws -> SessionLayout {
         let found = try await daemon.sessions().first { $0.id == session }
         return try XCTUnwrap(found?.effectiveLayout, "no session \(session)")
@@ -82,11 +90,17 @@ final class OpenPaletteUITests: PercolatorUITestCase {
         let chip = element("palette-destination")
         XCTAssertTrue(chip.waitForExistence(timeout: 5), "the bottom's + didn't open Open…")
         XCTAssertTrue(chip.label.contains("Bottom"), "the chip isn't on Bottom: \(chip.label)")
-        // Esc leaves Open… for the root, a second closes the palette (else the side's + would toggle it closed).
-        app.typeKey(.escape, modifierFlags: [])
-        waitUntilGone("palette-destination")
+        // The region it lands in is marked, and ⇥ moves the mark.
+        XCTAssertTrue(element("palette-landing-bottom").waitForExistence(timeout: 5), "the bottom isn't marked")
+        attachScreen("landing-subtle")
+        app.typeKey(.tab, modifierFlags: [])
+        app.typeKey(.tab, modifierFlags: [])
+        XCTAssertTrue(element("palette-landing-main").waitForExistence(timeout: 5), "⇥ didn't move the mark")
+        attachScreen("landing-picked")
+        // Esc closes the palette, not back to its root (else the side's + would toggle it closed).
         app.typeKey(.escape, modifierFlags: [])
         waitUntilGone("palette-field")
+        waitUntilGone("palette-landing-main")
         let bottomAfter = try await layout(of: session).bottom.count
         XCTAssertEqual(bottomAfter, bottomBefore, "the bottom's + opened a tab by itself")
 

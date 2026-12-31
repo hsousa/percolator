@@ -71,6 +71,80 @@ private struct TabDropTintLayer: View {
     }
 }
 
+/// The one look of a region about to take a tab: its card's shape at `rect` filled and edged in the accent colour.
+struct RegionTint: ViewModifier {
+    enum Strength {
+        /// The person is choosing the place: a tab drag, or ⇥ in Open….
+        case strong
+        /// Only says where Open… would put the tab.
+        case subtle
+
+        var fill: Double { self == .strong ? 0.25 : 0.07 }
+        var edge: Double { self == .strong ? 1 : 0.45 }
+        var line: CGFloat { self == .strong ? 2 : 1 }
+    }
+
+    let rect: CGRect
+    let strength: Strength
+
+    func body(content: Content) -> some View {
+        let shape = RegionCard.shape
+        content
+            .frame(width: max(0, rect.width), height: max(0, rect.height))
+            .background(Color.accentColor.opacity(strength.fill), in: shape)
+            // Inside the shape: a concentric one has no `strokeBorder`, so twice the line, its outer half clipped off.
+            .overlay { shape.stroke(Color.accentColor.opacity(strength.edge), lineWidth: strength.line * 2).clipShape(shape) }
+            .offset(x: rect.minX, y: rect.minY)
+    }
+}
+
+/// Where the tab chosen in this window's Open… palette lands: that region's card tinted behind the palette, or a collapsed
+/// region's would-be rect. Subtle until ⇥ changes the place, then a tab drag's tint, without its pill (the palette's chip
+/// names the place, and the panel would cover it). Reads the frames only while it shows (#1676).
+struct PaletteLandingOverlay: View {
+    let scene: SceneModel
+    let sessionID: SessionID
+    let frames: TabDropFrames
+    let layout: SessionLayout
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown: Mark?
+
+    struct Mark: Equatable {
+        let region: LayoutRegion
+        let rect: CGRect
+        let isPicked: Bool
+    }
+
+    /// Nil without an Open… palette over this session (the window can show another one meanwhile).
+    static func mark(palette: PaletteModel?, sessionID: SessionID, frames: TabDropFrames, layout: SessionLayout) -> Mark? {
+        guard let palette, palette.context.session == sessionID, let landing = palette.landing else { return nil }
+        let geometry = frames.geometry(for: layout)
+        guard let tint = TabDropTintLayer.card(TabDropPresentation.tint(for: .body(landing.region), in: geometry), in: geometry) else { return nil }
+        return Mark(region: landing.region, rect: tint.rect, isPicked: landing.isPicked)
+    }
+
+    var body: some View {
+        let mark = Self.mark(palette: scene.palette, sessionID: sessionID, frames: frames, layout: layout)
+        ZStack(alignment: .topLeading) {
+            if let shown {
+                Color.clear
+                    .modifier(RegionTint(rect: shown.rect, strength: shown.isPicked ? .strong : .subtle))
+                    .accessibilityElement()
+                    .accessibilityLabel(shown.isPicked ? "Opens here" : "Would open here")
+                    .accessibilityIdentifier("palette-landing-\(shown.region.rawValue)")
+                    .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .allowsHitTesting(false)
+        .onChange(of: mark, initial: true) { _, new in
+            let change = TabDropMotion.change(from: shown, to: new)
+            guard change != .none else { return }
+            withAnimation(TabDropMotion.animation(for: change, reduceMotion: reduceMotion)) { shown = new }
+        }
+    }
+}
+
 extension TabDropTintLayer {
     /// The frames are read during a tab drag only (#1676): they change with every step of a region's resize.
     private var tint: TabDropTint? {
@@ -94,18 +168,13 @@ private struct TabDropTintRect: View {
     let tint: TabDropTint
 
     var body: some View {
-        let shape = RegionCard.shape
         Text(tint.label)
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(.white)
             .padding(.vertical, 5)
             .padding(.horizontal, 12)
             .background(Color.accentColor, in: .capsule)
-            .frame(width: max(0, tint.rect.width), height: max(0, tint.rect.height))
-            .background(Color.accentColor.opacity(0.25), in: shape)
-            // 2 pt inside: a concentric shape has no `strokeBorder`, so twice the line, its outer half clipped off.
-            .overlay { shape.stroke(Color.accentColor, lineWidth: 4).clipShape(shape) }
-            .offset(x: tint.rect.minX, y: tint.rect.minY)
+            .modifier(RegionTint(rect: tint.rect, strength: .strong))
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("tab-drop-tint")
     }

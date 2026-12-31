@@ -55,8 +55,18 @@ public struct PaletteSettingsPane: Hashable, Sendable {
     func searchHistory(_ params: HistorySearchParams, on host: HostRef) async -> [HistorySearchHit]?
     /// The built-in tabs this host opens in `session` (Open…, #1428), in its order.
     func openKinds(in session: SessionID, on host: HostRef) -> [PaletteOpenKind]
+    /// `id` as the host has it now, a project's workspace too: its layout says where Open…'s tabs land. Nil (the default):
+    /// this app doesn't preview it.
+    func openSession(_ id: SessionID, on host: HostRef) -> Session?
+    /// The agent whose tab Open…'s Background Tasks opens in `session`; nil = none offers tasks.
+    func tasksAgent(in session: SessionID, on host: HostRef) -> AgentID?
     /// `panel.list` in `session` on `host` (#1428); nil when it failed (nothing to show).
     func panels(in session: SessionID, on host: HostRef) async -> [PanelInfo]?
+}
+
+public extension PaletteSource {
+    func openSession(_ id: SessionID, on host: HostRef) -> Session? { nil }
+    func tasksAgent(in session: SessionID, on host: HostRef) -> AgentID? { nil }
 }
 
 /// What a host's `PaletteActions` can do beyond the actions every host performs (#1082): plugins drop the rows' actions

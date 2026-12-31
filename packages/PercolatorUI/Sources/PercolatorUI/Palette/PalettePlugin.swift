@@ -85,6 +85,18 @@ public enum PaletteDestination: String, CaseIterable, Hashable, Sendable {
     }
 }
 
+/// The region the selected Open… row's tab lands in, for the window behind the palette to mark.
+public struct PaletteLanding: Equatable, Sendable {
+    public let region: LayoutRegion
+    /// The person changed the place in this palette (⇥, the chip): marked as strongly as a tab drag, subtly before that.
+    public let isPicked: Bool
+
+    public init(region: LayoutRegion, isPicked: Bool) {
+        self.region = region
+        self.isPicked = isPicked
+    }
+}
+
 /// Which daemons the palette asks: one host (the window's by default) or every connected one (fan-out).
 public enum PaletteHostScope: Hashable, Sendable {
     case host(HostRef)
@@ -246,13 +258,18 @@ public struct PaletteAction: Identifiable, Sendable {
     public let providerIcon: ProviderIcon?
     public let projectMark: PaletteProjectMark?
     public let isChecked: Bool
+    /// The region the tab this action opens lands in (Open…'s rows): the window previews it. Nil = opens no tab, or unknown.
+    /// Read each time it is shown, never kept: the layout can change while the palette is up.
+    public let landing: (@MainActor @Sendable () -> LayoutRegion?)?
     /// What the list's field matches besides the title.
     var searchKeywords: [String] { subtitle.map { [$0] } ?? [] }
 
     public init(
         id: String, title: String, symbol: String? = nil, effect: PaletteEffect, subtitle: String? = nil,
-        providerIcon: ProviderIcon? = nil, isChecked: Bool = false, projectMark: PaletteProjectMark? = nil
+        providerIcon: ProviderIcon? = nil, isChecked: Bool = false, projectMark: PaletteProjectMark? = nil,
+        landing: (@MainActor @Sendable () -> LayoutRegion?)? = nil
     ) {
+        self.landing = landing
         self.projectMark = projectMark
         self.subtitle = subtitle
         self.providerIcon = providerIcon

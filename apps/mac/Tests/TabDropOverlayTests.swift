@@ -84,6 +84,29 @@ import Testing
         #expect(frames.tabs.isEmpty)
     }
 
+    /// Open…'s preview: over the landing region's card, only for the session the palette was opened on.
+    @Test func thePaletteLandingMarksTheRegionsCard() throws {
+        let session = SessionID(host: HostID(rawValue: "h"), local: "s")
+        let frames = TabDropFrames()
+        frames.row = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        frames.column = frames.row
+        frames.bottom = CGRect(x: 0, y: 600, width: 1000, height: 200)
+        let palette = PaletteModel(
+            plugins: [LandingPlugin()], context: PaletteContext(windowHost: .local, hosts: [], session: session), scope: "open")
+        let open = SessionLayout(bottomCollapsed: false)
+        let main = try #require(PaletteLandingOverlay.mark(palette: palette, sessionID: session, frames: frames, layout: open))
+        #expect(main.region == .main && !main.isPicked)
+        #expect(main.rect == CGRect(x: 0, y: 0, width: 1000, height: 600 - RegionCard.gutter))
+        palette.handle(.tab)
+        palette.handle(.tab)
+        let side = try #require(PaletteLandingOverlay.mark(palette: palette, sessionID: session, frames: frames, layout: open))
+        #expect(side.region == .side && side.isPicked)
+        #expect(side.rect == frames.geometry(for: open).resultSide, "collapsed: where it would open")
+        let other = SessionID(host: HostID(rawValue: "h"), local: "other")
+        #expect(PaletteLandingOverlay.mark(palette: palette, sessionID: other, frames: frames, layout: open) == nil)
+        #expect(PaletteLandingOverlay.mark(palette: nil, sessionID: session, frames: frames, layout: open) == nil)
+    }
+
     @Test func draggedTabChangesOnlyAtBeginAndEnd() {
         let scene = SceneModel()
         scene.mouseIsDown = { true }
@@ -96,5 +119,19 @@ import Testing
         #expect(scene.draggedTab == .files)
         scene.endTabDrag()
         #expect(scene.draggedTab == nil)
+    }
+}
+
+/// One Open… row landing where the chip says (Auto: main).
+@MainActor private final class LandingPlugin: PalettePlugin {
+    let id = "landing"
+    let sections = [PaletteSection(id: "open", title: "Open", order: 0)]
+    let scopes = [PaletteScope(id: "open", title: "Open", sections: ["open"], cyclesDestination: true)]
+
+    func items(in context: PaletteContext) -> [PaletteItem] {
+        let region = context.destination.region ?? .main
+        return [PaletteItem(id: "row", title: "Row", section: "open", actions: [
+            PaletteAction(id: "open", title: "Open", effect: .run {}, landing: { region }),
+        ])]
     }
 }

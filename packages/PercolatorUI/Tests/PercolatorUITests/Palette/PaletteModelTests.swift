@@ -658,6 +658,30 @@ import Testing
         #expect(log.entries.isEmpty)
     }
 
+    /// ⌘T, ⌘F: there is no root to go back to, but ⌫ still widens to it; a scope entered from there is left first.
+    @Test func escapeClosesAPaletteOpenedInAScope() {
+        let stub = plugin()
+        stub.scopes = [PaletteScope(id: "sessions", title: "Sessions", sections: ["sessions"])]
+        stub.instant = [item("s1", "Fix login", in: Self.sessions)]
+        let opened = { () -> PaletteModel in
+            let model = PaletteModel(plugins: [stub], context: Self.context, clock: clock, scope: "sessions")
+            model.onClose = { [log] in log.entries.append("close") }
+            return model
+        }
+        let direct = opened()
+        #expect(direct.handle(.escape))
+        #expect(log.entries == ["close"])
+
+        log.entries = []
+        let widened = opened()
+        #expect(widened.handle(.backspaceOnEmpty))
+        #expect(widened.scope == nil)
+        widened.query = "fix"
+        #expect(widened.handle(.tab))
+        #expect(widened.handle(.escape))
+        #expect(widened.scope == nil && log.entries.isEmpty)
+    }
+
     // MARK: Opening on a page, apply (#866)
 
     @Test func openedOnAPageEscapeClosesAndAPushedStepComesBack() {

@@ -30,7 +30,7 @@ struct ToggleDropTarget: ViewModifier {
 
 /// Live frames of one workspace's regions in its coordinate space (`space`, the region row), kept by
 /// `SessionWorkspaceView` as they change, for the tab drag's hit test and overlay (#265). Not read by any `body`
-/// except `TabDropOverlay`'s, so a resize re-renders nothing else.
+/// except `TabDropOverlay`'s and `PaletteLandingOverlay`'s, so a resize re-renders nothing else.
 @MainActor @Observable
 final class TabDropFrames {
     /// The workspace's coordinate space: every frame, drop location and `TabDragState.pointer` is in it.

@@ -24,7 +24,7 @@ import SwiftUI
         destination: PaletteDestination = .auto
     ) {
         guard let window = window ?? NSApp.keyWindow else { return }
-        PalettePresenter.shared.toggle(over: window) {
+        PalettePresenter.shared.toggle(over: window, onClosed: { [weak scene] in scene?.palette = nil }, make: {
             let connected = app.scopes.filter { scope in
                 if case .connected = scope.store.connection { return true }
                 return false
@@ -47,8 +47,9 @@ import SwiftUI
                 recents.record(id, at: .now)
                 if testing { testRecents = recents } else { UserDefaults.standard.set(recents.encoded(), forKey: recentsKey) }
             }
+            scene.palette = model
             return model
-        }
+        })
     }
 
     /// Each host's icon cache (image icons on project rows).

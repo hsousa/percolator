@@ -71,6 +71,9 @@ enum PaletteFixtures {
 
     var kinds: [PaletteOpenKind] = []
     func openKinds(in session: SessionID, on host: HostRef) -> [PaletteOpenKind] { kinds }
+    func openSession(_ id: SessionID, on host: HostRef) -> Session? { sessions[host]?.first { $0.id == id } }
+    var tasksAgent: AgentID?
+    func tasksAgent(in session: SessionID, on host: HostRef) -> AgentID? { tasksAgent }
     /// nil: `panel.list` failed.
     var panels: [PanelInfo]? = []
     private(set) var panelLists: [String] = []

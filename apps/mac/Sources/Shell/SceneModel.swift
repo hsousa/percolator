@@ -320,6 +320,9 @@ final class SceneModel {
     /// Moves this window's keyboard focus between regions (#1502): the shown workspace's, set by itself.
     @ObservationIgnored weak var regionFocus: (any RegionFocusing)?
 
+    /// The palette up over this window (not one opened on a page), for `PaletteLandingOverlay`; set by `PaletteLauncher`.
+    var palette: PaletteModel?
+
     func requestSurfaceFocus(_ surface: Surface) { surfaceFocusRequests[surface, default: 0] += 1 }
 
     // MARK: Tab drag (#265)

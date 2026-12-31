@@ -8,8 +8,8 @@ import SwiftUI
 
     private var open: [ObjectIdentifier: PalettePanelController] = [:]
 
-    /// Opens a palette over `window` with the model `make` builds, or closes the one it shows.
-    func toggle(over window: NSWindow, make: () -> PaletteModel) {
+    /// Opens a palette over `window` with the model `make` builds (`onClosed` once it closes), or closes the one it shows.
+    func toggle(over window: NSWindow, onClosed: (@MainActor () -> Void)? = nil, make: () -> PaletteModel) {
         let key = ObjectIdentifier(window)
         if let shown = open[key] {
             shown.model.close()
@@ -17,7 +17,10 @@ import SwiftUI
         }
         let controller = PalettePanelController(parent: window, model: make())
         open[key] = controller
-        controller.onClosed = { [weak self] in self?.open[key] = nil }
+        controller.onClosed = { [weak self] in
+            self?.open[key] = nil
+            onClosed?()
+        }
         controller.show()
     }
 

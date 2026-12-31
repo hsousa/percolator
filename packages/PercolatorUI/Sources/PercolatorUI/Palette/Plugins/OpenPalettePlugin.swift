@@ -87,15 +87,35 @@ public enum PaletteOpenKind: String, CaseIterable, Hashable, Sendable {
 
     private func openable(in context: PaletteContext) -> [PaletteItem] {
         guard let session = context.session else { return [] }
-        let host = context.windowHost, destination = context.destination, actions = actions
+        let host = context.windowHost, destination = context.destination, actions = actions, source = source
         let kinds = source.openKinds(in: session, on: host).map { kind in
             PaletteItem(
                 id: "open:\(host.rawValue):kind:\(kind.rawValue)", title: kind.title, symbol: kind.symbol, section: Self.section.id,
-                actions: Self.actions(from: destination, symbol: kind.symbol) { region in
-                    .run { actions.open(kind, region: region, in: session, on: host) }
-                })
+                actions: Self.actions(
+                    from: destination, symbol: kind.symbol,
+                    landing: { region in source.openSession(session, on: host).flatMap { Self.landing(of: kind, named: region, in: $0, on: host, source: source) } },
+                    effect: { region in .run { actions.open(kind, region: region, in: session, on: host) } }))
         }
-        return newAgent(session: session, host: host, destination: destination) + kinds + panels.map { panelItem($0, session: session, host: host, destination: destination) }
+        return newAgent(session: session, host: host, destination: destination) + kinds
+            + panels.map { panelItem($0, session: session, host: host, destination: destination) }
+    }
+
+    /// Where `kind`'s tab lands, as the openers place it: an open one-per-session tab stays where it is, whatever is named.
+    private static func landing(
+        of kind: PaletteOpenKind, named: LayoutRegion?, in session: Session, on host: HostRef, source: any PaletteSource
+    ) -> LayoutRegion? {
+        let layout = session.effectiveLayout
+        let surface = kind == .tasks ? source.tasksAgent(in: session.id, on: host).map(Surface.tasks) : kind.newTabKind?.surface
+        if let surface { return layout.openingRegion(for: surface, named: named) }
+        return named ?? kind.newTabKind?.openingRegion(in: layout)
+    }
+
+    /// Where `panel`'s tab lands: its open tab without props (`panel.open` shows that one), else a new tab's place. One that
+    /// asks for props counts as new: they aren't typed yet.
+    private static func landing(of panel: PanelInfo, named: LayoutRegion?, in session: Session) -> LayoutRegion {
+        let isAsked = !OpenPanelProps.asked(panel).isEmpty
+        let open = isAsked ? nil : session.panelTabs?.first { $0.panel == panel.name && $0.props == nil }
+        return session.effectiveLayout.openingRegion(for: .panel(open?.id ?? PanelTabID(host: session.id.host)), named: named)
     }
 
     /// New Agent's composer; its agents are never listed here, open (a tab to click) or closed (⇧⌘T, history search).
@@ -105,43 +125,54 @@ public enum PaletteOpenKind: String, CaseIterable, Hashable, Sendable {
         return [PaletteItem(
             id: "open:\(host.rawValue):agent", title: paletteText("New Agent"), symbol: "sparkles", section: Self.section.id,
             keywords: ["chat", "conversation"],
-            actions: Self.actions(from: destination, symbol: "sparkles") { region in
-                .pushPage { actions.newAgent(in: session, region: region, on: host) }
-            })]
+            actions: Self.actions(
+                from: destination, symbol: "sparkles", landing: { $0 ?? .main },
+                effect: { region in .pushPage { actions.newAgent(in: session, region: region, on: host) } }))]
     }
 
     /// ↵ opens at the chip's destination; ⌘K also lists each other place (Tab, Side, Bottom).
     static func actions(
-        from destination: PaletteDestination, symbol: String?, effect: (LayoutRegion?) -> PaletteEffect
+        from destination: PaletteDestination, symbol: String?, landing: @escaping @MainActor @Sendable (LayoutRegion?) -> LayoutRegion?,
+        effect: (LayoutRegion?) -> PaletteEffect
     ) -> [PaletteAction] {
         let others = PaletteDestination.allCases.filter { $0 != .auto && $0 != destination }
         return ([destination] + others).map { place in
-            PaletteAction(id: place == destination ? "open" : "open-\(place.rawValue)", title: place.openTitle, symbol: symbol, effect: effect(place.region))
+            PaletteAction(
+                id: place == destination ? "open" : "open-\(place.rawValue)", title: place.openTitle, symbol: symbol,
+                effect: effect(place.region), landing: { landing(place.region) })
         }
     }
 
     private func panelItem(_ panel: PanelInfo, session: SessionID, host: HostRef, destination: PaletteDestination) -> PaletteItem {
-        let actions = actions, name = panel.name
+        let actions = actions, source = source, name = panel.name
         let symbol = panel.symbol ?? "square.grid.2x2"
         return PaletteItem(
             id: "open:\(host.rawValue):panel:\(name)", title: panel.title ?? name,
             subtitle: panel.needsApproval ? paletteText("Panel · Needs approval") : paletteText("Panel"), symbol: symbol,
             section: Self.section.id, keywords: [name],
-            actions: Self.actions(from: destination, symbol: symbol) { region in
-                let asked = OpenPanelProps.asked(panel)
-                if !asked.isEmpty {
-                    return .push(PalettePage(
-                        id: "open-panel:\(name)", title: panel.title ?? name,
-                        content: .form(OpenPanelProps.form(asked, values: panel.props ?? [:]) { values in
-                            await actions.openPanel(name, props: values, region: region, in: session, on: host)
-                        })))
-                }
-                return .run {
-                    Task { @MainActor in
-                        if let error = await actions.openPanel(name, props: nil, region: region, in: session, on: host) { actions.showError(error) }
-                    }
-                }
-            })
+            actions: Self.actions(
+                from: destination, symbol: symbol, landing: { region in source.openSession(session, on: host).map { Self.landing(of: panel, named: region, in: $0) } },
+                effect: { region in Self.panelEffect(panel, region: region, session: session, host: host, actions: actions) }))
+    }
+
+    /// The panel's asked props on a form first, else opened at once.
+    private static func panelEffect(
+        _ panel: PanelInfo, region: LayoutRegion?, session: SessionID, host: HostRef, actions: any PaletteActions
+    ) -> PaletteEffect {
+        let name = panel.name
+        let asked = OpenPanelProps.asked(panel)
+        if !asked.isEmpty {
+            return .push(PalettePage(
+                id: "open-panel:\(name)", title: panel.title ?? name,
+                content: .form(OpenPanelProps.form(asked, values: panel.props ?? [:]) { values in
+                    await actions.openPanel(name, props: values, region: region, in: session, on: host)
+                })))
+        }
+        return .run {
+            Task { @MainActor in
+                if let error = await actions.openPanel(name, props: nil, region: region, in: session, on: host) { actions.showError(error) }
+            }
+        }
     }
 }
 

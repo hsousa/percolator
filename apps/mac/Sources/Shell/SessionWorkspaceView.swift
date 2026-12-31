@@ -18,7 +18,7 @@ struct SessionWorkspaceView: View {
     @State private var ownDrag = RegionDrag()
     /// The side divider is being dragged: the regions it resizes rewrap as a live resize's (`\.panesResizing`).
     @GestureState private var draggingSide = false
-    /// Live region frames for the tab drag (#265); only drag callbacks and `TabDropOverlay` read them.
+    /// Live region frames for the tab drag (#265); only drag callbacks, `TabDropOverlay` and `PaletteLandingOverlay` read them.
     @State private var frames = TabDropFrames()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.bodyProbe) private var bodyProbe
@@ -89,6 +89,7 @@ struct SessionWorkspaceView: View {
             .accessibilityElement(children: .contain)
             // Above every region, in the row's space; draws only during a tab drag and never takes clicks or drops.
             .overlay { TabDropOverlay(scene: scene, frames: frames, layout: layout) }
+            .overlay { PaletteLandingOverlay(scene: scene, sessionID: facts.sessionID, frames: frames, layout: layout) }
             // The workspace's tab drop destination exists only while this window drags a tab (#450): SwiftUI registers
             // any drop destination for `public.data` and `public.item`, AppKit matches by conformance, and SwiftUI may
             // order it in front of the composer's drop target, so one that exists takes Finder file drags and declines

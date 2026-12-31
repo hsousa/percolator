@@ -1,0 +1,1 @@
+NEW: Esc closes the new tab palette, and the Mac previews where the tab opens. (#1713)

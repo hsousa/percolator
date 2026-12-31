@@ -64,6 +64,16 @@ import SwiftUI
         return kinds + [.tasks]
     }
 
+    func openSession(_ id: SessionID, on host: HostRef) -> Session? { store(host)?.session(id) }
+
+    /// The row shows while any agent has tasks (`openKinds`): the selected one when it has, else the first that has.
+    func tasksAgent(in session: SessionID, on host: HostRef) -> AgentID? {
+        guard let store = store(host), let target = store.session(session) else { return nil }
+        let offering = target.agents.map(\.id).filter { store.offersTasks(for: $0) }
+        let selected = scene.flatMap { target.tasksAgent(selection: $0.selection(in: target)) }
+        return selected.flatMap { offering.contains($0) ? $0 : nil } ?? offering.first
+    }
+
     /// A refused or failed list shows no panels.
     func panels(in session: SessionID, on host: HostRef) async -> [PanelInfo]? {
         try? await store(host)?.listPanels(session: session)
@@ -326,11 +336,7 @@ import SwiftUI
             case .browser: await actions.openBrowser(region: region, in: target)
             case .simulator: await actions.openSimulator(region: region, in: target)
             case .tasks:
-                // The row shows while any agent has tasks (`openKinds`): the selected one's when it has, else the first that has.
-                guard let store = app.scope(for: host)?.store else { return }
-                let selected = target.tasksAgent(selection: scene.selection(in: target))
-                let offering = target.agents.map(\.id).filter { store.offersTasks(for: $0) }
-                guard let agent = selected.flatMap({ offering.contains($0) ? $0 : nil }) ?? offering.first else { return }
+                guard let agent = MacPaletteSource(app: app, scene: scene).tasksAgent(in: session, on: host) else { return }
                 await actions.openTasks(agent: agent, region: region, in: target)
             }
         }

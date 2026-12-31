@@ -102,9 +102,18 @@ public struct PaletteFooter: Sendable {
         // The destination lives with its chip (#1428): out of the scope that shows it, rows open in Auto again.
         didSet {
             context.scope = scope?.id
+            if scope?.id != oldValue?.id {
+                rootsInScope = false
+                pickedDestination = false
+            }
             if oldValue?.cyclesDestination == true, scope?.cyclesDestination != true { context.destination = .auto }
         }
     }
+    /// Opened inside `scope` (⌘T, ⌘F): Esc there closes the palette. Off once that scope is left (⌫): one entered from the
+    /// root goes back to it.
+    @ObservationIgnored private var rootsInScope = false
+    /// The destination was changed here (`cycleDestination`), not just preset.
+    private var pickedDestination = false
     public private(set) var pages: [PalettePage] = []
     public private(set) var sections: [PaletteResultSection] = []
     public var selectedID: String?
@@ -181,6 +190,7 @@ public struct PaletteFooter: Sendable {
         }
         self.scope = scope.flatMap { id in plugins.flatMap(\.scopes).first { $0.id == id } }
         self.context.scope = self.scope?.id
+        rootsInScope = self.scope != nil
         refresh(resettingSelection: true)
         prepare()
     }
@@ -299,7 +309,7 @@ public struct PaletteFooter: Sendable {
         case .commandUp, .commandDown, .historyBack, .historyForward:
             return handleBrowserKey(key)
         case .escape:
-            if !back() { close() }
+            if (page == nil && rootsInScope) || !back() { close() }
             return true
         case .commandK:
             // New Session has no rows: ⌘K lists its options (project, workspace, provider, model…), each a step.
@@ -483,11 +493,24 @@ public struct PaletteFooter: Sendable {
         destinationTitle == nil ? nil : context.destination.symbol
     }
 
+    /// Where the tab opens if chosen now: the ⌘K list's selected action, else the selected row's ↵. Only where the
+    /// destination chip shows.
+    public var landing: PaletteLanding? {
+        guard destinationTitle != nil else { return nil }
+        let action: PaletteAction? = if let list = actionList {
+            list.actions.indices.contains(list.selected) ? list.actions[list.selected] : nil
+        } else {
+            selectedRow?.item.actions.first
+        }
+        return action?.landing?().map { PaletteLanding(region: $0, isPicked: pickedDestination) }
+    }
+
     /// ⇥ or a chip tap in a `cyclesDestination` scope: the next destination (Auto → Tab → Side → Bottom), the selection
     /// kept. False elsewhere.
     @discardableResult public func cycleDestination() -> Bool {
         guard page == nil, scope?.cyclesDestination == true else { return false }
         context.destination = context.destination.next
+        pickedDestination = true
         refresh(resettingSelection: false)
         return true
     }

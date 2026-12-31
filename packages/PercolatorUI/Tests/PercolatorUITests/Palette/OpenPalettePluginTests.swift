@@ -250,6 +250,83 @@ import Testing
         #expect(model.rows.map(\.item.title) == ["Terminal"])
     }
 
+    // MARK: Landing
+
+    func show(_ layout: SessionLayout, panelTabs: [PanelTab]? = nil) {
+        var session = PaletteFixtures.session("s", name: "S", project: "p")
+        session.layout = layout
+        session.panelTabs = panelTabs
+        source.sessions[.local] = [session]
+    }
+
+    @Test func theLandingFollowsTheSelectedRowAndTab() {
+        source.kinds = [.terminal, .diff, .browser]
+        show(SessionLayout(main: [.browser(BrowserTabID(host: PaletteFixtures.localID))]))
+        let model = model()
+        #expect(model.landing == PaletteLanding(region: .bottom, isPicked: false), "Auto: a terminal's usual place")
+        model.handle(.down)
+        #expect(model.landing == PaletteLanding(region: .side, isPicked: false))
+        model.handle(.down)
+        #expect(model.landing == PaletteLanding(region: .main, isPicked: false), "beside its siblings")
+        for region in [LayoutRegion.main, .side, .bottom] {
+            model.handle(.tab)
+            #expect(model.landing == PaletteLanding(region: region, isPicked: true))
+        }
+    }
+
+    /// An open tab is shown where it is, so that is what the preview marks.
+    @Test func anOpenTabsLandingIsItsOwnRegionWhateverTheChipSays() {
+        let agent = AgentID(host: PaletteFixtures.localID, local: "a-s")
+        source.kinds = [.diff, .tasks]
+        source.tasksAgent = agent
+        show(SessionLayout(bottom: [.tasks(agent)], side: [.diff]))
+        let model = model(destination: .tab)
+        #expect(model.landing?.region == .side)
+        model.handle(.down)
+        #expect(model.landing?.region == .bottom)
+    }
+
+    @Test func theLandingFollowsALayoutChangedWhileThePaletteIsUp() {
+        source.kinds = [.diff]
+        show(SessionLayout())
+        let model = model(destination: .bottom)
+        #expect(model.landing?.region == .bottom)
+        show(SessionLayout(side: [.diff]))
+        #expect(model.landing?.region == .side, "opened there meanwhile")
+    }
+
+    @Test func aPanelsLandingIsItsOpenTabElseItsSiblingsPlace() async {
+        source.panels = [Self.prs, Self.issue]
+        let tab = PanelTab(id: PanelTabID(host: PaletteFixtures.localID), panel: "prs", props: nil)
+        show(SessionLayout(side: [.panel(tab.id)]), panelTabs: [tab])
+        let model = model(destination: .bottom)
+        #expect(await waitFor { model.rows.count == 2 })
+        #expect(model.landing?.region == .side, "already open")
+        model.handle(.down)
+        #expect(model.landing?.region == .bottom, "one asking for props opens a new tab")
+        #expect(model.handle(.enter))
+        #expect(model.form != nil && model.landing == nil, "no preview on a page")
+    }
+
+    @Test func theActionListPreviewsItsSelectedPlace() {
+        source.kinds = [.files]
+        show(SessionLayout())
+        let model = model()
+        model.handle(.commandK)
+        #expect(model.landing?.region == .side)
+        model.handle(.down)
+        #expect(model.landing?.region == .main, "Open in Tab")
+    }
+
+    @Test func thereIsNoLandingOutsideOpenNorForAnUnknownSession() {
+        source.kinds = [.diff]
+        #expect(model().landing == nil, "no layout to read")
+        show(SessionLayout())
+        let root = model(scope: nil)
+        root.query = "diff"
+        #expect(root.selectedRow != nil && root.landing == nil)
+    }
+
     // MARK: Props
 
     /// #1486: only asked props are on the form, edited as their kinds, prefilled with the values in force; the tab keeps those.

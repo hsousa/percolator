@@ -1,6 +1,6 @@
 # 0066. Sessions remember the work item they were started on
 
-- Status: Accepted
+- Status: Accepted; rejection of injected buttons superseded by 0073
 - Issue: #1435
 
 ## Context

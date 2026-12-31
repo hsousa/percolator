@@ -74,15 +74,6 @@ import SwiftUI
         open(page, app: app, scene: scene, window: window)
     }
 
-    /// Opens `window`'s palette on New Agent (#1454) for `session` (`newAgentPage`), as `openNewSession`.
-    static func openNewAgent(
-        in session: SessionID, app: AppModel, scene: SceneModel, window: NSWindow?, openSettings: @escaping @MainActor () -> Void
-    ) {
-        guard let window = paletteParent(window),
-              let page = newAgentPage(in: session, region: nil, app: app, scene: scene, window: window, openSettings: openSettings) else { return }
-        open(page, app: app, scene: scene, window: window)
-    }
-
     /// Opens `window`'s palette on Rename Agent (#1454); nothing opens when it is closed.
     static func openRename(agent: AgentID, app: AppModel, scene: SceneModel, window: NSWindow?) {
         let store = app.shownScope(for: scene.selectedHost).store
@@ -231,7 +222,7 @@ import SwiftUI
         return draft.page
     }
 
-    /// New Agent's page for `session` (#1454), opened from Open… or the empty main region: the window's draft for it. The
+    /// New Agent's page for `session` (#1454), opened from Open…: the window's draft for it. The
     /// agent's tab opens (in `region`, nil: main) once listed, under the same rules as New Session's.
     static func newAgentPage(
         in session: SessionID, region: LayoutRegion?, app: AppModel, scene: SceneModel, window: NSWindow?,

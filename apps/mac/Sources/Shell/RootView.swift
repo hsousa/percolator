@@ -607,12 +607,7 @@ private struct SceneSideEffects: View {
                 guard request != nil, let id = scene.takeRenameRequest() else { return }
                 PaletteLauncher.openRename(id, app: app, scene: scene, window: nil)
             }
-            // New Agent and Rename Agent (#1454): the same palette, on their pages.
-            .onChange(of: scene.newAgentRequest) { _, request in
-                guard let request else { return }
-                scene.newAgentRequest = nil
-                PaletteLauncher.openNewAgent(in: request, app: app, scene: scene, window: nil) { openSettings() }
-            }
+            // Rename Agent (#1454): the same palette, on its page.
             .onChange(of: scene.agentRenameRequest) { _, request in
                 guard let request else { return }
                 scene.agentRenameRequest = nil

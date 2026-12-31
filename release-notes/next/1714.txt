@@ -1,0 +1,1 @@
+NEW mac: Empty regions all offer the same Open Tab button, which opens tabs right there. (#1714)

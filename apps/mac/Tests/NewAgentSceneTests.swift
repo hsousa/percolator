@@ -46,10 +46,9 @@ import Testing
 
     @Test func anotherHostDropsTheRequests() {
         let scene = SceneModel()
-        scene.newAgentRequest = Self.session().id
         scene.agentRenameRequest = Self.first
         scene.selectHost(Self.studio)
-        #expect(scene.newAgentRequest == nil && scene.agentRenameRequest == nil)
+        #expect(scene.agentRenameRequest == nil)
     }
 
     @Test func aDraftGoesWithItsSessionAndHost() {

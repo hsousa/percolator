@@ -104,6 +104,15 @@ final class OpenPaletteUITests: PercolatorUITestCase {
         let bottomAfter = try await layout(of: session).bottom.count
         XCTAssertEqual(bottomAfter, bottomBefore, "the bottom's + opened a tab by itself")
 
+        // Both empty regions show the same view, its button aimed at its own region.
+        XCTAssertTrue(element("region-empty-open-bottom").exists, "the empty bottom offers no tab")
+        attachScreen("empty-regions")
+        element("region-empty-open-side").click()
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "the empty side's button didn't open Open…")
+        XCTAssertTrue(chip.label.contains("Side"), "the chip isn't on Side: \(chip.label)")
+        app.typeKey(.escape, modifierFlags: [])
+        waitUntilGone("palette-field")
+
         // The side's +: Open… on Side; Terminal (usually the bottom's) lands in the side.
         element("region-add-side").click()
         XCTAssertTrue(element("palette-destination").waitForExistence(timeout: 5), "the side's + didn't open Open…")

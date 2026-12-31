@@ -52,7 +52,7 @@ final class TabShortcutsUITests: PercolatorUITestCase {
         let main = try await layout(of: session).main
         XCTAssertEqual(main.count, 1)
         app.typeKey("w", modifierFlags: .command)
-        XCTAssertTrue(element("main-region-new-agent").waitForExistence(timeout: 10), "the empty main region offers no agent")
+        XCTAssertTrue(element("region-empty-open-main").waitForExistence(timeout: 10), "the empty main region offers no tab")
         app.typeKey("w", modifierFlags: .command)
         XCTAssertTrue(element("workspace").exists, "⌘W closed the window")
 

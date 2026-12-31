@@ -176,9 +176,7 @@ final class SceneModel {
     @ObservationIgnored var workItemStarter = WorkItemStarter()
     /// New Agent's, one per session (#1454).
     @ObservationIgnored let newAgentDrafts = NewAgentDrafts()
-    /// New Agent was asked for in a session, or "Rename…" on an agent's tab (#1454): the window opens its palette on that
-    /// page (`RootView`), then clears it.
-    var newAgentRequest: SessionID?
+    /// "Rename…" on an agent's tab (#1454): the window opens its palette on that page (`RootView`), then clears it.
     var agentRenameRequest: AgentID?
 
     /// Opens New Session: on `project` when one is named (else the one the window shows; a draft with text or files
@@ -320,10 +318,10 @@ final class SceneModel {
     /// Moves this window's keyboard focus between regions (#1502): the shown workspace's, set by itself.
     @ObservationIgnored weak var regionFocus: (any RegionFocusing)?
 
+    func requestSurfaceFocus(_ surface: Surface) { surfaceFocusRequests[surface, default: 0] += 1 }
+
     /// The palette up over this window (not one opened on a page), for `PaletteLandingOverlay`; set by `PaletteLauncher`.
     var palette: PaletteModel?
-
-    func requestSurfaceFocus(_ surface: Surface) { surfaceFocusRequests[surface, default: 0] += 1 }
 
     // MARK: Tab drag (#265)
 
@@ -701,7 +699,6 @@ final class SceneModel {
         newSessionRequest = nil
         workItemStarter.cancel()
         renameRequest = nil
-        newAgentRequest = nil
         agentRenameRequest = nil
         addProjectRequest = nil
         forkRequest = nil

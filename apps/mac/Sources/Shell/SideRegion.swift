@@ -16,30 +16,10 @@ struct SideRegion: View {
         // A card (#1501); the tab bar sits above the body, never in a `.safeAreaBar` (#1485: its scroll view lost clicks).
         VStack(spacing: 0) {
             RegionTabBar(facts: facts, region: .side, selected: selected, scene: scene, host: host, frames: frames)
-            sideBody
+            SurfaceBody(surface: selected, region: .side, sessionID: facts.sessionID, scene: scene, host: host)
         }
         .regionCard()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("side-region")
-    }
-
-    @ViewBuilder
-    private var sideBody: some View {
-        if facts.layout.side.isEmpty {
-            ContentUnavailableView {
-                Label("Nothing Here Yet", systemImage: "sidebar.trailing")
-            } description: {
-                Text("Open a browser to preview a dev server or a mock next to the conversation.")
-            } actions: {
-                Button("New Browser Tab") {
-                    guard let session = host.store.session(facts.sessionID) else { return }
-                    Task { await WorkspaceActions(store: host.store, scene: scene).openBrowser(region: .side, in: session) }
-                }
-                .accessibilityIdentifier("side-region-open-browser")
-            }
-            .emptyStateFill()
-        } else {
-            SurfaceBody(surface: selected, sessionID: facts.sessionID, scene: scene, host: host)
-        }
     }
 }

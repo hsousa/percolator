@@ -49,7 +49,7 @@ struct SessionWorkspaceView: View {
                             RegionTabBar(
                                 facts: facts, region: .main, selected: selection.main, scene: scene, host: host, frames: frames
                             )
-                            SurfaceBody(surface: selection.main, sessionID: facts.sessionID, scene: scene, host: host)
+                            SurfaceBody(surface: selection.main, region: .main, sessionID: facts.sessionID, scene: scene, host: host)
                         }
                         .regionCard()
                         if !layout.bottomCollapsed {

@@ -1,0 +1,1 @@
+INTERNAL mac: WorkspaceBodyRunTests warm up SwiftUI's comparisons before counting. (#1716)

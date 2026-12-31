@@ -96,7 +96,27 @@ import Testing
         window.show()
         #expect(await F.eventually { probe.count(.workspace) > 0 && probe.count(.tabBar(.main)) > 0 && probe.count(.agentSurface) > 0 })
         await settle(probe)
-        return Hosted(app: app, link: link, probe: probe, window: window, session: session)
+        let hosted = Hosted(app: app, link: link, probe: probe, window: window, session: session)
+        var touched = session, tick = 0.0
+        await warmUp(probe) {
+            tick += 1
+            touched.lastActivityAt = session.lastActivityAt.addingTimeInterval(tick)
+            await push(touched, to: hosted)
+        }
+        return hosted
+    }
+
+    /// Repeats `step`, a change no body but the surface body's shows, until it re-runs none of them (#1716). SwiftUI
+    /// builds what it compares a view type's values with in the background, on the process's first use of the type; until
+    /// then it compares raw bytes, never calls `==` and re-runs bodies whose inputs are equal. A step that always re-runs
+    /// one fails at the test's time limit.
+    func warmUp(_ probe: BodyProbe, step: () async -> Void) async {
+        let skipped = Self.watched.filter { $0 != .surfaceBody }
+        var before: [Int]
+        repeat {
+            before = skipped.map(probe.count)
+            await step()
+        } while skipped.map(probe.count) != before && !Task.isCancelled
     }
 
     static let watched: [BodyProbe.Body] = [.workspace, .tabBar(.main), .tabBar(.bottom), .surfaceBody, .agentSurface]

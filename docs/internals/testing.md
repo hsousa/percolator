@@ -31,6 +31,12 @@ Read before writing a suite with waits, timeouts, child processes or clocks. Inv
 - An animated SwiftUI scroll (`withAnimation { proxy.scrollTo }`) never advances in a hosted test while the display sleeps, so the offset stays where it was. The merge queue runs then too. A hosted test waiting for a scroll hosts its view with `.environment(\._accessibilityReduceMotion, true)` (or calls the unanimated path): the scroll jumps, and the test still checks where it ends.
 - Check: `pmset displaysleepnow`, then run the suite; `pmset -g log` shows when the display was off.
 
+## Body-run counts in a cold process (#1716)
+
+- AttributeGraph builds a view type's comparison layout in the background, on the process's first use of the type. Until it is ready it compares raw bytes, never calls `==` (also with `.equatable()`), and re-runs bodies whose inputs are equal. A test counting body runs passes after another test used the type and fails alone or first, more often under load.
+- Repeat a change the body doesn't show until it re-runs nothing, then count: `WorkspaceBodyRunTests.warmUp`. A longer quiet window doesn't help: nothing compares meanwhile.
+- Check: run the one test in a fresh process, several times. `TEST_RUNNER_AG_ASYNC_LAYOUTS=0` (private, diagnosis only) builds the layouts synchronously: a failure that goes away with it is this one.
+
 ## Agent state lags its conversation (#1574)
 
 - The runner publishes to the conversation first; the agent's record in the store (`turn`, `effective`, `context`, `unread`) follows. After waiting on the stream, `conversation(of:)` or `isInTurn`, poll the store for a field that update writes, never read it once.

@@ -131,12 +131,15 @@ public struct BrowserConfig: Codable, Sendable, Equatable {
     public var sleepTabs: Bool?
     /// What the pages may use together before hidden tabs sleep (#1675): unset = Automatic, 0 = no limit, clamped to `0...256`.
     public var memoryLimitGB: Int?
+    /// An issue's page shows its session (#1707, default on).
+    public var issueSection: Bool?
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case publicSites, sleepTabs, memoryLimitGB }
+    enum CodingKeys: String, CodingKey, CaseIterable { case publicSites, sleepTabs, memoryLimitGB, issueSection }
 
-    public init(sleepTabs: Bool? = nil, memoryLimitGB: Int? = nil) {
+    public init(sleepTabs: Bool? = nil, memoryLimitGB: Int? = nil, issueSection: Bool? = nil) {
         self.sleepTabs = sleepTabs
         self.memoryLimitGB = memoryLimitGB
+        self.issueSection = issueSection
     }
 
     /// Never fails the layer: a mistaken value reads as unset (`ConfigLoader` reports it).
@@ -144,12 +147,14 @@ public struct BrowserConfig: Codable, Sendable, Equatable {
         let container = try? decoder.container(keyedBy: CodingKeys.self)
         sleepTabs = (try? container?.decodeIfPresent(Bool.self, forKey: .sleepTabs)) ?? nil
         memoryLimitGB = (try? container?.decodeIfPresent(Int.self, forKey: .memoryLimitGB)) ?? nil
+        issueSection = (try? container?.decodeIfPresent(Bool.self, forKey: .issueSection)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeIfPresent(sleepTabs, forKey: .sleepTabs)
         try container.encodeIfPresent(memoryLimitGB, forKey: .memoryLimitGB)
+        try container.encodeIfPresent(issueSection, forKey: .issueSection)
     }
 }
 
@@ -854,7 +859,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             attachments: AttachmentsConfig(imageSize: overlay.attachments?.imageSize ?? attachments?.imageSize),
             disk: DiskConfig(disposable: overlay.disk?.disposable ?? disk?.disposable, lowSpace: overlay.disk?.lowSpace ?? disk?.lowSpace),
             browser: BrowserConfig(
-                sleepTabs: overlay.browser?.sleepTabs ?? browser?.sleepTabs, memoryLimitGB: overlay.browser?.memoryLimitGB ?? browser?.memoryLimitGB
+                sleepTabs: overlay.browser?.sleepTabs ?? browser?.sleepTabs, memoryLimitGB: overlay.browser?.memoryLimitGB ?? browser?.memoryLimitGB,
+                issueSection: overlay.browser?.issueSection ?? browser?.issueSection
             ),
             host: HostConfig(name: overlay.host?.name ?? host?.name, keepAwake: overlay.host?.keepAwake ?? host?.keepAwake),
             push: PushConfig(

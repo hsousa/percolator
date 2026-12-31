@@ -15,7 +15,7 @@ inline constexpr double kBackgroundAfterUseSeconds = 5;
 
 // False only for the ops that work on a hidden page and don't mean somebody uses it. A new op brings the page back.
 inline bool BringsPageBack(const std::string& op) {
-  return op != "background" && op != "sleep.check" && op != "capture" && op != "appearance" && op != "tab.destroy";
+  return op != "background" && op != "sleep.check" && op != "capture" && op != "section" && op != "appearance" && op != "tab.destroy";
 }
 
 // Exactly `on` = "true" | "false".

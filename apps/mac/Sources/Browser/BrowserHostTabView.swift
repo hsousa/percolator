@@ -128,6 +128,9 @@ struct BrowserHostToolbar: View {
             needsAddressFocus = BrowserDaemonTabURL.shouldFocusAddress(tab)
         }
         .onChange(of: tab?.url) { _, url in address.follow(url, focused: addressFocused) }
+        .onBrowserSectionAction(for: tabID, in: host.store) { action in
+            WorkItemActions(host: host, scene: scene, session: action.sessionID).open(action.item)
+        }
         .onChange(of: scene.browserOwnNavigations[tabID]) { address.discardEdit(url: tab?.url) }
         .onChange(of: scene.browserAddressFocusRequests[tabID]) { addressFocused = true }
         .onChange(of: addressFocused) { _, focused in

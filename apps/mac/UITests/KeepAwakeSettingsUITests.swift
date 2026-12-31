@@ -40,6 +40,24 @@ final class KeepAwakeSettingsUITests: PercolatorUITestCase {
         _ = try await daemon.poll("browser.sleepTabs on", timeout: .seconds(10)) { try await sleeps() == true ? true : nil }
     }
 
+    /// #1707: Show sessions in issue pages writes `browser.issueSection`; on by default, off and back on.
+    func testTheToggleTurnsTheIssueSectionOffAndOn() async throws {
+        func shows() async throws -> Bool? {
+            try await daemon.withConnection { _, welcome in welcome.snapshot.hostSettings?.browserIssueSection }
+        }
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        openSettings(tab: "Agents", pane: "agents-pane")
+        let toggle = element("agents-browser-issue-section")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10), "no issue section toggle")
+        XCTAssertEqual("\(toggle.value ?? "")", "1", "on by default")
+
+        toggle.click()
+        _ = try await daemon.poll("browser.issueSection off", timeout: .seconds(10)) { try await shows() == false ? true : nil }
+        toggle.click()
+        _ = try await daemon.poll("browser.issueSection on", timeout: .seconds(10)) { try await shows() == true ? true : nil }
+    }
+
     /// #1675: the memory limit below it writes `browser.memoryLimitGB`, and leaves with the toggle.
     func testTheMemoryLimitIsPickedAndHidesWhileTabsDontSleep() async throws {
         func limit() async throws -> Int? {

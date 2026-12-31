@@ -9,7 +9,8 @@
 //   DOM.getFlattenedDocument (Chromium enables DOM on them) and Input.setInterceptDrags (Input.dragIntercepted). An
 //   event goes to every side that has its domain; none = dropped. Events carrying a sessionId (child targets: only the
 //   inspector attaches) go to the inspector only. Page.screencastFrame / Page.screencastVisibilityChanged go to the
-//   host only (its cast).
+//   host only (its cast), as does Runtime.bindingCalled of the section's binding (#1707, section_click.h), which needs
+//   no enable.
 // - A `D.disable` from one side while the other still has D is swallowed: never sent, answered `{}`.
 // - Inspector calls the host reserves are answered -32601, never sent: Page.startScreencast / stopScreencast /
 //   screencastFrameAck (the host's cast), Page.close and Browser.close / crash / crashGpuProcess (the host owns the

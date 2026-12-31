@@ -15,6 +15,9 @@ covers:
   - packages/PercolatorClient/Sources/PercolatorClient/WorkItemOffer.swift
   - packages/PercolatorProtocol/Sources/PercolatorProtocol/KeyedIssueAddress.swift
   - apps/mac/Sources/Browser/WorkItemActions.swift
+  - helpers/issue-section/section.js
+  - packages/PercolatorCore/Sources/PercolatorCore/Browser/BrowserIssueSection.swift
+  - packages/PercolatorClient/Sources/PercolatorClient/BrowserIssueSectionSetting.swift
   - apps/ios/Sources/Palette/IssueSessions.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Browser/BrowserDriverBadge.swift
   - apps/ios/Sources/Browser/BrowserAgentOverlay.swift
@@ -102,6 +105,16 @@ Notes don't show in full screen. They are back when you leave it.
 3. Write what you expected, such as "This button should line up with the title", and press Return. Add a note for anything else on the page.
 4. Click the send button, then **Show** to follow the agent as it works.
 5. Go back to the browser tab and check the result. If something is still off, add another note.
+
+### The session in a GitHub issue's page
+
+A GitHub issue open in a browser tab also shows its session in the page itself. A **Percolator** section at the top of the sidebar has the session's name, what it is doing, its branch and its outcome, with a **Show Session** button. If the issue has no session, the button is **Start Session**. With several sessions on the issue, you see the one used last and how many more there are. It works in the side panel of a GitHub project too.
+
+In a narrow tab GitHub moves the sidebar below the comments, so Percolator's logo next to GitHub's **Copy link** does the same. A dot on it means the issue has a session.
+
+The buttons work on the device you click them on, and only for you: a click by an agent or by the page itself does nothing. In the issue's own session you see its status, without a button. If Percolator can't find the place in GitHub's page, it leaves the page alone, and the icon next to the address still works.
+
+GitHub's page can read what the section shows. To turn it off, use **Show sessions in issue pages** in Settings > Agents, or in the host's settings on iPhone and iPad. Pages that are already open follow.
 
 ### Sleeping tabs
 

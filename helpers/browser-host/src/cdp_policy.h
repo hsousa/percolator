@@ -30,7 +30,12 @@ struct CdpCall {
   // Runtime.evaluate `expression` / Runtime.callFunctionOn `functionDeclaration` (a string).
   bool has_script = false;
   size_t script_len = 0;  // UTF-8 bytes
+  // params names a JavaScript world by id (IsContextParam, any value): ids are small numbers an agent can guess.
+  bool names_context = false;
 };
+
+// contextId, uniqueContextId, executionContextId.
+bool IsContextParam(std::string_view key);
 
 // Longest expression / functionDeclaration (exactly this many is allowed).
 inline constexpr size_t kMaxCdpScript = 65536;
@@ -46,7 +51,8 @@ struct CdpError {
 // Log.*, Console.*); Page.navigate: url string, http/https, ClassifyUrl(url, origin, allowed) allowed (`allowed` = the page's private host); Input.* `commands`
 // (dispatchKeyEvent editing commands): each a string naming an allowed editing command (no clipboard: copy/cut/paste
 // are not editing commands here).
-// Also: Input.dispatchDragEvent without an object `data`, or with `data.files` present and not an empty array
+// Also: any call naming a JavaScript context (-32602, #1707: Percolator's own scripts run in another world of the page);
+// Input.dispatchDragEvent without an object `data`, or with `data.files` present and not an empty array
 // (-32601); Runtime.evaluate / callFunctionOn script > kMaxCdpScript (-32602).
 std::optional<CdpError> CdpRefusal(const CdpCall& call, Origin origin, std::string_view allowed = {});
 

@@ -317,6 +317,7 @@ public struct ConfigLoader: Sendable {
 
     static let issuePromptInvalid = #""sessions.issuePrompt" is text of at most \#(IssuePrompt.maxTemplateBytes) bytes; ignored"#
     static let sleepTabsInvalid = #""browser.sleepTabs" is true or false; ignored"#
+    static let issueSectionInvalid = #""browser.issueSection" is true or false; ignored"#
     static let memoryLimitInvalid = #""browser.memoryLimitGB" is a whole number of GB (0 = no limit); ignored"#
     static let muteDuringTestsInvalid = #""simulators.muteDuringTests" is true or false; ignored"#
 
@@ -468,6 +469,9 @@ public struct ConfigLoader: Sendable {
                 }
                 if config.browser?.sleepTabs == nil, let raw = (object["browser"] as? [String: Any])?["sleepTabs"], !(raw is NSNull) {
                     issues.append(ConfigIssue(file: url.path, message: Self.sleepTabsInvalid))
+                }
+                if config.browser?.issueSection == nil, let raw = (object["browser"] as? [String: Any])?["issueSection"], !(raw is NSNull) {
+                    issues.append(ConfigIssue(file: url.path, message: Self.issueSectionInvalid))
                 }
                 if config.browser?.memoryLimitGB == nil, let raw = (object["browser"] as? [String: Any])?["memoryLimitGB"], !(raw is NSNull) {
                     issues.append(ConfigIssue(file: url.path, message: Self.memoryLimitInvalid))

@@ -51,6 +51,7 @@ struct HostSettingsPage: View {
                 // connected, no route of their own.
                 KeepAwakeSection(host: host)
                 BrowserSleepSection(host: host)
+                BrowserIssueSectionSection(host: host)
                 HostIssuePromptSection(host: host)
                 HostSimulatorMuteSection(host: host)
                 if SimulatorServicesPresentation.hostGroups(host.store.hostSettings?.simulatorServices) != nil {

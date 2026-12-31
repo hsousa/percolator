@@ -16,6 +16,7 @@ Host client (`BrowserHostClient`, `UnixSocketHostLauncher`), `BrowserMedia`, `Br
 - Private hosts (ADR 0024) and local file pages (ADR 0022): host isolation / http(s)->`file://` block is never relaxed.
 - Native prompt refusals answer `dismiss`, NEVER `allow:false`; a crashed host is never relaunched for a refusal/answer.
 - Page notes (#1644, ADR 0069; service shared with simulators in `Notes/`) are the person's: never a tool's, never a takeover, removed only after their prompt was accepted. Page text reaches a prompt only through `PageNotesPrompt`/`PageText`. Read `docs/internals/browser-daemon.md` Page notes before changing them.
+- Issue section (#1707, ADR 0073): only a click the host matched to a named person's input acts, on that person's connection alone; a new person-input path passes `connection:`, an agent's or unverified caller's never does. The page can read all it shows. Read `docs/internals/browser-daemon.md` Issue section before changing it.
 - Sleeping tabs (#1666, ADR 0070): a new way to use a host tab counts as a use (`perform`, `touch`, `isShown`); any doubt keeps a tab awake; NO await between the last `candidate` and `forget(asleep:)`. Saved history and pictures are private: never logged, history never on the wire, pictures never on disk. Rules only in `BrowserSleepPolicy`. Keep Awake tabs never go to the host's `background` (#1667).
 - Favicons: never a daemon-side fetch. `clearSiteData` never for a tool call.
 - `PublicSuffixData.swift` (PercolatorProtocol) is GENERATED, never edit.

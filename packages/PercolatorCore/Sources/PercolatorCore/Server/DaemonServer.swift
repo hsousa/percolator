@@ -710,6 +710,8 @@ public final class DaemonServer: @unchecked Sendable {
                                 }
                                 for await shared in subscription where shared.sequenced.seq > welcome.seq {
                                     let event = shared.sequenced.event
+                                    // For one connection (#1707: whose click it was).
+                                    if let only = shared.only, only != connectionID { continue }
                                     // The stopping notice is for people at the host only.
                                     if kind.isRemote, Self.isLocalOnly(event) { continue }
                                     if kind.isRemote, let owner = Self.topicOwner(of: event), !heldTopics.withLock({ $0.contains(owner) }) {

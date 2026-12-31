@@ -52,6 +52,21 @@ import PercolatorProtocol
         }
     }
 
+    /// #1707: a click in Percolator's section counts only for an input the daemon named, and only the person's is.
+    @Test func onlyThePersonsInputIsNamedForTheIssueSection() async throws {
+        try await withRig { rig in
+            #expect(await rig.person(.browserNavigate(BrowserNavigateParams(tabID: rig.tab, url: BrowserServiceIssueSectionTests.page))) == .accepted)
+            rig.fake.emit(BrowserHostEvent(event: BrowserHostEventName.url, tab: rig.tab.local, data: ["url": BrowserServiceIssueSectionTests.page]))
+            #expect(await rig.until { if !rig.fake.requests(op: BrowserHostOp.section).isEmpty { await rig.service.sectionsAreIdle } else { false } })
+            let input = Request.browserInput(BrowserInputParams(tabID: rig.tab, args: Self.click))
+            #expect(await rig.person(input) == .accepted)
+            #expect(await rig.unverified(input) == .accepted)
+            #expect(rig.fake.requests(op: BrowserHostOp.input).map { $0.args["by"] != nil } == [true, false])
+            #expect(await rig.person(.browserInput(BrowserInputParams(tabID: rig.tab, remote: .text("a")))) == .accepted)
+            #expect(rig.fake.requests(op: BrowserHostOp.remoteInput).last?.args["by"] != nil)
+        }
+    }
+
     @Test func theInspectorAndNativeAnswersAreThePersons() async throws {
         try await withRig { rig in
             let remoteMove = BrowserRemoteInput.mouse(.init(type: .move, button: .none, x: 0.5, y: 0.5, clicks: 0, modifiers: 0))

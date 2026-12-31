@@ -188,6 +188,8 @@ import PercolatorProtocol
         let pointer = BrowserAgentPointerEvent(sessionID: session, tabID: tabID, pointer: BrowserAgentPointer(kind: .click, x: 0, y: 0)!)
         #expect(EventHub.coalescingBarrier(.browserAgentPointer(pointer)) == .keys(keys))
         #expect(EventHub.coalescingKey(.browserAgentPointer(pointer)) == nil, "every click counts")
+        let click = Event.browserSectionAction(BrowserSectionAction(sessionID: session, tabID: tabID, item: BrowserIssueSectionTests.issue))
+        #expect(EventHub.coalescingBarrier(click) == .keys(keys) && EventHub.coalescingKey(click) == nil)
         #expect(EventHub.coalescingBarrier(.browserApprovalRequested(approval)) == .keys(keys))
         #expect(EventHub.coalescingBarrier(.browserTabState(BrowserTabState(sessionID: session, tab: tab))) == .keys(keys))
         #expect(EventHub.coalescingKey(.browserTabState(BrowserTabState(sessionID: session, tab: tab))) == .browserTab(tabID))

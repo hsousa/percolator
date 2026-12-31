@@ -143,6 +143,9 @@ public enum BrowserHostOp {
     /// `background{on}` (#1667): nobody looks at the tab: the host stops drawing its page (timers and requests go on) until the
     /// next use, answered `{background}` "1" or "0". The host refuses it by itself for a page in use or playing sound.
     public static let background = "background"
+    /// `section{url,state}` (#1707, ADR 0073): Percolator's section in the issue page at `url`, `state` = `BrowserIssueSection`'s
+    /// JSON; both "" = none. Person path. A host that answered it ok also takes `by` (`BrowserHostRequest.named(by:)`).
+    public static let section = "section"
 }
 
 /// Inspector surface ids (#415) = host `inspector_secret.h`: `<tab>#inspector`; a host tab id never contains `#` (host
@@ -208,6 +211,9 @@ public enum BrowserHostEventName {
     public static let permission = "permission"
     /// The host ended a request itself (detach, timeout, tab closed/crashed, superseded, Chromium dismissed it): `{id}`.
     public static let nativeCancelled = "native.cancelled"
+    /// `section.click{by,action:show|start,issue}` (#1707): a click in Percolator's section that the host matched to the input
+    /// named `by`.
+    public static let sectionClick = "section.click"
     /// Events the host shed: `{count, reason: rate|backlog}` (rate: per tab, tab set; backlog: host-wide, no tab).
     public static let eventsDropped = "events.dropped"
     /// `inspector.closed{reason}` (#415) on the surface id: `BrowserHostInspectorClosedReason`.
@@ -221,6 +227,19 @@ public enum BrowserHostEventName {
 }
 
 extension BrowserHostRequest {
+    /// `section` for `tab`; nil = none.
+    static func section(tab: String, _ section: (url: String, state: String)?) -> BrowserHostRequest {
+        BrowserHostRequest(op: BrowserHostOp.section, tab: tab, args: ["url": section?.url ?? "", "state": section?.state ?? ""])
+    }
+
+    /// An `input` or `remoteinput` with the name of the person's connection it came from (#1707, 1...20 digits). An older host
+    /// refuses the whole input for it: only for one that took a `section`.
+    func named(by name: String?) -> BrowserHostRequest {
+        var request = self
+        request.args["by"] = name
+        return request
+    }
+
     public static func sleepCheck(tab: String) -> BrowserHostRequest { BrowserHostRequest(op: BrowserHostOp.sleepCheck, tab: tab) }
 
     public static func background(tab: String, on: Bool) -> BrowserHostRequest {

@@ -22,10 +22,12 @@
 //   find{text[,back]}  reply {count, active} once Chromium has counted; the same text again steps to the next match,
 //   "" ends the search
 //   element{x,y[,hover]} | element{selector[,move][,x,y]}  reply CleanElement's keys (page_element.h, #1643)
+//   section{url,state}  Percolator's section in the issue page at `url` (#1707): state = helpers/issue-section JSON; both
+//   "" = none. Names of the person's inputs: input/remoteinput `by`.
 //   capture{}  reply {type,data}  the view as image/png, or image/jpeg when the PNG is too large (data = base64)
 // Events: ctx, title{title}, favicon{url,png} (#398, favicon.h), url{url}, loading{loading,back,forward}, cursor{type}, text{sel,marked,rect},
 //   key.unhandled{code,chars,mods}, cdp{m}, nav.blocked{url,reason,redirect}, tab.crashed{status,code},
-//   menu, file, permission, native.cancelled (#344) (+ PageClient's popup, dialog, download.cancelled).
+//   section.click{by,action,issue} (#1707), menu, file, permission, native.cancelled (#344) (+ PageClient's popup, dialog, download.cancelled).
 // Ops naming a tab whose browser does not exist yet (CreateBrowser is asynchronous) wait for it, in order.
 // Media (#317, HandleMedia): control lines from the media connection drive per-viewer PBHMediaSessions on the tab's
 // PBHScreencast (screencast.h: one cast fanned out); records go out through MediaSink (EncodeMediaRecord).
@@ -61,6 +63,7 @@
 #include "native_ui.h"
 #include "page_drag.h"
 #include "page_element.h"
+#include "section_click.h"
 #include "page_find.h"
 #include "page_history.h"
 #include "page_rules.h"
@@ -628,6 +631,11 @@ struct Tab final : PageObserver {
   uint32_t lastCtx = 0;
   double lastBacking = 0;
   bool closing = false;  // tab.destroy / quit: close as soon as the browser exists
+  // #1707: Percolator's section in the page at `sectionURL` (no fragment); both empty = none.
+  std::string sectionURL, sectionState;
+  uint64_t sectionAsk = 0;  // the newest ShowSection: an older one's answers are dropped
+  bool sectionBound = false;
+  SectionClicks sectionClicks;
   bool cdpEvents = false;  // the owner sent a cdp call on this tab: forward page events
   std::vector<PendingOp> pending;
   SwipeNavigator swipe;  // #374: page tabs only (an inspector surface never navigates)
@@ -747,6 +755,8 @@ struct Tab final : PageObserver {
   void Close();
   void PollLayer(bool fresh = false);
   void StartDevTools();
+  void ShowSection();
+  void SectionClicked(const void* params, size_t size);
   void Replay(const StringMap& args, OpReply* r);
   void DragIntercepted(const void* params, size_t size);
   void PumpDrag();
@@ -930,6 +940,8 @@ class TabManagerImpl final : public TabManager {
     // #1666: the daemon asks before it puts the tab to sleep.
     if (req.op == "sleep.check") return SleepCheckOp(t, a, std::move(reply));
     if (req.op == "find") return FindOp(t, a, std::move(reply));
+    // #1707, ADR 0073: Percolator's own script, in its own world. Never agent control, origin untouched.
+    if (req.op == "section") return SectionOp(t, a, std::move(reply));
     if (req.op == "capture") return CaptureOp(t, a, std::move(reply));
     // #415 the person's inspector: never agent control, origin untouched.
     if (req.op == "inspector.open") return InspectorOpen(t, a, std::move(reply));
@@ -1441,6 +1453,7 @@ class TabManagerImpl final : public TabManager {
     t->inspectorGen = 0;
     bridge_.Close(s->id);
     [t->devtools closeInspector];
+    if (!t->sectionState.empty()) t->ShowSection();  // the plan's Runtime.disable took its binding
     EndTabMedia(s.get());
     s->owner = nullptr;
     Log("tab %s: inspector closed (%s)", t->id.c_str(), reason ? reason : "requested");
@@ -1473,7 +1486,58 @@ class TabManagerImpl final : public TabManager {
     return t->inspector && t->inspectorGen == gen ? t : nullptr;
   }
 
-  void InputOp(Tab* t, const StringMap& a, ReplyFn reply) {
+  // Takes the input's name out of `args` and tells the section's click check about it, before the page can answer.
+  static bool NoteInput(Tab* t, ArgMap& args, const std::function<SectionInput()>& describe) {
+    std::string by;
+    if (!TakeInputName(args, &by)) return false;
+    if (!t->sectionURL.empty()) t->sectionClicks.Input(describe(), by, gNowSeconds());
+    return true;
+  }
+
+  static SectionInput LocalInput(Tab* t, const ArgMap& args) {
+    using K = SectionInput::Kind;
+    const std::string* type = Arg(args, "type");
+    if (!type || *type == "scroll" || *type == "focus") return {K::Hover};
+    NSSize size = t->window.contentView.bounds.size;
+    if (*type == "mouse") {
+      std::optional<MouseDesc> m = ParseMouse(args, size.width, size.height);
+      if (!m) return {};
+      if (m->phase == MousePhase::Move) return {K::Hover};
+      if (m->phase == MousePhase::Down) return {K::MouseDown};
+      if (m->phase != MousePhase::Up || m->button != MouseButton::Left) return {};
+      return {K::LeftUp, m->x / size.width, m->y / size.height};
+    }
+    std::optional<KeyDesc> k = *type == "key" ? ParseKey(args) : std::nullopt;
+    if (!k) return {};
+    if (k->code == 48) return {K::Tab};
+    if (k->code == 36 || k->code == 76 || k->code == 49) return {k->down ? K::PressDown : K::PressUp};  // Return, Enter, Space
+    return {};
+  }
+
+  static SectionInput RemoteInput(const ArgMap& args) {
+    using K = SectionInput::Kind;
+    // Fractions of the pane, as sent: a pane of 1 x 1.
+    std::optional<RemoteInputDesc> d = ParseRemoteInput(args, 1, 1, 0);
+    if (!d) return {};
+    using R = RemoteInputDesc::Kind;
+    if (d->kind == R::Wheel || d->kind == R::Copy) return {K::Hover};
+    if (d->kind == R::Mouse) {
+      if (d->type == "mouseMoved") return {d->button == "none" ? K::Hover : K::Other};
+      if (d->type == "mousePressed") return {K::MouseDown};
+      return d->button == "left" ? SectionInput{K::LeftUp, d->x, d->y} : SectionInput{};
+    }
+    if (d->kind != R::Key) return {};
+    if (d->vk == 9) return {K::Tab};
+    if (d->vk == 13 || d->vk == 32) return {d->type == "keyUp" ? K::PressUp : K::PressDown};
+    return {};
+  }
+
+  void InputOp(Tab* t, const StringMap& given, ReplyFn reply) {
+    StringMap a = given;
+    if (!NoteInput(t, a, [&] { return LocalInput(t, a); })) {
+      input_refused_++;
+      return reply(OpReply::Error(kCodeInvalidRequest, "malformed input name"));
+    }
     OpReply r = OpReply::Ok();
     if (t->browser) t->Replay(a, &r);
     else r = OpReply::Error(kCodeInvalidRequest, "tab has no page yet");
@@ -1780,6 +1844,9 @@ class TabManagerImpl final : public TabManager {
     CdpCall call;
     call.method = Std(method);
     call.has_session = hasSession;
+    for (id key in params) {
+      if (NSString* name = JStr(key)) call.names_context = call.names_context || IsContextParam(Std(name));
+    }
     if (NSString* url = JStr(params[@"url"])) {
       call.has_url = true;
       call.url = Std(url);
@@ -1860,6 +1927,7 @@ class TabManagerImpl final : public TabManager {
     }
     const bool site_refused = err.has_value();
     if (!err) err = CdpGate(call, t->client->origin(), t->evalLimiter, gNowSeconds(), t->client->page_key());
+    if (!err && IsAgentInput(call.method)) t->sectionClicks.AgentInput();
     if (IsAuditedCdpMethod(call.method)) {
       cdp_audited_++;
       Log("%s", AuditLine(t->id, call.method, script, err).c_str());  // hash only, never the script
@@ -1876,8 +1944,13 @@ class TabManagerImpl final : public TabManager {
   // #317: a remote viewer's input (person origin) as CDP Input.* over the tab's own DevTools channel, never through
   // CdpGate or the agent's cdpEvents flag. Positions arrive as page fractions; mapped to CSS px with the pane size and
   // the page zoom. copy/cut read (and cut deletes) the selection with the fixed SelectionScript.
-  void RemoteInputOp(Tab* t, const StringMap& a, ReplyFn reply) {
+  void RemoteInputOp(Tab* t, const StringMap& given, ReplyFn reply) {
+    StringMap a = given;
     @try {
+      if (!NoteInput(t, a, [&] { return RemoteInput(a); })) {
+        input_refused_++;
+        return reply(OpReply::Error(kCodeInvalidRequest, "malformed input name"));
+      }
       if (!t->browser || !t->devtools || !t->window) {
         input_refused_++;
         return reply(OpReply::Error(kCodeInvalidRequest, "tab has no page yet"));
@@ -1980,6 +2053,20 @@ class TabManagerImpl final : public TabManager {
     t->Find(*f, std::move(reply));
   }
 
+  void SectionOp(Tab* t, const StringMap& a, ReplyFn reply) {
+    const std::string* url = Arg(a, "url");
+    const std::string* state = Arg(a, "state");
+    if (!url || !state || a.size() != 2 || url->empty() != state->empty() || url->size() > kMaxNavUrl ||
+        state->size() > kMaxSectionState || (!state->empty() && !JDict(Json(*state)))) {
+      return reply(OpReply::Error(kCodeInvalidRequest, "malformed section"));
+    }
+    if (!t->browser || !t->devtools) return reply(OpReply::Error(kCodeInvalidRequest, "tab has no page yet"));
+    t->sectionURL = url->substr(0, url->find('#'));
+    t->sectionState = *state;
+    t->ShowSection();
+    reply(OpReply::Ok());
+  }
+
   void AppearanceOp(Tab* t, const StringMap& a, ReplyFn reply) {
     std::optional<std::string> scheme = AppearanceScheme(a);
     if (!scheme) return reply(OpReply::Error(kCodeInvalidRequest, "malformed appearance"));
@@ -2041,12 +2128,15 @@ class TabManagerImpl final : public TabManager {
   // The string `script` answers in the page's isolated world, nil when it failed. The world is asked for each time:
   // Chromium gives the same one back for its name, and a new one after a navigation. A navigation or close in between
   // fails the call.
-  static void Evaluate(PBHDevTools* dt, NSString* script, void (^then)(NSString*)) {
+  static void Evaluate(PBHDevTools* dt, NSString* script, void (^then)(NSString*)) { EvaluateIn(kElementWorld, dt, script, then); }
+
+ public:
+  static void EvaluateIn(const char* worldName, PBHDevTools* dt, NSString* script, void (^then)(NSString*)) {
     Ask(dt, @"Page.getFrameTree", @{}, ^(NSDictionary* tree) {
       NSDictionary* node = JDict(tree[@"frameTree"]);
       NSString* frame = JStr(JDict(node[@"frame"])[@"id"]);
       if (!frame.length) return then(nil);
-      Ask(dt, @"Page.createIsolatedWorld", @{@"frameId" : frame, @"worldName" : NS(kElementWorld)}, ^(NSDictionary* world) {
+      Ask(dt, @"Page.createIsolatedWorld", @{@"frameId" : frame, @"worldName" : NS(worldName)}, ^(NSDictionary* world) {
         NSNumber* context = [world[@"executionContextId"] isKindOfClass:NSNumber.class] ? world[@"executionContextId"] : nil;
         if (!context) return then(nil);
         NSDictionary* call = @{
@@ -2060,6 +2150,11 @@ class TabManagerImpl final : public TabManager {
     });
   }
 
+  static id Json(const std::string& text) {
+    return [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:text.data() length:text.size()] options:0 error:nil];
+  }
+
+ private:
   static void LookUp(PBHDevTools* dt, const ElementLookup& lookup, ReplyFn reply) {
     ReplyFn done = Deadline(std::move(reply), kElementTimeoutSeconds, "element lookup timed out");
     Evaluate(dt, NS(ElementScript(lookup)), ^(NSString* value) {
@@ -2514,12 +2609,14 @@ void Tab::OnAddressChange(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, cons
   if (!closing && !isInspector && frame && frame->IsMain()) {
     Emit("url", {{"url", ClipEventUrl(Str(url))}});
     SyncHistory();
+    if (!sectionState.empty()) ShowSection();
   }
 }
 
 void Tab::OnLoadingStateChange(CefRefPtr<CefBrowser>, bool now, bool, bool) {
   if (closing || isInspector) return;
   loading = now;
+  if (!now && !sectionState.empty()) ShowSection();  // a reloaded page has no script yet
   loadingSent.clear();
   SyncHistory();
 }
@@ -3012,12 +3109,80 @@ void Tab::StartDevTools() {
   // Page events reach the owner only once it sent a cdp call on this tab.
   devtools.onEvent = ^(NSString* method, const void* params, size_t size) {
     if ([method isEqualToString:@"Input.dragIntercepted"]) return tab->DragIntercepted(params, size);
+    if ([method isEqualToString:@"Runtime.bindingCalled"]) return tab->SectionClicked(params, size);  // never to the owner
     if (IsDroppedDevToolsEvent(Std(method))) return;  // Network.*: never to the owner
     if (!tab->cdpEvents || tab->closing || size > kMaxCDPEvent) return;
     tab->Emit("cdp", {{"m", "{\"method\":" + JsonString(Std(method)) + ",\"params\":" + Raw(params, size) + "}"}});
   };
   [devtools send:@"Input.setInterceptDrags" params:@{@"enabled" : @YES}];
   Log("tab %s: devtools attached (in-process, no debugging port)", id.c_str());
+}
+
+// helpers/issue-section, unchanged, in the app's Resources, with this host as the connection. The daemon follows the tab's
+// address itself, so the script asks for nothing.
+static NSString* SectionScript() {
+  static NSString* script = [] {
+    NSMutableString* all = [NSMutableString string];
+    for (NSString* name in @[ @"github", @"section" ]) {
+      NSURL* file = [NSBundle.mainBundle URLForResource:name withExtension:@"js" subdirectory:@"issue-section"];
+      NSString* text = file ? [NSString stringWithContentsOfURL:file encoding:NSUTF8StringEncoding error:nil] : nil;
+      if (!text) {
+        Log("section: script %s missing", name.UTF8String);
+        return @"";
+      }
+      [all appendFormat:@"%@\n", text];
+    }
+    [all appendFormat:@"globalThis.percolatorShown = percolatorSection(percolatorSites.github, {ask() {}, act(click) { %s(JSON.stringify(click)); }});",
+                      kSectionBinding];
+    return (NSString*)all;
+  }();
+  return script;
+}
+
+// Draws `sectionState` in the page, adding the script to a document that hasn't got it. Only while the page is the one the
+// daemon named: after a navigation nothing is added until it says so again. Not from inside the DevTools observer.
+void Tab::ShowSection() {
+  const uint64_t ask = ++sectionAsk, self = serial;
+  if (closing || isInspector || !browser || !devtools) return;
+  const bool off = sectionState.empty();
+  if (off && !sectionBound) return;  // never had one
+  if (!off) {
+    CefRefPtr<CefFrame> main = browser->GetMainFrame();
+    std::string shown = main ? Str(main->GetURL()) : "";
+    if (shown.substr(0, shown.find('#')) != sectionURL) return;
+    sectionBound = true;
+  }
+  NSString* update = [NSString stringWithFormat:@"globalThis.percolatorShown ? (percolatorShown.update(%@), 'yes') : 'no'",
+                                                off ? @"null" : NS(sectionState)];
+  std::string tab = id;
+  TabManagerImpl::EvaluateIn(kSectionWorld, devtools, update, ^(NSString* had) {
+    Tab* t = gManager ? gManager->Live(tab, self) : nullptr;
+    if (!t || t->sectionAsk != ask || off) return;
+    // After the world is made: only one that exists gets it. Every time: Chromium drops it with the inspector's Runtime.disable.
+    [t->devtools send:@"Runtime.addBinding" params:@{@"name" : NS(kSectionBinding), @"executionContextName" : NS(kSectionWorld)}];
+    if (![had isEqualToString:@"no"] || !SectionScript().length) return;
+    TabManagerImpl::EvaluateIn(kSectionWorld, t->devtools, [NSString stringWithFormat:@"%@\n%@", SectionScript(), update], ^(NSString* now) {
+      if (![now isEqualToString:@"yes"]) Log("tab %s: section not drawn", tab.c_str());
+    });
+  });
+}
+
+// The script says it was clicked. Only the host's own record of the person's input makes that true (section_click.h).
+void Tab::SectionClicked(const void* params, size_t size) {
+  if (closing || sectionURL.empty() || size > kMaxSectionState) return;
+  NSDictionary* called = JDict([NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:params length:size] options:0 error:nil]);
+  NSString* payload = JStr(called[@"payload"]);
+  if (!payload || ![JStr(called[@"name"]) isEqualToString:NS(kSectionBinding)]) return;
+  NSDictionary* click = JDict(TabManagerImpl::Json(Std(payload)));
+  NSString* action = JStr(click[@"action"]);
+  NSString* issue = JStr(click[@"issue"]);
+  auto number = [](::id value) { return [value isKindOfClass:NSNumber.class] ? [value doubleValue] : std::nan(""); };
+  std::optional<std::string> by = sectionClicks.Take(
+      {[click[@"key"] isEqual:@YES] != NO, number(click[@"x"]), number(click[@"y"])}, gNowSeconds());
+  if (!by || !issue || Std(issue).size() > kMaxSectionIssue || !([action isEqualToString:@"show"] || [action isEqualToString:@"start"])) {
+    return Log("tab %s: section click refused", id.c_str());
+  }
+  Emit("section.click", {{"by", *by}, {"action", Std(action)}, {"issue", Std(issue)}});
 }
 
 // Chromium's drag of this page, handed over instead of started (page_drag.h). Next turn: this is inside CEF's DevTools

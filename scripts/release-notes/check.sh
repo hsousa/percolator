@@ -4,7 +4,7 @@
 #   mac:  apps/mac, helpers/, packages/PercolatorCore, packages/PercolatorSlots
 #   ios:  apps/ios
 #   both: packages/PercolatorProtocol, PercolatorClient, PercolatorUI
-# Not counted: tests (*/Tests, */UITests, helpers/browser-host/tests), *.md, project settings (*.xcodeproj,
+# Not counted: tests (*/Tests, */UITests, helpers/*/tests), *.md, project settings (*.xcodeproj,
 # *.xcworkspace, *.xcconfig, Package.swift, Package.resolved, .swiftlint.yml), anything else (scripts, docs, website,
 # tools, .github, release-notes). A fragment line without a platform list covers every platform.
 # Skip: NO_RELEASE_NOTE=1, or a `No-Release-Note: <reason>` trailer on any commit in the range.
@@ -39,7 +39,7 @@ if [[ -n "$reason" ]]; then echo "release-note check: skipped (No-Release-Note: 
 # platforms_of <path>: the platforms a changed path ships on (space-separated; empty = not counted).
 platforms_of() {
   case "$1" in
-    *.md | */Tests/* | */UITests/* | helpers/browser-host/tests/*) ;;
+    *.md | */Tests/* | */UITests/* | helpers/*/tests/*) ;;
     *.xcodeproj/* | *.xcworkspace/* | *.xcconfig | */Package.swift | */Package.resolved | */.swiftlint.yml) ;;
     apps/mac/* | helpers/* | packages/PercolatorCore/* | packages/PercolatorSlots/*) echo mac ;;
     apps/ios/*) echo ios ;;

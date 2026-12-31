@@ -98,6 +98,14 @@ import Testing
         #expect(rig.fetches == 2)
     }
 
+    /// #1707.
+    @Test func aHostThatDoesNotKnowTheIssueSectionHidesItsRow() {
+        func host(_ on: Bool?) -> HostSettings { HostSettings(autoName: .init(enabled: true, model: []), xcslotShims: true, browserIssueSection: on) }
+        #expect(BrowserIssueSectionSetting.isOn(nil) == nil && BrowserIssueSectionSetting.isOn(host(nil)) == nil)
+        #expect(BrowserIssueSectionSetting.isOn(host(false)) == false && BrowserIssueSectionSetting.isOn(host(true)) == true)
+        #expect(!BrowserIssueSectionSetting.title.isEmpty && !BrowserIssueSectionSetting.detail.isEmpty)
+    }
+
     @Test func aHostThatDoesNotKnowTheSettingHidesTheRow() {
         func host(_ on: Bool?) -> HostSettings { HostSettings(autoName: .init(enabled: true, model: []), xcslotShims: true, browserSleepTabs: on) }
         #expect(BrowserSleepSetting.isOn(nil) == nil && BrowserSleepSetting.isOn(host(nil)) == nil)

@@ -73,6 +73,8 @@ actor BrowserService {
     /// Per tab, the newest queued appearance apply (`BrowserService+Appearance`); each waits for the one before it.
     var appearanceTails: [BrowserTabID: (token: Int, task: Task<Void, Never>)] = [:]
     var nextAppearanceTail = 0
+    /// #1707 (`BrowserService+IssueSection`).
+    var sections = IssueSections()
     private var started = false
     private(set) var stopped = false
     /// Test seam: hub subscriptions made (1 + one per overflow).
@@ -367,7 +369,8 @@ actor BrowserService {
 
     /// `origin: .agent` (an unverified local caller, #520): an agent op (no takeover; `browserTaken` after the person's).
     /// The handler refuses such a caller the inspector surface.
-    func input(_ params: BrowserInputParams, origin: BrowserNavigationOrigin = .person) async throws {
+    /// `connection`: whose input it is, for a click in Percolator's section (#1707).
+    func input(_ params: BrowserInputParams, origin: BrowserNavigationOrigin = .person, connection: UUID? = nil) async throws {
         guard params.remote == nil else {
             throw ProtocolError(code: .invalidRequest, message: "Remote input goes through remoteInput")
         }
@@ -383,7 +386,7 @@ actor BrowserService {
         // Focus follows the viewer's key window (#323), a modifier alone (#373), a hover (#1678): no person driving the
         // page, the agent keeps the tab.
         try await perform(params.tabID, origin: origin, takesOver: input.takesOver, needsHostTab: true) { client, _ in
-            try await client.send(request)
+            try await client.send(origin == .person ? request.named(by: inputName(of: connection, on: params.tabID)) : request)
         }
     }
 
@@ -403,7 +406,8 @@ actor BrowserService {
     /// except copy (reads only) and a hover. Needs the host tab (`invalidRequest` "isn't loaded yet"). To the inspector surface (#416):
     /// never a takeover, needs the open inspector. `origin: .agent` as `input`'s.
     func remoteInput(
-        _ tab: BrowserTabID, _ input: BrowserRemoteInput, surface: BrowserSurface? = nil, origin: BrowserNavigationOrigin = .person
+        _ tab: BrowserTabID, _ input: BrowserRemoteInput, surface: BrowserSurface? = nil, origin: BrowserNavigationOrigin = .person,
+        connection: UUID? = nil
     ) async throws -> BrowserSelection? {
         let checked: BrowserRemoteInput
         do { checked = try input.validated() } catch { throw ProtocolError(code: .invalidRequest, message: error.message) }
@@ -414,7 +418,7 @@ actor BrowserService {
             if origin == .person, checked.isHover, await agentIsWorking(on: tab) { return nil }
             let request = BrowserHostRequest.remoteInput(tab: tab.local, checked)
             reply = try await perform(tab, origin: origin, takesOver: checked.takesOver, needsHostTab: true) { client, _ in
-                try await client.send(request)
+                try await client.send(origin == .person ? request.named(by: inputName(of: connection, on: tab)) : request)
             }
         }
         guard checked.readsSelection else { return nil }
@@ -521,6 +525,7 @@ actor BrowserService {
 
     /// A connection ended (#344): it views nothing any more.
     func connectionEnded(_ connection: UUID) async {
+        sections.names[connection] = nil
         for id in Array(viewers.keys) where viewers[id]?.contains(connection) == true {
             await setViewing(id, connection: connection, attached: false)
         }
@@ -763,6 +768,7 @@ actor BrowserService {
         if loadedTabs > BrowserSleepPolicy.loadedTabs { scheduleSleepPass() }
         // Its `ctx` may have been folded before it was listed (skipped then): apply the stored override now.
         enqueueAppearance(id, onlyWhenSet: true)
+        await syncIssueSections()
         // Closed or archived while the host made it: the hub follow may have seen that before `hostTabs` listed it.
         do {
             _ = try await liveTab(id)
@@ -852,6 +858,7 @@ actor BrowserService {
         // `recover()`).
         if event.event == BrowserHostEventName.ready {
             await media?.hostRestarted()
+            await syncIssueSections()
         } else {
             await media?.hostLost(fused: event.data["status"] == "fused")
         }
@@ -902,6 +909,8 @@ actor BrowserService {
                 live.contextID = context
                 if let scale { live.viewport?.scale = scale }
             }
+            // A section sent before the tab had a page was refused.
+            if context != nil { await syncIssueSections() }
         case BrowserHostEventName.tabCrashed:
             viewerBlocked.insert(id)
             // The host ends the inspector with the page (#416); its `inspector.closed{crashed}` follows (swallowed).
@@ -928,6 +937,8 @@ actor BrowserService {
             guard let nativeID = BrowserViewerKind.nativeID(event.data["id"]), pendingNative[id]?.removeValue(forKey: nativeID) != nil,
                   let session = hostTabs[id] else { return }
             await publishCancelled([nativeID: .permission], tab: id, session: session)
+        case BrowserHostEventName.sectionClick:
+            await foldSectionClick(event, tab: id)
         default:
             break
         }
@@ -990,14 +1001,20 @@ actor BrowserService {
         var events = first
         while !Task.isCancelled, !stopped {
             await reconcile()
+            await syncIssueSections()
             for await event in events {
                 switch event.event {
-                case .sessionUpserted(let session): await upserted(session)
+                case .sessionUpserted(let session):
+                    await upserted(session)
+                    await syncIssueSections()
+                case .hostSettingsUpdated: await syncIssueSections()
                 case .projectRemoved:
                     await reconcile()
+                    await syncIssueSections()
                 case .sessionRemoved:
                     // #667: a `.creating` session whose checkout failed; a tab opened meanwhile goes with it.
                     await reconcile()
+                    await syncIssueSections()
                 default: break
                 }
             }
@@ -1064,6 +1081,7 @@ actor BrowserService {
         if destroy { viewers[id] = nil }
         byHostID[id.local] = nil
         viewerBlocked.remove(id)
+        sections.sent[id] = nil
         if page == nil { takenOver.remove(id) } else { sleep.asleep.insert(id) }
         endedWaking(id)
         (sleep.seen[id], sleep.agentUsed[id]) = (nil, nil)

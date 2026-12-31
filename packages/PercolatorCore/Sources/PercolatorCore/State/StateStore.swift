@@ -438,6 +438,9 @@ public actor StateStore {
     /// Every project's live sessions on a work item (`Sequence.onWorkItems`).
     var sessionsOnWorkItems: [Session] { sessionsByID.values.onWorkItems }
 
+    /// Every project's sessions, archived ones too, in no order.
+    var allSessions: [Session] { Array(sessionsByID.values) }
+
     public func sessions(in projectID: ProjectID) -> [Session] {
         sessionsByID.values.filter { $0.projectID == projectID }.sorted(by: Self.createdFirst)
     }
@@ -1358,8 +1361,9 @@ public actor StateStore {
     /// Publishes an event that carries no state (`account.loginNeedsCode`, `account.loginResult`). Nothing in a snapshot
     /// changes, so it needs none of a state event's watermark care, but publishing it here keeps `StateStore` the only
     /// `EventHub` publisher.
-    public func publishNotice(_ event: Event) {
-        publish(event)
+    /// `only`: the one connection it goes to (#1707).
+    public func publishNotice(_ event: Event, only connection: UUID? = nil) {
+        publish(event, only: connection)
     }
 
     /// Snapshot plus the seq of the last event it reflects (and the epoch that seq belongs to), read in one actor turn.
@@ -1403,11 +1407,11 @@ public actor StateStore {
 
     /// Every event but `session.upserted` goes out here: the held upserts of the sessions it is about first, so it never
     /// overtakes their state. Host-wide events and another session's leave a held upsert waiting for its window.
-    private func publish(_ event: Event) {
+    private func publish(_ event: Event, only connection: UUID? = nil) {
         if upsertWindows.values.contains(where: { $0.held != nil }) {
             for id in Self.sessions(concernedBy: event, in: upsertWindows) { flushHeldUpsert(id) }
         }
-        hub.publish(event)
+        hub.publish(event, only: connection)
     }
 
     /// The sessions an event is about (the `upsertWindows` ones of a removed project).
@@ -1418,6 +1422,7 @@ public actor StateStore {
         case .browserTabState(let state): [state.sessionID]
         case .browserNotes(let notes): [notes.sessionID]
         case .browserAgentPointer(let event): [event.sessionID]
+        case .browserSectionAction(let action): [action.sessionID]
         case .simulatorNotes(let notes): [notes.sessionID]
         case .panelView(let view): [view.sessionID]
         case .layoutRevealed(let reveal): [reveal.sessionID]

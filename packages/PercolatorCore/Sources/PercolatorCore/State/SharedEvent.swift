@@ -17,8 +17,12 @@ public final class SharedEvent: Sendable {
     private let frames = Mutex<[Form: Frame]>([:])
     private let encodes = Atomic<Int>(0)
 
-    init(_ sequenced: SequencedEvent) {
+    /// The connection it is for; nil = every one.
+    let only: UUID?
+
+    init(_ sequenced: SequencedEvent, only: UUID? = nil) {
         self.sequenced = sequenced
+        self.only = only
     }
 
     /// Encodes done so far (tests).

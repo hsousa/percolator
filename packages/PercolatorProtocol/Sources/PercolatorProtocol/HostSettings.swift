@@ -132,6 +132,9 @@ public struct HostSettings: Codable, Hashable, Sendable {
     public var browserMemoryLimitGB: Int?
     /// What Automatic resolves to on this host; nil from an older daemon (clients hide the control). Added in 256 (#1675).
     public var browserMemoryLimitAutoGB: Int?
+    /// The global config's `browser.issueSection` as resolved (default on): an issue's page shows its session (#1707). Nil from
+    /// an older daemon. Added in 268.
+    public var browserIssueSection: Bool?
 
     public init(
         autoName: AutoName, xcslotShims: Bool, userShimsInstalled: Bool? = nil, appleModelAvailable: Bool? = nil,
@@ -145,7 +148,8 @@ public struct HostSettings: Codable, Hashable, Sendable {
         simulatorServices: [SimulatorServicesState.Service]? = nil, keepAwake: Bool? = nil,
         panelRefresh: [String: PanelRefreshMode]? = nil, panelEvery: [String: Int]? = nil, projectPanels: [String: PanelOverrides]? = nil,
         panelProps: [String: [String: JSONValue]]? = nil, simulatorsMuteDuringTests: Bool? = nil,
-        issuePrompt: String? = nil, browserSleepTabs: Bool? = nil, browserMemoryLimitGB: Int? = nil, browserMemoryLimitAutoGB: Int? = nil
+        issuePrompt: String? = nil, browserSleepTabs: Bool? = nil, browserMemoryLimitGB: Int? = nil, browserMemoryLimitAutoGB: Int? = nil,
+        browserIssueSection: Bool? = nil
     ) {
         self.autoName = autoName
         self.xcslotShims = xcslotShims
@@ -180,6 +184,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         self.browserSleepTabs = browserSleepTabs
         self.browserMemoryLimitGB = browserMemoryLimitGB
         self.browserMemoryLimitAutoGB = browserMemoryLimitAutoGB
+        self.browserIssueSection = browserIssueSection
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -187,7 +192,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         case autoCompactAfter, idleCompaction, autoResumeOnLimit, planApproval, maxLiveChildren, unavailableModels, browserPublicSites, name
         case pushAwayAfterMinutes, pushLockCountsAsAway, xcslotSimBootCap, xcslotSimBootCapAuto, simulatorServices, keepAwake, panelRefresh
         case panelEvery, projectPanels, panelProps, simulatorsMuteDuringTests, issuePrompt, browserSleepTabs, browserMemoryLimitGB
-        case browserMemoryLimitAutoGB
+        case browserMemoryLimitAutoGB, browserIssueSection
     }
 
     public init(from decoder: any Decoder) throws {
@@ -225,6 +230,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         simulatorsMuteDuringTests = (try? container.decodeIfPresent(Bool.self, forKey: .simulatorsMuteDuringTests)) ?? nil
         issuePrompt = (try? container.decodeIfPresent(String.self, forKey: .issuePrompt)) ?? nil
         browserSleepTabs = (try? container.decodeIfPresent(Bool.self, forKey: .browserSleepTabs)) ?? nil
+        browserIssueSection = (try? container.decodeIfPresent(Bool.self, forKey: .browserIssueSection)) ?? nil
         browserMemoryLimitGB = (try? container.decodeIfPresent(Int.self, forKey: .browserMemoryLimitGB)) ?? nil
         browserMemoryLimitAutoGB = (try? container.decodeIfPresent(Int.self, forKey: .browserMemoryLimitAutoGB)) ?? nil
     }
@@ -270,6 +276,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         try container.encodeIfPresent(browserSleepTabs, forKey: .browserSleepTabs)
         try container.encodeIfPresent(browserMemoryLimitGB, forKey: .browserMemoryLimitGB)
         try container.encodeIfPresent(browserMemoryLimitAutoGB, forKey: .browserMemoryLimitAutoGB)
+        try container.encodeIfPresent(browserIssueSection, forKey: .browserIssueSection)
     }
 }
 
@@ -363,6 +370,8 @@ public enum HostSettingKey {
     public static let browserSleepTabs = "browser.sleepTabs"
     /// `browser.memoryLimitGB`: an int `0...256` (0 = no limit), or unset (Automatic). Added in 256 (#1675).
     public static let browserMemoryLimitGB = "browser.memoryLimitGB"
+    /// `browser.issueSection`: a bool, or unset (on). Added in 268 (#1707).
+    public static let browserIssueSection = "browser.issueSection"
     /// `sessions.planApproval`: a `PlanApproval` raw value, or unset (`ask`). Added in 152 (#1069).
     public static let planApproval = "sessions.planApproval"
     /// `sessions.maxLiveChildren`: an int in `LiveChildrenCap.range`, or unset (8). Added in 152 (#1069).

@@ -120,6 +120,30 @@ actor ConnectionRecorder: RequestHandling {
         _ = await waitFor { await !recorder.ended.isEmpty }
         #expect(await recorder.ended == [requests[0]])
     }
+    /// #1707: whose click it was, and nobody else.
+    @Test func anEventForOneConnectionReachesItAlone() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let socket = temp.url.appending(path: "d.sock")
+        let (recorder, hub) = (ConnectionRecorder(), EventHub())
+        let server = DaemonServer(socketPath: socket, handler: recorder, hub: hub)
+        try await server.start()
+        defer { await server.stop() }
+        let (first, _) = try await DaemonClient.connect(socketPath: socket, clientKind: .test)
+        let (second, _) = try await DaemonClient.connect(socketPath: socket, clientKind: .test)
+        defer { Task { await first.close(); await second.close() } }
+        _ = try await second.request(.accountList)
+        let connection = try #require(await recorder.requests.first)
+
+        let project = Project(id: ProjectID(host: HostID(rawValue: "t"), local: "q"), name: "q", path: "/q", isGitRepository: false)
+        hub.publish(.projectUpserted(project), only: connection)
+        hub.publish(.daemonStopping(DaemonStopping(restart: false)))
+        var (toFirst, toSecond) = (first.events.makeAsyncIterator(), second.events.makeAsyncIterator())
+        #expect(await toFirst.next()?.event == .daemonStopping(DaemonStopping(restart: false)))
+        #expect(await toSecond.next()?.event == .projectUpserted(project))
+        #expect(await toSecond.next()?.event == .daemonStopping(DaemonStopping(restart: false)))
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func eventsAtOrBelowTheWelcomeWatermarkAreNotForwarded() async throws {
         let temp = try TempDir()

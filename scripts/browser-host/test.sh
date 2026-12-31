@@ -12,6 +12,8 @@
 #   inspector_bridge  src/inspector_bridge.mm (+ ws_codec, inspector_secret, log; Foundation + dispatch, real loopback TCP) tests/inspector_bridge_tests.mm
 #   media_session  src/media_session.mm, src/screencast.mm, src/page_surface.mm, src/encoder.m (+ media_channel, args, policy, protocol, log; Foundation, VideoToolbox, real encoder, surfaces of its own, fake DevTools channel) tests/media_session_tests.mm
 #   peer_verify  src/peer_verify.mm (+ log.cc; Foundation + Security, real AF_UNIX connection to itself) tests/peer_verify_tests.mm
+#   section_click  src/section_click.cc  tests/section_click_tests.cc
+#   section   helpers/issue-section/*.js on saved GitHub pages in a WebKit view (Swift)  helpers/issue-section/tests/section_tests.swift
 # Usage: scripts/browser-host/test.sh   (CXX overrides the compiler, default clang++)
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." &> /dev/null && pwd)
@@ -35,11 +37,18 @@ build() { # name sources...
 run() {
   "$out/${1}_tests" || status=1
 }
+echo "== issue-section section_tests"
+if swiftc -swift-version 6 -warnings-as-errors "$root/helpers/issue-section/tests/section_tests.swift" -o "$out/section_tests"; then
+  "$out/section_tests" "$root/helpers/issue-section" || status=1
+else
+  status=1
+fi
 build policy "$src/policy.cc" "$host/tests/policy_tests.cc" && run policy
 build protocol "$src/protocol.cc" "$host/tests/protocol_tests.cc" && run protocol
 build units "$src/args.cc" "$src/page_rules.cc" "$src/cdp_policy.cc" "$src/event_limiter.cc" "$src/output_budget.cc" "$src/nav_policy.cc" "$src/rate_limiter.cc" "$src/input_policy.cc" "$src/launch_switches.cc" "$src/activity_counter.cc" "$src/stall_watch.cc" "$src/shutdown_children.cc" "$src/native_ui.cc" "$src/remote_input.cc" "$src/site_clear.cc" "$src/favicon.cc" "$src/swipe_nav.cc" "$src/protocol.cc" "$src/tab_manager.cc" \
   "$src/policy.cc" "$src/log.cc" "$host/tests/units_tests.cc" && run units
-build inspector "$src/devtools_router.cc" "$src/ws_codec.cc" "$src/inspector_secret.cc" "$src/page_rules.cc" \
+build section_click "$src/section_click.cc" "$host/tests/section_click_tests.cc" && run section_click
+build inspector "$src/section_click.cc" "$src/devtools_router.cc" "$src/ws_codec.cc" "$src/inspector_secret.cc" "$src/page_rules.cc" \
   "$src/policy.cc" "$src/tab_manager.cc" "$host/tests/inspector_tests.cc" && run inspector
 build page_element "$src/page_element.cc" "$src/protocol.cc" "$src/args.cc" "$src/policy.cc" "$src/page_rules.cc" \
   "$src/tab_manager.cc" "$src/log.cc" "$host/tests/page_element_tests.cc" && run page_element

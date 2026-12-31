@@ -32,6 +32,8 @@
 # Page notes (#1643, PBH_NOTES=1 alone): `element` (shadow roots, frames, fields, hostile page, scroll, zoom, hover, hung
 # page, navigation and close during a lookup) and `capture`; the tab stays the person's.
 # Sleep (#1666, PBH_SLEEP=1 alone): saved Back/Forward, `sleep.check`, `capture` as JPEG; `background` (#1667).
+# Percolator's section in an issue page (#1707, PBH_SECTION=1 alone): drawn only at its address, a person's local and remote
+# clicks and keys reported (zoomed, pinched, after a reload and an inspector), an agent's and the page's refused.
 # Drags, find, ⌘-keys (PBH_DRAG=1 alone): drags inside the page run through CDP (local and remote input, flick, Escape,
 # viewer gone, on another site), never a system drag; `find`; the viewer's editing commands on ⌘-keys.
 # Links (#1228): link context menu (Open Link in New Tab -> background popup, Copy Link -> nothing host-side), middle
@@ -70,6 +72,7 @@ errp = os.path.join(base, "stderr.log"); err = open(errp, "w")
 outp = os.path.join(base, "stdout.log"); out = open(outp, "w")
 
 hits = []; cached = {}
+SECTION_PAGES = {"/acme/widgets/issues/42": "issue.html", "/orgs/acme/projects/3": "project.html"}
 class H(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_POST(self):
@@ -80,6 +83,11 @@ class H(http.server.SimpleHTTPRequestHandler):
         hits.append(self.path); cached[self.path] = self.headers.get("Cache-Control")
         if self.path.startswith("/hit/"):
             self.send_response(204); self.end_headers(); return
+        saved = SECTION_PAGES.get(self.path.split("?")[0])
+        if saved:  # GitHub's page as it is once its app has loaded
+            with open(os.path.join(PAGE, "../../../issue-section/tests/pages", saved), encoding="utf-8") as f: html = f.read()
+            self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers()
+            self.wfile.write(html.replace("<react-app ", '<react-app class="loaded" ').encode()); return
         if self.path.startswith("/302cross"):
             self.send_response(302)
             self.send_header("Location", "http://a.localhost:%d/index.html?crossed" % self.server.server_address[1])
@@ -593,6 +601,120 @@ def notes_block():
     for t in ts: t.join()
     check(len(out) == 12 and all(v is not None for v in out.values()), "every lookup is answered through a navigation and a close %s" % {k: v and v.get("code", "ok") for k, v in out.items()})
     req("tab.destroy", "nt")
+
+# Percolator's section (#1707, section_click.h, helpers/issue-section) on the saved GitHub pages: whose clicks count.
+# PBH_SECTION=1: only ready + t1 + this block. `cdp` here reads where things are; only its Input.* are an agent's input.
+SECTION_ONLY = os.environ.get("PBH_SECTION") == "1"
+def section_block():
+    W, H = 1000, 700
+    page = ORIGIN + "/acme/widgets/issues/42"
+    names = [100]
+    def js(expr, **a):
+        r, m = cdp("se", "Runtime.evaluate", expression=expr, returnByValue=True, **a)
+        return m["result"]["result"].get("value") if m and "result" in m else m
+    def state(session=None): return json.dumps({"issue": "acme/widgets#42", **({"session": session} if session else {})})
+    def show(session=None, url=page): return req("section", "se", url=url, state=state(session))
+    def shown(role="region"):
+        return js("JSON.stringify([...document.querySelectorAll('[role=%s][aria-label=Percolator]')].filter(e => e.checkVisibility()).map(e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }))" % role)
+    def until(want, what, role="region"):
+        end = time.time() + 6
+        while time.time() < end and len(json.loads(shown(role) or "[]")) != want: time.sleep(0.2)  # evaluate is rate limited
+        boxes = json.loads(shown(role) or "[]")
+        check(len(boxes) == want, "section: %s (%s)" % (what, boxes)); return boxes
+    def button():  # the section's last row, above its padding (section.js)
+        x, y, w, h = until(1, "drawn once")[0]
+        return x + w / 2, y + h - 31
+    def name(): names[0] += 1; return str(names[0])
+    def local(x, y, by=True):
+        n = name()
+        for p in ("down", "up"): req("input", "se", type="mouse", phase=p, button="left", x=x, y=y, clicks=1, **({"by": n} if by else {}))
+        return n
+    def remote(x, y):
+        n = name()
+        for p in ("down", "up"): req("remoteinput", "se", type="mouse", phase=p, button="left", x=x / W, y=y / H, clicks=1, mods=0, by=n)
+        return n
+    def key(vk, code, k, text=""):
+        n = name()
+        for p in ("down", "up"): req("remoteinput", "se", type="key", phase=p, vk=vk, code=code, key=k, text=text if p == "down" else "", mods=0, commands="", by=n)
+        return n
+    def agent(x, y):
+        for t in ("mousePressed", "mouseReleased"): cdp("se", "Input.dispatchMouseEvent", type=t, x=x, y=y, button="left", clickCount=1)
+    def clicked(since, by, what, action="start"):
+        e = wait_event(ev("section.click", "se"), since, timeout=3)
+        check(e is not None and e["data"] == {"by": by, "action": action, "issue": "acme/widgets#42"}, "section: %s %s" % (what, e and e["data"]))
+    def silent(since, what):
+        time.sleep(0.5)
+        with cv: got = [e["data"] for e in allev[since:] if e["event"] == "section.click"]
+        check(not got, "section: %s does nothing %s" % (what, got))
+
+    m = mark()
+    req("tab.create", id="se", url=page, w=W, h=H)
+    check(wait_event(ev("loading", "se", loading="false"), m, timeout=15) is not None, "section: page loaded")
+    for bad in ({"url": page}, {"url": page, "state": ""}, {"url": page, "state": "x"}, {"url": page, "state": json.dumps("a" * 5000)}):
+        r = req("section", "se", **bad); check(r and r.get("code") == "invalidRequest", "section: malformed op refused %s" % str(bad)[:60])
+    r = show(url=ORIGIN + "/other"); time.sleep(0.4)
+    check(r["ok"] and shown() == "[]", "section: another address's section is not added")
+    check(js("typeof percolatorSection + typeof percolatorSectionClick") == "undefinedundefined", "section: the page's world has none of it")
+    show()
+    bx, by_ = button()
+    m = mark(); n = local(bx, by_); clicked(m, n, "a local person's click")
+    m = mark(); n = remote(bx, by_); clicked(m, n, "a remote person's click")
+    m = mark(); local(bx, by_, by=False); silent(m, "an unnamed input")
+    m = mark(); agent(bx, by_); silent(m, "an agent's click")
+    m = mark(); local(20, 600); agent(bx, by_); silent(m, "an agent's click right after a person's elsewhere")
+    m = mark(); js("document.querySelectorAll('[aria-label=Percolator]').forEach(e => { e.click(); e.dispatchEvent(new MouseEvent('click', {bubbles: true, composed: true})); })", userGesture=True)
+    silent(m, "the page's own click()")
+    # Another world by its number: refused before the page (step 1), for every small number.
+    m = mark(); codes = set()
+    for i in range(1, 7):
+        for method, p in (("Runtime.evaluate", {"expression": "percolatorSectionClick('{}')", "contextId": i}), ("DOM.resolveNode", {"nodeId": 1, "executionContextId": i})):
+            _, a = cdp("se", method, **p); codes.add(a and a.get("error", {}).get("code"))
+    check(codes == {-32602}, "section: an agent can't name its world %s" % codes); silent(m, "trying")
+    # Keys: the person's focus counts, the agent's doesn't.
+    show({"name": "Reorder rows", "status": "Working"}); time.sleep(0.2)
+    bx, by_ = button()
+    m = mark(); n = local(bx, by_); clicked(m, n, "Show Session", "show")
+    m = mark(); n = key(13, "Enter", "Enter", "\r"); clicked(m, n, "Return on the button the person focused", "show")
+    m = mark(); n = key(32, "Space", " ", " "); clicked(m, n, "Space", "show")
+    cdp("se", "Input.dispatchKeyEvent", type="keyDown", key="Shift", code="ShiftLeft", windowsVirtualKeyCode=16)
+    m = mark(); key(13, "Enter", "Enter", "\r"); key(13, "Enter", "Enter", "\r"); silent(m, "Return after an agent's input")
+    # Zoomed pages, and a pinched one.
+    req("zoom", "se", level="1.5"); time.sleep(0.5)
+    factor = 1.2 ** 1.5
+    zx, zy = button()
+    m = mark(); n = local(zx * factor, zy * factor); clicked(m, n, "a click on a zoomed page", "show")
+    m = mark(); n = remote(zx * factor, zy * factor); clicked(m, n, "a remote click on a zoomed page", "show")
+    req("zoom", "se", level="0"); time.sleep(0.5)
+    req("input", "se", type="focus", on="true")
+    def pinch(phase, mag): req("input", "se", type="magnify", phase=phase, x=bx, y=by_, magnification=mag)
+    pinch("begin", 0)
+    for _ in range(16): pinch("change", 0.06); time.sleep(0.016)
+    pinch("end", 0); time.sleep(0.6)
+    scale, left, top = js("[visualViewport.scale, visualViewport.offsetLeft, visualViewport.offsetTop]")
+    bx, by_ = button()
+    m = mark(); n = local((bx - left) * scale, (by_ - top) * scale); check(scale > 1.2, "section: pinched %s" % scale); clicked(m, n, "a click on a pinched page", "show")
+    # Reload: back with the state the daemon last gave, without a word from it. Then the inspector's end, then off.
+    m = mark(); req("reload", "se", origin="person")
+    check(wait_event(ev("loading", "se", loading="false"), m, timeout=15) is not None, "section: reloaded")
+    def at(x, y):  # a point of the page in the view, which a pinch scales and moves
+        scale, left, top = js("[visualViewport.scale, visualViewport.offsetLeft, visualViewport.offsetTop]")
+        return (x - left) * scale, (y - top) * scale
+    until(1, "back after a reload"); time.sleep(0.7)  # Chromium drops input until a new page has painted
+    m = mark(); n = local(*at(*button())); clicked(m, n, "a click after a reload", "show")
+    req("inspector.open", "se"); time.sleep(1.5); req("inspector.close", "se"); time.sleep(0.5)
+    m = mark(); n = local(*at(*button())); clicked(m, n, "a click after an inspector closed", "show")
+    pinch("begin", 0)  # back to the whole page, or the icon is outside the view
+    for _ in range(20): pinch("change", -0.06); time.sleep(0.016)
+    pinch("end", 0); time.sleep(0.6)
+    req("geometry", "se", w=600, h=H)
+    icon = until(2, "an icon in each header while the sidebar is below", role="group")
+    if icon:
+        x, y, w, h = icon[0]
+        m = mark(); n = local(*at(x + w / 2, y + h / 2)); clicked(m, n, "the icon", "show")
+    req("section", "se", url="", state=""); until(0, "turned off")
+    m = mark(); local(bx, by_); silent(m, "a click where it was")
+    check(not any(e["event"] == "cdp" and "bindingCalled" in e["data"].get("m", "") for e in allev), "section: an agent never hears of its clicks")
+    req("tab.destroy", "se")
 
 # Sleep (#1666, page_history.h, page_sleep.h): a tab made again with saved history walks it both ways as one list, a new link
 # drops the saved forward entries, a refused saved address moves nothing; `sleep.check` on tests/page/sleep.html (typed and
@@ -1278,6 +1400,9 @@ try:
     if REMOTE_KEYS:
         remote_keys()
         raise StressDone()
+    if SECTION_ONLY:
+        section_block()
+        raise StressDone()
     if not SWIPE_ONLY and not INSPECTOR_ONLY and not SLEEP_ONLY and not DRAG_ONLY: notes_block()
     if NOTES_ONLY: raise StressDone()
     if not SWIPE_ONLY and not INSPECTOR_ONLY and not DRAG_ONLY: sleep_block()
@@ -1291,6 +1416,7 @@ try:
     inspector_block()
     if INSPECTOR_ONLY: raise StressDone()
     background_block()  # opens an inspector: after inspector_block's "none yet"
+    section_block()  # after the inspector's: it opens one, and that block starts from none
 
     r = req("tab.create", id="t1", url="about:blank")
     check(r and not r["ok"] and r["code"] == "tabExists", "duplicate id -> tabExists %s" % r)

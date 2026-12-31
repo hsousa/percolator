@@ -1,0 +1,1 @@
+NEW: A GitHub issue open in a browser tab shows its session in the page, with a button that takes you to it or starts one. (#1707)

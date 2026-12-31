@@ -65,7 +65,7 @@ import Testing
         #expect(!Self.isDrawn(host, x: 53, y: 83), "never outside the page")
     }
 
-    private final class Link: DaemonLink, Sendable {
+    final class Link: DaemonLink, Sendable {
         let welcome: Welcome
         let events: AsyncStream<SequencedEvent>
         private let continuation: AsyncStream<SequencedEvent>.Continuation
@@ -89,7 +89,7 @@ import Testing
         func close() async { continuation.finish() }
     }
 
-    private struct Connector: DaemonConnecting {
+    struct Connector: DaemonConnecting {
         let link: Link
         func connect() async throws -> any DaemonLink { link }
     }

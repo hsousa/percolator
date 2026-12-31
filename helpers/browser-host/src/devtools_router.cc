@@ -1,5 +1,7 @@
 #include "devtools_router.h"
 
+#include "section_click.h"
+
 #include <array>
 #include <charconv>
 #include <cstring>
@@ -423,6 +425,10 @@ DevToolsRouter::Inbound DevToolsRouter::FromPage(std::string_view raw) {
     return {false, std::string(raw)};
   }
   if (IsHostOnlyEvent(f->method)) return {true, std::nullopt};
+  if (f->method == "Runtime.bindingCalled" && f->params_end > f->params_begin &&
+      ObjectStringField(raw.substr(f->params_begin, f->params_end - f->params_begin), "name") == kSectionBinding) {
+    return {true, std::nullopt};  // #1707; the frontend may have bindings of its own
+  }
   bool host = host_.count(domain) > 0;
   bool inspector = open_ && inspector_.count(domain) > 0;
   if (!host && !inspector) {

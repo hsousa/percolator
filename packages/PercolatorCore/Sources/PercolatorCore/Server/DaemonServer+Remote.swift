@@ -88,7 +88,7 @@ extension DaemonServer {
     /// `browser.agentPointer`, `browser.notes` and `simulator.notes` (what the person wrote and the page's or app's text).
     static func showsBrowserPage(_ event: Event) -> Bool {
         switch event {
-        case .sessionUpserted, .browserTabState, .browserViewer, .browserAgentPointer, .browserNotes, .simulatorNotes: true
+        case .sessionUpserted, .browserTabState, .browserViewer, .browserAgentPointer, .browserSectionAction, .browserNotes, .simulatorNotes: true
         default: false
         }
     }
@@ -107,6 +107,7 @@ extension DaemonServer {
         case .panelView(let view): view.sessionID
         case .browserNotes(let notes): notes.sessionID
         case .browserAgentPointer(let event): event.sessionID
+        case .browserSectionAction(let action): action.sessionID
         case .simulatorNotes(let notes): notes.sessionID
         default: nil
         }
@@ -119,7 +120,7 @@ extension DaemonServer {
         let unverifiedPage = unverifiedLocal && showsBrowserPage(event)
         if unverifiedPage {
             switch event {
-            case .browserViewer, .browserAgentPointer, .browserNotes, .simulatorNotes: return nil
+            case .browserViewer, .browserAgentPointer, .browserSectionAction, .browserNotes, .simulatorNotes: return nil
             default: break
             }
         }

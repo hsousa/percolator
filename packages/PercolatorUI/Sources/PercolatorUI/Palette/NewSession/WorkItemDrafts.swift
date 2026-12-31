@@ -85,6 +85,8 @@ import PercolatorProtocol
     public private(set) var pending: WorkItem?
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// GitHub's titles looked up in this window; a later look at the page asks again.
+    @ObservationIgnored private var titles: [WorkItem.Identity: String] = [:]
 
     public init(clock: any Clock<Duration> = ContinuousClock()) {
         self.clock = clock
@@ -146,11 +148,17 @@ import PercolatorProtocol
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    /// Runs `open` with the title, or nil when there is none in time. Asking again for the pending issue changes nothing;
-    /// another issue takes its place.
+    /// Looks up the title of an issue on screen that has no session (#1707): `start` then opens at once.
+    public func prepare(_ item: WorkItem, previews: LinkPreviewCache) async {
+        if let title = await Self.gitHubTitle(of: item, previews: previews) { titles[item.identity] = title }
+    }
+
+    /// Runs `open` with the title, or nil when there is none in time: at once for one known already. Asking
+    /// again for the pending issue changes nothing; another issue takes its place.
     public func start(_ item: WorkItem, pageTitle: String?, previews: LinkPreviewCache, open: @escaping @MainActor (String?) -> Void) {
         if let pending, pending.isSameItem(as: item) { return }
         cancel()
+        if let title = titles[item.identity] { return open(title) }
         pending = item
         let clock = clock
         task = Task { [weak self] in
@@ -173,9 +181,8 @@ import PercolatorProtocol
     /// for GitHub's (`linkPreviews.generic`).
     static func title(of item: WorkItem, pageTitle: String?, previews: LinkPreviewCache, clock: any Clock<Duration>) async -> String? {
         guard item.tracker == .github else { return pageTitle }
-        guard let url = URL(string: item.url) else { return nil }
-        let outcome = await withTaskGroup(of: LinkPreviewCache.Outcome?.self) { group in
-            group.addTask { await previews.outcome(for: url) }
+        return await withTaskGroup(of: String?.self) { group in
+            group.addTask { await gitHubTitle(of: item, previews: previews) }
             group.addTask {
                 try? await clock.sleep(for: patience)
                 return nil
@@ -183,7 +190,11 @@ import PercolatorProtocol
             defer { group.cancelAll() }
             return await group.next() ?? nil
         }
-        guard case .preview(let preview)? = outcome, [.githubIssue, .githubPullRequest].contains(preview.kind) else { return nil }
+    }
+
+    private static func gitHubTitle(of item: WorkItem, previews: LinkPreviewCache) async -> String? {
+        guard item.tracker == .github, let url = URL(string: item.url) else { return nil }
+        guard case .preview(let preview) = await previews.outcome(for: url), [.githubIssue, .githubPullRequest].contains(preview.kind) else { return nil }
         return preview.title
     }
 }

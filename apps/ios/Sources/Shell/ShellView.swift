@@ -773,6 +773,10 @@ struct ShellView: View {
                 drafts.seed(text, for: agent, on: ref, scene: $scene)
                 let shell = paletteShell
                 if let host = shell.connection(ref) { shell.workspace(session, on: host).showAgent(agent) }
+            },
+            prepare: { item in
+                guard let previews = app.scopes?.scope(for: ref)?.linkPreviews else { return }
+                await workItemStarter.prepare(item, previews: previews)
             })
     }
 

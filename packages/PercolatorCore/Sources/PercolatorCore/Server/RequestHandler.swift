@@ -1011,11 +1011,13 @@ public struct RequestHandler: RequestHandling {
             }
             if let remote = params.remote {
                 guard !isTool else { return .failure(ProtocolError(code: .invalidRequest, message: "Remote input is a viewer's")) }
-                if let selection = try await browser.remoteInput(params.tabID, remote, surface: params.surface, origin: origin) {
+                if let selection = try await browser.remoteInput(
+                    params.tabID, remote, surface: params.surface, origin: origin, connection: connection
+                ) {
                     return .browserSelection(selection)
                 }
             } else {
-                try await browser.input(params, origin: origin)
+                try await browser.input(params, origin: origin, connection: connection)
             }
         case .browserMediaAttach(let params):
             guard let connection, !isTool else { return .failure(Self.viewersOnly(request)) }

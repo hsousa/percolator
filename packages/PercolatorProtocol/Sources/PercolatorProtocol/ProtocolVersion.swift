@@ -445,7 +445,10 @@ public enum ProtocolVersion {
     ///      `toolResults` (`AgentToolResults`)
     /// 267: the two-finger history swipe under way on a page (#1711): `BrowserViewerKind.swipe` (`browser.viewer` kind `swipe`:
     ///      `BrowserSwipe`; an older client skips it)
-    public static let current = 267
+    /// 268: Percolator's section in an issue page (#1707, ADR 0073): the event `browser.sectionAction` (`BrowserSectionAction`,
+    ///      only to the connection that clicked; an older client skips it), `browser.issueSection` as `HostSettingKey` and
+    ///      `HostSettings.browserIssueSection` (optional)
+    public static let current = 268
     /// The first version whose panel tabs keep a table's columns.
     public static let panelTables = 265
     /// The first version whose clients take left-out tool results and ask for them (#1704).

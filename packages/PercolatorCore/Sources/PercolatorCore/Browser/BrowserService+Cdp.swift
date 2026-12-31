@@ -10,6 +10,17 @@ enum BrowserCdpPolicy {
         "Input.dispatchMouseEvent", "Input.dispatchKeyEvent", "Input.insertText",
     ]
 
+    /// Params that choose a page's JavaScript world by id (host `IsContextParam`): refused whatever their value, since
+    /// Percolator's own scripts run in another world of the page (#1707) and ids are small numbers an agent can guess.
+    static let contextParams = ["contextId", "uniqueContextId", "executionContextId"]
+
+    /// Why an agent may not make this call; nil = it may.
+    static func refusal(_ call: BrowserCdpParams) -> String? {
+        guard allowedMethods.contains(call.method) else { return "\(call.method) isn't allowed for browser tools" }
+        guard let param = contextParams.first(where: { call.params?.objectValue?[$0] != nil }) else { return nil }
+        return "\(param) isn't allowed for browser tools"
+    }
+
     /// Only reads the page, so it runs while the person holds the tab (#1680): a script only when the tool says so, input never.
     static func reads(_ call: BrowserCdpParams) -> Bool {
         call.method.hasPrefix("Page.") || (call.method.hasPrefix("Runtime.") && call.reads == true)
@@ -53,16 +64,14 @@ struct BrowserCdpLane {
 
 extension BrowserService {
     /// An agent's CDP call (#318, `browser.cdp`; `RequestHandler` lets only a tool scope on its own session's tab through).
-    /// Checked before anything: params (`validationProblem`), the method allowlist (`invalidRequest` naming it), the tab.
+    /// Checked before anything: params (`validationProblem`), `BrowserCdpPolicy.refusal` (`invalidRequest` naming the method or param), the tab.
     /// Then it waits its turn on the tab's FIFO lane (`agentPacing` after the previous call ended; a closed or archived tab
     /// fails the queue `notFound`, `stop` `browserUnavailable`), and at its turn runs as every agent op (`perform`:
     /// takeover -> `browserTaken` once with nothing sent, lazy agent-origin host tab). The host's answer (result or CDP
     /// error) is the answer.
     func cdp(_ params: BrowserCdpParams, agent: AgentID? = nil) async throws -> BrowserCdpResult {
         if let problem = params.validationProblem() { throw ProtocolError(code: .invalidRequest, message: problem) }
-        guard BrowserCdpPolicy.allowedMethods.contains(params.method) else {
-            throw ProtocolError(code: .invalidRequest, message: "\(params.method) isn't allowed for browser tools")
-        }
+        if let refusal = BrowserCdpPolicy.refusal(params) { throw ProtocolError(code: .invalidRequest, message: refusal) }
         guard !stopped, client != nil else { throw Self.unavailable }
         _ = try await liveTab(params.tabID)
         await cdpAfterLiveTab?()

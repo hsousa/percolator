@@ -94,6 +94,7 @@ expect "apps/ios project -> --ios + ProjectFormatCheck" "ProjectFormatCheck $g -
 expect "workspace -> ProjectFormatCheck" "ProjectFormatCheck $g" apps/Percolator.xcworkspace/contents.xcworkspacedata
 expect "tools/ProjectFormatCheck -> itself" "ProjectFormatCheck $g" tools/ProjectFormatCheck/Sources/P/main.swift
 expect "browser host -> --host" "$g --host" helpers/browser-host/src/host.mm
+expect "issue section scripts -> --host" "$g --host" helpers/issue-section/section.js
 expect "browser host scripts -> --host (guards read only helpers/)" "--host" scripts/browser-host/test.sh
 printf 'fetch="$here/../browser-host/fetch-cef.sh"\n' > "$repo/scripts/tests/test-d.sh"
 expect "browser host scripts -> --host + the script tests naming them (#1144)" "--host scripts/tests/test-d.sh" \

@@ -61,6 +61,9 @@ private struct BrowserTabContent: View {
     @State private var panelTop = CGFloat.infinity
     @Environment(VideoGrace.self) private var grace: VideoGrace?
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.issueSessions) private var issues
+    /// Clicked in full screen: done once the cover is gone, a sheet presented while it dismisses never shows.
+    @State private var clickedInFullScreen: BrowserSectionAction?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private nonisolated static let space = "browser-tab"
@@ -128,19 +131,34 @@ private struct BrowserTabContent: View {
             .onChange(of: reduceMotion, initial: true) { _, reduce in capsule.animation = Motion.toggle(reduceMotion: reduce) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("browser-surface")
+            .background { IssueSessionPreparation(tabID: tabID, session: session, store: scope.store) }
+            // Percolator's section in the page (#1707): as the ⋯ menu's row, out of full screen first.
+            .onBrowserSectionAction(for: tabID, in: scope.store) { action in
+                guard fullScreen else { return open(action) }
+                clickedInFullScreen = action
+                fullScreen = false
+            }
             // Its own lease on the same key: the ref-counted media session (one stream) outlives the pane's going under it.
-            .fullScreenCover(isPresented: $fullScreen) {
+            .fullScreenCover(isPresented: $fullScreen, onDismiss: {
+                clickedInFullScreen.map(open)
+                clickedInFullScreen = nil
+            }, content: {
                 BrowserFullScreen(tabID: tabID, session: session, scope: scope, errorMessage: $errorMessage, showAgent: { agent in
                     fullScreen = false
                     showAgent(agent)
                 }, exit: { fullScreen = false })
-            }
+            })
             // Under the cover its own alert shows the message.
             .alert("Browser", isPresented: Binding(get: { errorMessage != nil && !fullScreen }, set: { if !$0 { errorMessage = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(errorMessage ?? "")
             }
+    }
+
+    private func open(_ action: BrowserSectionAction) {
+        guard let offer = WorkItemOffer(action.item, in: session, among: scope.store.sessions) else { return }
+        issues?.open(offer, session)
     }
 
     private func tellNotes(shown: Bool) { shownNotes.tell(notes, shown: shown) }

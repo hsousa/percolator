@@ -7,12 +7,13 @@
 #   build.sh --release  Release (-O2 -g), dSYMs of the host and its helpers in out/dSYMs (#720, scripts/dsyms)
 # Skips everything when nothing that goes into the app changed (stamp: sources, plist template, entitlements, these
 # scripts, cef/VERSION, config, build id, signing mode). Prints the app path on stdout, progress on stderr.
-# BUILD_ID (CFBundleVersion) = <short sha of the last commit touching helpers/browser-host>-<CEF version>.
+# BUILD_ID (CFBundleVersion) = <short sha of the last commit touching helpers/browser-host or helpers/issue-section>-<CEF version>.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 host="$root/helpers/browser-host"
 src="$host/src"
+sections="$root/helpers/issue-section"
 out="$host/out"
 name="Percolator Browser Host"
 bundle_id=dev.percolator.browser-host
@@ -33,7 +34,7 @@ browser_host_lock "$out/.lock"
 
 cef="$("$here/fetch-cef.sh")"
 cef_ver="$(grep -v '^#' "$here/cef/VERSION" | sed -n 1p)"
-sha="$(git -C "$root" log -1 --format=%h -- helpers/browser-host 2>/dev/null || true)"
+sha="$(git -C "$root" log -1 --format=%h -- helpers/browser-host helpers/issue-section 2>/dev/null || true)"
 build_id="${sha:-nogit}-$cef_ver"
 wrapper="$cef/lib/libcef_dll_wrapper.a"
 app="$out/$name.app"
@@ -51,7 +52,7 @@ stamp_input() {
   local f
   while IFS= read -r -d '' f; do
     printf '%s %s\n' "${f#"$root/"}" "$(shasum -a 256 < "$f" | cut -d' ' -f1)"
-  done < <(find "$src" "$host/Info.plist.in" "$host/entitlements" "$here/build.sh" "$here/sign.sh" "$here/cef/VERSION" \
+  done < <(find "$src" "$sections"/*.js "$host/Info.plist.in" "$host/entitlements" "$here/build.sh" "$here/sign.sh" "$here/cef/VERSION" \
              "$wrapper" -type f -print0 | LC_ALL=C sort -z)
 }
 want="$(stamp_input | shasum -a 256 | cut -d' ' -f1)"
@@ -102,6 +103,8 @@ clang++ -arch arm64 -mmacosx-version-min=$min -o "$app/Contents/MacOS/$name" "${
 # Background only: never activated, never frontmost (main.mm).
 plist "$name" "$name" "$bundle_id" LSBackgroundOnly > "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
+mkdir -p "$app/Contents/Resources/issue-section"
+cp "$sections"/*.js "$app/Contents/Resources/issue-section/"
 # APFS clone: the framework copy costs no disk.
 cp -cR "$cef/Release/Chromium Embedded Framework.framework" "$app/Contents/Frameworks/"
 # No "(Alerts)" helper: it only posts notifications and triggers a notification permission prompt; CEF runs without.

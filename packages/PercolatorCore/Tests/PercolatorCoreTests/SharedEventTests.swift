@@ -81,6 +81,7 @@ import PercolatorProtocol
         .simulatorNotes(SimulatorNotes(sessionID: session.id, tabID: SimulatorTabID(host: session.id.host, local: "m"), notes: [])),
         .browserAgentPointer(BrowserAgentPointerEvent(
             sessionID: session.id, tabID: tabID, pointer: BrowserAgentPointer(kind: .move, x: 0.5, y: 0.5)!)),
+        .browserSectionAction(BrowserSectionAction(sessionID: session.id, tabID: tabID, item: BrowserIssueSectionTests.issue)),
     ])
     func notesNeedAKnownPersonAndTheSessionsTopic(notes: Event) throws {
         let shared = SharedEvent(SequencedEvent(seq: 1, event: notes))

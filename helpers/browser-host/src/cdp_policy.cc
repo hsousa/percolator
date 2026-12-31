@@ -69,6 +69,10 @@ bool IsAllowedEditingCommand(const std::string& name, bool exact) {
   return false;
 }
 
+bool IsContextParam(std::string_view key) {
+  return key == "contextId" || key == "uniqueContextId" || key == "executionContextId";
+}
+
 std::optional<CdpError> CdpRefusal(const CdpCall& call, Origin origin, std::string_view allowed) {
   const std::string& m = call.method;
   if (StartsWith(m, "Page.screencast") || m == "Page.startScreencast" || m == "Page.stopScreencast") {
@@ -85,6 +89,7 @@ std::optional<CdpError> CdpRefusal(const CdpCall& call, Origin origin, std::stri
   for (std::string_view e : exact) ok = ok || m == e;
   for (std::string_view p : prefixes) ok = ok || StartsWith(m, p);
   if (!ok || m == "DOM.setFileInputFiles") return NotAllowed("method not allowed");
+  if (call.names_context) return BadParams("choosing a JavaScript context isn't allowed");
   if (m == "Page.navigate") {
     if (!call.has_url) return BadParams("url required");
     if (!IsHttpScheme(call.url)) return BadParams("url scheme not allowed (http, https)");

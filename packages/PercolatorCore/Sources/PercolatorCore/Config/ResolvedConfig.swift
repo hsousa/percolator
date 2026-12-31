@@ -233,6 +233,8 @@ public struct ResolvedConfig: Sendable, Equatable {
     /// `browser.sleepTabs` (#1666): hidden browser tabs sleep. Default on.
     public var browserSleepTabs: Bool
     public static let defaultBrowserSleepTabs = true
+    /// `browser.issueSection` (#1707): an issue's page shows its session. Default on.
+    public var browserIssueSection: Bool
     /// `browser.memoryLimitGB` (#1675) as configured, clamped; nil = Automatic (`BrowserSleepPolicy.automaticMemoryLimitGB`).
     public var browserMemoryLimitGB: Int?
     public static let browserMemoryLimitRange = 0...256
@@ -250,6 +252,7 @@ public struct ResolvedConfig: Sendable, Equatable {
         simulatorServices = config.simulators?.services ?? [:]
         simulatorsMuteDuringTests = config.simulators?.muteDuringTests ?? Self.defaultSimulatorsMuteDuringTests
         browserSleepTabs = config.browser?.sleepTabs ?? Self.defaultBrowserSleepTabs
+        browserIssueSection = config.browser?.issueSection ?? true
         browserMemoryLimitGB = config.browser?.memoryLimitGB.map {
             min(max($0, Self.browserMemoryLimitRange.lowerBound), Self.browserMemoryLimitRange.upperBound)
         }

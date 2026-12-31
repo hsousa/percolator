@@ -145,6 +145,11 @@ import Testing
     /// What `open` got, once it ran.
     @MainActor private final class Opened { var titles: [String?] = [] }
 
+    @MainActor private final class Lookups {
+        var now = Date(timeIntervalSince1970: 0)
+        var count = 0
+    }
+
     @Test func itOpensOnceWithGitHubsTitle() async throws {
         let starter = WorkItemStarter(clock: ManualClock()), opened = Opened(), item = try WorkItemDraftsTests.item()
         let previews = LinkPreviewCache { url in
@@ -171,6 +176,37 @@ import Testing
         clock.advance(by: .milliseconds(100))
         #expect(await waitFor { !opened.titles.isEmpty })
         #expect(opened.titles == [nil])
+    }
+
+    /// #1707: asked while the issue is on screen, so a click later opens at once, also once the cache forgot it.
+    @Test func aTitleLookedUpBeforeOpensAtOnce() async throws {
+        let starter = WorkItemStarter(clock: ManualClock()), opened = Opened(), item = try WorkItemDraftsTests.item()
+        let lookups = Lookups()
+        let previews = LinkPreviewCache(now: { lookups.now }, fetch: { _ in
+            lookups.count += 1
+            return Self.preview()
+        })
+        await starter.prepare(item, previews: previews)
+        #expect(lookups.count == 1 && starter.pending == nil && opened.titles.isEmpty)
+        lookups.now += 3600
+        starter.start(item, pageTitle: nil, previews: previews) { opened.titles.append($0) }
+        #expect(opened.titles == ["Crash"] && starter.pending == nil && lookups.count == 1, "in the same turn")
+        starter.start(try WorkItemDraftsTests.item(43), pageTitle: nil, previews: previews) { opened.titles.append($0) }
+        #expect(opened.titles.count == 1 && starter.pending != nil, "another issue is looked up")
+        #expect(await waitFor { opened.titles.count == 2 })
+    }
+
+    @Test func aFailedOrNeedlessLookupBeforeChangesNothing() async throws {
+        let starter = WorkItemStarter(clock: ManualClock()), opened = Opened(), item = try WorkItemDraftsTests.item()
+        await starter.prepare(item, previews: LinkPreviewCache { _ in throw ProtocolError(code: .previewUnavailable, message: "gh failed") })
+        starter.start(item, pageTitle: nil, previews: LinkPreviewCache { _ in Self.preview() }) { opened.titles.append($0) }
+        #expect(starter.pending != nil)
+        #expect(await waitFor { opened.titles == ["Crash"] })
+        let gitLab = try #require(WorkItemRecognizer.item(for: "https://gitlab.com/acme/widgets/-/issues/42"))
+        await starter.prepare(gitLab, previews: LinkPreviewCache { _ in
+            Issue.record("its title comes from the page")
+            return Self.preview()
+        })
     }
 
     @Test func aFailedLookupOrAWebPagesOwnTitleGivesNone() async throws {

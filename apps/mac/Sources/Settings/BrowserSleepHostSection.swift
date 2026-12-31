@@ -4,7 +4,7 @@ import PercolatorUI
 import SwiftUI
 
 /// Settings > Agents: `browser.sleepTabs` (#1666, default on): the host's hidden browser tabs sleep, and below it
-/// `browser.memoryLimitGB` (#1675). Absent for a daemon without them.
+/// `browser.memoryLimitGB` (#1675), then `browser.issueSection` (#1707). Absent for a daemon without them.
 struct BrowserSleepHostSection: View {
     let host: HostScope
     let editor: HostSettingEditor
@@ -37,6 +37,18 @@ struct BrowserSleepHostSection: View {
                     .disabled(readOnly)
                     .accessibilityIdentifier("agents-browser-memory-limit")
                     .settingDetail { Text(verbatim: BrowserMemoryLimitPicker.detail) }
+                }
+                if let showsSessions = BrowserIssueSectionSetting.isOn(host.store.hostSettings) {
+                    Toggle(isOn: Binding(
+                        get: { showsSessions },
+                        set: { on in Task { await editor.set(HostSettingKey.browserIssueSection, .bool(on), readOnly: readOnly) } }
+                    )) {
+                        Text(verbatim: BrowserIssueSectionSetting.title)
+                    }
+                    .disabled(readOnly)
+                    .toggleStyle(.switch)
+                    .accessibilityIdentifier("agents-browser-issue-section")
+                    .settingDetail { Text(verbatim: BrowserIssueSectionSetting.detail) }
                 }
             } header: {
                 Text(verbatim: BrowserSleepSetting.section)

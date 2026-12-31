@@ -68,6 +68,7 @@ public final class EventHub: Sendable {
         case let .sessionRemoved(removed): .keys([CoalescingKey.session(removed.sessionID)])
         case let .browserViewer(viewer): .keys([CoalescingKey.session(viewer.sessionID)])
         case let .browserAgentPointer(event): .keys([CoalescingKey.session(event.sessionID)])
+        case let .browserSectionAction(action): .keys([CoalescingKey.session(action.sessionID)])
         case let .browserApprovalRequested(request): .keys([CoalescingKey.session(request.sessionID)])
         case let .heldMessageHeld(held): .keys([CoalescingKey.session(held.from), CoalescingKey.session(held.to)])
         case let .mergeQueueUpdated(queue): .keys((queue.entries + queue.recent).map { CoalescingKey.session($0.sessionID) })
@@ -149,14 +150,15 @@ barrier: { coalescingBarrier($0.sequenced.event) })
 
     /// State-bearing events must only be published from inside a `StateStore` actor turn,
     /// or the Welcome watermark invariant (snapshot reflects exactly seq <= lastSeq) breaks.
+    /// `only`: the one connection that sends it on (#1707); the daemon's own subscribers get it too.
     @discardableResult
-    func publish(_ event: Event) -> SequencedEvent {
+    func publish(_ event: Event, only connection: UUID? = nil) -> SequencedEvent {
         // Yield under the lock so concurrent publishers can't deliver out of seq order.
         let (sequenced, overflowed, sharedOverflowed) = state.withLock { state in
             state.lastSeq += 1
             let sequenced = SequencedEvent(seq: state.lastSeq, event: event)
             let overflowed = Self.deliver(sequenced, to: &state.subscribers)
-            let shared = state.sharedSubscribers.isEmpty ? [] : Self.deliver(SharedEvent(sequenced), to: &state.sharedSubscribers)
+            let shared = state.sharedSubscribers.isEmpty ? [] : Self.deliver(SharedEvent(sequenced, only: connection), to: &state.sharedSubscribers)
             let labelled = shared.map { (id, subscriber) in (subscriber, state.labels.removeValue(forKey: id) ?? Self.unnamed) }
             return (sequenced, overflowed, labelled)
         }

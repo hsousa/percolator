@@ -41,6 +41,15 @@ import Testing
         #expect(loaded.issues.map(\.message) == Array(repeating: ConfigLoader.memoryLimitInvalid, count: issues))
     }
 
+    /// #1707.
+    @Test(arguments: [("true", true, 0), ("false", false, 0), ("null", true, 0), ("\"no\"", true, 1), ("1", true, 1)])
+    func issueSectionIsABoolAndOnByDefault(_ value: String, isOn: Bool, issues: Int) throws {
+        try Data(#"{"browser":{"issueSection":\#(value)}}"#.utf8).write(to: paths.configFile)
+        let loaded = ConfigLoader(paths: paths).load(repositoryRoot: nil)
+        #expect(loaded.config.browserIssueSection == isOn)
+        #expect(loaded.issues.map(\.message) == Array(repeating: ConfigLoader.issueSectionInvalid, count: issues))
+    }
+
     /// #1666.
     @Test(arguments: [("true", true, 0), ("false", false, 0), ("null", true, 0), ("\"no\"", true, 1), ("1", true, 1)])
     func sleepTabsIsABoolAndOnByDefault(_ value: String, isOn: Bool, issues: Int) throws {

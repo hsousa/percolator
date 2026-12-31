@@ -473,6 +473,16 @@ void TestCdpPolicy() {
   session.has_session = true;
   CHECK(Code(session) == -32601 && Message(session) == "sessionId not allowed");
 
+  // #1707: an agent runs in the page's own world only. DOM.resolveNode would hand callFunctionOn an object of another.
+  for (const char* m : {"Runtime.evaluate", "Runtime.callFunctionOn", "DOM.resolveNode"}) {
+    pbh::CdpCall c = Call(m);
+    c.names_context = true;
+    CHECK_CTX(Code(c) == -32602 && Code(c, Origin::Person) == -32602, m);
+    CHECK_CTX(Message(c) == "choosing a JavaScript context isn't allowed", m);
+  }
+  for (const char* key : {"contextId", "uniqueContextId", "executionContextId"}) CHECK_CTX(pbh::IsContextParam(key), key);
+  for (const char* key : {"", "objectId", "contextid", "expression"}) CHECK_CTX(!pbh::IsContextParam(key), key);
+
   // Page.navigate: url required, http/https only, then the page policy with the tab origin.
   CHECK(Code(Call("Page.navigate")) == -32602);
   for (const char* scheme : {"file:///etc/hosts", "javascript:alert(1)", "about:blank", "data:text/html,x",
@@ -2212,7 +2222,7 @@ void TestTabOps() {
 void TestPageBackground() {
   CHECK(!pbh::GivesAgentControl("background"));
   CHECK(!pbh::IsInspectorSurfaceOp("background"));
-  for (const char* op : {"background", "sleep.check", "capture", "appearance", "tab.destroy"}) CHECK_CTX(!pbh::BringsPageBack(op), op);
+  for (const char* op : {"background", "sleep.check", "capture", "section", "appearance", "tab.destroy"}) CHECK_CTX(!pbh::BringsPageBack(op), op);
   for (const char* op : {"viewer", "geometry", "input", "remoteinput", "cdp", "nav", "back", "forward", "reload", "zoom", "screencast",
                          "answer", "element", "find", "inspector.open", "inspector.close", "a.new.op"}) {
     CHECK_CTX(pbh::BringsPageBack(op), op);

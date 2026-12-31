@@ -100,6 +100,20 @@ import PercolatorProtocol
         }
     }
 
+    /// Another world holds Percolator's own scripts (#1707): context ids are small numbers an agent can guess.
+    @Test(arguments: ["Runtime.evaluate", "Runtime.callFunctionOn"], ["contextId", "uniqueContextId", "executionContextId"])
+    func aCallNamingAJavaScriptContextIsRefusedBeforeTheHost(method: String, key: String) async throws {
+        try await withRig { rig in
+            for value in [JSONValue.number(2), .string("2"), .null] {
+                await expectCode(.invalidRequest, containing: key) {
+                    _ = try await rig.service.cdp(BrowserCdpParams(tabID: rig.tab, method: method, params: .object(["expression": .string("1"), key: value])))
+                }
+            }
+            #expect(rig.fake.launchCount == 0)
+            #expect(await rig.tabNow()?.agentActive == nil)
+        }
+    }
+
     @Test func oversizeOrNonObjectParamsAreRefusedBeforeTheHost() async throws {
         try await withRig { rig in
             let big = Self.evaluate(String(repeating: "x", count: BrowserCdpParams.maxParamsBytes))

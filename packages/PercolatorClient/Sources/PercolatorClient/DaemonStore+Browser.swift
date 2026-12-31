@@ -135,6 +135,10 @@ extension DaemonStore {
     /// `browser.agentPointer` (#1682) for `tab`: where an agent acts on its page, for `BrowserAgentCursor`. Nothing is replayed.
     public func browserAgentPointers(for tab: BrowserTabID) -> AsyncStream<BrowserAgentPointer> { browserPointerStreams.stream(for: tab) }
 
+    /// `browser.sectionAction` (#1707) for `tab`: this device's person clicked in Percolator's section of its page. Nothing is
+    /// replayed; every window showing the tab gets it (PercolatorUI `onBrowserSectionAction`).
+    public func browserSectionActions(for tab: BrowserTabID) -> AsyncStream<BrowserSectionAction> { browserSectionStreams.stream(for: tab) }
+
     /// Test seam: live viewer streams over every tab.
     var browserViewerStreamCount: Int { browserViewerStreams.values.reduce(0) { $0 + $1.count } }
 

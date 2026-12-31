@@ -1,0 +1,18 @@
+<!doctype html>
+<html data-color-mode="light">
+<!-- GitHub's issue page, cut by hand to the elements and marks github.js reads (2026-12-31); the words are ours. When GitHub changes them, take them again from the live page (#1708). -->
+<meta charset="utf-8"><title>Issue</title><style>
+/* GitHub's layout, cut to what places the section: two columns from 768 points, else the sidebar below the text. */
+body{margin:0;font:14px system-ui;background:var(--bgColor-default);color:var(--fgColor-default)}
+:root{--bgColor-default:#fff;--fgColor-default:#1f2328;--fgColor-muted:#59636e;--borderColor-muted:#d1d9e0;--button-default-fgColor-rest:#25292e;--button-default-bgColor-rest:#f6f8fa}
+:root[data-color-mode=dark]{--bgColor-default:#0d1117;--fgColor-default:#f0f6fc;--fgColor-muted:#9198a1;--borderColor-muted:#3d444d;--button-default-fgColor-rest:#f0f6fc;--button-default-bgColor-rest:#212830}
+.t{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}.i{width:32px;height:32px}.row{display:flex}
+.columns{display:flex;flex-direction:column}[data-testid=issue-viewer-issue-container]{flex:1;min-height:200px}
+.wide{display:none}
+@media (min-width:768px){.columns{flex-direction:row}[data-testid=issue-viewer-metadata-pane]{width:256px}.wide{display:block}.narrow{display:none}}
+[role=dialog]{position:fixed;inset:0 0 0 auto;width:90%;background:var(--bgColor-default);overflow:auto}
+</style>
+<body><react-app app-name="repo"><div class="viewer"><div aria-label="Header" role="region" data-testid="issue-header"><div data-component="PageHeader"><div data-component="TitleArea"><h1 data-component="PH_Title"><bdi data-testid="issue-title">Rows jump, see #7</bdi> <span><span class="number">#42</span></span><!--EDIT--></h1></div><div data-component="PageHeader.ContextArea" class="narrow"><div class="row"><button data-component="IconButton" class="i">C</button><span data-component="Tooltip" class="t" aria-label="Copy link">Copy link</span><span><button data-component="IconButton" class="i">A</button><span data-component="Tooltip" class="t">Open activity panel</span></span></div></div><div data-component="PH_Actions" class="wide"><div class="row"><button data-component="IconButton" class="i">C</button><span data-component="Tooltip" class="t" aria-label="Copy link">Copy link</span><span><button data-component="IconButton" class="i">A</button><span data-component="Tooltip" class="t">Open activity panel</span></span></div></div></div></div>
+<div data-testid="issue-metadata-sticky"><div class="row"><a><bdi data-testid="issue-title-sticky">Rows jump, see #7</bdi> <span>#42</span></a><button data-component="IconButton" class="i">C</button><span data-component="Tooltip" class="t" aria-label="Copy link">Copy link</span><span><button data-component="IconButton" class="i">A</button><span data-component="Tooltip" class="t">Open activity panel</span></span></div></div>
+<div class="columns"><div data-testid="issue-viewer-issue-container"><h1>A heading in the text #99</h1><p>Text</p></div>
+<div data-testid="issue-viewer-metadata-pane"><h2>Metadata</h2><div data-testid="sticky-sidebar"><div class="blocks"><div data-testid="sidebar-assignees-section"><h3>Assignees</h3></div><div data-testid="sidebar-labels-section"><h3>Labels</h3></div></div></div></div></div></div></react-app></body></html>

@@ -254,6 +254,8 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     @ObservationIgnored var browserViewerStreams: [BrowserTabID: [UUID: BrowserViewerStream]] = [:]
     /// `browser.agentPointer` streams per tab (#1682, `DaemonStore+Browser.swift`). Not observed.
     @ObservationIgnored let browserPointerStreams = TabStreams<BrowserTabTag, BrowserAgentPointer>(buffer: 16)
+    /// `browser.sectionAction` streams per tab (#1707, `DaemonStore+Browser.swift`). Not observed.
+    @ObservationIgnored let browserSectionStreams = TabStreams<BrowserTabTag, BrowserSectionAction>()
     /// `browser.notes` streams per tab (`DaemonStore+BrowserNotes.swift`). Not observed.
     @ObservationIgnored let browserNotesStreams = TabStreams<BrowserTabTag, BrowserNotes>()
     /// `simulator.notes`, the same (`DaemonStore+SimulatorNotes.swift`).
@@ -857,6 +859,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         case .browserTabState(let state): applyBrowserTabState(state)
         case .browserViewer(let event): deliverBrowserViewer(event)
         case .browserAgentPointer(let event): browserPointerStreams.deliver(event.pointer, to: event.tabID)
+        case .browserSectionAction(let action): browserSectionStreams.deliver(action, to: action.tabID)
         case .layoutRevealed(let reveal): layoutRevealFanOut.yield(reveal)
         case .browserApprovalRequested, .browserApprovalResolved: break  // site approval is gone; an older daemon may still send these
         case .personApprovalRequested, .personApprovalResolved: break  // applied above, before the seq guard

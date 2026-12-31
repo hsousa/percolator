@@ -5,7 +5,7 @@ import PercolatorUI
 import SwiftUI
 
 /// What a browser tab does with the issue on its page or behind a link (#1617, ADR 0066): the ONE home of the toolbar's
-/// button, the ⋯ menu, the app commands and the link menu. `session` = the tab's; everything resolves on its host.
+/// button, the section in the page (#1707), the ⋯ menu, the app commands and the link menu. `session` = the tab's; everything resolves on its host.
 @MainActor struct WorkItemActions {
     let store: DaemonStore
     let previews: LinkPreviewCache?
@@ -104,6 +104,9 @@ struct WorkItemButton: View {
             if let shown { button(shown).transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.9))) }
         }
         .onAppear { shown = offer }
+        .task(id: offer) {
+            if case .start(let item)? = offer { await scene.workItemStarter.prepare(item, previews: host.linkPreviews) }
+        }
         .onChange(of: offer) { _, offer in withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { shown = offer } }
     }
 

@@ -520,6 +520,24 @@ void TestInspectorNav() {
   }
 }
 
+// #1707: the section's clicks reach the host with no Runtime.enable, and nobody else; other bindings are the frontend's.
+void TestSectionBinding() {
+  const char* ours = R"({"method":"Runtime.bindingCalled","params":{"name":"percolatorSectionClick","payload":"{}","executionContextId":3}})";
+  const char* other = R"({"method":"Runtime.bindingCalled","params":{"name":"theirs","payload":"{}","executionContextId":3}})";
+  DevToolsRouter r;
+  auto in = r.FromPage(ours);
+  CHECK(in.to_host && !in.to_inspector);
+  in = r.FromPage(other);
+  CHECK(!in.to_host && !in.to_inspector);
+  r.OpenInspector();
+  r.FromInspector(Frontend(1, "Runtime.enable"), 200);
+  in = r.FromPage(ours);
+  CHECK(in.to_host && !in.to_inspector);
+  in = r.FromPage(other);
+  CHECK(!in.to_host && in.to_inspector);
+  CHECK(pbh::IsTabOp("section") && !pbh::IsInspectorSurfaceOp("section") && !pbh::GivesAgentControl("section"));
+}
+
 void TestInspectorOps() {
   // = BrowserHostProtocolTests.opAndEventNames (BrowserHostInspectorClosedReason.allCases).
   CHECK(std::string(pbh::kEventInspectorClosed) == "inspector.closed");
@@ -553,5 +571,6 @@ int main() {
   TestSecrets();
   TestInspectorNav();
   TestInspectorOps();
+  TestSectionBinding();
   return pbh_test::TestExit("inspector");
 }

@@ -133,7 +133,7 @@ lanes() {
       apps/mac/Scripts/*) lane_mac=1; add PercolatorCore ;;  # LaunchEffectsTests reads embed-daemon.sh
       apps/mac/*) lane_mac=1; [[ "$path" != *.xcodeproj/* ]] || add ProjectFormatCheck ;;
       apps/ios/*) lane_ios=1; [[ "$path" != *.xcodeproj/* ]] || add ProjectFormatCheck ;;
-      helpers/browser-host/*) lane_host=1 ;;
+      helpers/browser-host/*|helpers/issue-section/*) lane_host=1 ;;
       scripts/browser-host/*) lane_host=1; add_tests_naming "${path#scripts/}" ;;  # test-cef-check.sh: fetch-cef.sh
       scripts/ghostty-vt/*) add PercolatorCore ;;  # GhosttyVtSmokeTests reads the pin
       # This repo's disk.disposable rules (#807): Core RepoDisposableRulesTests and test-gc.sh read both.
@@ -200,7 +200,7 @@ dirs() {
     esac
     case "$path" in
       packages/*/*|tools/*/*|apps/*/*) rest=${path#*/}; out="$out${path%%/*}/${rest%%/*} " ;;
-      helpers/browser-host/*|scripts/browser-host/*) out="${out}helpers/browser-host " ;;
+      helpers/browser-host/*|helpers/issue-section/*|scripts/browser-host/*) out="${out}helpers/browser-host " ;;
     esac
   done <<< "$1"
   echo "$out"

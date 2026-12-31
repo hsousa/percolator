@@ -50,6 +50,19 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    /// #1707.
+    @Test func aClickInAnIssuePageReachesItsTab() async throws {
+        let (store, link, session) = await connected()
+        var clicks = store.browserSectionActions(for: Self.tab).makeAsyncIterator()
+        let item = try #require(WorkItemRecognizer.item(for: "https://github.com/acme/widgets/issues/42"))
+        let other = BrowserSectionAction(sessionID: session.id, tabID: BrowserTabID(host: Fixtures.host, local: "c"), item: item)
+        let mine = BrowserSectionAction(sessionID: session.id, tabID: Self.tab, item: item)
+        link.emit(1, .browserSectionAction(other))
+        link.emit(2, .browserSectionAction(mine))
+        #expect(await clicks.next() == mine)
+        await store.stop()
+    }
+
     @Test func anEndedStreamIsDropped() async {
         let (store, _, _) = await connected()
         let task = Task { for await _ in store.browserNotesEvents(for: Self.tab) {} }

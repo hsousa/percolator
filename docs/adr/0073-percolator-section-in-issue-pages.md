@@ -1,6 +1,6 @@
 # 0073. Percolator adds a section to issue pages
 
-- Status: Accepted; amends 0066
+- Status: Accepted; amends 0066; amended by 0074 (narrow pages)
 - Issue: #1705
 
 ## Context

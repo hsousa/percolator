@@ -1,0 +1,1 @@
+INTERNAL: ADR 0074: a header button on narrow GitHub issue pages. (#1706)

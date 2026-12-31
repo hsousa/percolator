@@ -86,6 +86,7 @@ public enum TranscriptGallerySamples {
                     QueuedPrompt(id: "q3", text: "And write a release note.", queuedAt: now),
                 ])),
             ]),
+            formattedMessages(now),
             // Messages made from page notes (#1645): a sent one over two pages with a note of a later build's kind, a queued one.
             Sample(name: "live: page notes", status: .running, events: [
                 .userMessage(UserMessage(
@@ -137,6 +138,31 @@ public enum TranscriptGallerySamples {
                 .turnCompleted(TurnResult(isError: false, subtype: "success", text: nil, durationMs: 41_000, costUSD: 0.03)),
             ]),
         ]
+    }
+
+    /// Prompts typed with Markdown (#1712): inline styles, lists, a quote and code; one long enough to clamp, queued.
+    private static func formattedMessages(_ now: Date) -> Sample {
+        Sample(name: "live: formatted messages", status: .running, events: [
+            prompt("p", """
+                /compact first, then fix `TranscriptGap` in **both** apps:
+
+                - Keep `verticalInset` at zero
+                  - *also* for notes
+                - Drop ~~the old spacer~~
+                1. Run the tests
+
+                > The gap belongs to the row above it.
+
+                ```swift
+                let gap = TranscriptGap.between(above, below) // one rule
+                ```
+                """, now),
+            say("m1", "Starting with the shared rule."),
+            .queueChanged(PromptQueue(items: [
+                QueuedPrompt(id: "q1", text: "Then **this log**:\n```\n" + (1 ... 24).map { "line \($0) of the build" }.joined(separator: "\n")
+                    + "\n```", queuedAt: now),
+            ])),
+        ])
     }
 
     private static func settled(now: Date) -> [AgentEvent] {

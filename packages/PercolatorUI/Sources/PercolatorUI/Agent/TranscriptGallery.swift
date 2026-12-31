@@ -19,7 +19,7 @@ enum TranscriptGallery {
     /// THE list of archetype states the gallery must draw. A new `TranscriptRow` case or state adds its key here, a
     /// branch in `keys(of:)` and a fixture covering it.
     static let coverage: [String] = [
-        "prompt.sent", "prompt.sending", "prompt.queued", "prompt.queued.paused", "prompt.queued.delivered", "prompt.midTurn", "prompt.subagent",
+        "prompt.sent", "prompt.sending", "prompt.queued", "prompt.queued.paused", "prompt.queued.delivered", "prompt.midTurn", "prompt.subagent", "prompt.formatted",
         "prompt.notes", "prompt.notes.queued", "prompt.notes.unknown",
         "prose.done", "prose.streaming", "prose.quickReply",
         "line.thinking.done", "line.thinking.streaming",
@@ -45,6 +45,7 @@ enum TranscriptGallery {
         switch row {
         case .prompt(let message):
             Set([message.parentToolUseID != nil ? "prompt.subagent" : message.midTurn == true ? "prompt.midTurn" : "prompt.sent"])
+                .union(message.parentToolUseID == nil && PromptMarkdown.blocks(text: message.text).count > 1 ? ["prompt.formatted"] : [])
                 .union(notesKeys(message.notes, queued: false))
         case .sending: ["prompt.sending"]
         case .queued(let prompt, let paused):

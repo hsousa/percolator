@@ -40,6 +40,9 @@ extension NSAttributedString.Key {
     static let transcriptStrike = NSAttributedString.Key("percolator.transcript.strike")
     /// A prompt attachment token's run (`PromptTokenRuns`): `TextLayout` records its wash.
     static let transcriptToken = NSAttributedString.Key("percolator.transcript.token")
+    /// A prompt's `/command` candidate (`CommandMark`): the painter tints it while the agent's commands hold it (#1712), so a
+    /// changed command list lays nothing out again.
+    static let transcriptCommand = NSAttributedString.Key("percolator.transcript.command")
 }
 
 /// The transcript's CoreText fonts at one body size (#660 `TranscriptType` scale). CTFonts are immutable and safe to

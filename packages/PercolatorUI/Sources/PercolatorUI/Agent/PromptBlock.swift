@@ -11,6 +11,7 @@ public struct PromptBlock: View {
     /// Used where no `TranscriptRowState` is in the environment.
     @State private var localExpanded: Set<String> = []
     @Environment(\.transcriptRowState) private var rowState
+    @Environment(\.knownCommands) private var commands
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The prose body size, following Dynamic Type: the text's line spacing scales with it.
     @ScaledMetric(relativeTo: .body) private var bodySize = TranscriptType.defaultBodySize
@@ -77,7 +78,7 @@ public struct PromptBlock: View {
         }
     }
 
-    /// Attachment tokens as chip runs when any matches (`PromptTokenRuns`), else the plain text. The raw `message.text`
+    /// Its Markdown, attachment tokens and commands as styled runs when it has any (`PromptTokenRuns`), else the plain text. The raw `message.text`
     /// stays what the accessibility label, Copy and retry use.
     private var text: some View {
         bodyText
@@ -89,7 +90,7 @@ public struct PromptBlock: View {
     }
 
     private var bodyText: Text {
-        if let runs = PromptTokenRuns.attributed(text: message.text, attachments: message.attachments) {
+        if let runs = PromptTokenRuns.attributed(text: message.text, attachments: message.attachments, commands: commands) {
             Text(runs)
         } else {
             Text(verbatim: message.text)

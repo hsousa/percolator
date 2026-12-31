@@ -1,7 +1,7 @@
 #if os(macOS)
 import AppKit
 
-/// Markdown drawn while typing (#129): attributes only (font, colour, strikethrough) from `ComposerMarkdownStyle`, set
+/// Markdown drawn while typing (#129): attributes only (font, colour, strikethrough, inline code's chip) from `ComposerMarkdownStyle`, set
 /// straight on the storage, so the characters, the model text, copy and send stay exactly what was typed and no undo step
 /// is added. Runs after every text change outside a composition; stretches already drawn right are left alone.
 extension ComposerNSTextView {
@@ -13,7 +13,7 @@ extension ComposerNSTextView {
     func restyleMarkdown() {
         guard !hasMarkedText(), let storage = textStorage else { return }
         defer { typingAttributes = Self.baseAttributes }
-        if ComposerMarkdownRestyle.apply(to: storage, body: Self.bodyFont) { markdownRestyles += 1 }
+        if ComposerMarkdownRestyle.apply(to: storage, body: Self.bodyFont, commands: commands) { markdownRestyles += 1 }
     }
 
     // MARK: Editing

@@ -194,6 +194,13 @@ public struct AgentSurfaceView: View {
         return toolbar
     }
 
+    /// The commands the agent takes, as the composer lists them.
+    private var knownCommands: [String] {
+        SlashCommandSource.known(
+            live: ComposerState.liveCommands(session.slashCommands, providerSlashCommands: ProviderInfo.effective(provider).slashCommands),
+            project: projectCommands, host: hostCommands)
+    }
+
     /// The usage popover's context commands and their facts (#935). Failures go to the toast: a command sent from here is not the composer's.
     private var contextActions: ContextActions {
         let info = ProviderInfo.effective(provider)
@@ -202,9 +209,7 @@ public struct AgentSurfaceView: View {
         let onClear = onClear
         return ContextActions(
             providerListsCommands: info.slashCommands,
-            known: SlashCommandSource.known(
-                live: ComposerState.liveCommands(session.slashCommands, providerSlashCommands: info.slashCommands),
-                project: projectCommands, host: hostCommands),
+            known: knownCommands,
             canClear: onClear != nil,
             disabled: AgentSurfaceRules.composerDisabled(block: providerBlock),
             isTurnActive: activity.isTurnActive,
@@ -293,6 +298,7 @@ public struct AgentSurfaceView: View {
             if facts.phase == .loading && !facts.hasItems { DelayedProgressView() }
         }
         .environment(\.providerInfo, provider)
+        .environment(\.knownCommands, KnownCommands(names: Set(knownCommands)))
         .transcriptStyleEnvironment()
         #if os(macOS)
         .environment(\.composerTypeAheadLink, typeAheadLink)

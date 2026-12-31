@@ -4,9 +4,9 @@ import Foundation
 import PercolatorProtocol
 
 /// A person's prompt as a row (ADR 0014, `PromptBlock`): a bubble against the trailing edge, at most
-/// `PromptBubbleMetrics.widthFraction` of the row wide and hugging shorter text, its attachment tokens as chip runs
-/// (`PromptTokenRuns`), its attachment tiles under it outside the clamp. Text taller than `clampHeight` is clamped under a
-/// fade with Show more; both states are laid out (`collapsedHeight`), so the toggle lays nothing out. A queued prompt is
+/// `PromptBubbleMetrics.widthFraction` of the row wide and hugging shorter text, formatted as the composer
+/// showed it (`PromptMarkdown`, #1712) with its attachment tokens as chip runs (`PromptTokenRuns`), its attachment tiles
+/// under it outside the clamp. Text taller than `clampHeight` is clamped under a fade with Show more; both states are laid out (`collapsedHeight`), so the toggle lays nothing out. A queued prompt is
 /// the same block dimmed with its caption under the trailing edge, one being sent the block dimmed alone. A subagent's task
 /// prompt is laid out as Markdown by `TranscriptLayoutBuilder` (#1279).
 /// No vertical insets: the host spaces rows (`TranscriptGap`).
@@ -140,10 +140,9 @@ enum PromptLayout {
             var y = (expanded: top, collapsed: top)
             let maxWidth = context.width * Metrics.widthFraction
             if !message.text.isEmpty {
-                let fonts = TranscriptFontsCache.fonts(bodySize: context.bodySize)
                 let textWidth = max(maxWidth - 2 * Metrics.horizontalPadding, 1)
-                let text = TextLayout(PromptLayout.text(message, fonts: fonts), x: 0, width: textWidth,
-                                      lineSpacing: TranscriptType.lineSpacing(bodySize: context.bodySize))
+                let text = PromptMarkdownLayout(PromptMarkdown.blocks(text: message.text, attachments: message.attachments),
+                                                width: textWidth, context: context)
                 let clamped = text.height > Metrics.clampHeight
                 let labelFont = TranscriptFonts.system(size: TranscriptType.size(.callout, bodySize: context.bodySize))
                 let label = { (string: String) in
@@ -152,20 +151,22 @@ enum PromptLayout {
                 }
                 let more = label(String(localized: "Show more", bundle: .module))
                 let less = label(String(localized: "Show less", bundle: .module))
-                var contentWidth = PromptLayout.inkWidth(text)
+                var contentWidth = text.inkWidth
                 if clamped { contentWidth = max(contentWidth, PromptLayout.inkWidth(more), PromptLayout.inkWidth(less)) }
-                let bubbleWidth = min(contentWidth, textWidth) + 2 * Metrics.horizontalPadding
+                contentWidth = min(contentWidth, textWidth)
+                let bubbleWidth = contentWidth + 2 * Metrics.horizontalPadding
                 let bubbleX = context.width - bubbleWidth
                 let textOrigin = CGPoint(x: Metrics.horizontalPadding, y: Metrics.verticalPadding)
                 let id = "prompt-bubble-\(message.id)"
                 if !clamped {
                     let height = text.height + 2 * Metrics.verticalPadding
                     let bubble = CGRect(x: 0, y: 0, width: bubbleWidth, height: height)
-                    let piece = PieceLayout(texts: [.init(layout: text, origin: textOrigin, role: .body)], quoteBar: nil,
-                                            height: height, decorations: [.bubble(bubble)])
+                    let piece = PieceLayout(
+                        texts: text.texts(offset: textOrigin), quoteBar: nil, height: height,
+                        decorations: [.bubble(bubble)] + text.decorations(width: contentWidth, offset: textOrigin, context: context))
                     block.pieces.append(.init(layout: piece, origin: CGPoint(x: bubbleX, y: top), quoteBarAbove: 0))
                     block.regions.append(AccessibleRegion(id: id, rect: bubble.offsetBy(dx: bubbleX, dy: top),
-                                                          text: text.string.string, kind: .container))
+                                                          text: text.string, kind: .container))
                     y = (top + height, top + height)
                 } else {
                     block.isClamped = true
@@ -179,15 +180,20 @@ enum PromptLayout {
                         let labelOrigin = CGPoint(x: Metrics.horizontalPadding,
                                                   y: Metrics.verticalPadding + shown + Metrics.toggleHeight - toggleLabel.height)
                         var texts: [PieceLayout.PlacedText] = [.init(layout: toggleLabel, origin: labelOrigin, role: .chrome)]
-                        if expanded { texts.insert(.init(layout: text, origin: textOrigin, role: .body), at: 0) }
-                        let frame = PieceLayout(texts: texts, quoteBar: nil, height: height, decorations: [.bubble(bubble)])
+                        var decorations: [PieceLayout.Decoration] = [.bubble(bubble)]
+                        if expanded {
+                            texts = text.texts(offset: textOrigin) + texts
+                            decorations += text.decorations(width: contentWidth, offset: textOrigin, context: context)
+                        }
+                        let frame = PieceLayout(texts: texts, quoteBar: nil, height: height, decorations: decorations)
                         block.pieces.append(.init(layout: frame, origin: CGPoint(x: bubbleX, y: top), quoteBarAbove: 0,
                                                   expandedOnly: expanded, collapsedOnly: !expanded))
                         if !expanded {
                             let fade = CGRect(x: 0, y: Metrics.clampHeight - Metrics.fadeHeight, width: textWidth,
                                               height: Metrics.fadeHeight)
-                            let clampedText = PieceLayout(texts: [.init(layout: text, origin: .zero, role: .body)],
-                                                          quoteBar: nil, height: Metrics.clampHeight, decorations: [.fade(fade)])
+                            let clampedText = PieceLayout(
+                                texts: text.texts, quoteBar: nil, height: Metrics.clampHeight,
+                                decorations: [.fade(fade)] + text.decorations(width: contentWidth, context: context))
                             block.pieces.append(.init(
                                 layout: clampedText, origin: CGPoint(x: bubbleX + textOrigin.x, y: top + textOrigin.y),
                                 quoteBarAbove: 0, collapsedOnly: true, clipHeight: Metrics.clampHeight))
@@ -205,7 +211,7 @@ enum PromptLayout {
                     let expandedBubble = CGRect(x: bubbleX, y: top, width: bubbleWidth, height: y.expanded - top)
                     let collapsedBubble = CGRect(x: bubbleX, y: top, width: bubbleWidth, height: y.collapsed - top)
                     block.regions.append(AccessibleRegion(id: id, rect: expandedBubble, collapsedRect: collapsedBubble,
-                                                          text: text.string.string, kind: .container))
+                                                          text: text.string, kind: .container))
                     if let toggle = block.toggle, let collapsed = block.collapsedToggle {
                         block.regions.append(AccessibleRegion(
                             id: "prompt-show-more-\(message.id)", rect: toggle, collapsedRect: collapsed,
@@ -253,27 +259,8 @@ enum PromptLayout {
                                  contentWidth: x, tiles: tiles, rowID: rowID)
     }
 
-    /// The bubble's text: body prose, tokens as medium-weight accent runs on a wash (`PromptTokenRuns`).
-    static func text(_ message: UserMessage, fonts: TranscriptFonts) -> NSAttributedString {
-        guard let segments = PromptTokenRuns.segments(text: message.text, attachments: message.attachments) else {
-            return TranscriptText.plain(message.text, font: fonts.body)
-        }
-        let medium = TranscriptFonts.weighted(size: fonts.bodySize, weight: 0.23)
-        let out = NSMutableAttributedString()
-        for segment in segments {
-            switch segment {
-            case .text(let plain): out.append(TranscriptText.plain(plain, font: fonts.body))
-            case .token(let label):
-                let chip = NSMutableAttributedString(attributedString: TranscriptText.plain(label, font: medium, role: .link))
-                chip.addAttribute(.transcriptToken, value: true, range: NSRange(location: 0, length: chip.length))
-                out.append(chip)
-            }
-        }
-        return out
-    }
-
-    /// The widest line's ink, trailing whitespace left out (what a hugging bubble wraps).
+    /// The widest line's ink, trailing whitespace left out (what a hugging bubble wraps), a code chip's padding not.
     static func inkWidth(_ text: TextLayout) -> Double {
-        text.lines.map { $0.width - CTLineGetTrailingWhitespaceWidth($0.line) }.max() ?? 0
+        max(text.lines.map { $0.width - CTLineGetTrailingWhitespaceWidth($0.line) }.max() ?? 0, text.chips.map(\.maxX).max() ?? 0)
     }
 }

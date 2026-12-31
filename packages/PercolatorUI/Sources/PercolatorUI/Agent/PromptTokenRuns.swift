@@ -46,22 +46,47 @@ enum PromptTokenRuns {
         return segments
     }
 
-    /// `segments` as one `AttributedString`, chips styled; nil when no token matched, so the caller keeps its plain
+    /// The prompt as one `AttributedString`: its Markdown as the bubble draws it (`PromptMarkdown`; code, lists and quotes as
+    /// styled lines, no boxes or bars), chips and known commands styled; nil when nothing is, so the caller keeps its plain
     /// `Text(verbatim:)`.
-    static func attributed(text: String, attachments: [PromptAttachment]?) -> AttributedString? {
-        guard let segments = segments(text: text, attachments: attachments) else { return nil }
+    static func attributed(text: String, attachments: [PromptAttachment]?, commands: KnownCommands = KnownCommands()) -> AttributedString? {
+        let blocks = PromptMarkdown.blocks(text: text, attachments: attachments)
+        guard blocks != [.init(spans: [.init(text: text)])] else { return nil }
         var result = AttributedString()
-        for segment in segments {
-            switch segment {
-            case .text(let plain): result += AttributedString(plain)
-            case .token(let label):
-                var chip = AttributedString(label)
-                chip.font = chipFont
-                chip.foregroundColor = chipForeground
-                chip.backgroundColor = chipBackground
-                result += chip
+        for (index, block) in blocks.enumerated() {
+            if index > 0 { result += AttributedString("\n") }
+            if case .item(let marker, let indent) = block.kind {
+                var label = AttributedString(String(repeating: " ", count: indent) + marker + " ")
+                label.foregroundColor = .secondary
+                result += label
             }
+            for span in block.spans { result += run(span, in: block, commands: commands) }
         }
         return result
+    }
+
+    private static func run(_ span: PromptMarkdown.Span, in block: PromptMarkdown.Block, commands: KnownCommands) -> AttributedString {
+        var run = AttributedString(span.text)
+        var font: Font?
+        if block.quoteDepth > 0 { run.foregroundColor = .secondary }
+        if case .code = block.kind { font = TranscriptType.code }
+        switch span.kind {
+        case .text: break
+        case .code:
+            font = .body.monospaced()
+            run.foregroundColor = .primary
+            run.backgroundColor = .primary.opacity(ChipRects.opacity)
+        case .token:
+            font = chipFont
+            run.foregroundColor = chipForeground
+            run.backgroundColor = chipBackground
+        case .command(let mark):
+            if commands.contains(mark) { run.foregroundColor = .accentColor }
+        }
+        if !span.style.isDisjoint(with: [.strong, .heading]) { font = (font ?? .body).bold() }
+        if span.style.contains(.emphasis) { font = (font ?? .body).italic() }
+        if let font { run.font = font }
+        if span.style.contains(.strike) { run.strikethroughStyle = .single }
+        return run
     }
 }

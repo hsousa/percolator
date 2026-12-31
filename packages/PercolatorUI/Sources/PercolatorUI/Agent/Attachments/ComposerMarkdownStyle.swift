@@ -34,14 +34,33 @@ enum ComposerMarkdownStyle {
         var contentStart: Int
     }
 
+    /// A fenced code block: `range` = its lines, fences and breaks included; `content` = the code lines between them, with
+    /// their breaks; `language` = the info string's first word.
+    struct CodeBlock: Equatable, Sendable {
+        var range: Range<Int>
+        var content: Range<Int>
+        var language: String?
+    }
+
+    struct Scan: Sendable {
+        var runs: [Run] = []
+        var paragraphs: [Paragraph] = []
+        /// Inline code spans, backticks included (what the field draws a chip behind); never fenced code.
+        var codeSpans: [Range<Int>] = []
+        var codeBlocks: [CodeBlock] = []
+
+        /// Where no command is read (`CommandMention.all`).
+        var code: [Range<Int>] { codeSpans + codeBlocks.map(\.range) }
+    }
+
     static func runs(in text: String) -> [Run] { scan(text).runs }
 
     static func paragraphs(in text: String) -> [Paragraph] { scan(text).paragraphs }
 
-    static func scan(_ text: String) -> (runs: [Run], paragraphs: [Paragraph]) {
+    static func scan(_ text: String) -> Scan {
         let units = Array(text.utf16)
         var styles = [Style](repeating: [], count: units.count)
-        var paragraphs: [Paragraph] = []
+        var scan = Scan()
         var fence: Fence?
         var start = 0
         while start < units.count {
@@ -49,19 +68,18 @@ enum ComposerMarkdownStyle {
             while end < units.count, units[end] != lineFeed, units[end] != carriageReturn { end += 1 }
             var next = end
             if next < units.count { next += units[next] == carriageReturn && next + 1 < units.count && units[next + 1] == lineFeed ? 2 : 1 }
-            if let paragraph = styleLine(start..<end, through: next, units, &styles, fence: &fence) { paragraphs.append(paragraph) }
+            styleLine(start..<end, through: next, units, &styles, fence: &fence, into: &scan)
             start = next
         }
         for index in units.indices where units[index] == chip { styles[index] = [] }
-        var runs: [Run] = []
         for index in units.indices where !styles[index].isEmpty {
-            if let last = runs.last, last.range.upperBound == index, last.style == styles[index] {
-                runs[runs.count - 1].range = last.range.lowerBound..<index + 1
+            if let last = scan.runs.last, last.range.upperBound == index, last.style == styles[index] {
+                scan.runs[scan.runs.count - 1].range = last.range.lowerBound..<index + 1
             } else {
-                runs.append(Run(range: index..<index + 1, style: styles[index]))
+                scan.runs.append(Run(range: index..<index + 1, style: styles[index]))
             }
         }
-        return (runs, paragraphs)
+        return scan
     }
 
     // MARK: Blocks
@@ -71,9 +89,10 @@ enum ComposerMarkdownStyle {
         let length: Int
     }
 
-    /// `line` excludes its break; `through` is where the next line starts (code blocks style their breaks too). Returns the
-    /// line's paragraph when it is a quote or list item.
-    private static func styleLine(_ line: Range<Int>, through next: Int, _ units: [UInt16], _ styles: inout [Style], fence: inout Fence?) -> Paragraph? {
+    /// `line` excludes its break; `through` is where the next line starts (code blocks style their breaks too). `scan` gets the
+    /// line's paragraph when it is a quote or list item, its code spans and the code block it opens, extends or closes.
+    private static func styleLine(_ line: Range<Int>, through next: Int, _ units: [UInt16], _ styles: inout [Style], fence: inout Fence?,
+                                  into scan: inout Scan) {
         let end = line.upperBound
         var index = skipIndent(from: line.lowerBound, to: end, units)
         if let open = fence {
@@ -84,8 +103,10 @@ enum ComposerMarkdownStyle {
                 fence = nil
             } else {
                 add(.code, line.lowerBound..<next, &styles)
+                scan.codeBlocks[scan.codeBlocks.count - 1].content = scan.codeBlocks[scan.codeBlocks.count - 1].content.lowerBound..<next
             }
-            return nil
+            scan.codeBlocks[scan.codeBlocks.count - 1].range = scan.codeBlocks[scan.codeBlocks.count - 1].range.lowerBound..<next
+            return
         }
         if index < end, units[index] == backtick || units[index] == tilde {
             let unit = units[index]
@@ -94,7 +115,10 @@ enum ComposerMarkdownStyle {
                 fence = Fence(unit: unit, length: length)
                 add(.code, line.lowerBound..<next, &styles)
                 add(.syntax, index..<index + length, &styles)
-                return nil
+                let language = units[(index + length)..<end].split(whereSeparator: isWhitespace).first
+                scan.codeBlocks.append(CodeBlock(range: line.lowerBound..<next, content: next..<next,
+                                                 language: language.map { String(decoding: $0, as: UTF16.self) }))
+                return
             }
         }
         var lineStyle: Style = []
@@ -124,8 +148,8 @@ enum ComposerMarkdownStyle {
             paragraph = Paragraph(range: line.lowerBound..<next, quoteDepth: quoteDepth, listItem: true, contentStart: index + 1)
         }
         if !lineStyle.isEmpty { add(lineStyle, styledFrom..<end, &styles) }
-        styleInline(index..<end, units, &styles)
-        return paragraph
+        styleInline(index..<end, units, &styles, codeSpans: &scan.codeSpans)
+        if let paragraph { scan.paragraphs.append(paragraph) }
     }
 
     /// `-`/`*`/`+` or 1-9 digits then `.`/`)`, followed by whitespace or the line end.
@@ -151,11 +175,14 @@ enum ComposerMarkdownStyle {
     private struct Delimiter {
         let unit: UInt16
         let start: Int
+        /// The whole run's, and whether it could also close (CommonMark's rule of three).
+        let length: Int
+        let canClose: Bool
         /// Unmatched characters, the run's first ones (matches take the innermost, the run's end).
         var remaining: Int
     }
 
-    private static func styleInline(_ range: Range<Int>, _ units: [UInt16], _ styles: inout [Style]) {
+    private static func styleInline(_ range: Range<Int>, _ units: [UInt16], _ styles: inout [Style], codeSpans: inout [Range<Int>]) {
         var openers: [Delimiter] = []
         var index = range.lowerBound
         let end = range.upperBound
@@ -171,6 +198,7 @@ enum ComposerMarkdownStyle {
                     add([.code, .syntax], index..<index + length, &styles)
                     add(.code, index + length..<close, &styles)
                     add([.code, .syntax], close..<close + length, &styles)
+                    codeSpans.append(index..<close + length)
                     index = close + length
                 } else {
                     index += length
@@ -186,20 +214,29 @@ enum ComposerMarkdownStyle {
             if unit == tilde, length != 2 { continue }
             let before = index > range.lowerBound ? units[index - 1] : nil
             let after = index + length < end ? units[index + length] : nil
-            let leftFlanking = after.map { !isWhitespace($0) } ?? false
-            let rightFlanking = before.map { !isWhitespace($0) } ?? false
+            let spaceBefore = before.map(isWhitespace) ?? true, spaceAfter = after.map(isWhitespace) ?? true
+            let markBefore = before.map(isASCIIPunctuation) ?? false, markAfter = after.map(isASCIIPunctuation) ?? false
+            let leftFlanking = !spaceAfter && (!markAfter || spaceBefore || markBefore)
+            let rightFlanking = !spaceBefore && (!markBefore || spaceAfter || markAfter)
             var canOpen = leftFlanking
             var canClose = rightFlanking
             if unit == underscore {
                 canOpen = leftFlanking && !(before.map(isWordCharacter) ?? false)
                 canClose = rightFlanking && !(after.map(isWordCharacter) ?? false)
             }
+            // A glob's stars (`src/*/a`, `*.swift`) are text: the sent bubble drops delimiters, which would change the path.
+            if unit == asterisk {
+                if before == slash { continue }
+                if length == 1, after == period { canOpen = false }
+            }
             var remaining = length
             var closeStart = index
             if canClose {
                 var opener = openers.count - 1
                 while opener >= 0, remaining > 0 {
-                    guard openers[opener].unit == unit else {
+                    let sum = openers[opener].length + length
+                    let isTorn = unit != tilde && (openers[opener].canClose || canOpen) && sum.isMultiple(of: 3) && !length.isMultiple(of: 3)
+                    guard openers[opener].unit == unit, !isTorn else {
                         opener -= 1
                         continue
                     }
@@ -219,7 +256,7 @@ enum ComposerMarkdownStyle {
                     }
                 }
             }
-            if remaining > 0, canOpen { openers.append(Delimiter(unit: unit, start: closeStart, remaining: remaining)) }
+            if remaining > 0, canOpen { openers.append(Delimiter(unit: unit, start: closeStart, length: length, canClose: canClose, remaining: remaining)) }
         }
     }
 
@@ -279,6 +316,7 @@ enum ComposerMarkdownStyle {
     private static let hash: UInt16 = 0x23
     private static let hyphen: UInt16 = 0x2D
     private static let plus: UInt16 = 0x2B
+    private static let slash: UInt16 = 0x2F
     private static let period: UInt16 = 0x2E
     private static let closeParen: UInt16 = 0x29
     private static let chip: UInt16 = 0xFFFC

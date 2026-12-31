@@ -14,6 +14,11 @@ final class ComposerUITextView: UITextView {
     var chipStyles: [Int: ComposerChipStyle] = [:] {
         didSet { if chipStyles != oldValue { restyleChips(force: false) } }
     }
+    /// The commands tinted as they are typed (#1712). Changing them recolours the text.
+    var commands = KnownCommands() {
+        didSet { if commands != oldValue { restyleMarkdown() } }
+    }
+    private let textFragments = ComposerTextFragments()
     /// ↑ ↓ Tab Esc Return from a hardware keyboard, bare, outside a composition: `true` = handled.
     var onKey: ((ComposerKey) -> Bool)?
     /// A hardware Return the `onKey` didn't take.
@@ -65,6 +70,7 @@ final class ComposerUITextView: UITextView {
         typingAttributes = Self.baseAttributes
         textContainerInset = UIEdgeInsets(top: ComposerMetrics.fieldVerticalInset, left: 0, bottom: ComposerMetrics.fieldVerticalInset, right: 0)
         textContainer.lineFragmentPadding = Self.lineFragmentPadding
+        textLayoutManager?.delegate = textFragments
         isScrollEnabled = false
         // Prompts hold code and paths: no curly quotes or em dashes typed for them.
         smartQuotesType = .no
@@ -333,7 +339,7 @@ final class ComposerUITextView: UITextView {
     private func restyleMarkdown() {
         guard !isComposing else { return }
         defer { typingAttributes = Self.baseAttributes }
-        ComposerMarkdownRestyle.apply(to: textStorage, body: Self.bodyFont)
+        ComposerMarkdownRestyle.apply(to: textStorage, body: Self.bodyFont, commands: commands)
     }
 
     /// ⌘B ⌘I ⌘E ⇧⌘X, as on the Mac (`ComposerMarkdownEditing.shortcut`).

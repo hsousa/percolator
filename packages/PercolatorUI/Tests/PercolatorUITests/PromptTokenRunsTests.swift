@@ -140,4 +140,24 @@ import Testing
         let text = "[Image #1 [Image #] [image #1] [Image #1 ]"
         #expect(PromptTokenRuns.attributed(text: text, attachments: [Self.attachment(1)]) == nil)
     }
+
+    /// #1712: the SwiftUI bubble formats what the drawn one does.
+    @Test func markdownAndKnownCommandsAreStyled() throws {
+        let text = "/go **b** ~~s~~ *i* `c`\n- x\n> q\n```\ncode\n```"
+        let result = try #require(PromptTokenRuns.attributed(text: text, attachments: nil, commands: KnownCommands(names: ["go"])))
+        #expect(String(result.characters) == "/go b s i c\n• x\nq\ncode")
+        func run(_ word: String) throws -> AttributedString.Runs.Run {
+            let range = try #require(result.range(of: word))
+            return try #require(result[range].runs.first.map { _ in result.runs[range.lowerBound] })
+        }
+        #expect(try run("/go").foregroundColor == .accentColor)
+        #expect(try run("b").font == .body.bold())
+        #expect(try run("s").strikethroughStyle == .single)
+        #expect(try run("i").font == .body.italic())
+        #expect(try run("c").backgroundColor == .primary.opacity(ChipRects.opacity))
+        #expect(try run("q").foregroundColor == .secondary)
+        #expect(try run("code").font == TranscriptType.code)
+        let unknown = try #require(PromptTokenRuns.attributed(text: text, attachments: nil))
+        #expect(unknown.runs.first?.foregroundColor == nil)
+    }
 }

@@ -329,6 +329,14 @@ struct Composer: View {
             project: projectCommands, host: hostCommands)
     }
 
+    /// The composer's own commands it can run now.
+    private var nativeCommands: [String] {
+        SlashCommandRouter.availableNames(hasStatus: hasSettingsCommands, canClear: onClear != nil, sessionCommands: sessionHooks.commands)
+    }
+
+    /// What the field tints as it is typed (#1712).
+    var tintedCommands: KnownCommands { KnownCommands(names: Set(knownCommands), builtIn: Set(nativeCommands)) }
+
     /// The `/command` token under the caret, anywhere in the prompt (`SlashCommands.token`).
     private var slashToken: SlashToken? { SlashCommands.token(in: text, selection: selection) }
 
@@ -338,9 +346,7 @@ struct Composer: View {
         guard !isDisabled, !ComposerNotice.hidesSlashPopover(notice), let token = slashToken else { return nil }
         let rows = SlashPopoverRules.rows(
             for: token.query, provider: providerID, commands: knownCommands,
-            native: SlashCommandRouter.availableNames(
-                hasStatus: hasSettingsCommands, canClear: onClear != nil,
-                sessionCommands: sessionHooks.commands),
+            native: nativeCommands,
             details: commandDetails, usage: commandUsage.mapValues { $0.score(at: .now) })
         let key = SlashDismissal(text: text, range: token.range)
         return SlashPopoverRules.visible(rows, at: key, dismissed: model.slashDismissed).map { ($0, token) }

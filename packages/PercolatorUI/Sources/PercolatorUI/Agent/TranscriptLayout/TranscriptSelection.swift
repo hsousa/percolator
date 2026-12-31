@@ -79,10 +79,7 @@ extension RowLayout {
         var result: [SelectableText] = []
         var previous: (piece: Int, text: PieceLayout.PlacedText, pieceHasMarker: Bool)?
         for (index, placed) in pieces.enumerated() {
-            var own: [(PieceLayout.PlacedText, ClipSlot?)] = placed.layout.texts
-                .filter { $0.role != .chrome }
-                .sorted { $0.role == .marker && $1.role != .marker }
-                .map { ($0, nil) }
+            var own: [(PieceLayout.PlacedText, ClipSlot?)] = placed.layout.texts.filter { $0.role != .chrome }.map { ($0, nil) }
             for case .clip(let slot) in placed.layout.decorations {
                 own += slot.content.texts.filter { $0.role != .chrome }.map { ($0, slot) }
             }

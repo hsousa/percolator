@@ -19,6 +19,8 @@ struct ComposerTextView: UIViewRepresentable {
     var placeholder: String
     var isDisabled: Bool
     var chipStyles: [Int: ComposerChipStyle]
+    /// The commands tinted in the text (#1712).
+    var commands = KnownCommands()
     var focus: Binding<Bool>
     var maxLines: Int = 6
     var onSubmit: () -> Void
@@ -46,6 +48,7 @@ struct ComposerTextView: UIViewRepresentable {
         field.accessibilityIdentifier = accessibility.id
         field.accessibilityLabel = accessibility.label
         field.chipStyles = chipStyles
+        field.commands = commands
         field.loadModelText(text)
         field.delegate = context.coordinator
         field.onFocusChange = { [weak coordinator = context.coordinator] in coordinator?.focusChanged($0) }
@@ -112,6 +115,7 @@ struct ComposerTextView: UIViewRepresentable {
             field.onSubmit = view.onSubmit
             field.onPasteAttachments = view.onPasteAttachments
             field.chipStyles = view.chipStyles
+            field.commands = view.commands
             updateFocus(view.focus.wrappedValue, field: field)
             let ownerChanged = view.owner !== owner
             owner = view.owner

@@ -49,7 +49,8 @@ struct TranscriptCollection: UIViewRepresentable {
             transcriptFiles: context.environment.transcriptFiles, transcriptLayouts: context.environment.transcriptLayouts,
             catchesUp: context.environment.transcriptCatchesUp, pendingQuestionHost: context.environment.pendingQuestionHost,
             reveal: reveal, foldsTurns: context.environment.transcriptFoldsTurns, fillsView: context.environment.transcriptFillsView, cutTurn: context.environment.transcriptCutTurn,
-            turnStartedAt: context.environment.transcriptTurnStartedAt))
+            turnStartedAt: context.environment.transcriptTurnStartedAt,
+            commands: context.environment.knownCommands))
     }
 
     static func dismantleUIView(_ view: TranscriptCollectionView, coordinator: TranscriptCollectionCoordinator) {
@@ -165,6 +166,8 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         var cutTurn: CutTurn?
         /// When the running turn began (#1668, `transcriptTurnStartedAt`).
         var turnStartedAt: Date?
+        /// The commands prompts tint (#1712, `knownCommands`).
+        var commands = KnownCommands()
     }
 
     let core: TranscriptHostCore
@@ -186,6 +189,7 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         return LandingArchive(row: row) { [weak self] in self?.archiveLanded?() }
     }
     private var taskKeys: [String: String] = [:]
+    private var commands = KnownCommands()
     private var diffOpener: DiffOpener?
     private var messageActionContext = MessageActionContext()
     private var linkPreviewer: LinkPreviewer?
@@ -311,6 +315,7 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         let endsSwitch = switchWatch.firstRows(!input.rows.isEmpty)
         let contextChanged = input.isLoadingOlder != isLoadingOlder || (input.retry == nil) != (retry == nil)
             || (input.openTask == nil) != (openTask == nil) || (input.openLanding == nil) != (openLanding == nil) || input.taskKeys != taskKeys
+            || input.commands != commands
             || (input.archiveLanded == nil) != (archiveLanded == nil)
             || (input.loadToolResults == nil) != (core.loadToolResults == nil)
             || input.diffOpener?.root != diffOpener?.root || input.providerInfo != providerInfo
@@ -321,6 +326,7 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         openLanding = input.openLanding
         archiveLanded = input.archiveLanded
         taskKeys = input.taskKeys
+        commands = input.commands
         diffOpener = input.diffOpener
         providerInfo = input.providerInfo
         transcriptAttachments = input.transcriptAttachments
@@ -520,6 +526,7 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         cell.openLanding = openLanding == nil ? nil : { [weak self] landing in self?.openLanding?(landing) }
         cell.archiveLanding = landingArchive
         cell.taskKeys = taskKeys
+        cell.commands = commands
         cell.loadOutput = core.loadToolResults == nil ? nil : { [weak self] tool in self?.core.loadToolResults?([tool], true) }
         cell.openDiff = diffOpener == nil ? nil : { [weak self] path in self?.diffOpener?.open(path) }
         cell.pasteboard = messageActionContext.pasteboard

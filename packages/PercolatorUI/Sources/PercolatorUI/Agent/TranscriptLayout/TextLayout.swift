@@ -86,6 +86,7 @@ final class TextLayout: @unchecked Sendable {
                 count = window.suggestLineBreak(at: start, width: width)
             }
             count = Self.keepingChipPadding(text, start: start, count: count)
+            count = Self.keepingCommand(string, start: start, count: count)
             var ctLine = CTTypesetterCreateLine(window.typesetter, CFRange(location: start - window.base, length: count))
             // A line's run ranges start at its typesetter's base; a truncated line is typeset from its own string.
             var runBase = window.base
@@ -196,6 +197,16 @@ final class TextLayout: @unchecked Sendable {
         guard end < text.length, count > 1, text.character(at: end - 1) == chipPadUnit else { return count }
         let next = text.character(at: end)
         return next == 0x20 || next == 0x0A ? count : count - 1
+    }
+
+    /// `count` unless it ends the line inside a prompt's `/command` (CoreText breaks after a `/`): then the command wraps
+    /// whole. One wider than the line breaks where it must.
+    private static func keepingCommand(_ string: NSAttributedString, start: Int, count: Int) -> Int {
+        let end = start + count
+        var command = NSRange()
+        guard end < string.length, string.attribute(.transcriptCommand, at: end, effectiveRange: &command) != nil,
+              command.location > start, command.location < end else { return count }
+        return command.location - start
     }
 
     private static func isBreakSpace(_ unit: unichar) -> Bool { unit == 0x20 || unit == 0x0A }

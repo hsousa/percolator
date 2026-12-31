@@ -13,6 +13,11 @@ final class ComposerNSTextView: NSTextView {
     var chipStyles: [Int: ComposerChipStyle] = [:] {
         didSet { if chipStyles != oldValue { restyleChips() } }
     }
+    /// The commands tinted as they are typed (#1712). Changing them recolours the text.
+    var commands = KnownCommands() {
+        didSet { if commands != oldValue { restyleMarkdown() } }
+    }
+    private let textFragments = ComposerTextFragments()
     private var isCanonicalizing = false
     /// Where the edits since the last canonicalizing check landed (the storage after them), so a keystroke in a line with
     /// nothing to convert skips the whole-text scan.
@@ -89,6 +94,7 @@ final class ComposerNSTextView: NSTextView {
         field.typingAttributes = baseAttributes
         field.textContainerInset = NSSize(width: 0, height: verticalInset)
         field.textContainer?.lineFragmentPadding = lineFragmentPadding
+        field.textLayoutManager?.delegate = field.textFragments
         field.fieldAccessibility = .composer
         // No Writing Tools affordance bubble at the field's trailing edge: it covers the composer's `+`.
         field.writingToolsBehavior = .none

@@ -135,6 +135,7 @@ struct PieceLayout: Sendable {
         let role: Role
     }
 
+    /// In reading order: what selects, copies and reads aloud (a list marker right before its item's text).
     let texts: [PlacedText]
     /// A quote's bar, piece-relative; nil: not quoted.
     let quoteBar: CGRect?

@@ -56,6 +56,10 @@ final class TranscriptDrawnCell: NSView {
     var taskKeys: [String: String] = [:] {
         didSet { if taskKeys != oldValue { placeSubviews() } }
     }
+    /// The commands a prompt tints (`TranscriptTable.Input.commands`).
+    var commands = KnownCommands() {
+        didSet { if commands != oldValue { needsDisplay = true } }
+    }
     /// Resends the last prompt (an exit row's Retry); nil: no Retry shows.
     var retry: (() -> Void)? {
         didSet { placeSubviews() }
@@ -928,7 +932,8 @@ final class TranscriptDrawnCell: NSView {
         let thumbnails = self.thumbnails
         return TranscriptRowPainter.Row(
             layout: rowLayout, width: Double(bounds.width), expansion: shownExpansion, highlights: selectionHighlights,
-            selectionEmphasized: selectionEmphasized, thumbnail: { thumbnails[$0 ?? ""] }, leavesParts: stretch != nil)
+            selectionEmphasized: selectionEmphasized, thumbnail: { thumbnails[$0 ?? ""] }, leavesParts: stretch != nil,
+            commands: commands)
     }
 
     /// The activity row's time in its slot (secondary, monospaced digits), as of now.

@@ -171,4 +171,30 @@ import Testing
             Piece("*", [.emphasis, .syntax]), Piece("b", .emphasis), Piece("*", [.emphasis, .syntax]),
         ])
     }
+
+    // MARK: Code ranges (#1712)
+
+    private func strings(_ ranges: [Range<Int>], in text: String) -> [String] {
+        ranges.map { (text as NSString).substring(with: NSRange(location: $0.lowerBound, length: $0.count)) }
+    }
+
+    @Test func inlineCodeSpansAreReportedWithTheirBackticks() {
+        let text = "a `b` ``c ` d``\n> `q`\n`open\n```\n`x`\n```"
+        let scan = ComposerMarkdownStyle.scan(text)
+        #expect(strings(scan.codeSpans, in: text) == ["`b`", "``c ` d``", "`q`"], "never a fence's content, nor an unclosed span")
+    }
+
+    @Test func fencedBlocksReportTheirCodeAndLanguage() {
+        let text = "a\n```swift title\nlet a\n\n```\nb\n~~~\nopen"
+        let blocks = ComposerMarkdownStyle.scan(text).codeBlocks
+        #expect(strings(blocks.map(\.range), in: text) == ["```swift title\nlet a\n\n```\n", "~~~\nopen"])
+        #expect(strings(blocks.map(\.content), in: text) == ["let a\n\n", "open"])
+        #expect(blocks.map(\.language) == ["swift", nil])
+    }
+
+    @Test func aFenceWithNothingAfterItIsAnEmptyBlock() {
+        let blocks = ComposerMarkdownStyle.scan("```").codeBlocks
+        #expect(blocks == [.init(range: 0..<3, content: 3..<3, language: nil)])
+        #expect(ComposerMarkdownStyle.scan("```\n```").codeBlocks == [.init(range: 0..<7, content: 4..<4, language: nil)])
+    }
 }

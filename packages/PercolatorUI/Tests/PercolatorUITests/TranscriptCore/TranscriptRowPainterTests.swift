@@ -150,5 +150,53 @@ import Testing
         #expect(row.highlights.isEmpty && !row.selectionEmphasized)
         #expect(row.thumbnail("/tmp/a.png") == nil)
     }
+
+    // MARK: Prompts (#1712)
+
+    private static func prompt(_ text: String) -> RowLayout {
+        layout(.prompt(UserMessage(id: "p", text: text, parentToolUseID: nil)))
+    }
+
+    /// How many pixels are plainly coloured (a tint; label greys are not).
+    private static func colouredPixels(_ data: Data) -> Int {
+        stride(from: 0, to: data.count, by: 4).count { index in
+            let rgb = data[index ..< index + 3]
+            return Int(rgb.max() ?? 0) - Int(rgb.min() ?? 0) > 60
+        }
+    }
+
+    /// The commands known when drawn decide the tint: a changed list redraws the cell, the layout stays.
+    @Test func aPromptsKnownCommandIsTinted() throws {
+        let cell = Self.cell(Self.prompt("run /ptr:done and /nope"), open: false)
+        let window = TestWindow(width: Self.width, height: 200)
+        defer { window.close() }
+        window.contentView?.addSubview(cell)
+        #expect(Self.colouredPixels(try Self.cellPixels(cell)) == 0)
+        cell.needsDisplay = false
+        cell.commands = KnownCommands(names: ["ptr:done"])
+        #expect(cell.needsDisplay)
+        #expect(Self.colouredPixels(try Self.cellPixels(cell)) > 0)
+        cell.commands = KnownCommands(names: ["other"])
+        #expect(Self.colouredPixels(try Self.cellPixels(cell)) == 0)
+    }
+
+    /// A clamped prompt's code box fades out with its text instead of ending in a hard edge.
+    @Test func aClampedPromptsCodeBoxFades() throws {
+        let layout = Self.prompt("```\n" + (1 ... 40).map { "line \($0)" }.joined(separator: "\n") + "\n```")
+        let cell = Self.cell(layout, open: false)
+        let pixels = try Self.cellPixels(cell)
+        let placed = try #require(layout.pieces.first { $0.clipHeight != nil })
+        let box = try #require(placed.layout.decorations.compactMap { if case .fill(let rect, _, .code) = $0 { rect } else { nil } }.first)
+        let pixelsWide = Int(cell.bounds.width * Self.scale)
+        // Right of the code, inside the box: only the box over the bubble.
+        let x = TranscriptRowPainter.contentX(width: Self.width) + placed.origin.x + box.maxX - 4
+        func colour(_ y: Double) -> [UInt8] {
+            let at = (Int((placed.origin.y + y) * Self.scale) * pixelsWide + Int(x * Self.scale)) * 4
+            return Array(pixels[at ..< at + 4])
+        }
+        let bubble = colour(PromptBubbleMetrics.clampHeight + 4)
+        #expect(colour(100) != bubble, "the box draws")
+        #expect(zip(colour(PromptBubbleMetrics.clampHeight - 0.5), bubble).allSatisfy { abs(Int($0) - Int($1)) <= 2 }, "gone at the cut")
+    }
 }
 #endif

@@ -24,6 +24,8 @@ import Foundation
         var thumbnail: (String?) -> TranscriptThumbnail? = { _ in nil }
         /// A divider drag stretches the row's boxes: they are the cell's own (`TranscriptResizeSteps.Parts`).
         var leavesParts = false
+        /// The agent's commands: a prompt's `/command` among them draws in the accent colour (#1712).
+        var commands = KnownCommands()
 
         var geometry: FoldGeometry { FoldGeometry(folds: layout.folds, expansion: expansion) }
         func isShown(_ piece: RowLayout.PlacedPiece) -> Bool {
@@ -149,6 +151,9 @@ import Foundation
                 context.setAlpha(placed.opacity)
                 context.beginTransparencyLayer(auxiliaryInfo: nil)
             }
+            let clampFade = placed.layout.decorations.lazy.compactMap { if case .fade(let rect) = $0 { rect } else { nil } }.first
+            // A clamped prompt's code boxes and quote bars fade with its text.
+            if clampFade != nil { context.beginTransparencyLayer(auxiliaryInfo: nil) }
             let leavesParts = row.leavesParts && TranscriptResizeSteps.reaches(placed, in: layout)
             for decoration in placed.layout.decorations where !leavesParts || !TranscriptResizeSteps.isPart(decoration) {
                 paint(decoration, at: CGPoint(x: pieceX, y: pieceY), row: row, palette: palette, symbols: symbols, in: context)
@@ -159,21 +164,20 @@ import Foundation
                 context.fill(CGRect(x: pieceX + bar.minX, y: pieceY + bar.minY - placed.quoteBarAbove,
                                     width: bar.width, height: bar.height + placed.quoteBarAbove))
             }
-            let fade = placed.layout.decorations.lazy.compactMap { if case .fade(let rect) = $0 { rect } else { nil } }.first
-                ?? cut.map { cut in
-                    let height = min(PromptBubbleMetrics.fadeHeight, cut)
-                    return CGRect(x: 0, y: cut - height, width: row.width, height: height)
-                }
+            let fade = clampFade ?? cut.map { cut in
+                let height = min(PromptBubbleMetrics.fadeHeight, cut)
+                return CGRect(x: 0, y: cut - height, width: row.width, height: height)
+            }
             let band = pieceY..<(pieceY + placed.layout.height)
             let pieceHighlights = row.highlights.filter { band.contains($0.midY) }
             if !pieceHighlights.isEmpty {
                 context.setFillColor(palette(.selection(emphasized: row.selectionEmphasized)))
                 pieceHighlights.forEach { context.fill($0.offsetBy(dx: x, dy: 0)) }
             }
-            if fade != nil { context.beginTransparencyLayer(auxiliaryInfo: nil) }
+            if fade != nil, clampFade == nil { context.beginTransparencyLayer(auxiliaryInfo: nil) }
             for text in placed.layout.texts {
                 drawText(text.layout, at: CGPoint(x: pieceX + text.origin.x, y: pieceY + text.origin.y),
-                         marker: text.role == .marker, dirty: dirty, palette: palette, in: context)
+                         marker: text.role == .marker, dirty: dirty, commands: row.commands, palette: palette, in: context)
             }
             if let fade {
                 fadeOut(fade.offsetBy(dx: pieceX, dy: pieceY), in: context)
@@ -316,10 +320,10 @@ import Foundation
         }
     }
 
-    /// `layout` at `origin`, each run in its role's colour (a marker secondary); only the lines crossing `dirty` (a long
-    /// code block redraws what scrolls in).
+    /// `layout` at `origin`, each run in its role's colour (a marker secondary, a command in `commands` accent); only the
+    /// lines crossing `dirty` (a long code block redraws what scrolls in).
     static func drawText(_ layout: TextLayout, at origin: CGPoint, marker: Bool, dirty: CGRect? = nil,
-                         palette: TranscriptPalette, in context: CGContext) {
+                         commands: KnownCommands = KnownCommands(), palette: TranscriptPalette, in context: CGContext) {
         if !layout.tokens.isEmpty {
             context.setFillColor(palette(.token))
             layout.tokens.forEach { context.fill($0.offsetBy(dx: origin.x, dy: origin.y)) }
@@ -339,7 +343,8 @@ import Foundation
             for case let run as CTRun in CTLineGetGlyphRuns(line.line) as NSArray {
                 let attributes = CTRunGetAttributes(run) as NSDictionary
                 let role = (attributes[NSAttributedString.Key.transcriptRole] as? Int).flatMap(TextRole.init) ?? .primary
-                context.setFillColor(palette(.text(marker ? .secondary : role)))
+                let isCommand = (attributes[NSAttributedString.Key.transcriptCommand] as? CommandMark).map(commands.contains) ?? false
+                context.setFillColor(palette(.text(marker ? .secondary : isCommand ? .link : role)))
                 CTRunDraw(run, context, CFRange(location: 0, length: 0))
             }
         }

@@ -21,6 +21,8 @@ struct ComposerTextView: NSViewRepresentable {
     var placeholder: String
     var isDisabled: Bool
     var chipStyles: [Int: ComposerChipStyle]
+    /// The commands tinted in the text (#1712).
+    var commands = KnownCommands()
     /// A plain `Bool` (not `FocusState`): SwiftUI refuses a `FocusState` value no `.focused` view takes, and `.focused` on
     /// this view hung the main thread (SwiftUI's focus vs the text view's first responder).
     var focus: Binding<Bool>
@@ -51,6 +53,7 @@ struct ComposerTextView: NSViewRepresentable {
         let (scroll, field) = ComposerNSTextView.makeScrollable()
         field.fieldAccessibility = accessibility
         field.chipStyles = chipStyles
+        field.commands = commands
         field.loadModelText(text)
         field.delegate = context.coordinator
         field.onFocusChange = { [weak coordinator = context.coordinator] in coordinator?.focusChanged($0) }
@@ -124,6 +127,7 @@ struct ComposerTextView: NSViewRepresentable {
             field.onKey = view.onKey
             field.onSubmit = view.onSubmit
             field.chipStyles = view.chipStyles
+            field.commands = view.commands
             updateFocus(view.focus.wrappedValue, field: field)
             // A binding other than the last synced text is SwiftUI's request (Send's clear, a slash pick): it wins over a
             // composition, which is dropped (else its end would write the old text back). A stale one waits for it.

@@ -44,6 +44,7 @@ Radii, opacities and hit targets never scale: radii are base tokens panels share
 ## Prompt bubble
 
 - Shape: `PromptBubbleMetrics`. States: sent, sending (dimmed), queued, paused, delivered (dimmed + caption), read mid-turn.
+- Formatted (#1712): the Markdown the composer styled, inline code as the replies' chip, fenced code in a content block without its header, known commands in the accent colour; key `prompt.formatted`.
 - Notes card (#1645, ADR 0069): a message with `UserMessage.notes` / `QueuedPrompt.notes` shows the pure `PromptNotesCard` in the
   bubble, never its prompt text. Drawn by `PromptNotesLayout`, SwiftUI twin `PromptNotesCardView`. Anatomy: message (prose, clamped
   like a prompt), then per run of notes on one page its address (metadata, secondary, one line, plain text: the page chose it) over

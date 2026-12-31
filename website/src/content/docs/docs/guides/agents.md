@@ -63,7 +63,7 @@ Agents can plan new sessions of their own, or more agents in their own session. 
 
 The message box at the bottom of the agent tab is the composer.
 
-- **Send.** Return sends. Shift-Return adds a line. Typed Markdown is styled as you write.
+- **Send.** Return sends. Shift-Return adds a line. Typed Markdown is styled as you write, and the message keeps that formatting once sent. Slash commands the agent knows are tinted.
 - **Send while it works.** A message you send while the agent is working goes into the current turn, without interrupting it. It shows "Delivered" until the agent reads it. Claude can answer it at once with a quick reply, which appears under your message. To take the message back, point at it and choose Edit or Cancel before the agent reads it (touch and hold it on iPhone and iPad).
 - **Queue.** To send a message after the turn instead, press Option-Return. You can also right-click Send and choose "Send after this turn" (touch and hold Send on iPhone and iPad). Slash commands always wait for the turn to end, and so does every message if the agent's version cannot take messages while it works. On a waiting message, Send now sends it into the turn, and Interrupt and send stops the turn first. If the agent cannot take messages, Send now interrupts.
 - **Interrupt.** Press Esc to stop the current turn.

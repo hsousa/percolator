@@ -143,6 +143,110 @@ import Testing
         #expect(stand.field.modelText == "*a*\u{3042}")
         #expect(!traits(at: 3, in: stand).contains(.italic))
     }
+
+    // MARK: Code chips and commands (#1712)
+
+    private func isCode(at offset: Int, in stand: ComposerFieldStand) -> Bool {
+        stand.field.textStorage?.attribute(.composerCodeSpan, at: offset, effectiveRange: nil) != nil
+    }
+
+    private func fragments(_ stand: ComposerFieldStand) throws -> [ComposerTextFragment] {
+        let manager = try #require(stand.field.textLayoutManager)
+        manager.ensureLayout(for: manager.documentRange)
+        var found: [ComposerTextFragment] = []
+        manager.enumerateTextLayoutFragments(from: nil, options: [.ensuresLayout]) { fragment in
+            if let fragment = fragment as? ComposerTextFragment { found.append(fragment) }
+            return true
+        }
+        return found
+    }
+
+    @Test func inlineCodeGetsAChipAndFencedCodeNone() throws {
+        let stand = ComposerFieldStand()
+        defer { stand.close() }
+        type("a `b` c\n```\n`x`\n```", into: stand)
+        #expect((0 ..< 19).filter { isCode(at: $0, in: stand) } == [2, 3, 4])
+        let chips = try fragments(stand).map(\.codeChips)
+        #expect(chips.map(\.count) == [1, 0, 0, 0])
+        // Behind exactly the span, where TextKit puts its characters.
+        let manager = try #require(stand.field.textLayoutManager)
+        let start = try #require(manager.location(manager.documentRange.location, offsetBy: 2))
+        let end = try #require(manager.location(start, offsetBy: 3))
+        var segment = CGRect.null
+        manager.enumerateTextSegments(in: try #require(NSTextRange(location: start, end: end)), type: .standard) { _, rect, _, _ in
+            segment = segment.union(rect)
+            return true
+        }
+        let first = try #require(try fragments(stand).first)
+        let chip = try #require(chips.first?.first).offsetBy(dx: first.layoutFragmentFrame.minX, dy: first.layoutFragmentFrame.minY)
+        #expect(abs(chip.minX - segment.minX) < 0.5 && abs(chip.maxX - segment.maxX) < 0.5, "\(chip) \(segment)")
+        #expect(chip.midY > segment.minY && chip.midY < segment.maxY)
+    }
+
+    @Test func theChipIsDrawnBehindTheCode() throws {
+        let stand = ComposerFieldStand("a `b` c")
+        defer { stand.close() }
+        let fragment = try #require(try fragments(stand).first), chip = try #require(fragment.codeChips.first)
+        #expect(fragment.renderingSurfaceBounds.contains(chip))
+        let context = try #require(CGContext(data: nil, width: 100, height: 40, bitsPerComponent: 8, bytesPerRow: 400,
+                                             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.translateBy(x: 0, y: 40)
+        context.scaleBy(x: 1, y: -1)
+        fragment.draw(at: CGPoint(x: 0, y: 10), in: context)
+        let data = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+        func alpha(_ x: Double, _ y: Double) -> UInt8 { data[Int(y + 10) * 400 + Int(x) * 4 + 3] }
+        // Under the baseline, where these letters draw nothing.
+        #expect(alpha(chip.midX, chip.maxY - 2) > 0)
+        #expect(alpha(chip.maxX + 3, chip.maxY - 2) == 0)
+    }
+
+    @Test func wrappedCodeHasAChipPerLine() throws {
+        let stand = ComposerFieldStand()
+        defer { stand.close() }
+        type("`" + String(repeating: "word ", count: 30) + "x`", into: stand)
+        let fragment = try #require(try fragments(stand).first)
+        #expect(fragment.textLineFragments.count > 1)
+        #expect(fragment.codeChips.count == fragment.textLineFragments.count)
+    }
+
+    @Test func aChipGoesWithItsBackticks() {
+        let stand = ComposerFieldStand()
+        defer { stand.close() }
+        type("`b`", into: stand)
+        #expect(isCode(at: 1, in: stand))
+        stand.field.setSelectedRange(NSRange(location: 2, length: 1))
+        type("", into: stand)
+        #expect(stand.field.modelText == "`b" && !isCode(at: 1, in: stand))
+    }
+
+    @Test func aKnownCommandIsTintedWhereItIsOne() {
+        let stand = ComposerFieldStand()
+        defer { stand.close() }
+        stand.field.commands = KnownCommands(names: ["ptr:done"], builtIn: ["model"])
+        type("/model then /ptr:done, /model `/ptr:done`", into: stand)
+        #expect(colour(at: 0, in: stand) == .controlAccentColor && colour(at: 5, in: stand) == .controlAccentColor)
+        #expect(colour(at: 6, in: stand) == .labelColor)
+        #expect(colour(at: 12, in: stand) == .controlAccentColor && colour(at: 20, in: stand) == .controlAccentColor)
+        #expect(colour(at: 21, in: stand) == .labelColor)
+        #expect(colour(at: 23, in: stand) == .labelColor, "the composer's own only at the start")
+        #expect(colour(at: 32, in: stand) == .labelColor, "code")
+        #expect(stand.field.modelText == "/model then /ptr:done, /model `/ptr:done`")
+    }
+
+    /// The commands arrive after the text (the agent reports them once it runs), and a new agent's replace them.
+    @Test func changingTheCommandsRecoloursTheText() {
+        let stand = ComposerFieldStand("**/a**")
+        defer { stand.close() }
+        #expect(colour(at: 2, in: stand) == .labelColor)
+        stand.field.commands = KnownCommands(names: ["a"])
+        #expect(colour(at: 2, in: stand) == .controlAccentColor && traits(at: 2, in: stand).contains(.bold))
+        let restyles = stand.field.markdownRestyles
+        stand.field.commands = KnownCommands(names: ["a", "b"])
+        #expect(stand.field.markdownRestyles == restyles, "already drawn right")
+        stand.field.commands = KnownCommands()
+        #expect(colour(at: 2, in: stand) == .labelColor)
+        #expect(!stand.undo.canUndo)
+    }
 }
 /// Formatting shortcuts, Shift-Return list continuation, Tab/Shift-Tab nesting in the field (#129).
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct ComposerMarkdownKeyTests {

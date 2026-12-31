@@ -56,7 +56,8 @@ struct TranscriptTable: NSViewRepresentable {
             catchesUp: context.environment.transcriptCatchesUp,
             pendingQuestionHost: context.environment.pendingQuestionHost, reveal: reveal,
             foldsTurns: context.environment.transcriptFoldsTurns, fillsView: context.environment.transcriptFillsView, cutTurn: context.environment.transcriptCutTurn,
-            turnStartedAt: context.environment.transcriptTurnStartedAt
+            turnStartedAt: context.environment.transcriptTurnStartedAt,
+            commands: context.environment.knownCommands
         ))
     }
 
@@ -117,6 +118,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         var cutTurn: CutTurn?
         /// When the running turn began (#1668, `transcriptTurnStartedAt`).
         var turnStartedAt: Date?
+        /// The commands prompts tint (#1712, `knownCommands`).
+        var commands = KnownCommands()
     }
 
     typealias Counters = TranscriptHostCore.Counters
@@ -144,6 +147,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         return LandingArchive(row: row) { [weak self] in self?.archiveLanded?() }
     }
     private(set) var taskKeys: [String: String] = [:]
+    private(set) var commands = KnownCommands()
     private(set) var diffOpener: DiffOpener?
     private(set) var messageActionContext = MessageActionContext()
     private(set) var providerInfo: ProviderInfo?
@@ -297,6 +301,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
         let contextChanged = input.isLoadingOlder != isLoadingOlder || (input.retry == nil) != (retry == nil)
             || (input.openTask == nil) != (openTask == nil) || (input.openLanding == nil) != (openLanding == nil) || input.taskKeys != taskKeys
+            || input.commands != commands
             || (input.archiveLanded == nil) != (archiveLanded == nil)
             || (input.loadToolResults == nil) != (core.loadToolResults == nil)
             || input.diffOpener?.root != diffOpener?.root
@@ -312,6 +317,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         openLanding = input.openLanding
         archiveLanded = input.archiveLanded
         taskKeys = input.taskKeys
+        commands = input.commands
         diffOpener = input.diffOpener
         providerInfo = input.providerInfo
         if input.linkPreviewer !== linkPreviewer { linkPreviewer?.hover.hover(nil, by: self) }  // its bubble: not ours now

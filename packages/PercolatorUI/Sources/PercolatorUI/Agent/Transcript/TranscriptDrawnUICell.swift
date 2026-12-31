@@ -39,6 +39,10 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
     /// Fetches a call's left-out output again (#1704); nil: no Retry on such a step.
     var loadOutput: ((String) -> Void)?
     var taskKeys: [String: String] = [:]
+    /// The commands a prompt tints (`TranscriptCollectionCoordinator.Input.commands`).
+    var commands = KnownCommands() {
+        didSet { if commands != oldValue { canvas.setNeedsDisplay() } }
+    }
     var retry: (() -> Void)?
     var attachments: TranscriptAttachments?
     /// Reduce Motion (the host's): no fade-in, a still spinner, streamed text at once.
@@ -606,7 +610,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         guard let rowLayout else { return nil }
         let thumbnails = self.thumbnails
         return TranscriptRowPainter.Row(layout: rowLayout, width: Double(bounds.width), expansion: shownExpansion,
-                                        thumbnail: { thumbnails[$0 ?? ""] })
+                                        thumbnail: { thumbnails[$0 ?? ""] }, commands: commands)
     }
 
     fileprivate func draw(_ rect: CGRect, in context: CGContext) {

@@ -418,7 +418,7 @@ enum ProsePieceLayout {
             texts.append(.init(layout: layout, origin: origin, role: .marker))
             height = max(textTop + text.height, origin.y + layout.height)
         }
-        texts.insert(.init(layout: text, origin: CGPoint(x: textX, y: textTop), role: .body), at: 0)
+        texts.append(.init(layout: text, origin: CGPoint(x: textX, y: textTop), role: .body))
         let bar = row.quoteBar.map { CGRect(x: $0 * scale, y: 0, width: AgentMarkdown.quoteBarWidth, height: height) }
         return PieceLayout(texts: texts, quoteBar: bar, height: height)
     }

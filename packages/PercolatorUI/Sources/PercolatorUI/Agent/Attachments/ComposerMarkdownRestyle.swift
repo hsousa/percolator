@@ -6,32 +6,27 @@ import UIKit
 #endif
 
 /// Markdown drawn while typing (#129), for both composer fields (#1075): attributes only (font, colour, strikethrough,
-/// list/quote paragraph indents) from `ComposerMarkdownStyle`, set straight on the storage, so the characters, the model
+/// a mark on inline code that `ComposerTextFragment` draws a chip behind, list/quote paragraph indents) from `ComposerMarkdownStyle`, set straight on the storage, so the characters, the model
 /// text, copy and send stay exactly what was typed and no undo step is added. Stretches already drawn right are left alone.
 @MainActor enum ComposerMarkdownRestyle {
     /// A list item's first line starts this far in; a wrapped line hangs under its text.
     static let listInset: CGFloat = 4
     /// Each `>` level indents a quote line this far.
-    static let quoteInset: CGFloat = 10
+    nonisolated static let quoteInset: CGFloat = 10
 
-    /// Restyles `storage` (display text) in `body`; true when an attribute changed.
-    @discardableResult static func apply(to storage: NSTextStorage, body: PlatformFont) -> Bool {
+    /// Restyles `storage` (display text) in `body`, the `/commands` in `commands` tinted (#1712); true when an attribute
+    /// changed.
+    @discardableResult static func apply(to storage: NSTextStorage, body: PlatformFont, commands: KnownCommands = KnownCommands()) -> Bool {
         let length = storage.length
         guard length > 0 else { return false }
         let scan = ComposerMarkdownStyle.scan(storage.string)
-        var pieces: [(range: NSRange, style: ComposerMarkdownStyle.Style)] = []
-        var cursor = 0
-        for run in scan.runs {
-            if run.range.lowerBound > cursor { pieces.append((NSRange(location: cursor, length: run.range.lowerBound - cursor), [])) }
-            pieces.append((NSRange(location: run.range.lowerBound, length: run.range.count), run.style))
-            cursor = run.range.upperBound
-        }
-        if cursor < length { pieces.append((NSRange(location: cursor, length: length - cursor), [])) }
-        var looks: [UInt8: Look] = [:]
+        let pieces = pieces(scan, length: length, commands: CommandMention.all(in: storage.string, outside: scan.code)
+            .filter { commands.contains($0.mark) }.map(\.range))
+        var looks: [Kind: Look] = [:]
         var changed = false
         for piece in pieces {
-            let look = looks[piece.style.rawValue] ?? Look(piece.style, body: body)
-            looks[piece.style.rawValue] = look
+            let look = looks[piece.kind] ?? Look(piece.kind, body: body)
+            looks[piece.kind] = look
             guard !look.covers(piece.range, in: storage) else { continue }
             if !changed { storage.beginEditing() }
             changed = true
@@ -41,6 +36,11 @@ import UIKit
                 storage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: piece.range)
             } else {
                 storage.removeAttribute(.strikethroughStyle, range: piece.range)
+            }
+            if look.chip {
+                storage.addAttribute(.composerCodeSpan, value: true, range: piece.range)
+            } else {
+                storage.removeAttribute(.composerCodeSpan, range: piece.range)
             }
         }
         var paragraphEnd = 0
@@ -61,6 +61,39 @@ import UIKit
         guard changed else { return false }
         storage.endEditing()
         return true
+    }
+
+    /// What a stretch draws as.
+    fileprivate struct Kind: Hashable {
+        var style: ComposerMarkdownStyle.Style = []
+        var isCodeSpan = false
+        var isCommand = false
+    }
+
+    /// The whole text in stretches of one kind: the scan's runs and what lies between them, cut at the commands.
+    private static func pieces(_ scan: ComposerMarkdownStyle.Scan, length: Int, commands: [Range<Int>]) -> [(range: NSRange, kind: Kind)] {
+        var pieces: [(range: NSRange, kind: Kind)] = []
+        var commands = commands[...], codeSpans = scan.codeSpans[...]
+        func add(_ range: Range<Int>, _ style: ComposerMarkdownStyle.Style) {
+            while let span = codeSpans.first, span.upperBound <= range.lowerBound { codeSpans.removeFirst() }
+            let isCodeSpan = style.contains(.code) && codeSpans.first?.contains(range.lowerBound) == true
+            var start = range.lowerBound
+            while start < range.upperBound {
+                while let command = commands.first, command.upperBound <= start { commands.removeFirst() }
+                let isCommand = commands.first?.contains(start) == true
+                let end = min(range.upperBound, commands.first.map { isCommand ? $0.upperBound : $0.lowerBound } ?? range.upperBound)
+                pieces.append((NSRange(location: start, length: end - start), Kind(style: style, isCodeSpan: isCodeSpan, isCommand: isCommand)))
+                start = end
+            }
+        }
+        var cursor = 0
+        for run in scan.runs {
+            add(cursor..<run.range.lowerBound, [])
+            add(run.range, run.style)
+            cursor = run.range.upperBound
+        }
+        add(cursor..<length, [])
+        return pieces
     }
 
     /// A quote's lines start `quoteInset` in per level, a list item's `listInset` further; wrapped lines hang where the
@@ -95,13 +128,20 @@ import UIKit
     }
 }
 
-/// The attributes one style draws with.
+extension NSAttributedString.Key {
+    /// An inline code span in the composer's field, backticks included (`ComposerTextFragment` draws its chip).
+    static let composerCodeSpan = NSAttributedString.Key("percolator.composer.code")
+}
+
+/// The attributes one kind of stretch draws with.
 @MainActor private struct Look {
     let font: PlatformFont
     let colour: PlatformColor
     let strike: Bool
+    let chip: Bool
 
-    init(_ style: ComposerMarkdownStyle.Style, body: PlatformFont) {
+    init(_ kind: ComposerMarkdownRestyle.Kind, body: PlatformFont) {
+        let style = kind.style
         let bold = !style.isDisjoint(with: [.strong, .heading])
         let italic = style.contains(.emphasis)
         if style.contains(.code) {
@@ -119,11 +159,13 @@ import UIKit
             font = traits.isEmpty ? body : body.fontDescriptor.withSymbolicTraits(traits).map { UIFont(descriptor: $0, size: body.pointSize) } ?? body
             #endif
         }
+        let isDimmed = !style.isDisjoint(with: [.syntax, .listMarker, .quote])
         #if os(macOS)
-        colour = style.isDisjoint(with: [.syntax, .listMarker, .quote]) ? .labelColor : .secondaryLabelColor
+        colour = kind.isCommand ? .controlAccentColor : isDimmed ? .secondaryLabelColor : .labelColor
         #else
-        colour = style.isDisjoint(with: [.syntax, .listMarker, .quote]) ? .label : .secondaryLabel
+        colour = kind.isCommand ? .tintColor : isDimmed ? .secondaryLabel : .label
         #endif
+        chip = kind.isCodeSpan
         strike = style.contains(.strike)
     }
 
@@ -137,5 +179,6 @@ import UIKit
         return uniform(.font) { ($0 as? PlatformFont) == font }
             && uniform(.foregroundColor) { ($0 as? PlatformColor) == colour }
             && uniform(.strikethroughStyle) { strike ? ($0 as? Int) == NSUnderlineStyle.single.rawValue : $0 == nil }
+            && uniform(.composerCodeSpan) { ($0 != nil) == chip }
     }
 }

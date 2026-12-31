@@ -22,6 +22,8 @@ import Foundation
         var selectionEmphasized = false
         /// A file image's thumbnail by path; nil: none yet (drawn as loading).
         var thumbnail: (String?) -> TranscriptThumbnail? = { _ in nil }
+        /// A divider drag stretches the row's boxes: they are the cell's own (`TranscriptResizeSteps.Parts`).
+        var leavesParts = false
 
         var geometry: FoldGeometry { FoldGeometry(folds: layout.folds, expansion: expansion) }
         func isShown(_ piece: RowLayout.PlacedPiece) -> Bool {
@@ -147,7 +149,8 @@ import Foundation
                 context.setAlpha(placed.opacity)
                 context.beginTransparencyLayer(auxiliaryInfo: nil)
             }
-            for decoration in placed.layout.decorations {
+            let leavesParts = row.leavesParts && TranscriptResizeSteps.reaches(placed, in: layout)
+            for decoration in placed.layout.decorations where !leavesParts || !TranscriptResizeSteps.isPart(decoration) {
                 paint(decoration, at: CGPoint(x: pieceX, y: pieceY), row: row, palette: palette, symbols: symbols, in: context)
             }
             if let bar = placed.layout.quoteBar {

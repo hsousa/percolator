@@ -85,7 +85,32 @@
   list 16 to 44, narrow 26 to 56, list with a detail and its images 21 to 49.
 - What is left, by leaving parts out (same runs): the composer's message field (list 47 to ~80, with its detail 48 to 72, narrow 69 to 86),
   the whole agent pane (list 97, with its detail 84, narrow 98, one row 114). No hot spot in our code: window layout, maybe twice a frame.
-- What is left of a list: ~2.7 M a visible row in SwiftUI's and AppKit's own layout of its hosting view, no hot spot. Then a detail's text layout.
+- Since those runs (#1696), same window stepped by a timer without Xcode's runtime checkers (they add ~5 %), beside a real conversation (82 rows, 3-5 in sight),
+  main thread only, M instructions (M cycles) a step, `main` and branch alternated twice, steps of about 4 pt: list 126-134 to 95 (52-57 to 44),
+  with its detail 167 to 116 (63 to 46), narrow 128 to 89 (48 to 33), board 89 to 76 (31 to 27), with a detail 138 to 117 (48 to 43). Whole process: list 162-171
+  to 128, with its detail 211 to 154. Scrolling (`PanelScrollBenchmark`) no slower: 0 to 4 % fewer a row. 120 frames/s leaves about 37 M cycles at 4.4 GHz, before anything the display adds.
+- On a 60 Hz screen (no 120 Hz one attached; load average 5-7, two runs of `main`, three of the branch, partly with the Mac locked), frames/s: list 51-54 to 58-59,
+  with its detail 41-49 to 56-57, the rest at 60. Main thread ms a frame, median: list 11-12 to 8-9, with its detail 14-15 to 10-12, narrow 12-13 to 8-10,
+  board 7-9 to 6-8, with a detail 11-13 to 9-11; 120 allows 8.3.
+- At 120 Hz (load average 4-6, alternated, medians of 3), frames/s: list 55.5 to 62.1, with its detail 40.7 to 55.3, narrow and board 60 before and after, board with
+  a detail 56.3 to 58.2. A frame that misses 8.3 ms waits for the next refresh, so 8.4 to 16.7 ms all give 60: main thread ms, median (slowest 5 %): list
+  12.8 to 10.2 (23.5 to 16.4), with its detail 18.5 to 13.9 (37.2 to 20.0), narrow 15.2 to 11.4, board 10.9 to 9.9, with a detail 13.9 to 13.9 (18.0 to 16.8).
+- Same screen, one run each, leaving out the conversation, or it and the composer, or the whole agent pane, frames/s: list 112, 120, 120; with its detail
+  59, 111, 115; board with a detail 60, 119, 120. So the panels alone nearly hold 120: the conversation costs ~3.5 ms, the composer 1-2.5.
+- A list's slow frames (~4 ms over the median, ~12 with its detail, with the agent pane left out too) come at the same widths on every pass: cause not found.
+  The narrow list and the boards have none.
+- Read cycles (`thread_selfcounts`), not CPU ms: a light step runs at a lower clock and takes as many ms as one twice as heavy.
+- Causes: AppKit's overdraw (40 rows laid out a step for 18 visible: `PanelListOverdraw`, the largest part); a detail's texts wrapping each step
+  (`PanelStepped`); the composer's field invalidating its height in the middle of a layout; a drawn cell's spare Copy buttons making their icon again.
+- Then the conversation, the largest part left (list 56 M a step alone, ~39 M more beside it, most of it drawing the rows in sight): prompts, replies and
+  thoughts now rewrap every 16 pt and between steps their cells only move, a reply's boxes as layers (`transcript-layout.md`, Divider drag steps). Whole process,
+  M instructions a step of about 4 pt, one run each: list 128 to 75 (64 with no conversation), with its detail 154 to 108 (83). Rows drawn a step: 0.8 of the 3-4 in sight.
+  Main thread of the boards: unchanged (76 to 76, with a detail 117 to 119), cause not looked into. A faster drag crosses more steps and saves less.
+- With those steps at 120 Hz, still not 120 (load average 7-12 from other builds, so `main` slower than above; medians of three runs, two of `main`), frames/s: list
+  48 to 58, with its detail 30 to 52, narrow 45 to 59, board 55 to 62, with a detail 38 to 45. Main thread ms, median: 14.9 to 12.3, 24.9 to 15.8, 19.2 to 14.2, 12.8 to 11.4,
+  21.1 to 18.9. Not measured on an idle Mac.
+- `drawsAsynchronously` changes nothing. AppKit sets a table cell's frame itself as its column resizes: a cell that must not redraw needs its own `frame` setter.
+- What is left: the composer (~9 M) and `List`'s own layout (~47 M for 40 empty rows); tool rows and footers still draw every frame.
 
 ### A detail's sections (#1661)
 

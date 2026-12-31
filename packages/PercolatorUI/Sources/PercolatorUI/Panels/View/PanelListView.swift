@@ -117,6 +117,7 @@ struct PanelListView: View {
         .listStyle(.insetGrouped)
         #else
         .listStyle(.inset)
+        .background { PanelListOverdraw() }
         #endif
         // Touch rows take their tap themselves (`PanelRowView.onTap`): iOS doesn't run this primary action on a tap
         // outside edit mode.

@@ -24,6 +24,8 @@ extension TranscriptHostCore {
         /// address); partially: a live resize step asked only rows near the viewport.
         var requestedContext: TranscriptLayoutContext?, requestedPartially = false
         weak var requestedStore: TranscriptLayoutStore?
+        /// The rows' width when the divider drag now on began (`TranscriptResizeSteps`); nil: none is.
+        var dragRest: Double?
     }
 
     /// The store the host asks to lay out: the agent's (looked up per use, made if none), else one of its own.
@@ -45,6 +47,35 @@ extension TranscriptHostCore {
         )
     }
 
+    /// What row `index`'s layout depends on now: `layoutContext`, but a step's width while a divider is dragged and the
+    /// row keeps to a side.
+    func layoutContext(ofItem index: Int) -> TranscriptLayoutContext {
+        guard let step = steppedContext, steps(items[index].id) else { return layoutContext }
+        return step
+    }
+
+    /// The context of the rows that step, while a divider is dragged.
+    private var steppedContext: TranscriptLayoutContext? {
+        guard let rest = layouts.dragRest else { return nil }
+        var context = layoutContext
+        context.width = TranscriptResizeSteps.width(room: context.width, rest: rest)
+        return context
+    }
+
+    private func steps(_ id: String) -> Bool { layouts.drawn[id]?.resizeSide != nil }
+
+    /// A divider drag began: rows step from the width they have.
+    func beginSteps() { layouts.dragRest = width > 0 ? layoutContext.width : nil }
+
+    /// The drag ended: every row takes the column's width again, those out of view too (asked at a step's width while it
+    /// was on). Returns whether rows were stepping.
+    func endSteps() -> Bool {
+        guard layouts.dragRest != nil else { return false }
+        layouts.dragRest = nil
+        layouts.requestedContext = nil
+        return true
+    }
+
     /// Layouts landed but not applied yet.
     var hasPendingLandings: Bool { !layouts.pendingLandings.isEmpty || layouts.landingPassScheduled }
 
@@ -55,7 +86,7 @@ extension TranscriptHostCore {
         // Landed but not applied (a Jump to latest holds it): the row stays as shown, whatever the view asks when (it
         // asks a row's height lazily, as it scrolls into view): the landing pass moves it.
         if layouts.pendingLandings.contains(id) { return .waiting(layouts.drawn[id]) }
-        if let layout = readableLayoutStore?.layout(id: id, version: versions[index], in: layoutContext) { return .drawn(layout) }
+        if let layout = readableLayoutStore?.layout(id: id, version: versions[index], in: layoutContext(ofItem: index)) { return .drawn(layout) }
         return .waiting(layouts.drawn[id])
     }
 
@@ -111,15 +142,31 @@ extension TranscriptHostCore {
     func requestLayouts(_ indices: IndexSet?) {
         if viewport?.hasView == true, width <= 0 { return }
         if indices == nil { noteAllRequested() }
-        let rows: [(TranscriptRow, Int)] = (indices.map(Array.init) ?? Array(items.indices)).compactMap { index in
-            guard index < items.count, case .row(let row) = items[index] else { return nil }
-            return (row, versions[index])
-        }
-        guard !rows.isEmpty else { return }
-        counters.layoutRequests += rows.count        // A landing for an agent the host has left since is not its row's (the ids may be shared).
-        layoutStore.request(rows, in: layoutContext, for: self) { [weak self, epoch = agentEpoch] id in
+        let groups = rowsByContext(indices ?? IndexSet(items.indices))
+        guard groups.contains(where: { !$0.rows.isEmpty }) else { return }
+        counters.layoutRequests += groups.reduce(0) { $0 + $1.rows.count }
+        // A landing for an agent the host has left since is not its row's (the ids may be shared).
+        layoutStore.request(groups, for: self) { [weak self, epoch = agentEpoch] id in
             if let self, self.agentEpoch == epoch { self.layoutLanded(id) }
         }
+    }
+
+    /// The rows of `indices` with their versions, by the context each lays out in: the column's and, during a
+    /// drag, the step's (either may have none: the store keeps both contexts' layouts).
+    private func rowsByContext(_ indices: IndexSet) -> [TranscriptLayoutStore.RowsInContext] {
+        var full: [(TranscriptRow, Int)] = [], stepped: [(TranscriptRow, Int)] = []
+        let column = layoutContext
+        guard let step = steppedContext else {
+            return [(column, indices.compactMap { index in
+                guard index < items.count, case .row(let row) = items[index] else { return nil }
+                return (row, versions[index])
+            })]
+        }
+        for index in indices {
+            guard index < items.count, case .row(let row) = items[index] else { continue }
+            if steps(row.id) { stepped.append((row, versions[index])) } else { full.append((row, versions[index])) }
+        }
+        return step == column ? [(column, full + stepped)] : [(column, full), (step, stepped)]
     }
 
     /// The rows in view lay out at the current context now, in parallel, waiting up to `budget` (a width step:
@@ -131,18 +178,17 @@ extension TranscriptHostCore {
         guard !built.isEmpty else { return }
         // Their cells show them now (the caller notes the heights); a landing an earlier request waited for finds them
         // shown already.
-        viewport.refreshCells(IndexSet(built.compactMap { indexByID[$0] }), turning: false)
+        let shown = IndexSet(built.compactMap { indexByID[$0] })
+        for index in shown {
+            if case .drawn(let layout) = kind(ofItem: index) { layouts.drawn[layout.id] = layout }
+        }
+        viewport.refreshCells(shown, turning: false)
     }
 
     /// `indices`' rows lay out now, in parallel, waiting up to `budget`; returns those done, slower ones land later.
     @discardableResult func layOutNow(_ indices: IndexSet, waiting budget: Duration) -> Set<String> {
         guard width > 0 else { return [] }
-        let rows: [(TranscriptRow, Int)] = indices.compactMap { index in
-            guard index < items.count, case .row(let row) = items[index] else { return nil }
-            return (row, versions[index])
-        }
-        guard !rows.isEmpty else { return [] }
-        let built = layoutStore.layOutNow(rows, in: layoutContext, for: self, budget: budget) { [weak self, epoch = agentEpoch] id in
+        let built = layoutStore.layOutNow(rowsByContext(indices), for: self, budget: budget) { [weak self, epoch = agentEpoch] id in
             if let self, self.agentEpoch == epoch { self.layoutLanded(id) }
         }
         counters.layoutsNow += built.count

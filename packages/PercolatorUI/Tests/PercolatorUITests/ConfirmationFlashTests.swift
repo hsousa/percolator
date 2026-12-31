@@ -53,4 +53,18 @@ import Testing
         #expect(flash.shown == nil)
         #expect(await waitUntil { clock.sleeperCount == 0 })
     }
+
+    /// Drawn cells reset their spare Copy buttons on each placement: one that shows nothing must not redo its icon (#1696).
+    @MainActor @Test func resettingWhatShowsNothingTellsNobody() {
+        let flash = ConfirmationFlash(clock: ManualClock(), duration: .seconds(2))
+        var changes = 0
+        flash.onChange = { changes += 1 }
+        flash.reset()
+        #expect(changes == 0)
+        flash.show("copy", animation: nil)
+        flash.reset()
+        #expect(changes == 2)
+        flash.reset()
+        #expect(changes == 2)
+    }
 }

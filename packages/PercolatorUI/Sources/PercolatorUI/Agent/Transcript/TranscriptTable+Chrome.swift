@@ -229,8 +229,11 @@ extension TranscriptTableCoordinator {
         guard let tableView, let layout = (tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? TranscriptDrawnCell)?.rowLayout
         else { return nil }
         let frame = tableView.rect(ofRow: row)
+        // During a divider drag the cell sits at its side of the row.
+        let place = TranscriptResizeSteps.cell(layout, rowWidth: Double(frame.width), dragging: core.layouts.dragRest != nil)
         return MessageStripPlacement.rect(
-            rowFrame: frame, gapBelow: gap(ofTableRow: row), contentX: TranscriptDrawnCell.contentX(width: Double(frame.width)),
+            rowFrame: frame, gapBelow: gap(ofTableRow: row),
+            contentX: place.map { $0.x + TranscriptColumn.horizontalPadding / 2 } ?? TranscriptDrawnCell.contentX(width: Double(frame.width)),
             columnWidth: layout.context.width
         )
     }

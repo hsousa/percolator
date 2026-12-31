@@ -63,9 +63,9 @@ import Synchronization
     private var contexts: [TranscriptLayoutContext] = []
     private struct Holder {
         weak var owner: AnyObject?
-        let context: TranscriptLayoutContext
+        let contexts: [TranscriptLayoutContext]
     }
-    /// Each live requester's current context: never evicted.
+    /// Each live requester's current contexts (two while a divider drag steps some of its rows): never evicted.
     private var holders: [ObjectIdentifier: Holder] = [:]
     private struct Shown {
         weak var owner: AnyObject?
@@ -122,11 +122,20 @@ import Synchronization
     @discardableResult
     func layOutNow(_ rows: [(TranscriptRow, Int)], in context: TranscriptLayoutContext, for requester: AnyObject? = nil,
                    budget: Duration, landed: @escaping @MainActor (String) -> Void) -> Set<String> {
+        layOutNow([(context, rows)], for: requester, budget: budget, landed: landed)
+    }
+
+    /// Rows in each its context, all under one budget.
+    typealias RowsInContext = (context: TranscriptLayoutContext, rows: [(TranscriptRow, Int)])
+
+    @discardableResult
+    func layOutNow(_ groups: [RowsInContext], for requester: AnyObject? = nil, budget: Duration,
+                   landed: @escaping @MainActor (String) -> Void) -> Set<String> {
         guard !isClosed, buildNow else { return [] }
         let key = requester.map(ObjectIdentifier.init) ?? ObjectIdentifier(Self.self)
-        use(context, by: requester)
+        use(groups.map(\.context), by: requester)
         var jobs: [Job] = []
-        for (row, version) in rows {
+        for (context, row, version) in groups.flatMap({ group in group.rows.map { (group.context, $0.0, $0.1) } }) {
             let slot = Slot(id: row.id, context: context)
             guard entries[slot]?.version != version else { continue }
             self.landed[slot, default: [:]][key] = landed
@@ -230,9 +239,19 @@ import Synchronization
     /// `request` with each row's `TranscriptItem.contentVersion`, which a host already holds: nothing hashed on main.
     func request(_ rows: [(TranscriptRow, Int)], in context: TranscriptLayoutContext, for requester: AnyObject? = nil,
                  landed: @escaping @MainActor (String) -> Void) {
+        request([(context, rows)], for: requester, landed: landed)
+    }
+
+    /// `request` for rows in each its context.
+    func request(_ groups: [RowsInContext], for requester: AnyObject? = nil, landed: @escaping @MainActor (String) -> Void) {
         guard !isClosed else { return }
+        use(groups.map(\.context), by: requester)
+        for group in groups { ask(group.rows, in: group.context, for: requester, landed: landed) }
+    }
+
+    private func ask(_ rows: [(TranscriptRow, Int)], in context: TranscriptLayoutContext, for requester: AnyObject?,
+                     landed: @escaping @MainActor (String) -> Void) {
         let key = requester.map(ObjectIdentifier.init) ?? ObjectIdentifier(Self.self)
-        use(context, by: requester)
         var jobs: [Job] = []
         // Slots whose queued job (an older or newer version) no longer serves what is wanted.
         var superseded = Set<Slot>()
@@ -293,15 +312,15 @@ import Synchronization
 
     private static func version(_ row: TranscriptRow) -> Int { TranscriptItem.row(row).contentVersion }
 
-    /// `context` becomes the most recently asked and `requester`'s current one; past `maxContexts` the least recent
+    /// `asked` become the most recently asked and `requester`'s current ones; past `maxContexts` the least recent
     /// context no live requester is on goes (a resize leaves its widths behind; a window still showing one keeps it).
-    private func use(_ context: TranscriptLayoutContext, by requester: AnyObject?) {
-        contexts.removeAll { $0 == context }
-        contexts.append(context)
+    private func use(_ asked: [TranscriptLayoutContext], by requester: AnyObject?) {
+        contexts.removeAll { asked.contains($0) }
+        contexts += asked
         // Dead requesters first: a new object may reuse a dead one's identifier.
         holders = holders.filter { $0.value.owner != nil }
-        if let requester { holders[ObjectIdentifier(requester)] = Holder(owner: requester, context: context) }
-        let held = Set(holders.values.map(\.context))
+        if let requester { holders[ObjectIdentifier(requester)] = Holder(owner: requester, contexts: asked) }
+        let held = Set(holders.values.flatMap(\.contexts))
         while contexts.count > Self.maxContexts, let index = contexts.firstIndex(where: { !held.contains($0) }) {
             let old = contexts.remove(at: index)
             entries = entries.filter { $0.key.context != old }

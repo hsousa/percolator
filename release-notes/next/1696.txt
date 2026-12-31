@@ -1,0 +1,2 @@
+FIXED mac: Dragging the edge of a region beside a panel or a conversation is faster again. While you drag, prompts and replies rewrap every 16 points instead of on every frame. (#1696)
+INTERNAL ios: Mac panel resizing change in the shared UI package. (#1696)

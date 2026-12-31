@@ -260,7 +260,8 @@ extension ComposerNSTextView {
 }
 
 /// The field's scroll view: as tall as the field's text at its width (`fittingHeight`), so it grows with it up to
-/// `maxLines` and scrolls beyond.
+/// `maxLines` and scrolls beyond. A new width invalidates nothing (#1696): SwiftUI asks for the height at the width it sets
+/// (`ComposerTextView.sizeThatFits`), and an invalidation in the middle of its layout laid the window out twice.
 final class ComposerScrollView: NSScrollView {
     /// Times its height was invalidated (tests: a keystroke that keeps the height costs no layout pass).
     private(set) var heightInvalidations = 0
@@ -273,12 +274,6 @@ final class ComposerScrollView: NSScrollView {
     override var intrinsicContentSize: NSSize {
         guard let field = documentView as? ComposerNSTextView else { return super.intrinsicContentSize }
         return NSSize(width: NSView.noIntrinsicMetric, height: field.fittingHeight(forWidth: contentSize.width))
-    }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        let widthChanged = newSize.width != frame.width
-        super.setFrameSize(newSize)
-        if widthChanged { invalidateIntrinsicContentSize() }
     }
 }
 #endif

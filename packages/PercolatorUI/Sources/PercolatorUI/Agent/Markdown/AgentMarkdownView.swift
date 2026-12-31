@@ -164,12 +164,18 @@ struct AgentMarkdownBlocks: View {
     let blocks: [AgentMarkdownBlock]
     /// The transcript row file images are cached under; nil: no images (streaming text has none).
     let fileRow: String?
+    @Environment(\.stepsProse) private var stepsProse
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.m) {
             ForEach(blocks.indices, id: \.self) { index in
                 switch blocks[index] {
-                case .prose(let rows): ProseRows(rows: rows)
+                case .prose(let rows):
+                    if stepsProse {
+                        PanelStepped(length: index + (rows.first?.text.characters.count ?? 0)) { ProseRows(rows: rows) }
+                    } else {
+                        ProseRows(rows: rows)
+                    }
                 case .code(let code, let language):
                     HighlightedCodeBlock(code: code, language: language, row: fileRow, index: index)
                 case .table(let table): MarkdownTableView(table: table)

@@ -249,6 +249,10 @@ struct RowLayout: Sendable {
     var sweepsIn = false
     /// A sent prompt (#856): entering live, it springs in (`PromptSpring`); a queued one fades in instead.
     var springsIn = false
+    /// The side its content keeps to while a divider beside it is dragged; nil: it follows every frame.
+    var resizeSide: TranscriptResizeSteps.Side?
+    /// Whether something in it reaches across the column and follows the drag by itself (`TranscriptResizeSteps.Parts`).
+    var stretches = false
 
     var expansionID: String { expansionKey ?? id }
 

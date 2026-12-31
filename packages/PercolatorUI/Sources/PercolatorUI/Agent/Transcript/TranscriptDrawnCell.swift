@@ -216,6 +216,7 @@ final class TranscriptDrawnCell: NSView {
         guard layout.id != rowLayout?.id || layout.version != rowLayout?.version || layout.context != rowLayout?.context
             || expansion != self.expansion else { return }
         let newRow = layout.id != rowLayout?.id
+        let newWidth = layout.context.width != rowLayout?.context.width
         if newRow {
             dropThumbnails()
             copyButtons.forEach { $0.resetFlash() }
@@ -234,6 +235,7 @@ final class TranscriptDrawnCell: NSView {
         }
         rowLayout = layout
         self.expansion = expansion
+        if newWidth || stretch != nil { (superview as? TranscriptTableRowView)?.fitCell() }
         // Another row: its own selection (the table's), never the last row's.
         if newRow { selection = selectionController?.selection(in: layout.id) }
         updateAccessibility()
@@ -450,6 +452,7 @@ final class TranscriptDrawnCell: NSView {
         }
         placeClips(Array(zip(placement.clips, placement.clipRects)))
         placeCopies(placement.copies.map { ($0.rect, $0.value) })
+        updateStretchParts()
         updateClipHighlights()
         rowLinks = rowLayout.map { TranscriptRowLinks.shown($0, expansion: shownExpansion, width: Double(bounds.width)) } ?? []
         invalidateAccessibilityChildren()
@@ -706,6 +709,42 @@ final class TranscriptDrawnCell: NSView {
         return TranscriptRowPainter.drawsExpandedPieces(rowLayout, expansion: shownExpansion)
     }
 
+    /// In a table's row the frame set is the row's bounds, by `fitCell` or by the table as it resizes its column: placed at
+    /// once, or a divider drag would stretch the cell and shrink it back, drawing it again each time.
+    override var frame: NSRect {
+        get { super.frame }
+        set {
+            guard let row = superview as? TranscriptTableRowView else {
+                super.frame = newValue
+                return
+            }
+            super.frame = row.place(self, in: newValue)
+            stretch = row.stretch(of: self, in: newValue)
+            // Moved with nothing stretched (a centred column): its boxes go along.
+            if stretch != nil, let stretchBoxes, stretchBoxes.frame != super.frame { stretchBoxes.frame = super.frame }
+        }
+    }
+
+    /// During a divider drag, how much wider than laid out its boxes are, placed by the cell (`placeStretched`); nil: drawn.
+    var stretch: Double? {
+        didSet {
+            guard stretch != oldValue else { return }
+            guard (stretch == nil) != (oldValue == nil) else { return placeStretched() }
+            // Copy and the clip views go back to their places, or leave them.
+            placeSubviews()
+            needsDisplay = true
+        }
+    }
+    var stretchParts: TranscriptResizeSteps.Parts?
+    var stretchBoxes: TranscriptStretchBoxes?
+    var stretchSymbols: [NSImageView] = []
+
+    override func viewWillMove(toSuperview newSuperview: NSView?) {
+        super.viewWillMove(toSuperview: newSuperview)
+        // Another row's cell starts whole: `fitCell` splits it there.
+        if newSuperview !== superview { stretch = nil }
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         let collapsing = collapsingFrom != nil && newSize.height < frame.height
         let shownBefore = shownExpansion
@@ -835,7 +874,11 @@ final class TranscriptDrawnCell: NSView {
 
     // MARK: Drawing
 
+    /// Times it drew (tests).
+    private(set) var draws = 0
+
     override func draw(_ dirtyRect: NSRect) {
+        draws += 1
         guard let row = paintedRow, let context = NSGraphicsContext.current?.cgContext else { return }
         // A streamed chunk's new text fading in (#233): the settled part opaque, each band at its opacity.
         TranscriptRowPainter.paint(row, dirty: dirtyRect, passes: revealPasses(), palette: .appKit(),
@@ -852,7 +895,7 @@ final class TranscriptDrawnCell: NSView {
         let thumbnails = self.thumbnails
         return TranscriptRowPainter.Row(
             layout: rowLayout, width: Double(bounds.width), expansion: shownExpansion, highlights: selectionHighlights,
-            selectionEmphasized: selectionEmphasized, thumbnail: { thumbnails[$0 ?? ""] })
+            selectionEmphasized: selectionEmphasized, thumbnail: { thumbnails[$0 ?? ""] }, leavesParts: stretch != nil)
     }
 
     /// The activity row's time in its slot (secondary, monospaced digits), as of now.

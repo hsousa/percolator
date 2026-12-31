@@ -110,6 +110,90 @@ import Testing
         await model.stop()
     }
 
+    /// Holds rows out of sight, as AppKit's do on a screen (never in a test's window).
+    private final class OverdrawnTable: NSTableView {
+        var prepared: NSRect?
+        var trims: [NSRect] = []
+        override var preparedContentRect: NSRect {
+            get { prepared ?? super.preparedContentRect }
+            set { super.preparedContentRect = newValue }
+        }
+        override func prepareContent(in rect: NSRect) {
+            trims.append(rect)
+            prepared = rect
+        }
+    }
+
+    /// #1696: a drag's steps would lay the rows out of sight out too.
+    @Test func aDraggedPanesListKeepsOnlyItsVisibleRows() throws {
+        let window = TestWindow(width: 900, height: 300)
+        func scroll(x: CGFloat) -> (NSScrollView, OverdrawnTable) {
+            let scroll = NSScrollView(frame: NSRect(x: x, y: 0, width: 400, height: 300))
+            let table = OverdrawnTable(frame: NSRect(x: 0, y: 0, width: 400, height: 2000))
+            scroll.documentView = table
+            return (scroll, table)
+        }
+        let (other, otherTable) = scroll(x: 0), (own, table) = scroll(x: 450)
+        let probe = PanelListOverdraw.ProbeView(frame: own.frame)
+        for view in [other, own, probe] { window.contentView?.addSubview(view) }
+        let tall = NSRect(x: 0, y: 0, width: 400, height: 900)
+        (table.prepared, otherTable.prepared) = (tall, tall)
+        table.trims = []
+        probe.setFrameSize(NSSize(width: 390, height: 300))
+        #expect(table.trims.isEmpty, "not dragged")
+        probe.isDragged = true
+        #expect(table.trims == [table.visibleRect])
+        probe.setFrameSize(NSSize(width: 380, height: 300))
+        #expect(table.trims.count == 1, "nothing to trim again")
+        table.prepared = tall
+        probe.setFrameSize(NSSize(width: 370, height: 300))
+        #expect(table.trims.count == 2, "AppKit made more meanwhile")
+        table.prepared = tall
+        probe.viewWillStartLiveResize()
+        #expect(table.trims.count == 3, "a window's resize starts")
+        probe.isDragged = false
+        table.prepared = tall
+        probe.setFrameSize(NSSize(width: 360, height: 300))
+        #expect(table.trims.count == 3)
+        #expect(otherTable.trims.isEmpty, "another list's")
+        window.close()
+    }
+
+    /// The table behind SwiftUI's `List` is found from beside it, and the list still scrolls once the drag ends.
+    @Test func aDragFindsTheListsTable() async throws {
+        let rows = (0 ..< 100).map { #"{"id":"r\#($0)","title":"Issue \#($0)","subtitle":"opened by someone"}"# }.joined(separator: ",")
+        var view = PanelView(sessionID: Marks.session, tabID: Marks.tab)
+        view.tree = try PanelPresentationTests.decode(PanelTree.self, #"{"panelAPI":1,"body":{"kind":"list","sections":[{"id":"s","rows":[\#(rows)]}]}}"#)
+        let model = PanelTabModel(key: PanelTabKey(session: Marks.session, tab: Marks.tab), source: Marks.Source(view))
+        model.start()
+        #expect(await waitUntil { model.view != nil })
+        let divider = Divider(), window = TestWindow(width: 800, height: 400)
+        let host = NSHostingView(rootView: Dragged(model: model, divider: divider))
+        host.sizingOptions = []
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 400))
+        host.frame = container.bounds
+        container.addSubview(host)
+        window.contentView = container
+        window.show()
+        func find<V: NSView>(_ type: V.Type, in view: NSView) -> V? { (view as? V) ?? view.subviews.lazy.compactMap { find(type, in: $0) }.first }
+        #expect(await waitUntil { (find(NSTableView.self, in: host)?.numberOfRows ?? 0) > 90 })
+        let list = try #require(find(NSTableView.self, in: host)), probe = try #require(find(PanelListOverdraw.ProbeView.self, in: host))
+        #expect(probe.table == nil)
+        divider.dragged = true
+        for step in 1 ... 5 {
+            host.setFrameSize(NSSize(width: 800 - Double(step) * 6, height: 400))
+            host.layoutSubtreeIfNeeded()
+            await runMainLoop(for: 0.02)
+        }
+        #expect(probe.isDragged && probe.table === list)
+        divider.dragged = false
+        #expect(await waitUntil { !probe.isDragged })
+        list.scrollRowToVisible(60)
+        #expect(await waitUntil { list.rowView(atRow: 60, makeIfNecessary: false)?.frame.width == list.bounds.width })
+        window.close()
+        await model.stop()
+    }
+
     @MainActor @Observable final class Look {
         var width = 640.0
         var scheme = ColorScheme.light
@@ -148,6 +232,90 @@ import Testing
         #expect(width(500) == 500 && width(800) == 500, "whole")
         #expect([-20.0, 0, 3].allSatisfy { width($0) >= 0 && width($0, resizing: false) >= 0 })
         #expect(Set((0 ..< 40).map { width(300, row: "r\($0)") }).count > 8, "rows don't draw in the same frame")
+    }
+
+    /// While a divider is dragged a paragraph wraps again once a step, never past its room (#1696).
+    @Test func aParagraphStepsWhileADividerIsDragged() {
+        let step = PanelStepLayout.step
+        func width(_ room: CGFloat, resizing: Bool = true, rest: CGFloat? = nil, phase: CGFloat = 5) -> CGFloat {
+            PanelStepLayout.width(room: room, rest: rest, resizing: resizing, phase: phase)
+        }
+        let rooms = Array(stride(from: 100.0, to: 400, by: 1))
+        #expect(rooms.allSatisfy { width($0) <= $0 && width($0) > $0 - step })
+        #expect(Set(rooms.map { width($0) }).count <= Int(300 / step) + 2)
+        #expect(rooms.allSatisfy { width($0, resizing: false) == $0 })
+        #expect(width(335, rest: 335) == 335 && width(334, rest: 335) <= 325, "its room before the drag")
+        #expect(width(40) == 40 && width(0) == 0 && width(.infinity) == .infinity)
+        #expect((0 ..< 16).allSatisfy { width(65, phase: CGFloat($0)) > 0 })
+        let phases = (0 ..< 40).map { PanelStepLayout.phase(length: $0) }
+        #expect(Set(phases).count > 8, "texts don't wrap in the same frame")
+        #expect(phases.allSatisfy { $0 >= 0 && $0 < step })
+    }
+
+    private struct Paragraph: View {
+        let look: Look
+        let told: (CGFloat) -> Void
+        var body: some View {
+            PanelStepped(length: 0) {
+                Color.clear.frame(height: 20).onGeometryChange(for: CGFloat.self) { $0.size.width } action: { told($0) }
+            }
+            .frame(width: look.width, alignment: .leading)
+            .frame(width: 640, height: 80, alignment: .topLeading)
+            .environment(\.panesResizing, look.resizing)
+        }
+    }
+
+    /// A drag that leaves a paragraph's room alone doesn't move it; one that changes it offers the same width within a step, and its
+    /// room again when it ends.
+    @Test func aDraggedParagraphTakesItsRoomOnceTheDragEnds() async throws {
+        let look = Look(try PanelPresentationTests.decode(PanelRow.self, #"{"id":"r","title":"T"}"#))
+        look.width = 335
+        var widths: [CGFloat] = []
+        let window = TestWindow(width: 640, height: 80)
+        window.contentView = NSHostingView(rootView: Paragraph(look: look) { widths.append($0) })
+        window.show()
+        #expect(await waitUntil { !widths.isEmpty })
+        look.resizing = true
+        await runMainLoop(for: 0.1)
+        #expect(widths == [335])
+        for width in [333.0, 330, 325, 321] {
+            look.width = width
+            await runMainLoop(for: 0.05)
+        }
+        #expect(widths == [335, 320])
+        look.resizing = false
+        #expect(await waitUntil { widths == [335, 320, 321] })
+        window.close()
+    }
+
+    private struct Prose: View {
+        let look: Look
+        let text: String
+        var body: some View {
+            PanelMarkdown(text: text).frame(width: look.width, alignment: .leading)
+                .frame(width: 640, height: 300, alignment: .topLeading).background(.white)
+                .environment(\.colorScheme, .light).environment(\.panesResizing, look.resizing)
+        }
+    }
+
+    /// A code block's fill follows the divider: only the prose around it steps.
+    @Test(arguments: [("```\nlet a = 1\n```", false), (String(repeating: "words that wrap ", count: 30), true)])
+    func onlyAMarkdownsProseSteps(text: String, steps: Bool) async throws {
+        func picture(dragged: Bool) async throws -> NSBitmapImageRep {
+            let look = Look(try PanelPresentationTests.decode(PanelRow.self, #"{"id":"r","title":"T"}"#))
+            look.width = 400
+            let window = TestWindow(width: 640, height: 300)
+            let host = NSHostingView(rootView: Prose(look: look, text: text))
+            window.contentView = host
+            window.show()
+            await runMainLoop(for: 0.4)
+            look.resizing = dragged
+            look.width = 391
+            defer { window.close() }
+            return try await Self.picture(host)
+        }
+        let plain = try await picture(dragged: false), dragged = try await picture(dragged: true)
+        #expect(try Self.differ(plain, dragged) == steps)
     }
 
     /// By more than the rounding of its parts put together.

@@ -81,7 +81,9 @@ struct PanelParagraph: View {
             }
             .background(.quinary, in: RoundedRectangle(cornerRadius: geometry.cardCornerRadius))
         } else {
-            Text(text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            PanelStepped(length: text.utf8.count) {
+                Text(text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }

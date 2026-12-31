@@ -110,6 +110,14 @@ final class TranscriptPieceCache: Sendable {
 enum TranscriptLayoutBuilder {
     static func layout(_ row: TranscriptRow, version: Int, context: TranscriptLayoutContext, pieces: TranscriptPieceCache,
                        markdown: MarkdownBlockCache = .shared) -> RowLayout {
+        var layout = make(row, version: version, context: context, pieces: pieces, markdown: markdown)
+        layout.resizeSide = TranscriptResizeSteps.side(of: row, in: context)
+        layout.stretches = TranscriptResizeSteps.stretches(layout)
+        return layout
+    }
+
+    private static func make(_ row: TranscriptRow, version: Int, context: TranscriptLayoutContext, pieces: TranscriptPieceCache,
+                             markdown: MarkdownBlockCache) -> RowLayout {
         switch row {
         case .text(let id, let text, let isStreaming, _, _):
             reply(id: id, text: text, isStreaming: isStreaming, version: version, context: context, pieces: pieces,

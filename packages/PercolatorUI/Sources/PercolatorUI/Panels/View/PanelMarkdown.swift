@@ -13,6 +13,7 @@ struct PanelMarkdown: View {
         AgentMarkdownView(text: text, fileRow: nil, streamed: previous.blocks(before: text, in: parses.cache))
             .equatable()
             .environment(\.markdownParses, parses)
+            .environment(\.stepsProse, true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .textSelection(.enabled)
     }

@@ -97,6 +97,26 @@ import Testing
         await session.stop()
     }
 
+    /// #1696: narrower text wraps and grows the field in the same layout pass; invalidated in the middle of it, the window
+    /// was laid out twice on every step.
+    @Test func aNarrowerFieldGrowsWithoutAnotherPass() async throws {
+        let hosted = try await host(draft: nil, record: Record())
+        type("a prompt long enough to take a second line once the region it is typed in is dragged narrower", in: hosted)
+        let scroll = try #require(hosted.field.enclosingScrollView as? ComposerScrollView)
+        await runMainLoop(for: 0.1)
+        let (height, width, invalidations) = (scroll.frame.height, scroll.frame.width, scroll.heightInvalidations)
+        hosted.window.setContentSize(NSSize(width: 340, height: 400))
+        hosted.window.contentView?.layoutSubtreeIfNeeded()
+        #expect(scroll.frame.width < width)
+        #expect(scroll.frame.height > height)
+        #expect(scroll.frame.height == hosted.field.fittingHeight(forWidth: scroll.frame.width))
+        #expect(scroll.heightInvalidations == invalidations)
+        hosted.window.setContentSize(NSSize(width: 600, height: 400))
+        hosted.window.contentView?.layoutSubtreeIfNeeded()
+        #expect(scroll.frame.height == height)
+        await hosted.close()
+    }
+
     /// ↑ in the empty field recalls the agent's sent prompt through the surface's history source (#613; nothing queued),
     /// ↓ past it brings the empty draft back.
     @Test func arrowsRecallTheAgentsPromptThroughTheSurface() async throws {

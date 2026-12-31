@@ -693,6 +693,12 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   too narrow for all it holds draws again, during a divider's drag (`\.panesResizing`) only every 16 pt, each row at its own widths
   (`PanelRowPartsLayout`). A stacked row draws only where its height can't depend on its width: no body, and room for sure for its
   accessories beside the subtitle (`PanelDrawn.draws(stacked:)`). `PanelResizeTests` counts all of it through `\.panelProbe`.
+- A drag also costs what isn't in sight (#1696): AppKit keeps about as many of a `List`'s rows ready beyond its edges as it shows, and lays each out per
+  step. `PanelListOverdraw`, behind the list, has its table prepare only the visible rows while a divider or the window's edge moves; AppKit
+  prepares the rest again when it scrolls. A window that isn't on a screen prepares none, so tests see it through a recording table.
+- A detail's plain texts and its Markdown's prose (`PanelStepped`; prose by `\.stepsProse`) wrap again every 16 pt of a divider's drag, each at its own
+  widths, never past their room, and take their room when it ends; one whose room stays as before the drag (a column at its cap) never moves. Nothing
+  with a fill or a border steps (code, tables, images, monospaced text): its edge would jump.
 - Relative dates read `\.panelNow`, renewed every minute by the panel's one `PanelClock` (its schedule's start is fixed: from the
   current time it would renew at every update).
 

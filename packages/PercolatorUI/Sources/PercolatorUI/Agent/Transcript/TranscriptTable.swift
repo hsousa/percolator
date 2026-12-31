@@ -166,7 +166,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     /// A pane drag resizes the transcript (`setPanesResizing`): treated as a live resize.
     private(set) var panesResizing = false
     /// A live resize noted only the rows around the viewport.
-    private var needsFullHeightNote = false
+    var needsFullHeightNote = false
 
     /// Ends the session switch this transcript was made (or retargeted) for once it has drawn rows (#626, #793).
     private var switchWatch: SessionSwitchWatch
@@ -474,6 +474,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
             needsFullHeightNote = true
         } else {
             needsFullHeightNote = false
+            // The rows in view leave their steps in this frame.
+            if core.endSteps() { settleSteps() }
         }
         core.isAdjusting = true
         counters.widthNotedRows += rows.count
@@ -492,14 +494,22 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     /// The live resize ended: rows the resize steps skipped take their heights at the final width.
     func liveResizeEnded() {
-        guard needsFullHeightNote, !widthPassScheduled else { return }
+        // Rows that stepped take their heights too, whatever the width did (#1696).
+        guard needsFullHeightNote || core.layouts.dragRest != nil, !widthPassScheduled else { return }
         runWidthPass()
+    }
+
+    /// A divider drag's steps ended: the rows in view lay out at the column's width and fill their rows again.
+    private func settleSteps() {
+        core.layOutInView(waiting: core.resizeStepBudget)
+        tableView?.enumerateAvailableRowViews { rowView, _ in (rowView as? TranscriptTableRowView)?.fitCell() }
     }
 
     /// A pane beside the transcript is being dragged (`\.panesResizing`): its width steps are a live resize's.
     func setPanesResizing(_ resizing: Bool) {
         guard resizing != panesResizing else { return }
         panesResizing = resizing
+        if resizing { core.beginSteps() }
         // After this update: the drag's last width step may still be on its way.
         if !resizing { onNextTurn { $0.liveResizeEnded() } }
     }

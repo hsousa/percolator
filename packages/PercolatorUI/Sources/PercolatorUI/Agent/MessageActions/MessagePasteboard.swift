@@ -57,9 +57,12 @@ public struct MessagePasteboard: Sendable {
         }
     }
 
+    /// Nothing shown: nothing changes, so `onChange` stays quiet (drawn cells reset their spare buttons on each placement,
+    /// every step of a resize: #1696).
     func reset() {
         timer?.cancel()
         timer = nil
+        guard shown != nil else { return }
         shown = nil
         onChange?()
     }

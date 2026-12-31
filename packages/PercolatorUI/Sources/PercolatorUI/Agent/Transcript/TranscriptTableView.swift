@@ -96,6 +96,9 @@ final class TranscriptTableRowView: NSTableRowView {
         fitCell()
     }
 
+    /// `fitCell` alone sizes the cell: stretched with the row first, a cell a divider drag only moves would draw again.
+    override func resizeSubviews(withOldSize oldSize: NSSize) { fitCell() }
+
     override func layout() {
         super.layout()
         fitCell()
@@ -116,18 +119,39 @@ final class TranscriptTableRowView: NSTableRowView {
         return min(row >= 0 ? table?.coordinator?.gap(ofTableRow: row) ?? 0 : 0, Double(bounds.height))
     }
 
-    /// `cell`'s frame: the row's bounds; a hosted card's above the gap.
+    /// `cell`'s frame: the row's bounds; a hosted card's above the gap; during a divider drag a drawn row's column.
     func frame(for cell: NSView) -> NSRect {
+        if let cell = cell as? TranscriptDrawnCell { return place(cell, in: bounds) }
         guard cell is TranscriptPendingQuestionCell else { return bounds }
         let gap = CGFloat(gap)
         return NSRect(x: 0, y: isFlipped ? 0 : gap, width: bounds.width, height: bounds.height - gap)
+    }
+
+    private func step(of cell: TranscriptDrawnCell, in row: NSRect) -> (x: Double, width: Double, slack: Double)? {
+        let dragging = (superview as? TranscriptTableView)?.coordinator?.layouts.dragRest != nil
+        return cell.rowLayout.flatMap { TranscriptResizeSteps.cell($0, rowWidth: Double(row.width), dragging: dragging) }
+    }
+
+    /// How much wider than laid out a drawn cell's boxes are now; nil: its picture has them.
+    func stretch(of cell: TranscriptDrawnCell, in row: NSRect) -> Double? {
+        cell.rowLayout?.stretches == true ? step(of: cell, in: row)?.slack : nil
+    }
+
+    /// Where a drawn cell sits in `row`, this row's bounds (`TranscriptResizeSteps`).
+    func place(_ cell: TranscriptDrawnCell, in row: NSRect) -> NSRect {
+        guard let place = step(of: cell, in: row) else { return row }
+        // On whole pixels: its picture moves, never blurs.
+        let scale = Double(window?.backingScaleFactor ?? 2)
+        return NSRect(x: (place.x * scale).rounded() / scale, y: Double(row.minY), width: place.width, height: Double(row.height))
     }
 
     func fitCell() {
         for cell in subviews where cell is TranscriptDrawnCell || cell is TranscriptPlaceholderCell
             || cell is TranscriptLoadEarlierCell || cell is TranscriptPendingQuestionCell {
             let frame = frame(for: cell)
-            if cell.frame != frame { cell.frame = frame }
+            // A drawn cell takes the row's bounds and places itself in them.
+            if cell.frame != frame { cell.frame = cell is TranscriptDrawnCell ? bounds : frame }
+            if let cell = cell as? TranscriptDrawnCell { cell.stretch = stretch(of: cell, in: bounds) }
         }
     }
 }

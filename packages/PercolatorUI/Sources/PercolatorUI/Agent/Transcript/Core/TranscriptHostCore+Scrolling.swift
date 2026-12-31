@@ -433,7 +433,7 @@ extension TranscriptHostCore {
         }
         index = index ?? items.firstIndex { item in
             guard case .row(.pendingQuestion(let pending)) = item else { return false }
-            return pending.request?.toolUseID == reveal.rowID
+            return pending.requests.contains { $0.toolUseID == reveal.rowID }
         }
         guard let index else {
             // A row a closed turn fold hides (#1508): open the fold; the update it makes reveals the row.

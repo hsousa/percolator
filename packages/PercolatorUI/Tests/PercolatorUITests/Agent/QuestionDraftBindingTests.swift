@@ -45,7 +45,7 @@ import Testing
     }
 
     static var onPageTwo: QuestionDraft {
-        var draft = QuestionDraft(questions: questions)
+        var draft = QuestionDraft(requests: [request])
         draft.pick(option: 0, question: 0)
         draft.next()
         draft.setOther("because", question: 1)
@@ -62,10 +62,10 @@ import Testing
     @Test func aCardsWritesReachTheSessionAndARebuiltCardReadsThem() async {
         let source = Source()
         let session = await liveSession(source)
-        let first = session.questionDraftBinding(for: Self.request)
-        #expect(first.wrappedValue == QuestionDraft(questions: Self.questions))
+        let first = session.questionDraftBinding(for: [Self.request])
+        #expect(first.wrappedValue == QuestionDraft(requests: [Self.request]))
         first.wrappedValue = Self.onPageTwo
-        let rebuilt = session.questionDraftBinding(for: Self.request)
+        let rebuilt = session.questionDraftBinding(for: [Self.request])
         #expect(rebuilt.wrappedValue == Self.onPageTwo)
         #expect(rebuilt.wrappedValue.page == 1)
         #expect(rebuilt.wrappedValue.otherText(question: 1) == "because")
@@ -77,9 +77,9 @@ import Testing
     /// read while it was up.
     func hostAndTearDown(_ session: AgentSession) async -> [QuestionDraft] {
         let reads = Reads()
-        let stored = session.questionDraftBinding(for: Self.request)
+        let stored = session.questionDraftBinding(for: [Self.request])
         let draft = Binding(get: { reads.values.append(stored.wrappedValue); return stored.wrappedValue }, set: { stored.wrappedValue = $0 })
-        let view = QuestionBlock(request: Self.request, draft: draft, isResponding: false, bindsShortcuts: false) { _ in }
+        let view = QuestionBlock(draft: draft, isResponding: false, bindsShortcuts: false) {}
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: view)
@@ -95,13 +95,13 @@ import Testing
     @Test func aDraftOnPageTwoSurvivesTheCardBeingTornDownAndHostedAgain() async {
         let source = Source()
         let session = await liveSession(source)
-        session.setQuestionDraft(Self.onPageTwo, for: Self.request.id)
+        session.setQuestionDraft(Self.onPageTwo)
         let first = await hostAndTearDown(session)
         let second = await hostAndTearDown(session)
         // Each card drew the session's draft (question 2, its typed answer), never a fresh one on question 1.
         #expect(!first.isEmpty && first.allSatisfy { $0 == Self.onPageTwo })
         #expect(!second.isEmpty && second.allSatisfy { $0 == Self.onPageTwo })
-        #expect(session.questionDrafts[Self.request.id] == Self.onPageTwo)
+        #expect(session.questionDraft == Self.onPageTwo)
         await session.stop()
     }
     #endif

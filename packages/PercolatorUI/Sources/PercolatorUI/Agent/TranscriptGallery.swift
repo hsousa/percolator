@@ -88,7 +88,8 @@ enum TranscriptGallery {
         case .todos(let card): [card.allDone ? "card.todos.done" : card.isLive ? "card.todos.live" : "card.todos"]
         case .pendingQuestion(let pending):
             switch pending.payload {
-            case .request(let request): [request.questions == nil ? "request.approval" : "request.question"]
+            case .questions: ["request.question"]
+            case .request: ["request.approval"]
             case .spawn: ["request.spawn"]
             case .merge: ["request.mergeQueue"]
             }

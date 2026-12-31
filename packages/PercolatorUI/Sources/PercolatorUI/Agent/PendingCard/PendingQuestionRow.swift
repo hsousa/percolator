@@ -59,26 +59,27 @@ extension PendingQuestionInsertion {
 }
 
 /// The live question card as a transcript row: `QuestionBlock` on the session's draft, its keys bound per
-/// `PendingShortcuts` (the oldest pending request only), between the standard row insets.
+/// `PendingShortcuts` (while the oldest pending request is one of its own), between the standard row insets.
 struct PendingQuestionRow: View {
     let pending: PendingQuestion
     let host: PendingQuestionHost
 
     var body: some View {
         switch pending.payload {
-        case .request(let request) where request.questions?.isEmpty == false:
+        case .questions(let requests):
             let session = host.session
+            let draft = session.questionDraftBinding(for: requests)
             QuestionBlock(
-                request: request, draft: session.questionDraftBinding(for: request),
-                isResponding: session.respondingTo.contains(request.id),
-                bindsShortcuts: PendingShortcuts.binds(requestID: request.id, pending: session.pendingRequests,
+                draft: draft,
+                isResponding: session.areQuestionsSubmitted || requests.contains { session.respondingTo.contains($0.id) },
+                bindsShortcuts: PendingShortcuts.binds(requestIDs: requests.map(\.id), pending: session.pendingRequests,
                                                        composerFocused: host.composerFocused, surfaceHasFocus: host.surfaceHasFocus)
-            ) { decision in
-                Task { await session.respond(to: request.id, decision: decision) }
+            ) {
+                Task { await session.submitQuestions() }
             }
             .simultaneousGesture(TapGesture().onEnded { host.onFocusGained?() })
-            // A fresh card per request: hover, focus and the measured width never carry over.
-            .id(request.id)
+            // A fresh card once all of the last one's requests went: hover, focus and the measured width never carry over.
+            .id(draft.wrappedValue.id)
         case .request(let request): PendingToolApprovalRow(request: request, host: host)
         case .spawn(let pending): PendingSpawnRow(pending: pending, host: host).id(pending.cardKey)
         // A fresh card per request: one that changed is armed again and starts from its own command.

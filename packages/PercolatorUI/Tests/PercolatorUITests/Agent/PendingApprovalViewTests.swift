@@ -76,8 +76,8 @@ import Testing
     }
 
     @Test func aSpawnRowHasNoRequestAndTheOldestSpawnOwnsTheKeys() {
-        #expect(PendingQuestion(spawn: Self.spawn).request == nil)
-        #expect(PendingQuestion(request: Self.tool).request == Self.tool)
+        #expect(PendingQuestion(spawn: Self.spawn).requests.isEmpty)
+        #expect(PendingQuestion(request: Self.tool).requests == [Self.tool])
         #expect(PendingQuestionInsertion.shortcutOwner(requests: [Self.tool], spawns: [Self.spawn]) == nil)
         #expect(PendingQuestionInsertion.shortcutOwner(requests: [], spawns: [Self.spawn]) == "pending-spawn-sp")
         #expect(PendingQuestionInsertion.shortcutOwner(requests: [], spawns: []) == nil)

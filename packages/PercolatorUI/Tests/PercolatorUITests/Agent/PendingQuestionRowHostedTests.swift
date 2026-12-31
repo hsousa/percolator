@@ -63,16 +63,37 @@ import Testing
 
     private func rowHeight(_ window: NSWindow) -> Double? {
         guard let coordinator = coordinator(in: window), let table = coordinator.tableView,
-              let row = coordinator.tableRow(forID: PendingQuestion.idPrefix + "q") else { return nil }
+              let row = coordinator.tableRow(forID: PendingQuestion.questionsID) else { return nil }
         // Under its gap (#1338): the card's own height.
         return Double(table.rect(ofRow: row).height) - coordinator.gap(ofTableRow: row)
+    }
+
+    /// #1703: a request arriving, and the first one going, change the live card in place: one cell, the answers kept.
+    @Test func requestsJoinAndLeaveTheSameCard() async throws {
+        let (window, session, source) = await surface()
+        let card = try #require(cell(in: window))
+        session.questionDraftBinding(for: [Self.request]).wrappedValue.pick(option: 1, question: 0)
+        var second = Self.request
+        second.id = "q2"
+        source.feed.yield(Self.event(3, .permissionRequested(second)))
+        #expect(await waitUntil { self.coordinator(in: window)?.items.last { if case .row = $0 { true } else { false } }
+            .map { if case .row(.pendingQuestion(let pending)) = $0 { pending.requests.count == 2 } else { false } } ?? false })
+        #expect(cell(in: window) === card)
+        #expect(Self.count(TranscriptPendingQuestionCell.self, in: try #require(window.contentView)) == 1)
+        #expect(session.questionDraft.isSelected(option: 1, question: 0))
+        source.feed.yield(Self.event(4, .permissionResolved(PermissionResolution(requestID: "q", outcome: .cancelled))))
+        #expect(await waitUntil { session.pendingRequests.map(\.id) == ["q2"] })
+        await runMainLoop(for: 0.05)
+        #expect(cell(in: window) === card)
+        window.close()
+        await session.stop()
     }
 
     @Test func theCardIsTheLastRowAtItsCardsHeight() async throws {
         let (window, session, _) = await surface()
         let coordinator = try #require(coordinator(in: window))
         let last = try #require(coordinator.items.last { if case .row = $0 { true } else { false } })
-        #expect(last.id == PendingQuestion.idPrefix + "q")
+        #expect(last.id == PendingQuestion.questionsID)
         // Laid out: the row is as tall as the card (chip, header, two options, Other, footer), not a placeholder.
         #expect(await waitUntil { (self.rowHeight(window) ?? 0) > 200 })
         let cell = try #require(cell(in: window))
@@ -156,7 +177,7 @@ import Testing
         let (window, session, _) = await surface()
         #expect(await waitUntil { (self.rowHeight(window) ?? 0) > 200 })
         let before = try #require(rowHeight(window))
-        session.questionDraftBinding(for: Self.request).wrappedValue.openNotes(question: 0)
+        session.questionDraftBinding(for: [Self.request]).wrappedValue.openNotes(question: 0)
         #expect(await waitUntil { (self.rowHeight(window) ?? 0) > before + 20 })
         window.close()
         await session.stop()
@@ -180,7 +201,7 @@ import Testing
     /// The view the table's row for the request shows.
     private func rowContent(_ window: NSWindow) -> NSView? {
         guard let coordinator = coordinator(in: window), let table = coordinator.tableView,
-              let row = coordinator.tableRow(forID: PendingQuestion.idPrefix + "q") else { return nil }
+              let row = coordinator.tableRow(forID: PendingQuestion.questionsID) else { return nil }
         return table.view(atColumn: 0, row: row, makeIfNecessary: false)
     }
 
@@ -276,7 +297,7 @@ import Testing
         let (window, session, _) = await surface()
         #expect(await waitUntil { self.showsCard(window) })
         let coordinator = try #require(coordinator(in: window))
-        let id = PendingQuestion.idPrefix + "q"
+        let id = PendingQuestion.questionsID
         let table = try #require(coordinator.tableView)
         table.scrollRowToVisible(try #require(coordinator.tableRow(forID: id)))
         #expect(coordinator.geometryMismatches(frames: false) == [])
@@ -299,7 +320,7 @@ import Testing
         coordinator.refreshDrawnCells()
         #expect(rowContent(window) === cell)
         let table = try #require(coordinator.tableView)
-        let row = try #require(coordinator.tableRow(forID: PendingQuestion.idPrefix + "q"))
+        let row = try #require(coordinator.tableRow(forID: PendingQuestion.questionsID))
         table.reloadData(forRowIndexes: [row], columnIndexes: [0])
         #expect(await waitUntil { self.rowContent(window) === cell })
         #expect(await staysFalse(for: .milliseconds(200)) { self.rowHeight(window) != height || self.rowContent(window) !== cell })
@@ -317,7 +338,7 @@ import Testing
         #expect(await waitUntil { session.pendingRequests.isEmpty })
         show(session, in: window)
         #expect(await waitUntil { self.coordinator(in: window)?.indexByID["u"] != nil })
-        #expect(coordinator(in: window)?.indexByID[PendingQuestion.idPrefix + "q"] == nil)
+        #expect(coordinator(in: window)?.indexByID[PendingQuestion.questionsID] == nil)
         #expect(await waitUntil { self.cell(in: window) == nil })
         window.close()
         await session.stop()
@@ -328,7 +349,7 @@ import Testing
     @Test func aResolvedRequestLeavesTheTranscript() async throws {
         let (window, session, source) = await surface()
         source.feed.yield(Self.event(3, .permissionResolved(PermissionResolution(requestID: "q", outcome: .answered))))
-        #expect(await waitUntil { self.coordinator(in: window)?.indexByID[PendingQuestion.idPrefix + "q"] == nil })
+        #expect(await waitUntil { self.coordinator(in: window)?.indexByID[PendingQuestion.questionsID] == nil })
         #expect(await waitUntil { self.cell(in: window) == nil })
         window.close()
         await session.stop()

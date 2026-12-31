@@ -44,7 +44,6 @@ import Testing
     @Test func pagingIsBoundedAndKeepsAnswers() {
         var draft = QuestionDraft(questions: Self.questions)
         #expect(draft.isFirst && !draft.isLast)
-        #expect(draft.progress == "1 of 2")
         draft.previous()
         #expect(draft.page == 0)
         draft.toggle(option: 1, question: 0)
@@ -58,7 +57,6 @@ import Testing
 
     @Test func singleQuestionHasNoProgress() {
         let draft = QuestionDraft(questions: [Self.questions[0]])
-        #expect(draft.progress == nil)
         #expect(draft.isFirst && draft.isLast)
     }
 
@@ -75,7 +73,7 @@ import Testing
         draft.setOther("MySQL", question: 0)
         #expect(!draft.isSelected(option: 0, question: 0))
         draft.toggle(option: 1, question: 0)
-        #expect(draft.other[0] == nil || draft.other[0] == "")
+        #expect(draft.otherText(question: 0).isEmpty)
         draft.setOther("  MySQL \n", question: 0)
         draft.toggle(option: 0, question: 1)
         #expect(draft.decision() == Self.answers(["Which db?": "MySQL", "Which features?": "A"]))
@@ -125,4 +123,9 @@ import Testing
         draft.toggle(option: 0, question: 0)
         #expect(draft.decision() == .answers([QuestionAnswer(question: "Q", answer: "X (Recommended)")]))
     }
+}
+
+extension QuestionDraft {
+    /// The only request's reply.
+    func decision() -> PermissionDecision? { decisions()?.first?.decision }
 }

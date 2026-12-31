@@ -183,9 +183,9 @@ import Testing
     /// A pending question hides its call: its card is what there is to show.
     @Test func aHiddenQuestionCallShowsItsCard() throws {
         let (core, viewport) = Core.make()
-        let request = PermissionRequest(
-            id: "q", toolName: "AskUserQuestion", toolUseID: "ask", input: .object([:]), description: nil, questions: nil)
-        let card = TranscriptRow.pendingQuestion(PendingQuestion(request: request))
+        let card = TranscriptRow.pendingQuestion(PendingQuestion(questions: [
+            PendingQuestionInsertionTests.request("q0", tool: "first"), PendingQuestionInsertionTests.request("q", tool: "ask"),
+        ]))
         let reveal = TranscriptReveal(rowID: "ask")
         Self.update(core, Self.rows + [card], reveal: reveal)
         viewport.drain()

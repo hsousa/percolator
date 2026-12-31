@@ -588,14 +588,20 @@ enum PendingShortcuts {
     /// A request's card by id: only while it is still the oldest pending one (a card whose request was just answered,
     /// its row about to go, never binds).
     static func binds(requestID: String, pending: [PermissionRequest], composerFocused: Bool, surfaceHasFocus: Bool) -> Bool {
-        pending.first?.id == requestID && binds(index: 0, composerFocused: composerFocused, surfaceHasFocus: surfaceHasFocus)
+        binds(requestIDs: [requestID], pending: pending, composerFocused: composerFocused, surfaceHasFocus: surfaceHasFocus)
+    }
+
+    /// The question card (#1703), which holds several requests: while the oldest pending one is among them.
+    static func binds(requestIDs: [String], pending: [PermissionRequest], composerFocused: Bool, surfaceHasFocus: Bool) -> Bool {
+        pending.first.map { requestIDs.contains($0.id) } ?? false && binds(index: 0, composerFocused: composerFocused, surfaceHasFocus: surfaceHasFocus)
     }
 
     /// The bare digits type-ahead (#600) leaves to the oldest request's card: 1 to this, while a question's card binds
-    /// them (the focused surface): its options and Other, of the longest question (the shown one is the card's state).
+    /// them (the focused surface): its options and Other, of the card's longest question (the shown one is its state).
     /// Every other key types, and sending declines the card (#930).
     static func keptDigits(pending: [PermissionRequest], surfaceHasFocus: Bool) -> Int {
-        guard surfaceHasFocus, let most = pending.first?.questions?.map(\.options.count).max() else { return 0 }
+        guard surfaceHasFocus, pending.first?.asksQuestions == true,
+              let most = pending.flatMap({ $0.questions ?? [] }).map(\.options.count).max() else { return 0 }
         return min(most + 1, 9)
     }
 

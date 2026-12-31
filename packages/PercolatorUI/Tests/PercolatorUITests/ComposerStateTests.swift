@@ -93,6 +93,7 @@ import Testing
             PendingShortcuts.keptDigits(pending: pending, surfaceHasFocus: focus)
         }
         #expect(kept([question([2, 4]), approval]) == 5)
+        #expect(kept([question([2]), approval, question([5])]) == 6)  // one card (#1703)
         #expect(kept([question([12])]) == 9)
         #expect(kept([approval, question([2])]) == 0)
         #expect(kept([question([2])], focus: false) == 0)

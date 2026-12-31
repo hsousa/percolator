@@ -33,7 +33,7 @@ import Testing
                                            description: nil, questions: questions)
 
     static func card(_ draft: QuestionDraft, bindsShortcuts: Bool = true) -> some View {
-        QuestionBlock(request: request, draft: .constant(draft), isResponding: false, bindsShortcuts: bindsShortcuts) { _ in }
+        QuestionBlock(draft: .constant(draft), isResponding: false, bindsShortcuts: bindsShortcuts) {}
     }
 
     /// Other picked (its field), the note open (its section) and a multi-select page with a typed Other: each lays out,

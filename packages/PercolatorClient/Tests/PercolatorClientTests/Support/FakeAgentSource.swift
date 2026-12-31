@@ -16,6 +16,8 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
         var deliveries: [PromptDelivery?] = []
         var interrupts = 0
         var responses: [String] = []
+        /// The decision of each accepted response, by request.
+        var decisions: [String: PermissionDecision] = [:]
         /// `follow` and `unsubscribe` calls in order.
         var calls: [String] = []
         var historyBefores: [Int] = []
@@ -30,6 +32,7 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
     private let sendError = Mutex<(any Error)?>(nil)
     private let followCount = Mutex(0)
     private let respondError = Mutex<(any Error)?>(nil)
+    private let respondErrors = Mutex<[String: any Error]>([:])
     private let holdResponds = Mutex(false)
     private let pages = Mutex<[Result<AgentHistoryPage, any Error>]>([])
     private let holdHistory = Mutex(false)
@@ -53,6 +56,8 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
     func enqueue(_ step: Step) { steps.withLock { $0.append(step) } }
     func failSends(with error: (any Error)?) { sendError.withLock { $0 = error } }
     func failResponds(with error: (any Error)?) { respondError.withLock { $0 = error } }
+    /// Only this request's answers fail.
+    func failResponds(to requestID: String, with error: (any Error)?) { respondErrors.withLock { $0[requestID] = error } }
     /// While true, `respond` doesn't return (to test a respond in flight).
     func holdResponds(_ hold: Bool) { holdResponds.withLock { $0 = hold } }
 
@@ -139,7 +144,8 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
         try await answerOrHang()
         state.withLock { $0.responses.append(requestID) }
         while holdResponds.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(1)) }
-        if let error = sendError.withLock({ $0 }) ?? respondError.withLock({ $0 }) { throw error }
+        if let error = sendError.withLock({ $0 }) ?? respondError.withLock({ $0 }) ?? respondErrors.withLock({ $0[requestID] }) { throw error }
+        state.withLock { $0.decisions[requestID] = decision }
     }
 
     func history(agent: AgentID, before: Int, limit: Int?) async throws -> AgentHistoryPage {

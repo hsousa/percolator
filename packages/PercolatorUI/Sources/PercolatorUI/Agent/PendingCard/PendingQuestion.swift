@@ -2,10 +2,14 @@ import Foundation
 import PercolatorClient
 import PercolatorProtocol
 
-/// What waits on the person as the transcript's last row (#939, #941): a question (`AskUserQuestion`), a tool approval, a
-/// spawn approval or the merge queue's approval (#1592). The type keeps its name from #939.
+/// What waits on the person as the transcript's last row (#939, #941): the questions (`AskUserQuestion`; every pending
+/// request's on one card, #1703), a tool approval, a spawn approval or the merge queue's approval (#1592). The type keeps
+/// its name from #939.
 public struct PendingQuestion: Equatable, Identifiable, Sendable {
     public enum Payload: Hashable, Sendable {
+        /// Every pending question request, oldest first; never empty.
+        case questions([PermissionRequest])
+        /// A tool approval.
         case request(PermissionRequest)
         case spawn(PendingSpawnPlan)
         case merge(PendingMergeConsent)
@@ -13,25 +17,39 @@ public struct PendingQuestion: Equatable, Identifiable, Sendable {
 
     public let payload: Payload
 
-    public init(request: PermissionRequest) { payload = .request(request) }
+    /// A request alone: a question card or a tool approval.
+    public init(request: PermissionRequest) { payload = request.asksQuestions ? .questions([request]) : .request(request) }
+    public init(questions: [PermissionRequest]) { payload = .questions(questions) }
     public init(spawn: PendingSpawnPlan) { payload = .spawn(spawn) }
     public init(merge: PendingMergeConsent) { payload = .merge(merge) }
 
-    /// The permission request behind a question or tool approval row; nil for the others.
-    public var request: PermissionRequest? {
-        if case .request(let request) = payload { request } else { nil }
+    /// The permission requests behind a question or tool approval row; none for the others.
+    public var requests: [PermissionRequest] {
+        switch payload {
+        case .questions(let requests): requests
+        case .request(let request): [request]
+        case .spawn, .merge: []
+        }
     }
 
     public var id: String {
         switch payload {
+        case .questions: Self.questionsID
         case .request(let request): Self.idPrefix + request.id
         case .spawn(let spawn): Self.spawnPrefix + spawn.id
         case .merge(let merge): Self.mergePrefix + merge.id
         }
     }
+    /// One question card per transcript, the same row as requests come and go.
+    static let questionsID = "pending-questions"
     static let idPrefix = "pending-question-"
     static let spawnPrefix = "pending-spawn-"
     static let mergePrefix = "pending-merge-"
+}
+
+extension PermissionRequest {
+    /// Asks the person questions (`AskUserQuestion`) instead of approving a tool.
+    var asksQuestions: Bool { questions?.isEmpty == false }
 }
 
 /// Puts pending questions at the end of an `IncrementalTranscript` output, after the task card (what needs the person is
@@ -105,12 +123,15 @@ final class PendingQuestionInsertion {
     }
 
     private static func questionRequests(_ pending: [PermissionRequest]) -> [PermissionRequest] {
-        pending.filter { $0.questions?.isEmpty == false }
+        pending.filter(\.asksQuestions)
     }
 
-    /// Requests (questions and tool approvals) first in their order, then spawn approvals, then the merge queue's.
+    /// Tool approvals in their order, the questions as one card (always after them, so it never moves as its requests come
+    /// and go, #1703), then spawn approvals, then the merge queue's.
     private static func cards(_ requests: [PermissionRequest], spawns: [PendingSpawnPlan], merge: PendingMergeConsent?) -> [TranscriptRow] {
-        requests.map { .pendingQuestion(PendingQuestion(request: $0)) }
+        let questions = questionRequests(requests)
+        return requests.filter { !$0.asksQuestions }.map { .pendingQuestion(PendingQuestion(request: $0)) }
+            + (questions.isEmpty ? [] : [.pendingQuestion(PendingQuestion(questions: questions))])
             + spawns.map { .pendingQuestion(PendingQuestion(spawn: $0)) }
             + [merge].compactMap(\.self).map { .pendingQuestion(PendingQuestion(merge: $0)) }
     }

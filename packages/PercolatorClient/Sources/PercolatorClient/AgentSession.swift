@@ -65,10 +65,16 @@ public final class AgentSession {
     public private(set) var respondingTo: Set<String> = []
     /// What the person answered in this session (#941), for the marks on the answered calls' rows. In memory only.
     public private(set) var decisions = DecisionLog()
-    /// The person's in-progress answers to pending `AskUserQuestion` requests, by request id (#594): shared by every view
-    /// of the agent and kept while the card's view is torn down (a session switch, a tab move). A draft goes once its
-    /// request leaves `conversation.pendingRequests` (answered, cancelled, missing from a reconnect's snapshot).
-    public private(set) var questionDrafts: [String: QuestionDraft] = [:]
+    /// The person's in-progress answers to the pending `AskUserQuestion` requests, one card for all of them (#1703):
+    /// shared by every view of the agent and kept while the card's view is torn down (#594: a session switch, a tab move).
+    /// Nil until the person answers something. Follows `conversation.pendingRequests` (`syncQuestions`).
+    private var keptQuestions: QuestionDraft?
+    /// `submitQuestions` is sending: the card stays as submitted.
+    private var isSubmittingQuestions = false
+    /// Requests of the submitted card that were answered and still show as pending.
+    private var answeredQuestions: Set<String> = []
+    /// The submitted card's answers are on their way: it takes no more input.
+    public var areQuestionsSubmitted: Bool { isSubmittingQuestions || !answeredQuestions.isEmpty }
     /// Subagents and background commands, from the daemon's stream. Its own observed value, kept current while hidden
     /// (the workspace's Tasks menu counts a hidden agent's running ones).
     public private(set) var tasks: [AgentTask] = []
@@ -281,23 +287,46 @@ public final class AgentSession {
         return sent
     }
 
-    /// The person's answers to a question request so far: the kept draft, else a fresh one on question 1.
-    public func questionDraft(for request: PermissionRequest) -> QuestionDraft {
-        questionDrafts[request.id] ?? QuestionDraft(questions: request.questions ?? [])
+    /// The question card (#1703): every pending question and the person's answers so far.
+    public var questionDraft: QuestionDraft { keptQuestions ?? QuestionDraft(requests: pendingRequests) }
+
+    /// Keeps the person's answers. Dropped unless `draft` asks what the card asks now: a view's late write after a
+    /// request came or went must not bring the old questions back. Dropped once submitted: what shows is what was sent.
+    public func setQuestionDraft(_ draft: QuestionDraft) {
+        guard !areQuestionsSubmitted, !draft.requestIDs.isEmpty, draft.asksSame(as: questionDraft) else { return }
+        keptQuestions = draft
     }
 
-    /// Keeps the person's answers to a pending question request. Dropped unless the request is pending with the draft's
-    /// questions: a card's late write after its request went (or was asked again with other questions) must not leave a
-    /// draft behind.
-    public func setQuestionDraft(_ draft: QuestionDraft, for requestID: String) {
-        guard Self.fits(draft, conversation.pendingRequests.first { $0.id == requestID }) else { return }
-        questionDrafts[requestID] = draft
+    /// Sends each request its own answers, in order. The card holds still until every answered request is gone, then keeps
+    /// what couldn't be sent (`failure` says why); a request another window answered is no failure. Stops at the first
+    /// failure. A second call meanwhile is dropped.
+    public func submitQuestions() async {
+        guard !areQuestionsSubmitted, let decisions = keptQuestions?.decisions() else { return }
+        isSubmittingQuestions = true
+        for (requestID, decision) in decisions {
+            if await respond(to: requestID, decision: decision) {
+                answeredQuestions.insert(requestID)
+            } else if failure != nil {
+                break
+            }
+        }
+        isSubmittingQuestions = false
+        syncQuestions()
     }
 
-    /// A kept draft indexes the questions it was made for: it fits only its pending request asking exactly those.
-    private static func fits(_ draft: QuestionDraft, _ request: PermissionRequest?) -> Bool {
-        guard let request else { return false }
-        return draft.questions == (request.questions ?? [])
+    /// Brings the kept answers in line with the published requests, unless a submitted card still waits for its answered
+    /// requests to go.
+    private func syncQuestions() {
+        guard !isSubmittingQuestions else { return }
+        if !answeredQuestions.isEmpty {
+            // The same id asking something else is a new request (the answered one went unseen, between two publishes).
+            let waits = pendingRequests.contains { answeredQuestions.contains($0.id) && keptQuestions?.asks($0) == true }
+            guard !waits else { return }
+            answeredQuestions = []
+        }
+        guard let kept = keptQuestions else { return }
+        let next = kept.reconciled(with: pendingRequests)
+        if next != kept { keptQuestions = next.id == kept.id && !next.requestIDs.isEmpty ? next : nil }
     }
 
     /// Asks the daemon to stop the running task with this key. One request per task until Claude reports it (a second call is
@@ -579,10 +608,6 @@ public final class AgentSession {
         if state.items.isEmpty == hasItems { hasItems = !state.items.isEmpty }
         if let commands = state.info?.slashCommands, !commands.isEmpty, commands != slashCommands { slashCommands = commands }
         if !stoppingTasks.isEmpty { stoppingTasks = stoppingTasks.filter { key in state.tasks.contains { $0.key == key && $0.isRunning } } }
-        if !questionDrafts.isEmpty {
-            let pending = Dictionary(state.pendingRequests.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let kept = questionDrafts.filter { Self.fits($0.value, pending[$0.key]) }
-            if kept.count != questionDrafts.count { questionDrafts = kept }
-        }
+        syncQuestions()
     }
 }

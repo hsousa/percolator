@@ -111,12 +111,12 @@ import Testing
         #expect(draft.isSelected(option: 1, question: 0))
         #expect(draft.otherText(question: 0).isEmpty)
         draft.pick(option: 0, question: 0)
-        #expect(draft.selections[0] == [0])
+        #expect(draft.isSelected(option: 0, question: 0) && !draft.isSelected(option: 1, question: 0))
         draft.pick(option: 1, question: 1)
         #expect(draft.isSelected(option: 1, question: 1))
         draft.pick(option: 1, question: 1)
         #expect(!draft.isSelected(option: 1, question: 1))
         draft.pick(option: 7, question: 0)
-        #expect(draft.selections[0] == [0])
+        #expect(draft.isSelected(option: 0, question: 0) && !draft.isSelected(option: 1, question: 0))
     }
 }

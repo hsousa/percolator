@@ -1,10 +1,12 @@
 import Foundation
 import Observation
+import PercolatorClient
 
 /// When a question card's keys may answer (#848): a digit or bare ↩ acts only once `quiet` has passed since all of the
 /// card appearing (`restart()` on appear), the card taking the keys (`tookKeys()`) and the last key the card saw
 /// (`keyDown`). Typing "add 2 tests" as the card pops up answers nothing. Clicks are never gated. One gate per card
-/// (the card is keyed by request id, so a new prompt with the same options starts over).
+/// (the card is keyed by its draft's id, so a new prompt with the same options starts over). A question that takes the
+/// shown one's place by itself starts over too (#1703: `questionChanged`).
 ///
 /// The Mac feeds every key down in the card's window (`QuestionKeyMonitor`): ignored keys, Tab, Esc, repeats, keypad
 /// Enter; the card's own digit/↩ then asks for that key's verdict (`mayAct`). Unmonitored (iOS), the card sees only its
@@ -42,6 +44,20 @@ final class QuestionKeyGate {
     }
 
     func tookKeys() { restart() }
+
+    @ObservationIgnored private var paged: QuestionDraft.Key?
+
+    /// The person is moving to this question themselves: no quiet for it.
+    func personPaged(to question: QuestionDraft.Key?) { paged = question }
+
+    /// Another question shows. Unless the person paged to it (the shown one's request went), the quiet starts over: the
+    /// key they were about to press was for the one that left. Returns whether it came by itself.
+    func questionChanged(to question: QuestionDraft.Key?) -> Bool {
+        defer { paged = nil }
+        if question == paged { return false }
+        restart()
+        return true
+    }
 
     /// A key down the card saw (monitored). `otherFieldEditing`: another live text field has the keyboard, so the key is
     /// that field's text. Returns whether the key must be swallowed: Tab/⇧Tab and Esc before the quiet only count (Tab

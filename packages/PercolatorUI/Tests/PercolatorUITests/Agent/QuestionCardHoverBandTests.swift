@@ -98,7 +98,7 @@ import Testing
     @Test(arguments: Path.allCases) func theHighlightIsUnderThePointerWithThePreviewBeside(_ path: Path) async throws {
         let questions = [Self.question("One", previews: path != .paged && path != .pagedAnimated), Self.question("Two", previews: path != .pagedBack)]
         let (cell, session, request) = card(questions)
-        let draft = session.questionDraftBinding(for: request)
+        let draft = session.questionDraftBinding(for: [request])
         switch path {
         case .detached:
             cell.removeFromSuperview()

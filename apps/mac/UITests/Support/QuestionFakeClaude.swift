@@ -96,4 +96,69 @@ extension PercolatorUITestCase {
         try writeConfig(binary: script, isolatingClaudeConfig: true)
         return toolUseID
     }
+
+    /// Where the several-calls fake writes the daemon's `control_response`s, one a line, once it has all of them.
+    var questionAnswersFile: URL { daemon.home.appending(path: "question-answers.jsonl") }
+    private var lastQuestionCallGate: URL { daemon.home.appending(path: "question-last-call") }
+
+    /// Lets the several-calls fake make its last call.
+    func releaseLastQuestionCall() throws { try Data().write(to: lastQuestionCallGate) }
+
+    /// A fake `claude` making one `AskUserQuestion` call per entry of `counts` in one turn (#1703), each its own
+    /// `can_use_tool` request (`ask-1`, `ask-2`…) with that many questions ("Question 1-1?", options One / Two). The last
+    /// call waits for `releaseLastQuestionCall()`. Once every request is answered it prints their results and the
+    /// recorded turn's end ("Stacked. …").
+    func installSeveralQuestionCallsFakeClaude(counts: [Int]) throws {
+        let lines = try String(contentsOf: Self.claudeFixtures.appending(path: "ask-question-preview.jsonl"), encoding: .utf8)
+            .split(separator: "\n").map(String.init)
+        let recordedResult = try XCTUnwrap(lines.firstIndex { $0.contains(#""type":"tool_result""#) }, "no tool result in the fixture")
+        func line(_ object: [String: Any]) throws -> String {
+            String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
+        }
+        var calls: [String] = [], results: [String] = []
+        for (index, count) in counts.enumerated() {
+            let call = index + 1
+            let input: [String: Any] = ["questions": (1...count).map { number in
+                ["question": "Question \(call)-\(number)?", "header": "Topic \(call)-\(number)", "multiSelect": false,
+                 "options": [["label": "One", "description": "The first"], ["label": "Two", "description": "The second"]]] as [String: Any]
+            }]
+            let use: [String: Any] = ["type": "tool_use", "id": "toolu_ask\(call)", "name": "AskUserQuestion", "input": input]
+            let message: [String: Any] = ["id": "msg_asks", "type": "message", "role": "assistant", "model": "claude-haiku-5-5", "content": [use]]
+            let request: [String: Any] = ["subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": input, "tool_use_id": "toolu_ask\(call)"]
+            calls.append(try line(["type": "assistant", "message": message, "session_id": "fake", "uuid": "ask-message-\(call)"]) + "\n"
+                         + line(["type": "control_request", "request_id": "ask-\(call)", "request": request]) + "\n")
+            let result: [String: Any] = ["type": "tool_result", "tool_use_id": "toolu_ask\(call)", "content": "The user answered"]
+            results.append(try line(["type": "user", "message": ["role": "user", "content": [result]] as [String: Any], "session_id": "fake",
+                                     "uuid": "ask-result-\(call)"]))
+        }
+        let first = daemon.home.appending(path: "question-calls.jsonl")
+        let last = daemon.home.appending(path: "question-call-last.jsonl")
+        let rest = daemon.home.appending(path: "question-calls-after.jsonl")
+        try (try XCTUnwrap(lines.first) + "\n" + calls.dropLast().joined()).write(to: first, atomically: true, encoding: .utf8)
+        try XCTUnwrap(calls.last).write(to: last, atomically: true, encoding: .utf8)
+        try ((results + lines[(recordedResult + 1)...]).joined(separator: "\n") + "\n").write(to: rest, atomically: true, encoding: .utf8)
+
+        let script = daemon.home.appending(path: "fake-claude-questions")
+        try """
+        #!/bin/zsh -f
+        \(Self.awaitPrompt)
+        cat '\(first.path)'
+        until [[ -e '\(lastQuestionCallGate.path)' ]]; do sleep 0.1; done
+        cat '\(last.path)'
+        answered=0
+        while (( answered < \(counts.count) )); do
+          IFS= read -r input || exit 0
+          if [[ $input == *'"type":"control_response"'* ]]; then
+            print -r -- "$input" >> '\(questionAnswersFile.path).part'
+            (( answered += 1 ))
+          fi
+        done
+        mv '\(questionAnswersFile.path).part' '\(questionAnswersFile.path)'
+        cat '\(rest.path)'
+        while IFS= read -r input; do :; done
+
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        try writeConfig(binary: script)
+    }
 }

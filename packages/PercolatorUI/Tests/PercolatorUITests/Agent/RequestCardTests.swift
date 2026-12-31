@@ -53,8 +53,7 @@ import Testing
         ], multiSelect: false)
         let request = PermissionRequest(id: "q", toolName: "AskUserQuestion", toolUseID: nil, input: .object([:]),
                                         description: nil, questions: [question])
-        let card = QuestionBlock(request: request, draft: .constant(QuestionDraft(questions: [question])), isResponding: false,
-                                 bindsShortcuts: false) { _ in }
+        let card = QuestionBlock(draft: .constant(QuestionDraft(questions: [question])), isResponding: false, bindsShortcuts: false) {}
         let growth = Self.paddingGrowth(card, style: .mac)
         #expect(abs(growth - 2 * 5 * Self.extra) < 1, "header, 2 options, Other, footer: \(growth)")
     }

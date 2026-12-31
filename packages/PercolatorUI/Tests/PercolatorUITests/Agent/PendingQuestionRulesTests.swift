@@ -1,6 +1,7 @@
 import Foundation
 @testable import PercolatorClient
 import PercolatorProtocol
+import SwiftUI
 import Testing
 @testable import PercolatorUI
 
@@ -188,7 +189,7 @@ import Testing
         let request = Self.request("p", tool: "k")
         let out = PendingQuestionInsertion.rows(rows, pending: [request], isTurnActive: true)
         #expect(out == [C.prompt("u0"), C.reply("r0"), Self.todos, .pendingQuestion(PendingQuestion(request: request))])
-        #expect(out.last?.id == "pending-question-p")
+        #expect(out.last?.id == "pending-questions")
     }
 
     /// Only the oldest pending request's card takes the keys; one just answered (no longer pending, its row about to go)
@@ -200,6 +201,43 @@ import Testing
         #expect(!PendingShortcuts.binds(requestID: "p1", pending: [second], composerFocused: false, surfaceHasFocus: true))
         #expect(!PendingShortcuts.binds(requestID: "p1", pending: [], composerFocused: false, surfaceHasFocus: true))
         #expect(!PendingShortcuts.binds(requestID: "p1", pending: [first], composerFocused: true, surfaceHasFocus: true))
+        // The question card (#1703) has them while the oldest is one of its own, whichever; an older approval has them.
+        func card(_ pending: [PermissionRequest]) -> Bool {
+            PendingShortcuts.binds(requestIDs: ["p1", "p2"], pending: pending, composerFocused: false, surfaceHasFocus: true)
+        }
+        #expect(card([second, Self.approval]))
+        #expect(!card([Self.approval, first, second]))
+        #expect(!card([]))
+    }
+
+    /// A field follows its question to its new place, and its late write after the question went touches no other.
+    @Test func aFieldWritesOnlyToItsOwnQuestion() {
+        let first = Self.request("p1", tool: nil), second = Self.request("p2", tool: nil)
+        var draft = QuestionDraft(requests: [first, second])
+        var typed = 0
+        let binding = Binding(get: { draft }, set: { draft = $0 })
+        func field(_ question: Int) -> Binding<String> {
+            QuestionBlock.field(binding, question: question, get: { $0.otherText(question: $1) },
+                                set: { $0.setOther($2, question: $1) }, typed: { typed += 1 })
+        }
+        let gone = field(0), moved = field(1)
+        draft = draft.reconciled(with: [second])
+        gone.wrappedValue = "late"
+        #expect(gone.wrappedValue.isEmpty)
+        #expect(typed == 0)
+        moved.wrappedValue = "mine"
+        #expect(moved.wrappedValue == "mine")
+        #expect(draft.otherText(question: 0) == "mine")
+        #expect(typed == 1)
+    }
+
+    /// "Question 3 of 4" only when the card joins requests; one request's card reads as ever.
+    @Test func progressShowsOnlyOnAJoinedCard() {
+        let first = Self.request("p1", tool: nil), second = Self.request("p2", tool: nil)
+        var joined = QuestionDraft(requests: [first, second])
+        joined.next()
+        #expect(QuestionBlock.progress(joined) == "Question 2 of 2")
+        #expect(QuestionBlock.progress(QuestionDraft(requests: [first])) == nil)
     }
 
     /// A pending question without a tool id (its call can't be matched) hides the turn's unanswered calls even with no
@@ -255,13 +293,16 @@ import Testing
         #expect(PendingQuestionInsertion.rows(rows, pending: [], isTurnActive: true) == rows)
     }
 
-    /// A request whose call isn't loaded (or has no tool id) still gets its card; several keep their order.
-    @Test func everyPendingQuestionGetsACard() {
+    /// Every pending question shares one card (#1703), with or without its call loaded, after the approvals
+    /// whatever their order; its row keeps its id as requests come and go (the card is never rebuilt under the person).
+    @Test func pendingQuestionsShareOneCard() {
         let rows = [C.prompt("u0")]
         let first = Self.request("p1", tool: nil)
         let second = Self.request("p2", tool: "missing")
-        #expect(PendingQuestionInsertion.rows(rows, pending: [first, second], isTurnActive: true)
-            == rows + [.pendingQuestion(PendingQuestion(request: first)), .pendingQuestion(PendingQuestion(request: second))])
+        let out = PendingQuestionInsertion.rows(rows, pending: [first, Self.approval, second], isTurnActive: true)
+        #expect(out == rows + [.pendingQuestion(PendingQuestion(request: Self.approval)), .pendingQuestion(PendingQuestion(questions: [first, second]))])
+        let alone = PendingQuestionInsertion.rows(rows, pending: [second], isTurnActive: true)
+        #expect(alone.last?.id == out.last?.id)
     }
 
     /// Scripted: the output equals the reference and the table's patch from the hint equals comparing every item, as a

@@ -2,6 +2,7 @@ import Foundation
 #if os(macOS)
 import AppKit
 #endif
+@testable import PercolatorClient
 import Testing
 @testable import PercolatorUI
 
@@ -119,6 +120,18 @@ import Testing
         gate.tookKeys()
         #expect(!gate.isQuiet)
         #expect(!gate.mayAct())
+    }
+
+    /// #1703: a question taking the shown one's place by itself starts the quiet over; one the person paged to doesn't.
+    @Test func aQuestionThatCameByItselfStartsTheQuietOver() async {
+        let first = QuestionDraft.Key(requestID: "q1", index: 0), second = QuestionDraft.Key(requestID: "q2", index: 0)
+        let gate = appeared()
+        await quiet(gate)
+        gate.personPaged(to: second)
+        #expect(!gate.questionChanged(to: second))
+        #expect(gate.isQuiet)
+        #expect(gate.questionChanged(to: first))
+        #expect(!gate.isQuiet)
     }
 
     /// A field's ↩ after Tab-in (nothing typed) waits for the quiet; after typing it always submits.

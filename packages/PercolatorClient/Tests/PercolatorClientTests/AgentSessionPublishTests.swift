@@ -37,7 +37,7 @@ import Testing
             _ = session.tasks
             _ = session.slashCommands
             _ = session.stoppingTasks
-            _ = session.questionDrafts
+            _ = session.questionDraft
         } onChange: {
             count.add()
         }

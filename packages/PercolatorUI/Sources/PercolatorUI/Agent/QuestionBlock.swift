@@ -15,13 +15,12 @@ import SwiftUI
 struct QuestionBlock: View {
     private enum Field: Hashable { case other, notes }
 
-    let request: PermissionRequest
     let isResponding: Bool
     let bindsShortcuts: Bool
     /// The tallest the question body (options, preview, fields) may be before it scrolls; nil = never (in the transcript).
     let bodyMaxHeight: Double?
-    let respond: (PermissionDecision) -> Void
-    /// The answers so far: the agent's `AgentSession.questionDrafts` entry, so they outlive this view (#594).
+    let submit: () -> Void
+    /// The questions and the answers so far: `AgentSession.questionDraft`, so they outlive this view (#594).
     @Binding private var draft: QuestionDraft
     /// The option whose preview the pane shows and the row under the pointer (its keycap shows): `QuestionHover`.
     @State private var hover = QuestionHover()
@@ -36,15 +35,14 @@ struct QuestionBlock: View {
     @Environment(\.transcriptStyle) private var style
 
     init(
-        request: PermissionRequest, draft: Binding<QuestionDraft>, isResponding: Bool, bindsShortcuts: Bool,
-        bodyMaxHeight: Double? = nil, respond: @escaping (PermissionDecision) -> Void
+        draft: Binding<QuestionDraft>, isResponding: Bool, bindsShortcuts: Bool,
+        bodyMaxHeight: Double? = nil, submit: @escaping () -> Void
     ) {
-        self.request = request
         _draft = draft
         self.isResponding = isResponding
         self.bindsShortcuts = bindsShortcuts
         self.bodyMaxHeight = bodyMaxHeight
-        self.respond = respond
+        self.submit = submit
     }
 
     var body: some View {
@@ -57,7 +55,8 @@ struct QuestionBlock: View {
                                  isAnswered: { draft.isAnswered(question: $0) },
                                  isSkipped: { draft.isSkipped(question: $0) },
                                  choose: { index in page { $0.show(page: index) } })
-                    PendingCardHeader(eyebrow: nil, text: question.question, textID: "question-text-\(draft.page)", filled: false)
+                        .allowsHitTesting(!isResponding)
+                    PendingCardHeader(eyebrow: Self.progress(draft), text: question.question, textID: "question-text-\(draft.page)", filled: false)
                 } else {
                     PendingCardHeader(eyebrow: question.header, text: question.question, textID: "question-text-\(draft.page)")
                 }
@@ -66,6 +65,8 @@ struct QuestionBlock: View {
                     questionBody(question, index: draft.page)
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
+                        // Submitted: what shows is what was sent (the session drops writes too). Not `.disabled`: it dims.
+                        .allowsHitTesting(!isResponding)
                 }
             }
             footer
@@ -80,6 +81,11 @@ struct QuestionBlock: View {
         .onAppear { gate.restart() }
         .onChange(of: cardKeys) { _, has in if has { gate.tookKeys() } }
         .onChange(of: focus) { typedInField = false }
+        .onChange(of: draft.key(question: draft.page)) { _, question in
+            guard gate.questionChanged(to: question) else { return }
+            hover = QuestionHover()
+            focus = nil
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("question-card")
     }
@@ -108,7 +114,14 @@ struct QuestionBlock: View {
         }
         .background { digitShortcuts(question, index: index) }
         // A fresh view per question so the fields, hover and focus don't carry over between tabs.
-        .id(index)
+        // By key: a question whose tab moved (another request went, #1703) keeps its fields and focus.
+        .id(draft.key(question: index))
+    }
+
+    /// "Question 5 of 12" over the text when the card joins several requests (#1703): the tabs rarely all fit.
+    static func progress(_ draft: QuestionDraft) -> String? {
+        guard draft.requestIDs.count > 1 else { return nil }
+        return String(localized: "Question \(draft.page + 1) of \(draft.questions.count)", bundle: .module)
     }
 
     private func keycap(row: Int) -> String? {
@@ -301,7 +314,7 @@ struct QuestionBlock: View {
     private func advance() {
         guard canAdvance else { return }
         if draft.isLast {
-            if let decision = draft.decision() { respond(decision) }
+            submit()
         } else {
             page { $0.next() }
         }
@@ -311,7 +324,7 @@ struct QuestionBlock: View {
     private func skip() {
         var isDone = false
         page { isDone = $0.skip() }
-        if isDone, let decision = draft.decision() { respond(decision) }
+        if isDone { submit() }
     }
 
     /// ↩ in a field: withheld only while nothing was typed there since it took the keyboard and the card isn't quiet.
@@ -322,6 +335,7 @@ struct QuestionBlock: View {
     /// Moves to another question; typing focus leaves the fields so digits and ↩ belong to the card again.
     private func page(_ move: (inout QuestionDraft) -> Void) {
         move(&draft)
+        gate.personPaged(to: draft.key(question: draft.page))
         hover = QuestionHover()
         focus = nil
     }
@@ -342,11 +356,27 @@ struct QuestionBlock: View {
     }
 
     private func otherBinding(_ question: Int) -> Binding<String> {
-        Binding(get: { draft.otherText(question: question) }, set: { draft.setOther($0, question: question); typedInField = true })
+        Self.field($draft, question: question, get: { $0.otherText(question: $1) }, set: { $0.setOther($2, question: $1) },
+                   typed: { typedInField = true })
     }
 
     private func notesBinding(_ question: Int) -> Binding<String> {
-        Binding(get: { draft.notesText(question: question) }, set: { draft.setNotes($0, question: question); typedInField = true })
+        Self.field($draft, question: question, get: { $0.notesText(question: $1) }, set: { $0.setNotes($2, question: $1) },
+                   typed: { typedInField = true })
+    }
+
+    /// A field writes to its own question wherever that is now (#1703): one going away with its request writes its text
+    /// back late, when another question may have its place.
+    static func field(_ draft: Binding<QuestionDraft>, question: Int, get: @escaping (QuestionDraft, Int) -> String,
+                      set: @escaping (inout QuestionDraft, Int, String) -> Void, typed: @escaping () -> Void) -> Binding<String> {
+        let key = draft.wrappedValue.key(question: question)
+        return Binding(
+            get: { key.flatMap(draft.wrappedValue.index(of:)).map { get(draft.wrappedValue, $0) } ?? "" },
+            set: { text in
+                guard let index = key.flatMap(draft.wrappedValue.index(of:)) else { return }
+                set(&draft.wrappedValue, index, text)
+                typed()
+            })
     }
 }
 

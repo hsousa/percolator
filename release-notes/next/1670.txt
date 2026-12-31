@@ -1,0 +1,1 @@
+INTERNAL mac: The Mac app updates itself with Sparkle 2.11.2, which hardens how updates are applied. (#1670)

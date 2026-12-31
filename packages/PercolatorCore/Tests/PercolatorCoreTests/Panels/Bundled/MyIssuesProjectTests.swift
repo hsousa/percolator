@@ -139,7 +139,7 @@ import Testing
     @Test func theScopeHidesTheStateAndSortPickers() throws {
         let tree = try render(gh(Self.page([Self.issue(1)])), state: ["state": .string("closed"), "sort": .string("number")])
         #expect(tree["toolbar"]?.arrayValue?.compactMap { $0["id"]?.stringValue } == ["source", "filters", "query"])
-        #expect(PrintedTree.toolbar(tree, "filters")?["items"]?.arrayValue?.compactMap { $0["id"]?.stringValue } == ["label", "hasSession"])
+        #expect(PrintedTree.toolbar(tree, "filters")?["items"]?.arrayValue?.compactMap { $0["id"]?.stringValue } == ["label", "hasSession", "hierarchy"])
         #expect(ids(tree) == ["me/app#1"])
     }
 
@@ -434,7 +434,7 @@ import Testing
     @Test func onlyWhatTheViewUsesIsAskedFor() throws {
         func query(_ project: FakeProject, _ part: String) throws -> String? {
             let gh = gh(project)
-            _ = try render(gh)
+            _ = try render(gh, state: ["hierarchy": .bool(false)])
             return gh.calls.first { FakeProject.name($0) == part }.flatMap { FakeProject.value("query", in: $0) }
         }
         let item = [Self.issue(1)]

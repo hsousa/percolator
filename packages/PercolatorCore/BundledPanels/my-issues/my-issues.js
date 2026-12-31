@@ -9,6 +9,10 @@
 const LIMIT = 100; // issues per run (gh's --limit)
 const PAGE = 100; // items, GitHub's largest page
 const PROJECT_PAGES = 3;
+const MAX_DEPTH = 8; // levels of rows a panel's list nests
+const MAX_SUB_ISSUES = 300; // sub-issues loaded beyond those the view lists
+const SUB_ISSUES_CALLS = 6; // at once: more would wait for each other, each with its own time
+const SUB_ISSUES_SECONDS = 25; // for loading them, all levels together: the list never waits longer
 const MAX_BADGES = 6;
 const MAX_BODY = 20000; // characters of an issue's body shown
 const MAX_COMMENTS = 30; // an issue's latest comments shown
@@ -28,11 +32,14 @@ const VIEWS_FILE = "views.json"; // the project views the source menu offers, as
 const LAST_FILE = "last-list"; // the list the last run showed, so a filter-only change is known
 const OWED_FILE = "refresh-owed"; // the old list shown last, until a refresh: the run that said so may have been cut short
 const INSTALL_URL = "https://cli.github.com/";
+// What GraphQL is asked of every issue listed, and what nests it.
+const ISSUE_FIELDS = `number title url state createdAt updatedAt closedAt author { login } repository { nameWithOwner } comments { totalCount }
+        labels(first: 20) { nodes { name color } }`;
+const HIERARCHY_FIELDS = "id parent { number repository { nameWithOwner } } subIssuesSummary { total completed }";
 const DEFAULT_PROMPT = "Work on #{n}: {title}\n{url}";
 const DEFAULT_ASK_PROMPT = "Look at GitHub issue {repo}#{n} ({title}): {url}";
 const VIEW_FIELDS = "assignees,author,body,createdAt,labels,milestone,number,state,title,updatedAt,url";
 const SEARCH_FIELDS = "author,commentsCount,createdAt,labels,number,repository,state,title,updatedAt,url";
-const LIST_FIELDS = "author,createdAt,labels,number,state,title,updatedAt,url";
 const HOST = "github.com";
 const ATTACHMENTS = "https://github.com/user-attachments/assets/";
 const PROJECT_PERMISSION = "gh auth refresh -s read:project";
@@ -50,7 +57,7 @@ const STATES = [
   { value: "all", title: "All" },
 ];
 // Newest or highest first, sorted here over the fetched list (never gh's --sort), so changing it fetches nothing.
-// `gh issue list` has no comment count short of every comment's body: "This Repo" has no Comments sort.
+// "This Repo" has no Comments sort.
 const SORTS = [
   { value: "updated", title: "Updated", key: (i) => i.updatedAt || "" },
   { value: "created", title: "Created", key: (i) => i.createdAt || "" },
@@ -69,10 +76,12 @@ function render(input) {
   // reload fetches again.
   const lists = loadCache(LISTS_FILE, "lists");
   const key = listKey(query);
-  const cached = lists.entries[key];
-  const fresh = cached && typeof cached.at === "number" && Date.now() - cached.at < LIST_FRESH_MS;
+  const cached = cachedList(lists, query);
+  // A list loaded without its hierarchy is shown flat, as an old one, until a refresh loads it.
+  const isWhole = !query.hierarchy || !cached || cached.hierarchy === true;
+  const fresh = isWhole && cached && typeof cached.at === "number" && Date.now() - cached.at < LIST_FRESH_MS;
   // Only the filter text changed (the last run asked for the same list): it is filtered here, never fetched, however old.
-  const sameList = percolator.cache.read(LAST_FILE) === key;
+  const sameList = isWhole && percolator.cache.read(LAST_FILE) === key;
   // Only which issues have a session changed: the list is drawn again, however old.
   const onlySessions = event.kind === "refresh" && Array.isArray(event.on) && event.on.length === 1 && event.on[0] === "workItems";
   const reuses = asked || onlySessions || (event.kind === "state" && (fresh || sameList));
@@ -85,7 +94,7 @@ function render(input) {
   if (showsOld) percolator.cache.write(OWED_FILE, key);
   else if (!reuses) percolator.cache.write(OWED_FILE, "");
   percolator.cache.write(LAST_FILE, key);
-  const load = (from) => (query.scope === "project" ? loadProject(query, asked, from, cached) : loadIssues(query, asked, from));
+  const load = (from) => (query.scope === "project" ? loadProject(query, asked, from, cached, event.kind === "refresh") : loadIssues(query, asked, from));
   let loaded = load(listed);
   if (listed && (loaded.tree || loaded.entry)) {
     // The cached list couldn't be read.
@@ -120,6 +129,7 @@ function render(input) {
     saveCache(LISTS_FILE, "lists", lists, MAX_CACHED_LISTS);
   }
   const { issues, labels, detailRuns, project } = loaded;
+  if (loaded.withheld) notes.push(`GitHub left something out of this list: ${loaded.withheld}`);
   if (project) notes.push(...project.notes);
 
   const shown = {};
@@ -132,17 +142,14 @@ function render(input) {
   }
   saveCache(DETAILS_FILE, "entries", details, MAX_CACHED_DETAILS);
   // Cached details, while they fit: the rest load when selected.
-  let matching = issues.filter((issue) => matches(issue, query.text) && (!project || hasLabel(issue, query.label)) && (!query.hasSession || sessionOn(issue, query)));
+  const listing = issues.filter((issue) => query.hierarchy || !issue.isLoaded);
+  let matching = listing.filter((issue) => matches(issue, query.text) && (!canNest(query.scope) || hasLabel(issue, query.label)) && (!query.hasSession || sessionOn(issue, query)));
+  if (matching.length < listing.length) matching = withParents(matching, listing, query);
   let budget = DETAIL_BUDGET;
   if (project) {
-    // A long prompt is in every row: a long list keeps the rows that fit.
-    let used = 0;
-    const fitting = matching.findIndex((issue) => (used += printedSize(row(issue, query, {}))) > TREE_BUDGET);
-    if (fitting >= 0) {
-      notes.push(`Only the first ${fitting} of ${matching.length} issues fit, because of the length of this panel's prompts.`);
-      matching = matching.slice(0, fitting);
-    }
-    budget = Math.min(budget, TREE_BUDGET - used);
+    const fitting = fit(matching, query, notes);
+    matching = fitting.issues;
+    budget = Math.min(budget, TREE_BUDGET - fitting.used);
   }
   for (const issue of matching) {
     const entry = details.entries[issue.id];
@@ -172,26 +179,49 @@ function render(input) {
 // there is nothing to list (`failed`: why, when asking again may work).
 function loadIssues(query, asked, listed) {
   const commands = [];
+  // GitHub applies the label, so a labelled issue's parents come only with a second list, of any label.
+  const asksParents = query.hierarchy && Boolean(query.label);
   if (!listed) {
     commands.push(["gh", ...issuesArguments(query)]);
     if (labelArguments(query)) commands.push(["gh", ...labelArguments(query)]);
     // For the source menu: its failure is never the list's, and the list never waits long for it.
     commands.push({ argv: viewsCommand(), timeout: VIEWS_TIMEOUT });
+    if (asksParents) commands.push(["gh", ...issuesArguments({ ...query, label: null })]);
   }
   if (asked) commands.push(...detailCommands(asked));
   const results = percolator.runAll(commands);
-  const issuesResult = listed ? { output: listed.issues } : gh(results.shift());
+  const issuesResult = listed ? { output: listed.issues, withheld: listed.withheld } : query.scope === "repo" ? repoIssues(results.shift()) : gh(results.shift());
   const labelsResult = listed ? (listed.labels == null ? null : { output: listed.labels }) : labelArguments(query) ? gh(results.shift()) : null;
   if (!listed) learnViews(query, graphqlAnswer(results.shift()));
+  const parentsText = listed ? listed.parents : asksParents ? repoIssues(results.shift()).output : null;
   const detailRuns = asked ? results : null; // what is left
   if (issuesResult.output == null) return failed(issuesResult, toolbar(query, []));
-  const parsed = parseIssues(issuesResult.output, query.scope === "repo" ? query.repo : null);
+  const parsed = parseIssues(issuesResult.output);
   if (!parsed) return { tree: tree(toolbar(query, []), null, error("Couldn't Load Issues", "gh printed something that isn't a list of issues.")) };
+  const ids = new Set(parsed.map((issue) => issue.id));
+  parsed.push(...(parseIssues(parentsText) || []).filter((issue) => !ids.has(issue.id)).map((issue) => ({ ...issue, isLoaded: true })));
   const sort = SORTS.find((s) => s.value === query.sort);
   const issues = parsed.sort((a, b) => compare(sort.key(b), sort.key(a)) || compare(b.updatedAt || "", a.updatedAt || "") || compare(a.id, b.id));
   const labelsText = labelsResult && labelsResult.output != null ? labelsResult.output : null;
   const labels = parseLabels(labelsText) || issues.flatMap((issue) => issue.labels);
-  return { issues, labels, detailRuns, entry: listed ? null : { issues: issuesResult.output, labels: labelsText } };
+  const { withheld } = issuesResult;
+  const entry = { issues: issuesResult.output, labels: labelsText, withheld, parents: parentsText, hierarchy: query.hierarchy };
+  return { issues, labels, detailRuns, withheld, entry: listed ? null : entry };
+}
+
+// The answer to This Repo's call as `gh search issues` would print it, or how it failed.
+function repoIssues(run) {
+  const answer = graphqlAnswer(run);
+  const connection = object(object(answer.data).repository).issues;
+  if (!Array.isArray(object(connection).nodes)) {
+    return run.status === 0 ? { failed: "gh printed something that isn't a list of issues." } : answer;
+  }
+  return { output: JSON.stringify(nodes(connection).map(plainIssue)), withheld: answer.error };
+}
+
+// GraphQL's issue in the shape of `gh search issues`.
+function plainIssue(content) {
+  return { ...content, commentsCount: object(content.comments).totalCount, labels: nodes(content.labels) };
 }
 
 // A load that gave no list.
@@ -221,11 +251,12 @@ function failure(result, bar) {
 
 function countBadge(issues, query, project) {
   if (project) {
-    const open = issues.filter((issue) => issue.isOpen).length;
+    const open = issues.filter((issue) => issue.isOpen && !issue.isLoaded).length;
     return open > 0 ? { text: project.more ? `${open}+` : `${open}`, role: "info" } : null;
   }
-  if (query.state !== "open" || issues.length === 0) return null;
-  return { text: issues.length >= LIMIT ? `${LIMIT}+` : `${issues.length}`, role: "info" };
+  const count = issues.filter((issue) => !issue.isLoaded).length;
+  if (query.state !== "open" || count === 0) return null;
+  return { text: count >= LIMIT ? `${LIMIT}+` : `${count}`, role: "info" };
 }
 
 function hasLabel(issue, label) {
@@ -237,6 +268,85 @@ function matches(issue, text) {
   if (!text) return true;
   const haystack = [issue.title, `#${issue.number}`, issue.repo, issue.author || "", ...issue.labels.map((l) => l.name)].join(" ").toLowerCase();
   return text.toLowerCase().split(/\s+/).filter(Boolean).every((word) => haystack.includes(word));
+}
+
+// MARK: - Hierarchy
+
+// Which issue holds which: `parents` (an issue's id to its parent's), `children` (an id to its issues) and `roots`, each in
+// the order of `issues`, or in the view's own where groups changed that. An issue whose parent isn't in `issues` is a root, and
+// so is one whose parent is below it: a loop in the data never hides an issue.
+function nest(issues, query) {
+  const ids = new Set(issues.map((issue) => issue.id));
+  const parents = new Map();
+  const children = new Map();
+  const roots = [];
+  const isBelow = (id, top) => {
+    for (let at = id; at; at = parents.get(at)) if (at === top) return true;
+    return false;
+  };
+  for (const issue of issues) {
+    if (!query.hierarchy || !ids.has(issue.parent) || isBelow(issue.parent, issue.id)) {
+      roots.push(issue);
+      continue;
+    }
+    parents.set(issue.id, issue.parent);
+    if (!children.has(issue.parent)) children.set(issue.parent, []);
+    children.get(issue.parent).push(issue);
+  }
+  for (const siblings of children.values()) siblings.sort((a, b) => (a.order || 0) - (b.order || 0));
+  return { ids, parents, children, roots };
+}
+
+// `some` of `issues`, with every issue above them.
+function withParents(some, issues, query) {
+  const { parents } = nest(issues, query);
+  const kept = new Set();
+  for (const issue of some) for (let at = issue.id; at && !kept.has(at); at = parents.get(at)) kept.add(at);
+  return issues.filter((issue) => kept.has(issue.id));
+}
+
+// The issues whose rows fit the tree, and the bytes they use: a long prompt is in every row. Those the view lists come
+// first, then loaded sub-issues, a parent before its children.
+function fit(issues, query, notes) {
+  const kept = new Set();
+  let used = 0;
+  const add = (issue) => {
+    const size = printedSize(row(issue, query, {}));
+    if (used + size > TREE_BUDGET) return false;
+    used += size;
+    kept.add(issue.id);
+    return true;
+  };
+  const listed = issues.filter((issue) => !issue.isLoaded);
+  const count = listed.findIndex((issue) => !add(issue));
+  if (count >= 0) notes.push(`Only the first ${count} of ${listed.length} issues fit, because of the length of this panel's prompts.`);
+  const { children, roots } = nest(issues, query);
+  let left = 0;
+  const visit = (issue) => {
+    if (issue.isLoaded && !(kept.has(issue.parent) && add(issue))) left += 1;
+    (children.get(issue.id) || []).forEach(visit);
+  };
+  roots.forEach(visit);
+  if (left) notes.push(`${left} sub-issues are left out, because of the length of this panel's prompts.`);
+  return { issues: issues.filter((issue) => kept.has(issue.id)), used };
+}
+
+// The rows of `issues` (roots of `nesting`) with their sub-issues. Folded, but for a filter's: those are open, so what
+// matches is seen. Issues deeper than a list nests stay at its last level.
+function rows(issues, nesting, query, details, depth = 1) {
+  return issues.flatMap((issue) => {
+    const result = row(issue, query, details);
+    if (query.hierarchy && issue.parent && !nesting.ids.has(issue.parent)) {
+      const sameRepo = issue.parent.startsWith(`${issue.repo}#`);
+      result.subtitle += ` · in ${sameRepo ? issue.parent.slice(issue.repo.length) : issue.parent}`;
+    }
+    const below = nesting.children.get(issue.id);
+    if (!below) return [result];
+    if (depth === MAX_DEPTH) return [result, ...rows(below, nesting, query, details, depth)];
+    result.children = rows(below, nesting, query, details, depth + 1);
+    result.collapsed = !(query.text || query.label || query.hasSession);
+    return [result];
+  });
 }
 
 // MARK: - Query
@@ -262,6 +372,8 @@ function readQuery(input) {
     label: typeof state.label === "string" && state.label !== "" ? state.label : null,
     text: typeof state.query === "string" && state.query.trim() !== "" ? state.query : null,
     hasSession: state.hasSession === true,
+    // GitHub doesn't tell whether a view has its own Show hierarchy on.
+    hierarchy: canNest(scope) && state.hierarchy !== false,
     sessions: sessionsByIssue(object(input.context).workItems),
     props: object(input.props),
   };
@@ -295,14 +407,34 @@ function sortsFor(scope) {
 
 // Names a fetched list in the cache: what was asked of GitHub.
 function listKey(query) {
-  return (query.scope === "project" ? ["project", query.view || `of ${query.repo || ""}`] : issuesArguments(query)).join("\u001f");
+  const asked = query.scope === "project" ? ["project", query.view || `of ${query.repo || ""}`] : issuesArguments(query);
+  return [...asked, ...(query.hierarchy ? ["hierarchy"] : [])].join("\u001f");
+}
+
+// The cached list to show: its own, else the same one loaded with the other hierarchy setting. A flat list takes the newest
+// of the two.
+function cachedList(lists, query) {
+  const own = lists.entries[listKey(query)];
+  if (query.hierarchy) return own || lists.entries[listKey({ ...query, hierarchy: false })];
+  const whole = canNest(query.scope) ? lists.entries[listKey({ ...query, hierarchy: true })] : undefined;
+  return own && !(whole && whole.at > own.at) ? own : whole;
+}
+
+// Only these lists say an issue's parent.
+function canNest(scope) {
+  return scope === "project" || scope === "repo";
 }
 
 function issuesArguments(query) {
   if (query.scope === "repo") {
-    const args = ["issue", "list", "-R", `${HOST}/${query.repo}`, "--state", query.state, "--limit", `${LIMIT}`, "--json", LIST_FIELDS];
-    if (query.label) args.push("--label", query.label);
-    return args;
+    // `gh issue list` knows parents only in recent versions, and an older one would fail the whole list.
+    const [owner, name] = query.repo.split("/");
+    const states = query.state === "all" ? "" : `, states: [${query.state.toUpperCase()}]`;
+    return graphqlCommand({ owner, name, ...(query.label ? { label: query.label } : {}) }, `query($owner: String!, $name: String!${query.label ? ", $label: String!" : ""}) {
+  repository(owner: $owner, name: $name) {
+    issues(first: ${LIMIT}, orderBy: {field: CREATED_AT, direction: DESC}${states}${query.label ? ", labels: [$label]" : ""}) { nodes { ${ISSUE_FIELDS} ${HIERARCHY_FIELDS} } }
+  }
+}`).slice(1);
   }
   const scope = SCOPES.find((s) => s.value === query.scope);
   const args = ["search", "issues", scope.flag, "@me"];
@@ -392,13 +524,16 @@ function gh(result) {
   return { failed: line ? line.slice(0, MAX_MESSAGE) : `gh exited with status ${result.status}` };
 }
 
-// gh's JSON list of issues (`search issues` or `issue list`, which doesn't name the repository); null when it isn't one.
-function parseIssues(text, repo) {
+// A JSON list of issues as `gh search issues` prints it, or `plainIssue`; null when it isn't one.
+function parseIssues(text) {
   const entries = parse(text);
   if (!Array.isArray(entries)) return null;
   return entries.flatMap((entry) => {
     const e = object(entry);
-    const name = object(e.repository).nameWithOwner || repo;
+    const name = object(e.repository).nameWithOwner;
+    const parent = object(e.parent);
+    const above = object(parent.repository).nameWithOwner;
+    const { total, completed } = object(e.subIssuesSummary);
     if (!Number.isInteger(e.number) || typeof e.title !== "string" || typeof e.url !== "string" || typeof name !== "string") return [];
     return [{
       repo: name,
@@ -412,6 +547,8 @@ function parseIssues(text, repo) {
       createdAt: typeof e.createdAt === "string" ? e.createdAt : null,
       comments: Number.isInteger(e.commentsCount) ? e.commentsCount : 0,
       labels: parseLabels(e.labels) || [],
+      ...(typeof above === "string" && Number.isInteger(parent.number) ? { parent: `${above}#${parent.number}` } : {}),
+      ...(total > 0 ? { subIssues: { total, completed: Number.isInteger(completed) ? completed : 0 } } : {}),
     }];
   });
 }
@@ -471,21 +608,18 @@ const CONTENT_FIELDS = {
 // The fields whose values are the item's, not its issue's.
 const VALUE_FIELDS = ["SINGLE_SELECT", "ITERATION", "NUMBER", "DATE", "TEXT"];
 
-// The calls for one page of a view's items: the issues, and the items' field values when the view uses any.
-function pageCommands(view, end, after) {
+// What a view's issues are asked for: `content` of the issue, `values` of the item, null when the view uses none.
+function viewSelections(view) {
   const { sortByFields, groupByFields, verticalGroupByFields, fields } = view.config;
   const ordering = [...nodes(sortByFields).map((s) => object(s.field)), ...nodes(groupByFields), ...nodes(verticalGroupByFields)];
   const types = new Set(ordering.map((f) => f.dataType));
   const extra = Object.keys(CONTENT_FIELDS).filter((type) => types.has(type)).map((type) => CONTENT_FIELDS[type]);
-  const selections = [`content { __typename ... on Issue {
-        number title url state createdAt updatedAt closedAt author { login } repository { nameWithOwner } comments { totalCount }
-        labels(first: 20) { nodes { name color } } ${extra.join(" ")}
-      } }`];
-  if (VALUE_FIELDS.some((type) => types.has(type)) || nodes(fields).some((f) => f.dataType === "SINGLE_SELECT")) {
-    // A field such as Priority is the project's own or an issue field (ProjectV2ItemIssueFieldValue): both are asked for.
-    // Only an issue field's values know its options, which order it.
-    const options = ordering.some((f) => f.dataType === "SINGLE_SELECT" && !(Array.isArray(f.options) && f.options.length));
-    selections.push(`fieldValues(first: 50) { nodes {
+  const content = `__typename ... on Issue { ${ISSUE_FIELDS} ${view.hierarchy ? HIERARCHY_FIELDS : ""} ${extra.join(" ")} }`;
+  if (!VALUE_FIELDS.some((type) => types.has(type)) && !nodes(fields).some((f) => f.dataType === "SINGLE_SELECT")) return { content, values: null };
+  // A field such as Priority is the project's own or an issue field (ProjectV2ItemIssueFieldValue): both are asked for.
+  // Only an issue field's values know its options, which order it.
+  const options = ordering.some((f) => f.dataType === "SINGLE_SELECT" && !(Array.isArray(f.options) && f.options.length));
+  const values = `fieldValues(first: 50) { nodes {
         ... on ProjectV2ItemFieldSingleSelectValue { field { ...FieldID } option: name color optionId }
         ... on ProjectV2ItemFieldIterationValue { field { ...FieldID } title startDate }
         ... on ProjectV2ItemFieldNumberValue { field { ...FieldID } number }
@@ -497,8 +631,17 @@ function pageCommands(view, end, after) {
           ... on IssueFieldDateValue { date: value }
           ... on IssueFieldTextValue { text: value }
         } }
-      } }`);
-  }
+      } }`;
+  return { content, values };
+}
+
+const FIELD_ID = `
+fragment FieldID on ProjectV2FieldConfiguration { ... on ProjectV2FieldCommon { id } }`;
+
+// The calls for one page of a view's items: the issues, and the items' field values when the view uses any.
+function pageCommands(view, end, after) {
+  const { content, values } = viewSelections(view);
+  const selections = [`content { ${content} }`, ...(values ? [values] : [])];
   return selections.map((selection) => graphqlCommand(
     { project: view.project, filter: view.filter, ...(after ? { after } : {}) },
     `query($project: ID!, $filter: String${after ? ", $after: String" : ""}) {
@@ -506,9 +649,80 @@ function pageCommands(view, end, after) {
     totalCount pageInfo { hasNextPage endCursor }
     nodes { id ${selection} }
   } } }
-}${selection.includes("...FieldID") ? `
-fragment FieldID on ProjectV2FieldConfiguration { ... on ProjectV2FieldCommon { id } }` : ""}`));
+}${selection === values ? FIELD_ID : ""}`));
 }
+
+// Adds to `found` (an issue and its item, by the issue's id) the sub-issues the view doesn't list, at every level: closed,
+// outside its filter, its project or its repository. Only issues that have more than are here are asked about, a level or
+// more a round trip. What can't be loaded costs only itself: `{notes, lost}`, `lost` why some couldn't be.
+function loadSubIssues(view, found) {
+  const started = Date.now();
+  const { content, values } = viewSelections(view);
+  const notes = new Set();
+  let lost;
+  let room = MAX_SUB_ISSUES;
+  let waiting = [...found.values()];
+  for (;;) {
+    const here = new Map();
+    for (const { issue } of found.values()) here.set(issue.parent, (here.get(issue.parent) || 0) + 1);
+    waiting = waiting.filter(({ issue, item }) => issue.subIssues && issue.subIssues.total > (here.get(issue.id) || 0) && typeof item.content.id === "string");
+    if (!waiting.length) break;
+    const seconds = SUB_ISSUES_SECONDS - (Date.now() - started) / 1000;
+    if (room === 0 || seconds < 1) {
+      if (room === 0) notes.add(TOO_MANY);
+      else lost = "it took too long.";
+      break;
+    }
+    // Calls run at once, each for about a page of sub-issues. What doesn't fit waits for the next round.
+    const calls = [];
+    const later = [];
+    for (const entry of waiting) {
+      const total = Math.min(entry.issue.subIssues.total, PAGE);
+      const last = calls.at(-1);
+      if (last && last.size + total <= PAGE) {
+        last.parents.push({ ...entry, total });
+        last.size += total;
+      } else if (calls.length < SUB_ISSUES_CALLS) calls.push({ parents: [{ ...entry, total }], size: total });
+      else later.push(entry);
+    }
+    const answers = percolator.runAll(calls.map(({ parents }) => ({ argv: subIssuesCommand(parents, content, values), timeout: seconds }))).map(graphqlAnswer);
+    waiting = later;
+    answers.forEach((answer, call) => {
+      const data = object(answer.data);
+      if (!Object.keys(data).length) lost = answer.failed || UNREADABLE;
+      else if (answer.error) notes.add(`GitHub left out some sub-issues: ${answer.error}`);
+      calls[call].parents.forEach(({ issue: parent }, n) => {
+        for (const node of nodes(object(data[`p${n}`]).subIssues)) {
+          const own = nodes(node.projectItems).find((i) => object(i.project).id === view.project);
+          const item = { content: node, fieldValues: object(own).fieldValues };
+          const issue = projectIssue(item);
+          if (!issue || found.has(issue.id)) continue;
+          if (room === 0) {
+            notes.add(TOO_MANY);
+            return;
+          }
+          room -= 1;
+          const entry = { issue: { ...issue, parent: parent.id, isLoaded: true }, item };
+          found.set(issue.id, entry);
+          waiting.push(entry);
+        }
+      });
+    });
+  }
+  if (lost) notes.add(`Couldn't load some sub-issues: ${lost}`);
+  return { notes: [...notes], lost };
+}
+
+function subIssuesCommand(parents, content, values) {
+  const asks = parents.map(({ total }, n) => `p${n}: node(id: $p${n}) { ... on Issue { subIssues(first: ${total}) { nodes { ${content}
+    ${values ? `projectItems(first: 10) { nodes { project { id } ${values} } }` : ""} } } } }`);
+  return graphqlCommand(Object.fromEntries(parents.map(({ item }, n) => [`p${n}`, item.content.id])),
+    `query(${parents.map((_, n) => `$p${n}: ID!`).join(", ")}) {
+  ${asks.join("\n  ")}
+}${values ? FIELD_ID : ""}`);
+}
+
+const TOO_MANY = `Only ${MAX_SUB_ISSUES} sub-issues beyond those this view lists are shown.`;
 
 // The ends of a list to read at once: one when it is known to fit a page, or to be too long for its end to be shown.
 function endsToRead(total) {
@@ -524,14 +738,16 @@ const OPTION_TINTS = {
 // view, notes, more, plan}`. The cached entry holds the finished list: already sorted, each issue with its group and fields.
 // Its `plan` (the view as it was, and how many items it had) lets the next run ask for the items without waiting for the
 // views; a view changed since is asked for again.
-function loadProject(query, asked, listed, previous) {
+//
+// A refresh that couldn't load the sub-issues fails when the list it would replace has them all.
+function loadProject(query, asked, listed, previous, isRefresh) {
   const kept = listed ? object(listed.project) : {};
   let project = Array.isArray(kept.issues) && typeof kept.view === "string" && Array.isArray(kept.notes) ? kept : null;
   const fetched = !project;
   if (!project) {
     const plan = readPlan(object(object(previous).project).plan, query.view);
     const guess = query.view || (plan ? plan.id : null);
-    const early = plan ? endsToRead(plan.total).flatMap((end) => pageCommands(plan, end)) : [];
+    const early = plan ? endsToRead(plan.total).flatMap((end) => pageCommands({ ...plan, hierarchy: query.hierarchy }, end)) : [];
     const [viewsRun, ...earlyRuns] = percolator.runAll([viewsCommand(query.repo, guess), ...early]);
     const viewsResult = graphqlAnswer(viewsRun);
     const found = learnViews(query, viewsResult);
@@ -549,14 +765,16 @@ function loadProject(query, asked, listed, previous) {
       config = object(configResult.data).view;
       if (!config) return failed(configResult, bar);
     }
-    const now = { id: view.id, project: view.project, filter: view.filter, config };
+    const now = { id: view.id, project: view.project, filter: view.filter, config, hierarchy: query.hierarchy };
     const isSame = plan && [plan.id, plan.project, plan.filter, JSON.stringify(plan.config)].join() === [now.id, now.project, now.filter, JSON.stringify(config)].join();
     const made = fetchView(now, isSame ? endsToRead(plan.total) : ["first", "last"], isSame ? earlyRuns : null);
     if (!made.issues) return failed(made, bar);
+    const old = object(previous);
+    if (made.lost && isRefresh && old.hierarchy === true && !object(old.project).lost) return failed({ failed: made.lost }, bar);
     project = { view: view.id, title: view.title, ...made };
   }
   const detailRuns = asked ? percolator.runAll(detailCommands(asked)) : null;
-  return { issues: project.issues, labels: project.issues.flatMap((i) => i.labels), detailRuns, project, entry: fetched ? { project } : null };
+  return { issues: project.issues, labels: project.issues.flatMap((i) => i.labels), detailRuns, project, entry: fetched ? { project, hierarchy: query.hierarchy } : null };
 }
 
 // The views of the open projects in `viewsCommand`'s answer, null when it has none to read; `query.known` and the cache
@@ -661,6 +879,8 @@ function fetchView(view, ends, runs) {
     const issue = projectIssue(item);
     if (issue && !byID.has(issue.id)) byID.set(issue.id, { issue, item });
   }
+  const { notes: missing, lost } = view.hierarchy ? loadSubIssues(view, byID) : { notes: [] };
+  notes.push(...missing);
   const entries = [...byID.values()].map(({ issue, item }) => {
     const value = group && fieldValue(group, item);
     const fields = badgeFields.map((f) => ({ ...fieldValue(f, item), name: f.name })).filter((v) => v.text)
@@ -673,17 +893,16 @@ function fetchView(view, ends, runs) {
   });
   const groupSort = group && sorts.find((s) => s.field.id === group.id);
   entries.sort((a, b) => {
-    if (group) {
-      const order = compareKeys(a.groupKey, b.groupKey, Boolean(groupSort && groupSort.descending));
-      if (order) return order;
-    }
     for (let n = 0; n < sorts.length; n += 1) {
       const order = compareKeys(a.keys[n], b.keys[n], sorts[n].descending);
       if (order) return order;
     }
     return 0; // the board's order: sorting is stable
   });
-  return { issues: entries.map((e) => e.issue), groupName: group ? group.name : null, notes, more, plan: { ...view, total } };
+  // Sub-issues follow this order under a parent, whatever their own group.
+  entries.forEach((entry, n) => (entry.issue.order = n));
+  if (group) entries.sort((a, b) => compareKeys(a.groupKey, b.groupKey, Boolean(groupSort && groupSort.descending)));
+  return { issues: entries.map((e) => e.issue), groupName: group ? group.name : null, notes, more, lost, plan: { ...view, total } };
 }
 
 // One page from the answers to its `pageCommands`: `{items, total, next, withheld}`, or `{failure}` when either failed.
@@ -726,8 +945,7 @@ function graphqlAnswer(result) {
 function projectIssue(item) {
   const content = object(item.content);
   if (content.__typename !== "Issue") return null;
-  const issue = { ...content, commentsCount: object(content.comments).totalCount, labels: nodes(content.labels) };
-  return parseIssues(JSON.stringify([issue]), null)[0] || null;
+  return parseIssues(JSON.stringify([plainIssue(content)]))[0] || null;
 }
 
 // How a field of each supported type reads on an item: `{text, key}`, `key` ordering it (a number, or text compared
@@ -789,16 +1007,18 @@ function nodes(connection) {
 }
 
 // One section per value of the field the view is grouped by, else one without a header (the source menu names the view).
+// A sub-issue is in its parent's.
 function projectList(issues, query, details, project) {
+  const nesting = nest(issues, query);
   if (!project.groupName) {
-    return { kind: "list", selection: "single", sections: [{ id: "issues", rows: issues.map((i) => row(i, query, details)) }] };
+    return { kind: "list", selection: "single", sections: [{ id: "issues", rows: rows(nesting.roots, nesting, query, details) }] };
   }
   const groups = new Map();
-  for (const issue of issues) {
+  for (const issue of nesting.roots) {
     const title = issue.group == null ? `No ${project.groupName}` : issue.group;
     const id = issue.group == null ? "none" : `group:${title}`;
     if (!groups.has(id)) groups.set(id, { id, title, rows: [] });
-    groups.get(id).rows.push(row(issue, query, details));
+    groups.get(id).rows.push(...rows([issue], nesting, query, details));
   }
   return { kind: "list", selection: "single", sections: [...groups.values()] };
 }
@@ -833,12 +1053,13 @@ function toolbar(query, labels, project) {
   const names = [...new Set([...labels.map((l) => l.name), ...(query.label ? [query.label] : [])])]
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
   const isProject = query.scope === "project"; // its view decides the state and the order
-  // A sort hides nothing: without a default it never counts as a filter.
+  // The hierarchy and a sort hide nothing: without a default they never count as a filter.
   const filters = [
     ...(isProject ? [] : [{ kind: "picker", id: "state", title: "State", value: query.state, default: "open", options: STATES }]),
     { kind: "picker", id: "label", title: "Label", value: query.label || "", default: "",
       options: [{ value: "", title: "All Labels" }, ...names.map((n) => ({ value: n, title: n }))] },
     { kind: "toggle", id: "hasSession", title: "With Session", symbol: "bubble.left.and.bubble.right", value: query.hasSession, default: false },
+    ...(canNest(query.scope) ? [{ kind: "toggle", id: "hierarchy", title: "Show Hierarchy", symbol: "list.bullet.indent", value: query.hierarchy }] : []),
     ...(isProject ? [] : [{ kind: "picker", id: "sort", title: "Sort By", value: query.sort,
       options: sortsFor(query.scope).map((s) => ({ value: s.value, title: s.title })) }]),
   ];
@@ -861,14 +1082,15 @@ function emptyMessage(query) {
 function list(issues, query, details) {
   const sections = [];
   if (query.scope === "repo") {
-    sections.push({ id: "issues", title: query.repo, rows: issues.map((i) => row(i, query, details)) });
+    const nesting = nest(issues, query);
+    sections.push({ id: "issues", title: query.repo, rows: rows(nesting.roots, nesting, query, details) });
   } else {
     const byRepo = new Map();
     for (const issue of issues) {
       if (!byRepo.has(issue.repo)) byRepo.set(issue.repo, []);
       byRepo.get(issue.repo).push(issue);
     }
-    for (const [repo, rows] of byRepo) sections.push({ id: repo, title: repo, rows: rows.map((i) => row(i, query, details)) });
+    for (const [repo, found] of byRepo) sections.push({ id: repo, title: repo, rows: found.map((i) => row(i, query, details)) });
   }
   return { kind: "list", selection: "single", sections };
 }
@@ -887,6 +1109,7 @@ function row(issue, query, details) {
   if (sessionOn(issue, query)) badges.unshift({ text: "Session", role: "info" });
   if (badges.length) result.badges = badges;
   const accessories = [];
+  if (query.hierarchy && issue.subIssues) accessories.push({ kind: "text", value: `${issue.subIssues.completed} of ${issue.subIssues.total}` });
   // The date the list is sorted by: created under Created, else updated.
   const date = query.sort === "created" ? issue.createdAt : issue.updatedAt;
   if (date) accessories.push({ kind: "date", value: date });

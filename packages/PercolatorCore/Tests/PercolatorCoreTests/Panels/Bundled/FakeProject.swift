@@ -18,12 +18,15 @@ struct FakeProject: Sendable {
     var withheld: String?
     /// Whether a call for field values misses the page's items, as when the list moved since the call for the issues.
     var dropsValues: @Sendable () -> Bool = { false }
+    /// Every sub-issue of an issue, by its node id, as `items` (their `fieldValues` are those of an item of `P2`, the project).
+    var subIssues: [String: [JSONValue]] = [:]
 
     static let extras = ["issueType", "parent", "milestone", "assignees"]
 
     /// The call as `failures` names it; nil for one that isn't GraphQL.
     static func name(_ call: [String]) -> String? {
         guard call.starts(with: ["api", "graphql"]), let query = value("query", in: call), !FakeIssue.isIssue(call) else { return nil }
+        if query.contains("subIssues(first:") { return "subIssues" }
         guard value("project", in: call) != nil else { return query.contains("viewer {") ? "views" : "config" }
         let end = value("after", in: call) ?? (query.contains("items(last:") ? "last" : "first")
         return end + (query.contains("fieldValues(") ? ".values" : ".content")
@@ -45,6 +48,9 @@ struct FakeProject: Sendable {
             return Self.json(views)
         } else if name == "config" {
             data["view"] = config
+        } else if name == "subIssues" {
+            data = children(call, query: query)
+            if let withheld { return .partial(Self.text(.object(["data": .object(data)])), error: withheld) }
         } else {
             data["project"] = page(end, query: query)
             if let withheld { return .partial(Self.text(.object(["data": .object(data)])), error: withheld) }
@@ -75,6 +81,25 @@ struct FakeProject: Sendable {
             "nodes": .array(query.contains("fieldValues(") && dropsValues() ? [] : nodes),
             "pageInfo": .object(["hasNextPage": .bool(stop < items.count), "endCursor": .string("C\(stop)")]),
         ])])
+    }
+
+    /// `p0: node(id: $p0) { ... on Issue { subIssues(first: 3) … } }` for each issue asked about.
+    private func children(_ call: [String], query: String) -> [String: JSONValue] {
+        var data: [String: JSONValue] = [:]
+        for match in query.matches(of: /(p\d+): node\(id: \$p\d+\) \{ \.\.\. on Issue \{ subIssues\(first: (\d+)\)/) {
+            let alias = String(match.1)
+            let found = subIssues[Self.value(alias, in: call) ?? ""] ?? []
+            let nodes = found.prefix(Int(match.2) ?? 0).map { item -> JSONValue in
+                guard case .object(var content)? = item["content"] else { return .null }
+                if query.contains("projectItems("), let values = item["fieldValues"] {
+                    let other: JSONValue = .object(["project": .object(["id": .string("P9")]), "fieldValues": .object(["nodes": .array([])])])
+                    content["projectItems"] = .object(["nodes": .array([other, .object(["project": .object(["id": .string("P2")]), "fieldValues": values])])])
+                }
+                return .object(content)
+            }
+            data[alias] = .object(["subIssues": .object(["nodes": .array(nodes)])])
+        }
+        return data
     }
 
     private static func withoutOptions(_ value: JSONValue) -> JSONValue {

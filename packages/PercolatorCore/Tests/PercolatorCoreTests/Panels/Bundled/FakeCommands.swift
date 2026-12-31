@@ -34,17 +34,42 @@ final class FakeCommands: ScriptCommands {
     private let fallback: GhAnswer
     private let project: FakeProject?
     private let issue: FakeIssue
+    private let repo: String?
     private let recorded = Mutex<[ScriptCommand]>([])
 
-    /// `issue` and `project` answer the GraphQL calls no prefix matches.
+    /// `issue`, `project` and `repo` (a repository's issues, written as `gh issue list` prints them) answer the GraphQL calls no
+    /// prefix matches.
     init(
-        _ answers: [(prefix: [String], answer: GhAnswer)] = [], project: FakeProject? = nil, issue: FakeIssue = FakeIssue(),
+        _ answers: [(prefix: [String], answer: GhAnswer)] = [], project: FakeProject? = nil, issue: FakeIssue = FakeIssue(), repo: String? = nil,
         fallback: GhAnswer = .json("[]")
     ) {
         self.issue = issue
+        self.repo = repo
         self.answers = answers
         self.project = project
         self.fallback = fallback
+    }
+
+    /// Whether a call lists a repository's issues.
+    static func isRepoList(_ call: [String]) -> Bool {
+        call.starts(with: ["api", "graphql"]) && FakeProject.value("query", in: call)?.contains(" issues(first:") == true
+    }
+
+    private func repoAnswer(_ call: [String]) -> GhAnswer? {
+        guard let repo, Self.isRepoList(call), let issues = try? JSONDecoder().decode([JSONValue].self, from: Data(repo.utf8)) else { return nil }
+        let label = FakeProject.value("label", in: call)
+        let shown = issues.filter { issue in
+            label == nil || issue["labels"]?.arrayValue?.contains { $0["name"]?.stringValue == label } == true
+        }
+        let nodes = shown.map { issue -> JSONValue in
+            guard case .object(var node) = issue else { return issue }
+            node["labels"] = .object(["nodes": node["labels"] ?? .array([])])
+            let name = "\(FakeProject.value("owner", in: call) ?? "")/\(FakeProject.value("name", in: call) ?? "")"
+            node["repository"] = node["repository"] ?? .object(["nameWithOwner": .string(name)])
+            return .object(node)
+        }
+        let answer: JSONValue = .object(["data": .object(["repository": .object(["issues": .object(["nodes": .array(nodes)])])])])
+        return .json(String(decoding: (try? JSONEncoder().encode(answer)) ?? Data(), as: UTF8.self))
     }
 
     var requests: [ScriptCommand] { recorded.withLock { $0 } }
@@ -55,7 +80,7 @@ final class FakeCommands: ScriptCommands {
         return requests.map { request in
             guard request.arguments.first == "gh" else { return ScriptCommandResult(status: 127) }
             let arguments = Array(request.arguments.dropFirst())
-            return (answers.first { arguments.starts(with: $0.prefix) }?.answer ?? issue.answer(arguments) ?? project?.answer(arguments) ?? fallback).result
+            return (answers.first { arguments.starts(with: $0.prefix) }?.answer ?? issue.answer(arguments) ?? repoAnswer(arguments) ?? project?.answer(arguments) ?? fallback).result
         }
     }
 }

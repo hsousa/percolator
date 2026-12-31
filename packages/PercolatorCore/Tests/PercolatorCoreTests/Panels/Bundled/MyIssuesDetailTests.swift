@@ -10,9 +10,8 @@ import Testing
 
     private func commands(_ issue: FakeIssue = FakeIssue(), view: String = MyIssuesPanelTests.viewJSON) -> FakeCommands {
         FakeCommands([
-            (["search", "issues"], .json(MyIssuesPanelTests.searchJSON)), (["issue", "list"], .json("[\(MyIssuesPanelTests.viewJSON)]")),
-            (["issue", "view"], .json(view)),
-        ], issue: issue)
+            (["search", "issues"], .json(MyIssuesPanelTests.searchJSON)),             (["issue", "view"], .json(view)),
+        ], issue: issue, repo: "[\(MyIssuesPanelTests.viewJSON)]")
     }
 
     private func detail(_ gh: FakeCommands, scope: String = "assigned", cache: URL? = nil) throws -> JSONValue {

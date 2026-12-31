@@ -83,14 +83,12 @@ import Testing
     }
 
     @Test func thisRepoListsTheSessionsRepositoryWithItsLabels() async throws {
-        let gh = FakeCommands([
-            (["issue", "list"], .json(Self.listJSON)),
-            (["label", "list"], .json(Self.labelsJSON)),
-        ])
+        let gh = FakeCommands([(["label", "list"], .json(Self.labelsJSON))], repo: Self.listJSON)
         let tree = try render(PrintedTree.input(state: ["scope": .string("repo")], repo: Self.repo), gh)
         #expect(try PrintedTree.problems(tree).isEmpty)
-        let list = try #require(gh.calls.first { $0.starts(with: ["issue", "list"]) })
-        #expect(list.starts(with: ["issue", "list", "-R", "github.com/me/app", "--state", "open"]))
+        let list = try #require(gh.calls.first(where: FakeCommands.isRepoList))
+        #expect(FakeProject.value("owner", in: list) == "me" && FakeProject.value("name", in: list) == "app")
+        #expect(FakeProject.value("query", in: list)?.contains("states: [OPEN]") == true)
         #expect(gh.calls.contains { $0.starts(with: ["label", "list", "-R", "github.com/me/app"]) })
         #expect(PrintedTree.toolbar(tree, "source")?["value"] == .string("repo"))
         #expect(PrintedTree.sources(tree) == ["assigned", "created", "mentioned", "repo", "projects"])
@@ -122,12 +120,20 @@ import Testing
         let label = try #require(call.firstIndex(of: "--label"))
         #expect(call[label + 1] == "bug")
         #expect(!call.contains("--web crash") && !call.contains("--"))
+        // GitHub's search ignores a label's case: what it found is shown.
+        let found = try render(PrintedTree.input(state: ["label": .string("BUG")]), FakeCommands([(["search", "issues"], .json(Self.searchJSON))]))
+        #expect(PrintedTree.rows(found).count == 2)
 
-        let all = FakeCommands([(["issue", "list"], .json("[]")), (["label", "list"], .json("[]"))])
+        let all = FakeCommands([(["label", "list"], .json("[]"))], repo: "[]")
         _ = try render(PrintedTree.input(state: ["scope": .string("repo"), "state": .string("all"), "query": .string("sync")], repo: Self.repo), all)
-        let list = try #require(all.calls.first { $0.starts(with: ["issue", "list"]) })
-        #expect(list.starts(with: ["issue", "list", "-R", "github.com/me/app", "--state", "all"]))
-        #expect(!list.contains("--search") && !list.contains("sync"))
+        let list = try #require(all.calls.first(where: FakeCommands.isRepoList))
+        #expect(!list.joined().contains("states:") && !list.joined().contains("labels: [") && !list.joined().contains("sync"))
+        let labelled = FakeCommands([(["label", "list"], .json("[]"))], repo: "[]")
+        _ = try render(PrintedTree.input(state: ["scope": .string("repo"), "state": .string("closed"), "label": .string("a \"b\"")], repo: Self.repo), labelled)
+        let narrowed = try #require(labelled.calls.first(where: FakeCommands.isRepoList))
+        // The label is a variable, never part of the query's text.
+        #expect(FakeProject.value("label", in: narrowed) == "a \"b\"" && narrowed.joined().contains("labels: [$label]"))
+        #expect(narrowed.joined().contains("states: [CLOSED]"))
         // Searching all states never passes --state to `gh search`, which has no "all".
         let host = FakeCommands([(["search", "issues"], .json("[]"))])
         _ = try render(PrintedTree.input(state: ["state": .string("all")]), host)
@@ -299,14 +305,13 @@ import Testing
          {"createdAt":"2026-12-10T00:00:00Z","number":2,"state":"OPEN","title":"New","updatedAt":"2026-12-12T00:00:00Z","url":"https://github.com/me/app/issues/2"}]
         """
         for (sort, value, ids) in [("comments", "updated", ["me/app#1", "me/app#2"]), ("created", "created", ["me/app#2", "me/app#1"])] {
-            let gh = FakeCommands([(["issue", "list"], .json(json)), (["label", "list"], .json("[]"))])
+            let gh = FakeCommands([(["label", "list"], .json("[]"))], repo: json)
             let tree = try render(PrintedTree.input(state: ["scope": .string("repo"), "sort": .string(sort)], repo: Self.repo), gh)
             let picker = try #require(PrintedTree.toolbar(tree, "sort"))
             #expect(picker["value"] == .string(value))
             #expect(picker["options"]?.arrayValue?.compactMap { $0["value"]?.stringValue } == ["updated", "created", "number"])
             #expect(PrintedTree.rows(tree).compactMap { $0["id"]?.stringValue } == ids)
-            let list = try #require(gh.calls.first { $0.starts(with: ["issue", "list"]) })
-            #expect(list.firstIndex(of: "--json").map { list[$0 + 1].split(separator: ",").contains("createdAt") } == true)
+            #expect(gh.calls.first(where: FakeCommands.isRepoList)?.joined().contains("createdAt") == true)
         }
     }
 
@@ -625,7 +630,7 @@ import Testing
         _ = try render(PrintedTree.input(event: event), views, cache: temp.url)
         // Another tab, another scope: none of those rows.
         _ = try render(PrintedTree.input(state: ["scope": .string("repo")], repo: Self.repo),
-                         FakeCommands([(["issue", "list"], .json("[]")), (["label", "list"], .json("[]"))]), cache: temp.url)
+                         FakeCommands([(["label", "list"], .json("[]"))], repo: "[]"), cache: temp.url)
         let again = try render(PrintedTree.input(event: .object(["kind": .string("state")])),
                                  FakeCommands([(["search", "issues"], .json(Self.searchJSON))]), cache: temp.url)
         #expect(PrintedTree.rows(again).first?["detail"]?["text"] == .string("Tapping Sign In does nothing."))

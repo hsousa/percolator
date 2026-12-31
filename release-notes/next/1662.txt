@@ -1,0 +1,1 @@
+NEW: My issues nests sub-issues under their parent in GitHub Project views and This Repo, with how many are done. (#1662)

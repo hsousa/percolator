@@ -63,7 +63,9 @@ the menu turns them off. They stay on when you switch to another list. On iPhone
 tab on the Mac or iPad it moves under **…**. **Sort By**, in the same menu, orders the list by when issues were last **Updated** (the default) or **Created**, by **Number**, or by
 **Comments** (not in This Repo), newest or highest first; each repository's group sits where its first issue falls.
 Changing the sort never fetches again. Labels keep their GitHub colours, and the tab's badge counts the open issues
-shown.
+listed.
+
+**This Repo** and project views nest [sub-issues](#sub-issues) under their parent.
 
 Select an issue to read it, with its Markdown formatted. Its images load once you allow
 their site ([Images](#images)), private ones with your `gh` login. Above the text are its status (Open or
@@ -104,13 +106,25 @@ The list holds up to 300 of the view's items (fewer when this panel's prompts ar
 A view sorted by a field the panel can't sort by, such as reviewers, keeps the project's own order from there on, and
 the panel says so. Only your own open projects are offered, not an organization's.
 
-GitHub doesn't tell other apps when a view is grouped by **Type** or has **Show hierarchy** on, so such a view shows
-ungrouped, with sub-issues as ordinary rows.
+GitHub doesn't tell other apps when a view is grouped by **Type**, so such a view shows ungrouped.
 
 GitHub may need to give one more permission first. Until then the menu shows **GitHub Projects…** in place of your projects:
 choose it, and **Allow** runs `gh auth refresh -s read:project` in a terminal. Refresh the tab afterwards, and it shows the first view of
 the project linked to the session's repository, else of the project with the repository's name, else of your newest project. The other
 lists work without the permission.
+
+### Sub-issues
+
+In a project view and in **This Repo**, an issue's sub-issues are folded under it, up to 8 levels deep, and the end of its row
+says how many are done, such as **3 of 7**. Each level keeps the list's order, and in a grouped view a sub-issue stays with its parent, whatever its own group. To
+list every issue at the same level, turn off **Show Hierarchy** in the filter menu. It is the tab's own setting: GitHub doesn't
+tell other apps whether a view has its **Show hierarchy** on.
+
+- A project view nests all of an issue's sub-issues, also closed ones and ones outside the view or the project, up to 300 beyond those
+  the view lists. Loading them makes a refresh a few seconds longer. The badge still counts only the open issues the view lists.
+- This Repo nests the issues it lists, so **State** decides whether closed ones show.
+- An issue whose parent isn't in the list is an ordinary row that names it, such as **in #42**.
+- While a filter is on, an issue that matches shows under its parents, which open by themselves unless you folded them.
 
 ### Customizing My issues
 

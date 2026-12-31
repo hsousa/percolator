@@ -69,9 +69,16 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   one view only (every view's costs ~40 points, not 1). At most 3 pages; a failed page fails the list, a partial answer (`data` +
   `errors`, gh exit 1) is used with a note. The filter goes back as
   `items(query:)`, never parsed. The API returns board order, so `FIELD_VALUES` sorts and groups here: a field type
-  missing from it is unsupported (a note; sort keys after it are dropped). The API never says a view is grouped by the built-in Type (empty `groupByFields`, #1657) nor whether hierarchy is on. An issue field (Priority) has no `options` on the
+  missing from it is unsupported (a note; sort keys after it are dropped). The API never says a view is grouped by the built-in Type (empty `groupByFields`, #1657) nor whether hierarchy is on (so `hierarchy` is the tab's own toggle). An issue field (Priority) has no `options` on the
   project's field (nor an `issueField`): its values carry them. The cached list is the finished one (sorted, with groups, badges and
   notes), keyed by view, or by repository while none is picked (`defaultView` depends on it: linked project, else same name, else first). Rows and cached details stay within `TREE_BUDGET`: prompts repeat in each row. No `read:project` scope = the `gh auth refresh -s read:project` empty state, toolbar kept.
+- My issues, sub-issues (#1662): Project views and This Repo only (`gh search` gives no parents; `gh issue list` does in recent versions only, so This Repo
+  is GraphQL). `nest` links issues by `parent` id: a missing parent makes a root that names it, a loop is cut, level 9 and deeper stay on `MAX_DEPTH`.
+  Children sort by `order` (the view's sort without its groups). `loadSubIssues` asks only parents with more sub-issues than are here, one round trip a
+  level (~2 s), up to `SUB_ISSUES_CALLS` at once of about 100 sub-issues each (`projectItems` x `fieldValues` nears GitHub's 500,000 node limit), at most
+  `MAX_SUB_ISSUES` and `SUB_ISSUES_SECONDS`; a failure is a note, but a refresh keeps the older list when that one has them all (`lost`). They are `isLoaded`: not in the badge, hidden when flat, first to go when the
+  tree is too large (`fit`). Flat and nested lists are separate
+  entries (`cachedList` picks): a flat one shows as `stale` when the toggle goes on. This Repo with a Label also asks for the list without it, for the parents.
 - My issues, every scope (#1655): `open`, or a `state` change to a list older than 5 min, prints the cached list with `stale: true`; the
   refresh after it fetches. `refresh-owed` names that list until then, so a run that cut the first one short still says `stale`. A `refresh` whose fetch fails keeps the cached list with a note; missing gh, sign-in and permission states replace it.
 - Discovery (`PanelCatalog`): bundled < `<home>/panels` < `<checkout>/.percolator/panels`; a later

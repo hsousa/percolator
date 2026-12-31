@@ -199,6 +199,8 @@ public enum BrowserHostEventName {
     public static let keyUnhandled = "key.unhandled"
     /// `status{url}`: the hovered or focused link's URL, "" = none (page only).
     public static let status = "status"
+    /// `swipe{dir,progress}`: the two-finger history swipe under way (dir back|forward, progress 0...1), then dir "" (page only).
+    public static let swipe = "swipe"
     /// Native UI the page asked for (#344), only while a viewer is attached: `menu{kind:context|select,id,x,y,[w,h,font,
     /// selected],items}`, `file{id,mode,[title],[default],exts}`, `permission{id,origin,kinds}` (lists = JSON text).
     public static let menu = "menu"

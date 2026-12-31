@@ -560,6 +560,23 @@ public struct BrowserNativeAnswerParams: Codable, Hashable, Sendable {
     }
 }
 
+/// How far a two-finger back/forward swipe over a page is.
+public struct BrowserSwipe: Codable, Hashable, Sendable {
+    public enum Direction: String, Codable, Hashable, Sendable { case back, forward }
+
+    /// Nil: the swipe is over (let go, or the page took the gesture back).
+    public var direction: Direction?
+    /// 0...1; 1 = letting go now navigates.
+    public var progress: Double
+
+    public init(direction: Direction?, progress: Double) {
+        self.direction = direction
+        self.progress = progress
+    }
+
+    public static let over = BrowserSwipe(direction: nil, progress: 0)
+}
+
 /// What the browser host tells the viewer of one tab (#323): never state, never stored. #344 adds the page's native UI
 /// requests and their cancellation (the host ended one itself: detach, timeout, crash, superseded).
 public enum BrowserViewerKind: Hashable, Sendable {
@@ -571,6 +588,8 @@ public enum BrowserViewerKind: Hashable, Sendable {
     case keyUnhandled(BrowserHostKeyUnhandled)
     /// v136: the URL of the link the page's pointer or focus is on, "" = none (newest wins).
     case status(String)
+    /// v267: the history swipe under way (newest wins; the last one is `over`).
+    case swipe(BrowserSwipe)
     case menu(BrowserMenu)
     case fileChooser(BrowserFileChooser)
     case permission(BrowserPermission)
@@ -594,7 +613,7 @@ public struct BrowserViewerEvent: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case sessionID, tabID, kind, surface, cursor, caret, keyUnhandled, status, menu, fileChooser, permission, nativeCancelled
+        case sessionID, tabID, kind, surface, cursor, caret, keyUnhandled, status, swipe, menu, fileChooser, permission, nativeCancelled
     }
 
     public init(from decoder: any Decoder) throws {
@@ -607,6 +626,7 @@ public struct BrowserViewerEvent: Codable, Hashable, Sendable {
         case "caret": kind = .caret(try container.decode(BrowserCaret.self, forKey: .caret))
         case "keyUnhandled": kind = .keyUnhandled(try container.decode(BrowserHostKeyUnhandled.self, forKey: .keyUnhandled))
         case "status": kind = .status(try container.decode(String.self, forKey: .status))
+        case "swipe": kind = .swipe(try container.decode(BrowserSwipe.self, forKey: .swipe))
         case "menu": kind = .menu(try container.decode(BrowserMenu.self, forKey: .menu))
         case "fileChooser": kind = .fileChooser(try container.decode(BrowserFileChooser.self, forKey: .fileChooser))
         case "permission": kind = .permission(try container.decode(BrowserPermission.self, forKey: .permission))
@@ -634,6 +654,9 @@ public struct BrowserViewerEvent: Codable, Hashable, Sendable {
         case .status(let url):
             try container.encode("status", forKey: .kind)
             try container.encode(url, forKey: .status)
+        case .swipe(let swipe):
+            try container.encode("swipe", forKey: .kind)
+            try container.encode(swipe, forKey: .swipe)
         case .menu(let menu):
             try container.encode("menu", forKey: .kind)
             try container.encode(menu, forKey: .menu)

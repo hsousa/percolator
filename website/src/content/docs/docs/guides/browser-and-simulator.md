@@ -31,6 +31,8 @@ Every session has tabs. Besides the conversation, a session can show a browser, 
 
 Percolator has its own browser, a Chromium-based one, built into the app. Open a browser tab in a session and use it like any browser: type an address, go back and forward, reload. Right-click a link to open it in a new tab or copy it. Command-click or middle-click opens a background tab.
 
+On the Mac, swipe left or right with two fingers on the trackpad to go forward or back. An arrow comes in from the edge of the page as you swipe. Once it fills with color, let go to navigate, or swipe back the other way to stay.
+
 On the Mac, the usual shortcuts work: ⌘R reloads the page, ⇧⌘R reloads it without the cache, and ⌘F finds text in it. Press Return or ⌘G for the next match, ⇧⌘G for the previous one, and Esc to close the find bar. You can drag images, links and other things around inside a page, but not out of it or into it from other apps.
 
 Web Inspector docks below the page in the same tab, so you can debug without leaving the session.

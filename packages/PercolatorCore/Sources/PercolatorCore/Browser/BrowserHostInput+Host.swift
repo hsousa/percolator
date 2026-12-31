@@ -49,6 +49,12 @@ extension BrowserViewerKind {
         case BrowserHostEventName.status:
             guard let url = event.data["url"], url.utf8.count <= Self.maxStatusBytes else { return nil }
             self = .status(url)
+        case BrowserHostEventName.swipe:
+            guard let dir = event.data["dir"], let progress = event.data["progress"].flatMap(Double.init), (0...1).contains(progress)
+            else { return nil }
+            let direction = BrowserSwipe.Direction(rawValue: dir)
+            guard direction != nil || dir.isEmpty else { return nil }
+            self = .swipe(BrowserSwipe(direction: direction, progress: progress))
         case BrowserHostEventName.menu:
             guard let menu = Self.menu(event.data) else { return nil }
             self = .menu(menu)

@@ -54,6 +54,7 @@ struct BrowserHostTabView: View {
                         BrowserAgentOverlay(key: model.key, scene: scene, host: host)
                         BrowserHostOverlay(model: model) { BrowserHostToolbar.reload(tabID, host: host, scene: scene) }
                         BrowserStatusBar(model: model)
+                        BrowserSwipeIndicator(model: model)
                     } else {
                         Color.clear
                     }

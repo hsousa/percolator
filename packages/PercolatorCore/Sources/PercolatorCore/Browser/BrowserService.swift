@@ -916,7 +916,8 @@ actor BrowserService {
             await forget(id, destroy: false)
         case BrowserHostEventName.popup:
             await openPopup(event, from: id)
-        case BrowserHostEventName.cursor, BrowserHostEventName.text, BrowserHostEventName.keyUnhandled, BrowserHostEventName.status:
+        case BrowserHostEventName.cursor, BrowserHostEventName.text, BrowserHostEventName.keyUnhandled, BrowserHostEventName.status,
+             BrowserHostEventName.swipe:
             // Viewer-only (#323): published, never stored; `DaemonServer` keeps it from remote and tool connections. A tab
             // still being made (not in `hostTabs`) has no viewer yet.
             guard let session = hostTabs[id], !viewerBlocked.contains(id), let kind = BrowserViewerKind(hostEvent: event) else { return }

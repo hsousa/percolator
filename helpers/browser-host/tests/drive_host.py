@@ -10,7 +10,7 @@
 # agent origin), JS dialogs, popups, downloads, input descriptions (click, typing, scroll, key.unhandled; raw
 # rubber band (#345: fling past the page end shifts the stripes), pinch (#345: described magnify raises visualViewport.scale, malformed refused, cancel harmless), type=event, Fn key code, modifier down without its bit, NaN, unknown arg -> invalidRequest + stats input_refused;
 # #373 modifier keys alone -> keydown/keyup with left/right code and Caps Lock state, no key.unhandled), two-finger history
-# swipe (#374, PBH_SWIPE=1 alone), geometry, zoom, screencast, event rate limits
+# swipe (#374, PBH_SWIPE=1 alone; the page never moves under it, `swipe` events), geometry, zoom, screencast, event rate limits
 # (dialog drop + events.dropped, title coalescing), malformed line with id, tab limit, renderer crash, leak check
 # (stats devtools/screencasts back to 0), SIGTERM teardown. Remote input (#317, `remoteinput`, tab ri on index.html?remote):
 # trusted click, text/selectAll/copy/cut on a field, password copy "", page selection, refusals + input_refused, origin
@@ -884,6 +884,30 @@ def swipe_block():
         time.sleep(0.4)
         n = js("__sw")
         check(isinstance(n, int) and n >= 1, "%s: a wheel reaches the shown page (%s)" % (what, n))
+    # Held short of the threshold: the page doesn't move (a rubber band shows the page's edge as a gutter: one jump of the
+    # whole page as the fingers start), and the viewer hears how far the swipe is, then that it is over.
+    def edges():
+        r, m = cdp("sw", "Page.captureScreenshot", format="png")
+        im = Image.open(io.BytesIO(base64.b64decode(m["result"]["data"]))).convert("RGB")
+        return [im.getpixel((x, 100)) for x in (0, 1, im.size[0] - 2, im.size[0] - 1)]
+    still = edges()
+    for dx, want in ((12, "back"), (-12, None)):  # no forward history yet: nothing to show
+        m_g = mark()
+        sw(phase="begin", dx=dx)
+        for i in range(8): sw(phase="change", dx=dx); time.sleep(0.016)
+        time.sleep(0.2)
+        held = edges()
+        sw(phase="end", dx=0)
+        check(held == still, "swipe %+d held: the page stays where it is (%s, %s)" % (dx, still, held))
+        time.sleep(0.3)
+        with cv: steps = [(e["data"]["dir"], float(e["data"]["progress"])) for e in allev[m_g:] if e["event"] == "swipe"]
+        if want:
+            ps = [v for d, v in steps[:-1]]
+            check(len(ps) > 3 and {d for d, v in steps[:-1]} == {want} and ps == sorted(ps) and abs(ps[-1] - 0.72) < 0.01
+                  and steps[-1] == ("", 0), "swipe events follow the fingers, then end (%s)" % steps)
+        else:
+            check(steps == [], "no history that way: no swipe events (%s)" % steps)
+    check(settle() == second, "a held swipe let go early does not navigate")
     c0 = last_ctx()
     m_g = mark()
     ok = gesture(30, momentum=20)

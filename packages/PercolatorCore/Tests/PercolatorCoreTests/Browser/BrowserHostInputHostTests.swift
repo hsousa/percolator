@@ -65,6 +65,9 @@ import Testing
             == .caret(BrowserCaret(x: 100, y: -5, w: 0, h: 0, sel: nil, marked: BrowserTextRange(location: 2, length: 3))))
         #expect(BrowserViewerKind(hostEvent: event("key.unhandled", ["code": "12", "chars": "q", "mods": "8"]))
             == .keyUnhandled(BrowserHostKeyUnhandled(code: 12, chars: "q", mods: 8)))
+        #expect(BrowserViewerKind(hostEvent: event("swipe", ["dir": "back", "progress": "0.42"]))
+            == .swipe(BrowserSwipe(direction: .back, progress: 0.42)))
+        #expect(BrowserViewerKind(hostEvent: event("swipe", ["dir": "", "progress": "0"])) == .swipe(.over))
     }
 
     @Test func malformedHostViewerEventsAreDropped() {
@@ -83,6 +86,11 @@ import Testing
             event("text", ["marked": "-1,0", "rect": "1,2,3,4"]),
             event("key.unhandled", ["code": "12", "chars": String(repeating: "q", count: 17), "mods": "8"]),
             event("key.unhandled", ["code": "12", "chars": "q", "mods": "99"]),
+            event("swipe", ["dir": "back"]),
+            event("swipe", ["progress": "0.5"]),
+            event("swipe", ["dir": "up", "progress": "0.5"]),
+            event("swipe", ["dir": "back", "progress": "1.5"]),
+            event("swipe", ["dir": "back", "progress": "nan"]),
             event("title", ["type": "2"]),
         ]
         for e in bad { #expect(BrowserViewerKind(hostEvent: e) == nil, "\(e)") }

@@ -443,7 +443,9 @@ public enum ProtocolVersion {
     /// 266: tool results on demand (#1704): `ToolResult.leftOut` (optional, only true kept) marks a larger result a snapshot or
     ///      history page left out, sent only to peers that know it; `agent.toolResults` (`AgentToolResultsParams`) ->
     ///      `toolResults` (`AgentToolResults`)
-    public static let current = 266
+    /// 267: the two-finger history swipe under way on a page (#1711): `BrowserViewerKind.swipe` (`browser.viewer` kind `swipe`:
+    ///      `BrowserSwipe`; an older client skips it)
+    public static let current = 267
     /// The first version whose panel tabs keep a table's columns.
     public static let panelTables = 265
     /// The first version whose clients take left-out tool results and ask for them (#1704).

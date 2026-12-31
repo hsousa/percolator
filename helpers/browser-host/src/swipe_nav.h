@@ -15,8 +15,18 @@
 // (a quick flick can end before the renderer answers), unless momentum already went to the page. Cancel, momentum and
 // phase-less (mouse wheel) events never do.
 //
-// After a swipe the gesture's momentum events are swallowed (`Swallows`, the caller never replays them: they would
-// scroll the page navigated to), as Chrome's HistorySwiper eats them.
+// Chromium stretches a page pushed past its side edge (rubber band): the whole page jumps as the fingers start and back as
+// they lift, a flash under every swipe. So it never hears of a sideways gesture the page doesn't scroll (`Route`):
+//   - Probe: a gesture starting sideways goes on with kProbeStep points at most, too little to move the page but answered
+//     like any scroll; the rest is held.
+//   - Pass: the page scrolls it (consumed), its overscroll-behavior-x is not auto, it started up or down, or no answer came
+//     in kProbeSeconds. Everything goes on, what was held with the next event.
+//   - Track: the renderer reported overscroll. Nothing more is replayed but the end. Turning back past where it started,
+//     or up or down, hands the gesture back (Pass), so a box at its edge still scrolls the other way.
+// `Progress` = how far a tracked gesture is, for the viewer's indicator.
+//
+// A tracked gesture's momentum events are swallowed (`Swallows`, the caller never replays them: they would stretch the
+// page, or scroll the one navigated to), as Chrome's HistorySwiper eats them.
 #pragma once
 
 #include <string_view>
@@ -30,32 +40,59 @@ enum class SwipeNav { None, Back, Forward };
 // cc::OverscrollBehavior::Type as DidOverscrollParams carries it (measured CEF 156: default 1, `none` 0).
 inline constexpr int kOverscrollBehaviorAuto = 1;
 
+// What to do with a scroll event: when `held_dx`/`held_dy` are not 0, replay a change with them first; then, if `send`,
+// the event with `dx`/`dy` in place of its own deltas.
+struct SwipeReplay {
+  bool send = true;
+  double dx = 0, dy = 0;
+  double held_dx = 0, held_dy = 0;
+  SwipeNav nav = SwipeNav::None;
+};
+
+struct SwipeProgress {
+  SwipeNav nav = SwipeNav::None;  // None: no swipe under way
+  double progress = 0;            // 1 = lifting the fingers now navigates
+};
+
 class SwipeNavigator {
  public:
   static constexpr double kMinTravel = 150;
   static constexpr double kLateOverscrollSeconds = 0.3;
+  static constexpr double kProbeStep = 1;
+  static constexpr double kProbeSeconds = 0.05;
 
-  // A scroll event about to be replayed that must not be (a swiped gesture's momentum): then skip OnScroll too.
+  // A scroll event about to be replayed that must not be (a tracked gesture's momentum): then skip OnScroll too.
   bool Swallows(ScrollPhase phase, ScrollMomentum momentum) const;
-  // A replayed scroll event (pane points, NSEvent scrollingDelta sign); `now` in seconds (any monotonic clock).
-  SwipeNav OnScroll(ScrollPhase phase, ScrollMomentum momentum, double dx, double dy, double now);
+  // A scroll event of the viewer (pane points, NSEvent scrollingDelta sign); `now` in seconds (any monotonic clock).
+  SwipeReplay OnScroll(ScrollPhase phase, ScrollMomentum momentum, double dx, double dy, double now);
   // The renderer's ack of a gesture scroll event.
   void OnGestureAck(bool consumed);
   // The renderer's overscroll report (accumulated x/y, overscroll-behavior-x).
   SwipeNav OnOverscroll(double acc_x, double acc_y, int behavior_x, double now);
+  SwipeProgress Progress() const;
 
  private:
+  enum class Route { Pass, Probe, Track };
+
+  SwipeReplay Move(double dx, double dy, double now);
+  SwipeReplay Release();
+  double Travel(double x) const { return edge_ == SwipeNav::Back ? x : -x; }
+  bool Navigates() const;
   SwipeNav Decide();
 
   bool active_ = false;  // between begin and end
   bool ended_ = false;   // ended undecided: a late overscroll may still decide
   double end_time_ = 0;
   double net_x_ = 0, net_y_ = 0;
+  Route route_ = Route::Pass;
+  bool moved_ = false;  // the gesture's first movement picked its route
+  double probe_time_ = 0;
+  double held_x_ = 0, held_y_ = 0;  // moved, not replayed
   bool consumed_ = false;
   bool blocked_ = false;  // overscroll-behavior-x not auto
   SwipeNav edge_ = SwipeNav::None;
   bool momentum_ = false;  // momentum replayed since the end: no late decision
-  bool swiped_ = false;    // decided: swallow momentum until the next gesture
+  bool swallow_ = false;   // tracked or decided: swallow momentum until the next gesture
 };
 
 // The ObjC type encodings tab.mm hooks, as measured on CEF 156. Any other = Chromium changed the struct or signature:

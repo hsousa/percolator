@@ -631,6 +631,7 @@ struct Tab final : PageObserver {
   bool cdpEvents = false;  // the owner sent a cdp call on this tab: forward page events
   std::vector<PendingOp> pending;
   SwipeNavigator swipe;  // #374: page tabs only (an inspector surface never navigates)
+  bool swipeShown = false;  // the last `swipe` event named a direction
   // This Tab object, never reused (a destroyed tab's id may name a new tab before a scheduled swipe runs).
   const uint64_t serial = [] {
     static uint64_t next;
@@ -758,6 +759,7 @@ struct Tab final : PageObserver {
   void AnswerFind();
   void ScheduleSwipe(SwipeNav nav);
   void SwipeNavigate(SwipeNav nav);
+  void SendSwipe();
   void SyncHistory();
   void SendHistory();
   void SendLoading();
@@ -2717,6 +2719,17 @@ void Tab::SwipeNavigate(SwipeNav nav) {
   GoHistory(back, Origin::Person);
 }
 
+// `swipe{dir,progress}` for the viewer's indicator: dir back|forward and 0...1 (1 = lifting the fingers navigates) while a
+// swipe with history that way is under way, then once dir "".
+void Tab::SendSwipe() {
+  const SwipeProgress p = swipe.Progress();
+  const bool back = p.nav == SwipeNav::Back;
+  const bool shows = p.nav != SwipeNav::None && (back ? history.CanBack() : history.CanForward());
+  if (!shows && !swipeShown) return;
+  swipeShown = shows;
+  Emit("swipe", {{"dir", shows ? (back ? "back" : "forward") : ""}, {"progress", Num(shows ? p.progress : 0)}});
+}
+
 // Back/Forward (toolbar, shortcuts, swipe): Chromium's own entry, else the saved one past it, loaded.
 void Tab::GoHistory(bool back, Origin origin) {
   if (!browser) return;
@@ -3272,14 +3285,37 @@ void Tab::Replay(const StringMap& a, OpReply* r) {
     }
     if (type == "scroll") {
       std::optional<ScrollDesc> sd = ParseScroll(a, size.width, size.height);
-      NSEvent* e = sd ? ScrollEvent(*sd, win, NSMakePoint(sd->x, size.height - sd->y)) : nil;
-      if (!e) {
+      if (!sd) {
         *r = OpReply::Error(kCodeInvalidRequest, "invalid scroll description");
         return;
       }
-      if (!isInspector && swipe.Swallows(sd->phase, sd->momentum)) return;  // a swiped gesture's momentum (#374)
-      [web scrollWheel:e];
-      if (!isInspector) ScheduleSwipe(swipe.OnScroll(sd->phase, sd->momentum, sd->dx, sd->dy, gNowSeconds()));
+      auto replay = [&](const ScrollDesc& d) {
+        NSEvent* e = ScrollEvent(d, win, NSMakePoint(d.x, size.height - d.y));
+        if (e) [web scrollWheel:e];
+        return e != nil;
+      };
+      bool replayed = true;
+      if (isInspector) {
+        replayed = replay(*sd);
+      } else {
+        if (swipe.Swallows(sd->phase, sd->momentum)) return;  // a swiped gesture's momentum (#374)
+        const SwipeReplay step = swipe.OnScroll(sd->phase, sd->momentum, sd->dx, sd->dy, gNowSeconds());
+        if (step.held_dx != 0 || step.held_dy != 0) {
+          ScrollDesc held = *sd;
+          held.phase = ScrollPhase::Change;
+          held.dx = step.held_dx;
+          held.dy = step.held_dy;
+          replayed = replay(held);
+        }
+        if (step.send) {
+          sd->dx = step.dx;
+          sd->dy = step.dy;
+          replayed = replay(*sd) && replayed;
+        }
+        SendSwipe();
+        ScheduleSwipe(step.nav);
+      }
+      if (!replayed) *r = OpReply::Error(kCodeInvalidRequest, "event not replayed");
       return;
     }
     if (type == "magnify") {
@@ -3363,6 +3399,7 @@ void SwipeAcked(NSView* web, bool consumed) {
 void SwipeOverscrolled(NSView* web, double acc_x, double acc_y, int behavior_x) {
   if (Tab* t = gManager ? gManager->PageTabFor(web) : nullptr) {
     t->ScheduleSwipe(t->swipe.OnOverscroll(acc_x, acc_y, behavior_x, gNowSeconds()));
+    t->SendSwipe();
   }
 }
 

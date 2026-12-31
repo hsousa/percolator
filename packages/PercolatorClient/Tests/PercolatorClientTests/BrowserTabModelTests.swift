@@ -199,6 +199,22 @@ final class FakeBrowserTabSource: BrowserTabSource {
         await model.stop()
     }
 
+    @Test func theSwipeFollowsTheHostAndGoesWithThePage() async {
+        let (source, key) = fixture(context: 5)
+        let model = BrowserTabModel(key: key, source: source)
+        model.start()
+        let half = BrowserSwipe(direction: .back, progress: 0.5)
+        source.emit(.swipe(half), to: Self.tab)
+        await waitUntil { model.swipe == half }
+        source.emit(.swipe(.over), to: Self.tab)
+        await waitUntil { model.swipe == nil }
+        source.emit(.swipe(half), to: Self.tab)
+        await waitUntil { model.swipe != nil }
+        source.setContext(6, of: key)
+        await waitUntil { model.swipe == nil }
+        await model.stop()
+    }
+
     @Test func unhandledKeysGoToTheHandler() async {
         let (source, key) = fixture(context: 5)
         let model = BrowserTabModel(key: key, source: source)

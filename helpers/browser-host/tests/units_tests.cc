@@ -2527,7 +2527,10 @@ void TestSwipeNav() {
       {"momentum after a swipe is swallowed until the next gesture",
        cat(cat(cat(swipe(30, 12), left), {{'e', 0, 0, 0.3}, {'m', 30}, {'m', 20}}), cat(swipe(30, 2, 1), {{'e'}, {'m', 9}})),
        "BSS"},
-      {"momentum of an undecided gesture is not swallowed", cat(cat(swipe(30, 2), left), {{'e', 0, 0, 0.1}, {'m', 9}}), ""},
+      {"momentum of an undecided gesture the page didn't scroll is swallowed",
+       cat(cat(swipe(30, 2), left), {{'e', 0, 0, 0.1}, {'m', 9}}), "S"},
+      {"momentum of a gesture the page scrolled is not swallowed",
+       cat(swipe(30, 2), {{'a', 1}, {'e', 0, 0, 0.1}, {'m', 9}}), ""},
       {"cancel ends the swallowing", cat(cat(swipe(30, 12), left), {{'e', 0, 0, 0.3}, {'x'}, {'m', 9}}), "B"},
       {"a phase-less wheel after a swipe is not swallowed", cat(cat(swipe(30, 12), left), {{'e', 0, 0, 0.3}, {'w', 9}}), "B"},
       {"late overscroll after momentum went to the page -> none",
@@ -2554,18 +2557,84 @@ void TestSwipeNav() {
       }
       SwipeNav r = SwipeNav::None;
       switch (s.k) {
-        case 'b': r = nav.OnScroll(pbh::ScrollPhase::Begin, pbh::ScrollMomentum::None, s.dx, s.dy, s.t); break;
-        case 'c': r = nav.OnScroll(pbh::ScrollPhase::Change, pbh::ScrollMomentum::None, s.dx, s.dy, s.t); break;
-        case 'e': r = nav.OnScroll(pbh::ScrollPhase::End, pbh::ScrollMomentum::None, s.dx, s.dy, s.t); break;
-        case 'x': r = nav.OnScroll(pbh::ScrollPhase::Cancel, pbh::ScrollMomentum::None, s.dx, s.dy, s.t); break;
-        case 'm': r = nav.OnScroll(pbh::ScrollPhase::None, pbh::ScrollMomentum::Change, s.dx, s.dy, s.t); break;
-        case 'w': r = nav.OnScroll(pbh::ScrollPhase::None, pbh::ScrollMomentum::None, s.dx, s.dy, s.t); break;
+        case 'b': r = nav.OnScroll(pbh::ScrollPhase::Begin, pbh::ScrollMomentum::None, s.dx, s.dy, s.t).nav; break;
+        case 'c': r = nav.OnScroll(pbh::ScrollPhase::Change, pbh::ScrollMomentum::None, s.dx, s.dy, s.t).nav; break;
+        case 'e': r = nav.OnScroll(pbh::ScrollPhase::End, pbh::ScrollMomentum::None, s.dx, s.dy, s.t).nav; break;
+        case 'x': r = nav.OnScroll(pbh::ScrollPhase::Cancel, pbh::ScrollMomentum::None, s.dx, s.dy, s.t).nav; break;
+        case 'm': r = nav.OnScroll(pbh::ScrollPhase::None, pbh::ScrollMomentum::Change, s.dx, s.dy, s.t).nav; break;
+        case 'w': r = nav.OnScroll(pbh::ScrollPhase::None, pbh::ScrollMomentum::None, s.dx, s.dy, s.t).nav; break;
         case 'a': nav.OnGestureAck(s.dx != 0); break;
         case 'o': r = nav.OnOverscroll(s.dx, s.dy, s.beh, s.t); break;
       }
       if (r != SwipeNav::None) got += r == SwipeNav::Back ? 'B' : 'F';
     }
     CHECK_CTX(got == row.want, row.name);
+  }
+
+  // What reaches Chromium ("dx,dy" per event; h = a held change replayed first; - = nothing) and the progress after each.
+  struct RouteRow {
+    const char* name;
+    std::vector<Step> steps;
+    std::string want;
+  };
+  const std::vector<RouteRow> routes = {
+      {"a sideways start is probed with 1 pt, then tracked: the page never moves",
+       {{'b', 8, 2}, {'c', 30, 0, 0.016}, {'o', -1, 0, 0.02}, {'c', 37, 0, 0.032}, {'c', 75, 0, 0.048}, {'e', 0, 0, 0.1}},
+       "1,0.25 - B0.25 - B0.50 - B1.00 0,0"},
+      {"forward", {{'b', -30}, {'o', 1, 0, 0.01}, {'c', -45, 0, 0.016}, {'e', 0, 0, 0.1}}, "-1,0 F0.20 - F0.50 0,0"},
+      {"a page that scrolls gets everything held with the next event",
+       {{'b', 8}, {'c', 30, 1, 0.016}, {'a', 1}, {'c', 30, 0, 0.032}, {'c', 5, 0, 0.048}, {'e', 0, 0, 0.1}},
+       "1,0 - 67,1 5,0 0,0"},
+      {"or before the end", {{'b', 8}, {'c', 30, 1, 0.016}, {'e', 0, 0, 0.02}}, "1,0 - h37,1 0,0"},
+      {"no answer in time: everything goes on",
+       {{'b', 8}, {'c', 30, 0, 0.016}, {'c', 30, 0, 0.051}, {'c', 5, 0, 0.06}}, "1,0 - 67,0 5,0"},
+      {"overscroll-behavior-x none: the page keeps it",
+       {{'b', 8}, {'o', -1, 0, 0.01, 0}, {'c', 30, 0, 0.016}}, "1,0 37,0"},
+      {"up and down is never held", {{'b', 1, 8}, {'c', 2, 30, 0.016}, {'e'}}, "1,8 2,30 0,0"},
+      {"a begin that doesn't move waits for the first movement",
+       {{'b'}, {'c', 8, 0, 0.016}, {'c', 8, 0, 0.032}}, "0,0 1,0 -"},
+      {"turning back past the start hands the gesture back",
+       {{'b', 3}, {'o', -1, 0, 0.01}, {'c', 10, 0, 0.016}, {'c', -20, 0, 0.032}, {'c', -20, 0, 0.048}},
+       "1,0 B0.02 - B0.09 -8,0 -20,0"},
+      {"turning up or down hands it back, with no jump sideways",
+       {{'b', 3}, {'o', -1, 0, 0.01}, {'c', 5, 4, 0.016}, {'c', 1, 9, 0.032}, {'c', 0, 9, 0.048}},
+       "1,0 B0.02 - B0.05 0,13 0,9"},
+      {"far but not sideways enough is not there yet",
+       {{'b', 8}, {'o', -1, 0, 0.01}, {'c', 192, 120, 0.016}}, "1,0 B0.05 - B0.99"},
+      {"a mouse wheel is left alone", {{'w', 30, 4}}, "30,4"},
+  };
+  for (const RouteRow& row : routes) {
+    pbh::SwipeNavigator nav;
+    std::string got;
+    char buf[64];
+    auto add = [&](const std::string& s) { got += (got.empty() ? "" : " ") + s; };
+    for (const Step& s : row.steps) {
+      if (s.k == 'a') {
+        nav.OnGestureAck(s.dx != 0);
+        continue;
+      }
+      if (s.k == 'o') {
+        nav.OnOverscroll(s.dx, s.dy, s.beh, s.t);
+      } else {
+        const pbh::ScrollPhase phase = s.k == 'b'   ? pbh::ScrollPhase::Begin
+                                       : s.k == 'c' ? pbh::ScrollPhase::Change
+                                       : s.k == 'e' ? pbh::ScrollPhase::End
+                                                    : pbh::ScrollPhase::None;
+        const pbh::SwipeReplay r = nav.OnScroll(phase, pbh::ScrollMomentum::None, s.dx, s.dy, s.t);
+        if (r.held_dx != 0 || r.held_dy != 0) {
+          std::snprintf(buf, sizeof buf, "h%g,%g", r.held_dx, r.held_dy);
+          add(buf);
+        }
+        std::snprintf(buf, sizeof buf, "%g,%g", r.dx, r.dy);
+        add(r.send ? buf : "-");
+      }
+      const pbh::SwipeProgress p = nav.Progress();
+      if (p.nav != SwipeNav::None) {
+        std::snprintf(buf, sizeof buf, "%c%.2f", p.nav == SwipeNav::Back ? 'B' : 'F', p.progress);
+        add(buf);
+      }
+    }
+    CHECK_CTX(got == row.want, (std::string(row.name) + ": " + got).c_str());
   }
 
   // Encodings measured on CEF 156 (method_getTypeEncoding); anything else leaves the hooks off.

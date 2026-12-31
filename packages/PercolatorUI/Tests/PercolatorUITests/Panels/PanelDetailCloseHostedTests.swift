@@ -337,8 +337,8 @@ import Testing
             #expect(await waitUntil { window.attachedSheet == nil })
             await runMainLoop(for: 0.9)
             #expect(model.selection.isEmpty)
-            let fields = stand.views(NSTextField.self).filter { $0.isEditable }
-            #expect(fields.isEmpty, "round \(round): the form stayed")
+            // On a busy Mac the detail is still sliding out here; a form that stays for good runs into the time limit.
+            #expect(await waitUntil { !stand.views(NSTextField.self).contains { $0.isEditable } }, "round \(round): the form stayed")
             #expect(model.detailClosing(of: "a") == .now, "round \(round): the typed value came back")
             if !board { #expect(stand.views(NSTableView.self).first?.selectedRow == -1, "round \(round): the row stayed selected") }
         }
@@ -396,7 +396,8 @@ import Testing
         try await stand.click(NSPoint(x: 100, y: 40))
         #expect(stand.model.selection == ["a"])
         #expect(stand.window.attachedSheet != nil, "the click didn't ask")
-        #expect(try #require(stand.views(NSTableView.self).first).selectedRow >= 0, "the list shows no selection")
+        // The list shows it again an update later.
+        #expect(await waitUntil { (stand.views(NSTableView.self).first?.selectedRow ?? -1) >= 0 }, "the list shows no selection")
         await stand.close()
     }
 

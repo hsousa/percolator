@@ -1,0 +1,1 @@
+NEW: Swiping back or forward in a browser tab shows an arrow. (#1711)

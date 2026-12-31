@@ -58,11 +58,11 @@ public struct ToolSummary: Equatable, Sendable {
             let firstLine = command?.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init)
             isCommandLine = firstLine != nil
             title = firstLine ?? (tool.name == "commandExecution" ? "Command" : tool.name)
-            trailing = result.map { $0.isError ? String(localized: "failed", bundle: #bundle) : Self.lines($0.content) }
+            trailing = Self.outcome(of: result)
         case .read?:
             symbol = "doc.text"
             title = "Read \(Self.fileName(ToolInput.path(input)))"
-            trailing = result.map { $0.isError ? String(localized: "failed", bundle: #bundle) : Self.lines($0.content) }
+            trailing = Self.outcome(of: result)
         case .edit?, .multiEdit?, .write?:
             symbol = kind == .write ? "square.and.pencil" : "pencil"
             title = "\(kind == .write ? "Write" : "Edit") \(Self.fileName(ToolInput.path(input)))"
@@ -73,11 +73,11 @@ public struct ToolSummary: Equatable, Sendable {
         case .grep?:
             symbol = "magnifyingglass"
             title = "Grep \(input["pattern"]?.stringValue ?? "")"
-            trailing = result.map { $0.isError ? String(localized: "failed", bundle: #bundle) : Self.lines($0.content) }
+            trailing = Self.outcome(of: result)
         case .glob?:
             symbol = "folder"
             title = "Glob \(input["pattern"]?.stringValue ?? "")"
-            trailing = result.map { $0.isError ? String(localized: "failed", bundle: #bundle) : Self.lines($0.content) }
+            trailing = Self.outcome(of: result)
         case .webFetch?:
             symbol = "globe"
             title = "WebFetch \(input["url"]?.stringValue ?? "")"
@@ -105,6 +105,13 @@ public struct ToolSummary: Equatable, Sendable {
         // An abandoned call may never have acted: no result words from its input either.
         (self.trailing, expandsByDefault) = (notRun ?? (tool.isAbandoned ? nil : trailing), Self.opensExpanded(tool))
         self.changes = notRun == nil && !tool.isAbandoned ? changeCounts : nil
+    }
+
+    /// "failed" or the output's line count; nil without a result, and for one not fetched yet (#1704).
+    private static func outcome(of result: ToolResult?) -> String? {
+        guard let result else { return nil }
+        if result.isError { return String(localized: "failed", bundle: #bundle) }
+        return result.leftOut == true ? nil : lines(result.content)
     }
 
     /// Symbol, title and trailing of the tools no `ToolKind` covers: subagents, task lists, MCP calls; the generic tile
@@ -243,6 +250,7 @@ public struct ToolSummary: Equatable, Sendable {
         if TodoState.toolNames.contains(tool.name) { return tool.result?.isError == true }
         if EditDiff.lines(for: tool) != nil || !UnifiedDiff.blocks(for: tool).isEmpty { return true }
         guard let result = tool.result else { return tool.input != .null }
+        if result.leftOut == true { return true }
         if result.images?.isEmpty == false { return true }
         return !result.content.trimmingBlankLines.isEmpty
     }

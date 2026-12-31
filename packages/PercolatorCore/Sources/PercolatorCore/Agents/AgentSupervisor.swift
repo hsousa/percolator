@@ -611,9 +611,12 @@ actor AgentSupervisor {
     /// The agent's newest conversation items (read from the store after a restart or an eviction) and every
     /// later event. The cut runs on the caller's executor, not the actor, so a huge conversation doesn't hold up other
     /// agents' prompts and responses.
-    nonisolated func subscribe(_ agentID: AgentID) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>) {
+    /// `leavingOutResults`: the peer takes markers for larger tool results (#1704).
+    nonisolated func subscribe(
+        _ agentID: AgentID, leavingOutResults: Bool = false
+    ) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>) {
         let attachment = try await attach(agentID)
-        var snapshot = attachment.snapshot()
+        var snapshot = attachment.snapshot(leavingOutResults: leavingOutResults)
         snapshot.conversation.cutTurn = await cutTurn(of: attachment.conversation, from: snapshot.firstIndex, older: attachment.older)
         return (snapshot, attachment.events)
     }
@@ -632,10 +635,10 @@ actor AgentSupervisor {
 
     /// The page of the agent's conversation just before absolute index `before`; cut off the actor like `subscribe`. A page
     /// below the rows the hub was seeded with (#869) reads the store (a row's ordinal is its absolute index).
-    nonisolated func history(_ agentID: AgentID, before: Int, limit: Int?) async throws -> AgentHistoryPage {
+    nonisolated func history(_ agentID: AgentID, before: Int, limit: Int?, leavingOutResults: Bool = false) async throws -> AgentHistoryPage {
         let pending = try await pendingHistory(agentID, before: before, limit: limit)
         guard let older = pending.older, before <= pending.conversation.baseIndex else {
-            var page = pending.page()
+            var page = pending.page(leavingOutResults: leavingOutResults)
             if !page.items.isEmpty {
                 page.cutTurn = await cutTurn(of: pending.conversation, from: page.firstIndex, older: pending.older)
             }
@@ -648,12 +651,30 @@ actor AgentSupervisor {
             return AgentHistoryPage(agentID: agentID, firstIndex: max(before, 0), items: [], toolResults: [:], hasMore: false)
         }
         var page = ConversationWindow.page(
-            of: stored.conversation, agent: agentID, before: before, limit: count, context: ConversationWindow.Context(hasOlder: stored.hasOlder)
+            of: stored.conversation, agent: agentID, before: before, limit: count,
+            context: ConversationWindow.Context(hasOlder: stored.hasOlder, leavesOutResults: leavingOutResults)
         )
         if !page.items.isEmpty {
             page.cutTurn = await cutTurn(of: stored.conversation, from: page.firstIndex, older: stored.hasOlder ? older : nil)
         }
         return page
+    }
+
+    /// `agent.toolResults` (#1704): whole results a window or page left out, from the rows in memory, else the stored ones.
+    nonisolated func toolResults(_ params: AgentToolResultsParams) async throws -> AgentToolResults {
+        let pending = try await pendingHistory(params.agentID, before: 0, limit: 1)
+        let ids = Array(params.toolUseIDs.prefix(AgentToolResultsParams.maxCount))
+        var found = pending.conversation.toolResults.filter { ids.contains($0.key) }
+        let missing = ids.filter { found[$0] == nil }
+        if !missing.isEmpty, let older = pending.older {
+            guard let stored = await conversations.toolResults(older.conversationID, ids: missing) else {
+                throw ProtocolError(code: .internalError, message: "Couldn't read the conversation")
+            }
+            found.merge(stored) { current, _ in current }
+        }
+        var answer = ConversationWindow.toolResults(ids, in: found)
+        answer.remaining += params.toolUseIDs.dropFirst(ids.count)
+        return answer
     }
 
     /// `history.search` (#870): reads the conversation store only, off the actor.

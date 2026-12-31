@@ -36,6 +36,8 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
     /// Archive Session on the row it names; nil: on none.
     var archiveLanding: LandingArchive?
     var openDiff: ((String) -> Void)?
+    /// Fetches a call's left-out output again (#1704); nil: no Retry on such a step.
+    var loadOutput: ((String) -> Void)?
     var taskKeys: [String: String] = [:]
     var retry: (() -> Void)?
     var attachments: TranscriptAttachments?
@@ -91,6 +93,8 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
     private var openTaskKey: String?
     private(set) var openDiffButtons: [UIButton] = []
     private var openDiffPaths: [String] = []
+    private(set) var loadOutputButtons: [UIButton] = []
+    private var loadOutputTools: [String] = []
     private(set) var clipViews: [TranscriptClipUIView] = []
     private(set) var copyButtons: [TranscriptCopyCodeUIButton] = []
     private(set) var chevrons: [UIImageView] = []
@@ -217,7 +221,8 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         guard let rowLayout else { return TranscriptCellPlacement() }
         return TranscriptCellPlacement.make(rowLayout, expansion: shownExpansion, width: Double(bounds.width), actions: .init(
             retry: retry != nil, openTask: openTask != nil, openLanding: openLanding != nil,
-            archivesLanding: archiveLanding?.row, taskKeys: taskKeys, openDiff: openDiff != nil))
+            archivesLanding: archiveLanding?.row, taskKeys: taskKeys, openDiff: openDiff != nil,
+            loadOutput: loadOutput != nil))
     }
 
     /// Places the native views the row's shown state reserves (hidden when it has none).
@@ -228,6 +233,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         placeLanding(placement.landing)
         placeArchive(placement.archive)
         placeOpenDiffs(placement.openDiffs)
+        placeLoadOutputs(placement.loadOutputs)
         place(&spinners, at: placement.spinners, make: GlyphSpinnerUIView.init) { [traitCollection, reduceMotion] view in
             view.arc.update(color: UIColor.secondaryLabel.resolvedColor(with: traitCollection).cgColor, reduceMotion: reduceMotion)
         }
@@ -344,6 +350,24 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         }()
         button.isHidden = false
         button.frame = placement.rect
+    }
+
+    private func placeLoadOutputs(_ loads: [TranscriptCellPlacement.Keyed]) {
+        loadOutputTools = loads.map(\.value)
+        place(&loadOutputButtons, at: loads.map(\.rect), make: { [unowned self] in
+            var configuration = UIButton.Configuration.bordered()
+            configuration.title = String(localized: "Retry", bundle: .module)
+            configuration.buttonSize = .small
+            configuration.contentInsets = .zero
+            let button = UIButton(configuration: configuration)
+            button.accessibilityIdentifier = "tool-output-retry"
+            button.addAction(UIAction { [weak self, weak button] _ in
+                guard let self, let button, let index = self.loadOutputButtons.firstIndex(of: button),
+                      self.loadOutputTools.indices.contains(index) else { return }
+                self.loadOutput?(self.loadOutputTools[index])
+            }, for: .primaryActionTriggered)
+            return button
+        })
     }
 
     private func placeOpenDiffs(_ opens: [TranscriptCellPlacement.Keyed]) {
@@ -694,6 +718,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         if let archiveButton, !archiveButton.isHidden { views.append(archiveButton) }
         if let host = attachmentHost, !host.view.isHidden { views.append(host.view) }
         views += openDiffButtons.filter { !$0.isHidden } as [UIView]
+        views += loadOutputButtons.filter { !$0.isHidden } as [UIView]
         views += copyButtons.filter { !$0.isHidden } as [UIView]
         views += clipViews.filter { !$0.isHidden } as [UIView]
         contentView.accessibilityElements = regionElements + views

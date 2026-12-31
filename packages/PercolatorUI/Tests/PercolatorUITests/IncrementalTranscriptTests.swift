@@ -500,6 +500,7 @@ import Testing
         func interrupt(_ agent: AgentID) async throws {}
         func respond(to requestID: String, decision: PermissionDecision, agent: AgentID) async throws {}
         func unsubscribe(agent: AgentID) async throws {}
+        func toolResults(agent: AgentID, ids: [String]) async throws -> AgentToolResults { throw ClientError.unexpectedResponse }
         func history(agent: AgentID, before: Int, limit: Int?) async throws -> AgentHistoryPage { throw ClientError.connectionClosed }
         func stopTask(agent: AgentID, taskID: String) async throws {}
         func taskOutput(agent: AgentID, taskID: String, offset: Int?) async throws -> TaskOutput { throw ClientError.connectionClosed }

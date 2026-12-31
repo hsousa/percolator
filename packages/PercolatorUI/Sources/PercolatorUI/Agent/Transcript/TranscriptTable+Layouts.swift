@@ -86,6 +86,7 @@ extension TranscriptTableCoordinator {
         cell.openLanding = openLanding == nil ? nil : { [weak self] landing in self?.openLanding?(landing) }
         cell.archiveLanding = landingArchive
         cell.taskKeys = taskKeys
+        cell.loadOutput = core.loadToolResults == nil ? nil : { [weak self] tool in self?.core.loadToolResults?([tool], true) }
         cell.openDiff = diffOpener == nil ? nil : { [weak self] path in self?.diffOpener?.open(path) }
         cell.pasteboard = messageActionContext.pasteboard
         cell.selectionController = textSelection

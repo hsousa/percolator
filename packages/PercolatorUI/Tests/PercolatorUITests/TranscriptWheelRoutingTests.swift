@@ -105,8 +105,8 @@ import Testing
     }
 
     /// A scroll event with CGEvent scroll phase `phase` and momentum phase `momentum` (0 = none).
-    private static func scrollEvent(phase: Int64, momentum: Int64 = 0) throws -> NSEvent {
-        let cg = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 5, wheel2: 0, wheel3: 0))
+    private static func scrollEvent(phase: Int64, momentum: Int64 = 0, up: Int32 = 5) throws -> NSEvent {
+        let cg = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: up, wheel2: 0, wheel3: 0))
         cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: phase == 0 && momentum == 0 ? 0 : 1)
         cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
         cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
@@ -120,6 +120,29 @@ import Testing
         #expect(TranscriptWheelRouter.stage(of: try Self.scrollEvent(phase: 2)) == .continuing)
         #expect(TranscriptWheelRouter.stage(of: try Self.scrollEvent(phase: 4)) == .continuing)
         #expect(TranscriptWheelRouter.stage(of: try Self.scrollEvent(phase: 0, momentum: 2)) == .continuing)
+    }
+
+    /// #1704: a scroll up over the transcript is told when wanted, whoever takes the event; never a scroll down, nor one
+    /// over a tool body that scrolls itself.
+    @Test func aScrollUpOverTheTranscriptIsTold() throws {
+        let router = TranscriptWheelRouter()
+        var (told, wanted, asked) = (0, true, 0)
+        router.onScrollUp = { told += 1 }
+        router.wantsScrollUp = { wanted }
+        func scroll(_ up: Int32, _ hit: TranscriptWheelRouting.Hit) throws {
+            router.noteScrollUp(try Self.scrollEvent(phase: 0, up: up)) { asked += 1; return hit }
+        }
+        try scroll(5, .transcript)
+        try scroll(5, .nestedScroller(scrollsVertically: false))
+        #expect(told == 2)
+        try scroll(5, .nestedScroller(scrollsVertically: true))
+        try scroll(5, .outside)
+        try scroll(-5, .transcript)
+        #expect(told == 2)
+        wanted = false
+        asked = 0
+        try scroll(5, .transcript)
+        #expect(told == 2 && asked == 0, "no hit test for a scroll nobody waits for")
     }
 
     @Test func startingTwiceKeepsOneMonitor() {

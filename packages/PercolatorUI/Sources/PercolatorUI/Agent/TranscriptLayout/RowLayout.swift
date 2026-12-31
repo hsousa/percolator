@@ -97,6 +97,9 @@ struct PieceLayout: Sendable {
         /// A diff block's Open in Diff Tab (#851): the cell places a native button here when the surface has an opener;
         /// a press opens the Diff tab on `path`.
         case openDiff(CGRect, path: String)
+        /// Retry on an opened step whose left-out output couldn't be fetched (#1704): the cell places a native button here
+        /// when the surface can fetch it.
+        case loadOutput(CGRect, toolID: String)
         /// A hover tooltip over a rect: text the drawing may cut (the activity line's queue chip).
         case toolTip(CGRect, String)
     }

@@ -13,6 +13,15 @@ enum StatusRowLayout {
     /// Room for Retry (a regular push button) beside an exit: its title's width plus the bezel's.
     static let retryBezelWidth = 24.0
     static let retryHeight = 22.0
+
+    /// The native Retry button's width: its title in its bezel.
+    static func retryWidth(bodySize: Double) -> Double {
+        let font = TranscriptFonts.system(size: TranscriptType.size(.body, bodySize: bodySize))
+        let title = TextLayout(TranscriptText.plain(String(localized: "Retry", bundle: .module), font: font),
+                               x: 0, width: .greatestFiniteMagnitude, lineSpacing: 0)
+        return (title.lines.first?.width ?? 0) + retryBezelWidth
+    }
+
     /// The activity time's widest common text (`TurnActivityRules.elapsed`), reserved so the words truncate before it.
     static let elapsedSample = "00m 00s"
 
@@ -83,10 +92,7 @@ enum StatusRowLayout {
     static func exit(id: String, title: String, message: String?, version: Int, context: TranscriptLayoutContext) -> RowLayout {
         let glyphSize = TranscriptType.size(.body, bodySize: context.bodySize)
         let titleFont = TranscriptFonts.system(size: context.bodySize)
-        let retryTitle = TextLayout(TranscriptText.plain(String(localized: "Retry", bundle: .module),
-                                                         font: TranscriptFonts.system(size: glyphSize)),
-                                    x: 0, width: .greatestFiniteMagnitude, lineSpacing: 0)
-        let retryWidth = (retryTitle.lines.first?.width ?? 0) + retryBezelWidth
+        let retryWidth = Self.retryWidth(bodySize: context.bodySize)
         let geometry = LineGeometry(context: context)
         let textX = geometry.textX
         let columnWidth = max(context.width - textX - 2 * Double(Spacing.m) - retryWidth, 1)

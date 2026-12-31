@@ -97,6 +97,8 @@ struct AgentTranscriptSection: View {
         }
         .environment(\.pendingQuestionHost, pendingQuestionHost)
         .environment(\.transcriptFoldsTurns, true)
+        .environment(\.transcriptFillsView, session.phase == .live)
+        .environment(\.loadToolResults) { [session] ids, retrying in session.loadToolResults(ids, retrying: retrying) }
         .environment(\.transcriptCutTurn, session.conversation.cutTurn)
         .environment(\.transcriptTurnStartedAt, activity.turnStartedAt)
         .environment(\.transcriptCatchesUp, session.isCatchingUp)

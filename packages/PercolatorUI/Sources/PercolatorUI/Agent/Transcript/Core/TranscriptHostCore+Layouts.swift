@@ -269,6 +269,7 @@ extension TranscriptHostCore {
             changed.insert(index)
         }
         guard !changed.isEmpty else { return }
+        defer { fillIfShort() }
         counters.landings += changed.count
         viewport?.noteGeometryChange("landings \(changed.count)")
         viewport?.refreshCells(changed, turning: false)

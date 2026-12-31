@@ -584,11 +584,12 @@ import Testing
     }
 
     /// A short window (it fits the view: at the bottom and near the top at once) stays pinned when the view scrolls
-    /// without the person (a layout, an inset): it never loads by itself, nor unpins (Load earlier stays offered).
-    @Test func aPinnedShortTranscriptNeverLoadsByItself() async {
+    /// without the person (a layout, an inset): that scroll loads nothing (`TranscriptFillTests`: the fill does, #1704).
+    @Test func aPinnedShortTranscriptStaysPinnedOnALayoutsScroll() async {
         let pages = OlderPages()
         let (core, viewport) = Self.make()
         core.loadOlder = pages.load
+        core.fillLoads = TranscriptHostCore.maxFillLoads
         Self.update(core, [Self.text("a")], loadEarlier: true)
         viewport.drain()
         viewport.noted = [30, 100, 0]

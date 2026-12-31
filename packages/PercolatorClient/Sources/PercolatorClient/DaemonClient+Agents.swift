@@ -43,6 +43,15 @@ extension DaemonClient {
         }
     }
 
+    /// Results a snapshot or page left out (`ToolResult.leftOut`), whole. `remaining`: ids to ask for again.
+    public func toolResults(agent: AgentID, ids: [String]) async throws -> AgentToolResults {
+        switch try await request(.agentToolResults(AgentToolResultsParams(agentID: agent, toolUseIDs: ids))) {
+        case .toolResults(let answer): return answer
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
     /// Asks Claude to stop a background task. Accepted does not mean stopped: the task reports `stopped` itself.
     public func stopTask(agent: AgentID, taskID: String) async throws {
         try await expectAccepted(.taskStop(TaskStopParams(agentID: agent, taskID: taskID)))

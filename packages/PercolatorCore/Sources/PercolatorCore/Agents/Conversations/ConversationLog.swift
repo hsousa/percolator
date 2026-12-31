@@ -345,6 +345,16 @@ actor ConversationLog {
         return try? Self.window(of: id, before: before, maxCount: maxCount, maxBytes: maxBytes, in: store)
     }
 
+    /// The stored results of calls `ids` of conversation `id`, by tool-use id (#1704); nil without a database or on a read
+    /// failure (an id with no row is just absent).
+    func toolResults(_ id: String, ids: [String]) async -> [String: ToolResult]? {
+        guard let store else { return nil }
+        return try? Self.logged(id) {
+            let rows = try store.toolResults(of: id, toolUseIDs: ids)
+            return ConversationRows.conversation(items: [], results: rows) { try? store.blob($0) }.toolResults
+        }
+    }
+
     /// The newest prompt that starts a turn among conversation `id`'s rows below ordinal `before`, and the ordinal of the
     /// newest turn result after it (#1610); nil without one, without a database or on a read failure.
     func lastTurn(_ id: String, before: Int) async -> CutTurn? {

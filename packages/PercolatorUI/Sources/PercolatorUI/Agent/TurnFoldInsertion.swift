@@ -101,6 +101,9 @@ final class TurnFoldInsertion {
 extension EnvironmentValues {
     /// The transcript folds each turn's work under its prompt (#1508): the agent surface's, not every host's.
     @Entry var transcriptFoldsTurns = false
+    /// A transcript shorter than its view loads older pages by itself (#1704): the agent surface's while its agent is
+    /// followed live. Not a subagent's (Tasks): older pages of the conversation rarely add rows there.
+    @Entry var transcriptFillsView = false
     /// The turn the loaded rows start inside (`Conversation.cutTurn`, #1610).
     @Entry var transcriptCutTurn: CutTurn?
     /// When the running turn began (`AgentActivity.turnStartedAt`): a woken turn's line ticks from it (#1668).

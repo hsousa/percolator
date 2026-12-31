@@ -46,6 +46,7 @@ struct TranscriptTable: NSViewRepresentable {
             isLoadingOlder: isLoadingOlder, loadOlder: loadOlder, followRequest: followRequest, jumpRequest: jumpRequest,
             memory: memory, openTask: context.environment.openTask, taskKeys: context.environment.taskKeysByToolUse,
             openLanding: context.environment.openLanding, archiveLanded: context.environment.archiveLanded,
+            loadToolResults: context.environment.loadToolResults,
             diffOpener: context.environment.diffOpener,
             messageActionContext: context.environment.messageActionContext, providerInfo: context.environment.providerInfo,
             linkPreviewer: context.environment.linkPreviewer,
@@ -54,7 +55,7 @@ struct TranscriptTable: NSViewRepresentable {
             transcriptLayouts: context.environment.transcriptLayouts,
             catchesUp: context.environment.transcriptCatchesUp,
             pendingQuestionHost: context.environment.pendingQuestionHost, reveal: reveal,
-            foldsTurns: context.environment.transcriptFoldsTurns, cutTurn: context.environment.transcriptCutTurn,
+            foldsTurns: context.environment.transcriptFoldsTurns, fillsView: context.environment.transcriptFillsView, cutTurn: context.environment.transcriptCutTurn,
             turnStartedAt: context.environment.transcriptTurnStartedAt
         ))
     }
@@ -93,6 +94,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         var taskKeys: [String: String]
         var openLanding: ((LandingSummary) -> Void)?
         var archiveLanded: (@MainActor () -> Void)?
+        /// Fetches left-out tool results (#1704).
+        var loadToolResults: LeftOutResults.Loader?
         /// Open in Diff Tab for a diff block (#851); nil: no button, and no root for the layout.
         var diffOpener: DiffOpener?
         var messageActionContext: MessageActionContext
@@ -108,6 +111,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         var reveal: TranscriptReveal?
         /// Each turn's work folds under its prompt (#1508, `transcriptFoldsTurns`).
         var foldsTurns = false
+        /// Rows shorter than the view load older pages by themselves (#1704, `transcriptFillsView`).
+        var fillsView = false
         /// The turn the rows start inside (#1610, `transcriptCutTurn`).
         var cutTurn: CutTurn?
         /// When the running turn began (#1668, `transcriptTurnStartedAt`).
@@ -245,6 +250,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         center.addObserver(self, selector: #selector(willStartLiveScroll), name: NSScrollView.willStartLiveScrollNotification, object: scrollView)
         center.addObserver(self, selector: #selector(didEndLiveScroll), name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
         wheelRouter.scrollView = scrollView
+        wheelRouter.wantsScrollUp = { [weak self] in (self?.core.visibleTop ?? 1) <= 0 }
+        wheelRouter.onScrollUp = { [weak self] in self?.core.pulledUpAtTop() }
         wheelRouter.start()
         return scrollView
     }
@@ -291,6 +298,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         let contextChanged = input.isLoadingOlder != isLoadingOlder || (input.retry == nil) != (retry == nil)
             || (input.openTask == nil) != (openTask == nil) || (input.openLanding == nil) != (openLanding == nil) || input.taskKeys != taskKeys
             || (input.archiveLanded == nil) != (archiveLanded == nil)
+            || (input.loadToolResults == nil) != (core.loadToolResults == nil)
             || input.diffOpener?.root != diffOpener?.root
             || input.providerInfo != providerInfo
             || input.messageActionContext.reader !== messageActionContext.reader
@@ -313,7 +321,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         messageActionContext = input.messageActionContext
         isLoadingOlder = input.isLoadingOlder
         core.loadOlder = input.loadOlder
+        core.loadToolResults = input.loadToolResults
         core.isLoadingOlder = input.isLoadingOlder
+        core.fillsShortViews = input.fillsView
         core.layoutSource = input.transcriptLayouts
         core.linksFiles = linksFiles
         core.providerInfo = providerInfo

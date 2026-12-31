@@ -636,7 +636,10 @@ enum ToolLayout {
                     y = addPictures(of: result, from: y, into: &build)
                 }
                 // A result repeating the denial's detail (#834) shows only above, in the denial.
-                if !tool.resultRepeatsDenial {
+                if result.leftOut == true {
+                    next()
+                    y = leftOutNote(result, top: y, into: &build)
+                } else if !tool.resultRepeatsDenial {
                     next()
                     y = output(result, top: y, into: &build)
                 }

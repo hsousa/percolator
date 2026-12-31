@@ -852,12 +852,17 @@ public struct AgentHistoryParams: Codable, Hashable, Sendable {
     public var before: Int
     /// Most items to return; nil means the daemon's default. Pages are also cut to the daemon's byte budget.
     public var limit: Int?
+    /// Larger tool results may come as markers (`ToolResult.leftOut`). Not on the wire: the daemon sets it for a peer that
+    /// knows them (`ProtocolVersion.toolResultsOnDemand`).
+    public var leavesOutResults = false
 
     public init(agentID: AgentID, before: Int, limit: Int?) {
         self.agentID = agentID
         self.before = before
         self.limit = limit
     }
+
+    private enum CodingKeys: String, CodingKey { case agentID, before, limit }
 }
 
 /// One page of older conversation items: `items[0]` is at absolute index `firstIndex`, and the page ends just before

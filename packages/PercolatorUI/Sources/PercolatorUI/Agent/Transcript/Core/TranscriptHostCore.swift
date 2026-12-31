@@ -111,6 +111,10 @@ import SwiftUI
     /// The older-page load the host offers (its Load earlier row's), and whether the session pages already (a jump).
     var loadOlder: (@MainActor @Sendable () async -> Bool)?
     var isLoadingOlder = false
+    /// Fetches tool results the window left out (#1704); asked for those the shown rows need (`requestLeftOutResults`).
+    var loadToolResults: LeftOutResults.Loader?
+    /// The generation of the rows last searched for left-out results: the next output is searched where it changed.
+    private var searchedGeneration = 0
     /// The Load earlier under way (#1531: one at a time).
     private(set) var loadEarlierTask: Task<Void, Never>?
     /// A load failed: scrolling loads no more until Load earlier is pressed (or another agent shows).
@@ -123,6 +127,24 @@ import SwiftUI
     static let autoLoadDistance = 1.5
     /// Pages loaded one after another while the view stays near the top, before the person scrolls again.
     static let maxChainedLoads = 4
+    /// Pages a transcript shorter than its view loaded by itself since the agent was shown (#1704, `maxFillLoads`).
+    var fillLoads = 0
+    static let maxFillLoads = 4
+    /// The load under way is a fill's: the view stays at the bottom while it is pinned.
+    private var isFilling = false
+    /// A fill's load failed: no more until the conversation is followed anew. Never `autoLoadPaused`: nobody asked for
+    /// the fill, so the person's scroll still loads.
+    private var fillPaused = false
+    /// The host's rows are a whole conversation, followed live (`transcriptFillsView`). Turning on (a first snapshot, a
+    /// reconnect's) starts the fill over.
+    var fillsShortViews = true {
+        didSet {
+            guard fillsShortViews, !oldValue else { return }
+            (fillLoads, fillPaused) = (0, false)
+        }
+    }
+    /// How far past the top (points) the person's bounce pulls the view to load the older page (#1704).
+    static let pullDistance = 8.0
     /// Our own scrolling and height changes: offset changes they cause are not the person's.
     var isAdjusting = false
     var isAnimatingScroll = false
@@ -320,6 +342,34 @@ import SwiftUI
         if let reveal = begun.reveal, !reveal.isDone { show(reveal) }
         publishPin()
         commitSlides = false
+        requestLeftOutResults()
+        fillIfShort()
+    }
+
+    /// Asks for the left-out results the shown rows need (#1704): of the rows that changed since the last search, or of
+    /// all when that isn't known. The session skips those under way.
+    private func requestLeftOutResults() {
+        guard let loadToolResults, rows.generation == 0 || rows.generation != searchedGeneration else { return }
+        let ids: [String]
+        if rows.generation != 0, let changes = rows.changes, changes.previous == searchedGeneration {
+            let first = min(changes.stablePrefix, rows.count)
+            ids = leftOutResults(in: changes.changed.filteredIndexSet { $0 < first }.map { rows[$0] }) + leftOutResults(in: rows[first...])
+        } else {
+            ids = leftOutResults(in: rows)
+        }
+        searchedGeneration = rows.generation
+        if !ids.isEmpty { loadToolResults(ids, false) }
+    }
+
+    /// `row` was opened or closed: what it shows now may have been left out.
+    func requestLeftOutResults(of row: TranscriptRow) {
+        guard let loadToolResults else { return }
+        let ids = leftOutResults(in: CollectionOfOne(row))
+        if !ids.isEmpty { loadToolResults(ids, false) }
+    }
+
+    private func leftOutResults(in rows: some Sequence<TranscriptRow>) -> [String] {
+        LeftOutResults.ids(in: rows) { rowState.isExpanded($0, default: false) }
     }
 
     /// The host is shown another agent (ADR 0016, #793): it starts over as a new one would, in the update that calls
@@ -355,6 +405,10 @@ import SwiftUI
         archivableLanding = nil
         autoLoadPaused = false
         chainedLoads = 0
+        fillLoads = 0
+        isFilling = false
+        fillPaused = false
+        searchedGeneration = 0
         checksNearTopOnLanding = false
         revealedRowID = nil
         clearHighlight()
@@ -569,6 +623,8 @@ import SwiftUI
             guard landed != nil else { return nil }
         }
         loadEarlierAnchor = nil
+        // A fill's page (#1704): the view keeps the bottom.
+        if isFilling, scroller.pin.isPinned { return nil }
         if let current {
             if let top { anchor.top = top }
             anchor.offsetFromTop = anchor.top - (current.top - current.offsetFromTop)
@@ -593,7 +649,8 @@ import SwiftUI
     /// nothing new goes back to it.
     private func earlierLanded() {
         loadEarlierIfNearTop(chained: true)
-        guard loadEarlierTask == nil, loadEarlierFromBottom else { return }
+        guard loadEarlierTask == nil else { return }
+        guard loadEarlierFromBottom else { return fillIfShort() }
         loadEarlierFromBottom = false
         scroller.follow()
         scrollToBottom(animated: false)
@@ -625,9 +682,7 @@ import SwiftUI
     /// scroll that isn't the person's, a layout or an inset, finds it near the top: the person's scroll up unpins, a
     /// press releases), while one loads, after a failure, or past `maxChainedLoads` landings in a row.
     func loadEarlierIfNearTop(chained: Bool = false) {
-        guard let loadOlder, case .loadEarlier = items.first, !scroller.pin.isPinned, loadEarlierTask == nil, !isLoadingOlder,
-              !autoLoadPaused,
-              let viewport, viewport.hasView,
+        guard canLoadByItself, !scroller.pin.isPinned, let viewport,
               viewport.visibleTop < viewport.viewportHeight * Self.autoLoadDistance else { return }
         if chained {
             guard chainedLoads < Self.maxChainedLoads else { return }
@@ -636,13 +691,52 @@ import SwiftUI
         startLoadEarlier(loadOlder)
     }
 
-    @discardableResult private func startLoadEarlier(_ loadOlder: (@MainActor @Sendable () async -> Bool)?) -> Task<Void, Never>? {
+    /// Whether row `id` stands at a real height, not a placeholder's.
+    func hasKnownHeight(rowID id: String) -> Bool {
+        guard let index = indexByID[id] else { return false }
+        if case .waiting(.none) = kind(ofItem: index) { return false }
+        return true
+    }
+
+    /// #1704: a pinned transcript shorter than its view (a long turn folds a whole window of items to a few lines) loads
+    /// older pages until it fills it, at most `maxFillLoads` since the agent was shown, and stays at the bottom. A page
+    /// that adds no height doesn't end it. Waits for the rows' real heights and the last page's rows; a failed load ends it.
+    func fillIfShort() {
+        guard fillsShortViews, !fillPaused, fillLoads < Self.maxFillLoads, scroller.pin.isPinned, loadEarlierAnchor == nil, canLoadByItself,
+              TranscriptScroller.hasContent(items), let viewport, viewport.viewportHeight > 0, width > 0,
+              rowsEnd < viewport.viewportHeight,
+              items.allSatisfy({ if case .row(let row) = $0 { hasKnownHeight(rowID: row.id) } else { true } }) else { return }
+        fillLoads += 1
+        startLoadEarlier(loadOlder, fills: true)
+    }
+
+    /// #1704: the person scrolled up with the view at the top of the rows (a wheel, a pull past the top): the older page
+    /// loads as if Load earlier were pressed, even when everything fits the view and nothing can scroll.
+    func pulledUpAtTop() {
+        guard canLoadByItself, visibleTop <= 1 else { return }
+        startLoadEarlier(loadOlder)
+    }
+
+    /// Whether a page may load with no press: there is one, none is on its way, and none failed since the last press.
+    private var canLoadByItself: Bool {
+        guard loadOlder != nil, case .loadEarlier = items.first, loadEarlierTask == nil, !isLoadingOlder, !autoLoadPaused,
+              viewport?.hasView == true else { return false }
+        return true
+    }
+
+    /// `fills`: a fill's (#1704), which leaves the view following the bottom.
+    @discardableResult private func startLoadEarlier(
+        _ loadOlder: (@MainActor @Sendable () async -> Bool)?, fills: Bool = false
+    ) -> Task<Void, Never>? {
         guard let loadOlder else { return nil }
         counters.earlierLoads += 1
-        revealedRowID = nil
-        if scroller.pin.isPinned { loadEarlierFromBottom = true }
-        scroller.release()
-        publishPin()
+        isFilling = fills
+        if !fills {
+            revealedRowID = nil
+            if scroller.pin.isPinned { loadEarlierFromBottom = true }
+            scroller.release()
+            publishPin()
+        }
         loadEarlierFinished = false
         checksNearTopOnLanding = false
         loadEarlierFirstCall = firstUnfoldedCall
@@ -658,7 +752,7 @@ import SwiftUI
             if !loaded {
                 self.loadEarlierAnchor = nil
                 self.loadEarlierFromBottom = false
-                self.autoLoadPaused = true
+                if fills { self.fillPaused = true } else { self.autoLoadPaused = true }
             } else if self.loadEarlierAnchor != nil {
                 self.loadEarlierFinished = true  // the page lands in the next update, which checks the top
                 self.checksNearTopOnLanding = true

@@ -43,11 +43,12 @@ struct TranscriptCollection: UIViewRepresentable {
             isLoadingOlder: isLoadingOlder, loadOlder: loadOlder, followRequest: followRequest, jumpRequest: jumpRequest,
             memory: memory, openTask: context.environment.openTask, taskKeys: context.environment.taskKeysByToolUse,
             openLanding: context.environment.openLanding, archiveLanded: context.environment.archiveLanded,
+            loadToolResults: context.environment.loadToolResults,
             diffOpener: context.environment.diffOpener, messageActionContext: context.environment.messageActionContext,
             linkPreviewer: context.environment.linkPreviewer, providerInfo: context.environment.providerInfo, transcriptAttachments: context.environment.transcriptAttachments,
             transcriptFiles: context.environment.transcriptFiles, transcriptLayouts: context.environment.transcriptLayouts,
             catchesUp: context.environment.transcriptCatchesUp, pendingQuestionHost: context.environment.pendingQuestionHost,
-            reveal: reveal, foldsTurns: context.environment.transcriptFoldsTurns, cutTurn: context.environment.transcriptCutTurn,
+            reveal: reveal, foldsTurns: context.environment.transcriptFoldsTurns, fillsView: context.environment.transcriptFillsView, cutTurn: context.environment.transcriptCutTurn,
             turnStartedAt: context.environment.transcriptTurnStartedAt))
     }
 
@@ -144,6 +145,8 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         var taskKeys: [String: String]
         var openLanding: ((LandingSummary) -> Void)?
         var archiveLanded: (@MainActor () -> Void)?
+        /// Fetches left-out tool results (#1704).
+        var loadToolResults: LeftOutResults.Loader?
         var diffOpener: DiffOpener?
         var messageActionContext: MessageActionContext
         var linkPreviewer: LinkPreviewer?
@@ -156,6 +159,8 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         var reveal: TranscriptReveal?
         /// Each turn's work folds under its prompt (#1508, `transcriptFoldsTurns`).
         var foldsTurns = false
+        /// Rows shorter than the view load older pages by themselves (#1704, `transcriptFillsView`).
+        var fillsView = false
         /// The turn the rows start inside (#1610, `transcriptCutTurn`).
         var cutTurn: CutTurn?
         /// When the running turn began (#1668, `transcriptTurnStartedAt`).
@@ -307,6 +312,7 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         let contextChanged = input.isLoadingOlder != isLoadingOlder || (input.retry == nil) != (retry == nil)
             || (input.openTask == nil) != (openTask == nil) || (input.openLanding == nil) != (openLanding == nil) || input.taskKeys != taskKeys
             || (input.archiveLanded == nil) != (archiveLanded == nil)
+            || (input.loadToolResults == nil) != (core.loadToolResults == nil)
             || input.diffOpener?.root != diffOpener?.root || input.providerInfo != providerInfo
             || input.transcriptAttachments !== transcriptAttachments || input.transcriptFiles !== transcriptFiles
         retry = input.retry
@@ -323,7 +329,9 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         linkPreviewer = input.linkPreviewer
         isLoadingOlder = input.isLoadingOlder
         core.loadOlder = input.loadOlder
+        core.loadToolResults = input.loadToolResults
         core.isLoadingOlder = input.isLoadingOlder
+        core.fillsShortViews = input.fillsView
         core.layoutSource = input.transcriptLayouts
         core.linksFiles = transcriptFiles != nil
         core.providerInfo = providerInfo
@@ -512,6 +520,7 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         cell.openLanding = openLanding == nil ? nil : { [weak self] landing in self?.openLanding?(landing) }
         cell.archiveLanding = landingArchive
         cell.taskKeys = taskKeys
+        cell.loadOutput = core.loadToolResults == nil ? nil : { [weak self] tool in self?.core.loadToolResults?([tool], true) }
         cell.openDiff = diffOpener == nil ? nil : { [weak self] path in self?.diffOpener?.open(path) }
         cell.pasteboard = messageActionContext.pasteboard
         cell.openLink = { [weak self] url in self?.openLink(url) }

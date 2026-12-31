@@ -23,6 +23,8 @@ extension TranscriptDrawnCell {
         case archiveLanding
         /// A diff block's Open in Diff Tab, by its index among the shown ones (#851).
         case openDiff(Int)
+        /// A step's output Retry, by its index among the shown ones (#1704).
+        case loadOutput(Int)
     }
 
     /// The loaded file images' fitted frames (cell coordinates), with their paths: what a click opens.
@@ -69,7 +71,7 @@ extension TranscriptDrawnCell {
             guard index < copyButtons.count, !copyButtons[index].isHidden else { return false }
             copyButtons[index].press()
             return true
-        case .retry, .openTask, .landing, .archiveLanding, .openDiff:
+        case .retry, .openTask, .landing, .archiveLanding, .openDiff, .loadOutput:
             // The button's own action: one implementation for a click, VoiceOver and the keyboard. Sent, never
             // `performClick` (#825): the press already highlighted it, and `performClick` waits out a second flash in a
             // nested event loop whose leftover HIToolbox block stops the main run loop's next outer run.
@@ -91,6 +93,7 @@ extension TranscriptDrawnCell {
         if let archiveButton, !archiveButton.isHidden, archiveButton.frame.contains(point) { return .archiveLanding }
         let x = Self.contentX(width: Double(bounds.width))
         if let index = openDiffButtons.firstIndex(where: { !$0.isHidden && $0.frame.contains(point) }) { return .openDiff(index) }
+        if let index = loadOutputButtons.firstIndex(where: { !$0.isHidden && $0.frame.contains(point) }) { return .loadOutput(index) }
         if let index = copyButtons.firstIndex(where: { !$0.isHidden && $0.frame.contains(point) }) { return .copy(index) }
         if let image = imageFrames.first(where: { $0.rect.contains(point) }) { return .image(image.path) }
         let point = CGPoint(x: point.x - x, y: point.y)
@@ -117,6 +120,7 @@ extension TranscriptDrawnCell {
         case .landing: landingButton
         case .archiveLanding: archiveButton
         case .openDiff(let index): openDiffButtons.indices.contains(index) ? openDiffButtons[index] : nil
+        case .loadOutput(let index): loadOutputButtons.indices.contains(index) ? loadOutputButtons[index] : nil
         default: nil
         }
     }

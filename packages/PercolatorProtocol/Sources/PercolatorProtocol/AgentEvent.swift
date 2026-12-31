@@ -329,6 +329,18 @@ public struct ToolResult: Codable, Hashable, Sendable {
     /// UTF-8 bytes of text left out of `content` by the cut (143, #868); nil = nothing cut, or an older daemon (which may
     /// still set `truncated`).
     public var omittedBytes: Int?
+    /// The result exists but this copy holds none of it (266, #1704): a window or page sent a marker, `agent.toolResults`
+    /// has the rest. Only `true` is kept.
+    public var leftOut: Bool?
+    /// Why a client that asked for this left-out result has none. In memory only, never on the wire.
+    public var loadProblem: LoadProblem?
+
+    public enum LoadProblem: Hashable, Sendable {
+        /// The request failed: ask again.
+        case failed
+        /// The daemon holds no such result (any more).
+        case gone
+    }
 
     public static let maxContentLength = 32_768
 
@@ -346,7 +358,7 @@ public struct ToolResult: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case toolUseID, content, isError, truncated, images, questionAnswers, omittedBytes
+        case toolUseID, content, isError, truncated, images, questionAnswers, omittedBytes, leftOut
     }
 
     /// `images` is tolerant: a malformed list decodes as nil, pictures over `ToolResultImage.maxBytes` or with a width or height outside 1...`maxLongEdge` are dropped and
@@ -365,6 +377,7 @@ public struct ToolResult: Codable, Hashable, Sendable {
         questionAnswers = answers.flatMap { $0.isEmpty ? nil : Array($0) }
         // Malformed or not positive = nil.
         omittedBytes = (try? container.decodeIfPresent(Int.self, forKey: .omittedBytes)).flatMap { $0.flatMap { $0 > 0 ? $0 : nil } }
+        leftOut = (try? container.decodeIfPresent(Bool.self, forKey: .leftOut)) == true ? true : nil
     }
 }
 

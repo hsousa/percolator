@@ -447,6 +447,65 @@ import Testing
         await session.stop()
     }
 
+    /// #1704: a transcript filling its view and Tasks looking for a call ask at once: one request, one answer for both.
+    @Test func aSecondLoadWaitsForThePageUnderWay() async {
+        let source = FakeAgentSource()
+        let (stream, _) = FakeAgentSource.makeStream()
+        source.enqueue(.stream(Self.window(["u3"], from: 3, hasMore: true), stream))
+        source.enqueuePage(Self.page(["u2"], from: 2, hasMore: true))
+        source.holdHistory(true)
+        let session = makeSession(source)
+        session.start()
+        await waitUntil { session.phase == .live }
+        let first = Task { await session.loadOlder() }
+        await waitUntil { source.recorded.historyBefores == [3] }
+        let second = Task { await session.loadOlder() }
+        await Task.yield()
+        source.holdHistory(false)
+        #expect(await first.value)
+        #expect(await second.value)
+        #expect(source.recorded.historyBefores == [3])
+        #expect(Self.ids(session.conversation) == ["u2", "u3"])
+        await session.stop()
+    }
+
+    /// The page's caller went away: whoever waits for it asks itself.
+    @Test func aLoadWaitingForACancelledOneAsksItself() async {
+        let source = FakeAgentSource()
+        let (stream, _) = FakeAgentSource.makeStream()
+        source.enqueue(.stream(Self.window(["u3"], from: 3, hasMore: true), stream))
+        source.enqueuePage(Self.page(["u2"], from: 2, hasMore: true))
+        source.holdHistory(true)
+        let session = makeSession(source)
+        session.start()
+        await waitUntil { session.phase == .live }
+        let first = Task { await session.loadOlder() }
+        await waitUntil { source.recorded.historyBefores == [3] }
+        let second = Task { await session.loadOlder() }
+        await Task.yield()
+        first.cancel()
+        #expect(await !first.value)
+        await waitUntil { source.recorded.historyBefores == [3, 3] }
+        source.holdHistory(false)
+        #expect(await second.value)
+        #expect(Self.ids(session.conversation) == ["u2", "u3"])
+        await session.stop()
+    }
+
+    /// The link went away under a page: the reconnect replaces the window, so there is nothing to tell the person.
+    @Test func aPageLostWithTheLinkIsNotAFailure() async {
+        let source = FakeAgentSource()
+        let (stream, _) = FakeAgentSource.makeStream()
+        source.enqueue(.stream(Self.window(["u3"], from: 3, hasMore: true), stream))
+        source.enqueuePage(failure: ClientError.connectionClosed)
+        let session = makeSession(source)
+        session.start()
+        await waitUntil { session.phase == .live }
+        #expect(await !session.loadOlder())
+        #expect(session.failure == nil && session.hasMore)
+        await session.stop()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aCancelledPageLoadIsNotAFailure() async {
         let source = FakeAgentSource()

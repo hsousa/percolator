@@ -10,6 +10,7 @@ public protocol AgentConversationSource: Sendable {
     func respond(to requestID: String, decision: PermissionDecision, agent: AgentID) async throws
     func unsubscribe(agent: AgentID) async throws
     func history(agent: AgentID, before: Int, limit: Int?) async throws -> AgentHistoryPage
+    func toolResults(agent: AgentID, ids: [String]) async throws -> AgentToolResults
     func stopTask(agent: AgentID, taskID: String) async throws
     func taskOutput(agent: AgentID, taskID: String, offset: Int?) async throws -> TaskOutput
     func queueSendNow(agent: AgentID, id: String, deliver: Bool) async throws
@@ -120,7 +121,7 @@ public final class AgentSession {
     /// a clear or an older page came in between): rebuild from the whole conversation.
     public func conversationChanges(since revision: Int) -> ConversationChanges? { journal.changes(since: revision) }
 
-    @ObservationIgnored private let provider: @MainActor () -> (any AgentConversationSource)?
+    @ObservationIgnored let provider: @MainActor () -> (any AgentConversationSource)?
     /// Checks the connection's link answers (`DaemonStore.checkLink`), run beside each intent (#989).
     @ObservationIgnored let linkCheck: @MainActor () async -> Void
     @ObservationIgnored private let flushInterval: Duration
@@ -132,6 +133,10 @@ public final class AgentSession {
     @ObservationIgnored private var flushTask: Task<Void, Never>?
     /// The conversation as of the last fold; changed only by a fold, a snapshot or a prepend, never held elsewhere for long.
     @ObservationIgnored private var state = Conversation()
+    /// Left-out results being fetched (`loadToolResults`).
+    @ObservationIgnored var resultLoads = ToolResultLoads()
+    /// `loadOlder` calls waiting for the page under way: whether it was prepended, nil when its caller was cancelled.
+    @ObservationIgnored private var olderWaiters: [CheckedContinuation<Bool?, Never>] = []
     /// Events received since the last fold, in order.
     @ObservationIgnored private var pending: [AgentEvent] = []
     /// Something arrived (or was replaced) since the last publish.
@@ -354,14 +359,25 @@ public final class AgentSession {
         return try await source.taskOutput(agent: agentID, taskID: taskID, offset: offset)
     }
 
-    /// Fetches the page just before the oldest item held and prepends it. Does nothing while a page is loading, when the
-    /// daemon has nothing older, or without a connection. A page that no longer joins the conversation (a resubscribe
+    /// Fetches the page just before the oldest item held and prepends it. While a page is loading, waits for that one and
+    /// answers as it did (#1704: a transcript filling its view and another reader ask at once); asks itself when that
+    /// one's caller went away. Does nothing when the daemon has nothing older, or without a connection. A page that no longer joins the conversation (a resubscribe
     /// replaced the window meanwhile) is dropped; the person can ask again. True only if a page was prepended.
     @discardableResult
     public func loadOlder(limit: Int? = nil) async -> Bool {
-        guard hasMore, !isLoadingOlder, let source = provider() else { return false }
+        while isLoadingOlder {
+            if let loaded = await withCheckedContinuation({ olderWaiters.append($0) }) { return loaded }
+            if Task.isCancelled { return false }
+        }
+        guard hasMore, let source = provider() else { return false }
         isLoadingOlder = true
-        defer { isLoadingOlder = false }
+        var outcome: Bool? = false
+        defer {
+            isLoadingOlder = false
+            let waiters = olderWaiters
+            olderWaiters = []
+            for waiter in waiters { waiter.resume(returning: outcome) }
+        }
         let before = state.baseIndex
         do {
             let page = try await source.history(agent: agentID, before: before, limit: limit)
@@ -374,9 +390,14 @@ public final class AgentSession {
             hasMore = page.hasMore
             failure = nil
             publish()
+            outcome = true
             return true
         } catch is CancellationError {
             // The view that asked went away (a `.task` or `onAppear` cancelled); nothing failed.
+            outcome = nil
+            return false
+        } catch let error where Self.lostConnection(error) && !(error is ProtocolError) {
+            // The reconnect's snapshot replaces the window anyway.
             return false
         } catch {
             failure = (error as? ProtocolError)?.message ?? String(describing: error)
@@ -452,7 +473,9 @@ public final class AgentSession {
                     attempt = 0
                     // The snapshot holds whatever was still pending from the previous stream.
                     pending = []
+                    let known = state.toolResults
                     state = snapshot.conversation
+                    keepLoadedResults(known)
                     journal.noteReset()
                     requestsMayChange = true
                     needsPublish = true
@@ -581,6 +604,27 @@ public final class AgentSession {
             if Self.changesRequests(event) { requestsMayChange = true }
         }
         pending.removeAll(keepingCapacity: true)
+    }
+
+    /// The results held, as of the last fold.
+    var heldResults: [String: ToolResult] { state.toolResults }
+
+    /// Puts `results` in the conversation and publishes; their rows are the only ones to rebuild.
+    func replaceResults(_ results: [ToolResult]) {
+        guard !results.isEmpty else { return }
+        for result in results { state.toolResults[result.toolUseID] = result }
+        journal.noteResults(results.map(\.toolUseID))
+        needsPublish = true
+        flushNow()
+    }
+
+    /// A new snapshot is in `state`: results already fetched stay (`known`: what was held before it), and what was being
+    /// fetched is asked for again by the rows that show it.
+    private func keepLoadedResults(_ known: [String: ToolResult]) {
+        resultLoads.restart()
+        for (id, result) in state.toolResults where result.leftOut == true {
+            if let held = known[id], held.leftOut != true { state.toolResults[id] = held }
+        }
     }
 
     private func syncTasks() {

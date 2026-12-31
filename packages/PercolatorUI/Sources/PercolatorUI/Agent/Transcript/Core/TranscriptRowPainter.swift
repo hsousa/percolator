@@ -232,7 +232,7 @@ import Foundation
         case .languageMark(let rect, let mark):
             symbols.drawMark(mark, in: rect.offsetBy(dx: origin.x, dy: origin.y), context: context)
         case .fade, .attachments, .retry, .spinner, .bubbles, .indeterminateBar, .elapsed, .activityWords, .openInTasks, .landingDetails, .clip,
-             .copyCode, .openDiff, .toolTip:
+             .copyCode, .openDiff, .loadOutput, .toolTip:
             break
         }
     }

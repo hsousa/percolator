@@ -112,6 +112,7 @@ import Testing
         case .agentSubscribe: "agent.subscribe"
         case .agentUnsubscribe: "agent.unsubscribe"
         case .agentHistory: "agent.history"
+        case .agentToolResults: "agent.toolResults"
         case .historySearch: "history.search"
         case .historyRead: "history.read"
         case .agentClear: "agent.clear"
@@ -310,6 +311,7 @@ import Testing
         case .simulatorNote: "simulatorNote"
         case .browserSleepPicture: "browserSleepPicture"
         case .browserFound: "browserFound"
+        case .toolResults: "toolResults"
         case .simulators: "simulators"
         case .simulatorDevice: "simulatorDevice"
         case .simulatorScreenshot: "simulatorScreenshot"
@@ -751,6 +753,7 @@ import Testing
         263: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         264: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         265: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        266: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -852,6 +855,7 @@ import Testing
             .agentSubscribe(target),
             .agentUnsubscribe(target),
             .agentHistory(AgentHistoryParams(agentID: agent, before: 0, limit: nil)),
+            .agentToolResults(AgentToolResultsParams(agentID: agent, toolUseIDs: ["t"])),
             .historySearch(HistorySearchParams(query: "q")),
             .historyRead(HistoryReadParams()),
             .agentClear(target),
@@ -1058,6 +1062,7 @@ import Testing
             .simulatorNote(PromptNote(id: "n", text: "t", target: .unknown("k"))),
             .browserSleepPicture(BrowserSleepPicture(data: nil)),
             .browserFound(BrowserFound(count: 2, active: 1)),
+            .toolResults(AgentToolResults(results: [])),
             .simulators([SimulatorDevice(udid: "U", name: "n", runtime: "r", state: .booted, isAvailable: true)]),
             .simulatorDevice(SimulatorDevice(udid: "U", name: "n", runtime: "r", state: .shutdown, isAvailable: true, ownedBySession: true)),
             .simulatorScreenshot(SimulatorScreenshot(png: Data([1]), attachmentID: nil)),
@@ -1476,6 +1481,7 @@ import Testing
         263: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         264: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         265: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        266: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1767,6 +1773,7 @@ extension WireSurfaceTests {
         263: [64, 96, 96],
         264: [64, 96, 96],
         265: [64, 96, 96],
+        266: [64, 96, 96],
     ]
 }
 

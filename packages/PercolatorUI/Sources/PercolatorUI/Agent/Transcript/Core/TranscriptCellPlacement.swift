@@ -54,6 +54,8 @@ struct TranscriptCellPlacement: Equatable {
     var copies: [Keyed] = []
     /// Open in Diff Tab buttons with the file they open.
     var openDiffs: [Keyed] = []
+    /// Retry buttons of steps whose output couldn't be fetched, with the call (#1704).
+    var loadOutputs: [Keyed] = []
     /// Chevrons (unturned) with the expansion key each shows: the row's one toggle's, then each fold's not folded away.
     var chevrons: [Keyed] = []
 
@@ -69,6 +71,7 @@ struct TranscriptCellPlacement: Equatable {
         var archivesLanding: String?
         var taskKeys: [String: String] = [:]
         var openDiff = false
+        var loadOutput = false
     }
 
     /// `layout` drawn in `expansion` (the shown state: a collapse keeps the state before it) in a cell `width` wide.
@@ -99,6 +102,8 @@ struct TranscriptCellPlacement: Equatable {
                 placement.clipRects.append(moved(slot.rect))
             case .copyCode(let rect, let code): placement.copies.append(Keyed(rect: moved(rect), value: code))
             case .openDiff(let rect, let path): if actions.openDiff { placement.openDiffs.append(Keyed(rect: moved(rect), value: path)) }
+            case .loadOutput(let rect, let tool):
+                if actions.loadOutput { placement.loadOutputs.append(Keyed(rect: moved(rect), value: tool)) }
             case .toolTip(let rect, let text): placement.toolTips.append(Keyed(rect: moved(rect), value: text))
             default: break
             }

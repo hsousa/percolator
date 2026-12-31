@@ -1,3 +1,5 @@
+import PercolatorClient
+import PercolatorProtocol
 import XCTest
 
 /// #846: a run of tool calls is one group row: it opens to one entry line per call, an entry opens to its call's body,
@@ -11,6 +13,41 @@ final class ToolGroupUITests: PercolatorUITestCase {
     private func gone(_ element: XCUIElement) -> Bool {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
         return XCTWaiter().wait(for: [expectation], timeout: 10) == .completed
+    }
+
+    /// #1704: a conversation opens with every step but not the output of older ones: opening the group fetches it, and the
+    /// opened step shows it.
+    func testAnOlderStepsOutputLoadsWhenItsGroupOpens() async throws {
+        try installToolRunFakeClaude(overflowing: true)
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let agent = seed.sessions[0].agents[0].id
+        // The turn runs before the app connects: live output always arrives whole.
+        let (client, _) = try await daemon.connect()
+        let (_, events) = try await client.subscribe(agent: agent)
+        try await client.prompt("run them", to: agent)
+        for await streamed in events {
+            if case .turnCompleted = streamed.event { break }
+        }
+        let snapshot = try await client.subscribe(agent: agent).snapshot
+        XCTAssertEqual(snapshot.conversation.toolResults["toolu_g1"]?.leftOut, true, "the first output fits the window: nothing to test")
+        await client.close()
+
+        launchApp()
+        selectRootAgent(timeout: 20)
+        let transcript = app.scrollViews["transcript"].firstMatch
+        XCTAssertTrue(transcript.staticTexts["THE-END-MARKER"].firstMatch.waitForExistence(timeout: 30), app.debugDescription)
+        openTurnFolds(in: transcript)
+        func any(_ id: String) -> XCUIElement { transcript.descendants(matching: .any).matching(identifier: id).firstMatch }
+        let group = any("tool-group-toolu_g1")
+        XCTAssertTrue(group.waitForExistence(timeout: 10), app.debugDescription)
+        group.click()
+        let entry = any("tool-line-toolu_g1")
+        XCTAssertTrue(entry.waitForExistence(timeout: 10), app.debugDescription)
+        entry.click()
+        XCTAssertTrue(value(of: entry, is: "Expanded"))
+        let output = transcript.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH 'one-output' OR value BEGINSWITH 'one-output'")).firstMatch
+        XCTAssertTrue(output.waitForExistence(timeout: 20), app.debugDescription)
     }
 
     func testATurnFoldAndAGroupOpenToTheirStepsAndACallToItsBody() async throws {

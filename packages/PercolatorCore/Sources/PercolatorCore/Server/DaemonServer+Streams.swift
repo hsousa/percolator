@@ -68,7 +68,7 @@ extension DaemonServer {
     /// for it: cancelling this task cancels that one, and this task ends when it does. Opens `subscribed` once past its
     /// subscribe and the replaced stream's.
     static func follow(
-        _ agent: AgentID, requestID: UInt64, replacing previous: AgentStream?, subscribed: Latch,
+        _ agent: AgentID, leavingOutResults: Bool = false, requestID: UInt64, replacing previous: AgentStream?, subscribed: Latch,
         conversations: any ConversationSubscribing, on connection: any FrameTransport, stopTimeout: Duration,
         clock: any Clock<Duration> = ContinuousClock()
     ) async {
@@ -83,7 +83,7 @@ extension DaemonServer {
             }
             defer { endSignpost() }
             do {
-                subscription = try await conversations.subscribe(agent)
+                subscription = try await conversations.subscribe(agent, leavingOutResults: leavingOutResults)
             } catch {
                 await previous?.subscribed.wait()
                 subscribed.open()

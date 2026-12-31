@@ -55,6 +55,9 @@ struct ConversationJournal {
         }
     }
 
+    /// Results put in place of ones a window left out (#1704).
+    mutating func noteResults(_ ids: some Sequence<String>) { pending.toolIDs.formUnion(ids) }
+
     /// The items no longer line up with the last revision (a snapshot, an older page in front).
     mutating func noteReset() {
         pendingReset = true

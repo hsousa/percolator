@@ -6,6 +6,7 @@ import PercolatorProtocol
 /// in the app's 167-row snapshot window): per exchange a prompt, an answer with a code block, three collapsed 32,000-character
 /// tool results, an expanded Edit diff and a closing answer, four of them `/context` reports of five 40-row tables.
 /// One of three generators kept in step by hand (the UI tests can't import the package's tests): this one,
+/// (its bytes are mostly in the calls' inputs, which no row here shows)
 /// `LargeTranscript` in `apps/mac/UITests/Support/FakeClaudeSupport.swift`, and `TranscriptScrollBenchmark.contextMessage`;
 /// a change to the shape of one goes to the others.
 enum TranscriptLargeConversation {

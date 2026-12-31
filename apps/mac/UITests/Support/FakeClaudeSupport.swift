@@ -387,12 +387,19 @@ extension PercolatorUITestCase {
 
     /// A fake `claude` whose first turn runs three `Bash` calls in a row (ids `toolu_g1`...`toolu_g3`, descriptions "List
     /// one"...: one tool group, row `tool-group-toolu_g1`) and ends in `THE-END-MARKER`.
-    func installToolRunFakeClaude() throws {
+    /// `overflowing` (#1704): 32,000 characters of output each ("one-output xxx…"), then five more calls whose inputs nearly
+    /// fill the daemon's 1 MiB window, so a client connecting later gets the first call's output only when it asks.
+    func installToolRunFakeClaude(overflowing: Bool = false) throws {
         let turn = daemon.home.appending(path: "tool-run-turn.jsonl")
         var lines = [#"{"type":"system","subtype":"init","cwd":"/work/project","session_id":"bcaaf952-1190-46ac-8fc4-cd91862b53be","tools":[],"mcp_servers":[],"model":"claude-haiku-5-5","permissionMode":"auto"}"#]
-        for (number, word) in [(1, "one"), (2, "two"), (3, "three")] {
-            lines.append(#"{"type":"assistant","message":{"id":"msg_g\#(number)","role":"assistant","content":[{"type":"tool_use","id":"toolu_g\#(number)","name":"Bash","input":{"command":"echo \#(word)","description":"List \#(word)"}}]},"parent_tool_use_id":null}"#)
-            lines.append(#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_g\#(number)","content":"\#(word)","is_error":false}]},"parent_tool_use_id":null}"#)
+        // Under the daemon's caps for a tool input: 32,768 characters a string, 256 KiB in all.
+        let filler = Array(repeating: "\"\(String(repeating: "x", count: 28_000))\"", count: 7).joined(separator: ",")
+        for (index, word) in (["one", "two", "three"] + (overflowing ? ["four", "five", "six", "seven", "eight"] : [])).enumerated() {
+            let number = index + 1
+            let padding = number > 3 ? #","padding":[\#(filler)]"# : ""
+            let output = overflowing && number <= 3 ? "\(word)-output " + String(repeating: "x", count: 32_000) : word
+            lines.append(#"{"type":"assistant","message":{"id":"msg_g\#(number)","role":"assistant","content":[{"type":"tool_use","id":"toolu_g\#(number)","name":"Bash","input":{"command":"echo \#(word)","description":"List \#(word)"\#(padding)}}]},"parent_tool_use_id":null}"#)
+            lines.append(#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_g\#(number)","content":"\#(output)","is_error":false}]},"parent_tool_use_id":null}"#)
         }
         lines.append(#"{"type":"assistant","message":{"id":"msg_end","role":"assistant","content":[{"type":"text","text":"THE-END-MARKER"}]},"parent_tool_use_id":null}"#)
         lines.append(#"{"type":"result","subtype":"success","is_error":false,"result":"Done.","duration_ms":1,"total_cost_usd":0}"#)
@@ -482,8 +489,9 @@ extension PercolatorUITestCase {
 /// their tool results; there is no item cap), and the app fetches older items (`agent.history`, a page is at most 200
 /// items and 4 MiB) only when the snapshot says `hasMore`, through the transcript's `load-earlier` button. Nothing on the
 /// client caps rows, so bytes alone trigger paging. Megabytes of rendered markdown would be far too tall to scroll
-/// through in a UI test, so most of the bytes are tool results, which a collapsed tool line shows as one row: each
-/// exchange carries three results of `resultLength` characters (just under `ToolResult.maxContentLength`, 32,768, so
+/// through in a UI test, so most of the bytes sit in the tool calls' inputs, which a collapsed tool line never shows (the
+/// window leaves larger results out, so they no longer fill it, #1704): each exchange carries three calls with
+/// `inputPadding` unused characters and a result of `resultLength` (under `ToolResult.maxContentLength`, 32,768, so
 /// none is cut). The transcript is ~6.0 MB, 241 items (after the prompt that streams it). A restarted daemon serves them
 /// from its conversation store (#869): the snapshot is the newest 1 MiB, the pages older ones; the oldest exchanges,
 /// with the first marker, arrive after a couple of `load-earlier` clicks.
@@ -499,7 +507,8 @@ enum LargeTranscript {
     /// Exchanges (0-based) whose closing answer is a `/context`-style table report: one in the paged-in part, four near
     /// the bottom, where `TranscriptScrollPerfUITests` measures.
     static let contextExchanges: Set<Int> = [4, 46, 50, 54, 58]
-    static let resultLength = 32_000
+    static let resultLength = 8_000
+    static let inputPadding = 24_000
 
     private static let topics = [
         "the module layout", "the frame codec", "the session store", "error handling", "the diff watcher",
@@ -509,6 +518,7 @@ enum LargeTranscript {
     /// The transcript's lines, oldest first.
     static func lines() throws -> [String] {
         var lines: [String] = []
+        let padding = String(repeating: "x", count: inputPadding)
         for exchange in 0 ..< exchangeCount {
             let number = exchange + 1
             let topic = topics[exchange % topics.count]
@@ -517,9 +527,9 @@ enum LargeTranscript {
             let file = "/work/project/Sources/Module\(number).swift"
             lines.append(try assistant(id: "msg_\(number)_a", content: [
                 ["type": "text", "text": markdown(exchange: exchange, topic: topic)],
-                ["type": "tool_use", "id": "toolu_\(number)_read", "name": "Read", "input": ["file_path": file]],
-                ["type": "tool_use", "id": "toolu_\(number)_bash", "name": "Bash", "input": ["command": "swift build --package-path packages/Module\(number)"]],
-                ["type": "tool_use", "id": "toolu_\(number)_grep", "name": "Grep", "input": ["pattern": "func handle\(number)"]],
+                ["type": "tool_use", "id": "toolu_\(number)_read", "name": "Read", "input": ["file_path": file, "padding": padding]],
+                ["type": "tool_use", "id": "toolu_\(number)_bash", "name": "Bash", "input": ["command": "swift build --package-path packages/Module\(number)", "padding": padding]],
+                ["type": "tool_use", "id": "toolu_\(number)_grep", "name": "Grep", "input": ["pattern": "func handle\(number)", "padding": padding]],
             ]))
             lines.append(try user(id: "u-\(number)-results", content: [
                 result("toolu_\(number)_read", filler(number) { "\($0)\tlet value\($0) = try await store.load(id: \(number), index: \($0)) // keeps the cache warm" }),

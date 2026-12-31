@@ -1,0 +1,2 @@
+FIXED: Opening a session always shows a full screen of its conversation. Scrolling up loads more, even when everything fits. (#1704)
+NEW: Long conversations open further back, because the output of older steps loads when you open them. (#1704)

@@ -197,6 +197,7 @@ extension TranscriptHostCore {
         viewport?.refreshCells(IndexSet(integer: index), turning: !reduceMotion)  // drawn: other state now, height in the pass
         expansions[owner.id] = Date()
         scheduleHeightPass(for: owner.id)
+        requestLeftOutResults(of: owner)
     }
 
     /// Height changes land on the next run-loop turn, together.
@@ -582,6 +583,7 @@ extension TranscriptHostCore {
         chainedLoads = 0
         loadEarlierFromBottom = false
         loadEarlierIfNearTop()
+        if scroller.pin.userScrolling, visibleTop < -Self.pullDistance { pulledUpAtTop() }
         // The person scrolled away mid-slide: it stops where they took it.
         if !scroller.pin.isPinned { stopFollow() }
         // An animated scroll (Jump to latest) is already on its way down; following would cut it short. A slide never
@@ -604,6 +606,7 @@ extension TranscriptHostCore {
         let height = viewport.viewportHeight
         guard abs(height - lastViewportHeight) >= 0.5 else { return }
         lastViewportHeight = height
+        defer { fillIfShort() }
         guard !isAnimatingScroll, scroller.pin.isPinned else { return }
         // The person is dragging: never move the view under their finger. On iOS the bars expand as a drag up from
         // the bottom starts and shrink the view; re-pinning there bounced it back down (the bars minimized again) and

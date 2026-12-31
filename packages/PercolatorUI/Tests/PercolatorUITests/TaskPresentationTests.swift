@@ -109,6 +109,23 @@ import Testing
         #expect(TaskOutputPresentation.body(isRunning: false, output: Self.output(error: "boom"), result: nil) == .empty)
     }
 
+    /// #1704: a result the window left out is fetched, and only when it stands in for the output.
+    @Test func aLeftOutResultIsAskedForAndSaysWhyItIsMissing() {
+        var result = Self.result("x").markedLeftOut
+        #expect(TaskOutputPresentation.body(isRunning: false, output: Self.output(), result: result) == .loading)
+        #expect(TaskOutputPresentation.needsResult(isRunning: false, output: Self.output(), result: result))
+        #expect(TaskOutputPresentation.needsResult(isRunning: false, output: Self.output(error: "gone"), result: result))
+        #expect(!TaskOutputPresentation.needsResult(isRunning: true, output: Self.output(), result: result))
+        #expect(!TaskOutputPresentation.needsResult(isRunning: false, output: Self.output("built"), result: result))
+        #expect(!TaskOutputPresentation.needsResult(isRunning: false, output: Self.output(loaded: false), result: result))
+        #expect(!TaskOutputPresentation.needsResult(isRunning: false, output: Self.output(), result: Self.result("x")))
+        result.loadProblem = .failed
+        #expect(TaskOutputPresentation.body(isRunning: false, output: Self.output(), result: result) == .resultFailed)
+        #expect(!TaskOutputPresentation.needsResult(isRunning: false, output: Self.output(), result: result))
+        result.loadProblem = .gone
+        #expect(TaskOutputPresentation.body(isRunning: false, output: Self.output(), result: result) == .resultGone)
+    }
+
     @Test func aRunningCommandWithNothingWrittenYetWaits() {
         // Running foreground call: no file, no result yet. A running background call's result only says it went to the background.
         #expect(TaskOutputPresentation.body(isRunning: true, output: Self.output(), result: nil) == .waiting)

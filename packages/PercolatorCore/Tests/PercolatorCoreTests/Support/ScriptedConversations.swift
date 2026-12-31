@@ -15,6 +15,8 @@ actor ScriptedConversations: ConversationSubscribing {
     private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
     private var callWaiters: [CheckedContinuation<Void, Never>] = []
     private(set) var calls = 0
+    /// What each subscribe asked for: markers for larger tool results or not.
+    private(set) var leftOutResults: [Bool] = []
 
     func enqueue(_ answer: Answer) { answers.append(answer) }
     func hold() { held = true }
@@ -43,8 +45,11 @@ actor ScriptedConversations: ConversationSubscribing {
         }
     }
 
-    func subscribe(_ agent: AgentID) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>) {
+    func subscribe(
+        _ agent: AgentID, leavingOutResults: Bool
+    ) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>) {
         calls += 1
+        leftOutResults.append(leavingOutResults)
         callWaiters.forEach { $0.resume() }
         callWaiters = []
         if held { await withCheckedContinuation { releaseWaiters.append($0) } }

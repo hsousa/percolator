@@ -22,6 +22,7 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
         var calls: [String] = []
         var historyBefores: [Int] = []
         var historyLimits: [Int?] = []
+        var resultIDs: [[String]] = []
         var stops: [String] = []
         var outputOffsets: [Int?] = []
         /// `sendNow:<id>`, `deliver:<id>`, `cancel:<id>`, `take:<id>` in call order.
@@ -36,6 +37,8 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
     private let holdResponds = Mutex(false)
     private let pages = Mutex<[Result<AgentHistoryPage, any Error>]>([])
     private let holdHistory = Mutex(false)
+    private let results = Mutex<[Result<AgentToolResults, any Error>]>([])
+    private let holdResults = Mutex(false)
     private let outputs = Mutex<[Result<TaskOutput, any Error>]>([])
     private let stopError = Mutex<(any Error)?>(nil)
     private let holdStops = Mutex(false)
@@ -65,6 +68,10 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
     func enqueuePage(failure error: any Error) { pages.withLock { $0.append(.failure(error)) } }
     /// While true, `history` doesn't return (to test a page load in flight); cancelling the caller throws `CancellationError`.
     func holdHistory(_ hold: Bool) { holdHistory.withLock { $0 = hold } }
+
+    func enqueueResults(_ answer: Result<AgentToolResults, any Error>) { results.withLock { $0.append(answer) } }
+    /// While true, `toolResults` doesn't return (to test a fetch in flight).
+    func holdResults(_ hold: Bool) { holdResults.withLock { $0 = hold } }
 
     func enqueueOutput(_ output: TaskOutput) { outputs.withLock { $0.append(.success(output)) } }
     func failStops(with error: (any Error)?) { stopError.withLock { $0 = error } }
@@ -152,6 +159,13 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
         state.withLock { $0.historyBefores.append(before); $0.historyLimits.append(limit) }
         while holdHistory.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(1)) }
         guard let next = pages.withLock({ $0.isEmpty ? nil : $0.removeFirst() }) else { throw ClientError.unexpectedResponse }
+        return try next.get()
+    }
+
+    func toolResults(agent: AgentID, ids: [String]) async throws -> AgentToolResults {
+        state.withLock { $0.resultIDs.append(ids) }
+        while holdResults.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(1)) }
+        guard let next = results.withLock({ $0.isEmpty ? nil : $0.removeFirst() }) else { throw ClientError.unexpectedResponse }
         return try next.get()
     }
 

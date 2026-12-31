@@ -300,7 +300,7 @@ public struct RequestHandler: RequestHandling {
             case .personApprovalAnswer:
                 // Answered by the person gate (`PersonConnections.admit`); without one nothing raises approvals.
                 return .failure(ProtocolError(code: .notFound, message: "No such approval"))
-            case .agentPrompt, .agentInterrupt, .agentRespond, .agentHistory, .historySearch, .historyRead, .agentClear,
+            case .agentPrompt, .agentInterrupt, .agentRespond, .agentHistory, .agentToolResults, .historySearch, .historyRead, .agentClear,
                 .agentCreate, .agentClose, .agentReopen, .agentRename, .agentSetProvider, .agentSetSettings, .agentCompact, .taskOutput, .taskStop:
                 return try await handleAgent(request, tool: tool)
             case .agentSubscribe, .agentUnsubscribe, .terminalSubscribe, .terminalUnsubscribe, .diffSubscribe, .diffUnsubscribe, .filesSubscribe,
@@ -439,7 +439,10 @@ public struct RequestHandler: RequestHandling {
             try await agents.respond(to: params.requestID, from: params.agentID, with: params.decision)
             return .accepted
         case .agentHistory(let params):
-            return .history(try await agents.history(params.agentID, before: params.before, limit: params.limit))
+            return .history(try await agents.history(params.agentID, before: params.before, limit: params.limit,
+                                                      leavingOutResults: params.leavesOutResults))
+        case .agentToolResults(let params):
+            return .toolResults(try await agents.toolResults(params))
         case .historySearch(let params):
             return .historySearch(await named(try await agents.searchHistory(params)))
         case .historyRead(let params):

@@ -440,9 +440,14 @@ public enum ProtocolVersion {
     /// 265: tables in panels (#1567): node kind `table` (`PanelTable`; an older client draws its unknown placeholder),
     ///      `PanelRow.cells`, `PanelTab.tables` (persisted, malformed entries dropped), both optional, and `panel.setColumns`
     ///      (`PanelSetColumnsParams`) -> `accepted`, person only
-    public static let current = 265
+    /// 266: tool results on demand (#1704): `ToolResult.leftOut` (optional, only true kept) marks a larger result a snapshot or
+    ///      history page left out, sent only to peers that know it; `agent.toolResults` (`AgentToolResultsParams`) ->
+    ///      `toolResults` (`AgentToolResults`)
+    public static let current = 266
     /// The first version whose panel tabs keep a table's columns.
     public static let panelTables = 265
+    /// The first version whose clients take left-out tool results and ask for them (#1704).
+    public static let toolResultsOnDemand = 266
     /// The first version whose browser tabs can be held.
     public static let browserHold = 261
     /// The first version whose panel details show remote images (#1663).

@@ -263,7 +263,7 @@ public struct ToolRow: Equatable, Identifiable, Sendable {
     /// The result only repeats the denial's detail (#834: Claude sends both a `permission_denied` and an error result with
     /// the same text): the expanded body shows the reason once, dropping the result's text. A different result still shows.
     var resultRepeatsDenial: Bool {
-        guard let denial, let result, let newline = denial.text.firstIndex(of: "\n") else { return false }
+        guard let denial, let result, result.leftOut != true, let newline = denial.text.firstIndex(of: "\n") else { return false }
         let detail = denial.text[denial.text.index(after: newline)...].trimmingCharacters(in: .whitespacesAndNewlines)
         let content = result.content.trimmingCharacters(in: .whitespacesAndNewlines)
         return !detail.isEmpty && (content == detail || detail.contains(content))

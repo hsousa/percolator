@@ -155,6 +155,8 @@ public enum Request: Sendable, Equatable {
     case agentSubscribe(AgentTarget)
     case agentUnsubscribe(AgentTarget)
     case agentHistory(AgentHistoryParams)
+    /// `agent.toolResults`: results a snapshot or page left out: `.toolResults`.
+    case agentToolResults(AgentToolResultsParams)
     /// Full-text search over the stored conversations (#870).
     case historySearch(HistorySearchParams)
     /// A page of one stored conversation as text excerpts (#1150, ADR 0037). Added in 164.
@@ -544,6 +546,7 @@ public enum Request: Sendable, Equatable {
         case .agentSubscribe: "agent.subscribe"
         case .agentUnsubscribe: "agent.unsubscribe"
         case .agentHistory: "agent.history"
+        case .agentToolResults: "agent.toolResults"
         case .historySearch: "history.search"
         case .historyRead: "history.read"
         case .agentClear: "agent.clear"
@@ -799,6 +802,7 @@ public enum Request: Sendable, Equatable {
         case .agentSubscribe(let params): try container.encode(params, forKey: key)
         case .agentUnsubscribe(let params): try container.encode(params, forKey: key)
         case .agentHistory(let params): try container.encode(params, forKey: key)
+        case .agentToolResults(let params): try container.encode(params, forKey: key)
         case .historySearch(let params): try container.encode(params, forKey: key)
         case .historyRead(let params): try container.encode(params, forKey: key)
         case .vmImageDelete(let params): try container.encode(params, forKey: key)
@@ -1031,6 +1035,7 @@ public enum Request: Sendable, Equatable {
         case "agent.subscribe": .agentSubscribe(try container.decode(AgentTarget.self, forKey: key))
         case "agent.unsubscribe": .agentUnsubscribe(try container.decode(AgentTarget.self, forKey: key))
         case "agent.history": .agentHistory(try container.decode(AgentHistoryParams.self, forKey: key))
+        case "agent.toolResults": .agentToolResults(try container.decode(AgentToolResultsParams.self, forKey: key))
         case "history.search": .historySearch(try container.decode(HistorySearchParams.self, forKey: key))
         case "history.read": .historyRead(try container.decode(HistoryReadParams.self, forKey: key))
         case "agent.clear": .agentClear(try container.decode(AgentTarget.self, forKey: key))
@@ -1252,6 +1257,8 @@ public enum Response: Sendable, Equatable {
     case simulatorNote(PromptNote)
     case browserSleepPicture(BrowserSleepPicture)
     case browserFound(BrowserFound)
+    /// Added in 266 (#1704).
+    case toolResults(AgentToolResults)
     /// `simulator.list`'s answer. Added in 60 (#24).
     case simulators([SimulatorDevice])
     /// `simulator.ensure`'s answer. Added in 145 (#1017).
@@ -1413,6 +1420,7 @@ public enum Response: Sendable, Equatable {
         case .simulatorNote(let value): try put("simulatorNote", value)
         case .browserSleepPicture(let value): try put("browserSleepPicture", value)
         case .browserFound(let value): try put("browserFound", value)
+        case .toolResults(let value): try put("toolResults", value)
         case .simulators(let value): try put("simulators", value)
         case .simulatorDevice(let value): try put("simulatorDevice", value)
         case .simulatorScreenshot(let value): try put("simulatorScreenshot", value)
@@ -1521,6 +1529,7 @@ public enum Response: Sendable, Equatable {
         case "simulatorNote": .simulatorNote(try container.decode(PromptNote.self, forKey: key))
         case "browserSleepPicture": .browserSleepPicture(try container.decode(BrowserSleepPicture.self, forKey: key))
         case "browserFound": .browserFound(try container.decode(BrowserFound.self, forKey: key))
+        case "toolResults": .toolResults(try container.decode(AgentToolResults.self, forKey: key))
         case "simulators": .simulators(try container.decode([SimulatorDevice].self, forKey: key))
         case "simulatorDevice": .simulatorDevice(try container.decode(SimulatorDevice.self, forKey: key))
         case "simulatorScreenshot": .simulatorScreenshot(try container.decode(SimulatorScreenshot.self, forKey: key))

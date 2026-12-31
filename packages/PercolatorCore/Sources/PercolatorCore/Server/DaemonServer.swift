@@ -6,7 +6,8 @@ import Synchronization
 
 /// Supplies agent conversation streams for `agent.subscribe`.
 public protocol ConversationSubscribing: Sendable {
-    func subscribe(_ agent: AgentID) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>)
+    /// `leavingOutResults`: the peer takes markers for larger tool results (`ToolResult.leftOut`, #1704).
+    func subscribe(_ agent: AgentID, leavingOutResults: Bool) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>)
 }
 
 /// Maps an agent, a terminal or a browser tab to the session it belongs to, for the topic gate of remote connections.
@@ -845,9 +846,10 @@ public final class DaemonServer: @unchecked Sendable {
                         let previous = streams[target.agentID]
                         let subscribed = Latch()
                         agentSessions[target.agentID] = owner
+                        let leavesOutResults = peerVersion >= ProtocolVersion.toolResultsOnDemand
                         streams[target.agentID] = AgentStream(task: Task {
                             await follow(
-                                target.agentID, requestID: id, replacing: previous, subscribed: subscribed,
+                                target.agentID, leavingOutResults: leavesOutResults, requestID: id, replacing: previous, subscribed: subscribed,
                                 conversations: conversations, on: connection, stopTimeout: streamStopTimeout, clock: clock
                             )
                         }, subscribed: subscribed)

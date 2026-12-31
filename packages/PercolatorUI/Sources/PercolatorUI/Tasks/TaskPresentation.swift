@@ -56,6 +56,8 @@ public enum TaskOutputPresentation {
         /// The Bash call's tool result from the transcript: a foreground call has no output file, and a background one's
         /// may be gone (macOS clears `/tmp` on reboot; the task log outlives it).
         case result(String)
+        /// That result was left out of the window (#1704) and couldn't be fetched, or is no longer stored.
+        case resultFailed, resultGone
         /// Running, nothing written yet.
         case waiting
         /// Ended with nothing to show.
@@ -68,8 +70,20 @@ public enum TaskOutputPresentation {
         if !output.text.isEmpty { return .output(output.text) }
         guard output.isLoaded || output.error != nil else { return .loading }
         if isRunning { return .waiting }
+        if let result, result.leftOut == true {
+            return switch result.loadProblem {
+            case nil: .loading
+            case .failed: .resultFailed
+            case .gone: .resultGone
+            }
+        }
         if let result, !result.content.allSatisfy(\.isWhitespace) { return .result(result.content) }
         return .empty
+    }
+
+    /// `body` waits for a left-out result nobody asked for yet or that is on its way.
+    public static func needsResult(isRunning: Bool, output: TasksModel.Output, result: ToolResult?) -> Bool {
+        !isRunning && output.text.isEmpty && (output.isLoaded || output.error != nil) && result?.leftOut == true && result?.loadProblem == nil
     }
 
     /// A running command polls again by itself; once it ended, a failed read waits for the person.

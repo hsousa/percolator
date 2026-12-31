@@ -76,6 +76,7 @@ struct TaskDetailView: View {
                 rows: rows, isTurnActive: task.isRunning, retry: nil, hasMore: session.hasMore, isLoadingOlder: session.isLoadingOlder,
                 loadOlder: { [session] in await session.loadOlder() }, state: transcriptRequests
             )
+            .environment(\.loadToolResults) { [session] ids, retrying in session.loadToolResults(ids, retrying: retrying) }
         case .waiting(let prompt):
             noTranscript(prompt: prompt, waiting: true)
         case .empty(let prompt):
@@ -113,6 +114,11 @@ struct TaskDetailView: View {
         task.toolUseID.flatMap { session.conversation.toolResults[$0] }
     }
 
+    private func loadResult(retrying: Bool = false) {
+        guard let id = task.toolUseID else { return }
+        session.loadToolResults([id], retrying: retrying)
+    }
+
     /// A running task's calls run, whatever the session's turn does; a finished one's without a result are abandoned.
     static func transcriptActivity(_ task: AgentTask) -> AgentActivity { AgentActivity(isTurnActive: task.isRunning) }
 
@@ -137,6 +143,17 @@ struct TaskDetailView: View {
             switch TaskOutputPresentation.body(isRunning: task.isRunning, output: output, result: toolResult) {
             case .loading:
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .resultFailed:
+                ContentUnavailableView {
+                    Text("Couldn't load the output.", bundle: .module)
+                } actions: {
+                    Button { loadResult(retrying: true) } label: { Text("Retry", bundle: .module) }
+                        .accessibilityIdentifier("task-result-retry")
+                }
+                .emptyStateFill()
+            case .resultGone:
+                ContentUnavailableView { Text("This output is no longer stored.", bundle: .module) }
+                    .emptyStateFill()
             case .output(let text), .result(let text):
                 ScrollView {
                     Text(verbatim: text)
@@ -159,6 +176,10 @@ struct TaskDetailView: View {
             }
         }
         .padding(Spacing.l)
+        // The result stands in for a missing output file: fetched when the window left it out (#1704).
+        .onChange(of: TaskOutputPresentation.needsResult(isRunning: task.isRunning, output: output, result: toolResult), initial: true) { _, needs in
+            if needs { loadResult() }
+        }
         // Polls while the command runs and once more after it ended; restarts when the task or its running state changes.
         .task(id: "\(task.key)|\(task.isRunning)|\(retries)") {
             await model.pollOutput(of: task.key, tasks: { session.tasks }, fetch: { id, offset in try await session.taskOutput(id, offset: offset) })

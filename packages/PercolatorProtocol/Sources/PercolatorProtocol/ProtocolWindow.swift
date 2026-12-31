@@ -116,6 +116,7 @@ public struct ProtocolFeature: Hashable, Sendable {
         ProtocolFeature(method: "panel.setImageHost", since: ProtocolVersion.panelImages),
         ProtocolFeature(method: "browser.setHeld", since: ProtocolVersion.browserHold),
         ProtocolFeature(method: "panel.setColumns", since: ProtocolVersion.panelTables),
+        ProtocolFeature(method: "agent.toolResults", since: ProtocolVersion.toolResultsOnDemand),
     ]
 
     /// Whether a peer speaking `peerVersion` knows `method`: true for any method without an entry in `table`.

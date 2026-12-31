@@ -240,6 +240,11 @@ import PercolatorProtocol
         await #expect(throws: ProtocolError(code: .notFound, message: "No such agent")) {
             _ = try await client.history(agent: Self.beta, before: 1)
         }
+        let answer = try await client.toolResults(agent: Self.alpha, ids: ["t", "u"])
+        #expect(answer.results.map(\.content) == ["whole"] && answer.remaining == ["u"])
+        await #expect(throws: ProtocolError(code: .notFound, message: "No such agent")) {
+            _ = try await client.toolResults(agent: Self.beta, ids: ["t"])
+        }
     }
 }
 
@@ -324,6 +329,10 @@ final class StreamingServer: @unchecked Sendable {
                         try await framed.send(Envelope.stream(AgentStreamEvent(agentID: alpha, seq: 2, event: text)).frame())
                         try await framed.send(Envelope.stream(AgentStreamEvent(agentID: beta, seq: 9, event: text)).frame())
                         try await framed.send(Envelope.stream(AgentStreamEvent(agentID: alpha, seq: 3, event: text)).frame())
+                    case .agentToolResults(let params) where params.agentID == alpha:
+                        let result = ToolResult(toolUseID: params.toolUseIDs[0], content: "whole", isError: false, truncated: false)
+                        let answer = AgentToolResults(results: [result], remaining: Array(params.toolUseIDs.dropFirst()))
+                        try await framed.send(Envelope.response(id: id, .toolResults(answer)).frame())
                     case .agentHistory(let params) where params.agentID == alpha:
                         let start = max(0, params.before - (params.limit ?? 2))
                         let items = (start ..< params.before).map { ConversationItem.user(UserMessage(id: "u\($0)", text: "old", parentToolUseID: nil)) }

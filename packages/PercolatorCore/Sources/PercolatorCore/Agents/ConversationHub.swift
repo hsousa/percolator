@@ -96,7 +96,10 @@ final class ConversationHub: Sendable {
         fileprivate let context: ConversationWindow.Context
         fileprivate let cut: WindowCut
 
-        func snapshot() -> ConversationSnapshot {
+        /// `leavingOutResults`: for a peer that takes markers for larger tool results (#1704).
+        func snapshot(leavingOutResults: Bool = false) -> ConversationSnapshot {
+            var context = context
+            context.leavesOutResults = leavingOutResults
             let window = cut(conversation, context)
             return ConversationSnapshot(agentID: agentID, conversation: window.conversation, seq: seq, hasMore: window.hasMore)
         }
@@ -113,8 +116,10 @@ final class ConversationHub: Sendable {
         let older: Older?
         fileprivate let cut: PageCut
 
-        func page() -> AgentHistoryPage {
-            cut(conversation, agentID, before, limit, context)
+        func page(leavingOutResults: Bool = false) -> AgentHistoryPage {
+            var context = context
+            context.leavesOutResults = leavingOutResults
+            return cut(conversation, agentID, before, limit, context)
         }
     }
 

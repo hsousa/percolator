@@ -36,7 +36,7 @@ enum TranscriptGallery {
         "card.landing.landed", "card.landing.returned", "card.landing.after",
         "card.todos", "card.todos.live", "card.todos.done",
         "request.approval", "request.question", "request.spawn", "request.mergeQueue",
-        "content.code", "content.table", "content.diff", "content.output", "content.raw", "content.imagePlaceholder",
+        "content.code", "content.table", "content.diff", "content.output", "content.output.loading", "content.output.failed", "content.output.gone", "content.raw", "content.imagePlaceholder",
         "content.gallery", "content.gallery.single", "content.gallery.generating",
     ]
 
@@ -123,7 +123,11 @@ enum TranscriptGallery {
         if ["Edit", "Write", "MultiEdit"].contains(tool.name) { keys.insert("content.diff") }
         if tool.result != nil, !ToolSummary.isSubagent(tool.name), QuestionRecord.make(for: tool) == nil,
            UnifiedDiff.blocks(for: tool).isEmpty, !tool.resultRepeatsDenial {
-            keys.insert("content.output")
+            switch tool.result?.loadProblem {
+            case .failed: keys.insert("content.output.failed")
+            case .gone: keys.insert("content.output.gone")
+            case nil: keys.insert(tool.result?.leftOut == true ? "content.output.loading" : "content.output")
+            }
         }
         if ToolLayout.showsGeneratedImage(tool), tool.result == nil { keys.insert("content.imagePlaceholder") }
         if !tool.children.isEmpty { keys.insert("card.subagent") }
@@ -158,6 +162,12 @@ enum TranscriptGallery {
             Entry(name: "client: answered approval", rows: DecisionMarkInsertion.rows(
                 sample("every settled row"), marks: ["a": .allowed]
             )),
+            // #1704: steps whose output the window left out, being fetched, failed and gone.
+            Entry(name: "client: output left out", rows: [ToolResult.LoadProblem?.none, .failed, .gone].enumerated().map { index, problem in
+                var result = ToolResult(toolUseID: "left-out-\(index)", content: "", isError: false, truncated: false).markedLeftOut
+                result.loadProblem = problem
+                return .tool(ToolRow(id: result.toolUseID, name: "Bash", input: .object(["command": .string("swift test")]), result: result, children: []))
+            }),
             Entry(name: "client: slot job", rows: sample("live: running tools").map { row in
                 ToolJobRules.apply(ToolJob(line: "swift test · 3 of 12 suites", status: nil, isWaiting: false), toolID: "b", to: row)
             }),

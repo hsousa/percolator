@@ -17,8 +17,10 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         return lines.joined(separator: "\n") + "\n"
     }
 
-    func testALongSessionLoadsEarlierPagesAfterOnePress() async throws {
-        try installFakeClaude(turn: try Self.longTurn())
+    /// #1704: the newest window (one ~1 MB thought, folded) doesn't fill the view, so older pages (each cut to the budget)
+    /// load by themselves, no scroll and no click, until the daemon has nothing older.
+    func testALongSessionFillsTheViewByItself() async throws {
+        try installFakeClaude(turn: try Self.longTurn(bulk: 4))
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         let agent = seed.sessions[0].agents[0].id
         // The turn runs before the app connects, so the app's subscribe gets a snapshot cut to the daemon's budget.
@@ -33,19 +35,12 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         launchApp()
         selectRootAgent(timeout: 20)
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
-        let loadEarlier = element("load-earlier")
-        XCTAssertTrue(loadEarlier.waitForExistence(timeout: 20))
-        // #1610: the snapshot starts inside the turn, past its prompt; the prompt and its fold show before any page loads.
+        // #1610: the snapshot starts inside the turn, past its prompt; the prompt shows before any page loads.
         XCTAssertTrue(app.staticTexts["hello"].waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(element("load-earlier").waitForNonExistence(timeout: 60), app.debugDescription)
+        // With the whole turn in, its fold hides nothing (below) and goes.
         let fold = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'turn-fold-'")).firstMatch
-        XCTAssertTrue(fold.waitForExistence(timeout: 20), app.debugDescription)
-        // The newest window (one ~1 MB thought, folded) fits the view: nothing to scroll, so Load earlier is pressed once.
-        // #1531: each page landing with the view still at the top loads the next by itself (each cut to the budget), no
-        // further click, until the daemon has nothing older (the button goes away).
-        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: loadEarlier)
-        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 20), .completed)
-        loadEarlier.click()
-        XCTAssertTrue(loadEarlier.waitForNonExistence(timeout: 60))
+        XCTAssertTrue(fold.waitForNonExistence(timeout: 20), app.debugDescription)
         // Whole, this turn hides nothing but thoughts without a call, which have no row: no fold, its prompt and answer.
         XCTAssertTrue(app.staticTexts["hello"].exists && app.staticTexts["Hello from Claude."].exists, app.debugDescription)
     }

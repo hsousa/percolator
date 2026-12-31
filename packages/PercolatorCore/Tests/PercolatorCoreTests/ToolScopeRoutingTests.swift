@@ -511,6 +511,7 @@ import PercolatorProtocol
             .agentSubscribe(target),
             .agentUnsubscribe(target),
             .agentHistory(AgentHistoryParams(agentID: agent, before: 0, limit: nil)),
+            .agentToolResults(AgentToolResultsParams(agentID: agent, toolUseIDs: ["t"])),
             // Allowed over this host (`ToolHistoryAccessTests`, ADR 0037): another host's ids are denied.
             .historySearch(HistorySearchParams(query: "needle", sessionID: SessionID(host: HostID(rawValue: "away"), local: "s"))),
             .historyRead(HistoryReadParams(agentID: AgentID(host: HostID(rawValue: "away"), local: "a"))),
@@ -702,7 +703,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 248
+    static let kindCount = 249
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -810,6 +811,7 @@ import PercolatorProtocol
         case .agentSubscribe: 27
         case .agentUnsubscribe: 28
         case .agentHistory: 29
+        case .agentToolResults: 248
         case .agentClear: 30
         case .agentCreate: 208
         case .agentClose: 209

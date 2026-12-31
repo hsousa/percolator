@@ -48,6 +48,10 @@ final class TranscriptDrawnCell: NSView {
     var openDiff: ((String) -> Void)? {
         didSet { placeSubviews() }
     }
+    /// Fetches a call's left-out output again (#1704); nil: no Retry on such a step.
+    var loadOutput: ((String) -> Void)? {
+        didSet { placeSubviews() }
+    }
     /// Task keys by tool call (`TranscriptTable.Input.taskKeys`).
     var taskKeys: [String: String] = [:] {
         didSet { if taskKeys != oldValue { placeSubviews() } }
@@ -344,11 +348,13 @@ final class TranscriptDrawnCell: NSView {
         let placement = rowLayout.map {
             TranscriptCellPlacement.make($0, expansion: shownExpansion, width: Double(bounds.width), actions: .init(
                 retry: retry != nil, openTask: openTask != nil, openLanding: openLanding != nil,
-                archivesLanding: archiveLanding?.row, taskKeys: taskKeys, openDiff: openDiff != nil))
+                archivesLanding: archiveLanding?.row, taskKeys: taskKeys, openDiff: openDiff != nil,
+                loadOutput: loadOutput != nil))
         } ?? TranscriptCellPlacement()
         let spinnerRects = placement.spinners, barRects = placement.bars
         placeToolTips(placement.toolTips.map { ($0.rect, $0.value) })
         placeOpenDiffs(placement.openDiffs.map { ($0.rect, $0.value) })
+        placeLoadOutputs(placement.loadOutputs)
         placeOpenTask(placement.openTask.map { ($0.rect, $0.value) })
         placeLanding(placement.landing)
         placeArchive(placement.archive)
@@ -532,6 +538,33 @@ final class TranscriptDrawnCell: NSView {
     @objc private func openDiffPressed(_ sender: NSButton) {
         guard openDiffPaths.indices.contains(sender.tag) else { return }
         openDiff?(openDiffPaths[sender.tag])
+    }
+
+    /// The calls each shown output Retry fetches again, by index.
+    private(set) var loadOutputButtons: [TranscriptCellButton] = []
+    private var loadOutputTools: [String] = []
+
+    private func placeLoadOutputs(_ loads: [TranscriptCellPlacement.Keyed]) {
+        while loadOutputButtons.count < loads.count {
+            let button = TranscriptCellButton(title: String(localized: "Retry", bundle: .module), target: self,
+                                              action: #selector(loadOutputPressed(_:)))
+            button.controlSize = .small
+            button.setAccessibilityIdentifier("tool-output-retry")
+            addSubview(button)
+            loadOutputButtons.append(button)
+        }
+        loadOutputTools = loads.map(\.value)
+        for (index, button) in loadOutputButtons.enumerated() {
+            button.isHidden = index >= loads.count
+            guard index < loads.count else { continue }
+            button.tag = index
+            button.frame = loads[index].rect
+        }
+    }
+
+    @objc private func loadOutputPressed(_ sender: NSButton) {
+        guard loadOutputTools.indices.contains(sender.tag) else { return }
+        loadOutput?(loadOutputTools[sender.tag])
     }
 
     @objc private func retryPressed() { retry?() }

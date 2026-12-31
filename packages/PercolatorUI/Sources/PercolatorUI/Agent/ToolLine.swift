@@ -157,7 +157,9 @@ struct ToolBody: View {
             InlineDiffView(lines: diff, language: Languages.canonical(ToolFile.fileExtension(of: tool)))
         } else if let result = tool.result {
             if showsPictures { ToolPictures(tool: tool, result: result) }
-            if !tool.resultRepeatsDenial {
+            if result.leftOut == true {
+                LeftOutOutputNote(toolID: tool.id, result: result)
+            } else if !tool.resultRepeatsDenial {
                 ScrollView(.vertical) {
                     Text(verbatim: result.content.trimmingBlankLines).font(TranscriptType.code).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)

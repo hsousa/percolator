@@ -21,7 +21,7 @@ enum ToolKind: Equatable, Sendable {
         case "applypatch": self = .applyPatch
         case "filechange": self = .fileChange
         case "imageview": self = .imageView
-        case "imagegeneration": self = .imageGeneration
+        case _ where ToolUse.generatesImage(name: name): self = .imageGeneration
         default: return nil
         }
     }

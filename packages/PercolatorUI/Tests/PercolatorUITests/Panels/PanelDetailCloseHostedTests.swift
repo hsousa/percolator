@@ -113,10 +113,10 @@ import Testing
         }
 
         /// A click on a native view at `point`, from the content's bottom leading corner.
-        func click(_ point: NSPoint) async throws {
+        func click(_ point: NSPoint, modifiers: NSEvent.ModifierFlags = []) async throws {
             func event(_ type: NSEvent.EventType, after: TimeInterval) throws -> NSEvent {
                 try #require(NSEvent.mouseEvent(
-                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime + after,
+                    with: type, location: point, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime + after,
                     windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
             }
             sendTrackedClick(down: try event(.leftMouseDown, after: 0), up: try event(.leftMouseUp, after: 0.05), to: window)
@@ -441,6 +441,32 @@ import Testing
             #expect(stand.model.selection == kept)
             await stand.close()
         }
+    }
+
+    /// #1693: a ⌘-click after closing adds a row; on the closed row itself it still takes it out. The plain click that opens
+    /// the detail again needs the app UI test (`PanelTabUITests`): a window of an inactive app keeps it from the rows.
+    @Test func aCommandClickAfterClosingStillChangesTheSelection() async throws {
+        let list = Self.list(Self.detail).replacingOccurrences(of: #""single""#, with: #""multi""#)
+        let stand = try await Stand(list, width: 500, reduceMotion: true)
+        let table = try #require(stand.views(NSTableView.self).first)
+        let alone = stand.views(NSScrollView.self).count
+        func shows() -> Bool { stand.views(NSScrollView.self).count > alone }
+        for (offset, selection) in [(1, Set(["a", "b"])), (0, [])] {
+            stand.model.select(["a"])
+            #expect(await waitUntil { shows() })
+            await runMainLoop(for: 0.3)
+            let row = table.selectedRow
+            try #require(row >= 0)
+            stand.window.makeFirstResponder(table)
+            try await stand.escape()
+            #expect(await waitUntil { !shows() })
+            #expect(stand.model.selection == ["a"])
+            let rect = table.convert(table.rect(ofRow: row + offset), to: nil)
+            try await stand.click(NSPoint(x: rect.midX, y: rect.midY), modifiers: .command)
+            #expect(stand.model.selection == selection)
+            #expect(!shows())
+        }
+        await stand.close()
     }
 
     @Observable @MainActor final class Shows { var list = true }

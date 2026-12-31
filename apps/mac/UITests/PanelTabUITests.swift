@@ -923,6 +923,54 @@ final class PanelTabUITests: PercolatorUITestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 5), "the list didn't come back")
     }
 
+    /// #1693: the row of a closed detail stays selected in a multi-selection list; a click on it opens the detail again, one
+    /// on its check doesn't, a ⌘-click adds a row.
+    func testAClickOnTheRowOfAClosedDetailOpensItAgain() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        _ = try installPanel(tree: #"""
+            {"panelAPI":1,"body":{"kind":"list","selection":"multi","sections":[{"id":"s","rows":[
+              {"id":"r1","title":"First","detail":{"kind":"detail","title":"First","text":"Steps"}},
+              {"id":"r2","title":"Second"},
+              {"id":"r3","title":"Third","check":{"value":false,"action":{"verb":"callback","id":"check"}},
+               "detail":{"kind":"detail","title":"Third","text":"Other steps"}}]}]}}
+            """#)
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        let tab = try await openPanel(in: seed.root.id, region: .side)
+        let tabElement = element("tab-\(Surface.panel(tab.id).id)")
+        XCTAssertTrue(tabElement.waitForExistence(timeout: 10), "the panel tab never showed")
+        tabElement.click()
+        let row = element("panel-row-r1"), close = element("panel-detail-close")
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "the list never drew")
+        row.click()
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "the click didn't show the detail")
+        close.click()
+        XCTAssertTrue(waitGone(close), "Close didn't close the detail")
+        XCTAssertEqual(row.value as? String, "Selected")
+        row.click()
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "a click after Close didn't open the detail again")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitGone(close), "Esc didn't close the detail")
+        XCUIElement.perform(withKeyModifiers: .command) { element("panel-row-r2").click() }
+        XCTAssertEqual(element("panel-row-r2").value as? String, "Selected")
+        XCTAssertEqual(row.value as? String, "Selected", "the ⌘-click dropped the closed detail's row")
+        XCTAssertFalse(close.exists)
+
+        let checked = element("panel-row-r3")
+        checked.click()
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "the click didn't show the detail")
+        close.click()
+        XCTAssertTrue(waitGone(close), "Close didn't close the detail")
+        // By place: the row and its check are one element.
+        checked.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 8, dy: 0)).click()
+        let check = try await callback(1, "the check reached the program")
+        XCTAssertEqual(check["id"] as? String, "check")
+        XCTAssertFalse(close.exists, "a click on the check opened the detail")
+        checked.click()
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "a click after the check's didn't open the detail again")
+    }
+
     /// #1587: a wide list with details keeps its width, and room for one while no row is selected.
     func testAWideListKeepsRoomForADetail() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])

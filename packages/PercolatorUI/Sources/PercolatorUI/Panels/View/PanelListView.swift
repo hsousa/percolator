@@ -87,6 +87,13 @@ struct PanelListView: View {
         return placement == .sheet && runner.selecting ? nil : row.id
     }
 
+    /// The selected row whose detail was closed or hidden (Space): a click on it changes no selection, so the row takes it.
+    private func closedRow(in rows: [PanelRow]) -> String? {
+        guard detailHidden, geometry.rowActions == .menu, let row = PanelListRules.detailRow(selection: model.selection, in: rows),
+              model.shownDetail(of: row.id) != nil else { return nil }
+        return row.id
+    }
+
     private func placeholder(_ rows: [PanelRow]) -> String {
         if let row = PanelListRules.detailRow(selection: model.selection, in: rows), !PanelListRules.hasDetail(row) {
             return String(localized: "No details to show", bundle: #bundle)
@@ -111,6 +118,18 @@ struct PanelListView: View {
         model.select([])
     }
 
+    /// A click on `closedRow`, which the native list may not get: a plain one opens the detail again, a ⌘-click still
+    /// takes the row out of the selection.
+    private func clickClosed(_ id: String) {
+        #if os(macOS)
+        let modifiers = (NSApp.currentEvent?.modifierFlags ?? []).intersection([.command, .shift, .control, .option])
+        if modifiers == .command { return model.select(model.selection.subtracting([id])) }
+        guard modifiers.isEmpty else { return }
+        focused = true
+        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { detailHidden = false }
+        #endif
+    }
+
     /// A tap or double-click's primary action. Touch (outside edit mode) follows `PanelListRules.tap`; the Mac's
     /// double-click (or ↵) runs the row's first action.
     private func primaryAction(_ ids: Set<String>) {
@@ -133,7 +152,8 @@ struct PanelListView: View {
 
     /// `columns`: a table's; its header nodes stand above its headings.
     private func list(_ rows: [PanelRow], columns: PanelTableLayout?) -> some View {
-        List(selection: selection) {
+        let closed = closedRow(in: rows)
+        return List(selection: selection) {
             ForEach(Array((columns == nil ? list.header ?? [] : []).prefix(2).enumerated()), id: \.offset) { index, node in
                 PanelHeaderNode(node: node, runner: runner)
                     .accessibilityIdentifier(PanelIDs.header(index))
@@ -141,7 +161,7 @@ struct PanelListView: View {
             }
             ForEach(list.sections) { section in
                 if !section.rows.isEmpty || section.emptyText != nil {
-                    sectionView(section, columns: columns)
+                    sectionView(section, columns: columns, closed: closed)
                 }
             }
         }
@@ -183,7 +203,7 @@ struct PanelListView: View {
         #endif
     }
 
-    private func sectionView(_ section: PanelSection, columns: PanelTableLayout?) -> some View {
+    private func sectionView(_ section: PanelSection, columns: PanelTableLayout?, closed: String?) -> some View {
         Section {
             if !model.isCollapsed(section) {
                 if section.rows.isEmpty, let emptyText = section.emptyText {
@@ -201,6 +221,8 @@ struct PanelListView: View {
                             PanelRowView(row: row, runner: runner, selected: selected, onTap: onTap, outline: nests ? item : nil)
                         }
                     }
+                    // Not simultaneous: a click on the row's check, chevron or link is theirs alone.
+                    .gesture(TapGesture().onEnded { clickClosed(row.id) }, isEnabled: closed == row.id)
                     .modifier(PanelTableRowInsets(active: columns != nil))
                     .tag(row.id)
                     .selectionDisabled(row.disabled == true)

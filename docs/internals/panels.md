@@ -568,7 +568,8 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   space or a swipe on the sheet; it clears the selection and gives the keys to the list or board. `PanelTabModel.detailClosing` decides: a form
   with typed values asks first (Discard, Keep Editing), one whose submit runs stays. Esc in another form's field (a list
   header's) is that field's (`escapeClosesDetail`). Close and Esc over a covered multi-selection list keep its selection, so a
-  ⌘-click can add to it. A native list drops its selection on such a click by itself: when the detail stays, the list
+  ⌘-click can add to it. A click on that row changes no selection, so the native list says nothing: the row takes it
+  (`clickClosed`, #1693) and shows the detail again. A native list drops its selection on such a click by itself: when the detail stays, the list
   hears an empty selection for one update (`dropped`), else it shows none.
 - Never `withAnimation { model.select(…) }` (#1690). The selection's `willSet` opens an animated transaction, and SwiftUI first
   applies what waits in the plain one: the focus leaves the form's field, which writes its text back, and that redraws the list

@@ -611,6 +611,45 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   (`PanelText.outlineValue`, only for nested rows or rows with children); Expand/Collapse is the row's first custom
   action. The agent tools' outline prints children one level under their parent.
 
+## Table
+
+- `table` (265, #1567) = a list (`PanelTable.list`, `PanelNode.rowList`: every lookup of rows goes through it) plus `id`, `columns`, `sort`, `sticky` and rows' `cells`. Not
+  SwiftUI's `Table` (no sticky first column, no links or our sort in its headings): `PanelListView(table:)` draws the rows in the same `List`, so
+  selection, keys, checks, nesting, menus and details are the list's. `PanelTableSurface` puts the headings over it in a sideways `ScrollView`.
+- Columns: `PanelTableRules` (pure, Client) = THE order, visibility, moves, resizes and sort clicks; `PanelTableLayout` their widths and
+  places. The title's column is first, never moves or hides. Without a width of its own it takes what is left, at least `tableTitleMinWidth`. The person's
+  width for it (`widths["title"]`, at least `tableTitleLeastWidth`, no most) stays whatever the pane has: room is left after the last column, or it scrolls. Dragging
+  another column's edge saves the title's width too (`PanelColumnResize.title`): shrinking as that one grows, it would keep the edge from following the pointer. Own widths: the hint, else the widest cell, between a least and a most.
+- `sticky` (default 1, 0 = none) = how many columns stay, the title's counted, by place after the person's order. `PanelTableLayout.held` and `rest` are the two parts of
+  each row and of the headings. `sticky(wanted:width:geometry:)` holds fewer where they would leave less than a small column; the pane's count is state in `PanelListView`,
+  not updated during a resize drag (a heading changing part would end the drag). `PanelTableEdge` = one line and shadow over the whole table where they end, once scrolled.
+- Lines between rows are the native list's. Mac: `PanelTableScroller.trimLines` masks AppKit's own views for them (`_NSTableRowSeparatorDrawingView`, by name) where the
+  held columns start; without those views the lines only reach the pane's edge. A row's separator guide moved with the scroll costs half a frame more, and a group
+  header ignores it. iOS: the guide (`PanelTableLine`).
+- Wheel: a mostly sideways gesture over the rows goes to the columns' scroll view whole (`PanelTableScroller.take`, `TranscriptWheelRouting` turned): handed on by the
+  rows' own, it stops as the fingers lift and never bounces. No test can send a trackpad's gesture (the UI runner may not post events): check it by hand.
+- Sideways: `PanelTablePin` holds the first columns and groups' headers, `PanelTableClip` cuts the columns under them (nothing covers them: a selected
+  row's highlight shows whole; its content shape keeps what it hides from taking the title's clicks). Texts of a group are as wide as the pane at most (`PanelTableText`), in steps of 40 pt: exact, a resize costs a fifth more. All read `PanelTableOffset`, set by the outer scroll view: a row asking for its own geometry is NOT told
+  of a scroll around its `List`. Only a real wheel shows that (`PanelTabUITests`), never a hosted test. `PanelTableScroller` keeps the rows' scroller in the pane and over
+  the rows (beside them, "Show scroll bars: Always", it would move the cells off their headings).
+- Header nodes stand above the headings, at most `PanelTableStack.headerPart` of the height, scrolling by themselves.
+- Sort: a heading goes ascending, descending, none; another one becomes (or replaces) the second. In the tab's state under the table's id through
+  `panel.setState`, so the program reruns and sorts; `[]` = cleared. The program's own `sort` shows lighter while the person chose none.
+- Columns the person set: `PanelTab.tables[<table id>]` (`PanelTableColumns`: widths, order, hidden), replaced whole by `panel.setColumns`, person only, never a rerun nor in the
+  program's input. Ids the tree lost stay. The model shows an edit at once (`ColumnsEdit`) until the mirror moves on or the daemon refuses it. A
+  reopened tab gets them back (`ClosedTab`).
+  An older daemon: `canSetColumns` false, no menu entries, moves or resizes.
+- Row: one line: [disclosure] [check] [icon] title, subtitle, then a cell per column. A cell: `value`, then `badges`; with an `action` a link (`PanelCellLink`), alone in taking a click.
+- Detail: floats over the table as over a board, never beside it. The table is laid out in what it leaves (`PanelUncoveredLayout`), so every column scrolls into sight.
+- Narrow touch panes (`tableMinWidth` 560): `PanelTableLook.rows` turns cells into a list's rows (texts join the subtitle, badges the badges,
+  dates, counts and progress the accessories, cell actions the row's menu), in the order sorted, without hidden columns. A tap never runs a cell's action.
+  Cell actions keep the cell's key there (`PanelActionKeys`), so one still running shows on both forms and never starts twice.
+- iPad: headings sort, their menu shows and hides columns; no moves or resizes (`tableHeadingsDrag`). Rows have no swipes (they would fight the sideways scroll).
+- Accessibility: a row is one element, each cell read after its heading; cell actions are custom actions, the cells themselves hidden. A heading's value is its sort;
+  its actions hide, move and resize. Ids `panel-heading-<column>`, `panel-cell-<row>-<column>`.
+- The run fails on a repeated column id or a table and toolbar control sharing an id (`PanelTreeCheck.tableProblem`).
+- At rest a row is two drawings, its title's and its cells' (`PanelDrawnTableTitle`, `PanelDrawnCells`); cells with an action stay views.
+
 ## Detail
 
 - Anatomy: title (`.title3`), subtitle, label/value fields in a two-column grid (labels trailing-aligned secondary on
@@ -766,7 +805,7 @@ The tree's `badge` (text plus a role or tint) draws on the panel's tab like othe
 ## Gallery coverage
 
 `PanelGallery.coverage` is THE list of component states, one key per state above (`root.badge`, `toolbar.*`,
-`list.*`, `detail.*`, `form.*`, `grid.*`, `board.*`, `state.*`, `unknown.node`); `PanelGalleryTests` checks the pages
+`list.*`, `table.*`, `detail.*`, `form.*`, `grid.*`, `board.*`, `state.*`, `unknown.node`); `PanelGalleryTests` checks the pages
 cover it exactly and that every node, toolbar, field and accessory kind and every role appears. A new component or
 state adds a key, a page entry and its bullet here. Client-only states (hover, selection, focus, pressed, busy,
 collapsed) aren't data: screenshot tests apply them to the gallery pages.

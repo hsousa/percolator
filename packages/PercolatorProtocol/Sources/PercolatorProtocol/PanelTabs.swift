@@ -22,10 +22,13 @@ public struct PanelTab: Codable, Hashable, Sendable, Identifiable {
     public var symbol: String?
     /// The last good tree's badge (`PanelTree.badge`), drawn on the tab even while it is hidden. Added in 204 (#1419).
     public var badge: PanelBadge?
+    /// The person's columns by table id (`panel.setColumns`), at most `maxJSONBytes` in all; nil until one changes. Never part of
+    /// a run. Added in 265 (#1567).
+    public var tables: [String: PanelTableColumns]?
 
     public init(
         id: PanelTabID, panel: String, props: [String: JSONValue]? = nil, state: [String: JSONValue]? = nil,
-        title: String? = nil, symbol: String? = nil, badge: PanelBadge? = nil
+        title: String? = nil, symbol: String? = nil, badge: PanelBadge? = nil, tables: [String: PanelTableColumns]? = nil
     ) {
         self.id = id
         self.panel = panel
@@ -34,9 +37,10 @@ public struct PanelTab: Codable, Hashable, Sendable, Identifiable {
         self.title = title
         self.symbol = symbol
         self.badge = badge
+        self.tables = tables
     }
 
-    private enum CodingKeys: String, CodingKey { case id, panel, props, state, title, symbol, badge }
+    private enum CodingKeys: String, CodingKey { case id, panel, props, state, title, symbol, badge, tables }
 
     /// Tolerant: malformed `props` or `state` read nil; an empty `panel` fails the tab.
     public init(from decoder: any Decoder) throws {
@@ -51,12 +55,16 @@ public struct PanelTab: Codable, Hashable, Sendable, Identifiable {
         title = container.lossy(forKey: .title)
         symbol = container.lossy(forKey: .symbol)
         badge = container.lossy(forKey: .badge)
+        tables = (container.lossy(forKey: .tables) as [String: LossyElement<PanelTableColumns>]?)?.compactMapValues(\.value)
     }
 
     /// Whether `value` fits `maxJSONBytes` once encoded.
-    public static func fits(_ value: [String: JSONValue]) -> Bool {
-        ((try? JSONEncoder().encode(value))?.count ?? .max) <= maxJSONBytes
-    }
+    public static func fits(_ value: [String: JSONValue]) -> Bool { size(of: value) <= maxJSONBytes }
+
+    /// The same for the columns of its tables together.
+    public static func fits(tables: [String: PanelTableColumns]) -> Bool { size(of: tables) <= maxJSONBytes }
+
+    private static func size(of value: some Encodable) -> Int { (try? JSONEncoder().encode(value))?.count ?? .max }
 }
 
 /// `panel.open`'s params; answered `.panelTab`. `region` nil = `SessionLayout.openingRegion`'s choice. Added in 202 (#1416).

@@ -198,6 +198,532 @@
       }
     },
     {
+      "id": "table",
+      "title": "Table",
+      "covers": [
+        "table.column",
+        "table.column.width",
+        "table.column.hidden",
+        "table.sort",
+        "table.cell.value",
+        "table.cell.badges",
+        "table.cell.action",
+        "table.cell.blank",
+        "table.row.children",
+        "table.group",
+        "table.group.empty",
+        "table.detail"
+      ],
+      "tree": {
+        "panelAPI": 1,
+        "body": {
+          "kind": "table",
+          "id": "issues",
+          "selection": "single",
+          "columns": [
+            {
+              "id": "title",
+              "title": "Issue",
+              "sortable": true
+            },
+            {
+              "id": "status",
+              "title": "Status",
+              "sortable": true
+            },
+            {
+              "id": "priority",
+              "title": "Priority",
+              "width": "small",
+              "sortable": true
+            },
+            {
+              "id": "labels",
+              "title": "Labels"
+            },
+            {
+              "id": "updated",
+              "title": "Updated",
+              "sortable": true
+            },
+            {
+              "id": "comments",
+              "title": "Comments",
+              "width": "small",
+              "sortable": true
+            },
+            {
+              "id": "session",
+              "title": "Session"
+            },
+            {
+              "id": "assignee",
+              "title": "Assignee",
+              "hidden": true
+            }
+          ],
+          "sort": [
+            {
+              "column": "status"
+            },
+            {
+              "column": "updated",
+              "descending": true
+            }
+          ],
+          "sections": [
+            {
+              "id": "progress",
+              "title": "In progress",
+              "collapsible": true,
+              "rows": [
+                {
+                  "id": "i1677",
+                  "title": "Show when an agent drives a browser tab, and make taking over deliberate",
+                  "subtitle": "#1677",
+                  "icon": {
+                    "symbol": "smallcircle.filled.circle",
+                    "role": "success"
+                  },
+                  "cells": {
+                    "status": {
+                      "badges": [
+                        {
+                          "text": "In progress",
+                          "tint": "#9A6700"
+                        }
+                      ]
+                    },
+                    "priority": {
+                      "badges": [
+                        {
+                          "text": "High",
+                          "role": "error"
+                        }
+                      ]
+                    },
+                    "labels": {
+                      "badges": [
+                        {
+                          "text": "area:daemon",
+                          "tint": "#6E7781"
+                        },
+                        {
+                          "text": "area:mac",
+                          "tint": "#0E8A16"
+                        },
+                        {
+                          "text": "area:ios",
+                          "tint": "#1D76DB"
+                        }
+                      ]
+                    },
+                    "updated": {
+                      "value": {
+                        "kind": "date",
+                        "value": "2026-12-30T10:00:00Z"
+                      }
+                    },
+                    "comments": {
+                      "value": {
+                        "kind": "count",
+                        "value": 4,
+                        "symbol": "bubble.left"
+                      }
+                    },
+                    "session": {
+                      "value": {
+                        "kind": "text",
+                        "value": "ptr-04"
+                      },
+                      "action": {
+                        "title": "Show Session",
+                        "action": {
+                          "verb": "copy",
+                          "text": "ptr-04"
+                        }
+                      }
+                    },
+                    "assignee": {
+                      "value": {
+                        "kind": "text",
+                        "value": "Sam Rivera"
+                      }
+                    }
+                  },
+                  "detail": {
+                    "kind": "detail",
+                    "title": "Show when an agent drives a tab",
+                    "fields": [
+                      {
+                        "label": "Status",
+                        "value": "In progress"
+                      }
+                    ],
+                    "text": "The columns scroll in what the card leaves."
+                  },
+                  "actions": [
+                    {
+                      "title": "Open in Browser",
+                      "symbol": "safari",
+                      "action": {
+                        "verb": "open.url",
+                        "url": "https://example.com/1677"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": "i1414",
+                  "title": "Native panels",
+                  "subtitle": "#1414",
+                  "icon": {
+                    "symbol": "smallcircle.filled.circle",
+                    "role": "success"
+                  },
+                  "cells": {
+                    "status": {
+                      "badges": [
+                        {
+                          "text": "In progress",
+                          "tint": "#9A6700"
+                        }
+                      ]
+                    },
+                    "priority": {
+                      "badges": [
+                        {
+                          "text": "Medium",
+                          "role": "attention"
+                        }
+                      ]
+                    },
+                    "labels": {
+                      "badges": [
+                        {
+                          "text": "area:protocol",
+                          "tint": "#5319E7"
+                        },
+                        {
+                          "text": "area:daemon",
+                          "tint": "#6E7781"
+                        }
+                      ]
+                    },
+                    "updated": {
+                      "value": {
+                        "kind": "date",
+                        "value": "2026-12-19T10:00:00Z"
+                      }
+                    },
+                    "comments": {
+                      "value": {
+                        "kind": "count",
+                        "value": 12,
+                        "symbol": "bubble.left"
+                      }
+                    },
+                    "session": {
+                      "action": {
+                        "title": "Start",
+                        "action": {
+                          "verb": "session.create",
+                          "project": "p"
+                        }
+                      }
+                    }
+                  },
+                  "children": [
+                    {
+                      "id": "i1567",
+                      "title": "Table component with columns",
+                      "subtitle": "#1567",
+                      "icon": {
+                        "symbol": "smallcircle.filled.circle",
+                        "role": "success"
+                      },
+                      "cells": {
+                        "status": {
+                          "badges": [
+                            {
+                              "text": "Todo",
+                              "tint": "#1A7F37"
+                            }
+                          ]
+                        },
+                        "priority": {
+                          "badges": [
+                            {
+                              "text": "Medium",
+                              "role": "attention"
+                            }
+                          ]
+                        },
+                        "labels": {
+                          "badges": [
+                            {
+                              "text": "area:mac",
+                              "tint": "#0E8A16"
+                            }
+                          ]
+                        },
+                        "updated": {
+                          "value": {
+                            "kind": "date",
+                            "value": "2026-12-29T10:00:00Z"
+                          }
+                        },
+                        "session": {
+                          "action": {
+                            "title": "Start",
+                            "action": {
+                              "verb": "session.create",
+                              "project": "p"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "id": "i1693",
+                      "title": "Panels follow the pane's width",
+                      "subtitle": "#1693",
+                      "icon": {
+                        "symbol": "smallcircle.filled.circle",
+                        "role": "success"
+                      },
+                      "cells": {
+                        "status": {
+                          "badges": [
+                            {
+                              "text": "Todo",
+                              "tint": "#1A7F37"
+                            }
+                          ]
+                        },
+                        "updated": {
+                          "value": {
+                            "kind": "date",
+                            "value": "2026-12-28T10:00:00Z"
+                          }
+                        },
+                        "comments": {
+                          "value": {
+                            "kind": "count",
+                            "value": 1,
+                            "symbol": "bubble.left"
+                          }
+                        },
+                        "session": {
+                          "action": {
+                            "title": "Start",
+                            "action": {
+                              "verb": "session.create",
+                              "project": "p"
+                            }
+                          }
+                        }
+                      },
+                      "disabled": true
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "todo",
+              "title": "Todo",
+              "collapsible": true,
+              "rows": [
+                {
+                  "id": "i23",
+                  "title": "iOS app",
+                  "subtitle": "#23",
+                  "icon": {
+                    "symbol": "smallcircle.filled.circle",
+                    "role": "success"
+                  },
+                  "cells": {
+                    "status": {
+                      "badges": [
+                        {
+                          "text": "Todo",
+                          "tint": "#1A7F37"
+                        }
+                      ]
+                    },
+                    "priority": {
+                      "badges": [
+                        {
+                          "text": "Low",
+                          "role": "success"
+                        }
+                      ]
+                    },
+                    "labels": {
+                      "badges": [
+                        {
+                          "text": "area:ios",
+                          "tint": "#1D76DB"
+                        }
+                      ]
+                    },
+                    "updated": {
+                      "value": {
+                        "kind": "date",
+                        "value": "2026-11-02T10:00:00Z"
+                      }
+                    },
+                    "session": {
+                      "value": {
+                        "kind": "symbol",
+                        "symbol": "bolt.fill",
+                        "label": "Running"
+                      }
+                    }
+                  },
+                  "check": {
+                    "value": true,
+                    "action": {
+                      "verb": "callback",
+                      "id": "check"
+                    }
+                  }
+                },
+                {
+                  "id": "i432",
+                  "title": "Files preview",
+                  "subtitle": "#432",
+                  "icon": {
+                    "symbol": "smallcircle.filled.circle",
+                    "role": "success"
+                  },
+                  "cells": {
+                    "status": {
+                      "badges": [
+                        {
+                          "text": "Todo",
+                          "tint": "#1A7F37"
+                        }
+                      ]
+                    },
+                    "updated": {
+                      "value": {
+                        "kind": "date",
+                        "value": "2026-10-02T10:00:00Z"
+                      }
+                    },
+                    "session": {
+                      "value": {
+                        "kind": "progress",
+                        "value": 0.4
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "id": "blocked",
+              "title": "Blocked",
+              "rows": [],
+              "emptyText": "Nothing blocked"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "table-header",
+      "title": "Table with a header",
+      "covers": [
+        "table.header"
+      ],
+      "tree": {
+        "panelAPI": 1,
+        "body": {
+          "kind": "table",
+          "id": "machines",
+          "selection": "multi",
+          "header": [
+            {
+              "kind": "detail",
+              "title": "Two machines",
+              "fields": [
+                {
+                  "label": "Up",
+                  "value": "1"
+                }
+              ]
+            }
+          ],
+          "columns": [
+            {
+              "id": "os",
+              "title": "System",
+              "width": "medium"
+            },
+            {
+              "id": "note",
+              "title": "Note",
+              "width": "large"
+            }
+          ],
+          "sections": [
+            {
+              "id": "all",
+              "footer": "Checked every minute",
+              "rows": [
+                {
+                  "id": "m1",
+                  "title": "studio",
+                  "cells": {
+                    "os": {
+                      "value": {
+                        "kind": "text",
+                        "value": "macOS 27.3"
+                      }
+                    },
+                    "note": {
+                      "value": {
+                        "kind": "text",
+                        "value": "Builds and tests, also the nightly run that takes an hour"
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": "m2",
+                  "title": "mini",
+                  "subtitle": "asleep",
+                  "cells": {
+                    "os": {
+                      "value": {
+                        "kind": "text",
+                        "value": "macOS 27.1"
+                      }
+                    },
+                    "note": {
+                      "value": {
+                        "kind": "text",
+                        "value": "Off"
+                      },
+                      "badges": [
+                        {
+                          "text": "idle",
+                          "role": "neutral"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
       "id": "checklist-threads",
       "title": "Checklist and threads",
       "covers": [

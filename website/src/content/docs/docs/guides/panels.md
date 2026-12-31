@@ -24,7 +24,7 @@ covers:
 ---
 
 A panel is a tab you write yourself: a small program, in any language, that prints what the tab shows. Percolator draws
-it with native lists, forms, grids and boards on the Mac, iPhone and iPad, so a list of your pull requests or a board of
+it with native lists, tables, forms, grids and boards on the Mac, iPhone and iPad, so a list of your pull requests or a board of
 your issues looks and behaves like the rest of the app. Agents can write panels for you and check them as they go.
 
 ## How a panel works
@@ -428,6 +428,8 @@ Every component draws with the platform's own controls; a panel never sets fonts
     narrow one the detail covers the list, and on iPhone it is a sheet. A row shows no action buttons, so repeat the important actions in its `detail`.
   - Badges follow the subtitle on its line. When space runs out the subtitle shortens first, then the badges that
     don't fit fold into a `+N` badge.
+- **table**: a list's `sections`, `selection` and `header`, plus an `id`, `columns` and an optional `sort`; see
+  [Tables](#tables).
 - **detail**: `title`, `subtitle`, `fields` (label/value lines, each with an optional `role`, `monospaced`, or
   `format: "date"`), `text` (a plain paragraph; `monospaced: true` for logs and stack traces, `markdown: true` for
   Markdown) and `actions`. Markdown draws headings, lists, task lists, quotes, tables, code blocks and [images](#images), and keeps your line breaks. HTML other than
@@ -500,6 +502,63 @@ Row and card **accessories**: `text`, `date` (an ISO 8601 date, shown relative),
 A **button** (toolbar, row, tile, detail, empty state, form submit) has a `title`, an optional `symbol`, `style`
 (`primary` or `destructive`), `disabled`, `confirm` (a native confirmation with `title`, `message`, `button` and
 `destructive`) and either an `action` or a `form`. A button with a `form` opens that form in a sheet; its submit runs.
+
+### Tables
+
+A table's rows are a list's rows, with `cells`: a value per column id. The row's `title` and `subtitle` make up the first
+column.
+
+```json
+{
+  "panelAPI": 1,
+  "body": {
+    "kind": "table",
+    "id": "issues",
+    "selection": "single",
+    "columns": [
+      { "id": "title", "title": "Issue", "sortable": true },
+      { "id": "status", "title": "Status", "sortable": true },
+      { "id": "updated", "title": "Updated", "width": "small", "sortable": true },
+      { "id": "estimate", "title": "Estimate", "hidden": true },
+      { "id": "session", "title": "Session" }
+    ],
+    "sort": [{ "column": "updated", "descending": true }],
+    "sections": [
+      { "id": "open", "title": "Open", "rows": [
+        { "id": "12", "title": "Fix the crash", "subtitle": "#12", "cells": {
+          "status": { "badges": [{ "text": "Todo", "role": "neutral" }] },
+          "updated": { "value": { "kind": "date", "value": "2026-05-01T10:00:00Z" } },
+          "session": { "action": { "title": "Start", "action": { "verb": "callback", "id": "start" } } }
+        } }
+      ] }
+    ]
+  }
+}
+```
+
+- A column has an `id`, a `title`, and optionally a `width` (`small`, `medium` or `large`; without it, what its cells
+  need), `hidden` (until the person shows it) and `sortable`. An entry with the id `title` names the first column. Two columns
+  with the same id fail the run.
+- The first column stays while the others scroll sideways. The table's `sticky` says how many do: `2` keeps the next one too, `0` none. It counts
+  places, so a column moved there stays. Where they would fill the tab, fewer stay.
+- A cell has a `value` (any of a row's accessories), `badges`, or both. With an `action` it is a link that runs it. A row has
+  one line, so `body` and `accessories` don't show.
+- A section's title stays under the column headings while its rows scroll, and `children` indent in the first column.
+
+Click a heading to sort by it, again for descending, and once more to stop. A second heading sorts within the first.
+**Your program does the sorting**: the choice arrives in `state` under the table's `id`, as
+`[{"column": "status", "descending": true}]`, first column first. No value, or `[]`, means your own order; say what that is in
+the table's `sort`, so its heading shows it. No toolbar control can have the table's `id`.
+
+Every click on a heading runs the program, so keep what you fetched in the cache folder and sort that when `event.kind` is
+`state`. Fetching again makes each click wait.
+
+On the Mac, drag a heading to move its column and its edge to resize it (double-click the edge for the width it started
+with). The first column resizes but doesn't move. Right-click a heading, or touch and hold it on an iPad, to show and hide columns. Percolator keeps these with the tab, on every
+device, and never runs the program for them.
+
+Where the tab is too narrow for columns, as on an upright iPhone, the same rows show as a list: texts join the subtitle, badges and dates
+go where a row's do, and the cells' actions are in the row's menu. Percolator apps from before tables show a placeholder instead.
 
 ## Styling
 

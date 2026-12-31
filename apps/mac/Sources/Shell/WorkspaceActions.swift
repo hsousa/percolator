@@ -460,10 +460,13 @@ struct WorkspaceActions {
         case .preview(let path): return .preview(try await store.openPreviewTab(session: session.id, path: path, region: closed.region).id)
         case .simulator(let udid): return .simulator(try await store.openSimulatorTab(session: session.id, udid: udid, region: closed.region))
         case .terminal(let preset): return .terminal(try await store.openTerminal(session: session.id, preset: preset).id)
-        case .panel(let name, let props, let state):
+        case .panel(let name, let props, let state, let tables):
             let tab = try await store.openPanel(session: session.id, panel: name, props: props, region: closed.region)
-            // The panel is back without its toolbar's values at worst.
+            // The panel is back without its toolbar's values and its tables' columns at worst.
             if let state, !state.isEmpty { try? await store.setPanelState(session: session.id, tab: tab.id, state: state) }
+            for (table, columns) in tables ?? [:] {
+                try? await store.setPanelColumns(session: session.id, tab: tab.id, table: table, columns: columns)
+            }
             return .panel(tab.id)
         }
     }

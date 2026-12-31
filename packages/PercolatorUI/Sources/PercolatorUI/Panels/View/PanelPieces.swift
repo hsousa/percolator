@@ -398,13 +398,17 @@ struct PanelClock: ViewModifier {
 /// A trailing accessory (spec "Accessories"): whole, but a text one stops at `accessoryTextMaxWidth`.
 struct PanelAccessoryView: View {
     let accessory: PanelAccessory
+    /// A table's cell: its column bounds a text, and one with an action reads as a link.
+    var inCell = false
+    var isLink = false
     @Environment(\.panelGeometry) private var geometry
     @Environment(\.panelNow) private var now
+    @Environment(\.backgroundProminence) private var prominence
 
     var body: some View {
         sized
             .font(.callout)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(!isLink ? AnyShapeStyle(.secondary) : PanelTint.ink(on: prominence) == .tint ? AnyShapeStyle(.link) : AnyShapeStyle(.primary))
             .lineLimit(1)
     }
 
@@ -419,7 +423,7 @@ struct PanelAccessoryView: View {
     @ViewBuilder private var content: some View {
         switch accessory {
         case .text(let text):
-            PanelCappedWidth(maxWidth: geometry.accessoryTextMaxWidth) { Text(text).help(text) }
+            PanelCappedWidth(maxWidth: inCell ? .infinity : geometry.accessoryTextMaxWidth) { Text(text).help(text) }
         case .date(let iso):
             Text(PanelText.shortRelative(iso, now: now ?? .now) ?? iso)
                 .help(PanelText.absolute(iso))

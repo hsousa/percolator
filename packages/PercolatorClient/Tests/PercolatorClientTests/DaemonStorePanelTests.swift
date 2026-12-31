@@ -33,6 +33,8 @@ import PercolatorProtocol
         #expect(try await store.openPanel(session: session.id, panel: "prs", props: ["a": .bool(true)], region: .side) == Self.tab)
         #expect(try await store.panelView(session: session.id, tab: Self.tab.id) == view)
         try await store.setPanelState(session: session.id, tab: Self.tab.id, state: ["q": .string("x")])
+        let columns = PanelTableColumns(widths: ["a": 90])
+        try await store.setPanelColumns(session: session.id, tab: Self.tab.id, table: "t", columns: columns)
         let input = PanelUserInput.detail(row: "r")
         #expect(try await store.actInPanel(session: session.id, tab: Self.tab.id, input: input, key: "panel-row-r") == PanelActed(effect: .copy("x")))
         try await store.trustPanel(session: session.id, panel: "prs", hash: "h")
@@ -47,6 +49,7 @@ import PercolatorProtocol
             sub, .panelOpen(PanelOpenParams(sessionID: session.id, panel: "prs", props: ["a": .bool(true)], region: .side)), unsub,
             sub, .panelView(PanelTabTarget(sessionID: session.id, tabID: Self.tab.id)), unsub,
             sub, .panelSetState(PanelSetStateParams(sessionID: session.id, tabID: Self.tab.id, state: ["q": .string("x")])), unsub,
+            sub, .panelSetColumns(PanelSetColumnsParams(sessionID: session.id, tabID: Self.tab.id, table: "t", columns: columns)), unsub,
             sub, .panelAct(PanelActParams(sessionID: session.id, tabID: Self.tab.id, input: input, key: "panel-row-r")), unsub,
             sub, .panelTrust(PanelTrustParams(sessionID: session.id, panel: "prs", hash: "h")), unsub,
             sub, .panelRefresh(PanelTabTarget(sessionID: session.id, tabID: Self.tab.id)), unsub,

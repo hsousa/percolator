@@ -222,6 +222,9 @@ struct PanelRunner: Sendable {
         if let repeated = PanelTreeCheck.firstRepeatedDetailId(in: tree.body) {
             throw PanelRunFailure(message: "The view tree has a detail with two \(repeated)", stderr: stderr, exitCode: 0)
         }
+        if let problem = PanelTreeCheck.tableProblem(in: tree) {
+            throw PanelRunFailure(message: problem, stderr: stderr, exitCode: 0)
+        }
         return tree
     }
 
@@ -318,7 +321,7 @@ enum PanelTreeCheck {
 
     /// The first row id a list repeats (sections and nested rows alike: ids are unique across the list, #1436).
     static func firstRepeatedRow(in node: PanelNode) -> String? {
-        guard case .list(let list) = node else { return nil }
+        guard let list = node.rowList else { return nil }
         var seen: Set<String> = []
         return list.allRows.first { !seen.insert($0.id).inserted }?.id
     }
@@ -342,9 +345,18 @@ enum PanelTreeCheck {
                 firstRepeated(section.entries.map(\.id)).map { "entries with id \"\($0)\" in section \"\(section.id)\"" }
             }.first
         case .list(let list): return list.allRows.lazy.compactMap { $0.detail.flatMap(firstRepeatedDetailId(in:)) }.first
+        case .table(let table): return firstRepeatedDetailId(in: .list(table.list))
         case .board(let board): return board.columns.lazy.flatMap(\.cards).compactMap { $0.detail.flatMap(firstRepeatedDetailId(in:)) }.first
         case .form, .grid, .empty, .loading, .error, .unknown: return nil
         }
+    }
+
+    /// What a table's columns get wrong (#1567): a repeated id, or an id a toolbar control has too (both are keys of the state).
+    static func tableProblem(in tree: PanelTree) -> String? {
+        guard case .table(let table) = tree.body else { return nil }
+        if let id = firstRepeated(table.columns.map(\.id)) { return "The table has two columns with id \"\(id)\"" }
+        let controls = tree.toolbarItems.compactMap(\.stateID)
+        return controls.contains(table.id) ? "The table and a toolbar control both have the id \"\(table.id)\"" : nil
     }
 
     private static func firstRepeated(_ ids: [String]) -> String? {
@@ -362,9 +374,13 @@ enum PanelTreeCheck {
             }
             for row in list.allRows {
                 if let found = firstUnknown(in: row.accessories) ?? firstUnknown(in: row.actions) { return found }
+                let cells = (row.cells ?? [:]).sorted { $0.key < $1.key }.map(\.value)
+                if let found = firstUnknown(in: cells.compactMap(\.value)) ?? firstUnknown(in: cells.compactMap(\.action)) { return found }
                 if let detail = row.detail, let found = firstUnknown(in: detail) { return found }
             }
             return nil
+        case .table(let table):
+            return firstUnknown(in: .list(table.list))
         case .form(let form):
             return firstUnknown(in: form)
         case .board(let board):

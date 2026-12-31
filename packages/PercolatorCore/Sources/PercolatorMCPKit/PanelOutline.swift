@@ -27,13 +27,15 @@ enum PanelOutline {
         switch node {
         case .list(let list):
             out.add(depth, "list" + (list.selection.map { " (selection \($0.rawValue))" } ?? ""))
-            for header in list.header ?? [] { self.node(header, depth: depth + 1, into: &out) }
-            for section in list.sections {
-                out.add(depth + 1, "section \(quoted(section.id))" + (section.title.map { " \(quoted($0))" } ?? "")
-                    + (section.collapsed == true ? " collapsed" : "") + (section.rows.isEmpty ? empty(section.emptyText) : ""))
-                for row in section.rows { self.row(row, depth: depth + 2, into: &out) }
-                if let footer = section.footer { out.add(depth + 2, "footer \(quoted(footer))") }
+            rows(list, columns: [], depth: depth, into: &out)
+        case .table(let table):
+            out.add(depth, "table \(quoted(table.id))" + (table.list.selection.map { " (selection \($0.rawValue))" } ?? "")
+                + (table.sort.map { " sorted by " + $0.map { quoted($0.column) + ($0.descending == true ? " descending" : "") }.joined(separator: ", ") } ?? ""))
+            for column in table.columns {
+                out.add(depth + 1, "column \(quoted(column.id)) \(quoted(column.title))" + (column.width.map { " \($0.rawValue)" } ?? "")
+                    + (column.sortable == true ? " sortable" : "") + (column.hidden == true ? " hidden" : ""))
             }
+            rows(table.list, columns: table.columns.map(\.id), depth: depth, into: &out)
         case .detail(let detail):
             out.add(depth, "detail" + (detail.title.map { " \(quoted($0))" } ?? "") + (detail.subtitle.map { " - \(quoted($0))" } ?? ""))
             for field in detail.fields ?? [] { out.add(depth + 1, "\(quoted(field.label)): \(quoted(field.value))") }
@@ -64,6 +66,17 @@ enum PanelOutline {
         }
     }
 
+    /// A list's or a table's header nodes and sections.
+    private static func rows(_ list: PanelList, columns: [String], depth: Int, into out: inout Builder) {
+        for header in list.header ?? [] { node(header, depth: depth + 1, into: &out) }
+        for section in list.sections {
+            out.add(depth + 1, "section \(quoted(section.id))" + (section.title.map { " \(quoted($0))" } ?? "")
+                + (section.collapsed == true ? " collapsed" : "") + (section.rows.isEmpty ? empty(section.emptyText) : ""))
+            for row in section.rows { self.row(row, columns: columns, depth: depth + 2, into: &out) }
+            if let footer = section.footer { out.add(depth + 2, "footer \(quoted(footer))") }
+        }
+    }
+
     private static func section(_ section: PanelDetailSection, depth: Int, into out: inout Builder) {
         out.add(depth, "section \(quoted(section.id))" + (section.title.map { " \(quoted($0))" } ?? "")
             + (section.entries.isEmpty ? empty(nil) : ""))
@@ -75,7 +88,7 @@ enum PanelOutline {
         }
     }
 
-    private static func row(_ row: PanelRow, depth: Int, into out: inout Builder) {
+    private static func row(_ row: PanelRow, columns: [String], depth: Int, into out: inout Builder) {
         var line = "row \(quoted(row.id)) \(quoted(row.title))"
         if let subtitle = row.subtitle { line += " - \(quoted(subtitle))" }
         if let check = row.check { line += check.value ? " [x]" : " [ ]" }
@@ -85,6 +98,11 @@ enum PanelOutline {
         if row.collapsed == true, !(row.children ?? []).isEmpty { line += " collapsed" }
         out.add(depth, line)
         if let body = row.body { out.add(depth + 1, "body \(quoted(body))") }
+        for column in columns {
+            guard let cell = row.cells?[column] else { continue }
+            out.add(depth + 1, "cell \(quoted(column))" + decorations(cell.badges, cell.value.map { [$0] }, valueFirst: true))
+            if let action = cell.action { self.action(action, depth: depth + 2, into: &out) }
+        }
         if let check = row.check { out.add(depth + 1, "on check \(verb(check.action))") }
         actions(row.actions, depth: depth + 1, into: &out)
         if let detail = row.detail {
@@ -92,7 +110,7 @@ enum PanelOutline {
             node(detail, depth: depth + 2, into: &out)
         }
         // Nested rows (#1436) one level under their parent's own lines.
-        for child in row.children ?? [] { self.row(child, depth: depth + 1, into: &out) }
+        for child in row.children ?? [] { self.row(child, columns: columns, depth: depth + 1, into: &out) }
     }
 
     private static func tile(_ tile: PanelTile, kind: String, depth: Int, into out: inout Builder) {
@@ -170,8 +188,9 @@ enum PanelOutline {
         return verb.arguments.isEmpty ? name : "\(name) \(json(.object(verb.arguments)))"
     }
 
-    private static func decorations(_ badges: [PanelBadge]?, _ accessories: [PanelAccessory]?) -> String {
-        var parts = (badges ?? []).map { "[\(badgeText($0))]" }
+    private static func decorations(_ badges: [PanelBadge]?, _ accessories: [PanelAccessory]?, valueFirst: Bool = false) -> String {
+        let badges = (badges ?? []).map { "[\(badgeText($0))]" }
+        var parts = valueFirst ? [] : badges
         for accessory in accessories ?? [] {
             switch accessory {
             case .text(let text), .date(let text): parts.append(quoted(text))
@@ -181,6 +200,7 @@ enum PanelOutline {
             case .unknown(let kind, _): parts.append("unknown accessory \(quoted(kind))")
             }
         }
+        if valueFirst { parts += badges }
         return parts.isEmpty ? "" : " " + parts.joined(separator: " ")
     }
 

@@ -41,6 +41,11 @@ final class PanelPictureSource: PanelTabSource {
         throw Self.refusal
     }
 
+    func setPanelColumns(session: SessionID, tab: PanelTabID, table: String, columns: PanelTableColumns?) async throws {
+        refused.append("columns")
+        throw Self.refusal
+    }
+
     func actInPanel(session: SessionID, tab: PanelTabID, input: PanelUserInput, key: String?) async throws -> PanelActed {
         refused.append("act")
         throw Self.refusal

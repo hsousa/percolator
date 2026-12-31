@@ -61,6 +61,18 @@ enum PanelDrawn {
         return slots + line + accessories <= room.leastWidth
     }
 
+    /// A table row's icon, title and subtitle.
+    static func draws(titleOf row: PanelRow) -> Bool { draws(row.title) && draws(row.subtitle) }
+
+    /// A table row's cells without an action. A text beside badges shares their room by a stack's rules: views.
+    static func draws(cellsOf row: PanelRow, columns: [PanelTableLayout.Column]) -> Bool {
+        columns.allSatisfy { column in
+            guard let cell = row.cells?[column.id], cell.action == nil || row.disabled == true || cell.action?.disabled == true else { return true }
+            if cell.value == nil, cell.badges?.isEmpty != false { return draws(cell.action?.title) }
+            return draws(cell.value.map { [$0] }) && draws(cell.badges) && (cell.badges?.isEmpty != false || texts(cell.value.map { [$0] }) == 0)
+        }
+    }
+
     static func draws(tile: PanelTile) -> Bool { draws(tile.title) && draws(tile.subtitle) && draws(tile.badges) }
 
     /// A card's title stays a view (it wraps); the lines under it draw. A text accessory shares its line's room with
@@ -95,6 +107,9 @@ enum PanelDrawn {
     @MainActor private static func height(_ style: NSFont.TextStyle) -> CGFloat {
         NSLayoutManager().defaultLineHeight(for: .preferredFont(forTextStyle: style))
     }
+
+    /// A table row's one line, whatever it holds.
+    @MainActor static func tableRow(_ geometry: PanelGeometry) -> CGFloat { max(headline, callout, geometry.iconSlot, badge(geometry)) }
 
     @MainActor static func badge(_ geometry: PanelGeometry) -> CGFloat { caption + 2 * geometry.badgeVerticalPadding }
 }
@@ -147,6 +162,13 @@ extension EnvironmentValues {
     func drew(_ drawing: PanelRowDrawing, whole widths: () -> PanelRowDrawing.Whole) {
         whole = (drawing, whole?.drawing == drawing ? widths() : nil)
     }
+
+    /// A table row's title and subtitle, as wide as drawn whole; nil until drawn twice.
+    private var title: (row: PanelRow, width: CGFloat, again: Bool)?
+
+    func titleWidth(of row: PanelRow) -> CGFloat? { title.flatMap { $0.again && $0.row == row ? $0.width : nil } }
+
+    func drew(titleOf row: PanelRow, width: CGFloat) { title = (row, width, title?.row == row) }
 
     /// Before each drawing.
     func prepare(for item: Item, in environment: EnvironmentValues, now: Date) {
@@ -226,9 +248,13 @@ extension EnvironmentValues {
 
     func wholeWidth(ofTitle title: String) -> CGFloat { resolved.size(.title(title), of: self.title(title)).width }
 
-    func subtitle(_ subtitle: String, in rect: CGRect) {
-        line(resolved.text(.subtitle(subtitle)) { context.resolve(Text(subtitle).font(.subheadline).foregroundStyle(.secondary)) }, in: rect)
+    private func subtitle(_ subtitle: String) -> GraphicsContext.ResolvedText {
+        resolved.text(.subtitle(subtitle)) { context.resolve(Text(subtitle).font(.subheadline).foregroundStyle(.secondary)) }
     }
+
+    func subtitle(_ subtitle: String, in rect: CGRect) { line(self.subtitle(subtitle), in: rect) }
+
+    func wholeWidth(ofSubtitle subtitle: String) -> CGFloat { resolved.size(.subtitle(subtitle), of: self.subtitle(subtitle)).width }
 
     private func line(_ text: GraphicsContext.ResolvedText, in rect: CGRect) {
         draw(text, x: rect.minX, y: rect.minY, width: rect.width, height: rect.height)
@@ -343,6 +369,22 @@ extension EnvironmentValues {
             }
         }
         return accessories.isEmpty ? nil : x
+    }
+
+    /// A table's cell (`PanelCellContent`) from `x`.
+    func cell(_ cell: PanelCell, x: CGFloat, midY: CGFloat, width: CGFloat) {
+        let badges = cell.badges ?? []
+        let value = cell.value ?? (badges.isEmpty ? cell.action.map { .text($0.title) } : nil)
+        var left = x
+        for part in value.map(parts) ?? [] {
+            left += part.gap
+            let room = max(0, min(part.size.width, x + width - left))
+            draw(part.text, x: left, y: midY - part.size.height / 2, width: room, height: part.size.height)
+            left += room
+        }
+        guard !badges.isEmpty else { return }
+        if value != nil { left += Spacing.s }
+        _ = subtitleLine(nil, badges, badgeWidth: width + 2 * geometry.tableCellPadding, x: left, midY: midY, width: max(0, x + width - left))
     }
 
     private struct Part {
@@ -568,6 +610,94 @@ struct PanelRowDrawing: Equatable {
     }
 
     private func pixels(_ width: CGFloat) -> CGFloat { (width * scale).rounded(.up) / scale }
+}
+
+/// A table row's icon, title and subtitle on one line, drawn (`PanelTableRowView.titleViews`). Resized, it draws again only where it
+/// is too narrow for all it holds, as `PanelDrawnRow`.
+struct PanelDrawnTableTitle: View {
+    let row: PanelRow
+    @Environment(\.panelGeometry) private var geometry
+    @Environment(\.panelNow) private var now
+    @Environment(\.panelProbe) private var probe
+    @Environment(\.panesResizing) private var resizing
+    @State private var resolved = PanelResolved()
+
+    var body: some View {
+        // swiftlint:disable:next redundant_discardable_let - a view builder takes no Void statement
+        let _ = resolved.probe = probe
+        GeometryReader { proxy in
+            let room = proxy.size.width
+            let width = resolved.titleWidth(of: row).map { PanelRowPartsLayout.width(whole: $0, room: room, resizing: resizing, row: row.id) } ?? room
+            PanelTableTitleDrawing(row: row, geometry: geometry, now: now, resolved: resolved).equatable()
+                .frame(width: width)
+                .accessibilityRepresentation { Text(row.title) }
+        }
+        .frame(height: PanelDrawn.tableRow(geometry))
+    }
+}
+
+private struct PanelTableTitleDrawing: View, Equatable {
+    let row: PanelRow
+    let geometry: PanelGeometry
+    let now: Date?
+    let resolved: PanelResolved
+
+    nonisolated static func == (old: Self, new: Self) -> Bool {
+        old.row == new.row && old.geometry == new.geometry && old.now == new.now && old.resolved === new.resolved
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            Image(size: proxy.size) { context in draw(context, proxy.size) }
+        }
+    }
+
+    private func draw(_ context: GraphicsContext, _ size: CGSize) {
+        resolved.probe?.drawn += 1
+        let pen = PanelPen(context: context, item: .row(row), geometry: geometry, now: now, resolved: resolved)
+        var x: CGFloat = 0
+        if let icon = row.icon {
+            pen.icon(icon, in: CGRect(x: 0, y: (size.height - geometry.iconSlot) / 2, width: geometry.iconSlot, height: geometry.iconSlot))
+            x = geometry.iconSlot + geometry.rowSpacing
+        }
+        let whole = pen.wholeWidth(ofTitle: row.title), title = min(whole, max(0, size.width - x))
+        pen.title(row.title, in: CGRect(x: x, y: (size.height - PanelDrawn.headline) / 2, width: title, height: PanelDrawn.headline))
+        var width = x + whole
+        if let subtitle = row.subtitle, !subtitle.isEmpty {
+            let own = pen.wholeWidth(ofSubtitle: subtitle), start = x + title + Spacing.s
+            width += Spacing.s + own
+            if start < size.width {
+                pen.subtitle(subtitle, in: CGRect(
+                    x: start, y: (size.height - PanelDrawn.subheadline) / 2, width: min(own, size.width - start), height: PanelDrawn.subheadline))
+            }
+        }
+        resolved.drew(titleOf: row, width: (width * context.environment.displayScale).rounded(.up) / context.environment.displayScale)
+    }
+}
+
+/// A table row's cells without an action, drawn at their columns.
+struct PanelDrawnCells: View {
+    let row: PanelRow
+    let columns: [PanelTableLayout.Column]
+    @Environment(\.panelGeometry) private var geometry
+    @Environment(\.panelNow) private var now
+    @Environment(\.panelProbe) private var probe
+    @State private var resolved = PanelResolved()
+
+    var body: some View {
+        // swiftlint:disable:next redundant_discardable_let - a view builder takes no Void statement
+        let _ = resolved.probe = probe
+        PanelDrawing(height: PanelDrawn.tableRow(geometry)) { [row, columns, geometry, now, resolved] context, size in
+            resolved.probe?.drawn += 1
+            let pen = PanelPen(context: context, item: .row(row), geometry: geometry, now: now, resolved: resolved)
+            for column in columns {
+                guard let cell = row.cells?[column.id], cell.action == nil || row.disabled == true || cell.action?.disabled == true else { continue }
+                pen.cell(
+                    cell, x: column.x + geometry.tableCellPadding, midY: size.height / 2, width: column.width - 2 * geometry.tableCellPadding)
+            }
+        }
+        .accessibilityHidden(true)
+    }
 }
 
 /// A grid tile's content, drawn.

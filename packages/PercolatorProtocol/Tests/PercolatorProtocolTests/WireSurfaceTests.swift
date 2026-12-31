@@ -173,6 +173,7 @@ import Testing
         case .panelChoices: "panel.choices"
         case .panelImage: "panel.image"
         case .panelSetImageHost: "panel.setImageHost"
+        case .panelSetColumns: "panel.setColumns"
         case .panelKeepCustomized: "panel.keepCustomized"
         case .panelResetToBundled: "panel.resetToBundled"
         case .panelCheck: "panel.check"
@@ -749,6 +750,7 @@ import Testing
         262: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         263: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         264: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        265: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -911,6 +913,7 @@ import Testing
             .panelChoices(PanelChoicesParams(panel: "p", prop: "x")),
             .panelImage(PanelImageParams(sessionID: session.id, tabID: PanelTabID(host: session.id.host, local: "pn"), url: "https://a.example/i.png")),
             .panelSetImageHost(PanelImageHostParams(panel: "p", projectID: nil, host: "a.example", allowed: true)),
+            .panelSetColumns(PanelSetColumnsParams(sessionID: session.id, tabID: PanelTabID(host: session.id.host, local: "pn"), table: "t", columns: nil)),
             .panelKeepCustomized(PanelKeepCustomizedParams(panel: "p", version: "v")),
             .panelResetToBundled(PanelBundledParams(panel: "p")),
             .panelCheck(PanelCheckParams(sessionID: session.id, panel: "p")),
@@ -1472,6 +1475,7 @@ import Testing
         262: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         263: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         264: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        265: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1762,6 +1766,7 @@ extension WireSurfaceTests {
         262: [64, 96, 96],
         263: [64, 96, 96],
         264: [64, 96, 96],
+        265: [64, 96, 96],
     ]
 }
 

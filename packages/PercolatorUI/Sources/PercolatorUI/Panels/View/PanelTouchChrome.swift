@@ -56,8 +56,7 @@ struct PanelPaneBarChrome: ViewModifier {
     }
 
     static func isMulti(_ tree: PanelTree?) -> Bool {
-        guard case .list(let list)? = tree?.body else { return false }
-        return list.selection == .multi
+        tree?.body.rowList?.selection == .multi
     }
 
     private static func valueID(_ item: PanelToolbarItem) -> String? {

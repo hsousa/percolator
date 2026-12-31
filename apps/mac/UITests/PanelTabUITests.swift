@@ -952,4 +952,115 @@ final class PanelTabUITests: PercolatorUITestCase {
         element("panel-row-r2").click()
         XCTAssertTrue(text("No details to show", in: element("workspace")).waitForExistence(timeout: 5), "a row without a detail doesn't say so")
     }
+
+    private static let tableTree = #"""
+        {"panelAPI":1,"body":{"kind":"table","id":"issues","selection":"single","sort":[{"column":"updated","descending":true}],
+         "columns":[{"id":"title","title":"Issue","sortable":true},{"id":"status","title":"Status","sortable":true},{"id":"labels","title":"Labels"},
+                    {"id":"updated","title":"Updated","sortable":true},{"id":"note","title":"Note","width":"large"},{"id":"session","title":"Session"}],
+         "sections":[{"id":"open","title":"Open","footer":"A footer longer than the pane is wide wraps in it, for it is held in place while the columns scroll, and what is past the edge could never be read, however far the columns are scrolled to the side.","rows":[
+           {"id":"r1","title":"Fix the crash","cells":{"status":{"badges":[{"text":"Todo"}]},"labels":{"badges":[{"text":"mac"},{"text":"ios"}]},
+             "note":{"value":{"kind":"text","value":"Since May"}},"session":{"action":{"title":"Start","action":{"verb":"callback","id":"start"}}}},
+            "detail":{"kind":"detail","title":"Fix the crash","text":"Steps to reproduce"}},
+           {"id":"r2","title":"Add a setting","cells":{"status":{"badges":[{"text":"Done"}]}}}]}]}}
+        """#
+
+    /// The sort in the last input the program got.
+    private func sentSort() -> [PanelTableSort]? {
+        let log = daemon.home.appending(path: "panel-cache/host/prs/events")
+        guard let last = (try? String(contentsOf: log, encoding: .utf8))?.split(separator: "\n").last,
+              let input = try? JSONDecoder().decode(JSONValue.self, from: Data(last.utf8)) else { return nil }
+        return PanelTableSort.list(from: input["state"]?["issues"])
+    }
+
+    /// A table (#1567): headings sort (the program gets it), resize, move and hide, kept by the daemon; the columns scroll sideways
+    /// under the title; a cell's link runs.
+    func testATableSortsKeepsItsColumnsAndScrollsSideways() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        _ = try installPanel(tree: Self.tableTree)
+        launchApp()
+        selectRoot(timeout: 20)
+        let tab = try await openPanel(in: seed.root.id, region: .main)
+        let tabElement = element("tab-\(Surface.panel(tab.id).id)")
+        XCTAssertTrue(tabElement.waitForExistence(timeout: 10), "the panel tab never showed")
+        tabElement.click()
+        let row = element("panel-row-r1")
+        XCTAssertTrue(row.waitForExistence(timeout: 20), "the table never drew")
+        XCTAssertEqual(row.label, "Fix the crash, Status: Todo, Labels: mac, ios, Note: Since May, Session: Start")
+        let status = element("panel-heading-status"), labels = element("panel-heading-labels"), session = element("panel-heading-session")
+        XCTAssertEqual(element("panel-heading-updated").value as? String, "Sorted descending", "the program's own order")
+
+        func sorted(_ sort: [PanelTableSort]?, _ what: String) async throws {
+            _ = try await daemon.poll(what, timeout: .seconds(10)) { sentSort() == sort ? true : nil }
+        }
+        status.click()
+        try await sorted([PanelTableSort(column: "status")], "the program to sort by status")
+        XCTAssertTrue(shows(status, "Sorted ascending"), status.debugDescription)
+        status.click()
+        element("panel-heading-title").click()
+        try await sorted([PanelTableSort(column: "status", descending: true), PanelTableSort(column: "title")], "a second sort")
+        XCTAssertTrue(shows(status, "Sorted descending, first"), status.debugDescription)
+
+        status.rightClick()
+        XCTAssertTrue(app.menuItems["Clear Sorting"].waitForExistence(timeout: 5), "no menu to clear the sort")
+        app.menuItems["Clear Sorting"].click()
+        try await sorted(nil, "no sort")
+        XCTAssertEqual(element("panel-heading-updated").value as? String, "Sorted descending", "the program's own order is back")
+        status.click()
+
+        func columns(_ what: String, _ done: @escaping (PanelTableColumns) -> Bool) async throws {
+            _ = try await daemon.poll(what, timeout: .seconds(10)) {
+                let saved = try await self.daemon.sessions().first { $0.id == seed.root.id }?.panelTabs?.first { $0.id == tab.id }?.tables?["issues"]
+                return saved.map(done) == true ? true : nil
+            }
+        }
+        let edge = status.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -4, dy: 0))
+        let before = status.frame.width
+        edge.click(forDuration: 0.3, thenDragTo: edge.withOffset(CGVector(dx: 40, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        try await columns("a wider status column") { ($0.widths?["status"] ?? 0) > Double(before) + 30 }
+
+        let titleHeading = element("panel-heading-title"), titleWidth = titleHeading.frame.width
+        dragTitleEdge(by: 60)
+        try await columns("a wider title column") { ($0.widths?["title"] ?? 0) > Double(titleWidth) + 40 }
+        XCTAssertGreaterThan(titleHeading.frame.width, titleWidth + 40)
+
+        let middle = CGVector(dx: 0.4, dy: 0.5)
+        labels.coordinate(withNormalizedOffset: middle).click(
+            forDuration: 0.3, thenDragTo: status.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        try await columns("labels first") { $0.order?.first == "labels" }
+        XCTAssertLessThan(labels.frame.minX, status.frame.minX)
+
+        labels.rightClick()
+        XCTAssertTrue(app.menuItems["Note"].waitForExistence(timeout: 5), "no menu to show and hide columns")
+        app.menuItems["Labels"].click()
+        try await columns("labels hidden") { $0.hidden?["labels"] == true }
+        XCTAssertTrue(waitGone(labels, timeout: 5), "a hidden column kept its heading")
+
+        // Over the rows, sideways: the columns move, the title stays.
+        let title = element("panel-heading-title").frame, statusX = status.frame.minX
+        let group = element("panel-section-open"), groupX = group.frame.minX
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).withOffset(.zero).hover()
+        for _ in 0..<4 { app.scrollViews.containing(NSPredicate(format: "identifier == %@", "panel-row-r1")).firstMatch.scroll(byDeltaX: -300, deltaY: 0) }
+        XCTAssertLessThan(status.frame.minX, statusX - 20, "the columns didn't scroll")
+        XCTAssertEqual(element("panel-heading-title").frame.minX, title.minX, accuracy: 1, "the title's heading moved")
+        XCTAssertEqual(group.frame.minX, groupX, accuracy: 1, "the group's header moved with the columns")
+        let footer = app.staticTexts.containing(NSPredicate(format: "value BEGINSWITH 'A footer' OR label BEGINSWITH 'A footer'")).firstMatch
+        XCTAssertTrue(footer.exists)
+        XCTAssertLessThanOrEqual(footer.frame.maxX, app.windows.firstMatch.frame.maxX, "the footer ends outside the pane")
+        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        // Under the end of the title's heading is the one scrolled away: it takes no click there.
+        element("panel-heading-title").coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -16, dy: 0)).click()
+        try await sorted([PanelTableSort(column: "status"), PanelTableSort(column: "title")], "the click to sort by the title")
+
+        session.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 8, dy: row.frame.midY - session.frame.midY)).click()
+        let event = try await callback(1, "the cell's callback")
+        XCTAssertEqual(event["id"] as? String, "start")
+        XCTAssertFalse(element("panel-detail").exists, "a link's click opened the row's detail")
+    }
+
+    private func dragTitleEdge(by distance: CGFloat) {
+        let edge = element("panel-heading-title").coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: 4, dy: 0))
+        edge.click(forDuration: 0.3, thenDragTo: edge.withOffset(CGVector(dx: distance, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)
+    }
 }

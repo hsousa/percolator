@@ -10,7 +10,7 @@ public struct ClosedTab: Hashable, Sendable {
         case browser(url: String)
         case preview(path: String)
         case simulator(udid: String?)
-        case panel(name: String, props: [String: JSONValue]?, state: [String: JSONValue]?)
+        case panel(name: String, props: [String: JSONValue]?, state: [String: JSONValue]?, tables: [String: PanelTableColumns]? = nil)
         /// The process is gone: a new terminal from the same preset (nil: a plain shell).
         case terminal(preset: String?)
     }
@@ -34,7 +34,7 @@ public struct ClosedTab: Hashable, Sendable {
         case .browser(let id): session.browserTabs?.first { $0.id == id }.map { .browser(url: Self.reopenable($0.url)) }
         case .preview(let id): session.previewTabs?.first { $0.id == id }.map { .preview(path: $0.path) }
         case .simulator(let id): session.simulatorTabs?.first { $0.id == id }.map { .simulator(udid: $0.udid) }
-        case .panel(let id): session.panelTabs?.first { $0.id == id }.map { .panel(name: $0.panel, props: $0.props, state: $0.state) }
+        case .panel(let id): session.panelTabs?.first { $0.id == id }.map { .panel(name: $0.panel, props: $0.props, state: $0.state, tables: $0.tables) }
         case .terminal(let id): session.terminals.first { $0.id == id }.map { .terminal(preset: $0.preset) }
         case .unknown: nil
         }
@@ -63,7 +63,7 @@ public struct ClosedTab: Hashable, Sendable {
         case .browser(let url): return url.isEmpty || session.browserTabs?.contains { $0.url == url && !closing.contains(.browser($0.id)) } != true
         case .preview(let path): return session.previewTabs?.contains { $0.path == path && !closing.contains(.preview($0.id)) } != true
         case .simulator(let udid): return udid == nil || session.simulatorTabs?.contains { $0.udid == udid && !closing.contains(.simulator($0.id)) } != true
-        case .panel(let name, let props, _):
+        case .panel(let name, let props, _, _):
             return session.panelTabs?.contains {
                 $0.panel == name && ($0.props ?? [:]) == (props ?? [:]) && !closing.contains(.panel($0.id))
             } != true

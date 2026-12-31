@@ -18,12 +18,16 @@ import Testing
     private static func body(_ kind: String) -> String {
         switch kind {
         case "list": #"{"kind":"list","selection":"single","sections":[{"id":"s","title":"S","rows":[\#(items)]}]}"#
+        case "table":
+            #"{"kind":"table","id":"t","columns":[{"id":"a","title":"A"},{"id":"b","title":"B","width":"large"}],"sections":[{"id":"s","title":"S","rows":[\#(items.replacingOccurrences(of: #","subtitle""#, with: #","cells":{"a":{"badges":[{"text":"Todo"}]},"b":{"value":{"kind":"text","value":"Note"}}},"subtitle""#))]}]}"#
         default: #"{"kind":"board","columns":[{"id":"c","title":"C","cards":[\#(items)]}]}"#
         }
     }
 
     /// Off every width where the layout changes (stacked rows, room for a detail).
-    @Test(arguments: [("list", false, 790.0), ("list", false, 410), ("list", true, 790), ("board", false, 1200), ("board", true, 1200)])
+    @Test(arguments: [("list", false, 790.0), ("list", false, 410), ("list", true, 790), ("board", false, 1200), ("board", true, 1200),
+                      // The title and what follows it fit, and the columns scroll.
+                      ("table", false, 1400), ("table", false, 540)])
     func aResizeStepRunsNoItemAndDrawsNothingAgain(kind: String, detail: Bool, width: Double) async throws {
         var view = PanelView(sessionID: Marks.session, tabID: Marks.tab)
         view.tree = try PanelPresentationTests.decode(PanelTree.self, #"{"panelAPI":1,"body":\#(Self.body(kind))}"#)

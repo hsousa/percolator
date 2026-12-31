@@ -29,6 +29,7 @@ import Testing
         session.simulatorTabs = [SimulatorTab(id: phone, udid: "U")]
         var board = PanelTab(id: panel, panel: "board", props: ["q": .string("x")])
         board.state = ["f": .string("all")]
+        board.tables = ["t": PanelTableColumns(hidden: ["a": true])]
         session.panelTabs = [board]
         session.layout = SessionLayout(
             main: [.agent(main), .agent(extra), .diff], bottom: [.terminal(shell), .terminal(preset)],
@@ -63,7 +64,8 @@ import Testing
         (.preview(file), ClosedTab(content: .preview(path: "a.md"), region: .side, index: 1)),
         (.simulator(phone), ClosedTab(content: .simulator(udid: "U"), region: .side, index: 2)),
         (.panel(panel), ClosedTab(
-            content: .panel(name: "board", props: ["q": .string("x")], state: ["f": .string("all")]), region: .side, index: 3)),
+            content: .panel(
+                name: "board", props: ["q": .string("x")], state: ["f": .string("all")], tables: ["t": PanelTableColumns(hidden: ["a": true])]), region: .side, index: 3)),
     ])
     func aClosedTabKeepsWhatItNeedsAndWhereItWas(surface: Surface, expected: ClosedTab) {
         let session = Self.session()

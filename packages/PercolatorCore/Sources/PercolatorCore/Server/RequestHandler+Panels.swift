@@ -14,7 +14,7 @@ extension RequestHandler {
     }
 
     /// Panel tabs (#1416, ADR 0050). `panel.list` and `panel.check` (#1426) are the agent tools': a check runs the program
-    /// once without a tab and never a verb. `panel.act`, `panel.trust`, `panel.refresh`, `panel.image` and `panel.setImageHost` (#1663) are person only: tools are denied by `allows`'s default,
+    /// once without a tab and never a verb. `panel.act`, `panel.trust`, `panel.refresh`, `panel.image`, `panel.setImageHost` (#1663) and `panel.setColumns` (#1567) are person only: tools are denied by `allows`'s default,
     /// and must stay so (a program's output or a prompt injection must never reach a verb or approve a panel). The runner
     /// (#1417, `PanelService`) runs a tab on its first view and on each state change; a click (`panel.act`, #1424) runs what
     /// the tab's tree carries through `PanelService.act` and `performPanelVerb`.
@@ -31,6 +31,10 @@ extension RequestHandler {
             let before = try await store.panelTab(params.tabID, in: params.sessionID)
             let after = try await manager.setPanelState(params)
             if after != before { await panels?.rerun(PanelTabTarget(sessionID: params.sessionID, tabID: params.tabID), trigger: .state) }
+            return .accepted
+        case .panelSetColumns(let params):
+            // Never a rerun: the program doesn't know the person's columns.
+            try await store.setPanelColumns(params)
             return .accepted
         case .panelView(let target):
             guard let panels else {

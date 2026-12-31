@@ -29,6 +29,13 @@ public struct PanelGeometry: Equatable, Sendable {
         case stacked
     }
 
+    /// A table column's width by the program's hint.
+    public struct ColumnWidths: Equatable, Sendable {
+        public var small: CGFloat
+        public var medium: CGFloat
+        public var large: CGFloat
+    }
+
     /// 0 = the row's own height.
     public var rowMinHeight: CGFloat
     /// The least row width that keeps a row on one line; narrower rows stack.
@@ -87,6 +94,27 @@ public struct PanelGeometry: Equatable, Sendable {
     public var outlineIndent: CGFloat = 16
     /// A nested list's disclosure column: the chevron's slot before the check and icon.
     public var disclosureSlot: CGFloat = 12
+    /// A pane narrower than this draws a table as rows (#1567); 0 = never.
+    public var tableMinWidth: CGFloat = 0
+    /// The least the title's column shrinks to by itself before the others scroll sideways, and the least a person makes it.
+    public var tableTitleMinWidth: CGFloat = 220
+    public var tableTitleLeastWidth: CGFloat = 100
+    /// From the table's edges to its rows' content: the native list's own inset, which the headings and the held title match.
+    public var tableInset: CGFloat = Spacing.xl
+    public var tableHeaderHeight: CGFloat = 28
+    /// On both sides of a cell's content.
+    public var tableCellPadding: CGFloat = Spacing.m
+    public var tableColumnWidths = ColumnWidths(small: 84, medium: 140, large: 220)
+    public var tableColumnMinWidth: CGFloat = 44
+    public var tableColumnMaxWidth: CGFloat = 800
+    /// About a heading's character, for a column's own width.
+    public var tableHeadingCharacterWidth: CGFloat = 7
+    /// A heading's sort arrow and its place.
+    public var tableSortSlot: CGFloat = 22
+    /// The strip at a heading's end that resizes its column.
+    public var tableEdgeWidth: CGFloat = 9
+    /// Headings drag: they move, and their edges resize. Touch only shows and hides columns.
+    public var tableHeadingsDrag = true
 
     public static let mac = PanelGeometry(
         rowMinHeight: 0, inlineRowMinWidth: 420, rowHorizontalPadding: Spacing.l, rowVerticalPadding: Spacing.s,
@@ -108,7 +136,9 @@ public struct PanelGeometry: Equatable, Sendable {
         detailPadding: Spacing.xl, listSplitMinWidth: 700, detailSplitMinWidth: 700, gridTileMinWidth: 160, gridSpacing: Spacing.l,
         tileCornerRadius: 12, boardLayout: .pages, boardColumnWidth: 300, boardColumnSpacing: Spacing.l,
         cardSpacing: Spacing.m, cardPadding: Spacing.l, cardCornerRadius: BaseTokens.cardCornerRadius, columnAccentHeight: 3,
-        fieldCornerRadius: 10, formMaxWidth: .infinity, minHitTarget: 44, outlineIndent: 20, disclosureSlot: 16
+        fieldCornerRadius: 10, formMaxWidth: .infinity, minHitTarget: 44, outlineIndent: 20, disclosureSlot: 16,
+        tableMinWidth: 560, tableHeaderHeight: 36, tableColumnWidths: ColumnWidths(small: 100, medium: 164, large: 250),
+        tableHeadingCharacterWidth: 8.5, tableHeadingsDrag: false
     )
 
     /// How a board lays out at a compact (iPhone, narrow iPad pane) or regular width.

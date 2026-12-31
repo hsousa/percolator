@@ -57,6 +57,8 @@
 - In a `List`, a `Canvas` and an `.onHover` cost ~6 M a row each, as much as the row: the drawing is an `Image(size:renderer:)`, and rows have no hover.
 - A narrow list (stacked rows) still draws views: 26.7 to 25.6.
 - AppKit reference: recycled layer-backed cells drawing the same item once into a bitmap, no interaction. M instructions per item with CoreText / with `NSAttributedString` / drawing nothing: list 15.7 / 20.5 / 13.6, grid 12.6 / 18.2 / 8.4, board 21.2 / 26.5 / 14.0. A frame where nothing comes into view: 0.9, SwiftUI 2.0-3.0. Cells no cheaper than the drawn SwiftUI ones: a rewrite would gain 1-2 M a frame at most.
+- Tables (#1567), package benchmark, off-screen: CPU per scrolled frame mean 2.7, p95 5.0-5.9 ms (list 1.8-2.0, 5.2-6.1), sideways 2.3 and 2.9. A resize step, M instructions: 86 with room for every
+  title, 146 where titles shorten, 45 while only the columns are cut (list 41).
 - What is left: a grid's tiles come into view a whole line at once, and a board's cards of all columns nearly so, so their p95 frame holds 4 to 7 of them.
 
 ### Resizing the region (#1676)

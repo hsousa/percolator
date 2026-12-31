@@ -44,6 +44,13 @@ extension DaemonStore {
         try await sendAccepted(.panelSetState(PanelSetStateParams(sessionID: session, tabID: tab, state: state)), session: session)
     }
 
+    /// `panel.setColumns` (#1567): the person's columns of one table; nil = as the program declares them. The stored tab arrives
+    /// with `session.upserted`.
+    public func setPanelColumns(session: SessionID, tab: PanelTabID, table: String, columns: PanelTableColumns?) async throws {
+        let params = PanelSetColumnsParams(sessionID: session, tabID: tab, table: table, columns: columns)
+        try await sendAccepted(.panelSetColumns(params), session: session)
+    }
+
     /// `panel.act`: what the person did in the tab, answered once the click's work is done (#1424) with what only this
     /// client can do. `key`: what the click's progress shows on (`PanelView.acts`). Only ever from the person's own click
     /// or tap (ADR 0050).

@@ -26,6 +26,7 @@ import Testing
         func panelViews() -> AsyncStream<PanelView> { AsyncStream { _ in } }
         func panelView(session: SessionID, tab: PanelTabID) async throws -> PanelView { view }
         func setPanelState(session: SessionID, tab: PanelTabID, state: [String: JSONValue]) async throws {}
+        func setPanelColumns(session: SessionID, tab: PanelTabID, table: String, columns: PanelTableColumns?) async throws {}
         func actInPanel(session: SessionID, tab: PanelTabID, input: PanelUserInput, key: String?) async throws -> PanelActed {
             throw ProtocolError(code: .unsupported, message: "Not yet")
         }

@@ -33,6 +33,18 @@ public enum PanelToolbarItem: Hashable, Sendable {
     }
 }
 
+extension PanelToolbarItem {
+    /// The key of its value in the tab's state; nil for one that holds none.
+    public var stateID: String? {
+        switch self {
+        case .segmented(let choice), .picker(let choice): choice.id
+        case .search(let search): search.id
+        case .toggle(let toggle): toggle.id
+        case .button, .spacer, .menu, .unknown: nil
+        }
+    }
+}
+
 extension PanelTree {
     /// The toolbar's items with each menu's own after it.
     public var toolbarItems: [PanelToolbarItem] {
@@ -226,6 +238,8 @@ public struct PanelRow: Codable, Hashable, Sendable, Identifiable {
     public var icon: PanelIcon?
     public var badges: [PanelBadge]?
     public var accessories: [PanelAccessory]?
+    /// A table's values by column id (265, #1567); a table draws them in place of `body`, `badges` and `accessories`.
+    public var cells: [String: PanelCell]?
     public var actions: [PanelAction]?
     public var check: PanelCheck?
     public var disabled: Bool?
@@ -243,7 +257,7 @@ public struct PanelRow: Codable, Hashable, Sendable, Identifiable {
     public static let maxDepth = 8
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, subtitle, body, icon, badges, accessories, actions, check, disabled, detail, lazyDetail, children, collapsed
+        case id, title, subtitle, body, icon, badges, accessories, cells, actions, check, disabled, detail, lazyDetail, children, collapsed
     }
 
     public init(from decoder: any Decoder) throws {
@@ -255,6 +269,7 @@ public struct PanelRow: Codable, Hashable, Sendable, Identifiable {
         icon = container.lossy(forKey: .icon)
         badges = container.decodeLossyList(PanelBadge.self, forKey: .badges)
         accessories = container.decodeLossyList(PanelAccessory.self, forKey: .accessories)
+        cells = (container.lossy(forKey: .cells) as [String: LossyElement<PanelCell>]?)?.compactMapValues(\.value)
         actions = container.decodeLossyList(PanelAction.self, forKey: .actions)
         check = container.lossy(forKey: .check)
         disabled = container.lossy(forKey: .disabled)

@@ -179,14 +179,22 @@ extension PanelTabModel {
         var forms: [PanelFormKey: PanelForm] = [:]
         func add(_ form: PanelForm) { if forms[PanelFormKey(form)] == nil { forms[PanelFormKey(form)] = form } }
         func visit(_ actions: [PanelAction]?) { for action in actions ?? [] { action.form.map(add) } }
+        func visit(_ list: PanelList) {
+            for header in list.header ?? [] { visit(header) }
+            for row in list.allRows {
+                visit(row.actions)
+                visit(row.detail)
+            }
+        }
         func visit(_ node: PanelNode?) {
             switch node {
             case .form(let form)?: add(form)
-            case .list(let list)?:
-                for header in list.header ?? [] { visit(header) }
-                for row in list.allRows {
-                    visit(row.actions)
-                    visit(row.detail)
+            case .list(let list)?: visit(list)
+            case .table(let table)?:
+                visit(table.list)
+                for row in table.list.allRows {
+                    let cells = row.cells ?? [:]
+                    visit(cells.keys.sorted().compactMap { cells[$0]?.action })
                 }
             case .detail(let detail)?: visit(detail.actions)
             case .grid(let grid)?: for tile in grid.tiles { visit(tile.actions) }

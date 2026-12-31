@@ -20,12 +20,14 @@ struct PanelResizeBenchmark {
     /// Every row or card has a detail, so a selected one opens it.
     private static func tree(_ kind: String) throws -> PanelTree {
         let items = (0 ..< 100).map { index in
-            PanelScrollBenchmark.item(index, .all).merging(["detail": ["kind": "detail", "title": "Issue \(index)", "text": "Body"]]) { $1 }
+            (kind == "table" ? PanelScrollBenchmark.tableRow(index) : PanelScrollBenchmark.item(index, .all)).merging(["detail": ["kind": "detail", "title": "Issue \(index)", "text": "Body"]]) { $1 }
         }
         let body: [String: Any] = kind == "list"
             ? ["kind": "list", "selection": "single", "sections": [["id": "s", "title": "Section", "rows": items]]]
             : ["kind": "board", "columns": (0 ..< 4).map { ["id": "c\($0)", "title": "Column \($0)", "cards": Array(items[$0 * 25 ..< ($0 + 1) * 25])] }]
-        let data = try JSONSerialization.data(withJSONObject: ["panelAPI": 1, "body": body])
+        let columns = ["status", "labels", "updated", "comments", "session"].map { ["id": $0, "title": $0.capitalized] }
+        let table: [String: Any] = ["kind": "table", "id": "t", "columns": columns, "selection": "single", "sections": [["id": "s", "title": "Section", "rows": items]]]
+        let data = try JSONSerialization.data(withJSONObject: ["panelAPI": 1, "body": kind == "table" ? table : body])
         return try PercolatorJSON.decoder().decode(PanelTree.self, from: data)
     }
 
@@ -74,6 +76,7 @@ struct PanelResizeBenchmark {
         // From 900 pt the list keeps room for a detail, itself 480 pt wide from 1200 up; `narrow` is stacked rows.
         let cases: [(name: String, kind: String, detail: Bool, width: CGFloat)] = [
             ("list", "list", false, 800), ("list-wide", "list", false, 1400), ("list-detail", "list", true, 1400), ("narrow", "list", false, 410),
+            ("table", "table", false, 1400), ("table-cut", "table", false, 1000), ("table-narrow", "table", false, 560), ("table-detail", "table", true, 1200),
             ("board", "board", false, 1200), ("board-detail", "board", true, 1200),
         ]
         // Instructions vary by 1 % from run to run; alone, long enough to sample the process.

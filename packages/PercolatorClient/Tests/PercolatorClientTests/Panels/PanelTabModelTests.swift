@@ -57,6 +57,23 @@ import PercolatorProtocol
             }
         }
 
+        var columns: [(table: String, columns: PanelTableColumns?)] = []
+        var columnsResult: Result<Void, ProtocolError> = .success(())
+        /// Whether the upsert arrives with the answer.
+        var storesColumns = true
+
+        func setPanelColumns(session: SessionID, tab: PanelTabID, table: String, columns: PanelTableColumns?) async throws {
+            self.columns.append((table, columns))
+            try columnsResult.get()
+            if storesColumns { store(columns, of: table) }
+        }
+
+        func store(_ columns: PanelTableColumns?, of table: String) {
+            guard var stored = sessions[PanelTabModelTests.session], stored.panelTabs?.isEmpty == false else { return }
+            stored.panelTabs?[0].tables = columns.map { [table: $0] }
+            sessions[PanelTabModelTests.session] = stored
+        }
+
         func actInPanel(session: SessionID, tab: PanelTabID, input: PanelUserInput, key: String?) async throws -> PanelActed {
             acts.append(input)
             actKeys.append(key)

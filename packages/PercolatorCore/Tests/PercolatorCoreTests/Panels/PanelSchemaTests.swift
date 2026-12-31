@@ -335,7 +335,8 @@ import PercolatorProtocol
             "row": codec(PanelRow.self), "check": codec(PanelCheck.self), "field": codec(PanelField.self),
             "cancel": codec(PanelCancel.self), "input": codec(PanelFormField.self), "tile": codec(PanelTile.self),
             "column": codec(PanelColumn.self), "detailSection": codec(PanelDetailSection.self), "detailEntry": codec(PanelDetailEntry.self),
-            "sheetForm": codec(PanelForm.self),
+            "sheetForm": codec(PanelForm.self), "tableColumn": codec(PanelColumnSpec.self), "tableSort": codec(PanelTableSort.self),
+            "cell": codec(PanelCell.self),
         ]
         for kind in ["segmented", "picker", "search", "toggle", "button", "spacer", "menu"] { codecs["toolbar.\(kind)"] = codec(PanelToolbarItem.self) }
         for kind in PanelSchema.nodeKinds { codecs[kind] = codec(PanelNode.self) }
@@ -355,6 +356,8 @@ import PercolatorProtocol
     static func labels(_ value: Any) -> Set<String> {
         let mirror = Mirror(reflecting: value)
         if mirror.displayStyle == .enum, let payload = mirror.children.first { return labels(payload.value) }
+        // A table's list is encoded flat.
+        if let table = value as? PanelTable { return Set(mirror.children.compactMap(\.label)).subtracting(["list"]).union(labels(table.list)) }
         return Set(mirror.children.compactMap { $0.label == "sheet" ? "form" : $0.label })
     }
 

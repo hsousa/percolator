@@ -67,6 +67,9 @@ private struct Clickable {
                 add(row.actions)
                 if let check = row.check { checks.insert(Check(row: row.id, verb: check.action)) }
             }
+        case .table(let table):
+            add(.list(table.list))
+            for row in table.list.allRows where row.disabled != true { add((row.cells ?? [:]).values.compactMap(\.action)) }
         case .form(let form):
             add(form)
         case .grid(let grid):

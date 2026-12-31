@@ -568,6 +568,8 @@ import PercolatorProtocol
             .panelList(PanelListParams(sessionID: rig.other.id)),
             .panelCheck(PanelCheckParams(sessionID: rig.other.id, panel: "prs")),
             .panelSetState(PanelSetStateParams(sessionID: rig.mine.id, tabID: PanelTabID(host: rig.mine.id.host, local: "pn"), state: [:])),
+            .panelSetColumns(PanelSetColumnsParams(
+                sessionID: rig.mine.id, tabID: PanelTabID(host: rig.mine.id.host, local: "pn"), table: "t", columns: nil)),
             .panelView(PanelTabTarget(sessionID: rig.other.id, tabID: PanelTabID(host: rig.mine.id.host, local: "pn"))),
             .panelAct(PanelActParams(
                 sessionID: rig.mine.id, tabID: PanelTabID(host: rig.mine.id.host, local: "pn"),
@@ -700,7 +702,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 247
+    static let kindCount = 248
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -1016,6 +1018,7 @@ import PercolatorProtocol
         case .simulatorNotesSend: 240
         case .panelImage: 244
         case .panelSetImageHost: 245
+        case .panelSetColumns: 247
         }
     }
 }

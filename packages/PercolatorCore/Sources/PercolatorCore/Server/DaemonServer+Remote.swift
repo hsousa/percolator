@@ -454,6 +454,7 @@ extension Request {
         case .panelChoices(let params): params.sessionID
         case .panelImage(let params): params.sessionID
         case .panelSetImageHost(let params): params.sessionID
+        case .panelSetColumns(let params): params.sessionID
         default: nil
         }
     }

@@ -69,6 +69,8 @@ import PercolatorProtocol
             return (list.header ?? []).flatMap(unknownKinds) + list.sections.flatMap(\.rows).flatMap { row in
                 (row.detail.map(unknownKinds) ?? []) + accessories(row.accessories)
             }
+        case .table(let table):
+            return unknownKinds(.list(table.list)) + table.list.allRows.flatMap { accessories($0.cells?.values.compactMap(\.value)) }
         case .form(let form): return form.fields.compactMap { if case .unknown(let kind, _) = $0 { kind } else { nil } }
         case .board(let board): return board.columns.flatMap(\.cards).flatMap { accessories($0.accessories) }
         case .grid(let grid): return grid.tiles.flatMap { accessories($0.accessories) }

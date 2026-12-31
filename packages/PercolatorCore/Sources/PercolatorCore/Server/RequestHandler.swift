@@ -332,7 +332,7 @@ public struct RequestHandler: RequestHandling {
                 return try await handleSimulatorNotes(request, isTool: tool != nil, unverified: unverified, connection: connection)
             case .previewOpen(let params): return try await openPreview(params, isTool: tool != nil)
             case .panelOpen, .panelSetState, .panelView, .panelAct, .panelTrust, .panelRefresh, .panelList, .panelCheck, .panelChoices, .panelRenderAnswer, .panelCatalog,
-                 .panelCustomize, .panelCompare, .panelKeepCustomized, .panelResetToBundled, .panelImage, .panelSetImageHost:
+                 .panelCustomize, .panelCompare, .panelKeepCustomized, .panelResetToBundled, .panelImage, .panelSetImageHost, .panelSetColumns:
                 return try await handlePanel(request, connection: connection)
             case .terminalOpen(let params): return .terminal(try await manager.openTerminal(params))
             case .terminalRestart(let params):

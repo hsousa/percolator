@@ -27,6 +27,7 @@ public protocol PanelTabSource: AnyObject {
     func panelViews() -> AsyncStream<PanelView>
     func panelView(session: SessionID, tab: PanelTabID) async throws -> PanelView
     func setPanelState(session: SessionID, tab: PanelTabID, state: [String: JSONValue]) async throws
+    func setPanelColumns(session: SessionID, tab: PanelTabID, table: String, columns: PanelTableColumns?) async throws
     func actInPanel(session: SessionID, tab: PanelTabID, input: PanelUserInput, key: String?) async throws -> PanelActed
     func trustPanel(session: SessionID, panel: String, hash: String) async throws
     func refreshPanel(session: SessionID, tab: PanelTabID) async throws
@@ -154,6 +155,9 @@ public final class PanelTabModel {
     /// Rows and cards whose detail act answered: the next newer tree resolves them.
     @ObservationIgnored var detailsAnswered: [String: Date?] = [:]
     private var edits: [String: JSONValue] = [:]
+    /// Changed columns by table id (`PanelTabModel+Table`).
+    var columnEdits: [String: ColumnsEdit] = [:]
+    @ObservationIgnored var nextColumnsEdit = 0
     /// Form values typed here, by form then field id (`.null`: cleared), until a submit's answer or cancel.
     var formEdits: [PanelFormKey: [String: JSONValue]] = [:]
     /// Forms whose submit is in flight.
@@ -246,11 +250,8 @@ public final class PanelTabModel {
     /// Whether the daemon knows `panel.refresh` (an older one in the window doesn't): Refresh and Retry show only then.
     public var canRefresh: Bool { source.supports(method: "panel.refresh") }
 
-    /// The list's sections, when the body is a list.
-    public var sections: [PanelSection]? {
-        guard case .list(let list)? = tree?.body else { return nil }
-        return list.sections
-    }
+    /// The sections of a list or table.
+    public var sections: [PanelSection]? { tree?.body.rowList?.sections }
 
     public func row(_ id: String) -> PanelRow? {
         sections?.lazy.flatMap(\.allRows).first { $0.id == id }

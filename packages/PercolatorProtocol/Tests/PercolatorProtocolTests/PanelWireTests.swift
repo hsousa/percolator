@@ -438,6 +438,8 @@ import Testing
     static func containsUnknown(_ node: PanelNode) -> Bool {
         switch node {
         case .unknown: return true
+        case .table(let table):
+            return containsUnknown(.list(table.list))
         case .list(let list):
             return (list.header ?? []).contains(where: containsUnknown) || list.sections.flatMap(\.rows).contains { row in
                 (row.detail.map(containsUnknown) ?? false) || (row.accessories ?? []).contains { if case .unknown = $0 { true } else { false } }

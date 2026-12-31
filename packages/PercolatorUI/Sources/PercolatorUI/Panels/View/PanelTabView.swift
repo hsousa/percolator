@@ -116,7 +116,7 @@ public struct PanelTabView: View {
 
     /// Toolbar buttons of a multi-selection list act on its selection.
     private func selectedRows(_ tree: PanelTree) -> [String]? {
-        guard case .list(let list) = tree.body, list.selection == .multi else { return nil }
+        guard tree.body.rowList?.selection == .multi else { return nil }
         return model.selection.sorted()
     }
 }
@@ -172,6 +172,7 @@ struct PanelBody: View {
     var body: some View {
         switch node {
         case .list(let list): PanelListView(list: list, runner: runner)
+        case .table(let table): PanelTableView(table: table, runner: runner)
         case .detail: PanelDetailNode(node: node, runner: runner)
         case .empty, .loading, .error: PanelStateView(node: node, runner: runner)
         case .form(let form): PanelFormView(form: form, runner: runner, isBody: true)

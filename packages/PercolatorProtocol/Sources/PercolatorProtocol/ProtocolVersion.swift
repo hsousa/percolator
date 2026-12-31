@@ -437,7 +437,12 @@ public enum ProtocolVersion {
     /// 263: the agent's cursor on a browser page (#1682): `BrowserCdpParams.pointer` (`BrowserAgentPointer`, optional, malformed
     ///      reads nil) and the event `browser.agentPointer` (`BrowserAgentPointerEvent`; an older client skips it)
     /// 264: the tab a panel click opened (#1695): `PanelActed.openedTab` (`Surface`), optional, malformed reads nil
-    public static let current = 264
+    /// 265: tables in panels (#1567): node kind `table` (`PanelTable`; an older client draws its unknown placeholder),
+    ///      `PanelRow.cells`, `PanelTab.tables` (persisted, malformed entries dropped), both optional, and `panel.setColumns`
+    ///      (`PanelSetColumnsParams`) -> `accepted`, person only
+    public static let current = 265
+    /// The first version whose panel tabs keep a table's columns.
+    public static let panelTables = 265
     /// The first version whose browser tabs can be held.
     public static let browserHold = 261
     /// The first version whose panel details show remote images (#1663).

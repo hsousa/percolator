@@ -45,6 +45,8 @@ public struct PanelTree: Codable, Hashable, Sendable {
 /// JSON it came as (encoded back unchanged).
 public enum PanelNode: Hashable, Sendable {
     case list(PanelList)
+    /// Added in 265 (#1567).
+    case table(PanelTable)
     case detail(PanelDetail)
     case form(PanelForm)
     case grid(PanelGrid)
@@ -57,6 +59,7 @@ public enum PanelNode: Hashable, Sendable {
     public var kind: String {
         switch self {
         case .list: "list"
+        case .table: "table"
         case .detail: "detail"
         case .form: "form"
         case .grid: "grid"
@@ -74,6 +77,7 @@ extension PanelNode: Codable {
         let (kind, raw) = try PanelKinded.read(decoder)
         let node: PanelNode? = switch kind {
         case "list": (try? PanelList(from: decoder)).map(PanelNode.list)
+        case "table": (try? PanelTable(from: decoder)).map(PanelNode.table)
         case "detail": (try? PanelDetail(from: decoder)).map(PanelNode.detail)
         case "form": (try? PanelForm(from: decoder)).map(PanelNode.form)
         case "grid": (try? PanelGrid(from: decoder)).map(PanelNode.grid)
@@ -89,6 +93,7 @@ extension PanelNode: Codable {
     public func encode(to encoder: any Encoder) throws {
         switch self {
         case .list(let value): try PanelKinded.write(value, kind: kind, to: encoder)
+        case .table(let value): try PanelKinded.write(value, kind: kind, to: encoder)
         case .detail(let value): try PanelKinded.write(value, kind: kind, to: encoder)
         case .form(let value): try PanelKinded.write(value, kind: kind, to: encoder)
         case .grid(let value): try PanelKinded.write(value, kind: kind, to: encoder)

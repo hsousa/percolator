@@ -229,6 +229,27 @@
       ],
       "type" : "object"
     },
+    "cell" : {
+      "additionalProperties" : false,
+      "description" : "A row's value in one column; none is blank.",
+      "properties" : {
+        "action" : {
+          "$ref" : "#/$defs/action",
+          "description" : "Draws the cell as a link, its title when the cell has no value and no badges."
+        },
+        "badges" : {
+          "description" : "Drawn after value.",
+          "items" : {
+            "$ref" : "#/$defs/badge"
+          },
+          "type" : "array"
+        },
+        "value" : {
+          "$ref" : "#/$defs/accessory"
+        }
+      },
+      "type" : "object"
+    },
     "chainableVerb" : {
       "oneOf" : [
         {
@@ -754,6 +775,9 @@
           "$ref" : "#/$defs/list"
         },
         {
+          "$ref" : "#/$defs/table"
+        },
+        {
           "$ref" : "#/$defs/detail"
         },
         {
@@ -818,7 +842,7 @@
     },
     "row" : {
       "additionalProperties" : false,
-      "description" : "A row of a list.",
+      "description" : "A row of a list or a table.",
       "properties" : {
         "accessories" : {
           "items" : {
@@ -841,6 +865,25 @@
         "body" : {
           "description" : "Plain text under the title, up to 4 lines.",
           "type" : "string"
+        },
+        "cells" : {
+          "additionalProperties" : {
+            "$ref" : "#/$defs/cell"
+          },
+          "description" : "Tables only: its values by column id, drawn in place of body, badges and accessories.",
+          "examples" : [
+            {
+              "status" : {
+                "badges" : [
+                  {
+                    "role" : "success",
+                    "text" : "Open"
+                  }
+                ]
+              }
+            }
+          ],
+          "type" : "object"
         },
         "check" : {
           "$ref" : "#/$defs/check"
@@ -969,6 +1012,120 @@
         "id",
         "fields",
         "submit"
+      ],
+      "type" : "object"
+    },
+    "table" : {
+      "additionalProperties" : false,
+      "description" : "Rows with columns: a list's sections, each row's values in its cells. The program sorts: the person's choice comes back in the state under the table's id, as [{\"column\": \"status\", \"descending\": true}], first column first.",
+      "properties" : {
+        "columns" : {
+          "description" : "In order, after the title's; one with the id title names that column and makes it sortable. Ids unique.",
+          "items" : {
+            "$ref" : "#/$defs/tableColumn"
+          },
+          "type" : "array"
+        },
+        "header" : {
+          "description" : "Up to two detail or form nodes above the first section.",
+          "items" : {
+            "$ref" : "#/$defs/headerNode"
+          },
+          "maxItems" : 2,
+          "type" : "array"
+        },
+        "id" : {
+          "description" : "Unlike any toolbar control's.",
+          "type" : "string"
+        },
+        "kind" : {
+          "const" : "table"
+        },
+        "sections" : {
+          "items" : {
+            "$ref" : "#/$defs/section"
+          },
+          "type" : "array"
+        },
+        "selection" : {
+          "description" : "How many rows can be selected (none by default).",
+          "enum" : [
+            "none",
+            "single",
+            "multi"
+          ],
+          "type" : "string"
+        },
+        "sort" : {
+          "description" : "The order of the rows when the person chose none.",
+          "items" : {
+            "$ref" : "#/$defs/tableSort"
+          },
+          "maxItems" : 2,
+          "type" : "array"
+        },
+        "sticky" : {
+          "description" : "How many columns stay while the others scroll sideways, counting the title's (1 by default, 0 for none). Fewer stay where they would fill the tab.",
+          "minimum" : 0,
+          "type" : "integer"
+        }
+      },
+      "required" : [
+        "kind",
+        "id",
+        "columns",
+        "sections"
+      ],
+      "type" : "object"
+    },
+    "tableColumn" : {
+      "additionalProperties" : false,
+      "description" : "A column of a table.",
+      "properties" : {
+        "hidden" : {
+          "description" : "Hidden until the person shows it.",
+          "type" : "boolean"
+        },
+        "id" : {
+          "type" : "string"
+        },
+        "sortable" : {
+          "description" : "A click on its heading asks for the rows sorted by it.",
+          "type" : "boolean"
+        },
+        "title" : {
+          "description" : "Its heading.",
+          "type" : "string"
+        },
+        "width" : {
+          "description" : "How wide it starts; by default what its cells hold decides.",
+          "enum" : [
+            "small",
+            "medium",
+            "large"
+          ],
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "id",
+        "title"
+      ],
+      "type" : "object"
+    },
+    "tableSort" : {
+      "additionalProperties" : false,
+      "description" : "One column the rows are sorted by.",
+      "properties" : {
+        "column" : {
+          "type" : "string"
+        },
+        "descending" : {
+          "type" : "boolean"
+        }
+      },
+      "required" : [
+        "column"
       ],
       "type" : "object"
     },

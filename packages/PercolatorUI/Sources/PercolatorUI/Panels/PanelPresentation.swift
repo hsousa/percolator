@@ -518,11 +518,11 @@ public enum PanelRowStatus: Equatable, Sendable {
 @MainActor
 public enum PanelActMarks {
     /// A list row's mark: a running action, else its first failed one. Its check marks itself.
-    public static func rowStatus(_ row: PanelRow, in model: PanelTabModel) -> PanelRowStatus? {
+    public static func rowStatus(_ row: PanelRow, in model: PanelTabModel, keys: PanelActionKeys = PanelActionKeys()) -> PanelRowStatus? {
         let actions = Array((row.actions ?? []).enumerated())
-        if actions.contains(where: { model.isBusy(PanelIDs.action(row.id, $0.offset)) }) { return .busy }
+        if actions.contains(where: { model.isBusy(keys.action(row, $0.offset)) }) { return .busy }
         return actions.lazy.compactMap { index, action in
-            model.actFailure(PanelIDs.action(row.id, index)).map { .failed(PanelText.actFailed(action.title, $0)) }
+            model.actFailure(keys.action(row, index)).map { .failed(PanelText.actFailed(action.title, $0)) }
         }.first
     }
 

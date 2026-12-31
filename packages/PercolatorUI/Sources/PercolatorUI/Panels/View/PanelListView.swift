@@ -10,7 +10,10 @@ import SwiftUI
 struct PanelListView: View {
     let list: PanelList
     let runner: PanelActionRunner
+    /// The table `list` belongs to (#1567), drawn in columns; nil = a list.
+    var table: PanelTable?
     @Environment(\.panelGeometry) private var geometry
+    @Environment(\.panelActionKeys) private var keys
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Room for a detail beside the list; nil before the first layout. Never the width itself (#1676): each step of a resize
     /// would build the list again.
@@ -18,6 +21,12 @@ struct PanelListView: View {
     @State private var detailHidden = false
     /// The native list dropped its selection, the model kept it: for one update the list hears so, else it never shows it again.
     @State private var dropped = false
+    /// The floating detail covers a wide table, until it closes.
+    @State private var expanded = false
+    @State private var resizing: PanelColumnResize?
+    @State private var tableWidths = PanelTableWidths()
+    /// How many of a table's columns the pane has room to hold: the count, never the width (#1676).
+    @State private var sticky = 1
     @FocusState private var focused: Bool
 
     private var model: PanelTabModel { runner.model }
@@ -26,18 +35,34 @@ struct PanelListView: View {
     var body: some View {
         let rows = rows
         let shown = shownRow(in: rows)
-        let keepsRoom = PanelListRules.keepsDetailRoom(list)
+        let keepsRoom = table == nil && PanelListRules.keepsDetailRoom(list)
         PanelDetailHost(
             placement: placement, shown: shown.map { PanelShownItem(id: $0) }, runner: runner, rowDepth: PanelListRules.deepest(list),
-            placeholder: keepsRoom ? placeholder(rows) : nil, dismiss: dismiss, runPrimary: { primaryAction([$0]) },
+            placeholder: keepsRoom ? placeholder(rows) : nil, expanded: table != nil && wide == true ? $expanded : nil,
+            dismiss: dismiss, runPrimary: { primaryAction([$0]) },
             content: {
-                list(rows)
+                if let table {
+                    let layout = tableLayout(table)
+                    // The columns' scroll ends where a trailing detail starts, or it would cover the last ones for good. At once, as the board's.
+                    let trails = shown != nil && placement == .trailing
+                    PanelUncoveredLayout(trails: trails, geometry: geometry) {
+                        PanelTableSurface(table: table, layout: layout, runner: runner, resizing: $resizing) { list(rows, columns: layout) }
+                            // Not during a drag: a column that leaves the held ones would take the edge being dragged with it.
+                            .onGeometryChange(for: Int?.self) { [geometry, wanted = table.sticky ?? 1, drags = resizing != nil] proxy in
+                                drags || proxy.size.width <= 0 ? nil : layout.sticky(wanted: wanted, width: proxy.size.width, geometry: geometry)
+                            } action: { sticky = $0 ?? sticky }
+                    }
+                    .transaction(value: trails) { $0.animation = nil }
+                } else {
+                    list(rows, columns: nil)
+                }
             })
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: shown != nil)
-        .onGeometryChange(for: Bool?.self) { [geometry] proxy in
-            proxy.size.width > 0 ? PanelListRules.isWide(proxy.size.width, board: false, geometry: geometry) : nil
+        .onGeometryChange(for: Bool?.self) { [geometry, floats = table != nil] proxy in
+            proxy.size.width > 0 ? PanelListRules.isWide(proxy.size.width, board: floats, geometry: geometry) : nil
         } action: { wide = $0 }
         .onChange(of: model.selection) { detailHidden = false }
+        .onChange(of: shown == nil) { _, gone in if gone { expanded = false } }
     }
 
     private var rows: [PanelRow] {
@@ -45,7 +70,13 @@ struct PanelListView: View {
     }
 
     private var placement: PanelDetailPlacement {
-        PanelListRules.detailPlacement(wide: wide == true, board: false, geometry: geometry)
+        PanelListRules.detailPlacement(wide: wide == true, board: table != nil, expanded: expanded, geometry: geometry)
+    }
+
+    private func tableLayout(_ table: PanelTable) -> PanelTableLayout {
+        PanelTableLook.layout(
+            of: table, saved: model.savedColumns, own: tableWidths.own(of: table, at: model.view?.updatedAt, geometry: geometry),
+            resizing: resizing, sticky: sticky, geometry: geometry)
     }
 
     /// The row whose detail shows. None before the first layout: a wide pane would open a sheet first.
@@ -100,23 +131,25 @@ struct PanelListView: View {
         }
     }
 
-    private func list(_ rows: [PanelRow]) -> some View {
+    /// `columns`: a table's; its header nodes stand above its headings.
+    private func list(_ rows: [PanelRow], columns: PanelTableLayout?) -> some View {
         List(selection: selection) {
-            ForEach(Array((list.header ?? []).prefix(2).enumerated()), id: \.offset) { index, node in
+            ForEach(Array((columns == nil ? list.header ?? [] : []).prefix(2).enumerated()), id: \.offset) { index, node in
                 PanelHeaderNode(node: node, runner: runner)
                     .accessibilityIdentifier(PanelIDs.header(index))
-                                        .selectionDisabled()
+                    .selectionDisabled()
             }
             ForEach(list.sections) { section in
                 if !section.rows.isEmpty || section.emptyText != nil {
-                    sectionView(section)
+                    sectionView(section, columns: columns)
                 }
             }
         }
         #if os(iOS)
-        .listStyle(.insetGrouped)
+        .modifier(PanelListStyle(isTable: columns != nil))
         #else
         .listStyle(.inset)
+        .contentMargins(.top, columns == nil ? nil : 0, for: .scrollContent)
         .background { PanelListOverdraw() }
         #endif
         // Touch rows take their tap themselves (`PanelRowView.onTap`): iOS doesn't run this primary action on a tap
@@ -150,29 +183,37 @@ struct PanelListView: View {
         #endif
     }
 
-    private func sectionView(_ section: PanelSection) -> some View {
+    private func sectionView(_ section: PanelSection, columns: PanelTableLayout?) -> some View {
         Section {
             if !model.isCollapsed(section) {
                 if section.rows.isEmpty, let emptyText = section.emptyText {
-                    Text(emptyText).foregroundStyle(.secondary).selectionDisabled()                }
+                    Text(emptyText).foregroundStyle(.secondary).modifier(PanelTableText()).modifier(PanelTableRowInsets(active: columns != nil)).selectionDisabled()
+                }
                 let nests = PanelListRules.nests(section.rows)
                 ForEach(PanelListRules.outline(section.rows) { model.isCollapsed($0) }) { item in
                     let row = item.row
                     PanelSingleView {
-                        PanelRowView(
-                            row: row, runner: runner, selected: model.selection.contains(row.id),
-                            onTap: geometry.rowActions == .swipe && !runner.selecting ? { primaryAction([row.id]) } : nil,
-                            outline: nests ? item : nil)
+                        let selected = model.selection.contains(row.id)
+                        let onTap = geometry.rowActions == .swipe && !runner.selecting ? { primaryAction([row.id]) } : nil
+                        if let columns {
+                            PanelTableRowView(row: row, columns: columns, runner: runner, selected: selected, onTap: onTap, outline: nests ? item : nil)
+                        } else {
+                            PanelRowView(row: row, runner: runner, selected: selected, onTap: onTap, outline: nests ? item : nil)
+                        }
                     }
+                    .modifier(PanelTableRowInsets(active: columns != nil))
                     .tag(row.id)
                     .selectionDisabled(row.disabled == true)
                 }
             }
         } header: {
             // The id goes on the header only: on the Section it overrides every row's own id.
-            sectionHeader(section).accessibilityIdentifier(PanelIDs.section(section.id))        } footer: {
+            sectionHeader(section).modifier(PanelTableText()).modifier(PanelTableRowInsets(active: columns != nil, vertical: nil))
+                .accessibilityIdentifier(PanelIDs.section(section.id))
+        } footer: {
             if let footer = section.footer, !model.isCollapsed(section) {
-                Text(footer).font(.footnote).foregroundStyle(.secondary)            }
+                Text(footer).font(.footnote).foregroundStyle(.secondary).modifier(PanelTableText())
+            }
         }
     }
 
@@ -250,14 +291,25 @@ struct PanelListView: View {
     private func menuActions(of row: PanelRow) -> some View {
         ForEach(Array((row.actions ?? []).enumerated()), id: \.offset) { index, action in
             Button(role: action.style == .destructive ? .destructive : nil) {
-                runner.perform(action, id: PanelIDs.action(row.id, index), rows: [row.id])
+                runner.perform(action, id: keys.action(row, index), rows: [row.id])
             } label: {
                 if let symbol = action.symbol { Label(action.title, systemImage: symbol) } else { Text(action.title) }
             }
-            .disabled(action.disabled == true || model.isBusy(PanelIDs.action(row.id, index)))
+            .disabled(action.disabled == true || model.isBusy(keys.action(row, index)))
         }
     }
 }
+
+#if os(iOS)
+/// A table's group headers stay under its headings, over the rows' own edge: plain.
+private struct PanelListStyle: ViewModifier {
+    let isTable: Bool
+
+    func body(content: Content) -> some View {
+        if isTable { content.listStyle(.plain) } else { content.listStyle(.insetGrouped) }
+    }
+}
+#endif
 
 /// One view whatever `content` is: a `List` walks every row whose number of views it can't tell from its type (#1673).
 /// iOS takes a row as it is (its swipe actions).
@@ -288,6 +340,7 @@ struct PanelRowView: View {
     var onTap: (() -> Void)?
     /// In a section whose rows nest (#1436): the row's depth and disclosure; nil = a flat list, drawn as before.
     var outline: PanelOutlineRow?
+    @Environment(\.panelActionKeys) private var keys
     @Environment(\.panelGeometry) private var geometry
     @Environment(\.panelRowRoom) private var room
     @Environment(\.panelProbe) private var probe
@@ -320,11 +373,11 @@ struct PanelRowView: View {
     var body: some View {
         // swiftlint:disable:next redundant_discardable_let - a view builder takes no Void statement
         let _ = probe?.bodies += 1
-        let status = PanelActMarks.rowStatus(row, in: model)
+        let status = PanelActMarks.rowStatus(row, in: model, keys: keys)
         let layout = room.layout(of: row, depth: outline?.depth ?? 0)
         HStack(alignment: layout == .stacked ? .top : .center, spacing: geometry.rowSpacing) {
-            if let outline { disclosure(outline) }
-            if row.check != nil { checkBox }
+            if let outline { PanelRowDisclosure(outline: outline, toggle: toggle) }
+            if row.check != nil { PanelRowCheck(row: row, model: model) }
             #if os(macOS)
             if draws(layout) {
                 PanelDrawnRow(row: row, layout: layout)
@@ -334,7 +387,7 @@ struct PanelRowView: View {
             #else
             views(layout)
             #endif
-            if let status { statusMark(status).frame(maxHeight: .infinity, alignment: .center) }
+            if let status { PanelRowStatusMark(status: status).frame(maxHeight: .infinity, alignment: .center) }
         }
         .padding(.vertical, geometry.rowVerticalPadding)
         .frame(minHeight: geometry.rowMinHeight)
@@ -345,71 +398,13 @@ struct PanelRowView: View {
         .accessibilityLabel(PanelText.rowLabel(row, now: .now))
         .accessibilityValue(PanelText.rowValue(selected: selected, status: status, outline: outline))
         .accessibilityIdentifier(PanelIDs.row(row.id))
-        .accessibilityActions {
-            if let outline, outline.disclosure != .none {
-                let collapsed = outline.disclosure == .collapsed
-                Button(collapsed ? String(localized: "Expand", bundle: #bundle) : String(localized: "Collapse", bundle: #bundle)) {
-                    toggle()
-                }
-            }
-            ForEach(Array((row.disabled == true ? [] : row.actions ?? []).enumerated()), id: \.offset) { index, action in
-                Button(action.title) { runner.perform(action, id: PanelIDs.action(row.id, index), rows: [row.id]) }
-            }
-        }
+        .accessibilityActions { PanelRowActions(row: row, runner: runner, outline: outline, toggle: toggle) }
         .modifier(PanelRowSwipe(row: row, runner: runner))
         .modifier(PanelRowTapping(onTap: onTap))
     }
 
-    /// A running action, else a failed one (#1488): the row has no buttons to show it.
-    @ViewBuilder private func statusMark(_ status: PanelRowStatus) -> some View {
-        switch status {
-        case .busy: ProgressView().controlSize(.mini)
-        case .failed(let message): PanelActFailureMark().imageScale(.small).help(message)
-        }
-    }
-
     private func toggle() {
         withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { model.toggleCollapsed(row) }
-    }
-
-    /// The indent, then the chevron (a plain button; an empty slot on a leaf so titles line up). The row reads its
-    /// state and offers Expand/Collapse as actions, so the chevron is hidden from accessibility.
-    private func disclosure(_ outline: PanelOutlineRow) -> some View {
-        let slot = max(geometry.disclosureSlot, geometry.minHitTarget)
-        return HStack(spacing: 0) {
-            Color.clear.frame(width: geometry.outlineInset(depth: outline.depth), height: 0)
-            if outline.disclosure == .none {
-                Color.clear.frame(width: slot, height: 0)
-            } else {
-                Button(action: toggle) {
-                    Image(systemName: "chevron.right")
-                        .rotationEffect(.degrees(outline.disclosure == .collapsed ? 0 : 90))
-                        .foregroundStyle(.secondary)
-                        .frame(width: slot)
-                        .frame(minHeight: geometry.minHitTarget)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(outline.disclosure == .collapsed ? String(localized: "Expand", bundle: #bundle) : String(localized: "Collapse", bundle: #bundle))
-                .accessibilityHidden(true)
-            }
-        }
-        .frame(maxHeight: .infinity, alignment: .center)
-    }
-
-    private var checkBox: some View {
-        let failure = model.actFailure(PanelIDs.check(row.id)).map { PanelText.actFailed(row.title, $0) }
-        return Toggle(isOn: Binding(get: { model.checkValue(row) ?? false }, set: { _ in model.flipCheck(row) })) { EmptyView() }
-            .labelsHidden()
-            .checkboxToggleStyle()
-            .disabled(row.disabled == true)
-            .overlay(alignment: .bottomTrailing) {
-                if failure != nil { PanelActFailureMark().imageScale(.small).offset(x: Spacing.xs, y: Spacing.xs) }
-            }
-            .help(failure ?? "")
-            .accessibilityLabel(row.title)
-            .accessibilityValue(failure ?? "")
-            .accessibilityIdentifier(PanelIDs.check(row.id))
     }
 
     /// The text column takes what the accessories leave: its lines shorten, never those.
@@ -469,10 +464,93 @@ struct PanelRowView: View {
     }
 }
 
+/// A row's running action, else a failed one (#1488): the row has no buttons to show it.
+struct PanelRowStatusMark: View {
+    let status: PanelRowStatus
+
+    var body: some View {
+        switch status {
+        case .busy: ProgressView().controlSize(.mini)
+        case .failed(let message): PanelActFailureMark().imageScale(.small).help(message)
+        }
+    }
+}
+
+/// What VoiceOver offers on a row: Expand or Collapse, then its actions.
+struct PanelRowActions: View {
+    let row: PanelRow
+    let runner: PanelActionRunner
+    let outline: PanelOutlineRow?
+    let toggle: () -> Void
+    @Environment(\.panelActionKeys) private var keys
+
+    var body: some View {
+        if let outline, outline.disclosure != .none {
+            let collapsed = outline.disclosure == .collapsed
+            Button(collapsed ? String(localized: "Expand", bundle: #bundle) : String(localized: "Collapse", bundle: #bundle), action: toggle)
+        }
+        ForEach(Array((row.disabled == true ? [] : row.actions ?? []).enumerated()), id: \.offset) { index, action in
+            Button(action.title) { runner.perform(action, id: keys.action(row, index), rows: [row.id]) }
+        }
+    }
+}
+
+/// The indent, then the chevron (a plain button; an empty slot on a leaf so titles line up). The row reads its
+/// state and offers Expand/Collapse as actions, so the chevron is hidden from accessibility.
+struct PanelRowDisclosure: View {
+    let outline: PanelOutlineRow
+    let toggle: () -> Void
+    @Environment(\.panelGeometry) private var geometry
+
+    var body: some View {
+        let slot = max(geometry.disclosureSlot, geometry.minHitTarget)
+        HStack(spacing: 0) {
+            Color.clear.frame(width: geometry.outlineInset(depth: outline.depth), height: 0)
+            if outline.disclosure == .none {
+                Color.clear.frame(width: slot, height: 0)
+            } else {
+                Button(action: toggle) {
+                    Image(systemName: "chevron.right")
+                        .rotationEffect(.degrees(outline.disclosure == .collapsed ? 0 : 90))
+                        .foregroundStyle(.secondary)
+                        .frame(width: slot)
+                        .frame(minHeight: geometry.minHitTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(outline.disclosure == .collapsed ? String(localized: "Expand", bundle: #bundle) : String(localized: "Collapse", bundle: #bundle))
+                .accessibilityHidden(true)
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .center)
+    }
+}
+
+struct PanelRowCheck: View {
+    let row: PanelRow
+    let model: PanelTabModel
+
+    var body: some View {
+        let failure = model.actFailure(PanelIDs.check(row.id)).map { PanelText.actFailed(row.title, $0) }
+        Toggle(isOn: Binding(get: { model.checkValue(row) ?? false }, set: { _ in model.flipCheck(row) })) { EmptyView() }
+            .labelsHidden()
+            .checkboxToggleStyle()
+            .disabled(row.disabled == true)
+            .overlay(alignment: .bottomTrailing) {
+                if failure != nil { PanelActFailureMark().imageScale(.small).offset(x: Spacing.xs, y: Spacing.xs) }
+            }
+            .help(failure ?? "")
+            .accessibilityLabel(row.title)
+            .accessibilityValue(failure ?? "")
+            .accessibilityIdentifier(PanelIDs.check(row.id))
+    }
+}
+
 /// Touch rows: actions as a trailing swipe (a destructive first action never full-swipes) plus the context menu.
 private struct PanelRowSwipe: ViewModifier {
     let row: PanelRow
     let runner: PanelActionRunner
+    @Environment(\.panelActionKeys) private var keys
     @Environment(\.panelGeometry) private var geometry
 
     func body(content: Content) -> some View {
@@ -480,7 +558,7 @@ private struct PanelRowSwipe: ViewModifier {
             content.swipeActions(edge: .trailing, allowsFullSwipe: actions.first?.style != .destructive) {
                 ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
                     Button(role: action.style == .destructive ? .destructive : nil) {
-                        runner.perform(action, id: PanelIDs.action(row.id, index), rows: [row.id])
+                        runner.perform(action, id: keys.action(row, index), rows: [row.id])
                     } label: {
                         if let symbol = action.symbol { Label(action.title, systemImage: symbol) } else { Text(action.title) }
                     }
@@ -493,7 +571,7 @@ private struct PanelRowSwipe: ViewModifier {
 }
 
 /// A touch row's tap (#1422), as a button trait so it reads and activates as one.
-private struct PanelRowTapping: ViewModifier {
+struct PanelRowTapping: ViewModifier {
     let onTap: (() -> Void)?
 
     func body(content: Content) -> some View {

@@ -333,8 +333,8 @@ private struct PanelBoardReveal: ViewModifier {
     }
 }
 
-/// The board in what a trailing detail leaves of the pane.
-private struct PanelUncoveredLayout: Layout {
+/// A board or a table in what a trailing detail leaves of the pane.
+struct PanelUncoveredLayout: Layout {
     let trails: Bool
     let geometry: PanelGeometry
 

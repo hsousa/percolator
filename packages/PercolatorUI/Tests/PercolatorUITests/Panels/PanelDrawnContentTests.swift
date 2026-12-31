@@ -109,6 +109,27 @@ import Testing
         await runner.model.stop()
     }
 
+    @Test(arguments: [(900.0, 2.0, ColorScheme.light), (900, 1, .dark), (560, 2, .light)])
+    func aDrawnTableRowLooksAsItsViews(width: Double, scale: Double, scheme: ColorScheme) async throws {
+        let runner = await runner()
+        let cells = [
+            ##""a":{"badges":[{"text":"In progress","tint":"#9A6700"}]},"b":{"value":{"kind":"date","value":"2026-01-01T00:00:00Z"}},"c":{"value":{"kind":"count","value":12,"symbol":"bubble.left"}}"##,
+            #""a":{"value":{"kind":"text","value":"\#(Self.long)"}},"c":{"badges":[{"text":"area:mac"},{"text":"area:daemon","role":"error"},{"text":"three"},{"text":"four"}]}"#,
+            #""a":{"value":{"kind":"symbol","symbol":"bolt.fill","label":"On"},"badges":[{"text":"one"},{"text":"two"}]},"b":{"value":{"kind":"text","value":"ptr-04"},"action":{"title":"Show","action":{"verb":"refresh"}}},"c":{"action":{"title":"Off","disabled":true,"action":{"verb":"refresh"}}}"#,
+        ]
+        let table = try PanelPresentationTests.decode(PanelTable.self, #"{"id":"t","columns":[{"id":"a","title":"A"},{"id":"b","title":"B"},{"id":"c","title":"C","width":"medium"}],"sections":[]}"#)
+        let layout = PanelTableLook.layout(of: table, saved: nil, own: ["a": 140, "b": 84, "c": 160], geometry: .mac)
+        for title in ["Fix", Self.long] {
+            for more in ["", ##","subtitle":"#12""##, ##","subtitle":"#12 opened by someone","icon":{"symbol":"circle","role":"success"}"##, #","disabled":true"#] {
+                for (index, cells) in cells.enumerated() {
+                    let row = try PanelPresentationTests.decode(PanelRow.self, #"{"id":"r","title":"\#(title)"\#(more),"cells":{\#(cells)}}"#)
+                    try check("table", "title \(title.count) \(more) cells \(index)", PanelTableRowView(row: row, columns: layout, runner: runner, selected: false), width: width, scale: scale, scheme: scheme)
+                }
+            }
+        }
+        await runner.model.stop()
+    }
+
     @Test(arguments: [
         (PanelTileView.Style.tile, 260.0, 2.0, ColorScheme.light), (.tile, 187, 1, .dark), (.tile, 183, 2, .light), (.card, 280, 2, .light), (.card, 280, 1, .dark),
     ])
@@ -160,6 +181,16 @@ import Testing
         let rest = ##","subtitle":"#12","badges":[{"text":"bug"}],"accessories":[{"kind":"count","value":3}],"icon":{"symbol":"circle"},"actions":[{"title":"Open","action":{"verb":"refresh"}}]}"##
         for rest in ["}", rest] {
             let row = try PanelPresentationTests.decode(PanelRow.self, #"{"id":"r","title":"Fix""# + rest), tile = try PanelPresentationTests.decode(PanelTile.self, #"{"id":"t","title":"Fix""# + rest)
+            let cells = #","cells":{"s":{"badges":[{"text":"Todo"}]},"go":{"action":{"title":"Start","action":{"verb":"refresh"}}}}"# + rest
+            let inTable = try PanelPresentationTests.decode(PanelRow.self, #"{"id":"r","title":"Fix""# + cells)
+            let table = try PanelPresentationTests.decode(PanelTable.self, #"{"id":"t","columns":[{"id":"s","title":"Status"},{"id":"go","title":"Session"}],"sections":[]}"#)
+            let layout = PanelTableLook.layout(of: table, saved: nil, own: [:], geometry: .mac)
+            let tableRow = PanelTableRowView(row: inTable, columns: layout, runner: runner, selected: false)
+            let read = await elements(tableRow, draws: true)
+            let live = await elements(tableRow, draws: false)
+            #expect(read == live, "\(read) \(live)")
+            #expect(read.first?.label?.hasSuffix("Status: Todo, Session: Start") == true && read.first?.actions == (rest == "}" ? ["Start"] : ["Start", "Open"]), "\(read)")
+            #expect(read.first?.role != "AXButton", "a press runs no cell's link")
             let views: [(String, AnyView)] = [
                 ("panel-row-r", AnyView(PanelRowView(row: row, runner: runner, selected: false))),
                 ("panel-tile-t", AnyView(PanelTileView(tile: tile, style: .tile, selected: false, runner: runner))),

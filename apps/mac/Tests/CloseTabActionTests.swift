@@ -61,7 +61,7 @@ import Testing
 
         func request(_ request: Request) async throws -> Response {
             switch request {
-            case .agentClose, .agentReopen, .layoutApply, .terminalClose, .terminalOpen, .browserOpen, .panelOpen, .panelSetState: break
+            case .agentClose, .agentReopen, .layoutApply, .terminalClose, .terminalOpen, .browserOpen, .panelOpen, .panelSetState, .panelSetColumns: break
             default: return .accepted
             }
             sent.withLock { $0.append(request) }
@@ -374,11 +374,13 @@ import Testing
         #expect(opened.url == "https://example.com/" && opened.region == .side)
         #expect(page.layouts == [[.moveTab(.browser(Self.newPage), to: .side, at: 1), .setCollapsed(.side, false)]])
 
-        let (panel, _) = await reopen(.panel(name: "board", props: ["q": .string("x")], state: ["f": .string("all")]))
+        let (panel, _) = await reopen(.panel(name: "board", props: ["q": .string("x")], state: ["f": .string("all")], tables: ["t": PanelTableColumns(widths: ["a": 90])]))
         guard case .panelOpen(let params)? = panel.requests.first, case .panelSetState(let state)? = panel.requests.dropFirst().first
         else { return #expect(Bool(false), "no panel.open and panel.setState") }
         #expect(params.panel == "board" && params.props == ["q": .string("x")])
         #expect(state.tabID == Self.newPanel && state.state == ["f": .string("all")])
+        guard case .panelSetColumns(let columns)? = panel.requests.dropFirst(2).first else { return #expect(Bool(false), "no panel.setColumns") }
+        #expect(columns.tabID == Self.newPanel && columns.table == "t" && columns.columns == PanelTableColumns(widths: ["a": 90]))
     }
 
     /// The same agent, never a new one: it reopens, then its tab moves back to its place.

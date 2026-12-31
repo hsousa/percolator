@@ -278,6 +278,8 @@ public enum Request: Sendable, Equatable {
     case panelImage(PanelImageParams)
     /// `panel.setImageHost` (259, #1663): allow a host's images in a panel, or take it back. Person only. Result: .accepted.
     case panelSetImageHost(PanelImageHostParams)
+    /// `panel.setColumns` (265, #1567): the person's columns of a table in a panel tab. Person only. Result: .accepted.
+    case panelSetColumns(PanelSetColumnsParams)
     /// `panel.render.answer` (211, #1427, ADR 0052): a Mac app's picture for the `panel.render` it was sent. Person only.
     /// Result: .accepted.
     case panelRenderAnswer(PanelRenderAnswerParams)
@@ -603,6 +605,7 @@ public enum Request: Sendable, Equatable {
         case .panelChoices: "panel.choices"
         case .panelImage: "panel.image"
         case .panelSetImageHost: "panel.setImageHost"
+        case .panelSetColumns: "panel.setColumns"
         case .panelKeepCustomized: "panel.keepCustomized"
         case .panelResetToBundled: "panel.resetToBundled"
         case .panelCheck: "panel.check"
@@ -855,6 +858,7 @@ public enum Request: Sendable, Equatable {
         case .panelChoices(let params): try container.encode(params, forKey: key)
         case .panelImage(let params): try container.encode(params, forKey: key)
         case .panelSetImageHost(let params): try container.encode(params, forKey: key)
+        case .panelSetColumns(let params): try container.encode(params, forKey: key)
         case .panelKeepCustomized(let params): try container.encode(params, forKey: key)
         case .panelResetToBundled(let params): try container.encode(params, forKey: key)
         case .panelCheck(let params): try container.encode(params, forKey: key)
@@ -1088,6 +1092,7 @@ public enum Request: Sendable, Equatable {
         case "panel.choices": .panelChoices(try container.decode(PanelChoicesParams.self, forKey: key))
         case "panel.image": .panelImage(try container.decode(PanelImageParams.self, forKey: key))
         case "panel.setImageHost": .panelSetImageHost(try container.decode(PanelImageHostParams.self, forKey: key))
+        case "panel.setColumns": .panelSetColumns(try container.decode(PanelSetColumnsParams.self, forKey: key))
         case "panel.keepCustomized": .panelKeepCustomized(try container.decode(PanelKeepCustomizedParams.self, forKey: key))
         case "panel.resetToBundled": .panelResetToBundled(try container.decode(PanelBundledParams.self, forKey: key))
         case "panel.check": .panelCheck(try container.decode(PanelCheckParams.self, forKey: key))

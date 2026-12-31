@@ -60,6 +60,25 @@ enum PanelTabs {
         return (result, tabs[index])
     }
 
+    /// The session with the person's `columns` of table `table` in tab `id` (#1567); nil or empty ones are dropped, so the table is
+    /// as its program declares it. Unknown tab `notFound`; a table without a name, or all of the tab's tables over
+    /// `PanelTab.maxJSONBytes`, `invalidRequest`.
+    static func setColumns(_ columns: PanelTableColumns?, of table: String, in id: PanelTabID, in session: Session) throws -> Session {
+        guard var tabs = session.panelTabs, let index = tabs.firstIndex(where: { $0.id == id }) else {
+            throw ProtocolError(code: .notFound, message: "No such panel \(id) in this session")
+        }
+        guard !table.isEmpty else { throw ProtocolError(code: .invalidRequest, message: "That isn't a table's id") }
+        var tables = tabs[index].tables ?? [:]
+        tables[table] = columns.flatMap { $0.isEmpty ? nil : $0 }
+        guard PanelTab.fits(tables: tables) else {
+            throw ProtocolError(code: .invalidRequest, message: "A panel's columns hold at most \(PanelTab.maxJSONBytes) bytes")
+        }
+        tabs[index].tables = tables.isEmpty ? nil : tables
+        var result = session
+        result.panelTabs = tabs
+        return result
+    }
+
     /// The session with tab `id`'s manifest title and symbol, and (when `setsBadge`) its tree's badge (#1419). Unknown tab
     /// `notFound`.
     static func setFacets(

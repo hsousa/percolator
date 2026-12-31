@@ -1,0 +1,1 @@
+NEW: Panels can show tables with columns you sort, resize, move and hide. (#1567)

@@ -528,4 +528,73 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
         let removed = try await callback(1, of: fixture, "the confirmed action")
         XCTAssertEqual(removed["id"] as? String, "remove")
     }
+
+    private static let tableTree: String = {
+        let rows = (1 ... 30).map { index in
+            """
+            {"id":"r\(index)","title":"Issue \(index)","cells":{"status":{"badges":[{"text":"Todo"}]},"note":{"value":{"kind":"text","value":"Since May"}},
+              "session":{"action":{"title":"Start","action":{"verb":"callback","id":"start"}}}}}
+            """
+        }
+        return """
+            {"panelAPI":1,"badge":{"text":"3"},"body":{"kind":"table","id":"issues",
+             "columns":[{"id":"title","title":"Issue"},{"id":"status","title":"Status","sortable":true},{"id":"note","title":"Note","width":"large"},
+                        {"id":"owner","title":"Owner","width":"large"},{"id":"session","title":"Session","width":"large"},{"id":"more","title":"More","width":"large"}],
+             "sections":[{"id":"open","title":"Open","rows":[\(rows.joined(separator: ","))]}]}}
+            """
+    }()
+
+    /// A table (#1567) on an upright iPhone: rows built from the cells, a cell's action in the row's menu.
+    func testATableShowsRowsOnAnUprightIPhone() async throws {
+        let (app, fixture) = try await openPanel(tree: Self.tableTree)
+        let row = element(app, "panel-row-r1")
+        XCTAssertFalse(element(app, "panel-heading-status").exists, "columns in an iPhone's width")
+        XCTAssertTrue(row.label.contains("Todo") && row.label.contains("Since May"), row.label)
+        row.press(forDuration: 1.2)
+        let start = app.collectionViews.buttons["Start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5), "the row's menu lacks its cell's action")
+        start.tap()
+        _ = try await callback(1, of: fixture, "the cell's action in the menu")
+    }
+
+    /// A table where its columns fit: a heading sorts, the menu hides a column, the headings and the group's stay on top and the
+    /// titles at the side. On its side from the start: turned while it runs, XCUITest waits 60 s a step for an app that is idle.
+    func testATableShowsColumnsOnAnIPhoneOnItsSide() async throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        let (app, _) = try await openPanel(tree: Self.tableTree)
+        let row = element(app, "panel-row-r1"), status = element(app, "panel-heading-status")
+        XCTAssertTrue(status.waitForExistence(timeout: 5), "no columns in a wide pane: \(app.debugDescription)")
+        XCTAssertTrue(row.label.contains("Status: Todo"), row.label)
+        keepScreenshot(app, "table")
+        status.tap()
+        XCTAssertTrue(shows(status, "Sorted ascending"), status.debugDescription)
+
+        let title = element(app, "panel-heading-title"), group = element(app, "panel-section-open")
+        let (titleAt, statusAt) = (title.frame, status.frame)
+        let from = row.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 500, dy: 0))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: -120, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertLessThan(status.frame.minX, statusAt.minX - 40, "the columns didn't scroll")
+        XCTAssertEqual(title.frame.minX, titleAt.minX, accuracy: 1, "the title's heading moved")
+        keepScreenshot(app, "table-sideways")
+
+        let down = element(app, "panel-row-r4").coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 300, dy: 0))
+        down.press(forDuration: 0.05, thenDragTo: down.withOffset(CGVector(dx: 0, dy: -120)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertFalse(row.exists && row.isHittable, "the rows didn't scroll")
+        XCTAssertEqual(title.frame.minY, titleAt.minY, accuracy: 1, "the headings scrolled away")
+        XCTAssertGreaterThan(group.frame.minY, titleAt.minY, "the group's header scrolled away")
+        keepScreenshot(app, "table-down")
+
+        title.press(forDuration: 1.2)
+        let hide = app.collectionViews.buttons["Status"]
+        XCTAssertTrue(hide.waitForExistence(timeout: 5), "no menu of columns: \(app.debugDescription)")
+        hide.tap()
+        XCTAssertTrue(status.waitForNonExistence(timeout: 10), "a hidden column kept its heading")
+    }
+
+    private func keepScreenshot(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        (shot.name, shot.lifetime) = (name, .keepAlways)
+        add(shot)
+    }
 }

@@ -10,7 +10,7 @@ enum PanelSchema {
     static let baseURL = "https://butitworks.com/percolator/schemas/"
     static let treeFile = "panel-tree.schema.json"
     static let manifestFile = "panel.schema.json"
-    static let nodeKinds = ["list", "detail", "form", "grid", "board", "empty", "loading", "error"]
+    static let nodeKinds = ["list", "table", "detail", "form", "grid", "board", "empty", "loading", "error"]
 
     /// Every schema by its file name.
     static var files: [(name: String, schema: JSONValue)] { [(manifestFile, manifest), (treeFile, tree)] }
@@ -219,6 +219,43 @@ enum PanelSchema {
                     "sections": list(ref("section")),
                 ],
                 required: ["sections"], kind: "list"),
+            "table": object(
+                "Rows with columns: a list's sections, each row's values in its cells. The program sorts: the person's choice comes "
+                    + "back in the state under the table's id, as [{\"column\": \"status\", \"descending\": true}], first column first.",
+                [
+                    "id": string("Unlike any toolbar control's."),
+                    "columns": list(
+                        ref("tableColumn"),
+                        "In order, after the title's; one with the id title names that column and makes it sortable. Ids unique."),
+                    "sort": list(
+                        ref("tableSort"), "The order of the rows when the person chose none.", maxItems: PanelTableSort.maxColumns),
+                    "sticky": integer(
+                        "How many columns stay while the others scroll sideways, counting the title's (1 by default, 0 for none). Fewer stay "
+                            + "where they would fill the tab.", min: 0),
+                    "selection": enumeration(PanelSelection.allCases.map(\.rawValue), "How many rows can be selected (none by default)."),
+                    "header": list(ref("headerNode"), "Up to two detail or form nodes above the first section.", maxItems: 2),
+                    "sections": list(ref("section")),
+                ],
+                required: ["id", "columns", "sections"], kind: "table"),
+            "tableColumn": object(
+                "A column of a table.",
+                [
+                    "id": string(), "title": string("Its heading."),
+                    "width": enumeration(
+                        PanelColumnWidth.allCases.map(\.rawValue), "How wide it starts; by default what its cells hold decides."),
+                    "hidden": boolean("Hidden until the person shows it."),
+                    "sortable": boolean("A click on its heading asks for the rows sorted by it."),
+                ],
+                required: ["id", "title"]),
+            "tableSort": object(
+                "One column the rows are sorted by.",
+                ["column": string(), "descending": boolean()], required: ["column"]),
+            "cell": object(
+                "A row's value in one column; none is blank.",
+                [
+                    "value": ref("accessory"), "badges": list(ref("badge"), "Drawn after value."),
+                    "action": ref("action", "Draws the cell as a link, its title when the cell has no value and no badges."),
+                ]),
             "section": object(
                 "A titled group of rows.",
                 [
@@ -229,11 +266,16 @@ enum PanelSchema {
                 ],
                 required: ["id"]),
             "row": object(
-                "A row of a list.",
+                "A row of a list or a table.",
                 [
                     "id": string(), "title": string(), "subtitle": string(),
                     "body": string("Plain text under the title, up to 4 lines."),
                     "icon": ref("icon"), "badges": list(ref("badge")), "accessories": list(ref("accessory")),
+                    "cells": [
+                        "type": "object", "additionalProperties": ref("cell"),
+                        "description": "Tables only: its values by column id, drawn in place of body, badges and accessories.",
+                        "examples": [["status": ["badges": [["text": "Open", "role": "success"]]]]],
+                    ],
                     "actions": list(ref("action")), "check": ref("check"), "disabled": boolean(),
                     "detail": ref("rowDetail", "Shown when the row is selected."),
                     "lazyDetail": boolean("The program draws the detail when the row is selected (a detail event)."),

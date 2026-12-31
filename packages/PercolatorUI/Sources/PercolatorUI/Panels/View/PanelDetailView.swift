@@ -35,7 +35,7 @@ struct PanelDetailNode: View {
         case .detail: EmptyView()
         case .form(let form): PanelFormView(form: form, runner: runner, inDetail: owner != nil)
         case .empty, .loading, .error: PanelStateView(node: node, owner: owner, runner: runner)
-        case .list, .grid, .board, .unknown: PanelUnknownPlaceholder()
+        case .list, .table, .grid, .board, .unknown: PanelUnknownPlaceholder()
         }
     }
 }

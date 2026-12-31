@@ -61,6 +61,29 @@ struct PanelScrollBenchmark {
         return try tree(["kind": "list", "selection": "single", "sections": sections])
     }
 
+    /// The same issues in columns (#1567).
+    static func table() throws -> PanelTree {
+        let columns: [[String: Any]] = [("status", "Status"), ("labels", "Labels"), ("updated", "Updated"), ("comments", "Comments"), ("session", "Session")]
+            .map { ["id": $0.0, "title": $0.1, "sortable": true] }
+        let sections = (0 ..< 4).map { section in
+            ["id": "s\(section)", "title": "Section \(section)", "rows": (0 ..< count / 4).map { tableRow(section * count / 4 + $0) }] as [String: Any]
+        }
+        return try tree(["kind": "table", "id": "t", "columns": columns, "selection": "single", "sections": sections])
+    }
+
+    static func tableRow(_ index: Int) -> [String: Any] {
+        var row = item(index, .all)
+        let accessories = row["accessories"] as? [[String: Any]] ?? []
+        row["cells"] = [
+            "status": ["badges": [["text": "In progress", "tint": "#9A6700"]]], "labels": ["badges": row["badges"] ?? []],
+            "comments": ["value": accessories[0]], "updated": ["value": accessories[1]],
+            "session": ["action": ["title": "Start", "action": ["verb": "refresh"]]],
+        ] as [String: Any]
+        for key in ["badges", "accessories"] { row[key] = nil }
+        row["subtitle"] = "#\(1000 + index)"
+        return row
+    }
+
     static func grid() throws -> PanelTree { try tree(["kind": "grid", "tiles": (0 ..< count).map { item($0, .all) }]) }
 
     static func board() throws -> PanelTree {
@@ -91,7 +114,7 @@ struct PanelScrollBenchmark {
     private typealias Result = (show: Double, rows: Double, frames: DiffScrollBenchmark.Frames, instructions: Double, still: Double)
 
     private func scrollViews(in view: NSView) -> [NSScrollView] {
-        (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews(in:))
+        ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews(in:))
     }
 
     /// Instructions this process retired, in millions: unlike CPU time, the same on a busy Mac or an efficiency core.
@@ -105,8 +128,8 @@ struct PanelScrollBenchmark {
 
     static func cpu() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1_000_000 }
 
-    /// Milliseconds of main-thread CPU to show the content, then per frame of `step` points.
-    private func measure(_ content: some View, width: CGFloat, height: CGFloat = 800, step: CGFloat = 20, frames: Int = 500) async throws -> Result {
+    /// Milliseconds of main-thread CPU to show the content, then per frame of `step` points. `sideways`: to and fro over its columns.
+    private func measure(_ content: some View, width: CGFloat, height: CGFloat = 800, step: CGFloat = 20, frames: Int = 500, sideways: Bool = false) async throws -> Result {
         // As the app's main thread: at a test runner's own priority it lands on an efficiency core now and then.
         pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
         let window = TestWindow(width: width, height: height)
@@ -123,14 +146,19 @@ struct PanelScrollBenchmark {
         let show = Self.cpu() - start
         let scrollView = try #require(scrollViews(in: host).max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) })
         #expect((scrollView.documentView?.frame.height ?? 0) > 5000)
+        let scrolled = sideways ? try #require(scrollView.enclosingScrollView) : scrollView
+        let past = (scrolled.documentView?.frame.width ?? 0) - scrolled.contentView.bounds.width
+        #expect(!sideways || past > 100)
         var measured = DiffScrollBenchmark.Frames()
         let top = scrollView.contentView.bounds.origin.y
         let instructions = Self.instructions()
         var perFrame: [Double] = []
         for frame in 1 ... frames {
             let start = Self.cpu(), before = Self.instructions()
-            scrollView.contentView.scroll(to: NSPoint(x: 0, y: top + CGFloat(frame) * step))
-            scrollView.reflectScrolledClipView(scrollView.contentView)
+            let moved = CGFloat(frame) * step
+            let turned = past - abs(moved.truncatingRemainder(dividingBy: max(1, past * 2)) - past)
+            scrolled.contentView.scroll(to: sideways ? NSPoint(x: turned, y: 0) : NSPoint(x: 0, y: top + moved))
+            scrolled.reflectScrolledClipView(scrolled.contentView)
             host.layoutSubtreeIfNeeded()
             host.displayIfNeeded()
             await runMainLoop(for: 0.004)
@@ -142,13 +170,13 @@ struct PanelScrollBenchmark {
         return (show, CGFloat(frames) * step / length * CGFloat(Self.count), measured, Self.instructions() - instructions, perFrame.sorted()[perFrame.count / 2])
     }
 
-    private func measure(_ tree: PanelTree, width: CGFloat) async throws -> Result {
+    private func measure(_ tree: PanelTree, width: CGFloat, sideways: Bool = false) async throws -> Result {
         var view = PanelView(sessionID: Marks.session, tabID: Marks.tab)
         view.tree = tree
         let model = PanelTabModel(key: PanelTabKey(session: Marks.session, tab: Marks.tab), source: Marks.Source(view))
         model.start()
         _ = await waitUntil { model.view != nil }
-        let result = try await measure(PanelTabView(model: model, onRemove: nil), width: width)
+        let result = try await measure(PanelTabView(model: model, onRemove: nil), width: width, sideways: sideways)
         await model.stop()
         return result
     }
@@ -180,6 +208,16 @@ struct PanelScrollBenchmark {
         try await rounds([("text", { try await measure(text, width: 640) })]
             + parts.map { name, parts in (name, { try await measure(Self.list(parts), width: 640) }) }
             + [("narrow", { try await measure(Self.list(.all), width: 360) })])
+    }
+
+    /// `list`: the same rows, to compare with.
+    @Test func scrollingATable() async throws {
+        if Self.only == nil { _ = try await measure(Self.table(), width: 1000) }  // warm up
+        try await rounds([
+            ("list", { try await measure(Self.list(.all), width: 1000) }), ("table", { try await measure(Self.table(), width: 1000) }),
+            ("table-narrow", { try await measure(Self.table(), width: 560) }),
+            ("table-sideways", { try await measure(Self.table(), width: 560, sideways: true) }),
+        ])
     }
 
     /// The per-row numbers count 400 entries: read the per-frame ones.

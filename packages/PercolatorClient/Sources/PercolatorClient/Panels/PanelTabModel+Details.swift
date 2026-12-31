@@ -23,10 +23,10 @@ extension PanelTabModel {
     /// The row or card `id` in the tree.
     private func item(_ id: String) -> Item? { Self.items(in: tree).first { $0.id == id } }
 
-    /// Every row or card of a list or board.
+    /// Every row or card of a list, table or board.
     private static func items(in tree: PanelTree?) -> [Item] {
-        switch tree?.body {
-        case .list(let list)?: list.allRows.map { Item(id: $0.id, node: $0.detail, lazy: $0.lazyDetail == true) }
+        if let list = tree?.body.rowList { return list.allRows.map { Item(id: $0.id, node: $0.detail, lazy: $0.lazyDetail == true) } }
+        return switch tree?.body {
         case .board(let board)?: board.columns.flatMap(\.cards).map { Item(id: $0.id, node: $0.detail, lazy: $0.lazyDetail == true) }
         default: []
         }

@@ -1,5 +1,5 @@
 {
-  "originHash" : "49dbbb7361f00ada1dff29386a0fc527c9f9084ce251411cc9df39aaf2e693b1",
+  "originHash" : "d801c6e9ec337200dcf0988ac51645a095ea665f4733cd61291c598aede4faf6",
   "pins" : [
     {
       "identity" : "h",
@@ -60,8 +60,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/migueldeicaza/SwiftTerm.git",
       "state" : {
-        "revision" : "2ac12e98beadedc67cd56e622285a38f369075b8",
-        "version" : "1.99.6"
+        "revision" : "4f6daccd1c63da27deac354d112472d3299627a1",
+        "version" : "1.99.8"
       }
     },
     {
@@ -204,8 +204,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/alex-pinkus/tree-sitter-swift.git",
       "state" : {
-        "revision" : "82bb3a533e0801fd2bbaa11dc49676e10bf41948",
-        "version" : "0.7.4-with-generated-files"
+        "revision" : "e7b65eeb55258f819729afed53c48e3075c0b21d",
+        "version" : "0.7.6-with-generated-files"
       }
     },
     {

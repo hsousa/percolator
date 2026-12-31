@@ -1,0 +1,4 @@
+NEW: Swift code in replies and file previews colours more keywords, such as `associatedtype`, `actor`, `macro` and `consume`, also while a reply is still being written. (#1671)
+FIXED: Terminal: a very large image printed in it no longer crashes the app, making a pane narrower and wider again keeps the end of the line you are typing, curly underlines join up, and a selection that reaches the last column copies what it highlights. (#1671)
+FIXED ios: Terminal: the first tap focuses it without a delay, and selection handles no longer jump when you pick them up. (#1671)
+INTERNAL: Dependencies updated: SwiftTerm 1.99.8 and tree-sitter-swift 0.7.6, with the highlights query from the same version. (#1671)

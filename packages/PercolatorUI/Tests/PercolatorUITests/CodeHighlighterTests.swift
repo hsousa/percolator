@@ -43,6 +43,25 @@ import Testing
         #expect(kinds(code, "swift", in: "hi").contains(.string))
     }
 
+    /// The query copy comes from the pinned grammar's tag: these need both (#1671).
+    @Test(arguments: [
+        ("protocol P { associatedtype A }", "associatedtype"),
+        ("macro m() = #externalMacro(module: \"A\", type: \"B\")", "macro"),
+        ("actor Store {}", "actor"),
+        ("let b = consume a", "consume"),
+        // Incomplete code, as an agent streams it.
+        ("func f() { guard ", "guard"),
+    ])
+    func swiftKeywordsOfThePinnedGrammar(code: String, keyword: String) {
+        #expect(shownKind(code, "swift", in: keyword) == .keyword)
+    }
+
+    /// A contextual keyword used as a name stays a name.
+    @Test func swiftContextualKeywordsAsNamesAreNotKeywords() {
+        #expect(shownKind("let copy = 1", "swift", in: "copy") != .keyword)
+        #expect(shownKind("let actor = 1", "swift", in: "actor") != .keyword)
+    }
+
     @Test func jsonKeysAndNumbers() {
         let code = "{\"a\": 1}"
         #expect(kinds(code, "json", in: "1").contains(.number))

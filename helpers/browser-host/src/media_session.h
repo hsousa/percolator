@@ -10,6 +10,12 @@
 
 static const int kPBHMaxEncoderStartFailures = 3;
 
+// The clock sessions and casts are paced by: CACurrentMediaTime, and a block on the main queue some seconds later.
+CFTimeInterval PBHPacingNow();
+void PBHPacingAfter(double seconds, dispatch_block_t block);
+// Test seam: another clock (NULL, NULL = the real one).
+void PBHSetPacingClockForTesting(CFTimeInterval (*now)(), void (*after)(double seconds, dispatch_block_t block));
+
 typedef void (^PBHMediaOutput)(NSString *sid, NSData *avcc, PBHFrameInfo info);
 
 @interface PBHMediaSession : NSObject
@@ -33,7 +39,7 @@ typedef void (^PBHMediaOutput)(NSString *sid, NSData *avcc, PBHFrameInfo info);
 // A frame was skipped while held: on release the caller re-encodes the latest frame (PBHScreencast encodeLatestFor:).
 @property(nonatomic, readonly) BOOL dirty;
 @property(nonatomic, readonly) BOOL invalidated;
-// CACurrentMediaTime of the last frame handed to the encoder (0 = none): PBHScreencast paces encodeLatestFor: by it.
+// PBHPacingNow of the last frame handed to the encoder (0 = none): PBHScreencast paces encodeLatestFor: by it.
 @property(nonatomic, readonly) CFTimeInterval lastEncodeAt;
 // PBHScreencast's deferred encodeLatestFor: is scheduled (one at a time per session).
 @property(nonatomic) BOOL latestPending;

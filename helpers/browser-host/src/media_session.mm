@@ -11,6 +11,21 @@
 
 static std::atomic<NSInteger> gLiveSessions{0};
 
+static CFTimeInterval (*gNow)() = NULL;
+static void (*gAfter)(double, dispatch_block_t) = NULL;
+
+CFTimeInterval PBHPacingNow() { return gNow ? gNow() : CACurrentMediaTime(); }
+
+void PBHPacingAfter(double seconds, dispatch_block_t block) {
+  if (gAfter) return gAfter(seconds, block);
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), block);
+}
+
+void PBHSetPacingClockForTesting(CFTimeInterval (*now)(), void (*after)(double, dispatch_block_t)) {
+  gNow = now;
+  gAfter = after;
+}
+
 @implementation PBHMediaSession {
   PBHEncoder *encoder_;
   PBHMediaOutput output_;
@@ -147,7 +162,7 @@ static std::atomic<NSInteger> gLiveSessions{0};
     return;
   }
   _dirty = NO;
-  _lastEncodeAt = CACurrentMediaTime();
+  _lastEncodeAt = PBHPacingNow();
   _lastContent = content;
   frameW_ = (int)CVPixelBufferGetWidth(pb);
   frameH_ = (int)CVPixelBufferGetHeight(pb);

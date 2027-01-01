@@ -2,7 +2,6 @@
 #import "screencast.h"
 
 #import <CoreVideo/CoreVideo.h>
-#import <QuartzCore/QuartzCore.h>
 #import <VideoToolbox/VideoToolbox.h>
 #include <sys/resource.h>
 
@@ -26,7 +25,7 @@ struct Tally {
   double since = 0, cpu0 = 0;
   void reset() {
     *this = Tally();
-    since = CACurrentMediaTime();
+    since = PBHPacingNow();
     cpu0 = cpuSeconds();
   }
 };
@@ -67,7 +66,6 @@ struct Tally {
   CVPixelBufferRef frame_;
   CFTimeInterval lastEncode_;
   BOOL dirty_, scheduled_;
-  NSTimer *ticker_;
   Tally sec_;
   PBHCastRun *cur_;  // the op's run, nil when it is not running
   NSMutableDictionary<NSString *, PBHMediaSession *> *sessions_;
@@ -160,17 +158,10 @@ static std::atomic<NSInteger> gLiveCasts{0};
   castGen_++;
   if (wanted) {
     sec_.reset();
-    __weak PBHScreencast *weak = self;
-    ticker_ = [NSTimer scheduledTimerWithTimeInterval:1.0
-                                              repeats:YES
-                                                block:^(NSTimer *) {
-                                                  [weak tick];
-                                                }];
+    [self scheduleTick:castGen_];
     [self frameReady];  // what the page shows now: a still page draws no new frame
     return;
   }
-  [ticker_ invalidate];
-  ticker_ = nil;
   // Nothing of this cast may reach the next one: the frame waiting for its encode slot goes.
   dirty_ = NO;
   if (frame_) CVPixelBufferRelease(frame_);
@@ -267,7 +258,7 @@ static std::atomic<NSInteger> gLiveCasts{0};
 - (BOOL)encodeLatestFor:(NSString *)sid {
   PBHMediaSession *s = [self sessionNamed:sid];
   if (!s || !frame_ || !_casting) return NO;
-  CFTimeInterval now = CACurrentMediaTime(), wait = s.lastEncodeAt + 1.0 / 60 - now;
+  CFTimeInterval now = PBHPacingNow(), wait = s.lastEncodeAt + 1.0 / 60 - now;
   if (wait <= 0) {
     [self encodeLatest:s];
     return YES;
@@ -276,7 +267,7 @@ static std::atomic<NSInteger> gLiveCasts{0};
   s.latestPending = YES;
   __weak PBHScreencast *weak = self;
   __weak PBHMediaSession *ws = s;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+  PBHPacingAfter(wait, ^{
     PBHScreencast *c = weak;
     PBHMediaSession *m = ws;
     if (!m) return;
@@ -313,7 +304,7 @@ static std::atomic<NSInteger> gLiveCasts{0};
 
 - (void)settle:(PBHMediaSession *)s {
   s.passesLeft = pbh::kSettlePasses;
-  settleFrom_ = CACurrentMediaTime();
+  settleFrom_ = PBHPacingNow();
   [self scheduleSettle];
 }
 
@@ -329,7 +320,7 @@ static std::atomic<NSInteger> gLiveCasts{0};
 - (void)scheduleSettleIn:(double)delay {
   settleScheduled_ = YES;
   __weak PBHScreencast *weak = self;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+  PBHPacingAfter(delay, ^{
     PBHScreencast *s = weak;
     if (!s) return;
     s->settleScheduled_ = NO;
@@ -339,7 +330,7 @@ static std::atomic<NSInteger> gLiveCasts{0};
 
 - (void)settlePass {
   if (!_casting || !frame_) return;
-  double left = settleFrom_ + [self passDelay] - CACurrentMediaTime();
+  double left = settleFrom_ + [self passDelay] - PBHPacingNow();
   if (left > 0.001) return [self scheduleSettleIn:left];
   passPacer_.Captured(changedAt_);
   BOOL more = NO;
@@ -369,13 +360,13 @@ static std::atomic<NSInteger> gLiveCasts{0};
 - (void)scheduleStill {
   if (stillScheduled_ || capturing_ || ![self wantsStill]) return;
   stillScheduled_ = YES;
-  double left = std::max(0.0, changedAt_ + pacer_.delay() - CACurrentMediaTime());
+  double left = std::max(0.0, changedAt_ + pacer_.delay() - PBHPacingNow());
   __weak PBHScreencast *weak = self;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(left * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+  PBHPacingAfter(left, ^{
     PBHScreencast *s = weak;
     if (!s) return;
     s->stillScheduled_ = NO;
-    if (s->changedAt_ + s->pacer_.delay() - CACurrentMediaTime() > 0.001) return [s scheduleStill];
+    if (s->changedAt_ + s->pacer_.delay() - PBHPacingNow() > 0.001) return [s scheduleStill];
     [s captureStill];
   });
 }
@@ -411,7 +402,7 @@ static std::atomic<NSInteger> gLiveCasts{0};
   }
   std::optional<std::pair<int, int>> size = pbh::PngSize(std::string_view(static_cast<const char *>(png.bytes), png.length));
   if (!size) PBHLogNS(@"cast %@ no still (%lu bytes)", self.label, (unsigned long)png.length);
-  pacer_.Captured(CACurrentMediaTime());
+  pacer_.Captured(PBHPacingNow());
   for (PBHMediaSession *s in sessions_.allValues) {
     if (!s.stills || s.stillContent == content_) continue;
     s.stillContent = content_;  // also when it failed: once per picture
@@ -441,7 +432,7 @@ static std::atomic<NSInteger> gLiveCasts{0};
 // At most 60 a second; the last frame of a burst is read when its turn comes, so it is never lost.
 - (void)frameReady {
   dirty_ = YES;
-  [self scheduleIn:lastEncode_ + 1.0 / 60 - CACurrentMediaTime()];
+  [self scheduleIn:lastEncode_ + 1.0 / 60 - PBHPacingNow()];
 }
 
 - (void)scheduleIn:(double)wait {
@@ -449,7 +440,7 @@ static std::atomic<NSInteger> gLiveCasts{0};
   if (wait <= 0) return [self takeFrame];
   scheduled_ = YES;
   __weak PBHScreencast *weak = self;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+  PBHPacingAfter(wait, ^{
     PBHScreencast *s = weak;
     if (!s) return;
     s->scheduled_ = NO;
@@ -461,7 +452,7 @@ static std::atomic<NSInteger> gLiveCasts{0};
 - (void)takeFrame {
   IOSurfaceRef surface = _surface ? _surface() : NULL;
   if (!surface) return;  // no page yet: its first frame comes here
-  CFTimeInterval now = CACurrentMediaTime();
+  CFTimeInterval now = PBHPacingNow();
   int w = (int)IOSurfaceGetWidth(surface) & ~1, h = (int)IOSurfaceGetHeight(surface) & ~1;
   if (w < 2 || h < 2) return;
   if (w != seenW_ || h != seenH_) {
@@ -479,7 +470,7 @@ static std::atomic<NSInteger> gLiveCasts{0};
   BOOL same = NO;
   CVPixelBufferRef pb = [self copy:surface width:w height:h same:&same];
   if (!pb) return PBHLogNS(@"cast %@ can't read a %dx%d surface", self.label, w, h);
-  double ms = (CACurrentMediaTime() - now) * 1000;
+  double ms = (PBHPacingNow() - now) * 1000;
   for (Tally *t : {&sec_, cur_ ? &cur_->run : nullptr}) {
     if (!t) continue;
     t->copied++;
@@ -489,7 +480,7 @@ static std::atomic<NSInteger> gLiveCasts{0};
     if (frame_) CVPixelBufferRelease(frame_);
     frame_ = CVPixelBufferRetain(pb);
     content_++;
-    changedAt_ = CACurrentMediaTime();
+    changedAt_ = PBHPacingNow();
     pacer_.Changed(changedAt_);
     passPacer_.Changed(changedAt_);
     [self sizeRun];
@@ -649,15 +640,25 @@ static NSDictionary *row(Tally &t, double secs, double cpu) {
 - (NSDictionary *)stats {
   PBHCastRun *r = cur_;
   if (!_casting || !r) return @{};
-  NSMutableDictionary *x = [row(r->run, CACurrentMediaTime() - r->run.since, cpuSeconds() - r->run.cpu0) mutableCopy];
+  NSMutableDictionary *x = [row(r->run, PBHPacingNow() - r->run.since, cpuSeconds() - r->run.cpu0) mutableCopy];
   x[@"encoded_size"] = [NSString stringWithFormat:@"%dx%d", r->encW, r->encH];
   return x;
 }
 
+// Every second of the cast `gen`.
+- (void)scheduleTick:(uint64_t)gen {
+  __weak PBHScreencast *weak = self;
+  PBHPacingAfter(1, ^{
+    PBHScreencast *s = weak;
+    if (!s || gen != s->castGen_) return;
+    [s tick];
+    [s scheduleTick:gen];
+  });
+}
+
 - (void)tick {
-  if (!_casting) return;
   PBHCastRun *r = cur_;
-  double secs = CACurrentMediaTime() - sec_.since;
+  double secs = PBHPacingNow() - sec_.since;
   NSDictionary *x = row(sec_, secs, cpuSeconds() - sec_.cpu0);
   // Per-second diagnostics only while the `screencast` op runs (a viewer's cast would log every second for hours).
   if (r) PBHLogNS(@"cast %@ t=%d cap=%@ enc=%@ copy=%@ms encode=%@ms kbps=%@ cpu=%@%% frame=%@ enc=%dx%d key=%@", self.label, r->ticks + 1,
@@ -676,7 +677,7 @@ static NSDictionary *row(Tally &t, double secs, double cpu) {
   }
   // Everything the summary reads is taken now: a start handled before the block below runs starts a new run.
   cur_ = nil;
-  double secs = CACurrentMediaTime() - r->run.since, cpu = cpuSeconds() - r->run.cpu0;
+  double secs = PBHPacingNow() - r->run.since, cpu = cpuSeconds() - r->run.cpu0;
   NSString *frameSize = [self frameSize];
   NSString *limit = [NSString stringWithFormat:@"%dx%d", r->maxW, r->maxH];
   int bitrate = self.bitrate;

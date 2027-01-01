@@ -85,3 +85,10 @@ double PBHEncoderWarmUp(void);
 extern "C"
 #endif
 void PBHEncoderSetRetryIntervalForTesting(double seconds);
+
+// Test seam: every VideoToolbox error starting a session or encoding a frame, on any thread (a busy machine refuses
+// frames). A frame dropped by rate control is none.
+#ifdef __cplusplus
+extern "C"
+#endif
+void PBHEncoderSetErrorHookForTesting(void (*hook)(OSStatus status));

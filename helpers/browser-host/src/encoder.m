@@ -11,6 +11,14 @@ static double gRetryInterval = 1;
 
 void PBHEncoderSetRetryIntervalForTesting(double seconds) { gRetryInterval = seconds; }
 
+static void (*gErrorHook)(OSStatus) = NULL;
+
+void PBHEncoderSetErrorHookForTesting(void (*hook)(OSStatus)) { gErrorHook = hook; }
+
+static void reportError(OSStatus status) {
+  if (gErrorHook) gErrorHook(status);
+}
+
 static uint64_t hostMicros(void) {
   return (uint64_t)(CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) * 1e6);
 }
@@ -156,6 +164,7 @@ static void outputCallback(void *refcon, void *frameRefcon, OSStatus status, VTE
     // references behind the encoder's: a keyframe.
     __weak PBHEncoder *w = enc;
     BOOL failed = status != noErr;  // noErr with no sample is a drop
+    if (failed) reportError(status);
     dispatch_async(dispatch_get_main_queue(), ^{
       PBHEncoder *e = w;
       if (e.onDropped) e.onDropped();
@@ -222,6 +231,7 @@ static CFStringRef PrimariesOf(CVPixelBufferRef buffer) {
     }
   }
   if (s != noErr) {
+    reportError(s);
     if (_failedAt == 0) PBHLogNS(@"encoder: VTCompressionSessionCreate %d (trying again each second)", (int)s);
     _failedAt = CFAbsoluteTimeGetCurrent();
     _startFailures++;
@@ -315,6 +325,7 @@ static CFStringRef PrimariesOf(CVPixelBufferRef buffer) {
   _wantKey = _wantRefresh = NO;
   OSStatus s = VTCompressionSessionEncodeFrame(_session, src, pts, kCMTimeInvalid, (__bridge CFDictionaryRef)opts, refcon, NULL);
   if (s != noErr) {
+    reportError(s);
     PBHLogNS(@"encoder: encode %d", (int)s);
     _wantKey = YES;
     if (s == kVTInvalidSessionErr) [self invalidate];

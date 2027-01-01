@@ -2,7 +2,9 @@
 // viewer sessions (hold/dirty, maxPixels restart = keyframe, issued-LTR filter, invalidate vs finish), fan-out of one
 // page's surface (first session starts, last stops, a new size once it lasts, still page fed at once, replace, held
 // sessions skipped), the `screencast` op's run beside media sessions; page_surface.h's hook and context (#325).
-// Spins the main run loop (encoder output and paced frames hop to the main queue).
+// Nothing waits for a length of time: pacing runs on a manual clock (Advance), the encoder's output and other main queue
+// work is waited for by what it does (UNTIL, Idle, Turn), with a limit only a hang reaches. A busy machine's VideoToolbox
+// refuses frames, which then never come out: the test starts over (Run).
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreVideo/CoreVideo.h>
@@ -11,8 +13,12 @@
 #import <VideoToolbox/VideoToolbox.h>
 
 #include <algorithm>
+#include <atomic>
 #include <functional>
+#include <map>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #import "../src/media_session.h"
@@ -75,13 +81,103 @@ extern "C" void PBHLogNS(NSString *fmt, ...) {
 }
 @end
 
+@interface PBHMediaSession (Private)
+- (void)encodedFrame:(BOOL)dropped;
+@end
+
+// Counts the frames given to the encoder, and those it is done with (out or dropped).
+@interface CountedSession : PBHMediaSession
+@property(nonatomic) size_t given, out;
+@end
+
+static NSHashTable<CountedSession *> *gSessions = [NSHashTable weakObjectsHashTable];
+
+@implementation CountedSession
+- (instancetype)initWithSid:(NSString *)sid
+                    bitrate:(int)bitrate
+                        fps:(int)fps
+                  maxPixels:(int)maxPixels
+                     output:(PBHMediaOutput)output {
+  if ((self = [super initWithSid:sid bitrate:bitrate fps:fps maxPixels:maxPixels output:output])) [gSessions addObject:self];
+  return self;
+}
+- (void)encode:(CVPixelBufferRef)pb content:(uint32_t)content {
+  if (!self.held && !self.invalidated) _given++;
+  [super encode:pb content:content];
+}
+- (void)encodedFrame:(BOOL)dropped {
+  _out++;
+  [super encodedFrame:dropped];
+}
+@end
+
 namespace {
 
-void Spin(double secs, const std::function<bool()> &done = nullptr) {
-  CFAbsoluteTime end = CFAbsoluteTimeGetCurrent() + secs;
-  while (CFAbsoluteTimeGetCurrent() < end) {
-    if (done && done()) return;
-    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
+constexpr double kHang = 120;
+
+// VideoToolbox had no encoder for a frame (PBHEncoderSetErrorHookForTesting). Set before the frame's outcome reaches main.
+std::atomic<bool> gRefused{false};
+struct Refused {};
+struct Hang {};
+
+// Runs the main run loop until `done`.
+void Until(const std::function<bool()> &done, const char *what, int line) {
+  CFAbsoluteTime end = CFAbsoluteTimeGetCurrent() + kHang;
+  for (;;) {
+    @autoreleasepool {
+      if (gRefused) throw Refused();
+      if (done()) return;
+      if (CFAbsoluteTimeGetCurrent() > end) {
+        pbh_test::Check(false, what, __FILE__, line, "hang");
+        throw Hang();
+      }
+      CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, true);
+    }
+  }
+}
+#define UNTIL(expr) Until([&] { return static_cast<bool>(expr); }, #expr, __LINE__)
+
+// Everything on the main queue by now has run.
+void Turn() {
+  auto ran = std::make_shared<bool>(false);  // outlives a throw
+  dispatch_async(dispatch_get_main_queue(), ^{
+    *ran = true;
+  });
+  UNTIL(*ran);
+}
+
+// Every frame given to a live session's encoder has come out or was dropped.
+void Idle() {
+  UNTIL([] {
+    for (CountedSession *s in gSessions.allObjects)
+      if (!s.invalidated && s.out < s.given) return false;
+    return true;
+  }());
+}
+
+// The pacing clock: moves only in Advance.
+double gNow = 1000;
+std::multimap<double, dispatch_block_t> gTimers;
+
+void UseManualClock() {
+  PBHSetPacingClockForTesting([] { return gNow; }, [](double secs, dispatch_block_t block) { gTimers.emplace(gNow + secs, [block copy]); });
+}
+
+// Runs what is due in the next `secs`, each once the encoders are done with what came before, until `done`.
+void Advance(double secs, const std::function<bool()> &done = nullptr) {
+  double end = gNow + secs;
+  Idle();
+  while (!(done && done())) {
+    auto next = gTimers.begin();
+    if (next == gTimers.end() || next->first > end) {
+      gNow = end;
+      return;
+    }
+    gNow = std::max(gNow, next->first);
+    dispatch_block_t block = next->second;
+    gTimers.erase(next);
+    block();
+    Idle();
   }
 }
 
@@ -173,39 +269,39 @@ void TestSessionBasics() {
   NSInteger live0 = PBHMediaSession.liveCount;
   Collector c;
   @autoreleasepool {
-    PBHMediaSession *s = [[PBHMediaSession alloc] initWithSid:@"v1" bitrate:2000000 fps:60 maxPixels:0 output:c.Block()];
+    CountedSession *s = [[CountedSession alloc] initWithSid:@"v1" bitrate:2000000 fps:60 maxPixels:0 output:c.Block()];
     CHECK(PBHMediaSession.liveCount == live0 + 1);
     CHECK([s.sid isEqualToString:@"v1"] && !s.held && !s.dirty && !s.invalidated);
     CVPixelBufferRef pb = MakeBuffer(320, 200, 40);
     [s encode:pb];
-    Spin(3, [&] { return c.frames.size() >= 1; });
+    UNTIL(c.frames.size() >= 1);
     CHECK(c.frames.size() == 1 && c.frames[0].sid == "v1" && c.frames[0].key && c.frames[0].w == 320);
     // Held: not encoded, remembered as dirty; release keeps dirty until the caller re-encodes.
     s.held = YES;
     [s encode:pb];
     [s encode:pb];
-    Spin(0.3);
+    Turn();
     CHECK(c.frames.size() == 1 && s.dirty && s.held);
     s.held = NO;
     CHECK(s.dirty);
     [s encode:pb];
-    Spin(3, [&] { return c.frames.size() >= 2; });
+    UNTIL(c.frames.size() >= 2);
     CHECK(c.frames.size() == 2 && !s.dirty && !c.frames[1].key);  // a P frame: nothing asked for a keyframe
     // maxPixels change: the next frame restarts the encoder at the new budget, as a keyframe.
     s.maxPixels = 160 * 100;
     CHECK(s.maxPixels == 160 * 100);
     [s encode:pb];
-    Spin(3, [&] { return c.frames.size() >= 3; });
+    UNTIL(c.frames.size() >= 3);
     CHECK(c.frames.size() == 3 && c.frames[2].key && c.frames[2].w * c.frames[2].h <= 160 * 100 && c.frames[2].w > 0);
     // Same value again: no restart (P frame).
     s.maxPixels = 160 * 100;
     [s encode:pb];
-    Spin(3, [&] { return c.frames.size() >= 4; });
+    UNTIL(c.frames.size() >= 4);
     CHECK(c.frames.size() == 4 && !c.frames[3].key);
     // Keyframe request.
     [s requestKeyframe];
     [s encode:pb];
-    Spin(3, [&] { return c.frames.size() >= 5; });
+    UNTIL(c.frames.size() >= 5);
     CHECK(c.frames.size() == 5 && c.frames[4].key);
     // Rate change keeps the session.
     [s setRate:500000 fps:30];
@@ -214,12 +310,11 @@ void TestSessionBasics() {
     [s encode:pb];
     [s invalidate];
     [s encode:pb];
-    Spin(0.5);
+    Turn();  // invalidate waited for the frame: its output is queued
     CHECK(c.frames.size() == 5 && s.invalidated);
     CVPixelBufferRelease(pb);
   }
-  Spin(0.1);
-  CHECK(PBHMediaSession.liveCount == live0);
+  UNTIL(PBHMediaSession.liveCount == live0);
 }
 
 // kPBHMaxEncoderStartFailures failed starts in a row (a 1x1 frame cannot start an encoder) -> onFailed once, later
@@ -228,7 +323,7 @@ void TestEncoderFailure() {
   PBHEncoderSetRetryIntervalForTesting(0);
   Collector c;
   @autoreleasepool {
-    PBHMediaSession *s = [[PBHMediaSession alloc] initWithSid:@"f" bitrate:2000000 fps:60 maxPixels:0 output:c.Block()];
+    CountedSession *s = [[CountedSession alloc] initWithSid:@"f" bitrate:2000000 fps:60 maxPixels:0 output:c.Block()];
     __block int failed = 0;
     s.onFailed = ^{
       failed++;
@@ -237,36 +332,36 @@ void TestEncoderFailure() {
     [s encode:tiny];
     [s encode:tiny];
     [s encode:good];  // a start succeeds: count back to 0
-    Spin(3, [&] { return c.frames.size() >= 1; });
+    UNTIL(c.frames.size() >= 1);
     [s encode:tiny];
     [s encode:tiny];
-    Spin(0.1);
+    Turn();
     CHECK_CTX(failed == 0, std::to_string(failed).c_str());
     [s encode:tiny];
     CHECK(failed == 0);  // reported on a later turn, not inside encode
-    Spin(0.1);
+    Turn();
     CHECK(failed == 1);
     [s encode:tiny];
-    Spin(0.1);
+    Turn();
     CHECK(failed == 1);  // once
-    PBHMediaSession *t = [[PBHMediaSession alloc] initWithSid:@"g" bitrate:2000000 fps:60 maxPixels:0 output:c.Block()];
+    PBHMediaSession *t = [[CountedSession alloc] initWithSid:@"g" bitrate:2000000 fps:60 maxPixels:0 output:c.Block()];
     __block int tFailed = 0;
     t.onFailed = ^{
       tFailed++;
     };
     for (int i = 0; i < 3; i++) [t encode:tiny];
     [t invalidate];
-    Spin(0.1);
+    Turn();
     CHECK(tFailed == 0);
     // Full colour gives up at the first failed start (#1528).
-    PBHMediaSession *u = [[PBHMediaSession alloc] initWithSid:@"h" bitrate:2000000 fps:60 maxPixels:0 output:c.Block()];
+    PBHMediaSession *u = [[CountedSession alloc] initWithSid:@"h" bitrate:2000000 fps:60 maxPixels:0 output:c.Block()];
     u.fullColour = YES;
     __block int uFailed = 0;
     u.onFailed = ^{
       uFailed++;
     };
     [u encode:tiny];
-    Spin(0.1);
+    Turn();
     CHECK(uFailed == 1);
     CVPixelBufferRelease(tiny);
     CVPixelBufferRelease(good);
@@ -276,28 +371,27 @@ void TestEncoderFailure() {
 
 void TestSessionFinish() {
   Collector c;
-  PBHMediaSession *s = [[PBHMediaSession alloc] initWithSid:@"op" bitrate:2000000 fps:60 maxPixels:0 output:c.Block()];
+  CountedSession *s = [[CountedSession alloc] initWithSid:@"op" bitrate:2000000 fps:60 maxPixels:0 output:c.Block()];
   CVPixelBufferRef pb = MakeBuffer(256, 144, 90);
   [s encode:pb];
   [s finish];       // the frame in flight still comes out
   [s encode:pb];    // nothing new after finish
-  Spin(1);
-  CHECK(c.frames.size() == 1 && s.invalidated);
+  UNTIL(s.invalidated);
+  CHECK(c.frames.size() == 1);
   CVPixelBufferRelease(pb);
 }
 
 void TestSessionLtrFilter() {
   Collector c;
-  PBHMediaSession *s = [[PBHMediaSession alloc] initWithSid:@"l" bitrate:2000000 fps:60 maxPixels:0 output:c.Block()];
+  CountedSession *s = [[CountedSession alloc] initWithSid:@"l" bitrate:2000000 fps:60 maxPixels:0 output:c.Block()];
   // Made-up tokens before anything was issued: ignored.
   CHECK(([s acknowledgeLTR:@[ @1, @2, @999 ]] == 0));
   std::vector<CVPixelBufferRef> bufs;
   for (int i = 0; i < 40; i++) bufs.push_back(MakeBuffer(320, 200, (uint8_t)(i * 6)));
   for (int i = 0; i < 40; i++) {
     [s encode:bufs[(size_t)i]];
-    Spin(0.02);
+    Idle();
   }
-  Spin(2, [&] { return c.frames.size() >= 40; });
   uint64_t issued = 0;
   for (const Out &o : c.frames) {
     if (o.ltr) issued = o.ltr;
@@ -315,7 +409,7 @@ void TestSessionLtrFilter() {
     }
     s.maxPixels = 100 * 64;
     [s encode:bufs[0]];
-    Spin(2, [&] { return c.frames.size() >= 41; });
+    Idle();
     if (again) CHECK([s acknowledgeLTR:@[ @(again) ]] == 0);
   }
   [s invalidate];
@@ -324,7 +418,7 @@ void TestSessionLtrFilter() {
 }
 
 PBHMediaSession *Session(Collector &c, NSString *sid, int maxPixels) {
-  return [[PBHMediaSession alloc] initWithSid:sid bitrate:2000000 fps:60 maxPixels:maxPixels output:c.Block()];
+  return [[CountedSession alloc] initWithSid:sid bitrate:2000000 fps:60 maxPixels:maxPixels output:c.Block()];
 }
 
 void TestFanOut() {
@@ -343,58 +437,56 @@ void TestFanOut() {
     [cast addSession:Session(c, @"a", 640 * 400)];
     CHECK(cast.casting && cast.sessionCount == 1 && ![cast encodeLatestFor:@"a"]);
     page.Draw(cast, 640, 400, 10);
-    Spin(3, [&] { return c.CountFor("a") >= 1; });
+    Advance(0.1);
     CHECK(c.CountFor("a") == 1 && c.LastFor("a")->key && c.LastFor("a")->w == 640);
     // A second, smaller viewer on a still page: fed at once, scaled to its own budget.
     [cast addSession:Session(c, @"b", 320 * 200)];
-    Spin(3, [&] { return c.CountFor("b") >= 1; });
+    Advance(0.1);
     CHECK(c.CountFor("b") == 1 && c.LastFor("b")->key && c.LastFor("b")->w == 320);
     // Keyframe on a still page.
     PBHMediaSession *a = [cast sessionNamed:@"a"];
     [a requestKeyframe];
     CHECK([cast encodeLatestFor:@"a"]);
-    Spin(3, [&] { return c.CountFor("a") >= 2; });
+    Advance(0.1);
     CHECK(c.CountFor("a") == 2 && c.LastFor("a")->key);
     // One new frame: every session encodes it; a held one only marks itself dirty.
     [cast sessionNamed:@"b"].held = YES;
     size_t a0 = c.CountFor("a"), b0 = c.CountFor("b");
     page.Draw(cast, 640, 400, 60);
-    Spin(3, [&] { return c.CountFor("a") > a0; });
-    Spin(0.2);
+    Advance(0.2);
     CHECK(c.CountFor("a") == a0 + 1 && c.CountFor("b") == b0 && [cast sessionNamed:@"b"].dirty);
     // Release with dirty: the caller re-encodes the latest frame for it alone.
     [cast sessionNamed:@"b"].held = NO;
     CHECK([cast encodeLatestFor:@"b"]);
-    Spin(3, [&] { return c.CountFor("b") > b0; });
+    Advance(0.1);
     CHECK(c.CountFor("b") == b0 + 1 && c.CountFor("a") == a0 + 1 && ![cast sessionNamed:@"b"].dirty);
     // A removed session never gets another frame.
     CHECK([cast removeSession:@"a"] && cast.casting);
     size_t aGone = c.CountFor("a");
     page.Draw(cast, 640, 400, 120);
-    Spin(3, [&] { return c.CountFor("b") > b0 + 1; });
-    Spin(0.2);
-    CHECK(c.CountFor("a") == aGone && cast.casting);
+    Advance(0.2);
+    CHECK(c.CountFor("b") == b0 + 2 && c.CountFor("a") == aGone && cast.casting);
     // Replace: the same sid again invalidates the old session (silent), the new one is fed.
     PBHMediaSession *oldB = [cast sessionNamed:@"b"];
     [cast addSession:Session(c, @"b", 320 * 200)];
     CHECK(oldB.invalidated && cast.sessionCount == 1 && [cast sessionNamed:@"b"] != oldB);
     // Last session gone: the cast stops at once; the page drawing on encodes nothing.
-    Spin(0.2);
+    Advance(0.2);
     size_t total = c.frames.size();
     CHECK([cast removeSession:@"b"] && !cast.casting);
     page.Draw(cast, 640, 400, 200);
-    Spin(0.3);
+    Advance(0.3);
+    Turn();
     CHECK(c.frames.size() == total);
     // Starting again on the still page: fed what it shows now.
     [cast addSession:Session(c, @"e", 640 * 400)];
-    Spin(3, [&] { return c.CountFor("e") >= 1; });
+    Advance(0.1);
     CHECK(cast.casting && c.CountFor("e") == 1 && c.LastFor("e")->key);
     [cast stopAll];
     CHECK(!cast.casting && cast.sessionCount == 0);
   }
-  Spin(0.5);
-  CHECK(PBHScreencast.liveCount == casts0);
-  CHECK(PBHMediaSession.liveCount == sessions0);
+  UNTIL(PBHScreencast.liveCount == casts0);
+  UNTIL(PBHMediaSession.liveCount == sessions0);
 }
 
 // A live resize: many sizes, the encoder starts over once, at the last. An odd side loses its last row or column.
@@ -405,17 +497,16 @@ void TestResize() {
   Collector c;
   [cast addSession:Session(c, @"r", 0)];
   page.Draw(cast, 640, 400, 40);
-  Spin(3, [&] { return c.CountFor("r") >= 1; });
+  Advance(0.1);
   for (int i = 1; i <= 10; i++) {
     page.Draw(cast, 640 + 10 * i, 400, (uint8_t)(40 + i));
-    Spin(0.03);
+    Advance(0.03);
   }
   CHECK(c.CountFor("r") == 1);
-  Spin(3, [&] { return c.CountFor("r") >= 2; });
-  Spin(0.2);
+  Advance(0.3);
   CHECK(c.CountFor("r") == 2 && c.LastFor("r")->w == 740 && c.LastFor("r")->key);
   page.Draw(cast, 641, 401, 90);
-  Spin(3, [&] { return c.CountFor("r") >= 3; });
+  Advance(0.3);
   CHECK(c.CountFor("r") == 3 && c.LastFor("r")->w == 640 && c.LastFor("r")->h == 400);
   [cast stopAll];
 }
@@ -427,22 +518,21 @@ void TestSixtyASecond() {
   cast.settleDelay = 60;
   Collector c;
   [cast addSession:Session(c, @"s", 0)];
-  CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
+  CountedSession *s = (CountedSession *)[cast sessionNamed:@"s"];
   for (int i = 0; i < 120; i++) {
     page.Draw(cast, 320, 200, (uint8_t)(i * 2));
-    Spin(start + (i + 1) / 120.0 - CFAbsoluteTimeGetCurrent());
+    Advance(1.0 / 120);
   }
-  double took = CFAbsoluteTimeGetCurrent() - start;
-  Spin(0.3);
-  size_t n = c.CountFor("s");
-  CHECK_CTX(n >= 45 && (double)n <= took * 60 + 3, std::to_string(n).c_str());
+  Advance(0.1);
+  // Every drawing is another picture: the contents count the reads.
+  uint32_t last = s.lastContent;
+  CHECK_CTX(last >= 60 && last <= 61 && s.given == last, std::to_string(last).c_str());
+  CHECK(c.CountFor("s") > 0);
   [cast startWithMaxW:320 maxH:200];
-  CHECK([cast sessionNamed:@"s"].lastContent == c.LastFor("s")->content);
   // Read again: the page shows what was read last.
-  uint32_t last = c.LastFor("s")->content;
   [cast surfaceChanged];
-  Spin(0.2);
-  CHECK([cast sessionNamed:@"s"].lastContent == last);
+  Advance(0.2);
+  CHECK(s.lastContent == last);
   [cast stopAll];
 }
 
@@ -459,26 +549,29 @@ void TestOpRunBesideSessions() {
   [cast startWithMaxW:640 maxH:400];
   CHECK(cast.casting);
   page.Draw(cast, 640, 400, 30);
-  Spin(3, [&] { return opFrames >= 1; });
+  UNTIL(opFrames >= 1);
   CHECK(opFrames == 1 && [[cast stats][@"frames_encoded"] intValue] == 1);
   // A media session joins: both get the next frame; the op's frames never reach the session's output.
   Collector c;
   [cast addSession:Session(c, @"m", 640 * 400)];
-  Spin(3, [&] { return c.CountFor("m") >= 1; });  // fed the cached frame
+  Advance(0.1);
+  CHECK(c.CountFor("m") == 1);  // fed the cached frame
   page.Draw(cast, 640, 400, 90);
-  Spin(3, [&] { return opFrames >= 2 && c.CountFor("m") >= 2; });
+  Advance(0.1);
+  UNTIL(opFrames >= 2);
   CHECK(opFrames == 2 && c.CountFor("m") == 2 && c.CountFor("op") == 0);
   // A smaller box: the page fitted inside, for the op alone.
   [cast startWithMaxW:320 maxH:400];
   page.Draw(cast, 640, 400, 140);
-  Spin(3, [&] { return opFrames >= 3 && c.CountFor("m") >= 3; });
+  Advance(0.1);
+  UNTIL(opFrames >= 3);
   CHECK(([[cast stats][@"encoded_size"] isEqualToString:@"320x200"]) && c.LastFor("m")->w == 640);
   // Op stop: summary, the cast goes on for the session.
   NSMutableArray *got = [NSMutableArray array];
   [cast stop:^(NSDictionary *s) {
     [got addObject:s];
   }];
-  Spin(2, [&] { return got.count > 0; });
+  UNTIL(got.count > 0);
   NSDictionary *summary = got.firstObject;
   CHECK(summary && [summary[@"frames_encoded"] intValue] == 3 && [summary[@"limit"] isEqualToString:@"320x400"] &&
         [summary[@"frame_size"] isEqualToString:@"640x400"]);
@@ -504,26 +597,25 @@ void TestLatestPaced() {
   Collector c;
   [cast addSession:Session(c, @"p", 320 * 200)];
   page.Draw(cast, 320, 200, 50);
-  Spin(3, [&] { return c.CountFor("p") >= 1; });
-  Spin(0.1);
-  PBHMediaSession *p = [cast sessionNamed:@"p"];
+  Advance(0.1);
+  CountedSession *p = (CountedSession *)[cast sessionNamed:@"p"];
   CHECK(p.lastEncodeAt > 0 && !p.latestPending);
-  size_t n0 = c.CountFor("p");
+  size_t n0 = p.given;
   for (int i = 0; i < 30; i++) {
     [p requestKeyframe];
     CHECK([cast encodeLatestFor:@"p"]);
   }
   CHECK(p.latestPending);
-  Spin(0.5);
-  size_t got = c.CountFor("p") - n0;
+  Advance(0.5);
+  size_t got = p.given - n0;
   CHECK_CTX(got == 2, std::to_string(got).c_str());
   CHECK(!p.latestPending && c.LastFor("p")->key);
   // The deferred one is void once the session is gone.
-  size_t n1 = c.CountFor("p");
+  size_t n1 = p.given;
   CHECK([cast encodeLatestFor:@"p"] && [cast encodeLatestFor:@"p"] && p.latestPending);
   [cast removeSession:@"p"];
-  Spin(0.3);
-  CHECK(c.CountFor("p") <= n1 + 1 && !cast.casting);
+  Advance(0.3);
+  CHECK(p.given == n1 + 1 && !cast.casting);
 }
 
 NSString *PngJson(int w, int h) {
@@ -561,39 +653,39 @@ void TestSettledPasses(CGColorSpaceRef display) {
   [cast addSession:Session(c, @"s", 640 * 400)];
   PBHMediaSession *s = [cast sessionNamed:@"s"];
   page.Draw(cast, 640, 400, 40);
-  Spin(3, [&] { return s.lastContent == 1; });
+  Advance(3, [&] { return s.lastContent == 1; });
   CHECK(s.lastContent == 1 && s.passesLeft == pbh::kSettlePasses && !s.settling);
-  Spin(3, [&] { return s.passesLeft == 0; });
+  Advance(3, [&] { return s.passesLeft == 0; });
   CHECK(s.passesLeft == 0 && s.settling && s.bitrate == 2000000);
-  Spin(0.2);
+  Advance(0.2);
   CHECK(c.frames.size() >= 2 && c.LastFor("s")->content == 1);  // rate control may drop some passes
   // Chromium drawing the same picture again (a screenshot does that): not a change.
   CFTimeInterval at = s.lastEncodeAt;
   page.Draw(cast, 640, 400, 40);
-  Spin(0.3);
+  Advance(0.3);
   CHECK(s.lastContent == 1 && s.lastEncodeAt == at && s.passesLeft == 0);
   // A new picture.
   page.Draw(cast, 640, 400, 200);
-  Spin(3, [&] { return s.lastContent == 2; });
+  Advance(3, [&] { return s.lastContent == 2; });
   CHECK(s.lastContent == 2 && !s.settling && s.passesLeft == pbh::kSettlePasses);
   // Held during a pass: the pass is skipped and the passes stop; release resumes the ones left, never all of them.
-  Spin(3, [&] { return s.passesLeft == pbh::kSettlePasses - 2; });
+  Advance(3, [&] { return s.passesLeft == pbh::kSettlePasses - 2; });
   s.held = YES;
-  Spin(0.2);
+  Advance(0.2);
   int left = s.passesLeft;
   CHECK(left > 0 && left < pbh::kSettlePasses && s.dirty);
   s.held = NO;
   CHECK([cast encodeLatestFor:@"s"] && s.passesLeft == left);
-  Spin(3, [&] { return s.passesLeft == 0; });
+  Advance(3, [&] { return s.passesLeft == 0; });
   CHECK(s.passesLeft == 0);
   // A keyframe on the settled page goes at the viewer's bitrate and starts the passes over.
   [s requestKeyframe];
-  Spin(0.05);
+  Advance(0.05);
   CHECK([cast encodeLatestFor:@"s"]);
-  Spin(3, [&] { return !s.recoveryAsked; });
+  Advance(3, [&] { return !s.recoveryAsked; });
   CHECK(!s.settling && s.passesLeft == pbh::kSettlePasses && s.lastContent == 2);
   [cast stopAll];
-  Spin(0.3);  // the scheduled pass finds no cast
+  Advance(0.3);  // the scheduled pass finds no cast
 }
 
 // Two viewers, one held through the other's passes: its own wait for it.
@@ -605,13 +697,13 @@ void TestPassesWaitForAHeldViewer() {
   [cast addSession:Session(c, @"slow", 640 * 400)];
   PBHMediaSession *fast = [cast sessionNamed:@"fast"], *slow = [cast sessionNamed:@"slow"];
   page.Draw(cast, 640, 400, 40);
-  Spin(3, [&] { return slow.lastContent == 1; });
+  Advance(3, [&] { return slow.lastContent == 1; });
   slow.held = YES;
-  Spin(3, [&] { return fast.passesLeft == 0; });
+  Advance(3, [&] { return fast.passesLeft == 0; });
   CHECK(fast.passesLeft == 0 && slow.passesLeft == pbh::kSettlePasses && slow.dirty);
   slow.held = NO;
   CHECK([cast encodeLatestFor:@"slow"]);
-  Spin(3, [&] { return slow.passesLeft == 0; });
+  Advance(3, [&] { return slow.passesLeft == 0; });
   CHECK(slow.passesLeft == 0);
   [cast stopAll];
 }
@@ -626,11 +718,11 @@ void TestPassesBackOff() {
   int left = 0;
   for (int blink = 0; blink < 6; blink++) {
     page.Draw(cast, 640, 400, blink % 2 ? 40 : 200);
-    Spin(0.4);
+    Advance(0.4);
     left = s.passesLeft;
   }
   CHECK(s.lastContent == 6 && left == pbh::kSettlePasses);
-  Spin(4, [&] { return s.passesLeft == 0; });
+  Advance(4, [&] { return s.passesLeft == 0; });
   CHECK(s.passesLeft == 0);
   [cast stopAll];
 }
@@ -649,61 +741,66 @@ void TestStills() {
   // No viewer takes stills: none taken.
   [cast addSession:Session(c, @"old", 640 * 400)];
   page.Draw(cast, 640, 400, 40);
-  Spin(0.5);
+  Advance(0.5);
   CHECK([ch count:kShot] == 0);
   // One joins the settled page: taken at once, for it alone, at the page's own size.
   PBHMediaSession *a = Session(c, @"a", 320 * 200);
   a.stills = YES;
   [cast addSession:a];
-  Spin(2, [&] { return [ch count:kShot] == 1; });
+  Advance(2, [&] { return [ch count:kShot] == 1; });
   CHECK([ch count:kShot] == 1 && [[ch last:kShot][@"format"] isEqualToString:@"png"]);
   [ch answer:YES json:PngJson(1280, 800)];
-  Spin(2, [&] { return !shots.empty(); });
+  UNTIL(!shots.empty());
   CHECK(shots.size() == 1 && shots[0].sid == "a" && shots[0].w == 1280 && shots[0].h == 800 && shots[0].content == 1);
   // The frame that taking it caused shows the same picture: no loop.
   page.Draw(cast, 640, 400, 40);
-  Spin(0.6);
+  Advance(0.6);
   CHECK([ch count:kShot] == 1 && shots.size() == 1);
-  Spin(0.6);  // the still lasted: the next change waits the short delay again
+  Advance(0.6);  // the still lasted: the next change waits the short delay again
   // The page changes while one is taken: that one is dropped, the new picture gets its own.
   page.Draw(cast, 640, 400, 90);
-  Spin(2, [&] { return [ch count:kShot] == 2; });
+  Advance(2, [&] { return [ch count:kShot] == 2; });
   page.Draw(cast, 640, 400, 140);
-  Spin(2, [&] { return a.lastContent == 3; });
+  Advance(2, [&] { return a.lastContent == 3; });
+  size_t timers = gTimers.size();
   [ch answer:YES json:PngJson(1280, 800)];
-  Spin(2, [&] { return [ch count:kShot] == 3; });
+  UNTIL(gTimers.size() > timers);  // read off the main thread; outdated, so the next one is scheduled
+  Advance(2, [&] { return [ch count:kShot] == 3; });
   CHECK(shots.size() == 1 && [ch count:kShot] == 3);
   // Refused, or not a PNG: no still, and not asked again for this picture.
   [ch answer:NO json:@"{\"code\":-32000}"];
-  Spin(0.5);
+  UNTIL(a.stillContent == 3);
+  Advance(0.5);
   CHECK(shots.size() == 1 && [ch count:kShot] == 3);
   // The cast ends while one is taken: nothing comes out, and the next cast takes its own.
   page.Draw(cast, 640, 400, 190);
-  Spin(2, [&] { return [ch count:kShot] == 4; });
+  Advance(2, [&] { return [ch count:kShot] == 4; });
   [cast stopAll];
   PBHMediaSession *b = Session(c, @"b", 320 * 200);
   b.stills = YES;
   [cast addSession:b];
   page.Draw(cast, 640, 400, 190);
-  Spin(2, [&] { return b.lastContent == 5; });
+  Advance(2, [&] { return b.lastContent == 5; });
+  timers = gTimers.size();
   [ch answer:YES json:PngJson(1280, 800)];
-  Spin(3, [&] { return [ch count:kShot] == 5; });
+  UNTIL(gTimers.size() > timers);
+  Advance(3, [&] { return [ch count:kShot] == 5; });
   CHECK(shots.size() == 1 && [ch count:kShot] == 5);
   [ch answer:YES json:PngJson(1280, 800)];
-  Spin(2, [&] { return shots.size() == 2; });
+  UNTIL(shots.size() == 2);
   CHECK(shots.size() == 2 && shots[1].sid == "b" && shots[1].content == 5);
   // The same picture at another size takes the still off the viewer's screen: it gets it again, once; a keyframe alone doesn't.
   [b requestKeyframe];
   [cast encodeLatestFor:@"b"];
-  Spin(0.4);
+  Advance(0.4);
   CHECK([ch count:kShot] == 5);
   b.maxPixels = 160 * 100;
   [b requestKeyframe];
   [cast encodeLatestFor:@"b"];
-  Spin(2, [&] { return [ch count:kShot] == 6; });
+  Advance(2, [&] { return [ch count:kShot] == 6; });
   [ch answer:YES json:PngJson(1280, 800)];
-  Spin(2, [&] { return shots.size() == 3; });
-  Spin(0.4);
+  UNTIL(shots.size() == 3);
+  Advance(0.4);
   CHECK(shots.size() == 3 && shots[2].content == 5 && [ch count:kShot] == 6);
   [cast stopAll];
 }
@@ -724,13 +821,14 @@ void TestColour() {
     space = spaces[round];
     bool p3 = round >= 2;
     NSMutableArray<NSData *> *keys = [NSMutableArray array];
-    PBHMediaSession *s = [[PBHMediaSession alloc] initWithSid:@"c" bitrate:8000000 fps:60 maxPixels:0
+    CountedSession *s = [[CountedSession alloc] initWithSid:@"c" bitrate:8000000 fps:60 maxPixels:0
                                                        output:^(NSString *, NSData *avcc, PBHFrameInfo info) {
                                                          if (info.keyframe) [keys addObject:avcc];
                                                        }];
     [cast addSession:s];
     page.Draw(cast, 640, 400, 255);  // (255, 128, 0)
-    Spin(3, [&] { return keys.count > 0; });
+    Advance(0.1);
+    UNTIL(keys.count > 0);
     NSData *key = keys.firstObject;
     CHECK(key != nil);
     if (!key) return;
@@ -842,7 +940,7 @@ void TestFullColour() {
   for (int full = 0; full < 2; full++) {
     Frames out;
     auto *sink = &out;
-    PBHMediaSession *s = [[PBHMediaSession alloc] initWithSid:@"f" bitrate:16000000 fps:60 maxPixels:0
+    CountedSession *s = [[CountedSession alloc] initWithSid:@"f" bitrate:16000000 fps:60 maxPixels:0
                                                        output:^(NSString *, NSData *avcc, PBHFrameInfo info) {
                                                          sink->push_back({avcc, info});
                                                        }];
@@ -856,13 +954,13 @@ void TestFullColour() {
     }
     CVPixelBufferUnlockBaseAddress(pb, 0);
     [s encode:pb content:1];
-    Spin(3, [&] { return out.size() >= 1; });
+    UNTIL(out.size() >= 1);
     s.settling = YES;
     [s encode:pb content:1];
-    Spin(3, [&] { return out.size() >= 2; });
+    UNTIL(out.size() >= 2);
     [s requestRefresh];
     [s encode:pb content:1];
-    Spin(3, [&] { return out.size() >= 3; });
+    UNTIL(out.size() >= 3);
     CHECK(out.size() == 3);
     if (out.size() != 3) return;
     CHECK(out[0].second.keyframe && !out[1].second.keyframe && out[2].second.keyframe);
@@ -892,13 +990,13 @@ void TestSurfaceColours() {
     IOSurfaceUnlock(page.surface, 0, NULL);
     Frames out;
     auto *sink = &out;
-    PBHMediaSession *full = [[PBHMediaSession alloc] initWithSid:@"f" bitrate:16000000 fps:60 maxPixels:0
+    PBHMediaSession *full = [[CountedSession alloc] initWithSid:@"f" bitrate:16000000 fps:60 maxPixels:0
                                                           output:^(NSString *, NSData *avcc, PBHFrameInfo info) {
                                                             sink->push_back({avcc, info});
                                                           }];
     full.fullColour = YES;
     [cast addSession:full];
-    Spin(3, [&] { return out.size() >= 1; });
+    UNTIL(out.size() >= 1);
     CHECK(out.size() == 1 && out[0].second.keyframe);
     if (!out.empty()) {
       int off = ColumnsOff(out, 1, true);
@@ -952,7 +1050,7 @@ void TestPageSurface() {
 // Pictures the rate can't carry (#1528): a smaller size instead of dropped frames, and the full one when the rate allows.
 void TestDropsShrink() {
   Collector c;
-  PBHMediaSession *s = [[PBHMediaSession alloc] initWithSid:@"d" bitrate:300000 fps:60 maxPixels:0 output:c.Block()];
+  CountedSession *s = [[CountedSession alloc] initWithSid:@"d" bitrate:300000 fps:60 maxPixels:0 output:c.Block()];
   std::vector<CVPixelBufferRef> noise;
   uint32_t seed = 1;
   for (int i = 0; i < 4; i++) {
@@ -963,10 +1061,12 @@ void TestDropsShrink() {
     CVPixelBufferUnlockBaseAddress(pb, 0);
     noise.push_back(pb);
   }
-  for (size_t i = 0; i < 180 && !(c.LastFor("d") && c.LastFor("d")->w < 1280); i++) {
-    [s encode:noise[i % 4]];
-    Spin(1.0 / 60);
-  }
+  // Until the encoder drops enough: how many frames that takes is its own affair.
+  auto feed = [&](const std::function<bool()> &done) {
+    size_t i = 0;
+    UNTIL(s.out < s.given ? false : done() ? true : ([s encode:noise[i++ % 4]], false));
+  };
+  feed([&] { return c.LastFor("d") && c.LastFor("d")->w < 1280; });
   const Out *last = c.LastFor("d");
   CHECK(last && last->w < 1280 && last->w * last->h <= pbh::DropGuard::kMinPixels && last->key);
   CHECK(s.maxPixels == 0);  // the viewer's own budget, which sizes the cast
@@ -976,49 +1076,97 @@ void TestDropsShrink() {
   s.settling = YES;
   size_t rested = c.frames.size();
   [s encode:noise[0]];
-  Spin(3, [&] { return c.frames.size() > rested && c.LastFor("d")->w == 1280; });
+  UNTIL(c.frames.size() > rested);
   CHECK(c.LastFor("d")->w == 1280 && c.LastFor("d")->key && !s.resized);
   [s rest];
   CHECK(!s.resized);
   s.settling = NO;
   // Moving again: small again.
-  for (size_t i = 0; i < 60 && c.LastFor("d")->w == 1280; i++) {
-    [s encode:noise[i % 4]];
-    Spin(1.0 / 60);
-  }
+  feed([&] { return c.LastFor("d")->w < 1280; });
   CHECK(c.LastFor("d")->w < 1280);
   [s setRate:50000000 fps:60];
   size_t before = c.frames.size();
   [s encode:noise[0]];
-  Spin(3, [&] { return c.frames.size() > before && c.LastFor("d")->w == 1280; });
+  UNTIL(c.frames.size() > before);
   CHECK(c.LastFor("d")->w == 1280 && c.LastFor("d")->h == 800);
   for (CVPixelBufferRef pb : noise) CVPixelBufferRelease(pb);
   [s invalidate];
 }
 
+// The cast on the real clock: what is scheduled comes, in time's own pace.
+void TestRealClock() {
+  PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:[FakeChannel new]];
+  Page page(cast);
+  Collector c;
+  [cast addSession:Session(c, @"s", 0)];
+  PBHMediaSession *s = [cast sessionNamed:@"s"];
+  CFTimeInterval from = CACurrentMediaTime();
+  page.Draw(cast, 320, 200, 40);
+  page.Draw(cast, 320, 200, 200);
+  UNTIL(s.lastContent == 2);  // after its 1/60 s slot
+  UNTIL(s.passesLeft == 0);
+  CHECK(s.lastEncodeAt - from >= pbh::kSettleDelay && s.lastEncodeAt <= CACurrentMediaTime());
+  [cast stopAll];
+}
+
+// One test, again from the start each time the encoder refused one of its frames.
+void Run(const char *name, void (*test)()) {
+  CFAbsoluteTime end = CFAbsoluteTimeGetCurrent() + kHang;
+  for (double pause = 0.25;; pause = std::min(pause * 2, 4.0)) {
+    int failures = pbh_test::failures;
+    gRefused = false;
+    @autoreleasepool {
+      try {
+        test();
+      } catch (const Refused &) {
+      } catch (const Hang &) {  // counted
+      }
+      // Nothing of this test may reach the next.
+      for (PBHMediaSession *s in gSessions.allObjects) [s invalidate];
+      gTimers.clear();
+    }
+    if (!gRefused) return;
+    if (CFAbsoluteTimeGetCurrent() > end) {
+      pbh_test::Check(false, "an encoder", __FILE__, __LINE__, name);
+      return;
+    }
+    pbh_test::failures = failures;
+    printf("media_session: %s: no encoder available, again\n", name);
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, pause * (1 + arc4random_uniform(1000) / 1000.0), false);  // copies side by side: not in step
+  }
+}
+
 }  // namespace
 
 int main() {
+  PBHEncoderSetErrorHookForTesting([](OSStatus status) {
+    // What too many encoders at once on the machine give (40 copies of this suite; the last one making an HEVC session).
+    // Any other error, or one that stays, is a failure.
+    if (status == kVTVideoEncoderNotAvailableNowErr || status == kVTVideoEncoderMalfunctionErr || status == kVTInvalidSessionErr)
+      gRefused = true;
+  });
   @autoreleasepool {
-    TestSessionBasics();
-    TestSessionFinish();
-    TestEncoderFailure();
-    TestSessionLtrFilter();
-    TestFanOut();
-    TestResize();
-    TestSixtyASecond();
-    TestOpRunBesideSessions();
-    TestLatestPaced();
-    TestSettledPasses(NULL);
-    TestSettledPasses(CGColorSpaceCreateWithName(kCGColorSpaceROMMRGB));
-    TestPassesWaitForAHeldViewer();
-    TestPassesBackOff();
-    TestStills();
-    TestColour();
-    TestFullColour();
-    TestSurfaceColours();
-    TestPageSurface();
-    TestDropsShrink();
+    Run("TestRealClock", TestRealClock);
+    UseManualClock();
+    Run("TestSessionBasics", [] { TestSessionBasics(); });
+    Run("TestSessionFinish", [] { TestSessionFinish(); });
+    Run("TestEncoderFailure", [] { TestEncoderFailure(); });
+    Run("TestSessionLtrFilter", [] { TestSessionLtrFilter(); });
+    Run("TestFanOut", [] { TestFanOut(); });
+    Run("TestResize", [] { TestResize(); });
+    Run("TestSixtyASecond", [] { TestSixtyASecond(); });
+    Run("TestOpRunBesideSessions", [] { TestOpRunBesideSessions(); });
+    Run("TestLatestPaced", [] { TestLatestPaced(); });
+    Run("TestSettledPasses", [] { TestSettledPasses(NULL); });
+    Run("TestSettledPasses", [] { TestSettledPasses(CGColorSpaceCreateWithName(kCGColorSpaceROMMRGB)); });
+    Run("TestPassesWaitForAHeldViewer", [] { TestPassesWaitForAHeldViewer(); });
+    Run("TestPassesBackOff", [] { TestPassesBackOff(); });
+    Run("TestStills", [] { TestStills(); });
+    Run("TestColour", [] { TestColour(); });
+    Run("TestFullColour", [] { TestFullColour(); });
+    Run("TestSurfaceColours", [] { TestSurfaceColours(); });
+    Run("TestPageSurface", [] { TestPageSurface(); });
+    Run("TestDropsShrink", [] { TestDropsShrink(); });
   }
   return pbh_test::TestExit("media_session");
 }

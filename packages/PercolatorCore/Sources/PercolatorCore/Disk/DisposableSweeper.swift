@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import PercolatorProtocol
 import os
 
 /// Applies a project's `disk.disposable` rules (#801, ADR 0017) to one checkout. A match is deleted only when it was

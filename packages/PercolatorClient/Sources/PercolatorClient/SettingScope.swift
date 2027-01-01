@@ -142,6 +142,7 @@ extension ProjectSettingValue {
         case .int(let number): number.formatted()
         case .strings([]): String(localized: "None")
         case .strings(let list): list.joined(separator: ", ")
+        case .rules(let rules): CleanupRulesSettings.count(rules.count)
         }
     }
 }

@@ -450,7 +450,9 @@ public enum ProtocolVersion {
     ///      `HostSettings.browserIssueSection` (optional)
     /// 269: where a new project goes (#1725): `HostBrowseParams.space` (optional, malformed reads nil) and
     ///      `host.checkDestination` (`HostDestinationParams`) -> `hostDestination` (`HostDestination`), person only
-    public static let current = 269
+    /// 270: a project's cleanup rules (#1730): `ProjectSettingKey.disposable` (`disk.disposable`) and the `ProjectSettingValue` it
+    ///      holds, a list of `DisposableRule` (an older client skips the key)
+    public static let current = 270
     /// The first version whose daemon checks a new project's destination (#1725).
     public static let projectDestination = 269
     /// The first version whose panel tabs keep a table's columns.

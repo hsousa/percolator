@@ -1,0 +1,1 @@
+INTERNAL: Cleanup rules (disk.disposable) in project_settings and the Mac's project settings. (#1730)

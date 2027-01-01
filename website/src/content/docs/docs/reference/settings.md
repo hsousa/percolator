@@ -13,6 +13,9 @@ covers:
   - packages/PercolatorUI/Sources/PercolatorUI/IconEditor/*
   - apps/mac/Sources/Settings/PanelsPane.swift
   - apps/mac/Sources/Shell/ProjectPanelsSection.swift
+  - apps/mac/Sources/Shell/CleanupRulesSection.swift
+  - packages/PercolatorClient/Sources/PercolatorClient/CleanupRulesModel.swift
+  - packages/PercolatorProtocol/Sources/PercolatorProtocol/DisposableRule.swift
   - apps/ios/Sources/Shell/PanelsSettingsPage.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Panels/PanelSettingsViews.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Panels/PanelPropsSettings.swift
@@ -254,7 +257,9 @@ To change these in the app, choose Edit Project… in the project's menu in the 
 | `disposable[].keep` | number | Keep the newest N matches. |
 | `disposable[].olderThanDays` | number | Delete only matches older than this. |
 
-Set `keep`, `olderThanDays` or both. A rule that would delete every match is refused, and so is an absolute path or one with `..`. Only files git ignores are ever deleted.
+Set `keep`, `olderThanDays` or both. A rule that would delete every match is refused, and so is an absolute path or one with `..`. Only files git ignores are ever deleted, but that includes ones you can't rebuild, such as `.env`: name build output only.
+
+On the Mac, the same list is **Cleanup Rules** in a project's settings. Agents can read and change it with the `project_settings` tool. Either way, a list with a rule that isn't valid, or with more than 32 rules, is refused and nothing is written. Cleanup rules apply without your trust, because they can only delete ignored files.
 
 ## Host
 

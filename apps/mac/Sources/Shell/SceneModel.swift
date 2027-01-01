@@ -498,6 +498,9 @@ final class SceneModel {
     /// The Reclaim sheet of a project's Disk section (#805); cleared with the host or when its project goes.
     var diskReclaim: DiskReclaimModel?
 
+    /// The Cleanup Rules sheet of a project's settings (#1730); cleared with the host or when its project goes.
+    var cleanupRules: CleanupRulesModel?
+
     /// A preview tab's Save a Copy sheet (#1175); cleared with the host or when its session goes.
     var saveCopy: SaveCopyRequest?
 
@@ -543,7 +546,9 @@ final class SceneModel {
 
     /// The window's own sheet. A window presents one sheet at a time (alerts and dialogs too), so the pairing prompt,
     /// a trust review and Add Host share one presentation.
-    enum Sheet: Equatable, Sendable { case pairing, trustReview, diskReclaim, saveCopy, panelCompare, panelSettings, spaceForm, removeSpace, mergeQueueLog, addHost }
+    enum Sheet: Equatable, Sendable {
+        case pairing, trustReview, diskReclaim, cleanupRules, saveCopy, panelCompare, panelSettings, spaceForm, removeSpace, mergeQueueLog, addHost
+    }
 
     /// The sheet this window shows: the pairing prompt first (`pairing`: this window has it), then a trust review,
     /// then Add Host; the others wait and show once it goes. The prompt never interrupts another sheet: a window
@@ -552,6 +557,7 @@ final class SceneModel {
         if pairing { return .pairing }
         if trustReview != nil { return .trustReview }
         if diskReclaim != nil { return .diskReclaim }
+        if cleanupRules != nil { return .cleanupRules }
         if saveCopy != nil { return .saveCopy }
         if panelCompare != nil { return .panelCompare }
         if panelSettings != nil { return .panelSettings }
@@ -569,7 +575,7 @@ final class SceneModel {
             || childArchive != nil || confirmingAccountSwitch != nil || confirmingRemoveProject != nil || removeProjectKept != nil
             || providerLoss != nil || personApprovalID != nil || diskReclaim != nil || saveCopy != nil || panelCompare != nil
             || panelSettings != nil || confirmingPanelReset != nil || spaceForm != nil || removingSpace != nil
-            || queuedArchive != nil || mergeQueueLog != nil
+            || queuedArchive != nil || mergeQueueLog != nil || cleanupRules != nil
     }
 
     /// Whether `project`'s page is this window's selection (#892). Reads its own flag only, as `isSelected(_:)`.
@@ -583,7 +589,7 @@ final class SceneModel {
         switch sheet(pairing: showingPairing) {
         case .pairing: true
         case nil: !hasOtherPresentation
-        case .trustReview, .diskReclaim, .saveCopy, .panelCompare, .panelSettings, .spaceForm, .removeSpace, .mergeQueueLog, .addHost: false
+        case .trustReview, .diskReclaim, .cleanupRules, .saveCopy, .panelCompare, .panelSettings, .spaceForm, .removeSpace, .mergeQueueLog, .addHost: false
         }
     }
 
@@ -689,6 +695,7 @@ final class SceneModel {
         dirtyArchive = nil
         trustReview = nil
         diskReclaim = nil
+        cleanupRules = nil
         saveCopy = nil
         panelCompare = nil
         panelSettings = nil
@@ -890,6 +897,7 @@ final class SceneModel {
         if let id = editingProject, !projectIDs.contains(id) { editingProject = nil }
         if let review = trustReview, !projectIDs.contains(review.id) { trustReview = nil }
         if let reclaim = diskReclaim, !projectIDs.contains(reclaim.projectID) { diskReclaim = nil }
+        if let rules = cleanupRules, !projectIDs.contains(rules.projectID) { cleanupRules = nil }
         if let request = saveCopy, !sessionIDs.contains(request.session) { saveCopy = nil }
         if let sheet = panelSettings, !sessionIDs.contains(sheet.key.session) { panelSettings = nil }
         if let pending = confirmingRemoveProject, !projectIDs.contains(pending.projectID) { confirmingRemoveProject = nil }

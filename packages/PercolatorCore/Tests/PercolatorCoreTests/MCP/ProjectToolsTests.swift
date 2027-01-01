@@ -100,6 +100,25 @@ import PercolatorProtocol
         #expect(!text.contains("Commit"), "\(text)")
     }
 
+    /// #1730: cleanup rules as objects; a null limit is none, and `[]` declares no rules.
+    @Test func cleanupRulesAreReadAndWritten() async throws {
+        let context = FakeToolContext()
+        await context.setProject(Self.project([.disposable: ProjectSettingEntry(
+            user: .rules([DisposableRule(glob: "a\"b/*", keep: 3, olderThanDays: 2)]), shared: .rules([DisposableRule(glob: "out", olderThanDays: 9)]))]))
+        let text = await Self.call(context).text ?? ""
+        #expect(text.contains(
+            "\n- disk.disposable: [{glob: \"a\\\"b/*\", keep: 3, olderThanDays: 2}] (user); shared [{glob: \"out\", olderThanDays: 9}] overridden"), "\(text)")
+        _ = await Self.call(context, #"{"set": {"disk.disposable": [{"glob": "out/*", "keep": 5, "olderThanDays": null}, {"glob": "tmp", "olderThanDays": 1}]}}"#)
+        _ = await Self.call(context, #"{"set": {"disk.disposable": []}, "scope": "shared"}"#)
+        _ = await Self.call(context, #"{"unset": ["disk.disposable"]}"#)
+        let calls = await context.projectSettingsCalls
+        #expect(calls.dropFirst().map(\.changes) == [
+            [.disposable: .set(.rules([DisposableRule(glob: "out/*", keep: 5), DisposableRule(glob: "tmp", olderThanDays: 1)]))],
+            [.disposable: .set(.disposableRules([]))], [.disposable: .remove],
+        ])
+        #expect(calls.map(\.shared) == [false, false, true, false])
+    }
+
     @Test func theSharedScopeSaysToCommitTheFile() async throws {
         let context = FakeToolContext()
         let text = await Self.call(context, #"{"set": {"worktrees.setup.link": ["node_modules"]}, "scope": "shared"}"#).text ?? ""
@@ -180,6 +199,11 @@ import PercolatorProtocol
         (#"{"set": {"worktrees.setup.copy": [1]}}"#, "worktrees.setup.copy takes a list of strings"),
         (#"{"set": {"appearance.icon": {"symbol": "a", "image": "b"}}}"#, "appearance.icon: an icon is {\"symbol\": name}, {\"emoji\": one emoji} or {\"image\": repo path}"),
         (#"{"set": {"appearance.tint": null}, "unset": ["appearance.tint"]}"#, "appearance.tint is both set and unset: name it once"),
+        (#"{"set": {"disk.disposable": ["out/*"]}}"#, "disk.disposable rule 1 is {\"glob\": path, \"keep\": number, \"olderThanDays\": number}"),
+        (#"{"set": {"disk.disposable": [{"keep": 1}]}}"#, "disk.disposable rule 1 is {\"glob\": path, \"keep\": number, \"olderThanDays\": number}"),
+        (#"{"set": {"disk.disposable": [{"glob": "a", "keep": 1}, {"glob": "b", "keeps": 1}]}}"#, "disk.disposable rule 2 has no keeps: it takes glob, keep and olderThanDays"),
+        (#"{"set": {"disk.disposable": [{"glob": "a", "keep": "1"}]}}"#, "disk.disposable rule 1: keep takes a whole number"),
+        (#"{"set": {"disk.disposable": [{"glob": "a", "olderThanDays": 1.5}]}}"#, "disk.disposable rule 1: olderThanDays takes a whole number"),
         (#"{"set": "x"}"#, "set must be an object"),
         (#"{"scope": "team"}"#, "scope is user or shared"),
         (#"{"other": 1}"#, "Unknown argument \"other\""),

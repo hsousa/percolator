@@ -156,6 +156,7 @@ private struct ProjectSettingsSection: View {
                 MergeQueueSettingsSection(project: project, scene: scene, host: host)
             }
             ProjectSimulatorServicesSection(project: project, scene: scene, host: host)
+            if CleanupRulesSettings.shows(project) { CleanupRulesSection(project: project, scene: scene, host: host) }
             DiskSection(project: project, scene: scene, host: host)
         }
         ProjectPanelsSection(project: project, scene: scene, host: host)

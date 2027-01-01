@@ -14,9 +14,14 @@ public enum ProjectTools {
             defaults (model, effort), attached image size and, in git projects, new-session workspace, compaction, the \
             worktree pool, and worktree setup (worktrees.setup.command runs in each new worktree, .wait holds the first \
             prompt until it ends, .copy / .link name root-relative files and folders copied or symlinked from the project \
-            folder, worktrees.teardown.command runs before a worktree is removed). Without arguments it lists every key with \
+            folder, worktrees.teardown.command runs before a worktree is removed) and cleanup rules (disk.disposable: a list of \
+            {"glob", "keep", "olderThanDays"} saying which build output Percolator may delete in every checkout of the project, such as \
+            {"glob": "build/reports/*", "keep": 5}. glob is relative to the checkout and matched one folder at a time, without **; keep spares the \
+            newest N matches, olderThanDays the ones changed in the last N days, and a rule needs one of them above 0. Only files git ignores \
+            are deleted, but that includes ones nobody can rebuild, such as .env: name build output only. The user list replaces the shared \
+            one, [] means no rules, and rules apply without the person's trust). Without arguments it lists every key with \
             its effective value and where it comes from. set takes {config key: value} (a string, true/false, an integer, \
-            a list of strings, or an icon {"symbol": name} / {"emoji": one emoji} / {"image": repo path}, or null to unset); unset takes config keys. \
+            a list of strings or cleanup rules, or an icon {"symbol": name} / {"emoji": one emoji} / {"image": repo path}, or null to unset); unset takes config keys. \
             Changes go to the User scope (.percolator.local.json, this person's own, usually not committed) unless scope is \
             "shared" (.percolator.json, meant to be committed so everyone gets them). Both files are in the project folder \
             (its main checkout), which may not be the checkout you work in. All changes are checked \
@@ -82,6 +87,9 @@ public enum ProjectTools {
             guard number.rounded() == number, let int = Int(exactly: number) else { throw ToolError("\(name) takes a whole number") }
             return .int(int)
         case .array(let items):
+            if name == ProjectSettingKey.disposable.rawValue {
+                return .disposableRules(try items.enumerated().map { try rule($1, number: $0 + 1) })
+            }
             return .strings(try items.map {
                 guard case .string(let text) = $0 else { throw ToolError("\(name) takes a list of strings") }
                 return text
@@ -96,6 +104,26 @@ public enum ProjectTools {
         default:
             throw ToolError("\(name) takes a string, true/false, an integer, a list of strings or an icon")
         }
+    }
+
+    /// A `disk.disposable` rule: an unknown or mistyped member is refused, so a misspelt limit never goes unnoticed. What the
+    /// rule says is the daemon's to check.
+    private static func rule(_ raw: JSONValue, number: Int) throws -> DisposableRule {
+        let name = "\(ProjectSettingKey.disposable.rawValue) rule \(number)"
+        guard case .object(let fields) = raw, case .string(let glob)? = fields["glob"] else {
+            throw ToolError("\(name) is {\"glob\": path, \"keep\": number, \"olderThanDays\": number}")
+        }
+        if let unknown = fields.keys.filter({ DisposableRule.CodingKeys(rawValue: $0) == nil }).min() {
+            throw ToolError("\(name) has no \(SimulatorFormat.sanitized(unknown, max: 80)): it takes glob, keep and olderThanDays")
+        }
+        func whole(_ key: DisposableRule.CodingKeys) throws -> Int? {
+            guard let value = fields[key.rawValue], value != .null else { return nil }
+            guard case .number(let number) = value, let int = Int(exactly: number) else {
+                throw ToolError("\(name): \(key.rawValue) takes a whole number")
+            }
+            return int
+        }
+        return DisposableRule(glob: glob, keep: try whole(.keep), olderThanDays: try whole(.olderThanDays))
     }
 
     // MARK: Text
@@ -175,10 +203,16 @@ public enum ProjectTools {
         case .bool(let flag): flag ? "true" : "false"
         case .int(let int): String(int)
         case .strings(let list): "[" + list.prefix(50).map(quoted).joined(separator: ", ") + (list.count > 50 ? ", …" : "") + "]"
+        case .rules(let rules): "[" + rules.map(text).joined(separator: ", ") + "]"
         case .icon(.symbol(let name)): "{symbol: \(quoted(name))}"
         case .icon(.emoji(let emoji)): "{emoji: \(quoted(emoji))}"
         case .icon(.image(let path)): "{image: \(quoted(path))}"
         }
+    }
+
+    private static func text(_ rule: DisposableRule) -> String {
+        "{glob: \(quoted(rule.glob))" + (rule.keep.map { ", keep: \($0)" } ?? "")
+            + (rule.olderThanDays.map { ", olderThanDays: \($0)" } ?? "") + "}"
     }
 
     /// A value from a config file as one quoted line: `\n`/`\t` written as escapes, other control and format characters

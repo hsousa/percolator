@@ -1,3 +1,4 @@
+import PercolatorProtocol
 import SlotsClient
 
 /// Disposable rules the daemon applies to every checkout it manages, with no project config (#1044, ADR 0029). The
@@ -6,7 +7,7 @@ extension DisposableRule {
     /// `xcslot vm test`'s result folders (`<stamp>-<seq>`), newest 5 kept.
     static let vmResults = vmResults(keep: SlotsVMImages.defaultResultsKeep)
 
-    static let builtIn = [vmResults]
+    static let builtIns = [vmResults]
 
     private static func vmResults(keep: Int) -> DisposableRule {
         var rule = DisposableRule(glob: ".build/xcslot-vm/results/[0-9]*-*", keep: keep)

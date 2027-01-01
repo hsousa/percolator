@@ -91,6 +91,43 @@ import Testing
         #expect(try await rig.stored().settings?[.setupWait].user == nil)
     }
 
+    /// #1730: both scopes, `[]` over shared rules, clearing; no trust gate (ADR 0017).
+    @Test func cleanupRulesAreSetAndClearedInBothScopes() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let shared = ProjectSettingValue.rules([DisposableRule(glob: "out/*", keep: 5)])
+        let mine = ProjectSettingValue.rules([DisposableRule(glob: "tmp/*", keep: 0, olderThanDays: 2)])
+        let none = ProjectSettingValue.disposableRules([])
+        #expect(try project(await rig.send()).settings?[.disposable] == ProjectSettingEntry(inherited: none))
+        #expect(try project(await rig.send([.disposable: .set(shared)], shared: true)).settings?[.disposable]
+            == ProjectSettingEntry(shared: shared, inherited: none))
+        #expect(try project(await rig.send([.disposable: .set(mine)])).settings?[.disposable]
+            == ProjectSettingEntry(user: mine, shared: shared, inherited: none))
+        #expect(await rig.f.manager.configs.config(for: try await rig.stored()).disposable == mine.rulesValue)
+        #expect(try project(await rig.send([.disposable: .set(none)])).settings?[.disposable].effective == none)
+        #expect(await rig.f.manager.configs.config(for: try await rig.stored()).disposable.isEmpty)
+        #expect(try project(await rig.send([.disposable: .remove])).settings?[.disposable].effective == shared)
+        #expect(try project(await rig.send([.disposable: .remove], shared: true)).settings?[.disposable] == ProjectSettingEntry(inherited: none))
+        let stored = try await rig.stored()
+        #expect(stored.trustedConfigHash == nil && stored.trustedLocalHash == nil)
+    }
+
+    @Test func anInvalidCleanupRuleRefusesTheWholeWriteWithItsReason() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        for (value, reason) in [
+            (ProjectSettingValue.rules([DisposableRule(glob: "ok/*", keep: 1), DisposableRule(glob: "../up", keep: 1)]), #"rule 2 "../up" climbs out with "..""#),
+            (.rules([DisposableRule(glob: "all/*")]), #"rule 1 "all/*" needs keep or olderThanDays"#),
+            (.rules([DisposableRule(glob: "all/*", keep: 0)]), #"rule 1 "all/*" would delete every match (needs keep >= 1 or olderThanDays >= 1)"#),
+            (.rules(Array(repeating: DisposableRule(glob: "a", keep: 1), count: 33)), "takes at most 32 rules, not 33"),
+        ] {
+            let error = failure(await rig.send([.setupWait: .set(.bool(true)), .disposable: .set(value)]))
+            #expect(error?.code == .invalidRequest && error?.message == "disk.disposable: \(reason)")
+        }
+        #expect(failure(await rig.send([.disposable: .set(.strings(["a/*"]))]))?.code == .invalidRequest)
+        #expect(ManagerFixture.text(rig.f.localFile) == nil)
+    }
+
     // MARK: Trust
 
     @Test func anAgentsCommandStaysWithheldInTheUntrackedLocalFile() async throws {

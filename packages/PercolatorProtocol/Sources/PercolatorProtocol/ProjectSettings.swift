@@ -50,6 +50,9 @@ public enum ProjectSettingKey: String, Codable, Sendable, CaseIterable, Hashable
     /// `.string`: what New Session on an issue starts with (`IssuePrompt`). Not trusted-only: it fills a field the person
     /// reads before sending. Git projects only. Added in 248 (#1617).
     case issuePrompt = "sessions.issuePrompt"
+    /// `ProjectSettingValue.disposableRules`: what the daemon may prune in the project's checkouts (ADR 0017). Git projects only
+    /// (only ignored files go). Not trusted-only. Added in 270 (#1730).
+    case disposable = "disk.disposable"
 
     /// The worktree pool's keys (#750).
     public var isWorktreePoolKey: Bool {
@@ -81,10 +84,10 @@ public enum ProjectSettingKey: String, Codable, Sendable, CaseIterable, Hashable
     public var isLandingKey: Bool { isMergeQueueCommand || self == .mergeQueueUpdatesFolder || isLandingChoice }
 
     /// Keys that exist only in git projects: the pool's, the setup's, the landing ones, `defaultWorkspace`, the compaction pair and
-    /// `autoResumeOnLimit`, `muteSimulatorsDuringTests`, `issuePrompt`. Never in `ProjectUserSettings`.
+    /// `autoResumeOnLimit`, `muteSimulatorsDuringTests`, `issuePrompt`, `disposable`. Never in `ProjectUserSettings`.
     public var isGitOnly: Bool {
         isWorktreePoolKey || isWorktreeSetupKey || isLandingKey || self == .defaultWorkspace || self == .autoCompactAfter || self == .idleCompaction
-            || self == .autoResumeOnLimit || self == .muteSimulatorsDuringTests || self == .issuePrompt
+            || self == .autoResumeOnLimit || self == .muteSimulatorsDuringTests || self == .issuePrompt || self == .disposable
     }
 }
 
@@ -290,14 +293,19 @@ public struct ImportProjectIconResult: Codable, Hashable, Sendable {
     public init(path: String) { self.path = path }
 }
 
-/// One setting's value. JSON: a string, a bool, an integer, a list of strings (bool/int/strings added in 103, #750), or
-/// the icon `{"symbol"|"emoji"|"image": …}`.
+/// One setting's value. JSON: a string, a bool, an integer, a list of strings (bool/int/strings added in 103, #750), a
+/// non-empty list of `disk.disposable` rules (270, #1730), or the icon `{"symbol"|"emoji"|"image": …}`.
 public enum ProjectSettingValue: Codable, Hashable, Sendable {
     case string(String)
     case icon(ProjectIcon)
     case bool(Bool)
     case int(Int)
     case strings([String])
+    /// Made only by `disposableRules(_:)`: an empty list is `.strings([])`, as `[]` decodes.
+    case rules([DisposableRule])
+
+    /// A `disk.disposable` list.
+    public static func disposableRules(_ rules: [DisposableRule]) -> Self { rules.isEmpty ? .strings([]) : .rules(rules) }
 
     public var stringValue: String? {
         if case .string(let value) = self { value } else { nil }
@@ -319,6 +327,14 @@ public enum ProjectSettingValue: Codable, Hashable, Sendable {
         if case .strings(let value) = self { value } else { nil }
     }
 
+    public var rulesValue: [DisposableRule]? {
+        switch self {
+        case .rules(let value): value
+        case .strings([]): []
+        default: nil
+        }
+    }
+
     public init(from decoder: any Decoder) throws {
         let container = try decoder.singleValueContainer()
         if let string = try? container.decode(String.self) {
@@ -329,6 +345,8 @@ public enum ProjectSettingValue: Codable, Hashable, Sendable {
             self = .int(int)
         } else if let strings = try? container.decode([String].self) {
             self = .strings(strings)
+        } else if let rules = try? container.decode([DisposableRule].self) {
+            self = .rules(rules)
         } else {
             self = .icon(try container.decode(ProjectIcon.self))
         }
@@ -342,6 +360,7 @@ public enum ProjectSettingValue: Codable, Hashable, Sendable {
         case .bool(let value): try container.encode(value)
         case .int(let value): try container.encode(value)
         case .strings(let value): try container.encode(value)
+        case .rules(let value): try container.encode(value)
         }
     }
 }
@@ -544,7 +563,7 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
             case .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace, .autoCompactAfter, .idleCompaction, .autoResumeOnLimit,
                  .setupCommand, .setupWait, .setupCopy, .setupLink, .teardownCommand,
                  .mergeQueueVerify, .mergeQueueLanded, .mergeQueueUpdatesFolder, .landingMethod, .landingWhen, .muteSimulatorsDuringTests,
-                 .issuePrompt: nil
+                 .issuePrompt, .disposable: nil
             }
         }
         set {
@@ -564,7 +583,7 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
             case .icon, .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace, .autoCompactAfter, .idleCompaction, .autoResumeOnLimit,
                  .setupCommand, .setupWait, .setupCopy, .setupLink, .teardownCommand,
                  .mergeQueueVerify, .mergeQueueLanded, .mergeQueueUpdatesFolder, .landingMethod, .landingWhen, .muteSimulatorsDuringTests,
-                 .issuePrompt: break
+                 .issuePrompt, .disposable: break
             }
         }
     }

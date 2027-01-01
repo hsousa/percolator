@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
@@ -66,14 +67,14 @@ import Testing
         try rig.folder(".build/xcslot-vm/results/1-1", daysAgo: 3)
         try rig.folder("loose/a", daysAgo: 3)
         // Retention would keep it anyway: nothing to say.
-        #expect(await !rig.sweeper.plan(checkout: rig.repo, rules: DisposableRule.builtIn).vmResultsNotIgnored)
+        #expect(await !rig.sweeper.plan(checkout: rig.repo, rules: DisposableRule.builtIns).vmResultsNotIgnored)
         for run in 2...6 { try rig.folder(".build/xcslot-vm/results/\(run)-\(run)", daysAgo: 3) }
-        let builtIn = await rig.sweeper.plan(checkout: rig.repo, rules: DisposableRule.builtIn)
+        let builtIn = await rig.sweeper.plan(checkout: rig.repo, rules: DisposableRule.builtIns)
         #expect(builtIn.vmResultsNotIgnored && builtIn.targets.isEmpty)
         let own = await rig.sweeper.plan(checkout: rig.repo, rules: [DisposableRule(glob: "loose/*", olderThanDays: 1)])
         #expect(!own.vmResultsNotIgnored && own.targets.isEmpty)
         try GitFixture.write(".build/\n", to: ".gitignore", in: rig.repo)
-        let ignored = await rig.sweeper.plan(checkout: rig.repo, rules: DisposableRule.builtIn)
+        let ignored = await rig.sweeper.plan(checkout: rig.repo, rules: DisposableRule.builtIns)
         #expect(!ignored.vmResultsNotIgnored)
     }
 

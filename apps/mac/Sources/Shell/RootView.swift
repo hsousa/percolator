@@ -51,6 +51,8 @@ struct RootView: View {
                 AddHostSheet(scene: scene)
             case .diskReclaim(let model):
                 DiskReclaimSheet(model: model) { scene.diskReclaim = nil }
+            case .cleanupRules(let model):
+                CleanupRulesSheet(model: model) { if scene.cleanupRules === model { scene.cleanupRules = nil } }
             case .saveCopy(let request):
                 SaveCopySheet(model: request.model, saved: { path in savedCopy(path, of: request) }, cancel: { scene.saveCopy = nil })
             case .panelCompare(let model):
@@ -269,6 +271,7 @@ struct RootView: View {
                 case .pairing: return pairing.map(WindowSheetItem.pairing)
                 case .trustReview: return scene.trustReview.map(WindowSheetItem.trustReview)
                 case .diskReclaim: return scene.diskReclaim.map(WindowSheetItem.diskReclaim)
+                case .cleanupRules: return scene.cleanupRules.map(WindowSheetItem.cleanupRules)
                 case .saveCopy: return scene.saveCopy.map(WindowSheetItem.saveCopy)
                 case .panelCompare: return scene.panelCompare.map(WindowSheetItem.panelCompare)
                 case .panelSettings: return scene.panelSettings.map(WindowSheetItem.panelSettings)
@@ -285,6 +288,7 @@ struct RootView: View {
                 switch scene.sheet(pairing: app.pairingPrompt(for: scene.id) != nil) {
                 case .trustReview: scene.trustReview = nil
                 case .diskReclaim: scene.diskReclaim = nil
+                case .cleanupRules: scene.cleanupRules = nil
                 case .saveCopy: scene.saveCopy = nil
                 case .panelCompare: scene.panelCompare = nil
                 case .panelSettings: scene.panelSettings = nil
@@ -809,6 +813,7 @@ private enum WindowSheetItem: Identifiable {
     case trustReview(SceneModel.TrustReview)
     case addHost
     case diskReclaim(DiskReclaimModel)
+    case cleanupRules(CleanupRulesModel)
     case saveCopy(SceneModel.SaveCopyRequest)
     case panelCompare(PanelCompareModel)
     case panelSettings(PanelSettingsSheetModel)
@@ -823,6 +828,7 @@ private enum WindowSheetItem: Identifiable {
         case .trustReview(let review): "trust-\(review.id.description)"
         case .addHost: "add-host"
         case .diskReclaim(let model): "disk-reclaim-\(model.id)"
+        case .cleanupRules(let model): "cleanup-rules-\(model.id)"
         case .saveCopy(let request): "save-copy-\(request.id)"
         case .panelCompare(let model): "panel-compare-\(ObjectIdentifier(model))"
         case .panelSettings(let model): "panel-settings-\(ObjectIdentifier(model))"

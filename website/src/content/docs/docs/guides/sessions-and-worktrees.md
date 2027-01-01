@@ -146,6 +146,8 @@ You can set the same options in `.percolator.json`:
 
 `wipe` lists ignored files that are deleted each time a folder is reused. Everything else that git ignores, such as `node_modules` or build output, is kept on purpose.
 
+To delete old build output that piles up, add Cleanup Rules in Project Settings…, such as keeping only the five newest test reports. They apply to the project folder and its worktrees. See [Disk](/percolator/docs/reference/settings/#disk).
+
 Set `"reuse": false` to give every session a fresh worktree that is deleted when you archive the session.
 
 `worktrees.directory` sets the folder that holds a project's worktrees. It accepts `~` and `{project}`. In a project file it needs your trust, like commands do: see [Trust](/percolator/docs/reference/settings/#trust). A folder inside a hidden folder of your home, or inside another project, is refused.

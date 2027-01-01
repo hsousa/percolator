@@ -289,6 +289,8 @@ extension SessionManager {
             "\(name) isn't a git repository, so its sessions have no simulators of their own to mute"
         case .issuePrompt:
             "\(name) isn't a git repository, so it has no project config to hold its issue prompt"
+        case .disposable:
+            "\(name) isn't a git repository, and only files git ignores are ever cleaned up"
         case .tint, .icon, .model, .effort, .permissionMode, .imageSize:
             nil
         }
@@ -363,6 +365,12 @@ extension SessionManager {
                 }
             }
             return .set(.strings(entries))
+        case .disposable:
+            guard let rules = value.rulesValue else { throw wrongKind() }
+            if let reason = DisposableRule.refusal(of: rules) {
+                throw ProtocolError(code: .invalidRequest, message: "\(key.rawValue): \(reason)")
+            }
+            return .set(.disposableRules(rules))
         case .landingMethod, .landingWhen:
             guard let raw = value.stringValue else { throw wrongKind() }
             let known = key == .landingMethod ? LandingMethod.allCases.map(\.rawValue) : LandingMoment.allCases.map(\.rawValue)
@@ -594,6 +602,7 @@ extension SessionManager {
         case .bool(let flag)?: .bool(flag)
         case .int(let number)?: .int(number)
         case .strings(let list)?: .array(list.map { .string($0) })
+        case .rules(let rules)?: .array(rules.map(Self.json))
         case nil: nil
         }
         let keyPath = key.rawValue.split(separator: ".").map(String.init)
@@ -605,6 +614,12 @@ extension SessionManager {
         } catch {
             throw protocolError(error, file: file)
         }
+    }
+
+    private static func json(_ rule: DisposableRule) -> ConfigFileEditor.JSONValue {
+        let keep = rule.keep.map { [("keep", ConfigFileEditor.JSONValue.int($0))] } ?? []
+        let age = rule.olderThanDays.map { [("olderThanDays", ConfigFileEditor.JSONValue.int($0))] } ?? []
+        return .object([("glob", .string(rule.glob))] + keep + age)
     }
 
     /// Refuses a config file the daemon won't write (a symbolic link, dangling or not, or not a regular file) even when

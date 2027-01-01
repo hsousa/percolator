@@ -240,6 +240,22 @@ enum PairingFixtures {
         #expect(scene.diskReclaim == nil && scene.sheet(pairing: false) == nil)
     }
 
+    /// #1730: the Cleanup Rules sheet, like the Reclaim one.
+    @Test func theCleanupRulesSheetQueuesBlocksThePromptAndGoesWithItsProject() {
+        let scene = SceneModel()
+        let project = Project(id: Self.project, name: "p", path: "/p", isGitRepository: true)
+        scene.cleanupRules = CleanupRulesModel(project: project, store: DaemonStore(connector: HostScopeFixtures.NeverConnects()))
+        scene.trustReview = Self.review
+        #expect(scene.sheet(pairing: false) == .trustReview)
+        scene.trustReview = nil
+        #expect(scene.sheet(pairing: false) == .cleanupRules)
+        #expect(!scene.canPresentPairing(showingPairing: false) && scene.hasOtherPresentation)
+        scene.projectsChanged([project], sessions: [])
+        #expect(scene.cleanupRules != nil)
+        scene.projectsChanged([], sessions: [])
+        #expect(scene.cleanupRules == nil && scene.sheet(pairing: false) == nil)
+    }
+
     /// #1175: the Save a Copy sheet keeps the pairing prompt away and goes with its session.
     @Test func theSaveCopySheetBlocksThePromptAndGoesWithItsSession() {
         let scene = SceneModel()

@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorProtocol
 
 /// The shape of a config file, for reporting keys the decoder would silently drop. Tables come from each config struct's
 /// `CodingKeys` (`ConfigTable`), so the known keys are exactly the ones decoding reads.

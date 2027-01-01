@@ -1,0 +1,2 @@
+FIXED mac: The search field in a panel has a button that clears it. (#1721)
+INTERNAL ios: Panel search field split per platform in the shared UI package. (#1721)

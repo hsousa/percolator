@@ -106,6 +106,60 @@ import Testing
         #expect(kinds == ["grid", "board", "form"])
     }
 
+    /// The search field's clear button empties it and keeps the keys; Esc empties it, then leaves it; ⌘F takes the keys.
+    @Test func theSearchFieldClears() async throws {
+        let tree = try PanelPresentationTests.decode(
+            PanelTree.self, #"{"panelAPI":1,"toolbar":[{"kind":"search","id":"q","placeholder":"Filter"}],"body":{"kind":"list","sections":[]}}"#)
+        let model = PanelTabModel(key: PanelTabKey(session: Self.session, tab: Self.tab), source: Source(view { $0.tree = tree }))
+        model.start()
+        let window = TestWindow(width: 900, height: 600)
+        window.contentView = NSHostingView(rootView: PanelTabView(model: model, onRemove: {}).environment(\.panelGeometry, .mac))
+        window.showKey()
+        #expect(await waitUntil { model.tree != nil })
+        await runMainLoop(for: 0.1)
+        func search(in view: NSView?) -> NSSearchField? {
+            (view as? NSSearchField) ?? view?.subviews.lazy.compactMap { search(in: $0) }.first
+        }
+        let field = try #require(search(in: window.contentView))
+        #expect(field.placeholderString == "Filter")
+        #expect(field.frame.width >= PanelGeometry.mac.searchMinWidth && field.frame.width <= PanelGeometry.mac.searchMaxWidth)
+
+        model.focusSearch()
+        #expect(await waitUntil { field.currentEditor() != nil })
+        func type() async throws {
+            let editor = try #require(field.currentEditor() as? NSTextView)
+            editor.insertText("test", replacementRange: NSRange(location: NSNotFound, length: 0))
+            #expect(model.value(of: "q") == .string("test"))
+            await runMainLoop(for: 0.1)
+            #expect(field.stringValue == "test")
+        }
+
+        try await type()
+        let cell = try #require(field.cell as? NSSearchFieldCell)
+        let button = field.convert(cell.cancelButtonRect(forBounds: field.bounds), to: nil)
+        func event(_ type: NSEvent.EventType, after: TimeInterval) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
+                with: type, location: NSPoint(x: button.midX, y: button.midY), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime + after, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
+        }
+        sendTrackedClick(down: try event(.leftMouseDown, after: 0), up: try event(.leftMouseUp, after: 0.05), to: window)
+        await runMainLoop(for: 0.3)
+        #expect(model.value(of: "q") == .string(""))
+        #expect(field.stringValue.isEmpty)
+        #expect(field.currentEditor() != nil, "the clear button took the keys")
+
+        try await type()
+        func escape() { field.currentEditor()?.doCommand(by: #selector(NSResponder.cancelOperation(_:))) }
+        escape()
+        #expect(model.value(of: "q") == .string("") && field.stringValue.isEmpty)
+        #expect(field.currentEditor() != nil)
+        escape()
+        #expect(field.currentEditor() == nil)
+        window.close()
+        await model.stop()
+    }
+
     @Test(arguments: [900.0, 360.0]) func everyGalleryPageDraws(width: Double) async throws {
         let failure = PanelRunError(message: "boom", stderr: "trace", exitCode: 2, at: Date(timeIntervalSince1970: 0))
         for page in try PanelGallery.pages() {

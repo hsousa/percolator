@@ -128,35 +128,43 @@ struct PanelToolbarView: View {
 struct PanelSearchField: View {
     let search: PanelSearch
     let model: PanelTabModel
+    #if !os(macOS)
     @FocusState private var focused: Bool
+    #endif
     @Environment(\.panelGeometry) private var geometry
 
     var body: some View {
+        field.frame(minWidth: geometry.searchMinWidth, maxWidth: geometry.searchMaxWidth)
+    }
+
+    // ⌘F reaches here only through the app's Search Panel command, live while this tab has focus.
+    #if os(macOS)
+    private var field: some View {
+        PanelSearchNSField(
+            placeholder: placeholder, text: value, accessibilityID: PanelIDs.toolbar(search.id), focusRequests: model.searchFocusRequests,
+            onEdit: { model.setValue(.string($0), for: search.id, debounced: true) }, onClear: clear)
+    }
+    #else
+    private var field: some View {
         HStack(spacing: Spacing.xs) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-            TextField(search.placeholder ?? String(localized: "Search", bundle: #bundle), text: text)
+            TextField(placeholder, text: Binding(get: { value }, set: { model.setValue(.string($0), for: search.id, debounced: true) }))
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
                 .onKeyPress(.escape) {
-                    if !(model.value(of: search.id)?.stringValue ?? "").isEmpty {
-                        model.setValue(.string(""), for: search.id, debounced: false)
-                    } else {
-                        focused = false
-                    }
+                    if value.isEmpty { focused = false } else { clear() }
                     return .handled
                 }
                 .accessibilityIdentifier(PanelIDs.toolbar(search.id))
         }
-        .frame(minWidth: geometry.searchMinWidth, maxWidth: geometry.searchMaxWidth)
-        // ⌘F reaches here only through the app's Search Panel command, live while this tab has focus.
         .onChange(of: model.searchFocusRequests) { focused = true }
     }
+    #endif
 
-    private var text: Binding<String> {
-        Binding(
-            get: { model.value(of: search.id)?.stringValue ?? "" },
-            set: { model.setValue(.string($0), for: search.id, debounced: true) })
-    }
+    private var placeholder: String { search.placeholder ?? String(localized: "Search", bundle: #bundle) }
+    private var value: String { model.value(of: search.id)?.stringValue ?? "" }
+
+    private func clear() { model.setValue(.string(""), for: search.id, debounced: false) }
 }
 
 /// A type-erased label style (toolbar toggles switch between icon-only and title).

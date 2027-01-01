@@ -501,7 +501,7 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   which shows a load after 300 ms and ends it at once; only a tab's newest model counts. The tab menu's Refresh goes
   through the shared model (`PanelTabRefresher`), held until the run ends, so a tab never opened spins too; it then goes
   warm only where there is room. A first view that can't be fetched (link down) shows no load until one answers.
-- Keyboard: ⌘F focuses search; Esc in search clears it, then leaves it. Values reach the daemon on change (search
+- Keyboard: ⌘F focuses search; Esc in search clears it, then leaves it (Mac: `NSSearchField`, with its clear button). Values reach the daemon on change (search
   debounced by the client).
 - Ids: `panel-toolbar-<id>`; buttons without id `panel-toolbar-button-<n>`, in a menu `panel-toolbar-<menu>-button-<n>`.
 - iPhone: segmented and prominent pickers stay on top under the navigation title; the first menu with a symbol is a button beside `…`; picker, toggles and buttons move into the navigation

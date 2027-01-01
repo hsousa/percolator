@@ -1,0 +1,1 @@
+INTERNAL: A daily check finds the Percolator section's place on GitHub's live pages. (#1708)

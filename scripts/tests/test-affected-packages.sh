@@ -95,6 +95,10 @@ expect "workspace -> ProjectFormatCheck" "ProjectFormatCheck $g" apps/Percolator
 expect "tools/ProjectFormatCheck -> itself" "ProjectFormatCheck $g" tools/ProjectFormatCheck/Sources/P/main.swift
 expect "browser host -> --host" "$g --host" helpers/browser-host/src/host.mm
 expect "issue section scripts -> --host" "$g --host" helpers/issue-section/section.js
+printf 'swiftc "$here/../../helpers/issue-section/tests/live_check.swift"\n' > "$repo/scripts/tests/test-d.sh"
+expect "issue section scripts -> --host + the live check's test (#1708)" "$g --host scripts/tests/test-d.sh" helpers/issue-section/github.js
+expect "browser host -> not the live check's test" "$g --host" helpers/browser-host/src/host.mm
+rm "$repo/scripts/tests/test-d.sh"
 expect "browser host scripts -> --host (guards read only helpers/)" "--host" scripts/browser-host/test.sh
 printf 'fetch="$here/../browser-host/fetch-cef.sh"\n' > "$repo/scripts/tests/test-d.sh"
 expect "browser host scripts -> --host + the script tests naming them (#1144)" "--host scripts/tests/test-d.sh" \

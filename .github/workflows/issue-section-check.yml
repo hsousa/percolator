@@ -1,0 +1,57 @@
+# Daily: does the Percolator section still find its place in GitHub's live pages (#1708, ADR 0073)? A miss opens one issue
+# or rewrites the open one; a page that could not be loaded fails this job and files nothing.
+# Logic and tests: scripts/issue-section-check.sh, helpers/issue-section/tests/live_check.swift,
+# scripts/tests/test-issue-section-check.sh. A Mac runner: the check is a WebKit page.
+# Fork safety as ci.yml: actions pinned by SHA, hosted runner only, no secret, never pull_request. The pages get no token.
+name: Issue section check
+
+on:
+  schedule:
+    - cron: "43 4 * * *"  # off the hour, as ci.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: issue-section-check
+  cancel-in-progress: false
+
+jobs:
+  # Never while the repo is private (#313, as ci.yml's gate). Asks the API: a schedule's payload may lack it.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY" -q .private)" != false ]]; then
+            echo "private repository: skipped"; echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  check:
+    needs: gate
+    if: ${{ needs.gate.outputs.run == 'true' }}
+    runs-on: xcode-27
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_27.*.app | sort -V | tail -n 1)"
+
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: scripts/issue-section-check.sh --issues

@@ -7,6 +7,10 @@ covers:
   - packages/PercolatorProtocol/Sources/PercolatorProtocol/ProjectSettings.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Sessions/SessionManager+WorktreePool.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Sessions/SessionManager+Setup.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Sessions/SessionManager+ProjectSetup.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Sessions/ProjectSetupPrompt.swift
+  - packages/PercolatorClient/Sources/PercolatorClient/DaemonStore+ProjectSetup.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/ProjectSetup/*
   - packages/PercolatorUI/Sources/PercolatorUI/Palette/ForkSession/*
   - packages/PercolatorProtocol/Sources/PercolatorProtocol/OpeningRegion.swift
   - apps/mac/Sources/Shell/TabBar.swift
@@ -72,6 +76,7 @@ The project's row in the sidebar shows what the workspace's agents are doing or 
 
 Overview is always the workspace's first tab, and it can't be closed or moved. It shows:
 
+- An offer to [set the project up with an agent](#set-up-a-project-with-an-agent), while nothing is set.
 - The project's folder and branch, how many live sessions and worktrees it has, and the defaults for new sessions.
 - The project's [merge queue](/percolator/docs/guides/merge-queue/), once you have used it.
 - The chats you closed in the workspace, and the project's archived sessions.
@@ -184,6 +189,23 @@ Paths in `copy` and `link` are relative to the project and stay inside it.
 Both commands run only after you trust the project's commands. Until then Settings shows "Not run until this project's commands are trusted." A command you type into Project Settings… on your own Mac runs without asking again. See [Trust](/percolator/docs/guides/agents/#trust-for-project-files).
 
 To run setup again in a session, choose Run Setup Again from the Session menu.
+
+### Set up a project with an agent
+
+An agent can work out these settings for you. It needs a git repository.
+
+1. Choose **Set Up Project** on the project's Overview. A chat opens in the project's workspace, with the project's default agent. Its first message is the instructions Percolator gives the agent.
+2. The agent reads the repository, including setup files other tools left there, such as those of Conductor, Superset, Codex, Cursor and dev containers.
+3. It asks you once which settings to save, with a reason for each, and who they are for. They are saved for you (`.percolator.local.json`) unless you choose everyone in the repository (`.percolator.json`, which you then commit).
+4. If you accepted a command, review it on a Mac: choose **Review…** above the chat. It doesn't run until you trust it. On iPhone and iPad you can read that a command waits, but not approve it.
+5. Once the command is trusted, the agent offers to test the setup. The test makes a throwaway worktree, copies and links the files, runs the command, and removes the worktree whatever the result. A command still running after 10 minutes is stopped. The test shows that setup works, not that your app starts.
+
+Percolator refuses to save settings from this chat until you have answered the agent or written to it. The agent is told to change only Percolator's settings. Other improvements, such as a line for `.gitignore`, are only suggestions.
+
+The offer is there while nothing but the project's icon or color is set. Dismiss it with its close button, and it is gone on all your devices. You can still start setup at any time, also to review the settings you have:
+
+- Right-click the project in the sidebar (touch and hold it on iPhone and iPad) and choose **Set Up Project…**.
+- Press `⌘K` and type "set up", or choose **Set Up Project…** in **Open…**.
 
 ## Naming
 

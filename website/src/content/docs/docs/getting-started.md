@@ -50,6 +50,12 @@ Percolator warns you at the bottom of the step when you pick a folder that is ri
 - **Your home folder, or a folder that contains it.** Agents in the project could read and change everything in it, including your other projects and private files.
 - **A folder that syncs with iCloud.** This is iCloud Drive, and Desktop and Documents when they sync. Agents' edits are uploaded as they work, and syncing can cause conflicts or slow builds.
 
+### Set up the project
+
+Percolator works without any project settings. For a git repository, an agent can suggest the ones worth having: what a new worktree must run or copy before it can build, and which build output can be cleaned up.
+
+Select the project in the sidebar and choose **Set Up Project** on its Overview. The agent reads the repository, suggests settings with a reason for each, and saves only what you accept. See [Set up a project with an agent](/percolator/docs/guides/sessions-and-worktrees/#set-up-a-project-with-an-agent).
+
 ### Open a project from a link
 
 A script or a web page can open a project by its git remote:

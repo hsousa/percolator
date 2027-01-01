@@ -57,6 +57,27 @@ import Testing
         }
     }
 
+    /// #1383: the shown project's, a session's or its workspace's, last; also by a root query.
+    @Test func setUpProjectComesLastForTheShownProject() async {
+        source.kinds = [.terminal]
+        actions.canSetUp = true
+        #expect(model().rows.map(\.item.title) == ["Terminal"], "no project known")
+        var project = PaletteFixtures.project("p", name: "App")
+        source.projects[.local] = [project]
+        source.sessions[.local] = [PaletteFixtures.session("s", name: "S", project: "p")]
+        #expect(model().rows.map(\.item.title) == ["Terminal", "Set Up Project…"])
+        source.sessions[.local] = []
+        project.workspaceSessionID = Self.session
+        source.projects[.local] = [project]
+        let root = model(scope: nil)
+        root.query = "set up"
+        #expect(root.rows.first?.id == "open:local:set-up")
+        #expect(root.handle(.enter))
+        #expect(actions.log == ["set-up mac:p local"])
+        actions.canSetUp = false
+        #expect(model().rows.map(\.item.title) == ["Terminal"])
+    }
+
     @Test func aFailedListOrNoSessionOffersNoPanels() async {
         source.kinds = [.terminal]
         source.panels = nil

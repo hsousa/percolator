@@ -81,6 +81,8 @@ public protocol ToolContext: Sendable {
     /// `project.settings`: the project after writing `changes` (empty = read) into the User layer, or Shared when `shared`.
     /// Resent after a lost connection: a set or unset written twice is written once.
     func projectSettings(changes: [ProjectSettingKey: SettingChange], shared: Bool) async throws -> Project
+    /// `project.testSetup` (#1383): the project's setup tried in a worktree the daemon makes and removes. Takes minutes.
+    func testProjectSetup() async throws -> ProjectSetupTest
 
     // History tools (#1150, ADR 0037): the host's stored conversations, as far as `agent.historyAccess` lets the daemon
     // answer. Both only read: resent after a lost connection.

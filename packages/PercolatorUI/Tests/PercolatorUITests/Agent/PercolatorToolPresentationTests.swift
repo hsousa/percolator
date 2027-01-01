@@ -398,6 +398,7 @@ import Testing
         ("editor_select", ["path": .string("Sources/App/main.swift"), "line": .number(3)], "Selected text in main.swift"),
         ("editor_select", [:], "Selected text"),
         ("project_settings", [:], "Read project settings"),
+        ("project_setup_test", [:], "Tested the project's setup"),
         ("project_settings", ["set": .object([:]), "scope": .string("shared")], "Read project settings"),
         ("project_settings", ["set": .object(["worktrees.setup.wait": .bool(true)])], "Changed project settings"),
         ("project_settings", ["unset": .array([.string("appearance.tint")])], "Changed project settings"),

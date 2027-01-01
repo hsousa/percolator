@@ -640,6 +640,10 @@ struct SidebarView: View {
         moveToSpaceMenu(.project(section.id))
         Button("Project Settings…") { WorkspaceActions(store: host.store, scene: scene).showProjectSettings(section.id) }
             .accessibilityIdentifier("project-settings-\(section.name)")
+        if let project, store.canSetUp(project) {
+            Button("Set Up Project…") { Task { await WorkspaceActions(store: store, scene: scene).setUpProject(project.id) } }
+                .accessibilityIdentifier("project-menu-set-up")
+        }
         if let project, AccountPickerModel.offersChoice(
             accounts: ProviderAccounts.accounts(for: ProviderAccounts.provider(of: project), in: store.accounts),
             projectDefault: project.defaultAccountID,

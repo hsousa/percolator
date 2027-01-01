@@ -357,6 +357,13 @@ actor FakeToolContext: ToolContext {
         return projectAnswer
     }
 
+    var setupTestAnswer = ProjectSetupTest(passed: true)
+    func setSetupTest(_ test: ProjectSetupTest) { setupTestAnswer = test }
+    func testProjectSetup() async throws -> ProjectSetupTest {
+        if let failure { throw failure }
+        return setupTestAnswer
+    }
+
     func diskUsage() async throws -> DiskUsage {
         diskUsageCalls += 1
         if let failure { throw failure }

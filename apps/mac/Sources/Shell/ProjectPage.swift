@@ -45,6 +45,7 @@ struct ProjectOverview: View {
     let project: Project
     let scene: SceneModel
     let host: HostScope
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let store = host.store
@@ -53,6 +54,11 @@ struct ProjectOverview: View {
             landingApprovals: store.landingApprovals, workspace: store.workspace(of: project.id), providerName: { ProviderDisplay.name(for: store.providerInfo(for: $0)) }
         )
         Form {
+            if store.offersSetup(project) {
+                Section {
+                    ProjectSetupCard(projectName: project.name, setUp: { await actions.setUpProject(project.id) }, dismiss: { await actions.dismissProjectSetup(project.id) })
+                }
+            }
             Section {
                 header(model)
                 LabeledContent("Live sessions") { value(model.liveSummary, id: "project-live") }
@@ -70,6 +76,7 @@ struct ProjectOverview: View {
             ArchivedHistorySection(rows: model.history, scene: scene, host: host, idPrefix: "project", title: "Archived Sessions")
         }
         .formStyle(.grouped)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: store.offersSetup(project))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("project-page")
     }

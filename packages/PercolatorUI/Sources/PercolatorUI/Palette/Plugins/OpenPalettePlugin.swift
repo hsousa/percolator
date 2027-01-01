@@ -97,7 +97,19 @@ public enum PaletteOpenKind: String, CaseIterable, Hashable, Sendable {
                     effect: { region in .run { actions.open(kind, region: region, in: session, on: host) } }))
         }
         return newAgent(session: session, host: host, destination: destination) + kinds
-            + panels.map { panelItem($0, session: session, host: host, destination: destination) }
+            + panels.map { panelItem($0, session: session, host: host, destination: destination) } + setUpProject(of: session, in: context)
+    }
+
+    /// Set Up Project… (#1383), of the project the window shows: last, as it opens where chats do and asks for no place.
+    private func setUpProject(of session: SessionID, in context: PaletteContext) -> [PaletteItem] {
+        let host = context.windowHost
+        let id = context.project ?? source.sessions(on: host).first { $0.id == session }?.projectID
+        guard let project = source.projects(on: host).first(where: { id == nil ? $0.workspaceSessionID == session : $0.id == id }),
+              actions.canSetUp(project, on: host) else { return [] }
+        return [PaletteItem(
+            id: "open:\(host.rawValue):set-up", title: paletteText("Set Up Project…"), subtitle: project.name, symbol: "wand.and.stars",
+            section: Self.section.id, keywords: ["setup", "worktree", "dependencies", "configure"],
+            actions: [ProjectsPalettePlugin.setUpAction(of: project.id, on: host, actions: actions)])]
     }
 
     /// Where `kind`'s tab lands, as the openers place it: an open one-per-session tab stays where it is, whatever is named.

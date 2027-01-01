@@ -118,6 +118,9 @@ enum PaletteFixtures {
     func showSpace(_ space: SpaceID, on host: HostRef) { log.append("show-space \(space) \(host.rawValue)") }
     func moveProject(_ project: ProjectID, to space: SpaceID, on host: HostRef) { log.append("move \(project) to \(space) \(host.rawValue)") }
     func openProjectSettings(of project: ProjectID, on host: HostRef) { log.append("project-settings \(project)") }
+    var canSetUp = false
+    func canSetUp(_ project: Project, on host: HostRef) -> Bool { canSetUp }
+    func setUp(_ project: ProjectID, on host: HostRef) { log.append("set-up \(project) \(host.rawValue)") }
     func archive(session: SessionID, on host: HostRef) { log.append("archive \(session)") }
     func stopSession(_ session: SessionID, on host: HostRef) { log.append("stop \(session) \(host.rawValue)") }
     func removeProject(_ project: ProjectID, on host: HostRef) { log.append("remove-project \(project) \(host.rawValue)") }

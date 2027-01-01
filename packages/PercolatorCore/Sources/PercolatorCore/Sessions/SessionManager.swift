@@ -124,6 +124,12 @@ public actor SessionManager {
     var afterRemotesRead: (@Sendable (ProjectID) async -> Void)?
     /// Creates in flight per project, from their project lookup to their end (`beginProjectCreate`): a removal waits them out.
     var projectCreates: [ProjectID: Int] = [:]
+    /// Setup chats being started (#1383): a second request joins the first.
+    var setupStarts: [ProjectID: Task<SessionCreated, any Error>] = [:]
+    /// Setup tests running, one per project at most.
+    var setupTests: [ProjectID: SetupTestRun] = [:]
+    var setupTestTimeout: Duration = .seconds(600)
+    func setSetupTestTimeout(_ timeout: Duration) { setupTestTimeout = timeout }
     var projectCreateWaiters: [ProjectID: [CheckedContinuation<Void, Never>]] = [:]
     /// Runs with every session id of a removed project once the removal is committed (the Daemon ends their diff streams
     /// and git watches).
@@ -337,7 +343,11 @@ public actor SessionManager {
     /// Approves the commands the repo has right now (`hash` must be the one the person was shown), or revokes approval
     /// (`hash` nil). Approving never applies anything the person hasn't seen: a repo that changed in between is refused.
     public func setProjectTrust(_ params: SetTrustParams) async throws -> Project {
-        try await inFileOrder(params.projectID) { try await $0.storeProjectTrust(params) }
+        let withheld = params.hash == nil ? false : await setupCommandIsWithheld(params.projectID)
+        let project = try await inFileOrder(params.projectID) { try await $0.storeProjectTrust(params) }
+        // Not waited for: it may start the setup chat's turn.
+        if withheld { Task { await self.noteSetupTrusted(project.id) } }
+        return project
     }
 
     private func storeProjectTrust(_ params: SetTrustParams) async throws -> Project {
@@ -610,7 +620,14 @@ public actor SessionManager {
     }
 
     /// Called when the daemon starts stopping.
-    func beginShutdown() { shuttingDown = true }
+    func beginShutdown() {
+        shuttingDown = true
+        // Not waited for: a teardown may outlast the shutdown's limit. Worktrees left go at the next start.
+        for run in setupTests.values {
+            run.task.cancel()
+            run.teardown?.cancel()
+        }
+    }
 
     func operationWaiterCount(_ id: SessionID) -> Int { operationWaiters[id]?.count ?? 0 }
 

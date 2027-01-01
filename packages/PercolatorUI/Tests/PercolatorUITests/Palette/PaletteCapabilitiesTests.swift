@@ -94,6 +94,8 @@ import Testing
         func showSpace(_ space: SpaceID, on host: HostRef) {}
         func moveProject(_ project: ProjectID, to space: SpaceID, on host: HostRef) {}
         func openProjectSettings(of project: ProjectID, on host: HostRef) {}
+        func canSetUp(_ project: Project, on host: HostRef) -> Bool { false }
+        func setUp(_ project: ProjectID, on host: HostRef) {}
         func archive(session: SessionID, on host: HostRef) {}
         func stopSession(_ session: SessionID, on host: HostRef) {}
         func removeProject(_ project: ProjectID, on host: HostRef) {}

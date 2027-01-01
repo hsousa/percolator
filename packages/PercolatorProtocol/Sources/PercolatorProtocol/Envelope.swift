@@ -21,6 +21,10 @@ public enum Request: Sendable, Equatable {
     /// The project's workspace, made without an agent when it has none (ADR 0067); idempotent. Person only. Result: `.session`.
     /// Added in 249 (#1634).
     case projectOpenWorkspace(ProjectTarget)
+    /// Opens the project's setup chat (#1383); the one already open is answered as it is. Person only. Added in 272.
+    case projectSetUp(ProjectTarget)
+    /// Hides the Overview's setup card on every device. Person only. Added in 272.
+    case projectDismissSetup(ProjectTarget)
     /// `project.iconImage`: the bytes of the project's resolved icon image; answered with `.projectIconImage`. Added in 52 (#133).
     case projectIconImage(ProjectIconImageParams)
     /// `project.importIcon`: store an image in the repo as the project's icon file; answered with `.projectIconImported`. Added in 52 (#133).
@@ -424,6 +428,8 @@ public enum Request: Sendable, Equatable {
     /// `project.settings`: the settings of the project a session belongs to, after writing `changes` into one layer; answers
     /// `.project`. Agents' `project_settings` tool (own session only). Added in 196 (#1382).
     case projectSettings(ProjectSettingsParams)
+    /// The setup chat's tool: runs the project's worktree setup in a throwaway worktree. Added in 272 (#1383).
+    case projectTestSetup(SessionTarget)
     /// `slots.subscribe`: follow the machine-wide build/test queue; answered with `.slotSnapshot`, then `slots` envelopes. Added in 46 (#192).
     case slotsSubscribe
     /// `slots.unsubscribe`: stop following the queue. Added in 46 (#192).
@@ -468,6 +474,8 @@ public enum Request: Sendable, Equatable {
         case .projectSetPanelSetting: "project.setPanelSetting"
         case .projectRename: "project.rename"
         case .projectOpenWorkspace: "project.openWorkspace"
+        case .projectSetUp: "project.setUp"
+        case .projectDismissSetup: "project.dismissSetup"
         case .projectRemove: "project.remove"
         case .sidebarApply: "sidebar.apply"
         case .sessionCreate: "session.create"
@@ -698,6 +706,7 @@ public enum Request: Sendable, Equatable {
         case .simulatorServices: "simulator.services"
         case .projectSimulatorServices: "project.simulatorServices"
         case .projectSettings: "project.settings"
+        case .projectTestSetup: "project.testSetup"
         case .slotsSubscribe: "slots.subscribe"
         case .slotsUnsubscribe: "slots.unsubscribe"
         case .slotsPrioritize: "slots.prioritize"
@@ -728,6 +737,8 @@ public enum Request: Sendable, Equatable {
         case .projectSetPanelSetting(let params): try container.encode(params, forKey: key)
         case .projectRename(let params): try container.encode(params, forKey: key)
         case .projectOpenWorkspace(let params): try container.encode(params, forKey: key)
+        case .projectSetUp(let params): try container.encode(params, forKey: key)
+        case .projectDismissSetup(let params): try container.encode(params, forKey: key)
         case .projectRemove(let params): try container.encode(params, forKey: key)
         case .sidebarApply(let params): try container.encode(params, forKey: key)
         case .sessionCreate(let params): try container.encode(params, forKey: key)
@@ -913,6 +924,7 @@ public enum Request: Sendable, Equatable {
         case .simulatorServices(let params): try container.encode(params, forKey: key)
         case .projectSimulatorServices(let params): try container.encode(params, forKey: key)
         case .projectSettings(let params): try container.encode(params, forKey: key)
+        case .projectTestSetup(let params): try container.encode(params, forKey: key)
         case .hostSetSetting(let params): try container.encode(params, forKey: key)
         case .hostSetUserShims(let params): try container.encode(params, forKey: key)
         case .simulatorList(let params): try container.encode(params, forKey: key)
@@ -959,6 +971,8 @@ public enum Request: Sendable, Equatable {
         case "project.setPanelSetting": .projectSetPanelSetting(try container.decode(SetPanelSettingParams.self, forKey: key))
         case "project.rename": .projectRename(try container.decode(ProjectRenameParams.self, forKey: key))
         case "project.openWorkspace": .projectOpenWorkspace(try container.decode(ProjectTarget.self, forKey: key))
+        case "project.setUp": .projectSetUp(try container.decode(ProjectTarget.self, forKey: key))
+        case "project.dismissSetup": .projectDismissSetup(try container.decode(ProjectTarget.self, forKey: key))
         case "project.remove": .projectRemove(try container.decode(ProjectRemoveParams.self, forKey: key))
         case "sidebar.apply": .sidebarApply(try container.decode(SidebarApplyParams.self, forKey: key))
         case "session.create": .sessionCreate(try container.decode(SessionCreateParams.self, forKey: key))
@@ -1200,6 +1214,7 @@ public enum Request: Sendable, Equatable {
         case "simulator.services": .simulatorServices(try container.decode(SimulatorServicesParams.self, forKey: key))
         case "project.simulatorServices": .projectSimulatorServices(try container.decode(ProjectSimulatorServicesParams.self, forKey: key))
         case "project.settings": .projectSettings(try container.decode(ProjectSettingsParams.self, forKey: key))
+        case "project.testSetup": .projectTestSetup(try container.decode(SessionTarget.self, forKey: key))
         case "sub": .sub(try container.decode(Topic.self, forKey: key))
         case "unsub": .unsub(try container.decode(Topic.self, forKey: key))
         default: throw UnknownRequestMethod(method: method)
@@ -1253,6 +1268,7 @@ public enum Response: Sendable, Equatable {
     case hostDirectory(HostDirectory)
     /// host.checkDestination's answer. Added in 269 (#1725).
     case hostDestination(HostDestination)
+    case projectSetupTest(ProjectSetupTest)
     /// `link.preview`'s answer. Added in 43 (#228).
     case linkPreview(LinkPreview)
     /// `browser.open`'s answer: the tab opened or reused. Added in 46 (#255).
@@ -1419,6 +1435,7 @@ public enum Response: Sendable, Equatable {
         case .diskReclaim(let value): try put("diskReclaim", value)
         case .hostDirectory(let value): try put("hostDirectory", value)
         case .hostDestination(let value): try put("hostDestination", value)
+        case .projectSetupTest(let value): try put("projectSetupTest", value)
         case .linkPreview(let value): try put("linkPreview", value)
         case .browserTab(let value): try put("browserTab", value)
         case .browserNotes(let value): try put("browserNotes", value)
@@ -1529,6 +1546,7 @@ public enum Response: Sendable, Equatable {
         case "diskReclaim": .diskReclaim(try container.decode(DiskReclaimResult.self, forKey: key))
         case "hostDirectory": .hostDirectory(try container.decode(HostDirectory.self, forKey: key))
         case "hostDestination": .hostDestination(try container.decode(HostDestination.self, forKey: key))
+        case "projectSetupTest": .projectSetupTest(try container.decode(ProjectSetupTest.self, forKey: key))
         case "linkPreview": .linkPreview(try container.decode(LinkPreview.self, forKey: key))
         case "browserTab": .browserTab(try container.decode(BrowserTabID.self, forKey: key))
         case "browserNotes": .browserNotes(try container.decode(BrowserNotes.self, forKey: key))

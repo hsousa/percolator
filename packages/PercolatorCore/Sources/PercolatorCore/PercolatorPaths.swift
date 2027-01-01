@@ -26,6 +26,8 @@ public struct PercolatorPaths: Sendable, Equatable {
     public var worktreeTrashRoot: URL { root.appending(path: "worktree-trash", directoryHint: .isDirectory) }
     /// The merge queue's own worktrees and run logs (#1590, ADR 0061), one folder per project.
     public var mergeQueueRoot: URL { root.appending(path: "merge-queue", directoryHint: .isDirectory) }
+    /// Throwaway worktrees the setup chat tests a project's setup in (#1383); swept at startup.
+    public var setupTestsRoot: URL { root.appending(path: "setup-tests", directoryHint: .isDirectory) }
     /// Pictures of unsent page notes (#1644), one folder per browser tab (`TabNotesStore`).
     public var browserNotesRoot: URL { root.appending(path: "browser-notes", directoryHint: .isDirectory) }
     /// The same for simulator tabs (#1648).

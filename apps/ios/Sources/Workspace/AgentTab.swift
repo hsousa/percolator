@@ -182,7 +182,7 @@ private struct AgentTabNotices: View {
         ]
         NoticeStack(notices.compactMap { $0.map { NoticeItem($0) } }, scope: session.id)
             .noticeSpace()
-            .task(id: trustScope) { await scope.trust.refresh(trustScope) }
+            .task(id: TrustRefreshKey(trustScope, in: scope.store)) { await scope.trust.refresh(trustScope) }
     }
 }
 

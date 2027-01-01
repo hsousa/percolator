@@ -29,7 +29,7 @@ extension PercolatorTool {
             .history
         case .editorSelection, .editorSelect:
             .editor
-        case .projectSettings:
+        case .projectSettings, .projectSetupTest:
             .project
         case .panelList, .panelOpen, .panelCheck, .panelRead:
             .panels
@@ -102,7 +102,7 @@ extension ToolSummary {
         case .disk: diskTitle(tool, arguments)
         case .history: historyTitle(tool, arguments)
         case .editor: editorTitle(tool, arguments)
-        case .project: projectTitle(arguments)
+        case .project: projectTitle(tool, arguments)
         case .panels: panelTitle(tool, arguments)
         case .mergeQueue: mergeQueueTitle(tool)
         }
@@ -130,7 +130,9 @@ extension ToolSummary {
     }
 
     /// `project_settings` (#1382): a call with a non-empty `set` or `unset` changed settings; any other only read them.
-    private static func projectTitle(_ arguments: PercolatorArguments) -> String {
+    /// `project_setup_test` (#1383) takes none.
+    private static func projectTitle(_ tool: PercolatorTool, _ arguments: PercolatorArguments) -> String {
+        if tool == .projectSetupTest { return String(localized: "Tested the project's setup", bundle: #bundle) }
         let changes = arguments.input["set"]?.objectValue?.isEmpty == false || arguments.input["unset"]?.arrayValue?.isEmpty == false
         return changes ? String(localized: "Changed project settings", bundle: #bundle) : String(localized: "Read project settings", bundle: #bundle)
     }

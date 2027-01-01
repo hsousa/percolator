@@ -14,8 +14,9 @@ extension SessionManager {
 
     /// `addedBy`: the agent of the session that adds it (`+SpawnAgent`); its permission mode is then never looser than that
     /// one's, and the prompt isn't the person's. `promptSuffix` is added to the prompt as sent, never to the title.
-    /// `title`: its automatic name; nil: one generated from the prompt, whose excerpt shows until then.
-    func createAgent(_ params: AgentCreateParams, addedBy adderID: AgentID?, promptSuffix: String = "", title: String? = nil) async throws -> SessionCreated {
+    /// `title`: its automatic name; nil: one generated from the prompt, whose excerpt shows until then. `newID`: the daemon's
+    /// own mint, for a caller that records it first.
+    func createAgent(_ params: AgentCreateParams, addedBy adderID: AgentID?, promptSuffix: String = "", title: String? = nil, newID: AgentID? = nil) async throws -> SessionCreated {
         let attachments = params.attachments ?? []
         try Self.validateAttachmentList(attachments)
         guard !attachments.isEmpty || !params.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -31,7 +32,7 @@ extension SessionManager {
         let account = try await accountForNewSession(request: params.accountID, project: project, provider: provider)
         var settings = params.settings.flatMap { $0.isEmpty ? nil : $0 }
         if let settings { try await validateSettings(settings, provider: provider, project: project) }
-        let id = params.agentID ?? AgentID(host: hostID)
+        let id = params.agentID ?? newID ?? AgentID(host: hostID)
         // Held until the agent exists, so nothing else takes the pending id or its files meanwhile.
         guard agents.pendingClaims.claim(id) else { throw PendingAgentClaims.busy }
         defer { agents.pendingClaims.release(id) }
@@ -116,6 +117,7 @@ extension SessionManager {
         }
         await afterStop?()
         await agents.close(agent.id)
+        stopSetupTest(askedBy: agent.id)
         return await store.session(current.id) ?? closed
     }
 

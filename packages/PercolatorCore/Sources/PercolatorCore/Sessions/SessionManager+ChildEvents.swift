@@ -135,7 +135,7 @@ extension SessionManager {
             var events: [ChildEvent] = []
             for event in mine {
                 // The one that added the agent closed: nobody else asked for this.
-                if event.isAboutAgent { if event.agent == agent { events.append(event) }; continue }
+                if event.isAboutAgent || event.kind == .setupTrusted { if event.agent == agent { events.append(event) }; continue }
                 if event.kind == .detached || event.kind == .archived || event.isAboutPlan { events.append(event); continue }
                 if let child = event.child, await store.session(child)?.parentID == parent { events.append(event) }
             }

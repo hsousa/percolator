@@ -75,6 +75,16 @@ struct WorkspaceActions {
         return true
     }
 
+    /// Shows the setup chat of this project's workspace (#1383), started when none is open.
+    func setUpProject() async {
+        do { await openAgentTab(try await store.setUpProject(session.projectID).agent) } catch { errorMessage = ErrorMessage.text(for: error) }
+    }
+
+    /// Hides the Overview's setup card on every device.
+    func dismissProjectSetup() async {
+        do { try await store.dismissProjectSetup(session.projectID) } catch { errorMessage = ErrorMessage.text(for: error) }
+    }
+
     /// Opens `agent`'s Tasks tab (#926: the composer's chip, a task link, Show Tasks), or shows it when open, optionally
     /// with one task selected; nothing for a provider without background tasks.
     func openTasks(agent: AgentID, selecting key: String? = nil, model: TasksModel) async {

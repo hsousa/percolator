@@ -61,6 +61,7 @@ import PercolatorProtocol
             actions.openProjectSettings(of: id, on: host)
         }
         var list = actions.capabilities.contains(.newSession) ? [newSession, settings] : [settings]
+        if actions.canSetUp(project, on: host) { list.append(Self.setUpAction(of: id, on: host, actions: actions)) }
         if movesToSpace { list.append(SpacesPalettePlugin.moveAction(of: id, on: host, source: source, actions: actions)) }
         if host == .local, actions.capabilities.contains(.revealInFinder) {
             list.append(PaletteAction(id: "reveal", title: paletteText("Reveal in Finder"), symbol: "folder") { actions.revealInFinder(path) })
@@ -70,6 +71,11 @@ import PercolatorProtocol
             actions.removeProject(id, on: host)
         })
         return list
+    }
+
+    /// Set Up Project… (#1383), here and in Open….
+    static func setUpAction(of project: ProjectID, on host: HostRef, actions: any PaletteActions) -> PaletteAction {
+        PaletteAction(id: "set-up-project", title: paletteText("Set Up Project…"), symbol: "wand.and.stars") { actions.setUp(project, on: host) }
     }
 
     /// The path with the home folder as `~` (This Mac's convention; a remote's home differs, so only `/Users/<name>`).

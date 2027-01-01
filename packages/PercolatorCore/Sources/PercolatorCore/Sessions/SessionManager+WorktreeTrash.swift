@@ -137,7 +137,8 @@ extension SessionManager {
 
     /// At daemon start, before serving: takes the trash's contents (a previous daemon's unfinished deletions) and deletes
     /// them in the background, after pruning every git project. Entries trashed later belong to their own cleanup.
-    func startWorktreeTrashSweep() {
+    func startWorktreeTrashSweep() async {
+        await trashLeftSetupTests()
         let leftovers = claimUnownedTrash()
         guard !leftovers.isEmpty else { return }
         Task { await sweep(leftovers) }

@@ -108,6 +108,9 @@ public struct ResolvedWorktreeSetup: Sendable, Equatable {
     public var teardownCommand: String?
     /// A layer's setup or teardown command was dropped because its trust gate isn't honoured (set by `ConfigLoader`).
     public var withheldCommand = false
+    /// The setup or teardown command of the last layer that sets one waits for the person's trust, whether or not a trusted
+    /// layer's runs in its place (set by `ConfigLoader`).
+    public var commandAwaitsTrust = false
 
     public init(copy: [String], link: [String], command: String?, wait: Bool, teardownCommand: String?) {
         self.copy = copy

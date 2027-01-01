@@ -374,6 +374,26 @@ import UIKit
         shell.openSettingsPage(.project(host, project))
     }
 
+    func canSetUp(_ project: Project, on host: HostRef) -> Bool { shell.connection(host)?.store.canSetUp(project) ?? false }
+
+    /// The project's setup chat (#1383), started when none is open; shown while the scene still shows its host.
+    func setUp(_ project: ProjectID, on host: HostRef) {
+        guard let store = shell.connection(host)?.store else { return }
+        shell.showHost(host)
+        let shell = shell
+        Task {
+            do {
+                let chat = try await store.setUpProject(project)
+                guard shell.shownHost?.ref == host else { return }
+                shell.scene.selectedProject = project
+                guard let connection = shell.connection(host) else { return }
+                await shell.workspace(chat.workspace, on: connection).openAgentTab(chat.agent)
+            } catch {
+                shell.showError(ErrorMessage.text(for: error))
+            }
+        }
+    }
+
     /// Archive without asking (#836); only unfinished children (#1270), work still running or changes that would be lost
     /// ask (#439, as on the Mac): `ArchiveFlow`.
     func archive(session: SessionID, on host: HostRef) {

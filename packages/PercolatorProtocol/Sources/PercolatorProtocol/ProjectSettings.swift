@@ -447,11 +447,16 @@ public struct ProjectSettings: Codable, Hashable, Sendable {
     /// What the project's own files set for panels, by panel name (ADR 0058), only the panels one sets something for. A name
     /// means the panel in force in the project. Nil from an older daemon or when none is set; lossy. Added in 228 (#1565).
     public var panels: [String: PanelSettingLayers]?
+    /// The project's own files (or its User record) set something besides its look (`appearance`), withheld values included
+    /// (#1383). Nil from an older daemon. Added in 272.
+    public var isConfigured: Bool?
 
     public init(
         entries: [ProjectSettingKey: ProjectSettingEntry] = [:], sharedAvailable: Bool = false, localFileTracked: Bool = false,
-        resolvedIcon: ResolvedProjectIcon? = nil, panels: [String: PanelSettingLayers]? = nil
+        resolvedIcon: ResolvedProjectIcon? = nil, panels: [String: PanelSettingLayers]? = nil,
+        isConfigured: Bool? = nil
     ) {
+        self.isConfigured = isConfigured
         self.panels = panels
         self.entries = entries
         self.sharedAvailable = sharedAvailable
@@ -479,7 +484,7 @@ public struct ProjectSettings: Codable, Hashable, Sendable {
         self[.defaultWorkspace].effective?.stringValue.flatMap(DefaultWorkspace.init(rawValue:))
     }
 
-    private enum CodingKeys: String, CodingKey { case entries, sharedAvailable, localFileTracked, resolvedIcon, panels }
+    private enum CodingKeys: String, CodingKey { case entries, sharedAvailable, localFileTracked, resolvedIcon, panels, isConfigured }
 
     /// A `panels` entry that may not be an object (nil then).
     private struct LossyPanel: Decodable {
@@ -512,6 +517,7 @@ public struct ProjectSettings: Codable, Hashable, Sendable {
         // Tolerant: a kind a newer daemon added reads as no icon rather than failing the whole settings value.
         resolvedIcon = try? container.decodeIfPresent(ResolvedProjectIcon.self, forKey: .resolvedIcon)
         panels = (try? container.decodeIfPresent([String: LossyPanel].self, forKey: .panels))?.compactMapValues(\.value)
+        isConfigured = (try? container.decodeIfPresent(Bool.self, forKey: .isConfigured)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -521,6 +527,7 @@ public struct ProjectSettings: Codable, Hashable, Sendable {
         try container.encode(localFileTracked, forKey: .localFileTracked)
         try container.encodeIfPresent(resolvedIcon, forKey: .resolvedIcon)
         try container.encodeIfPresent(panels, forKey: .panels)
+        try container.encodeIfPresent(isConfigured, forKey: .isConfigured)
     }
 }
 

@@ -13,7 +13,7 @@ struct ProjectPageView: View {
     let openSettings: () -> Void
 
     var body: some View {
-        ProjectOverview(project: project, host: host, scene: $scene, mergeQueue: mergeQueue, reopen: nil)
+        ProjectOverview(project: project, host: host, scene: $scene, mergeQueue: mergeQueue, reopen: nil, setup: nil)
             .navigationTitle(project.name)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -24,7 +24,13 @@ struct ProjectPageView: View {
     }
 }
 
-/// A project's Overview: details, counts, defaults, its merge queue, the workspace's closed chats with Reopen, archived
+/// What the Overview's setup card does (#1383).
+struct ProjectSetupActions {
+    let setUp: @MainActor () async -> Void
+    let dismiss: @MainActor () async -> Void
+}
+
+/// A project's Overview: the offer to set it up, details, counts, defaults, its merge queue, the workspace's closed chats with Reopen, archived
 /// sessions with Restore.
 struct ProjectOverview: View {
     let project: Project
@@ -33,6 +39,8 @@ struct ProjectOverview: View {
     let mergeQueue: MergeQueueScene?
     /// Brings a closed chat's tab back; nil without a workspace.
     let reopen: ((AgentID) async -> Void)?
+    /// Nil without a workspace to open the chat in.
+    let setup: ProjectSetupActions?
     /// Chats on their way back: Reopen asks once.
     @State private var reopening: Set<AgentID> = []
 
@@ -49,6 +57,9 @@ struct ProjectOverview: View {
             providerName: { ProviderDisplay.name(for: store.providerInfo(for: $0)) }
         )
         List {
+            if let setup, store.offersSetup(project) {
+                Section { ProjectSetupCard(projectName: project.name, setUp: setup.setUp, dismiss: setup.dismiss) }
+            }
             Section {
                 VStack(alignment: .leading, spacing: Spacing.xs) {
                     Text(verbatim: model.location)
@@ -90,6 +101,7 @@ struct ProjectOverview: View {
             }
         }
         .listStyle(.insetGrouped)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: store.offersSetup(project))
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.history)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.closedChats)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: restoreErrors)

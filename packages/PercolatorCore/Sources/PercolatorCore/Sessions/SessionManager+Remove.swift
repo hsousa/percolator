@@ -51,6 +51,11 @@ extension SessionManager {
         }
         removingProjects.insert(id)
         defer { removingProjects.remove(id) }
+        if !force, setupTests[id] != nil {
+            throw ProtocolError(
+                code: .sessionBusy, message: "\(project.name)'s setup is being tested; let it finish or remove the project anyway.")
+        }
+        await cancelSetupTest(of: id)
         await waitForProjectWork(id)
         // A fixed order, so two claims over several sessions can never wait on each other.
         let ids = await store.sessions(in: id).map(\.id).sorted { $0.description < $1.description }

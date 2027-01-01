@@ -69,7 +69,7 @@ private struct WindowNotices: View {
         .overlayPreferenceValue(NoticeActionAnchors.self) { DaemonRestartPopoverAnchor(anchor: $0[DaemonRestartPresentation.detailsID]) }
         .overlay(alignment: .top) { trustLoaded(trust) }
         .onChange(of: restart == nil) { _, gone in if gone { scene.showsDaemonRestartPopover = false } }
-        .task(id: trust) { if let trust { await host.trust.refresh(trust) } }
+        .task(id: TrustRefreshKey(trust, in: host.store)) { if let trust { await host.trust.refresh(trust) } }
         // The daemon reads the VM images only when asked: again for each new screen run.
         .task(id: ScreenRunRead(at: local.vmImage?.screenRunAt, seen: app.vmScreenRunNoticeSeen)) {
             guard VMScreenRunNotice.needsRead(local.vmImage, seen: app.vmScreenRunNoticeSeen) else { return }

@@ -149,7 +149,8 @@ actor ProjectSettingsService {
                 user: user, userApplied: userApplied, shared: shared, sharedApplied: applied, inherited: inherited)
             if entry != ProjectSettingEntry() { entries[key] = entry }
         }
-        var settings = ProjectSettings(entries: entries, sharedAvailable: project.isGitRepository, localFileTracked: read.localTracked, panels: Self.panels(read, of: project))
+        var settings = ProjectSettings(entries: entries, sharedAvailable: project.isGitRepository, localFileTracked: read.localTracked, panels: Self.panels(read, of: project),
+            isConfigured: Self.isConfigured(read.layers, of: project))
         let icon = resolvedIcon(entries[.icon], project: project, root: root)
         settings.resolvedIcon = icon.resolved
         if case .image(let path, _)? = icon.resolved {
@@ -165,6 +166,23 @@ actor ProjectSettingsService {
         issueLog.report(global, source: ConfigIssueLog.globalSource)
         logIfChanged(read.issues.filter { !global.contains($0) } + issues + icon.issues, project: project)
         return (settings, read.config)
+    }
+
+    /// `ProjectSettings.isConfigured` (#1383): whether the project's files, or its record here, hold any value besides its look.
+    /// Keys no client shows count too, and so do values waiting for trust; an empty table or the file's `version` says nothing.
+    static func isConfigured(_ layers: ConfigLoader.ConfigLayers, of project: Project) -> Bool {
+        let files = project.isGitRepository ? [layers.shared, layers.local].compactMap(\.self) : []
+        return files.contains { holdsValue($0, besides: ["appearance", "version"]) }
+            || project.userSettings.map { holdsValue($0, besides: ["tint", "icon"]) } == true
+    }
+
+    private static func holdsValue(_ value: some Encodable, besides ignored: Set<String>) -> Bool {
+        func holds(_ json: Any) -> Bool {
+            guard let table = json as? [String: Any] else { return !(json is NSNull) }
+            return table.values.contains(where: holds)
+        }
+        guard let data = try? JSONEncoder().encode(value), let table = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return table.contains { !ignored.contains($0.key) && holds($0.value) }
     }
 
     /// `ProjectSettings.panels` (ADR 0058): each panel's User and Shared settings, with whether their props apply. The User

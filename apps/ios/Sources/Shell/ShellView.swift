@@ -742,7 +742,8 @@ struct ShellView: View {
             stop: { actions.stopSession($0, on: host) },
             archive: { actions.archive(session: $0, on: host) },
             removeProject: { actions.removeProject($0, on: host) },
-            projectSettings: { actions.openProjectSettings(of: $0, on: host) })
+            projectSettings: { actions.openProjectSettings(of: $0, on: host) },
+            setUpProject: { actions.setUp($0, on: host) })
     }
 
     /// Settings on `target`, once the palette's sheet is gone (two sheets can't show at once).

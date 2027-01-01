@@ -16,6 +16,8 @@ enum CodexMcpOverrides {
     /// The launch variables kept off argv.
     static let forwardedVariables: Set<String> = [McpServerLaunch.tokenVariable]
 
+    static let toolTimeoutSeconds = 900
+
     /// The variables the Codex process carries for `launch`; none for nil.
     static func environment(for launch: McpServerLaunch?) -> [String: String] {
         launch?.env.filter { forwardedVariables.contains($0.key) } ?? [:]
@@ -34,6 +36,8 @@ enum CodexMcpOverrides {
             // 0.166.0: the value is validated at load (`auto|prompt|writes|approve`), while unknown `mcp_servers.*` keys
             // are ignored, so a build without this key still launches and only keeps asking.
             "-c", prefix + "default_tools_approval_mode=" + CodexToml.string("approve"),
+            // `project_setup_test` runs for up to 10 minutes (#1383); Codex gives a tool 60 s by default.
+            "-c", prefix + "tool_timeout_sec=\(toolTimeoutSeconds)",
         ]
         let forwarded = environment(for: launch).keys.sorted()
         if !forwarded.isEmpty { arguments += ["-c", prefix + "env_vars=" + CodexToml.stringArray(forwarded)] }

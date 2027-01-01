@@ -41,6 +41,8 @@ import Testing
         case .linkPreview: "link.preview"
         case .projectRename: "project.rename"
         case .projectOpenWorkspace: "project.openWorkspace"
+        case .projectSetUp: "project.setUp"
+        case .projectDismissSetup: "project.dismissSetup"
         case .projectRemove: "project.remove"
         case .sidebarApply: "sidebar.apply"
         case .sessionCreate: "session.create"
@@ -255,6 +257,7 @@ import Testing
         case .simulatorNotesSend: "simulator.notes.send"
         case .projectSimulatorServices: "project.simulatorServices"
         case .projectSettings: "project.settings"
+        case .projectTestSetup: "project.testSetup"
         case .simulatorUITree: "simulator.uiTree"
         case .simulatorApp: "simulator.app"
         case .simulatorText: "simulator.text"
@@ -304,6 +307,7 @@ import Testing
         case .diskReclaim: "diskReclaim"
         case .hostDirectory: "hostDirectory"
         case .hostDestination: "hostDestination"
+        case .projectSetupTest: "projectSetupTest"
         case .linkPreview: "linkPreview"
         case .browserTab: "browserTab"
         case .browserNotes: "browserNotes"
@@ -762,6 +766,7 @@ import Testing
         269: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         270: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         271: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        272: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -821,6 +826,8 @@ import Testing
             .projectRename(ProjectRenameParams(projectID: project.id, name: "n")),
             .projectRemove(ProjectRemoveParams(projectID: project.id, removeWorktrees: false, force: false)),
             .projectOpenWorkspace(ProjectTarget(projectID: project.id)),
+            .projectSetUp(ProjectTarget(projectID: project.id)),
+            .projectDismissSetup(ProjectTarget(projectID: project.id)),
             .sidebarApply(SidebarApplyParams(ops: Self.allSidebarOps())),
             .sessionCreate(SessionCreateParams(projectID: project.id, name: "n", workspace: nil)),
             .sessionFork(SessionForkParams(sessionID: session.id, agentID: agent, messageID: "msg_1", workspace: .same, name: "n")),
@@ -1034,6 +1041,7 @@ import Testing
             .simulatorServices(SimulatorServicesParams(sessionID: session.id, set: ["x": true], unset: ["y"])),
             .projectSimulatorServices(ProjectSimulatorServicesParams(projectID: project.id, set: ["x": true], unset: ["y"])),
             .projectSettings(ProjectSettingsParams(sessionID: session.id, changes: [.setupWait: .set(.bool(true))], shared: true)),
+            .projectTestSetup(SessionTarget(sessionID: session.id)),
         ]
     }
 
@@ -1063,6 +1071,7 @@ import Testing
             .diskReclaim(DiskWireTests.reclaim),
             .hostDirectory(HostDirectory(path: "/", home: "/", parent: nil, entries: [], places: [], projectFolders: [])),
             .hostDestination(HostDestination(path: "/x", parent: "/", home: "/", state: .newFolder)),
+            .projectSetupTest(ProjectSetupTest(passed: true)),
             .linkPreview(LinkPreview(url: "https://example.com", kind: .generic, title: "t", fetchedAt: Date(timeIntervalSince1970: 0))),
             .browserTab(browserTab),
             .browserNotes(BrowserNotes(sessionID: session.id, tabID: browserTab, notes: [])),
@@ -1499,6 +1508,7 @@ import Testing
         269: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         270: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         271: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        272: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1796,6 +1806,7 @@ extension WireSurfaceTests {
         269: [64, 96, 96],
         270: [64, 96, 96],
         271: [64, 96, 96],
+        272: [64, 96, 96],
     ]
 }
 

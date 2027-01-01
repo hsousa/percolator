@@ -223,6 +223,13 @@ import SwiftUI
         actions.showProjectSettings(project)
     }
 
+    func canSetUp(_ project: Project, on host: HostRef) -> Bool { app.scope(for: host)?.store.canSetUp(project) ?? false }
+
+    func setUp(_ project: ProjectID, on host: HostRef) {
+        guard let (_, actions) = workspace(on: host) else { return }
+        Task { await actions.setUpProject(project) }
+    }
+
     func archive(session: SessionID, on host: HostRef) {
         guard let (_, actions) = workspace(on: host), let target = app.scope(for: host)?.store.session(session) else { return }
         Task { await actions.requestArchive(target) }

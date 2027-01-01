@@ -65,6 +65,9 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     /// The name and icon read from the project's files (#902), and which of them are in use. Nil = not looked for yet.
     /// Persistence only, like `trustedLocalHash`; malformed reads nil.
     public var detected: ProjectDetection?
+    /// Setting the project up with an agent (#1383); nil = never offered nor dismissed. Set only by the daemon. Malformed decodes
+    /// nil. Added in 272.
+    public var setup: ProjectSetup?
 
     public init(
         id: ProjectID, name: String, path: String, isGitRepository: Bool, trustedConfigHash: String? = nil, tint: String? = nil,
@@ -74,7 +77,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         trustedLocalHash: String? = nil, worktreePool: WorktreePoolCounts? = nil, xcode: String? = nil,
         planApproval: PlanApproval? = nil, uiTestsScreen: Bool? = nil, trustedClaudeFiles: [TrustItem]? = nil,
         remotes: [GitRemote]? = nil, trustedPanels: [String: String]? = nil, workspaceSessionID: SessionID? = nil,
-        detected: ProjectDetection? = nil
+        detected: ProjectDetection? = nil, setup: ProjectSetup? = nil
     ) {
         self.id = id
         self.name = name
@@ -99,12 +102,13 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         self.trustedPanels = trustedPanels
         self.workspaceSessionID = workspaceSessionID
         self.detected = detected
+        self.setup = setup
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, path, isGitRepository, trustedConfigHash, tint, defaultAccountID, agentDefaults, slashCommands
         case defaultProvider, settings, userSettings, createdAt, trustedLocalHash, worktreePool, xcode, planApproval, uiTestsScreen
-        case trustedClaudeFiles, remotes, trustedPanels, workspaceSessionID, detected
+        case trustedClaudeFiles, remotes, trustedPanels, workspaceSessionID, detected, setup
     }
 
     /// Tolerant of every optional field missing; a `slashCommands` array (a project stored before 39) is Claude's.
@@ -139,6 +143,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         trustedPanels = (try? container.decodeIfPresent([String: String].self, forKey: .trustedPanels)) ?? nil
         workspaceSessionID = (try? container.decodeIfPresent(SessionID.self, forKey: .workspaceSessionID)) ?? nil
         detected = (try? container.decodeIfPresent(ProjectDetection.self, forKey: .detected)) ?? nil
+        setup = (try? container.decodeIfPresent(ProjectSetup.self, forKey: .setup)) ?? nil
     }
 
     /// Omits the legacy `tint`/`agentDefaults` (never on the wire since 44, #248), `trustedLocalHash` (#517) and
@@ -169,6 +174,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         try container.encodeIfPresent(planApproval, forKey: .planApproval)
         try container.encodeIfPresent(uiTestsScreen, forKey: .uiTestsScreen)
         try container.encodeIfPresent(workspaceSessionID, forKey: .workspaceSessionID)
+        try container.encodeIfPresent(setup, forKey: .setup)
         if encoder.userInfo[.persistsLegacyProjectSettings] as? Bool != true {
             try container.encodeIfPresent(worktreePool, forKey: .worktreePool)
             try container.encodeIfPresent(remotes, forKey: .remotes)

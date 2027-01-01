@@ -256,6 +256,9 @@ extension SessionManager {
             guard !Confinement.isInside(target, paths.mergeQueueRoot.canonicalized.path, caseInsensitive: projectURL.isOnCaseInsensitiveVolume) else {
                 throw ProtocolError(code: .invalidRequest, message: "\(path) belongs to the merge queue")
             }
+            guard !Confinement.isInside(target, paths.setupTestsRoot.canonicalized.path, caseInsensitive: projectURL.isOnCaseInsensitiveVolume) else {
+                throw ProtocolError(code: .invalidRequest, message: "\(path) is a setup test, removed when it ends")
+            }
             return .existingWorktree(path: target, branch: match.branch)
         }
     }

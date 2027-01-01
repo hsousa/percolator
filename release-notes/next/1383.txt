@@ -1,0 +1,1 @@
+INTERNAL: Set up a project's worktree and cleanup settings with an agent. (#1383)

@@ -194,6 +194,7 @@ public struct RequestHandler: RequestHandling {
     public func handle(_ request: Request, connection: UUID, isRemote: Bool, scope: ToolScope?, unverified: Bool) async -> Response {
         if let scope, let history = await toolHistory(request, scope: scope) { return history }
         if let scope, let settings = await toolProjectSettings(request, scope: scope) { return settings }
+        if let scope, let test = await toolSetupTest(request, scope: scope) { return test }
         if let scope, await !allows(request, for: scope) { return .failure(ToolScope.denied(request)) }
         if let scope, let refusal = await toolPanelCheckRefusal(request, scope: scope) { return .failure(refusal) }
         return await route(request, connection: connection, isRemote: isRemote, tool: scope, unverified: unverified && scope == nil)
@@ -216,7 +217,7 @@ public struct RequestHandler: RequestHandling {
             case .hello(let hello):
                 return await welcome(hello)
             case .projectAdd, .projectTrust, .projectSetTrust, .projectTrustFile, .projectBranches, .projectRename, .projectRemove,
-                .projectOpenWorkspace,
+                .projectOpenWorkspace, .projectSetUp, .projectDismissSetup,
                 .projectUpdateSetting, .projectSetPanelSetting, .projectSetDefaultAccount, .projectSetDefault:
                 return try await handleProject(request)
             case .sidebarApply(let params): return .sidebarLayout(try await manager.applySidebar(params))
@@ -230,7 +231,7 @@ public struct RequestHandler: RequestHandling {
                 return .worktreePool(try await manager.emptyWorktreePool(params.projectID))
             case .projectSimulatorServices(let params):
                 return .simulatorServices(try await projectSimulatorServicesState(params))
-            case .projectSettings:
+            case .projectSettings, .projectTestSetup:
                 // #1382: tool connections are answered by `toolProjectSettings`; the person writes with `project.updateSetting`.
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is for agent tools"))
             case .diskUsage(let params):
@@ -302,7 +303,7 @@ public struct RequestHandler: RequestHandling {
                 return .failure(ProtocolError(code: .notFound, message: "No such approval"))
             case .agentPrompt, .agentInterrupt, .agentRespond, .agentHistory, .agentToolResults, .historySearch, .historyRead, .agentClear,
                 .agentCreate, .agentClose, .agentReopen, .agentRename, .agentSetProvider, .agentSetSettings, .agentCompact, .taskOutput, .taskStop:
-                return try await handleAgent(request, tool: tool)
+                return try await handleAgent(request, tool: tool, unverified: unverified)
             case .agentSubscribe, .agentUnsubscribe, .terminalSubscribe, .terminalUnsubscribe, .diffSubscribe, .diffUnsubscribe, .filesSubscribe,
                 .filesUnsubscribe, .filesWatch, .filesUnwatch, .editorOpen, .editorEdit, .editorClose, .editorSaveCopy, .editorSelect, .portsSubscribe, .portsUnsubscribe, .slotsSubscribe, .slotsUnsubscribe,
                 .slotsFollow, .slotsUnfollow, .sub, .unsub, .notificationsSubscribe, .clientActivity,
@@ -427,16 +428,23 @@ public struct RequestHandler: RequestHandling {
     }
 
     /// An agent's turns, history (and the search over every stored one), provider and settings, and its background tasks.
-    private func handleAgent(_ request: Request, tool: ToolScope?) async throws -> Response {
+    private func handleAgent(_ request: Request, tool: ToolScope?, unverified: Bool) async throws -> Response {
+        // Only the person opens a setup chat's settings writes (#1383), and only with what was accepted.
+        let isPerson = tool == nil && !unverified
         switch request {
         case .agentPrompt(let params):
             try await manager.prompt(params)
+            if isPerson { await manager.notePersonAnswered(params.agentID) }
             return .accepted
         case .agentInterrupt(let target):
+            await manager.stopSetupTest(askedBy: target.agentID)
             try await agents.interrupt(target.agentID)
             return .accepted
         case .agentRespond(let params):
             try await agents.respond(to: params.requestID, from: params.agentID, with: params.decision)
+            if isPerson, case .answers(let answers) = params.decision, answers.contains(where: \.saysSomething) {
+                await manager.notePersonAnswered(params.agentID)
+            }
             return .accepted
         case .agentHistory(let params):
             return .history(try await agents.history(params.agentID, before: params.before, limit: params.limit,
@@ -940,6 +948,10 @@ public struct RequestHandler: RequestHandling {
             return .project(try await manager.renameProject(params))
         case .projectOpenWorkspace(let target):
             return .session(try await manager.openProjectWorkspace(target.projectID))
+        case .projectSetUp(let target):
+            return .sessionCreated(try await manager.setUpProject(target.projectID))
+        case .projectDismissSetup(let target):
+            return .project(try await manager.dismissProjectSetup(target.projectID))
         case .projectRemove(let params):
             let removal = try await manager.removeProject(params.projectID, removeWorktrees: params.removeWorktrees, force: params.force)
             // #1429: its panels' last runs go with it; their settings stay in the project's own files (ADR 0058).

@@ -27,6 +27,7 @@ import Testing
         "-c", #"mcp_servers.percolator.env={"PERCOLATOR_MCP_SESSION" = "mac:s1", "PERCOLATOR_MCP_SOCKET" = "/h/d.sock"}"#,
         // #1289, ADR 0042: every percolator tool is pre-allowed.
         "-c", #"mcp_servers.percolator.default_tools_approval_mode="approve""#,
+        "-c", "mcp_servers.percolator.tool_timeout_sec=900",
         "-c", #"mcp_servers.percolator.env_vars=["PERCOLATOR_MCP_TOKEN"]"#,
     ]
 
@@ -101,6 +102,7 @@ import Testing
             "-c", "mcp_servers.percolator.args=[]",
             "-c", #"mcp_servers.percolator.env={"WEIRD KEY" = "v\"}\n"}"#,
             "-c", #"mcp_servers.percolator.default_tools_approval_mode="approve""#,
+        "-c", "mcp_servers.percolator.tool_timeout_sec=900",
             "-c", #"mcp_servers.percolator.env_vars=["PERCOLATOR_MCP_TOKEN"]"#,
         ])
         #expect(CodexMcpOverrides.environment(for: launch(env: ["WEIRD KEY": "v"])).isEmpty)

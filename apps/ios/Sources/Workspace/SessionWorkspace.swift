@@ -210,7 +210,8 @@ struct SessionWorkspace: View {
         if surface == .overview, let project = host.store.project(session.projectID) {
             ProjectOverview(
                 project: project, host: host, scene: $scene, mergeQueue: mergeQueueScene,
-                reopen: { [actions] agent in await actions.openAgentTab(agent) })
+                reopen: { [actions] agent in await actions.openAgentTab(agent) },
+                setup: ProjectSetupActions(setUp: { [actions] in await actions.setUpProject() }, dismiss: { [actions] in await actions.dismissProjectSetup() }))
                 .projectOverviewBar(of: project.id, openSettings: openProjectSettings)
                 .id(project.id)
                 .paneBarSurface(.overview)

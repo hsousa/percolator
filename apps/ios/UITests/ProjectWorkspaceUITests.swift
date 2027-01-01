@@ -118,6 +118,27 @@ final class ProjectWorkspaceUITests: PercolatorCompanionUITestCase {
         XCTAssertEqual(group.value as? String, "expanded")
     }
 
+    /// #1383: the Overview offers setup; it opens the setup chat, and the card is gone while that chat is open.
+    func testTheOverviewsSetupCardOpensTheSetupChat() async throws {
+        let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main"], fakeClaudeTurn: .text))
+        let app = launchApp(pairedWith: fixture)
+        let header = element(app, "project-header-demo")
+        XCTAssertTrue(header.waitForExistence(timeout: 30), app.debugDescription)
+        header.tap()
+        let start = app.buttons["project-setup-start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10), app.debugDescription)
+        keep(app, "project-setup-card")
+        start.tap()
+        XCTAssertTrue(element(app, "agent-surface").waitForExistence(timeout: 20), app.debugDescription)
+        let instructions = app.staticTexts.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'prompt-bubble-' AND label BEGINSWITH 'Set up this project for Percolator'")).firstMatch
+        XCTAssertTrue(instructions.waitForExistence(timeout: 20), app.debugDescription)
+        openTabsMenu(app)
+        tabsMenuItem(app, "Overview").tap()
+        XCTAssertTrue(element(app, "project-page").waitForExistence(timeout: 10))
+        XCTAssertFalse(start.exists, "the card stays beside its open chat")
+    }
+
     /// A workspace's chat has no Fork from Here (its reply's other actions stay).
     func testAReplyInAWorkspaceOffersNoFork() async throws {
         let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main"], fakeClaudeTurn: .text))

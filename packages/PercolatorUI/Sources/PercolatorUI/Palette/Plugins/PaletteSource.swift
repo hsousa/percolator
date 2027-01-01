@@ -120,6 +120,10 @@ public struct PaletteCapabilities: OptionSet, Hashable, Sendable {
     /// Moves `project` to the end of `space` (#1581); a refusal shows as the app's error.
     func moveProject(_ project: ProjectID, to space: SpaceID, on host: HostRef)
     func openProjectSettings(of project: ProjectID, on host: HostRef)
+    /// Whether Set Up Project… applies to `project` (#1383): `DaemonStore.canSetUp` on its host.
+    func canSetUp(_ project: Project, on host: HostRef) -> Bool
+    /// Opens the project's setup chat (its host first), started when none is open; a refusal shows as the app's error.
+    func setUp(_ project: ProjectID, on host: HostRef)
     /// Archive, after the palette's confirm step (the app's own refusal dialogs still apply).
     func archive(session: SessionID, on host: HostRef)
     /// Interrupts every agent's turn in the session (#439, `session.stop`); offered only per `SessionControls.canStop`.

@@ -73,6 +73,7 @@ struct UnavailableContext: ToolContext {
     }
     func panelView(_ tab: PanelTabID) async throws -> PanelView { throw ToolError(message) }
     func projectSettings(changes: [ProjectSettingKey: SettingChange], shared: Bool) async throws -> Project { throw ToolError(message) }
+    func testProjectSetup() async throws -> ProjectSetupTest { throw ToolError(message) }
     func diskPrune(dryRun: Bool) async throws -> DiskReclaimResult { throw ToolError(message) }
     func searchHistory(_ params: HistorySearchParams) async throws -> HistorySearchResults { throw ToolError(message) }
     func readHistory(_ params: HistoryReadParams) async throws -> HistoryReadPage { throw ToolError(message) }

@@ -123,6 +123,11 @@ extension SessionManager {
 
     /// Trashes the queue's worktree with its build leftovers; false when it is locked or can't be moved nor removed.
     func removeQueueCheckout(_ checkout: URL, project: Project) async -> Bool {
+        await removeOwnCheckout(checkout, label: "merge-queue", subject: "Removed \(project.name)'s merge queue worktree", project: project)
+    }
+
+    /// Trashes a worktree of the daemon's own (no session's); false when it is locked or can't be moved nor removed.
+    func removeOwnCheckout(_ checkout: URL, label: String, subject: String, project: Project) async -> Bool {
         let repository = URL(fileURLWithPath: project.path, isDirectory: true)
         let path = checkout.canonicalized.path
         guard FileManager.default.fileExists(atPath: checkout.path) else {
@@ -130,11 +135,11 @@ extension SessionManager {
             return true
         }
         guard await !isSomeonesCheckout(checkout) else { return false }
-        if let trashed = await trashWorktree(checkout, of: SessionID(host: hostID, local: "merge-queue"), repository: repository) {
+        if let trashed = await trashWorktree(checkout, of: SessionID(host: hostID, local: label), repository: repository) {
             scheduleWorktreeCleanup(
                 WorktreeCleanup(
                     repository: repository, trashed: trashed, originalPath: path, branch: nil, verifiedTip: nil, force: false,
-                    subject: "Removed \(project.name)'s merge queue worktree", agentID: nil),
+                    subject: subject, agentID: nil),
                 in: project.id)
             return true
         }

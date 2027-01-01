@@ -8,6 +8,25 @@ extension RequestHandler {
     static let readOnlyAgentWrite =
         "This agent's permission mode only reads, so it can't change the project's settings: ask the person, or switch modes first"
 
+    static let readOnlyAgentTest =
+        "This agent's permission mode only reads, so it can't run the project's setup: ask the person, or switch modes first"
+    static let unansweredSetup = "Nothing is saved before the person answers: show them your suggestions and ask which to save first"
+
+    /// A tool's `project.testSetup` (#1383), judged before the allowlist; nil for any other request.
+    func toolSetupTest(_ request: Request, scope: ToolScope) async -> Response? {
+        guard case .projectTestSetup(let target) = request else { return nil }
+        guard target.sessionID == scope.sessionID else { return .failure(ToolScope.denied(request)) }
+        // It runs the project's commands.
+        if await agentOnlyReads(scope) { return .failure(ProtocolError(code: .permissionDenied, message: Self.readOnlyAgentTest)) }
+        do {
+            return .projectSetupTest(try await manager.testProjectSetup(session: target.sessionID, agent: scope.agentID))
+        } catch let error as ProtocolError {
+            return .failure(error)
+        } catch {
+            return .failure(ProtocolError(code: .internalError, message: String(describing: error)))
+        }
+    }
+
     /// A tool's `project.settings`, judged before the allowlist; nil for any other request.
     func toolProjectSettings(_ request: Request, scope: ToolScope) async -> Response? {
         guard case .projectSettings(let params) = request else { return nil }
@@ -16,6 +35,9 @@ extension RequestHandler {
         do {
             if !changes.isEmpty, changes[.permissionMode] == nil, await agentOnlyReads(scope) {
                 return .failure(ProtocolError(code: .permissionDenied, message: Self.readOnlyAgentWrite))
+            }
+            if !changes.isEmpty, await manager.awaitsSetupAnswer(scope.agentID, in: params.sessionID) {
+                return .failure(ProtocolError(code: .personRequired, message: Self.unansweredSetup))
             }
             let project = try await manager.agentProjectSettings(session: params.sessionID, changes: changes, shared: params.shared ?? false)
             return .project(Self.toolView(project))
@@ -41,5 +63,12 @@ extension RequestHandler {
         let config = await manager.configs.config(for: project)
         let mode = await agents.resolvedSettings(for: agent, config: config).permissionMode
         return mode != nil && PersonOnly.rank(mode) == 0
+    }
+}
+
+extension QuestionAnswer {
+    /// Something was picked, typed or noted; a skipped question says nothing.
+    var saysSomething: Bool {
+        [answer, notes ?? ""].contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 }

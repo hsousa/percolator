@@ -45,6 +45,25 @@ struct WorkspaceActions {
         Task { await openSingleton(.settings, in: workspace) }
     }
 
+    /// Shows the project's setup chat (#1383), started when none is open.
+    func setUpProject(_ project: ProjectID) async {
+        do {
+            let host = scene.selectedHost
+            let chat = try await store.setUpProject(project)
+            // The person moved to another host meanwhile: the chat waits in its project.
+            guard scene.selectedHost == host else { return }
+            scene.selectedProjectID = project
+            await openAgentTab(chat.agent, in: chat.workspace)
+        } catch {
+            scene.errorMessage = ErrorMessage.text(for: error)
+        }
+    }
+
+    /// Hides the Overview's setup card on every device.
+    func dismissProjectSetup(_ project: ProjectID) async {
+        do { try await store.dismissProjectSetup(project) } catch { scene.errorMessage = ErrorMessage.text(for: error) }
+    }
+
     /// Shows `project` on its Overview.
     func showProjectOverview(_ project: ProjectID) {
         scene.showProjectPage(project)

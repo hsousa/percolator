@@ -18,6 +18,8 @@ struct ChildEvent: Equatable, Sendable {
         case closed
         /// About the parent's own spawn plan (#1069, ADR 0032), not one child.
         case plan(PlanKind)
+        /// The person trusted the project's commands, which its setup chat waits for (#1383). Only for that agent.
+        case setupTrusted
     }
 
     /// What happened to a session's spawn plan, as its agent hears it.
@@ -79,6 +81,7 @@ struct ChildEvent: Equatable, Sendable {
         case let .landed(branch): return "\(name) landed its work\(branch.map { " on \(Self.quoted($0))" } ?? "")"
         case .closed: return "\(name) was closed by the person"
         case let .plan(kind): return Self.planLine(kind)
+        case .setupTrusted: return "The person trusted this project's commands: the worktree setup now runs in new worktrees"
         }
     }
 
@@ -127,7 +130,14 @@ struct ChildEvent: Equatable, Sendable {
 
     /// The prompt (before the provider wraps it): framed as information from the daemon, never the person.
     static func body(for events: [ChildEvent]) -> String {
-        """
+        if events.allSatisfy({ $0.kind == .setupTrusted }) {
+            return """
+                \(marker) Percolator is telling you about the project you are setting up. This is information from the daemon, not a message from the person.
+                - \(events.first?.line ?? "")
+                Offer to test the setup, and call `project_setup_test` only when the person says yes.
+                """
+        }
+        return """
         \(marker) Percolator is telling you about the child sessions and agents you started or planned. This is information from the daemon, not a message from the person.
         \(events.map { "- \($0.line)" }.joined(separator: "\n"))
         A needs-you request waits for the person: you can't answer it. Carry on with your task.

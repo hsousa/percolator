@@ -63,7 +63,7 @@ import Testing
         #expect(trusted.issues.isEmpty)
         #expect(trusted.config.worktreeSetup.command == "pnpm install")
         #expect(trusted.config.worktreeSetup.teardownCommand == "rm -rf tmp")
-        #expect(!trusted.config.worktreeSetup.withheldCommand)
+        #expect(!trusted.config.worktreeSetup.withheldCommand && !trusted.config.worktreeSetup.commandAwaitsTrust)
     }
 
     @Test func aTrustedGlobalCommandRunsWhileTheRepoOneIsWithheld() throws {
@@ -74,12 +74,13 @@ import Testing
         #expect(loaded.config.worktreeSetup.command == "make deps")
         // A setup command runs: no "skipped" notice.
         #expect(!loaded.config.worktreeSetup.withheldCommand)
+        #expect(loaded.config.worktreeSetup.commandAwaitsTrust, "the repo's own command still waits")
     }
 
     @Test func aWithheldTeardownAloneIsNoSetupNotice() throws {
         let loaded = try load(repo: #"{"worktrees": {"teardown": {"command": "make down"}}}"#)
         #expect(loaded.config.worktreeSetup.teardownCommand == nil)
-        #expect(!loaded.config.worktreeSetup.withheldCommand)
+        #expect(!loaded.config.worktreeSetup.withheldCommand && loaded.config.worktreeSetup.commandAwaitsTrust)
         #expect(loaded.config.worktreeSetup.isEmpty)
     }
 

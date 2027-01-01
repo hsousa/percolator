@@ -281,6 +281,13 @@ public actor DaemonSession: ToolContext {
         return project
     }
 
+    /// Never resent: it runs the project's commands.
+    public func testProjectSetup() async throws -> ProjectSetupTest {
+        let response = try await send(.projectTestSetup(SessionTarget(sessionID: sessionID)), resend: false, what: "the setup test", lost: .setupTest)
+        guard case .projectSetupTest(let test) = response else { throw Self.unexpected(response) }
+        return test
+    }
+
     /// `history.search` (#1150). Resent after a lost connection: it only reads.
     public func searchHistory(_ params: HistorySearchParams) async throws -> HistorySearchResults {
         let response = try await send(.historySearch(params))
@@ -517,6 +524,7 @@ public actor DaemonSession: ToolContext {
         case page
         case simulator
         case mergeQueue
+        case setupTest
         /// A new terminal (#67).
         case workspace
         /// A prune (#810).
@@ -539,6 +547,7 @@ public actor DaemonSession: ToolContext {
             case .session, .archive, .agent: "daemon"
             case .panel: "panel"
             case .mergeQueue: "merge queue"
+            case .setupTest: "daemon"
             }
         }
 
@@ -552,6 +561,7 @@ public actor DaemonSession: ToolContext {
             case .archive: "session_list (an archived session is gone from it)"
             case .agent: "session_list (it shows this session's agents)"
             case .mergeQueue: "merge_queue_status"
+            case .setupTest: "the person (the test removes its worktree either way)"
             case .panel: "panel_check again (its program may have run)"
             }
         }

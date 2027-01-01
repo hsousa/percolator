@@ -64,6 +64,16 @@ import Testing
         #expect(try item("Notes").subtitle == "/tmp/notes")
     }
 
+    /// #1383: after Project Settings, where it applies.
+    @Test func setUpProjectIsOfferedWhereItApplies() throws {
+        #expect(try item("App").action("set-up-project") == nil)
+        actions.canSetUp = true
+        let app = try item("App")
+        #expect(app.actions.map(\.id) == ["new-session", "settings", "set-up-project", "reveal", "remove-project"])
+        app.run("set-up-project")
+        #expect(actions.log == ["set-up mac:p local"])
+    }
+
     @Test func aRemoteProjectIsNotRevealedInFinder() throws {
         #expect(try item("Server", in: F.context(scope: .all)).action("reveal") == nil)
     }

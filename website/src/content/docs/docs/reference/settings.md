@@ -24,7 +24,7 @@ covers:
   - packages/PercolatorClient/Sources/PercolatorClient/Panels/PanelSettingsPresentation.swift
 ---
 
-Most settings have a place in the app: Settings for your Mac, and a project's settings for a project. You can also edit the config files by hand. This page lists the keys.
+Most settings have a place in the app: Settings for your Mac, and a project's settings for a project. An agent can also [suggest a project's settings](/percolator/docs/guides/sessions-and-worktrees/#set-up-a-project-with-an-agent). You can also edit the config files by hand. This page lists the keys.
 
 ## Config files
 

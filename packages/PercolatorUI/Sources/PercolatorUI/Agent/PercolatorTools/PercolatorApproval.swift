@@ -303,6 +303,7 @@ struct PercolatorApproval {
              Field("unset", String(localized: "Unset", bundle: #bundle), .strings),
              Field("scope", String(localized: "Scope", bundle: #bundle))]
         case .panelOpen: [Field("id", String(localized: "Panel", bundle: #bundle)), Field("props", String(localized: "Props", bundle: #bundle), .object), region]
+        case .projectSetupTest: []
         case .panelCheck: panelCheckFields
         case .panelRead: [tab]
         case .mergeQueueSubmit: mergeQueueSubmitFields
@@ -385,6 +386,7 @@ struct PercolatorApproval {
         case .historyRead: (String(localized: "Read history", bundle: #bundle), String(localized: "Allow a stored conversation to be read?", bundle: #bundle))
         case .editorSelection: (String(localized: "Read your editor selection", bundle: #bundle), String(localized: "Allow your editor selection to be read?", bundle: #bundle))
         case .projectSettings: (String(localized: "Change project settings", bundle: #bundle), String(localized: "Allow the project's settings to change?", bundle: #bundle))
+        case .projectSetupTest: (String(localized: "Test the project's setup", bundle: #bundle), String(localized: "Allow the project's setup to run in a throwaway worktree?", bundle: #bundle))
         case .editorSelect: (String(localized: "Select text in a file", bundle: #bundle), String(localized: "Allow this file to be shown with this text selected?", bundle: #bundle))
         case .panelList: (String(localized: "List panels", bundle: #bundle), String(localized: "Allow this session's panels to be listed?", bundle: #bundle))
         case .panelOpen: (String(localized: "Open a panel", bundle: #bundle), String(localized: "Allow this panel to be opened?", bundle: #bundle))

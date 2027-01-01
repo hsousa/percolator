@@ -45,4 +45,26 @@ import PercolatorProtocol
         #expect(result.text == "project.settings is not allowed for this tool", "\(result.text ?? "")")
         await harness.finish()
     }
+
+    /// `project_setup_test` (#1383): the setup chat gets its answer; any other agent is refused.
+    @Test func onlyTheSetupChatTestsTheSetup() async throws {
+        let rig = try await ToolConnectionTests.rig()
+        defer { Task { await rig.teardown() } }
+        let mine = MCPHarness(context: try await Self.session(rig))
+        let refused = await mine.callTool(id: 1, "project_setup_test")
+        #expect(refused.isError == true)
+        #expect(refused.text?.contains("Only the project's setup chat") == true, "\(refused.text ?? "")")
+        await mine.finish()
+
+        _ = try await rig.f.manager.updateProjectSetting(
+            UpdateProjectSettingParams(projectID: rig.mine.projectID, key: .setupCopy, user: .set(.strings(["missing.env"]))))
+        try rig.f.fake.enqueue(FakeLine.textTurn(reply: "Here is what I suggest"))
+        let chat = try await rig.f.manager.setUpProject(rig.mine.projectID)
+        let agent = try #require(chat.agentID)
+        let token = await rig.tokens.mint(scope: ToolScope(sessionID: chat.session.id, agentID: agent))
+        let setup = MCPHarness(context: DaemonSession(socket: rig.socket, token: token, sessionID: chat.session.id, agentID: agent))
+        let result = await setup.callTool(id: 1, "project_setup_test")
+        #expect(result.text?.contains("Nothing copied for missing.env") == true, "\(result.text ?? "")")
+        await setup.finish()
+    }
 }

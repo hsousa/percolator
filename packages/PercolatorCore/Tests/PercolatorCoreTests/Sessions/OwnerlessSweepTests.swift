@@ -231,7 +231,9 @@ final class HeldSweepCleaner: WorktreeArtifactCleaning {
         await f.manager.sweepOwnerless()
         let roots = try #require(cleaner.sweptRoots.last)
         #expect(!roots.contains(project.path))
-        #expect(roots == [f.paths.worktreesRoot.path, f.paths.worktreeTrashRoot.path, f.paths.mergeQueueRoot.path])
+        #expect(roots == [
+            f.paths.worktreesRoot.path, f.paths.worktreeTrashRoot.path, f.paths.mergeQueueRoot.path, f.paths.setupTestsRoot.path,
+        ])
     }
 
     @Test func requestsWhileASweepRunsCoalesceIntoOne() async throws {

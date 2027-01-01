@@ -454,7 +454,12 @@ public enum ProtocolVersion {
     ///      holds, a list of `DisposableRule` (an older client skips the key)
     /// 271: what to warn about before a folder becomes a project (#544): `FolderRisk` as the optional `risk` of
     ///      `HostDirectory`, `HostEntry`, `HostRepository` and `HostDestination` (an unknown value reads `unknown`)
-    public static let current = 271
+    /// 272: setting a project up with an agent (#1383): `Project.setup` (`ProjectSetup`), `ProjectSettings.isConfigured`,
+    ///      `project.setUp` (`ProjectTarget`) -> `sessionCreated`, `project.dismissSetup` (`ProjectTarget`) -> `project`, both
+    ///      person only, and the tool-only `project.testSetup` (`SessionTarget`) -> `projectSetupTest` (`ProjectSetupTest`)
+    public static let current = 272
+    /// The first version whose daemon sets a project up with an agent (#1383).
+    public static let projectSetup = 272
     /// The first version whose daemon checks a new project's destination (#1725).
     public static let projectDestination = 269
     /// The first version whose panel tabs keep a table's columns.

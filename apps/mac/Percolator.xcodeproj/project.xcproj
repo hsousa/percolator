@@ -126,7 +126,7 @@
       "build-phases": [
         {
           "kind": "script",
-          "name": "Build and embed percolatord, percolator-pty-helper, percolator-mcp, percolator-sim-worker and percolator-panels",
+          "name": "Build and embed percolatord, percolator-pty-helper, percolator-mcp, percolator-sim-worker, percolator-panels and percolator-issue-link",
           "log-environment-variables": true,
           "run-on-every-build": true,
           "shell": "/bin/sh",

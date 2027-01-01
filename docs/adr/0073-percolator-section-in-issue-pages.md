@@ -1,6 +1,6 @@
 # 0073. Percolator adds a section to issue pages
 
-- Status: Accepted; amends 0066; amended by 0074 (narrow pages)
+- Status: Accepted; amends 0066; amended by 0074 (narrow pages) and 0076 (all Chromium browsers)
 - Issue: #1705
 
 ## Context

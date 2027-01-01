@@ -124,6 +124,7 @@ struct GeneralPane: View {
                     ⌘-click in a transcript opens it in the other one. This setting stays on this Mac.
                     """)
             }
+            IssueExtensionSection(extensions: app.issueExtensions)
             Section {
                 Picker("Font", selection: fontFamily) {
                     ForEach(TerminalFontFamilyChoices(families: installedFamilies, stored: terminalFontFamily).choices) {
@@ -172,6 +173,9 @@ struct GeneralPane: View {
             }
         }
         .formStyle(.grouped)
-        .task { await app.store.checkFullDiskAccess() }
+        .task {
+            app.issueExtensions.refresh()
+            await app.store.checkFullDiskAccess()
+        }
     }
 }

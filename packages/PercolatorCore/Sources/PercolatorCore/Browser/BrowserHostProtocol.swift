@@ -143,7 +143,7 @@ public enum BrowserHostOp {
     /// `background{on}` (#1667): nobody looks at the tab: the host stops drawing its page (timers and requests go on) until the
     /// next use, answered `{background}` "1" or "0". The host refuses it by itself for a page in use or playing sound.
     public static let background = "background"
-    /// `section{url,state}` (#1707, ADR 0073): Percolator's section in the issue page at `url`, `state` = `BrowserIssueSection`'s
+    /// `section{url,state}` (#1707, ADR 0073): Percolator's section in the issue page at `url`, `state` = `IssueSection`'s
     /// JSON; both "" = none. Person path. A host that answered it ok also takes `by` (`BrowserHostRequest.named(by:)`).
     public static let section = "section"
 }

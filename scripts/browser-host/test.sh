@@ -14,6 +14,7 @@
 #   peer_verify  src/peer_verify.mm (+ log.cc; Foundation + Security, real AF_UNIX connection to itself) tests/peer_verify_tests.mm
 #   section_click  src/section_click.cc  tests/section_click_tests.cc
 #   section   helpers/issue-section/*.js on saved GitHub pages in a WebKit view (Swift)  helpers/issue-section/tests/section_tests.swift
+#   extension  helpers/chromium-extension/*.js over the section's, with a stand-in `chrome` (Swift)  helpers/chromium-extension/tests/extension_tests.swift
 # Usage: scripts/browser-host/test.sh   (CXX overrides the compiler, default clang++)
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." &> /dev/null && pwd)
@@ -40,6 +41,12 @@ run() {
 echo "== issue-section section_tests"
 if swiftc -swift-version 6 -warnings-as-errors "$root/helpers/issue-section/tests/section_tests.swift" -o "$out/section_tests"; then
   "$out/section_tests" "$root/helpers/issue-section" || status=1
+else
+  status=1
+fi
+echo "== chromium-extension extension_tests"
+if swiftc -swift-version 6 -warnings-as-errors "$root/helpers/chromium-extension/tests/extension_tests.swift" -o "$out/extension_tests"; then
+  "$out/extension_tests" "$root/helpers" || status=1
 else
   status=1
 fi

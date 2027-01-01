@@ -28,7 +28,7 @@
 #   build:PercolatorUI   `scripts/test.sh PercolatorUI --build`: sources + tests built (macOS, iOS), no tests run (#753)
 #   build:--ios          `scripts/build.sh --ios`: the iOS app built, no tests run
 #   build:--mac          `scripts/build.sh`: the Mac app built (Protocol sources: the app compiles them; Core/Slots
-#                        manifests: its embed phase builds their products; Client, UI and the app print --mac, whose
+#                        manifests: its embed phase builds their products; the issue extension's files, which it ships; Client, UI and the app print --mac, whose
 #                        xcodebuild test builds the same app). Each build lane is dropped when its
 #                        full lane (PercolatorUI, --ios, --mac) is printed.
 #   --mac --ios          scripts/test.sh lanes
@@ -135,7 +135,14 @@ lanes() {
       apps/ios/*) lane_ios=1; [[ "$path" != *.xcodeproj/* ]] || add ProjectFormatCheck ;;
       helpers/browser-host/*) lane_host=1 ;;
       # The test of the live pages' check (#1708) runs it with github.js on the saved pages.
+      # The Mac app ships it as an extension too (#1709, embed-daemon.sh).
+      helpers/issue-section/*.js)
+        lane_host=1 build_mac=1; add_tests_naming x helpers/issue-section/tests/live_check.swift; add_tests_naming chromium-extension.sh ;;
       helpers/issue-section/*) lane_host=1; add_tests_naming x helpers/issue-section/tests/live_check.swift ;;
+      # BrowserRegistrationTests (Client) reads the manifest and keys.
+      helpers/chromium-extension/tests/*) lane_host=1 ;;
+      helpers/chromium-extension/*) lane_host=1 build_mac=1; add PercolatorClient; add_tests_naming chromium-extension.sh ;;
+      scripts/chromium-extension.sh) build_mac=1; add_tests_naming chromium-extension.sh ;;
       scripts/browser-host/*) lane_host=1; add_tests_naming "${path#scripts/}" ;;  # test-cef-check.sh: fetch-cef.sh
       scripts/ghostty-vt/*) add PercolatorCore ;;  # GhosttyVtSmokeTests reads the pin
       # This repo's disk.disposable rules (#807): Core RepoDisposableRulesTests and test-gc.sh read both.
@@ -198,11 +205,12 @@ dirs() {
       */AGENTS.md|*/CLAUDE.md) continue ;;
       .percolator.json|.gitignore) out="${out}packages/PercolatorCore " ;;
       apps/mac/Scripts/*|scripts/ghostty-vt/*) out="${out}packages/PercolatorCore " ;;
+      helpers/chromium-extension/*) out="${out}packages/PercolatorClient " ;;
       apps/Percolator.xcworkspace/*|apps/*.xcodeproj/*) out="${out}tools/ProjectFormatCheck " ;;
     esac
     case "$path" in
       packages/*/*|tools/*/*|apps/*/*) rest=${path#*/}; out="$out${path%%/*}/${rest%%/*} " ;;
-      helpers/browser-host/*|helpers/issue-section/*|scripts/browser-host/*) out="${out}helpers/browser-host " ;;
+      helpers/browser-host/*|helpers/issue-section/*|helpers/chromium-extension/*|scripts/browser-host/*) out="${out}helpers/browser-host " ;;
     esac
   done <<< "$1"
   echo "$out"

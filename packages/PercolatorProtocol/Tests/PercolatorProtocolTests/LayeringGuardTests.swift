@@ -31,10 +31,10 @@ import Testing
         "PercolatorCore": ["PercolatorProtocol", "SlotsClient"],
         "PercolatorUI": ["PercolatorProtocol", "PercolatorClient"],
     ]
-    /// Core's tool targets (#258, #431): `percolator-mcp`, `percolator-ui-harness` and their kits are daemon clients
+    /// Core's tool targets (#258, #431): `percolator-mcp`, `percolator-ui-harness`, their kits and `percolator-issue-link` (#1709) are daemon clients
     /// built in Core's package, so they import Protocol and Client like the app and never Core or Slots; nothing else in
     /// Core imports them, except Core's tests.
-    static let coreToolTargets = ["PercolatorMCPKit", "percolator-mcp", "PercolatorUIHarnessKit", "percolator-ui-harness"]
+    static let coreToolTargets = ["PercolatorMCPKit", "percolator-mcp", "PercolatorUIHarnessKit", "percolator-ui-harness", "percolator-issue-link"]
     /// The sim worker kit (#288) imports no Percolator module at all; Core's tests may use it.
     static let simWorkerTargets = ["PercolatorSimWorkerKit", "percolator-sim-worker"]
     static let simWorkerKitAllowedImports: Set<String> = []

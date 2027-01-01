@@ -24,9 +24,12 @@ import Testing
         #expect(AppURLRoute.parse(url, localHost: nil, scheme: "percolator-dev") == .session(Self.session))
     }
 
-    @Test func anotherHostsSessionIsIgnored() {
-        let url = AppURLRoute.sessionURL(SessionID(host: HostID(rawValue: "studio"), local: "x"), scheme: "percolator-dev")
-        #expect(AppURLRoute.parse(url, localHost: Self.here, scheme: "percolator-dev") == .ignored)
+    /// #1709: whichever known host has it (`HostsStore.target(of:isSettled:)`); a simulator tab stays This Mac's.
+    @Test func anotherHostsSessionIsTakenButNotItsSimulator() {
+        let other = SessionID(host: HostID(rawValue: "studio"), local: "x")
+        #expect(AppURLRoute.parse(AppURLRoute.sessionURL(other, scheme: "percolator-dev"), localHost: Self.here, scheme: "percolator-dev") == .session(other))
+        let simulator = AppURLRoute.simulatorURL(other, udid: AppURLRouteQueueSimulatorTests.udid, scheme: "percolator-dev")
+        #expect(AppURLRoute.parse(simulator, localHost: Self.here, scheme: "percolator-dev") == .ignored)
     }
 
     @Test func theHostAndSchemeAreCaseInsensitive() throws {
@@ -115,6 +118,26 @@ import Testing
         "percolator://build-queue?simulator=\(udid)",
     ])
     func aMalformedOneIsIgnored(text: String) throws {
+        #expect(AppURLRoute.parse(try #require(URL(string: text)), localHost: nil, scheme: "percolator-dev") == .ignored)
+    }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct AppURLRouteIssueTests {
+    @Test func anIssueURLRoundTrips() throws {
+        let item = try #require(WorkItemRecognizer.item(for: "https://github.com/Acme/widgets/issues/42#issuecomment-1"))
+        let url = AppURLRoute.issueURL(item, scheme: "percolator-dev")
+        #expect(url.absoluteString == "percolator-dev://issue?url=https://github.com/Acme/widgets/issues/42")
+        #expect(AppURLRoute.parse(url, localHost: nil, scheme: "percolator-dev") == .issue(item))
+    }
+
+    @Test(arguments: [
+        "percolator-dev://issue", "percolator-dev://issue?url=", "percolator-dev://issue?url=https://github.com/a/b/pull/1",
+        "percolator-dev://issue?url=https://evil.example/a/b/issues/1", "percolator-dev://issue?url=https://github.com@evil.example/a/b/issues/1",
+        "percolator-dev://issue?url=https://github.com/a/b/issues/1&prompt=rm", "percolator-dev://issue?address=https://github.com/a/b/issues/1",
+        "percolator-dev://issue?url=https://gitlab.com/a/b/-/issues/1", "percolator://issue?url=https://github.com/a/b/issues/1",
+        "percolator-dev://issue?url=https://github.com/a/b/issues/1%0A2",
+    ])
+    func anyOtherIsIgnored(text: String) throws {
         #expect(AppURLRoute.parse(try #require(URL(string: text)), localHost: nil, scheme: "percolator-dev") == .ignored)
     }
 }

@@ -51,6 +51,7 @@ How the CEF host (`helpers/browser-host/src/`) works, per area. Read on demand; 
 - `Runtime.addBinding` (`percolatorSectionClick`) reaches only a world that already exists: sent AFTER the world is made, for every new document (sent before, the first click did nothing). Its calls go to the host alone (`DevToolsRouter`), never to an agent or the inspector.
 - The script can't know who clicked: it reports position and key. `by` (1-20 digits) on `input`/`remoteinput` names the person's input; `SectionClicks` matches a report, once, to the last named one (within 1 s and 1% of the view); any later input but a hover or wheel, an agent's or an unnamed one clears it. Return counts only while the focus was moved by the person's own mouse down or Tab since. Unmatched = "section click refused" in the log, no event.
 - `cdp_policy` refuses agent calls that would reach the world or the binding by name.
+- The same scripts ship in the browsers' extension (ADR 0076, `mac-app.md`), the only one whose state has `closed` and `notice`; its tests: `helpers/chromium-extension/tests/extension_tests.swift`.
 - Tests: `section_click` rows, `helpers/issue-section/tests/section_tests.swift` (saved pages, WebKit; run by `scripts/browser-host/test.sh`), real host `PBH_SECTION=1`. GitHub's live pages: `scripts/issue-section-check.sh`, daily in `issue-section-check.yml` (`ci.md`).
 
 ### Saved GitHub pages (#1708)

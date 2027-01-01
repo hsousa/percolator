@@ -340,7 +340,7 @@ import Testing
         #expect(model.hasStarted)
         #expect(service.registerCalls == 1)
         #expect(brought.value == 1)
-        #expect(model.takePendingSelection() == Self.here)
+        #expect(model.routes.link == .session(Self.id))
         await model.hosts.stopAll()
     }
 
@@ -592,28 +592,109 @@ import Testing
         await hosts.local!.store.stop()
     }
 
-    @Test func aSessionLinkSelectsThatSessionAndBringsAWindowForward() {
-        let model = AppModel()
+    /// Before This Mac's daemon answered (no host id yet) a link waits for the hosts; when none answers it is taken as given:
+    /// the window resolves it later.
+    @Test func aSessionLinkBeforeTheAppHasConnectedWaitsThenIsTakenAsGiven() async {
+        let clock = ManualClock()
+        let routes = PendingRoutes(clock: clock)
+        let model = AppModel(options: HostScopeFixtures.options(), hosts: HostScopeFixtures.hosts(), routes: routes)
         var brought = 0
         model.bringForward = { brought += 1 }
+        model.store.start()
         model.openURL(AppURLRoute.sessionURL(Self.id))
-        #expect(model.takePendingSelection() == Self.here)
         #expect(brought == 1)
         #expect(model.pendingInvitation == nil)
+        #expect(!model.hosts.linksSettled && model.takePendingLinkTarget() == nil)
+        await clock.waitForSleepers()
+        clock.advance(by: routes.remoteWait)
+        #expect(await HostScopeFixtures.eventually { routes.linkWaitOver })
+        #expect(model.takePendingLinkTarget() == .show(Self.here))
+        #expect(model.takePendingLinkTarget() == nil, "one-shot")
+        await model.hosts.stopAll()
     }
 
-    /// Before This Mac's daemon answered (no host id yet) a link is taken as given: the window resolves it later.
-    @Test func aSessionLinkBeforeTheAppHasConnectedIsTakenAsGiven() {
-        let model = AppModel()
-        #expect(model.store.hostID == nil)
+    /// Another Mac can have this one's host id: its session's link must not lead to This Mac.
+    @Test func aSessionThisMacDoesNotHaveIsLookedForOnEveryHost() async {
+        let hosts = HostScopeFixtures.hosts(local: HostScopeFixtures.Connects(host: "this-mac"))
+        let model = AppModel(options: HostScopeFixtures.options(), hosts: hosts)
         model.bringForward = {}
-        let other = SessionID(host: HostID(rawValue: "anything"), local: "x")
-        model.openURL(AppURLRoute.sessionURL(other))
-        #expect(model.takePendingSelection() == HostSession(host: .local, session: other))
+        hosts.local!.store.start()
+        #expect(await HostScopeFixtures.eventually { model.store.hostID != nil })
+        let twin = SessionID(host: HostID(rawValue: "this-mac"), local: "elsewhere")
+        model.openURL(AppURLRoute.sessionURL(twin))
+        #expect(model.pendingSelection == nil && model.routes.link == .session(twin))
+        #expect(model.takePendingLinkTarget() == .show(HostSession(host: .local, session: twin)), "no host has it: as given")
+        await hosts.local!.store.stop()
     }
 
-    /// Once connected, a link for a session of another host id is ignored; This Mac's own is shown.
-    @Test func onceConnectedOnlyThisMacsSessionLinksAreTaken() async {
+    /// The person went elsewhere while the issue's title was looked up (#1709): nothing opens over that.
+    @Test func startingFromALinkStopsWhenThePersonMovesOn() async throws {
+        let item = try #require(WorkItemRecognizer.item(for: "https://github.com/acme/demo/issues/42"))
+        let hosts = HostScopeFixtures.hosts(local: HostScopeFixtures.Connects(host: "this-mac"))
+        let model = AppModel(options: HostScopeFixtures.options(), hosts: hosts)
+        hosts.local!.store.start()
+        #expect(await HostScopeFixtures.eventually { model.store.hostID != nil })
+        for movesOn in [false, true] {
+            let scene = SceneModel()
+            WorkItemActions.start(item, fromLinkIn: scene, app: model)
+            #expect(scene.workItemStarter.pending != nil)
+            if movesOn { scene.selectedSessionID = Self.id }
+            #expect(await HostScopeFixtures.eventually { scene.workItemStarter.pending == nil })
+            #expect((scene.newSessionRequest?.issue?.item == item) == !movesOn)
+        }
+        await hosts.local!.store.stop()
+    }
+
+    /// A hosted test posing as a normal launch still touches no browser, socket or setting of the developer's own app.
+    @Test func aHostedTestNeverUsesTheRealBrowsers() {
+        let defaults = UserDefaults(suiteName: "issue-extensions-\(UUID().uuidString)")!
+        defaults.set(BrowserFolder.grouping(ChromiumBrowser.all).map(\.id), forKey: IssueExtensions.onKey)
+        let extensions = AppModel.makeIssueExtensions(hosts: HostScopeFixtures.hosts(), options: normalLaunch(), defaults: defaults)
+        extensions.start()
+        #expect(extensions.on.isEmpty && extensions.folders.isEmpty && !extensions.service.isListening)
+    }
+
+    /// An issue's link (#1709) offers New Session once the hosts answered; nothing is asked of a daemon.
+    @Test func anIssueLinkLeadsToNewSessionOrTheIssuesSession() async throws {
+        let item = try #require(WorkItemRecognizer.item(for: "https://github.com/acme/demo/issues/42"))
+        let hosts = HostScopeFixtures.hosts(local: HostScopeFixtures.Connects(host: "this-mac"))
+        let model = AppModel(options: HostScopeFixtures.options(), hosts: hosts)
+        var brought = 0
+        model.bringForward = { brought += 1 }
+        hosts.local!.store.start()
+        #expect(await HostScopeFixtures.eventually { model.store.hostID == HostID(rawValue: "this-mac") })
+        model.openURL(AppURLRoute.issueURL(item, scheme: AppURLRoute.scheme))
+        #expect(brought == 1)
+        #expect(model.takePendingLinkTarget() == .start(item))
+        await hosts.local!.store.stop()
+    }
+
+    @Test func startingFromALinkWithoutAConnectedHostSaysSo() throws {
+        let item = try #require(WorkItemRecognizer.item(for: "https://github.com/acme/demo/issues/42"))
+        let model = AppModel(options: HostScopeFixtures.options(), hosts: HostScopeFixtures.hosts())
+        let scene = SceneModel()
+        WorkItemActions.start(item, fromLinkIn: scene, app: model)
+        #expect(scene.errorMessage?.contains("#42") == true && scene.newSessionRequest == nil)
+    }
+
+    /// The tests' own home stands in for the browsers' folders: a test never looks at or writes a real one.
+    @Test func issueExtensionsStayInTheTestsHome() throws {
+        let home = HostScopeFixtures.directory()
+        defer { try? FileManager.default.removeItem(at: home) }
+        try FileManager.default.createDirectory(at: home.appending(path: "browsers/Vivaldi"), withIntermediateDirectories: true)
+        let extensions = AppModel.makeIssueExtensions(
+            hosts: HostScopeFixtures.hosts(), options: HostScopeFixtures.options(started: true), defaults: nil, home: home)
+        extensions.refresh()
+        #expect(extensions.folders.map(\.name) == ["Vivaldi"])
+        #expect(extensions.on.isEmpty && !extensions.service.isListening)
+        // What the build put into the app.
+        #expect(extensions.service.shippedVersion != nil)
+        let helper = Bundle.main.bundleURL.appending(path: "Contents/Helpers/\(IssueLinkHelper.name)")
+        #expect(FileManager.default.isExecutableFile(atPath: helper.path))
+    }
+
+    /// Once connected, This Mac's own session is shown at once; one no host has shows nothing.
+    @Test func onceConnectedASessionNoHostHasShowsNothing() async {
         let hosts = HostScopeFixtures.hosts(local: HostScopeFixtures.Connects(host: "this-mac"))
         let model = AppModel(options: HostScopeFixtures.options(), hosts: hosts)
         var brought = 0
@@ -622,11 +703,12 @@ import Testing
         #expect(await HostScopeFixtures.eventually { model.store.hostID == HostID(rawValue: "this-mac") })
         model.openURL(AppURLRoute.sessionURL(Self.id))
         #expect(model.takePendingSelection() == nil)
-        #expect(brought == 0)
+        #expect(model.takePendingLinkTarget() == .nothing)
+        #expect(brought == 1)
         let mine = SessionID(host: HostID(rawValue: "this-mac"), local: "s")
         model.openURL(AppURLRoute.sessionURL(mine))
-        #expect(model.takePendingSelection() == HostSession(host: .local, session: mine))
-        #expect(brought == 1)
+        #expect(model.takePendingLinkTarget() == .show(HostSession(host: .local, session: mine)))
+        #expect(brought == 2)
         await hosts.local!.store.stop()
     }
 

@@ -155,6 +155,16 @@ let icons = "hosts('group').filter((h) => h.checkVisibility()).map((h) => roots.
     try await hostile.run("hosts('region')[0].remove(); await settle(); await settle(); await show(undefined);")
     try await expect(hostile, "hosts('region').length", "0", "gives up on a page that keeps removing it")
 
+    // Only an extension's sections say these (ADR 0076).
+    let outside = try await Page("issue", at: Page.issue)
+    try await outside.run("section.update({ issue: 'acme/widgets#42', closed: true }); await settle();")
+    try await expect(outside, words, "Percolator|Open in Percolator", "the app is closed")
+    try await outside.resize(700)
+    try await expect(outside, icons, "Open in Percolator,Open in Percolator", "icons while the app is closed")
+    try await outside.resize(1100)
+    try await outside.run("section.update({ issue: 'acme/widgets#42', notice: '<b>Update</b>' }); await settle();")
+    try await expect(outside, words, "Percolator|Start Session|<b>Update</b>", "a notice is text, after the button")
+
     let themed = try await Page("issue", at: Page.issue)
     try await themed.run("await show(\(named))")
     let colour = "getComputedStyle(roots.get(hosts('region')[0])[0].querySelector('.n')).color"

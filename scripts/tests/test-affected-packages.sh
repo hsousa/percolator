@@ -94,9 +94,15 @@ expect "apps/ios project -> --ios + ProjectFormatCheck" "ProjectFormatCheck $g -
 expect "workspace -> ProjectFormatCheck" "ProjectFormatCheck $g" apps/Percolator.xcworkspace/contents.xcworkspacedata
 expect "tools/ProjectFormatCheck -> itself" "ProjectFormatCheck $g" tools/ProjectFormatCheck/Sources/P/main.swift
 expect "browser host -> --host" "$g --host" helpers/browser-host/src/host.mm
-expect "issue section scripts -> --host" "$g --host" helpers/issue-section/section.js
+expect "issue section scripts -> --host + the Mac app that ships them" "$g --host build:--mac" helpers/issue-section/section.js
 printf 'swiftc "$here/../../helpers/issue-section/tests/live_check.swift"\n' > "$repo/scripts/tests/test-d.sh"
-expect "issue section scripts -> --host + the live check's test (#1708)" "$g --host scripts/tests/test-d.sh" helpers/issue-section/github.js
+expect "issue section scripts -> --host + the live check's test (#1708)" "$g --host build:--mac scripts/tests/test-d.sh" helpers/issue-section/github.js
+expect "issue section pages -> no Mac build" "$g --host scripts/tests/test-d.sh" helpers/issue-section/tests/pages/issue.html
+printf '"$here/../chromium-extension.sh"\n' > "$repo/scripts/tests/test-d.sh"
+expect "the browsers' extension -> Client (BrowserRegistrationTests), --host, the Mac app, its script's test (#1709)" \
+  "PercolatorClient $g --host build:--mac scripts/tests/test-d.sh" helpers/chromium-extension/manifest.json
+expect "the extension's tests -> --host" "$g --host" helpers/chromium-extension/tests/extension_tests.swift
+expect "the extension's script -> the Mac app, its test" "build:--mac scripts/tests/test-d.sh" scripts/chromium-extension.sh
 expect "browser host -> not the live check's test" "$g --host" helpers/browser-host/src/host.mm
 rm "$repo/scripts/tests/test-d.sh"
 expect "browser host scripts -> --host (guards read only helpers/)" "--host" scripts/browser-host/test.sh

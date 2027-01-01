@@ -53,6 +53,22 @@ import SwiftUI
         }
     }
 
+    /// New Session on an issue a link named (#1709), on the host that has its repository's project.
+    static func start(_ item: WorkItem, fromLinkIn scene: SceneModel, app: AppModel) {
+        guard let ref = app.hosts.startHost(for: item, window: scene.selectedHost), let host = app.scope(for: ref) else {
+            scene.errorMessage = String(localized: "Percolator can’t start a session on \(item.reference): no host is connected.")
+            return
+        }
+        scene.selectHost(ref)
+        let session = scene.selectedSessionID, project = scene.selectedProjectID
+        scene.workItemStarter.start(item, pageTitle: nil, previews: host.linkPreviews) { [weak scene] title in
+            // The person moved on while the title was looked up: nothing opens over what they do now.
+            guard let scene, scene.selectedHost == ref, scene.selectedSessionID == session, scene.selectedProjectID == project,
+                  !scene.hasOtherPresentation else { return }
+            scene.requestNewSession(on: item, title: title, tabProject: nil)
+        }
+    }
+
     /// The agent whose message field takes a reference; nil: the session has none open.
     var referenceAgent: AgentID? { store.session(session)?.defaultAgent?.id }
 

@@ -275,7 +275,7 @@ import SwiftUI
 
     /// The window a palette goes over: `window`, else the key one; a palette row asking: its panel is key, the window is
     /// its parent.
-    private static func paletteParent(_ window: NSWindow?) -> NSWindow? {
+    static func paletteParent(_ window: NSWindow?) -> NSWindow? {
         (window ?? NSApp.keyWindow).map { ($0 as? PalettePanel)?.parent ?? $0 }
     }
 

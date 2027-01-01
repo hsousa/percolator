@@ -16,6 +16,9 @@ covers:
   - packages/PercolatorProtocol/Sources/PercolatorProtocol/KeyedIssueAddress.swift
   - apps/mac/Sources/Browser/WorkItemActions.swift
   - helpers/issue-section/section.js
+  - helpers/chromium-extension/content.js
+  - packages/PercolatorClient/Sources/PercolatorClient/IssueLink/ChromiumBrowser.swift
+  - apps/mac/Sources/Settings/IssueExtensionSection.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Browser/BrowserIssueSection.swift
   - packages/PercolatorClient/Sources/PercolatorClient/BrowserIssueSectionSetting.swift
   - apps/ios/Sources/Palette/IssueSessions.swift
@@ -115,6 +118,25 @@ In a narrow tab GitHub moves the sidebar below the comments, so Percolator's log
 The buttons work on the device you click them on, and only for you: a click by an agent or by the page itself does nothing. In the issue's own session you see its status, without a button. If Percolator can't find the place in GitHub's page, it leaves the page alone, and the icon next to the address still works.
 
 GitHub's page can read what the section shows. To turn it off, use **Show sessions in issue pages** in Settings > Agents, or in the host's settings on iPhone and iPad. Pages that are already open follow.
+
+### The session in other browsers
+
+On the Mac, an extension shows the same section in GitHub's issue pages in Helium, Google Chrome, Brave, Microsoft Edge, Vivaldi and Arc. So far it has been tried by hand in Helium only. It shows the sessions of every host you added to Percolator. **Show Session** brings Percolator forward on the session. **Start Session** opens New Session filled in, and nothing starts until you send the message.
+
+To install it:
+
+1. In Percolator, open Settings > General and turn on your browser under **Issues in other browsers**. Google Chrome and Brave share one switch.
+2. Click **Show in Finder** next to **Extension**.
+3. In the browser, open the Extensions page and turn on **Developer mode**.
+4. Drag the folder from Finder onto that page.
+
+The status under the switch changes to **Connected** while an issue is open in the browser. The browser may ask whether Percolator can be opened the first time you click a button.
+
+After an update of Percolator, the section may ask you to update the extension. Click the reload button on its card in the Extensions page, then reload the issue's page.
+
+While Percolator isn't running, the section only has an **Open in Percolator** button. A session on a host that isn't connected says **Not connected**.
+
+The extension runs on github.com only, and can only ask Percolator which session an issue has. It can't change anything. To remove it, turn off the switch in Settings and remove the extension in the browser.
 
 ### Sleeping tabs
 

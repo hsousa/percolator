@@ -95,7 +95,9 @@ final class AppModel {
     /// File > Add Host… asked for the Add Host sheet; the active window takes it (`takeAddHostRequest()`).
     var addHostRequest = false
     /// What a notification click, a session link or an invitation link asked the windows to show (`PendingRoutes`).
-    let routes = PendingRoutes()
+    let routes: PendingRoutes
+    /// The browsers that show an issue's session on GitHub (#1709).
+    let issueExtensions: IssueExtensions
     /// Each preview tab's language and Wrap Lines (#1172), in `defaults` (memory only under UI and hosted unit tests).
     let previewTextOptions: PreviewTextOptions
     /// An opened invitation URL (`percolator://pair`, `percolator-dev` in Debug); the active window takes it
@@ -169,9 +171,11 @@ final class AppModel {
         hosts: HostsStore? = nil,
         replacer: (any DaemonReplacing)? = nil,
         launchctl: (@Sendable ([String]) async -> LaunchctlResult)? = nil,
-        defaults: UserDefaults? = nil
+        defaults: UserDefaults? = nil,
+        routes: PendingRoutes = PendingRoutes()
     ) {
         self.options = options
+        self.routes = routes
         let defaults = Self.settingsHostDefaults(defaults, options: options)
         self.defaults = defaults
         rememberedSettingsHost = defaults?.string(forKey: Self.settingsHostKey).flatMap(HostRef.init(rawValue:))
@@ -197,6 +201,7 @@ final class AppModel {
             local: connector ?? Self.localConnector(options: options),
             onLocalVersionMismatch: Self.versionMismatchHook(replacer: replacer)
         )
+        issueExtensions = Self.makeIssueExtensions(hosts: self.hosts, options: options, defaults: defaults)
         let viewing = self.viewing
         // The real centre only outside UI tests: no permission prompt, and nothing posted (so nothing asked of the
         // hosts), under the harness.
@@ -292,6 +297,7 @@ final class AppModel {
         // A daemon the menu bar's Quit Daemon stopped stays loaded but stopped: opening the app starts it.
         if let launcher, launcher.state == .enabled { daemonStart = Task { await launcher.start() } }
         hosts.startAll()
+        issueExtensions.start()
         if !options.isUITesting { networkWatch = HostsLifecycle(hosts: hosts, paths: NetworkPathMonitor.paths(), wakes: Self.systemWakes()) }
         for scope in scopes { scope.start() }
         let settings = notificationSettings
@@ -476,14 +482,23 @@ final class AppModel {
         return addHostRequest
     }
 
-    /// A URL the system opened with this app: a session of This Mac (the menu bar helper's rows) is shown in the
-    /// active window; a malformed one or another host's is ignored; anything else goes to Add Host, which shows the
+    /// A URL the system opened with this app: a session (the menu bar helper's rows, an issue extension) or an issue's is
+    /// shown in the active window, once its host is known; a malformed one is ignored; anything else goes to Add Host, which shows the
     /// link or why it can't be used (a malformed link or one for the other build). Before This Mac's daemon has
     /// answered (`store.hostID` nil) a session's host is taken as given.
     func openURL(_ url: URL) {
         switch AppURLRoute.parse(url, localHost: store.hostID) {
         case .session(let id):
-            requestSelection(host: .local, session: id)
+            // Another Mac can have this one's host id: at once only what This Mac has.
+            if store.session(id) != nil {
+                _ = routes.takeLink()
+                requestSelection(host: .local, session: id)
+            } else {
+                routes.requestLink(.session(id))
+            }
+            bringAppForward()
+        case .issue(let item):
+            routes.requestLink(.issue(item))
             bringAppForward()
         case .simulator(let id, let udid):
             requestSelection(host: .local, session: id, simulator: udid)
@@ -539,6 +554,20 @@ final class AppModel {
 
     /// One-shot: the remote once it may resolve (`PendingRoutes.takeRemote`).
     func takePendingRemote() -> RemoteKey? { routes.takeRemote(hostsSettled: hosts.hostsSettled) }
+
+    /// Where a waiting session or issue link leads (#1709); nil: none waits, or its host may still answer.
+    var pendingLinkTarget: AppLinkTarget? {
+        routes.link.flatMap { hosts.target(of: $0, isSettled: routes.linkWaitOver || hosts.linksSettled) }
+    }
+
+    /// One-shot, once it leads somewhere.
+    func takePendingLinkTarget() -> AppLinkTarget? {
+        guard let target = pendingLinkTarget else { return nil }
+        let link = routes.takeLink()
+        // This Mac's (or its daemon didn't answer in time), and not listed yet: taken as given, the window shows it once it is.
+        if target == .nothing, case .session(let id)? = link, store.hostID.map({ $0 == id.host }) ?? true { return .show(HostSession(host: .local, session: id)) }
+        return target
+    }
 
     /// Re-runs `reconcileScopes()` whenever the remotes or one of their stores change, for the app's lifetime.
     private func followHosts() {

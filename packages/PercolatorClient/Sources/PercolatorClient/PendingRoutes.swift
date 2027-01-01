@@ -168,6 +168,40 @@ public final class PendingRoutes {
         return remote
     }
 
+    /// A session or issue link whose host isn't known yet (#1709). A later one replaces it. Waits and lapses like `remote`.
+    public private(set) var link: AppLink?
+    /// The hosts had `remoteWait` to settle: the link resolves over those that answered.
+    public private(set) var linkWaitOver = false
+    @ObservationIgnored private var linkWaitTask: Task<Void, Never>?
+
+    public func requestLink(_ link: AppLink) {
+        self.link = link
+        linkWaitOver = false
+        linkWaitTask?.cancel()
+        let wait = remoteWait, rest = remoteLifetime - remoteWait
+        let clock = clock
+        linkWaitTask = Task { [weak self] in
+            do { try await clock.sleep(for: wait) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            linkWaitOver = true
+            do { try await clock.sleep(for: rest) } catch { return }
+            guard !Task.isCancelled else { return }
+            self.link = nil
+            linkWaitOver = false
+        }
+    }
+
+    /// One-shot, once the caller knows where it leads.
+    public func takeLink() -> AppLink? {
+        defer {
+            link = nil
+            linkWaitOver = false
+        }
+        linkWaitTask?.cancel()
+        linkWaitTask = nil
+        return link
+    }
+
     /// Holds `text` until a window (or Add Host in Settings) takes it, or its lifetime ends; a newer link replaces it
     /// and restarts the lifetime.
     public func offerInvitation(_ text: String) {

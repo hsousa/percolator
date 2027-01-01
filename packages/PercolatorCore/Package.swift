@@ -15,6 +15,8 @@ let package = Package(
         .executable(name: "percolator-sim-worker", targets: ["percolator-sim-worker"]),
         // The bundled panels' program (#1433, ADR 0050): `percolator-panels <panel>`. Ships next to percolatord.
         .executable(name: "percolator-panels", targets: ["percolator-panels"]),
+        // What a browser starts for the issue extension (#1709, ADR 0076). Ships next to percolatord.
+        .executable(name: "percolator-issue-link", targets: ["percolator-issue-link"]),
         // The iOS UI-test lane's fixture server on the Mac (#431). Test tooling: never shipped.
         .executable(name: "percolator-ui-harness", targets: ["percolator-ui-harness"]),
     ],
@@ -108,6 +110,12 @@ let package = Package(
         .executableTarget(
             name: "percolator-mcp",
             dependencies: ["PercolatorMCPKit"],
+            plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
+        ),
+        // The issue extension's native messaging host: its logic is PercolatorClient's `IssueLinkHelper`.
+        .executableTarget(
+            name: "percolator-issue-link",
+            dependencies: [.product(name: "PercolatorClient", package: "PercolatorClient")],
             plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
         ),
         // percolator-ui-harness's logic (#431; notes: apps/ios/AGENTS.md). A daemon client like percolator-mcp: Protocol

@@ -1,0 +1,2 @@
+NEW mac: An extension for Helium, Chrome, Brave, Edge, Vivaldi and Arc shows an issue's session in its GitHub page, or opens Percolator to start one. Turn it on in Settings > General. (#1709)
+INTERNAL ios: The shared client knows links to an issue's session; iPhone and iPad don't use them yet. (#1709)

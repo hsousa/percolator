@@ -3,23 +3,25 @@
 // of this and learn what it says. Everything from outside is set as text, never as HTML.
 //
 // site        { issue() -> key | null, ready(), section() -> { before } | null, icons() -> [element] }
-// connection  { ask(key | null), act({ action: 'show' | 'start', issue, x, y, key }) }
+// connection  { ask(key | null), act({ action: 'show' | 'start' | 'open', issue, x, y, key }) }
 //   ask: the address names another issue. act: a click at fractions of the view, `key` when a key made it. The
 //   receiver decides whether a person clicked; this script can't know.
 // Returns { update(state | null), stop() }.
-// state       { issue, session?: { name, status, detail?, outcome?, more?, own? } }: null draws nothing, no session offers Start
-//   Session. `own`: the tab belongs to that session, so there is nothing to show.
+// state       { issue, session?: { name, status, detail?, outcome?, more?, own? }, closed?, notice? }: null draws nothing, no
+//   session offers Start Session. `own`: the tab belongs to that session, so there is nothing to show. Only extensions have
+//   the last two (ADR 0076): `closed`: the app isn't running, so whether there is a session is unknown; `notice`: a line.
 globalThis.percolatorSection = (site, connection) => {
   const LIMIT = 10; // redraws the page may force in WINDOW ms before the script gives up
   const WINDOW = 2000;
   // Percolator's logo as in the menu bar (resources/brand/menubar): its outline and three dots, y and radius.
   const LOGO = 'M569,322C536.989,322 511,296.011 511,264C511,231.989 536.989,206 569,206L603,206C793.085,206 875,350.94 875,484C875,563.423 847.473,623.163 801.639,663.867C757.722,702.869 695.004,725 617,725L507,725C502.005,725 497.729,724.499 494.849,726.771C489.197,731.231 491,740.003 491,750L491,800C491,832.011 465.011,858 433,858C400.989,858 375,832.011 375,800L375,750C375,707.642 386.948,674.629 406.702,651.414C428.605,625.672 460.936,609 507,609L617,609C662.011,609 699.27,599.638 724.611,577.133C748.036,556.33 759,524.592 759,484C759,407.058 712.917,322 603,322L569,322Z';
   const DOTS = [[264, 33], [380, 39], [520, 55]];
-  const text = { title: 'Percolator', show: 'Show Session', start: 'Start Session' };
+  const text = { title: 'Percolator', show: 'Show Session', start: 'Start Session', open: 'Open in Percolator' };
   const sectionStyle = `:host{all:initial;display:block}
     .s{font:12px/1.5 system-ui;color:var(--fgColor-default,CanvasText);padding:0 0 16px;margin:0 8px 16px;border-bottom:1px solid var(--borderColor-muted,GrayText)}
     .h{font-weight:600;color:var(--fgColor-muted,GrayText);margin:0 0 8px}
     .n,.d{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.n{font-weight:600}.d{color:var(--fgColor-muted,GrayText)}
+    .w{margin-top:8px;color:var(--fgColor-muted,GrayText)}
     button{font:500 12px/20px system-ui;margin-top:8px;padding:3px 12px;width:100%;box-sizing:border-box;border-radius:6px;cursor:pointer;color:var(--button-default-fgColor-rest,ButtonText);background:var(--button-default-bgColor-rest,ButtonFace);border:1px solid var(--button-default-borderColor-rest,GrayText)}
     button:hover{background:var(--button-default-bgColor-hover,ButtonFace)}button:focus-visible{outline:2px solid var(--focus-outlineColor,Highlight)}`;
   const iconStyle = `:host{all:initial;display:block;flex:none}
@@ -51,15 +53,18 @@ globalThis.percolatorSection = (site, connection) => {
     return { host: made, root: made.attachShadow({ mode: 'closed' }) };
   };
 
+  const action = () => (state.closed ? 'open' : state.session ? 'show' : 'start');
+
   const button = (label) => {
     const made = element('button', '', label);
-    const { issue, session } = state;
+    const { issue } = state;
+    const does = action();
     made.addEventListener('click', (event) => {
       if (!event.isTrusted || stopped) return;
       // The point as shown: a pinched page is scaled and moved inside the view. innerWidth, as a scrollbar is in the view too.
       const view = visualViewport;
       connection.act({
-        action: session ? 'show' : 'start', issue, key: event.detail === 0,
+        action: does, issue, key: event.detail === 0,
         x: ((event.clientX - view.offsetLeft) * view.scale) / innerWidth, y: ((event.clientY - view.offsetTop) * view.scale) / innerHeight,
       });
     });
@@ -76,7 +81,8 @@ globalThis.percolatorSection = (site, connection) => {
       if (session.outcome) box.append(element('div', 'd', session.outcome));
       if (session.more) box.append(element('div', 'd', session.more));
     }
-    if (!session || !session.own) box.append(button(session ? text.show : text.start));
+    if (!session || !session.own) box.append(button(text[action()]));
+    if (state.notice) box.append(element('div', 'w', state.notice));
     written = JSON.stringify(state);
     section.root.replaceChildren(element('style', '', sectionStyle), box);
   };
@@ -97,7 +103,7 @@ globalThis.percolatorSection = (site, connection) => {
     svg.append(drop);
     control.append(svg);
     if (session) control.append(element('i'));
-    control.title = session ? `${text.show}: ${session.name}` : text.start;
+    control.title = session ? `${text.show}: ${session.name}` : text[action()];
     control.setAttribute('aria-label', control.title);
     made.root.append(element('style', '', iconStyle), control);
     return made.host;

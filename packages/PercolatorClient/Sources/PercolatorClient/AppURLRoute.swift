@@ -1,14 +1,18 @@
 import Foundation
 import PercolatorProtocol
 
-/// What a URL opened with the app asks for (#110): a session of this device's local host
-/// (`<scheme>://session?id=<host:local>`, the Mac menu bar helper's rows), a job window of its build queue
+/// What a URL opened with the app asks for (#110): a session of any host this device knows
+/// (`<scheme>://session?id=<host:local>`, the Mac menu bar helper's rows and the issue extensions, #1709), an issue's session
+/// or New Session on it (`<scheme>://issue?url=<address>`, #1709), a job window of its build queue
 /// (`<scheme>://slot-job?id=<pool>:<seq>`, #707), the project of a git remote (`<scheme>://open?remote=<remote>`, #1411),
 /// or anything else, which goes to Add Host (it
 /// shows a pairing link, or why the link can't be used). Pure. `scheme` is the app's own (`PairingLink.debugScheme` or
 /// `.releaseScheme`, chosen by the app's configuration).
 public enum AppURLRoute: Equatable, Sendable {
+    /// Which host has it: `HostsStore.target(of:isSettled:)`.
     case session(SessionID)
+    /// A GitHub issue: its session, else New Session filled in, which the person still has to send.
+    case issue(WorkItem)
     /// This Mac's xcslot job `<pool>:<seq>` (`<scheme>://slot-job?id=<pool>:<seq>`, the helper's queue rows, #707).
     case slotJob(String)
     /// A local session and one of its simulator tabs, by device (`<scheme>://session?id=…&simulator=<udid>`, the
@@ -32,6 +36,15 @@ public enum AppURLRoute: Equatable, Sendable {
         components.host = "session"
         components.queryItems = [URLQueryItem(name: "id", value: id.description)]
         // Every part is set and plain: a URL always results.
+        return components.url!
+    }
+
+    public static func issueURL(_ item: WorkItem, scheme: String) -> URL {
+        var components = URLComponents()
+        components.scheme = scheme
+        components.host = "issue"
+        components.queryItems = [URLQueryItem(name: "url", value: item.url)]
+        // Every part is set; the value is percent-encoded: a URL always results.
         return components.url!
     }
 
@@ -68,7 +81,7 @@ public enum AppURLRoute: Equatable, Sendable {
         return components.url!
     }
 
-    /// `localHost` is the local daemon's host id once known; another host's session is ignored. Before the daemon
+    /// `localHost` is the local daemon's host id once known; another host's simulator is ignored. Before the daemon
     /// answered (nil) the id is taken as given (`PendingRoutes.takeSelection` resolves it against known hosts).
     public static func parse(_ url: URL, localHost: HostID?, scheme: String) -> AppURLRoute {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return .addHost(url.absoluteString) }
@@ -82,6 +95,11 @@ public enum AppURLRoute: Equatable, Sendable {
                   items[0].name == "simulator", let udid = items[0].value, UUID(uuidString: udid) != nil else { return .ignored }
             return .queueSimulator(udid)
         }
+        if components.host?.lowercased() == "issue" {
+            guard components.scheme?.lowercased() == scheme, let items = components.queryItems, items.count == 1, items[0].name == "url",
+                  let item = items[0].value.flatMap({ WorkItemRecognizer.item(for: $0) }), item.tracker == .github else { return .ignored }
+            return .issue(item)
+        }
         if components.host?.lowercased() == "open" {
             guard components.scheme?.lowercased() == scheme, let items = components.queryItems, items.count == 1,
                   items[0].name == "remote", let value = items[0].value, let key = RemoteKey(parsing: value) else { return .ignored }
@@ -91,8 +109,8 @@ public enum AppURLRoute: Equatable, Sendable {
         guard components.scheme?.lowercased() == scheme, let items = components.queryItems, (1...2).contains(items.count),
               items[0].name == "id", let value = items[0].value, isPlainID(value),
               let id = SessionID(string: value) else { return .ignored }
-        if let localHost, id.host != localHost { return .ignored }
         guard items.count == 2 else { return .session(id) }
+        if let localHost, id.host != localHost { return .ignored }
         guard items[1].name == "simulator", let udid = items[1].value, UUID(uuidString: udid) != nil else { return .ignored }
         return .simulator(id, udid: udid)
     }

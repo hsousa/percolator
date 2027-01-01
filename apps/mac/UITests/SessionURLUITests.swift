@@ -1,3 +1,4 @@
+import PercolatorClient
 import PercolatorProtocol
 import XCTest
 
@@ -22,6 +23,19 @@ final class SessionURLUITests: PercolatorUITestCase {
         XCTAssertFalse(element("add-host-link").exists, "a session link never opens Add Host")
         let windows = app.windows.matching(NSPredicate(format: "identifier BEGINSWITH 'main'")).count
         XCTAssertLessThanOrEqual(windows, 1, "a link opened another main window")
+    }
+
+    /// An issue's link (#1709, the browsers' extension) opens New Session filled in, unsent.
+    func testAnIssuesLinkOpensNewSession() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"], remotes: ["origin": "git@github.com:acme/demo.git"])
+        launchApp()
+        XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
+        try await openLink(AppURLRoute.issueURL(
+            XCTUnwrap(WorkItemRecognizer.item(for: "https://github.com/acme/demo/issues/42")), scheme: PairingLink.debugScheme))
+        XCTAssertTrue(newSessionField().waitForExistence(timeout: 15), "New Session didn't open")
+        XCTAssertEqual(element("palette-new-session-project").label, "demo")
+        let sessions = try await daemon.sessions()
+        XCTAssertFalse(sessions.contains { $0.workItem != nil }, "a link started a session")
     }
 
     private func sessionURL(_ id: String) throws -> URL {

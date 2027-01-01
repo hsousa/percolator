@@ -571,6 +571,7 @@ private struct SceneSideEffects: View {
                 consumeAddHostRequest()
                 consumePendingInvitation()
                 consumePendingRemote()
+                consumePendingLink()
                 consumeQueueSimulator()
                 consumeProviderLoss()
             }
@@ -582,10 +583,12 @@ private struct SceneSideEffects: View {
             .onChange(of: app.addHostRequest, initial: true) { consumeAddHostRequest() }
             .onChange(of: app.pendingInvitation, initial: true) { consumePendingInvitation() }
             .onChange(of: app.pendingRemote, initial: true) { consumePendingRemote() }
+            .onChange(of: app.pendingLinkTarget, initial: true) { consumePendingLink() }
             .onChange(of: app.routes.queueSimulator, initial: true) { consumeQueueSimulator() }
             .onChange(of: scene.hasOtherPresentation) {
                 consumePendingInvitation()
                 consumePendingRemote()
+                consumePendingLink()
                 consumeQueueSimulator()
                 consumeProviderLoss()
             }
@@ -596,8 +599,9 @@ private struct SceneSideEffects: View {
                 var window: NSWindow?
                 if request.issue != nil {
                     // An issue's title took a moment (#1617): this window's palette, whichever is key by now, and never in
-                    // place of one the person opened since.
-                    window = scene.regionFocus?.window
+                    // place of one the person opened since. A window without a session has no regions: a link to an issue
+                    // came to the active one.
+                    window = scene.regionFocus?.window ?? PaletteLauncher.paletteParent(nil)
                     guard let window, PalettePresenter.shared.model(over: window) == nil else { return }
                 }
                 PaletteLauncher.openNewSession(request, app: app, scene: scene, window: window) { openSettings() }
@@ -729,6 +733,19 @@ private struct SceneSideEffects: View {
     private func consumePendingRemote() {
         guard appearsActive, !scene.hasOtherPresentation, app.pendingRemote?.ready == true, let key = app.takePendingRemote() else { return }
         PaletteLauncher.openRemote(key, app: app, scene: scene, window: nil)
+    }
+
+    /// A session or issue link (#1709): the active window with no sheet up, once the link's host is known.
+    private func consumePendingLink() {
+        guard appearsActive, !scene.hasOtherPresentation, let target = app.takePendingLinkTarget() else { return }
+        switch target {
+        case .show(let target): scene.show(target)
+        case .start(let item):
+            // Asked for in the browser just now: it takes the place of a palette left open. That one's draft is kept.
+            if let window = scene.regionFocus?.window ?? PaletteLauncher.paletteParent(nil) { PalettePresenter.shared.close(over: window) }
+            WorkItemActions.start(item, fromLinkIn: scene, app: app)
+        case .nothing: break
+        }
     }
 
     /// A high-CPU notification's simulator (#1573): the active window with no sheet up shows it in This Mac's queue.

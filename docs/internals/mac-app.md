@@ -81,6 +81,16 @@ How parts of `apps/mac` work, per feature. Read on demand; rules for every chang
 - Link menu: the app's rows (`BrowserLinkMenuItem`) go right after the page menu's item with `copy`, outside its indices: choosing one answers `-1` (the page's menu is dismissed), then runs. The inspector's surface sets no `linkItems`.
 - UI test (`IssueSessionUITests`): `TestDaemon(browserOffline: true)` points the browser host's proxy at a dead port; the failed page keeps its address.
 
+## Issue extension for other browsers (#1709, ADR 0076)
+- Parts: `helpers/chromium-extension` (`background.js` = the one helper connection, `content.js` = the section's connection) + `helpers/issue-section/*.js`, assembled by `scripts/chromium-extension.sh` into `Contents/Resources/browser-extension`; `Contents/Helpers/percolator-issue-link` (Core package target, logic Client `IssueLinkHelper`/`IssueLinkRelay`); app side Client `IssueLink/` (`IssueExtensions` = switches, `IssueLinkService` = answers, `IssueLinkListener` = `<home>/issue-link.sock`).
+- Flow: page → extension (native messaging: 4-byte length + JSON, 64 KB) → helper → app. Requests `{hello}` and `{id,url}` only; answers `{id,state,link}`. `welcome` follows an accepted hello: a helper refused without it (updated app), or told `welcome: false` (browser switched off), ends; one that had it retries every 2 s and says `closed` meanwhile.
+- Checks: helper: argv origin = our extension ID, parent's program on disk (deleted: the one at the path it was started from) satisfies a `ChromiumBrowser` requirement. App: peer's audit token satisfies the designated requirement of its own helper file.
+- Registration `<Application Support>/<browser>/NativeMessagingHosts/<hostName>.json`, rewritten at launch for browsers that are on (the app moved). On-set: `UserDefaults` `issue-extension-browsers`; last hello `issue-extensions-seen`.
+- Without a session the page is answered only once `linksSettled`: right after launch its host may not have answered.
+- Version: `version_name` = `<version> (<hash of the files>)`; another than the shipped one = notice in the page and in Settings.
+- Under `-UITesting` and hosted tests `<home>/browsers` stands in for Application Support (a browser is installed when its folder is there).
+- By hand: load the Debug extension in a real browser, click both buttons, quit the app (Open in Percolator), rebuild with a changed script (update notice).
+
 ## Palette forms (#867, #917)
 
 - `PaletteForm`: `validate`/`submit` take `PaletteFormValues` (typed values by field id + `placeholders`); `validate` re-runs on every edit (inline problem per field, `canSubmit` gates ↵ and the button), `submit` returns the refusal text. A field is `.text` or `.choice` (segments, ids `palette-form-choice-<field>-<option>`, never focused) and may be `shownWhen` another field's value (`visibleFormFields`; ⇥ skips hidden and choice fields). `suggest` (optional) runs debounced on the model's clock after each edit, cancelled by the next edit/back/close; every edit clears `formPlaceholders` first, so a stale placeholder is never read or sent.
@@ -94,7 +104,7 @@ How parts of `apps/mac` work, per feature. Read on demand; rules for every chang
 - Unit-test hosting: `LaunchOptions.isUnitTesting` never registers/connects, opens/restores no window (`opensWindows`). A test window ordered in, or sent unhandled keys, is a `Tests/Support/TestWindow` (off-screen, unhandled keys/commands end there, not `NSBeep`; ordering pinned by `TestWindowGuardTests`).
 
 ## Launch
-- Scheme = `AppURLRoute+Scheme` (Shared). Session link `<scheme>://session?id=<host:local>` only for This Mac's host. Invitation routes wait 60 s.
+- Scheme = `AppURLRoute+Scheme` (Shared). Session link `<scheme>://session?id=<host:local>`: one This Mac has at once; any other waits in `PendingRoutes.link` for `HostsStore.linksSettled` (no first attempt open, This Mac connected; at most 10 s) and a window (30 s), then is taken as This Mac's if its host id says so. Issue link `<scheme>://issue?url=<GitHub issue>` (#1709) the same way: its session, else `WorkItemActions.start(_:fromLinkIn:)` on `HostsStore.startHost` (the window's host if it has the repository's project, else the first that does, else the window's). Invitation routes wait 60 s.
 - `-UITesting`: hosts in `<home>/hosts.json` + in-memory secrets, no notifications/Sparkle/external opens (`AccountLoginFlow.opensInBrowser`), replace requests -> `<home>/ui-test-replace-requested`.
 
 ## Gotchas (macOS 27)

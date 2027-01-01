@@ -23,8 +23,8 @@ import PercolatorProtocol
 
     static let elsewhere = session("tab", on: nil)
 
-    private func section(_ sessions: [Session], in tab: Session = elsewhere) -> BrowserIssueSection {
-        BrowserIssueSection(Self.issue, in: tab, among: sessions + [tab])
+    private func section(_ sessions: [Session], in tab: Session = elsewhere) -> IssueSection {
+        IssueSection(Self.issue, in: tab, among: sessions + [tab])
     }
 
     @Test func anIssueWithoutASessionOffersOne() {
@@ -83,6 +83,6 @@ import PercolatorProtocol
         let made = section([session])
         #expect(made.json.utf8.count <= 4096)
         let name = try #require(made.session?.name)
-        #expect(name.hasSuffix("…") && name.utf8.count <= BrowserIssueSection.maxText + 3 && !name.contains("\n"))
+        #expect(name.hasSuffix("…") && name.utf8.count <= IssueSection.maxText + 3 && !name.contains("\n"))
     }
 }

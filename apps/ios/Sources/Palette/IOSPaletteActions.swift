@@ -332,18 +332,17 @@ import UIKit
         guard let connection = shell.connection(host), case .connected = connection.store.connection else { return nil }
         shell.showHost(host)
         let store = connection.store, shell = shell
+        // The group's space, else the one the scene shows (#1582), until the person picks another (#1725).
+        let placement = ProjectPlacement(store: store) { shell.scene.spaceForNewProject(in: group, layout: store.sidebar) }
         let draft = AddProjectDraft(
-            hostName: connection.name, isLocal: false,
-            browse: { path in try await store.browseHost(path: path) },
-            // The group's space, else the one the scene shows (#1582).
-            add: { path in
-                try await store.addProject(path: path, space: shell.scene.spaceForNewProject(in: group, layout: store.sidebar))
-            },
+            hostName: connection.name, isLocal: false, placement: placement,
+            browse: { path, space in try await store.browseHost(path: path, space: space) },
+            add: { path, space in try await store.addProject(path: path, space: space) },
             existing: { id in store.projects.first { $0.id == id } })
         draft.onAdded = { project in
             if shell.shownHost?.ref == host { shell.scene.selectedProject = project.id }
             shell.closePalette()
-            guard let group else { return }
+            guard let group = ClientSceneState.groupForNewProject(group, space: placement.space, layout: store.sidebar) else { return }
             let ops = MoveToGroupMenu.opsAdding(project.id, to: group, in: store.sidebar)
             guard !ops.isEmpty else { return }
             if shell.shownHost?.ref == host { shell.scene.setGroup(group, collapsed: false) }

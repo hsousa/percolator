@@ -3,6 +3,7 @@ title: Getting started
 description: Install Percolator, add a project, and start your first agent session.
 covers:
   - packages/PercolatorUI/Sources/PercolatorUI/Palette/NewSession/*
+  - packages/PercolatorUI/Sources/PercolatorUI/Palette/AddProject/*
   - packages/PercolatorUI/Sources/PercolatorUI/Commands/AppCommandRegistry+BuiltIn.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Palette/Plugins/OpenPalettePlugin.swift
   - packages/PercolatorProtocol/Sources/PercolatorProtocol/OpeningRegion.swift
@@ -38,7 +39,9 @@ Because the daemon runs on its own, your agents keep working when you close the 
 A project is a folder, usually a git repository.
 
 1. Choose Project… from the sidebar's `+` menu, or press `⌘K` and choose Add Project….
-2. Pick the folder.
+2. Pick the folder. The list opens beside the project you used last.
+3. With two or more [spaces](/percolator/docs/guides/sessions-and-worktrees/), the bottom of the step shows the space the project goes in. Click or tap it to choose another.
+4. Click or tap Add.
 
 The project appears in the sidebar. A new project has no sessions yet.
 

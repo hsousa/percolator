@@ -401,6 +401,52 @@ import PercolatorProtocol
         #expect(directory.path == f.repo.deletingLastPathComponent().path)
     }
 
+    /// #1725: a project of the chosen space beats one used later in another; a space without projects, and one that is
+    /// gone, open beside the one used last anywhere.
+    @Test func hostBrowseWithoutAPathOpensBesideTheSpacesRecentProject() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let spaces = (work: SpaceID(host: ManagerFixture.host, local: "work"), empty: SpaceID(host: ManagerFixture.host, local: "empty"))
+        _ = try await f.manager.applySidebar(SidebarApplyParams(ops: [
+            // First, so the repo below (added to no space in particular) is in none of the others.
+            .createSpace(SpaceID(host: ManagerFixture.host, local: "main"), name: "Main", icon: .letter, color: .blue, index: 0),
+            .createSpace(spaces.work, name: "Work", icon: .letter, color: .blue, index: 1),
+            .createSpace(spaces.empty, name: "Empty", icon: .letter, color: .blue, index: 2),
+        ]))
+        let work = f.temp.url.appending(path: "work/app")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        _ = try await f.manager.addProject(path: work.path, space: spaces.work)
+        _ = try await f.rootSession()
+        func opened(_ space: SpaceID?) async -> String? {
+            guard case let .hostDirectory(directory) = await handler(f).handle(.hostBrowse(HostBrowseParams(space: space))) else { return nil }
+            return directory.path
+        }
+        let workFolder = work.deletingLastPathComponent().canonicalized.path
+        let own = await opened(spaces.work)
+        #expect(own == workFolder)
+        let any = await opened(nil)
+        #expect(await opened(spaces.empty) == any)
+        #expect(await opened(SpaceID(host: ManagerFixture.host, local: "gone")) == any)
+    }
+
+    @Test func hostCheckDestinationAnswersAndCreatesNothing() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let parent = f.temp.url.appending(path: "later")
+        let response = await handler(f).handle(.hostCheckDestination(HostDestinationParams(parent: parent.path, name: "app")))
+        guard case let .hostDestination(destination) = response else {
+            Issue.record("unexpected \(response)")
+            return
+        }
+        #expect(destination.state == .newFolder && destination.createsParent)
+        #expect(!FileManager.default.fileExists(atPath: parent.path))
+        guard case let .failure(error) = await handler(f).handle(.hostCheckDestination(HostDestinationParams(parent: "later"))) else {
+            Issue.record("a relative path was taken")
+            return
+        }
+        #expect(error.code == .invalidRequest)
+    }
+
     @Test func filesListAndReadAreRoutedToTheFileService() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

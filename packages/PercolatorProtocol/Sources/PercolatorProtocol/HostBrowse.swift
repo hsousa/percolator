@@ -2,13 +2,85 @@ import Foundation
 
 /// `host.browse`: one folder on the host, for Add Project. Folders only, hidden (dot) names skipped. Added in 42 (#208).
 public struct HostBrowseParams: Codable, Hashable, Sendable {
-    /// Absolute path (a leading `~` is the host's home). Nil: the parent folder of the most recently added project,
-    /// else home.
+    /// Absolute path (a leading `~` is the host's home). Nil: the parent folder of the project used last in `space`, else
+    /// of the one used last in any space, else home.
     public var path: String?
+    /// The space a project is being added to; only read without a `path`. Malformed reads nil. Added in 269 (#1725); an
+    /// older daemon ignores it.
+    public var space: SpaceID?
 
-    public init(path: String? = nil) {
+    public init(path: String? = nil, space: SpaceID? = nil) {
         self.path = path
+        self.space = space
     }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        path = try container.decodeIfPresent(String.self, forKey: .path)
+        space = try? container.decodeIfPresent(SpaceID.self, forKey: .space)
+    }
+}
+
+/// `host.checkDestination`: whether a cloned or new project can go at `name` in `parent`. Reads only: nothing is created.
+/// Added in 269 (#1725).
+public struct HostDestinationParams: Codable, Hashable, Sendable {
+    /// Absolute path (a leading `~` is the host's home); it may not exist yet.
+    public var parent: String
+    /// The project's folder name. Nil (not known yet): only whether a folder can be made in `parent`.
+    public var name: String?
+    /// The folder the person opened, or `parent` itself once they confirm. Outside it the daemon doesn't look into a folder
+    /// macOS guards, which could prompt on the host's screen: it answers `unchecked`.
+    public var opened: String?
+
+    public init(parent: String, name: String? = nil, opened: String? = nil) {
+        self.parent = parent
+        self.name = name
+        self.opened = opened
+    }
+}
+
+/// `host.checkDestination`'s answer. Added in 269 (#1725).
+public struct HostDestination: Codable, Hashable, Sendable {
+    public enum State: String, Codable, Hashable, Sendable {
+        /// Nothing is there: the folder is created once the person confirms.
+        case newFolder
+        /// An empty folder is there and is used.
+        case emptyFolder
+        case notEmpty
+        /// A file is there, or where one of the parent folders would be.
+        case notAFolder
+        case notWritable
+        case invalidName
+        /// macOS guards the folder and the person hasn't opened it: asked again, as `opened`, once they confirm.
+        case unchecked
+        /// A state this version doesn't know: refused.
+        case unknown
+
+        public init(from decoder: any Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+        }
+    }
+
+    /// Where the project would go (`parent` itself without a name), symlinks resolved as far as it exists.
+    public var path: String
+    /// The parent folder, resolved the same way.
+    public var parent: String
+    /// The host's home, to shorten `path` with.
+    public var home: String
+    public var state: State
+    /// `parent` doesn't exist yet and is created along with the project's folder.
+    public var createsParent: Bool
+
+    public init(path: String, parent: String, home: String, state: State, createsParent: Bool = false) {
+        self.path = path
+        self.parent = parent
+        self.home = home
+        self.state = state
+        self.createsParent = createsParent
+    }
+
+    /// A project can go there.
+    public var isAvailable: Bool { state == .newFolder || state == .emptyFolder }
 }
 
 /// A folder in a `HostDirectory`. Added in 42 (#208).

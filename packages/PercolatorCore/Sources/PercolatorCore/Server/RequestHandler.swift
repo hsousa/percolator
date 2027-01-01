@@ -237,8 +237,8 @@ public struct RequestHandler: RequestHandling {
                 return .diskUsage(try await manager.diskUsage(params))
             case .diskReclaim(let params):
                 return .diskReclaim(try await manager.diskReclaim(params))
-            case .hostBrowse(let params):
-                return .hostDirectory(try await browseHost(params))
+            case .hostBrowse, .hostCheckDestination:
+                return try await handleHostFolders(request)
             case .sessionCreate(let params):
                 return .sessionCreated(try await manager.createSession(params))
             case .sessionFork(let params):
@@ -1228,10 +1228,20 @@ public struct RequestHandler: RequestHandling {
         return ImportProjectIconResult(path: path)
     }
 
+    /// The host's folders for Add Project (#208, #1725).
+    private func handleHostFolders(_ request: Request) async throws -> Response {
+        switch request {
+        case .hostBrowse(let params): .hostDirectory(try await browseHost(params))
+        case .hostCheckDestination(let params): .hostDestination(try await checkDestination(params))
+        default: .failure(ProtocolError(code: .invalidRequest, message: "Not a folder request"))
+        }
+    }
+
     /// `host.browse` within its deadline; a privacy denial or timeout on a protected location says macOS needs permission.
     private func browseHost(_ params: HostBrowseParams) async throws -> HostDirectory {
         let snapshot = await store.snapshot
-        let recent = HostBrowser.recentProjectPath(projects: snapshot.projects, sessions: snapshot.sessions)
+        let recent = HostBrowser.recentProjectPath(
+            projects: snapshot.projects, sessions: snapshot.sessions, space: params.space, layout: snapshot.sidebar)
         let browser = HostBrowser(home: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))
         let projects = snapshot.projects
         do {
@@ -1240,6 +1250,18 @@ public struct RequestHandler: RequestHandling {
             }
         } catch {
             throw browser.explaining(error, path: params.path, recentProjectPath: recent)
+        }
+    }
+
+    /// `host.checkDestination` within `host.browse`'s deadline and with its privacy wording.
+    private func checkDestination(_ params: HostDestinationParams) async throws -> HostDestination {
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        do {
+            return try await Deadline.run(seconds: HostBrowser.timeoutSeconds, timeoutMessage: HostBrowser.timeoutMessage) {
+                try ProjectDestination(home: home).check(parent: params.parent, name: params.name, opened: params.opened)
+            }
+        } catch {
+            throw HostBrowser(home: home).explaining(error, path: params.parent, recentProjectPath: nil)
         }
     }
 

@@ -278,7 +278,7 @@ With two or more spaces, a row of icons appears under the host's name on the Mac
 - **Switch.** Click an icon to show that space. The session or project you last had open there comes back.
 - **Switch without the icons.** On the Mac, press Control-1 to Control-9 for a space by its position. Swipe sideways with two fingers over the sidebar to go to the space beside it: the list follows your fingers, and goes back if you let go early. A mouse's back and forward buttons do the same there. You can also type a space's name in the command palette (Command-K).
 - **See what needs you.** An orange number counts the space's sessions waiting for you. A blue dot means a session has something you haven't read.
-- **Move projects.** Drag a project or a group onto an icon, or choose Move to Space in its menu. A group takes its projects along. The command palette has Move Project to Space… for the project you are in. New projects and groups go to the space you are in.
+- **Move projects.** Drag a project or a group onto an icon, or choose Move to Space in its menu. A group takes its projects along. The command palette has Move Project to Space… for the project you are in. New groups go to the space you are in, and so do new projects unless you choose another space at the bottom of Add Project.
 - **Reorder.** Drag an icon along the row.
 - **Find anything.** The command palette searches every space and names the space in its results. Opening a session from there, a notification or a link shows its space.
 - **Edit or remove.** Right-click an icon and choose Edit Space… or Remove Space….
@@ -293,6 +293,7 @@ With two or more spaces, a row of chips appears above the sessions list. The cur
 
 - **Switch.** Tap a chip, or swipe the list sideways to go to the space beside it: the list follows your finger, and goes back if you let go early. When the list is beside the session, the session or project you last had open there comes back. When the list fills the screen, it stays open.
 - **Move projects.** Touch and hold a project or a group and choose Move to Space.
+- **Choose where a new project goes.** Add Project uses the space you are in. Tap the space at the bottom to choose another.
 - **Edit, reorder or remove.** Touch and hold a chip and choose Edit Space…, Move Left, Move Right or Remove Space….
 
 The search field above the list searches the current space. Opening a session from a notification or a link switches to its space. The command palette searches every space, switches to a space by name and moves projects between spaces.

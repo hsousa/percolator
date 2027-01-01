@@ -20,6 +20,32 @@ import Testing
         #expect(envelope == .request(id: 1, .hostBrowse(HostBrowseParams())))
     }
 
+    @Test func theSpaceIsOnTheWireAndAMalformedOneReadsNil() throws {
+        let params = HostBrowseParams(space: SpaceID(host: Self.host, local: "work"))
+        let data = try PercolatorJSON.encoder().encode(Envelope.request(id: 1, .hostBrowse(params)))
+        #expect(String(decoding: data, as: UTF8.self) == #"{"id":1,"method":"host.browse","params":{"space":"mac:work"},"type":"req"}"#)
+        let malformed = try PercolatorJSON.decoder().decode(HostBrowseParams.self, from: Data(#"{"path":"/x","space":7}"#.utf8))
+        #expect(malformed == HostBrowseParams(path: "/x"))
+    }
+
+    @Test func checkDestinationGoldens() throws {
+        let request = Envelope.request(id: 2, .hostCheckDestination(HostDestinationParams(parent: "~/Code", name: "app", opened: "/h")))
+        let requestJSON = #"{"id":2,"method":"host.checkDestination","params":{"name":"app","opened":"/h","parent":"~/Code"},"type":"req"}"#
+        #expect(String(decoding: try PercolatorJSON.encoder().encode(request), as: UTF8.self) == requestJSON)
+        #expect(try PercolatorJSON.decoder().decode(Envelope.self, from: Data(requestJSON.utf8)) == request)
+        let answer = Envelope.response(id: 2, .hostDestination(HostDestination(
+            path: "/h/Code/app", parent: "/h/Code", home: "/h", state: .newFolder, createsParent: true)))
+        #expect(try PercolatorJSON.decoder().decode(Envelope.self, from: PercolatorJSON.encoder().encode(answer)) == answer)
+        #expect(ProtocolFeature.all.first { $0.method == "host.checkDestination" }?.since == 269)
+    }
+
+    @Test func anUnknownDestinationStateIsRefused() throws {
+        let json = #"{"path":"/a/b","parent":"/a","home":"/h","state":"later","createsParent":false}"#
+        let destination = try PercolatorJSON.decoder().decode(HostDestination.self, from: Data(json.utf8))
+        #expect(destination.state == .unknown)
+        #expect(!destination.isAvailable)
+    }
+
     @Test func hostDirectoryRoundTrips() throws {
         let directory = HostDirectory(
             path: "/Users/me/Code", home: "/Users/me", parent: "/Users/me", projectID: ProjectID(host: Self.host, local: "code"),

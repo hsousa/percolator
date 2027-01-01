@@ -1,0 +1,1 @@
+INTERNAL: Add Project lets you choose the space a project goes in, and opens beside its latest project. (#1725)

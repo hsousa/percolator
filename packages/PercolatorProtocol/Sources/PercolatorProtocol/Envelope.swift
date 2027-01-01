@@ -7,6 +7,8 @@ public enum Request: Sendable, Equatable {
     case projectAdd(ProjectAddParams)
     /// Added in 42 (#208). Result: .hostDirectory.
     case hostBrowse(HostBrowseParams)
+    /// Person only. Added in 269 (#1725). Result: .hostDestination.
+    case hostCheckDestination(HostDestinationParams)
     case projectTrust(ProjectTrustTarget)
     case projectSetTrust(SetTrustParams)
     /// One Claude project file a trust review lists, now and as approved. Result: .trustFile. Added in 115 (#744).
@@ -458,6 +460,7 @@ public enum Request: Sendable, Equatable {
         case .hello: "hello"
         case .projectAdd: "project.add"
         case .hostBrowse: "host.browse"
+        case .hostCheckDestination: "host.checkDestination"
         case .projectTrust: "project.trust"
         case .projectSetTrust: "project.setTrust"
         case .projectTrustFile: "project.trustFile"
@@ -717,6 +720,7 @@ public enum Request: Sendable, Equatable {
         case .hello(let params): try container.encode(params, forKey: key)
         case .projectAdd(let params): try container.encode(params, forKey: key)
         case .hostBrowse(let params): try container.encode(params, forKey: key)
+        case .hostCheckDestination(let params): try container.encode(params, forKey: key)
         case .projectTrust(let params): try container.encode(params, forKey: key)
         case .projectSetTrust(let params): try container.encode(params, forKey: key)
         case .projectTrustFile(let params): try container.encode(params, forKey: key)
@@ -947,6 +951,7 @@ public enum Request: Sendable, Equatable {
         case "hello": .hello(try container.decode(Hello.self, forKey: key))
         case "project.add": .projectAdd(try container.decode(ProjectAddParams.self, forKey: key))
         case "host.browse": .hostBrowse(try container.decodeIfPresent(HostBrowseParams.self, forKey: key) ?? HostBrowseParams())
+        case "host.checkDestination": .hostCheckDestination(try container.decode(HostDestinationParams.self, forKey: key))
         case "project.trust": .projectTrust(try container.decode(ProjectTrustTarget.self, forKey: key))
         case "project.setTrust": .projectSetTrust(try container.decode(SetTrustParams.self, forKey: key))
         case "project.trustFile": .projectTrustFile(try container.decode(TrustFileParams.self, forKey: key))
@@ -1246,6 +1251,8 @@ public enum Response: Sendable, Equatable {
     case diskReclaim(DiskReclaimResult)
     /// host.browse's answer. Added in 42 (#208).
     case hostDirectory(HostDirectory)
+    /// host.checkDestination's answer. Added in 269 (#1725).
+    case hostDestination(HostDestination)
     /// `link.preview`'s answer. Added in 43 (#228).
     case linkPreview(LinkPreview)
     /// `browser.open`'s answer: the tab opened or reused. Added in 46 (#255).
@@ -1411,6 +1418,7 @@ public enum Response: Sendable, Equatable {
         case .diskUsage(let value): try put("diskUsage", value)
         case .diskReclaim(let value): try put("diskReclaim", value)
         case .hostDirectory(let value): try put("hostDirectory", value)
+        case .hostDestination(let value): try put("hostDestination", value)
         case .linkPreview(let value): try put("linkPreview", value)
         case .browserTab(let value): try put("browserTab", value)
         case .browserNotes(let value): try put("browserNotes", value)
@@ -1520,6 +1528,7 @@ public enum Response: Sendable, Equatable {
         case "diskUsage": .diskUsage(try container.decode(DiskUsage.self, forKey: key))
         case "diskReclaim": .diskReclaim(try container.decode(DiskReclaimResult.self, forKey: key))
         case "hostDirectory": .hostDirectory(try container.decode(HostDirectory.self, forKey: key))
+        case "hostDestination": .hostDestination(try container.decode(HostDestination.self, forKey: key))
         case "linkPreview": .linkPreview(try container.decode(LinkPreview.self, forKey: key))
         case "browserTab": .browserTab(try container.decode(BrowserTabID.self, forKey: key))
         case "browserNotes": .browserNotes(try container.decode(BrowserNotes.self, forKey: key))

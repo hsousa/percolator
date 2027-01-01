@@ -11,7 +11,12 @@ private struct Refusal: Error {}
 @MainActor private final class AddFakes {
     nonisolated static let host = HostID(rawValue: "mac")
     nonisolated static let arbor = ProjectID(host: host, local: "arbor")
+    nonisolated static let main = SpaceID(host: host, local: "main")
+    nonisolated static let work = SpaceID(host: host, local: "work")
     var added: [String] = []
+    /// The space of each add.
+    var addedTo: [SpaceID?] = []
+    var spaces = [SidebarSpace(id: main, name: "Main"), SidebarSpace(id: work, name: "Work")]
     var failure: (any Error)?
     /// Set while an add is parked, so a test can interleave a second Return.
     var parked: CheckedContinuation<Void, Never>?
@@ -24,6 +29,8 @@ private struct Refusal: Error {}
             return HostDirectory(
                 path: "/h/Code/dotfiles", home: "/h", parent: "/h/Code", repository: HostRepository(path: "/h/Code/dotfiles"),
                 entries: [HostEntry(name: "zsh")], places: ["/h"], projectFolders: [])
+        case "/h/Work":
+            return HostDirectory(path: "/h/Work", home: "/h", parent: "/h", entries: [HostEntry(name: "api")], places: ["/h"], projectFolders: [])
         default:
             return HostDirectory(
                 path: "/h/Code", home: "/h", parent: "/h",
@@ -39,11 +46,16 @@ private struct Refusal: Error {}
     func draft() -> AddProjectDraft {
         let draft = AddProjectDraft(
             hostName: "This Mac", isLocal: true,
-            browse: { path in Self.directory(path) },
-            add: { [self] path in
+            placement: ProjectPlacement(spaces: { self.spaces }, suggested: { Self.main }, defaultFolder: { _ in Self.directory(nil) }),
+            browse: { path, space in
+                try Task.checkCancellation()
+                return Self.directory(path ?? (space == Self.work ? "/h/Work" : nil))
+            },
+            add: { [self] path, space in
                 if park { await withCheckedContinuation { parked = $0 } }
                 if let failure { throw failure }
                 added.append(path)
+                addedTo.append(space)
                 return project(path)
             },
             existing: { [self] id in id == Self.arbor ? project("/h/Code/arbor") : nil })
@@ -63,6 +75,15 @@ private struct Refusal: Error {}
         #expect(fakes.added == ["/h/Code/dotfiles"])
         #expect(fakes.shown.map(\.path) == ["/h/Code/dotfiles"])
         #expect(!draft.isAdding)
+    }
+
+    /// The view's task is cancelled when a push makes it disappear for a moment.
+    @Test func itOpensAlthoughTheViewsTaskWasCancelled() async {
+        let draft = AddFakes().draft()
+        let start = Task { await draft.start() }
+        start.cancel()
+        await start.value
+        #expect(draft.browser.directory != nil)
     }
 
     @Test func returnOnAnExistingProjectShowsItWithoutAdding() async {
@@ -127,15 +148,15 @@ private struct Refusal: Error {}
         let fakes = AddFakes()
         let draft = fakes.draft()
         await draft.start()
-        draft.moveSelection(by: 1)
+        draft.browser.moveSelection(by: 1)
         #expect(draft.browser.selection == "dotfiles")
-        await draft.openSelected()
+        await draft.browser.openSelected()
         #expect(draft.browser.directory?.path == "/h/Code/dotfiles")
-        await draft.goBack()
+        await draft.browser.goBack()
         #expect(draft.browser.directory?.path == "/h/Code")
-        await draft.goForward()
+        await draft.browser.goForward()
         #expect(draft.browser.directory?.path == "/h/Code/dotfiles")
-        await draft.openEnclosing()
+        await draft.browser.openEnclosing()
         #expect(draft.browser.directory?.path == "/h/Code")
     }
 
@@ -144,11 +165,49 @@ private struct Refusal: Error {}
         let draft = fakes.draft()
         await draft.start()
         draft.browser.selection = nil
-        await draft.openSelected()
+        await draft.browser.openSelected()
         #expect(draft.browser.directory?.path == "/h/Code")
         draft.browser.selection = "locked"
-        await draft.openSelected()
+        await draft.browser.openSelected()
         #expect(draft.browser.directory?.path == "/h/Code")
+    }
+
+    /// #1725: the project lands in the picked space, and the browser opens at that space's folder.
+    @Test func pickingASpaceMovesTheFolderAndTheAdd() async {
+        let fakes = AddFakes()
+        let draft = fakes.draft()
+        await draft.start()
+        await draft.choose(space: AddFakes.work)
+        #expect(draft.browser.directory?.path == "/h/Work")
+        #expect(await draft.commit())
+        #expect(fakes.added == ["/h/Work/api"])
+        #expect(fakes.addedTo == [AddFakes.work])
+    }
+
+    @Test func pickingASpaceKeepsAFolderThePersonWentTo() async {
+        let fakes = AddFakes()
+        let draft = fakes.draft()
+        await draft.start()
+        draft.browser.selection = "dotfiles"
+        await draft.choose(space: AddFakes.work)
+        #expect(draft.browser.directory?.path == "/h/Code" && draft.browser.selection == "dotfiles")
+        #expect(await draft.commit())
+        #expect(fakes.addedTo == [AddFakes.work])
+    }
+
+    @Test func withoutAPickTheSuggestedSpaceIsUsedAndNoneCanBePickedWhileAdding() async {
+        let fakes = AddFakes()
+        fakes.park = true
+        let draft = fakes.draft()
+        await draft.start()
+        draft.browser.selection = "dotfiles"
+        let adding = Task { await draft.commit() }
+        while fakes.parked == nil { await Task.yield() }
+        await draft.choose(space: AddFakes.work)
+        #expect(draft.placement.space == AddFakes.main)
+        fakes.parked?.resume()
+        #expect(await adding.value)
+        #expect(fakes.addedTo == [AddFakes.main])
     }
 
     @Test func startLoadsOnce() async {

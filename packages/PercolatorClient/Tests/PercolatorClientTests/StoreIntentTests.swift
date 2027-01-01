@@ -165,6 +165,26 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    /// #1725
+    @Test(.timeLimit(.minutes(1)))
+    func browseHostNamesTheSpaceAndCheckDestinationReturnsTheAnswer() async throws {
+        let space = SpaceID(host: Fixtures.host, local: "work")
+        let directory = HostDirectory(path: "/h/Work", home: "/h", parent: "/h", entries: [], places: ["/h"], projectFolders: [])
+        let destination = HostDestination(path: "/h/Work/app", parent: "/h/Work", home: "/h", state: .newFolder)
+        let (store, link) = await connectedStore(sessions: []) { request in
+            if case .hostBrowse = request { .hostDirectory(directory) } else { .hostDestination(destination) }
+        }
+        #expect(try await store.browseHost(path: nil, space: space) == directory)
+        #expect(try await store.checkDestination(parent: "/h/Work", name: "app", opened: "/h") == destination)
+        #expect(link.intents == [
+            .hostBrowse(HostBrowseParams(space: space)), .hostCheckDestination(HostDestinationParams(parent: "/h/Work", name: "app", opened: "/h")),
+        ])
+        await store.stop()
+        let (odd, _) = await connectedStore(sessions: []) { _ in .accepted }
+        await #expect(throws: ClientError.self) { try await odd.checkDestination(parent: "/", name: nil, opened: nil) }
+        await odd.stop()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func browseHostRejectsAnUnexpectedAnswer() async throws {
         let (store, _) = await connectedStore(sessions: []) { _ in .accepted }

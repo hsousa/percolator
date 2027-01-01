@@ -44,6 +44,43 @@ final class AddProjectUITests: PercolatorUITestCase {
         waitUntilGone("palette-add-project-list")
     }
 
+    /// The project lands in the space picked in the footer, not the shown one; with one space there is nothing to pick (#1725).
+    func testAddsToTheSpacePickedInTheFooter() async throws {
+        _ = try await daemon.seed(projectName: "demo")
+        try daemon.makeRepository(named: "other")
+        launchApp()
+        openStep()
+        XCTAssertFalse(element("palette-add-project-space").exists, "one space offers a choice")
+        app.typeKey(.escape, modifierFlags: [])
+        waitUntilGone("palette-add-project-list")
+
+        let side = try await daemon.withConnection { _, welcome in SpaceID(host: welcome.hostID, local: UUID().uuidString) }
+        try await daemon.applySidebar([.createSpace(side, name: "Side", icon: .symbol("star"), color: .green, index: 99)])
+        XCTAssertTrue(element("space-icon-Side").waitForExistence(timeout: 10))
+        openStep()
+        let space = element("palette-add-project-space")
+        XCTAssertTrue(space.waitForExistence(timeout: 5), "no space in the footer")
+        // A menu button shows its value in one of them.
+        func reads(_ name: String) -> Bool {
+            let predicate = NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@ OR value CONTAINS %@", name, name, name)
+            return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: space)], timeout: 5) == .completed
+        }
+        XCTAssertTrue(reads("Main"), "the shown space isn't preset: \(space.debugDescription)")
+        space.click()
+        let item = app.menuItems["Side"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "Side isn't in the menu")
+        item.click()
+        XCTAssertTrue(reads("Side"), "the footer reads \(space.debugDescription)")
+        // Side has no project: the folder stays beside the one used last anywhere.
+        element("palette-add-project-row-other").click()
+        waitForAddTitle(naming: "other")
+        element("palette-add-project-add").click()
+        waitUntilGone("palette-add-project-list")
+        XCTAssertTrue(element("project-header-other").waitForExistence(timeout: 10), "the added project's space isn't shown")
+        let layout = try await daemon.sidebar()
+        XCTAssertEqual(layout.entries(in: side).count, 1, "other isn't in Side")
+    }
+
     /// ↑/↓ select a folder and ↵ adds it, from the keyboard alone (#916).
     func testArrowKeysSelectAndReturnAdds() async throws {
         _ = try await daemon.seed(projectName: "demo")

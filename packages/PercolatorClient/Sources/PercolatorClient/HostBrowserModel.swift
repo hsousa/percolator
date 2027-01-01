@@ -28,7 +28,15 @@ public final class HostBrowserModel {
     public private(set) var isLoading = false
     public private(set) var error: (any Error)?
     /// The selected entry's name.
-    public var selection: String?
+    public var selection: String? {
+        didSet {
+            // Picking the row that came up selected is a choice too.
+            personSelected = !isShowingLoad
+            if selection != oldValue { onChange?() }
+        }
+    }
+    /// Another folder shows, or another entry is selected (the location picker's, #1725).
+    @ObservationIgnored public var onChange: (() -> Void)?
 
     private let browse: Browse
     private var back: [String] = []
@@ -37,7 +45,9 @@ public final class HostBrowserModel {
     private var requested: String?
     /// The history step the last load carried, so Retry commits it on success.
     private var requestedStep = HistoryStep.none
-    private var loadID = 0
+    private(set) var loadID = 0
+    @ObservationIgnored private var personSelected = false
+    @ObservationIgnored private var isShowingLoad = false
 
     /// `selectsEntry`: every loaded folder focuses a row, like a list that always has a current row (Add Project's
     /// palette step, #916): the folder just left when going up, else the first entry. Off: nothing is selected.
@@ -51,7 +61,19 @@ public final class HostBrowserModel {
     public var canGoBack: Bool { !back.isEmpty }
     public var canGoForward: Bool { !forward.isEmpty }
 
-    public func start() async {
+    /// Loads `path`, or the daemon's starting folder.
+    public func start(at path: String? = nil) async {
+        await load(path)
+    }
+
+    /// The person opened a folder or selected one, rather than what came up by itself.
+    public var personMoved: Bool {
+        canGoBack || canGoForward || requestedStep != .none || personSelected
+    }
+
+    /// Opens the daemon's starting folder again, as the chosen space moved it (#1725); not once the person moved.
+    public func restart() async {
+        guard !personMoved else { return }
         await load(nil)
     }
 
@@ -102,6 +124,26 @@ public final class HostBrowserModel {
     public func retry() async {
         guard error != nil else { return }
         await load(requested, history: requestedStep)
+    }
+
+    /// The folder a new one would go in (#1725): the selected entry, else the folder shown. Nil before anything loaded, and
+    /// for an entry that can't be read.
+    public var parentFolder: String? {
+        guard let directory else { return nil }
+        guard let entry = selectedEntry else { return directory.path }
+        return entry.unreadable ? nil : Self.join(directory.path, entry.name)
+    }
+
+    /// Opens the selected folder (not an unreadable one).
+    public func openSelected() async {
+        guard let directory, let entry = selectedEntry else { return }
+        await open(entry: entry, in: directory.path)
+    }
+
+    /// Opens the enclosing folder.
+    public func openEnclosing() async {
+        guard let parent = directory?.parent else { return }
+        await open(parent)
     }
 
     /// What Add adds: the selected entry, else the folder shown. Projects are repo roots (`project.add` maps any path
@@ -173,7 +215,8 @@ public final class HostBrowserModel {
         return crumbs
     }
 
-    public static func displayPath(_ path: String, home: String) -> String {
+    public nonisolated static func displayPath(_ path: String, home: String) -> String {
+        guard !home.isEmpty else { return path }
         if path == home { return "~" }
         if path.hasPrefix(home + "/") { return "~" + path.dropFirst(home.count) }
         return path
@@ -221,7 +264,10 @@ public final class HostBrowserModel {
                 if let shown { back.append(shown) }
             }
             directory = next
+            isShowingLoad = true
             selection = selectsEntry ? Self.entryToSelect(in: next, leaving: shown) : nil
+            isShowingLoad = false
+            if next.path != shown { onChange?() }
         } catch {
             guard id == loadID else { return }
             if !(error is CancellationError) { self.error = error }

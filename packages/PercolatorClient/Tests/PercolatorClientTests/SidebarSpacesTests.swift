@@ -104,6 +104,18 @@ import Testing
         #expect(state.spaceForNewProject(in: nil, layout: .empty) == nil)
     }
 
+    /// #1725: joining the group would move the project back out of the space the person picked.
+    @Test func aProjectAddedFromAGroupJoinsItOnlyInTheGroupsSpace() {
+        func joined(_ group: GroupID?, _ space: SpaceID?) -> GroupID? {
+            ClientSceneState.groupForNewProject(group, space: space, layout: Self.layout)
+        }
+        #expect(joined(Self.group, Self.work) == Self.group)
+        #expect(joined(Self.group, nil) == Self.group, "a daemon without spaces")
+        #expect(joined(Self.group, Self.play) == nil)
+        #expect(joined(GroupID(host: Fixtures.host, local: "gone"), Self.work) == nil)
+        #expect(joined(nil, Self.work) == nil)
+    }
+
     @Test func showingTheShownSpaceKeepsTheSelection() {
         var state = Self.window(.session(Self.sb.id))
         state.selection = .project(Self.b.id)
@@ -328,6 +340,24 @@ import Testing
         welcome.protocolVersion = ProtocolVersion.spaces - 1
         let older = await connect(ScriptedLink(welcome: welcome))
         #expect(!older.supportsSpaces)
+        await older.stop()
+    }
+
+    /// #1725
+    @Test func aPlacementOnAStoreOffersItsSpacesAndAsksItsDaemon() async {
+        let directory = HostDirectory(path: "/h/Work", home: "/h", parent: "/h", entries: [], places: [], projectFolders: [])
+        var welcome = Fixtures.welcome(sidebar: SidebarSpacesTests.layout)
+        let link = ScriptedLink(welcome: welcome) { _ in .hostDirectory(directory) }
+        let store = await connect(link)
+        let placement = ProjectPlacement(store: store) { SidebarSpacesTests.work }
+        #expect(placement.choices.map(\.name) == ["Home", "Work", "Play"])
+        await placement.loadLocation()
+        #expect(placement.location == "/h/Work")
+        #expect(link.intents == [.hostBrowse(HostBrowseParams(space: SidebarSpacesTests.work))])
+        await store.stop()
+        welcome.protocolVersion = ProtocolVersion.spaces - 1
+        let older = await connect(ScriptedLink(welcome: welcome))
+        #expect(ProjectPlacement(store: older) { nil }.choices.isEmpty)
         await older.stop()
     }
 

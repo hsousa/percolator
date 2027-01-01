@@ -161,6 +161,8 @@ public struct PaletteFooter: Sendable {
     @ObservationIgnored private var asyncRows: [PaletteRow] = []
     /// The query each pushed page replaced, restored on pop.
     @ObservationIgnored private var savedQueries: [String] = []
+    /// What the form under each pushed page held, put back on pop (#1725).
+    @ObservationIgnored private var savedForms: [(values: [String: String], focus: String?)] = []
     /// The root shows a plugin's own query syntax rows (`directSection`): no daemon is asked.
     @ObservationIgnored private var showsDirect = false
     /// The root row whose action pushed the shown pages: the pick `onUsed` reports once a page row runs or a form
@@ -184,6 +186,7 @@ public struct PaletteFooter: Sendable {
         if let opening {
             pages = [opening]
             savedQueries = [""]
+            savedForms = [([:], nil)]
             loadForm()
         }
         self.scope = scope.flatMap { id in plugins.flatMap(\.scopes).first { $0.id == id } }
@@ -260,6 +263,24 @@ public struct PaletteFooter: Sendable {
         return draft
     }
 
+    /// The shown location picker (#1725).
+    public var location: LocationPickerModel? {
+        guard case .location(let picker)? = page?.content else { return nil }
+        return picker
+    }
+
+    /// The shown page's folder browser: it takes the arrows and the folder keys.
+    private var browser: HostBrowserModel? { addProject?.browser ?? location?.browser }
+
+    /// The page has neither the palette's own field nor its rows.
+    public var hidesField: Bool { form != nil || newSession != nil || browser != nil }
+
+    /// ↵ or Choose on the location picker: hands the folder over and goes back to the form; stays on a refusal.
+    public func chooseLocation() {
+        guard let picker = location else { return }
+        Task { await picker.choose { if location === picker { _ = back() } } }
+    }
+
     // MARK: Keys
 
     /// Handles `key`; false = it did nothing (the renderer may let the field have it).
@@ -267,8 +288,8 @@ public struct PaletteFooter: Sendable {
         if actionList != nil { return handleInActionList(key) }
         switch key {
         case .up, .down:
-            if let draft = addProject {
-                draft.moveSelection(by: key == .up ? -1 : 1)
+            if let browser {
+                browser.moveSelection(by: key == .up ? -1 : 1)
                 return true
             }
             let ids = rows.map(\.id)
@@ -281,6 +302,10 @@ public struct PaletteFooter: Sendable {
             if newSession != nil { return false }
             if let draft = addProject {
                 Task { await draft.commit() }
+                return true
+            }
+            if location != nil {
+                chooseLocation()
                 return true
             }
             guard let row = selectedRow, let action = row.item.actions.first else { return false }
@@ -302,7 +327,7 @@ public struct PaletteFooter: Sendable {
         case .optionTab:
             return cycleHostScope()
         case .backspaceOnEmpty:
-            return addProject == nil && back()
+            return browser == nil && back()
         case .commandUp, .commandDown, .historyBack, .historyForward:
             return handleBrowserKey(key)
         case .escape:
@@ -320,15 +345,15 @@ public struct PaletteFooter: Sendable {
         }
     }
 
-    /// Add Project's folder keys; false on any other page.
+    /// The folder browser's keys; false on a page without one.
     private func handleBrowserKey(_ key: PaletteKey) -> Bool {
-        guard let draft = addProject else { return false }
+        guard let browser else { return false }
         Task {
             switch key {
-            case .commandUp: await draft.openEnclosing()
-            case .commandDown: await draft.openSelected()
-            case .historyBack: await draft.goBack()
-            default: await draft.goForward()
+            case .commandUp: await browser.openEnclosing()
+            case .commandDown: await browser.openSelected()
+            case .historyBack: await browser.goBack()
+            default: await browser.goForward()
             }
         }
         return true
@@ -385,7 +410,7 @@ public struct PaletteFooter: Sendable {
             if pages.isEmpty { pushedFrom = nil }
             formError = nil
             isSubmitting = false
-            loadForm()
+            loadForm(savedForms.popLast())
             let restored = savedQueries.popLast() ?? ""
             if restored == query { refresh(resettingSelection: true) } else { query = restored }
             return true
@@ -518,15 +543,17 @@ public struct PaletteFooter: Sendable {
     private func push(_ page: PalettePage) {
         cancelSearch()
         savedQueries.append(query)
+        savedForms.append((formValues, formFocus))
         pages.append(page)
         loadForm()
         if query.isEmpty { refresh(resettingSelection: true) } else { query = "" }
     }
 
-    private func loadForm() {
-        formValues = Dictionary(uniqueKeysWithValues: (form?.fields ?? []).map { ($0.id, $0.initial) })
+    /// The shown form's fields: as `saved` when it was covered, else as they start.
+    private func loadForm(_ saved: (values: [String: String], focus: String?)? = nil) {
+        formValues = Dictionary(uniqueKeysWithValues: (form?.fields ?? []).map { ($0.id, saved?.values[$0.id] ?? $0.initial) })
         formPlaceholders = [:]
-        formFocus = form?.fields.first { $0.takesFocus && $0.isShown(for: formValues) }?.id
+        formFocus = (form == nil ? nil : saved?.focus) ?? form?.fields.first { $0.takesFocus && $0.isShown(for: formValues) }?.id
         suggestForm()
     }
 

@@ -40,7 +40,7 @@ struct HostBrowser: Sendable {
         else { return error }
         let attempted: String
         if let path {
-            attempted = path == "~" ? home.path : path.hasPrefix("~/") ? home.path + path.dropFirst() : path
+            attempted = Self.expand(path, home: home)
         } else if let recentProjectPath {
             attempted = URL(fileURLWithPath: recentProjectPath, isDirectory: true).deletingLastPathComponent().path
         } else {
@@ -86,6 +86,16 @@ struct HostBrowser: Sendable {
         )
     }
 
+    /// Where a project added to `space` starts (#1725): beside the project used last in that space, else beside the one used
+    /// last in any (`browse` falls back to home). An unknown space has none of its own.
+    static func recentProjectPath(projects: [Project], sessions: [Session], space: SpaceID?, layout: SidebarLayout?) -> String? {
+        if let space, let layout {
+            let own = projects.filter { layout.space(containing: $0.id) == space }
+            if let path = recentProjectPath(projects: own, sessions: sessions) { return path }
+        }
+        return recentProjectPath(projects: projects, sessions: sessions)
+    }
+
     /// The path of the listed project used last: the newest of its add date (`Project.createdAt`; `project.add` makes no
     /// session of the person's, #893) and its sessions' creation (any status; never its workspace, which a daemon start can
     /// make, #1635). Equal instants go to the greater id (a session's, else the
@@ -128,10 +138,7 @@ struct HostBrowser: Sendable {
             }
             return home.canonicalized
         }
-        let expanded = path == "~" ? home.path : path.hasPrefix("~/") ? home.path + path.dropFirst() : path
-        guard expanded.hasPrefix("/"), !expanded.contains("\0") else {
-            throw ProtocolError(code: .invalidRequest, message: "Not an absolute path: \(path)")
-        }
+        let expanded = try Self.absolute(path, home: home)
         let url = URL(fileURLWithPath: expanded, isDirectory: true).canonicalized
         var info = stat()
         guard stat(url.path, &info) == 0 else {
@@ -145,6 +152,20 @@ struct HostBrowser: Sendable {
             throw ProtocolError(code: .invalidRequest, message: "Not a folder: \(url.path)")
         }
         return url
+    }
+
+    /// `path` with a leading `~` as the host's home.
+    private static func expand(_ path: String, home: URL) -> String {
+        path == "~" ? home.path : path.hasPrefix("~/") ? home.path + path.dropFirst() : path
+    }
+
+    /// `path` as an absolute one; anything relative, or holding a NUL, is refused.
+    static func absolute(_ path: String, home: URL) throws -> String {
+        let expanded = expand(path, home: home)
+        guard expanded.hasPrefix("/"), !expanded.contains("\0") else {
+            throw ProtocolError(code: .invalidRequest, message: "Not an absolute path: \(path)")
+        }
+        return expanded
     }
 
     private func places() -> [String] {

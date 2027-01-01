@@ -149,7 +149,7 @@ struct PaletteBody: View {
     }
 
     /// New Session's composer is its own field; Add Project's browser and forms have none.
-    private var showsField: Bool { model.form == nil && model.newSession == nil && model.addProject == nil }
+    private var showsField: Bool { !model.hidesField }
 
     private var field: some View {
         HStack(spacing: Spacing.m) {
@@ -280,6 +280,8 @@ struct PaletteBody: View {
             NewSessionView(model: model, draft: draft)
         } else if let draft = model.addProject {
             AddProjectView(draft: draft)
+        } else if let picker = model.location {
+            LocationPickerView(model: picker) { model.chooseLocation() }
         } else {
             PaletteResultsView(model: model)
         }

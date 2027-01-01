@@ -56,8 +56,8 @@ struct PaletteView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("palette-breadcrumb")
-            // New Session's composer is its field; Add Project's browser has none.
-            if model.form == nil, model.newSession == nil, model.addProject == nil {
+            // New Session's composer is its field; the folder browsers have none.
+            if !model.hidesField {
                 TextField(placeholder, text: $model.query)
                     .textFieldStyle(.plain)
                     .font(.title3)
@@ -119,6 +119,8 @@ struct PaletteView: View {
             NewSessionView(model: model, draft: draft)
         } else if let draft = model.addProject {
             AddProjectView(draft: draft, openPrivacySettings: draft.isLocal ? Self.openPrivacySettings : nil)
+        } else if let picker = model.location {
+            LocationPickerView(model: picker, openPrivacySettings: Self.openPrivacySettings) { model.chooseLocation() }
         } else {
             PaletteResultsView(model: model)
         }
@@ -133,8 +135,9 @@ struct PaletteView: View {
                 hint(String(localized: "Create"), "↵").accessibilityIdentifier("palette-footer-primary").opacity(draft.isCreating ? 0.5 : 1)
                 hint(String(localized: "New line"), "⇧↵")
                 hint(String(localized: "Options"), "⌘K").accessibilityIdentifier("palette-footer-actions")
-            } else if model.addProject != nil {
-                hint(String(localized: "Add"), "↵").accessibilityIdentifier("palette-footer-primary")
+            } else if model.addProject != nil || model.location != nil {
+                hint(model.location == nil ? String(localized: "Add") : String(localized: "Choose"), "↵")
+                    .accessibilityIdentifier("palette-footer-primary")
                 hint(String(localized: "Open folder"), "⌘↓")
                 hint(String(localized: "Enclosing folder"), "⌘↑")
             } else if model.form == nil {

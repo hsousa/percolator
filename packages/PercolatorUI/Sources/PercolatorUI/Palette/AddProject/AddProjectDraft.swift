@@ -8,6 +8,8 @@ import PercolatorProtocol
 @MainActor @Observable
 public final class AddProjectDraft {
     public let browser: HostBrowserModel
+    /// The space it lands in (#1725).
+    public let placement: ProjectPlacement
     /// The host's name (the breadcrumb's home) and whether it is This Mac (its privacy pane can be opened).
     public let hostName: String
     public let isLocal: Bool
@@ -15,17 +17,19 @@ public final class AddProjectDraft {
     /// The project added, or the existing one the person asked to see; the host then closes the palette.
     @ObservationIgnored public var onAdded: (@MainActor (Project) -> Void)?
 
-    @ObservationIgnored private let request: @MainActor @Sendable (String) async throws -> Project
+    @ObservationIgnored private let request: @MainActor @Sendable (String, SpaceID?) async throws -> Project
     @ObservationIgnored private let existing: @MainActor (ProjectID) -> Project?
     @ObservationIgnored private var started = false
     /// A refusal belongs to the folder it was for: it goes away once another target shows.
     private var failure: (target: HostBrowserModel.Target, text: String)?
 
     public init(
-        hostName: String, isLocal: Bool, browse: @escaping HostBrowserModel.Browse,
-        add: @escaping @MainActor @Sendable (String) async throws -> Project, existing: @escaping @MainActor (ProjectID) -> Project?
+        hostName: String, isLocal: Bool, placement: ProjectPlacement, browse: @escaping @MainActor @Sendable (String?, SpaceID?) async throws -> HostDirectory,
+        add: @escaping @MainActor @Sendable (String, SpaceID?) async throws -> Project, existing: @escaping @MainActor (ProjectID) -> Project?
     ) {
-        browser = HostBrowserModel(selectsEntry: true, browse: browse)
+        // Without a path the daemon opens where the chosen space's projects are.
+        browser = HostBrowserModel(selectsEntry: true) { path in try await browse(path, path == nil ? placement.space : nil) }
+        self.placement = placement
         self.hostName = hostName
         self.isLocal = isLocal
         self.request = add
@@ -36,7 +40,15 @@ public final class AddProjectDraft {
     public func start() async {
         guard !started else { return }
         started = true
-        await browser.start()
+        // Its own task: a push that makes the view disappear for a moment cancels the view's, and nothing would load again.
+        let browser = browser
+        await Task { await browser.start() }.value
+    }
+
+    /// The person picked another space: the browser opens at its folder, unless they already went somewhere.
+    public func choose(space: SpaceID) async {
+        guard !isAdding, await placement.choose(space: space) else { return }
+        await browser.restart()
     }
 
     public var error: String? {
@@ -75,7 +87,7 @@ public final class AddProjectDraft {
         isAdding = true
         defer { isAdding = false }
         do {
-            let project = try await request(path)
+            let project = try await request(path, placement.space)
             failure = nil
             onAdded?(project)
             return true
@@ -84,26 +96,6 @@ public final class AddProjectDraft {
             return false
         }
     }
-
-    // MARK: Navigation
-
-    public func moveSelection(by delta: Int) { browser.moveSelection(by: delta) }
-
-    /// ⌘↓: opens the selected folder (not an unreadable one).
-    public func openSelected() async {
-        guard let name = browser.selection, let directory = browser.directory,
-              let entry = directory.entries.first(where: { $0.name == name }) else { return }
-        await browser.open(entry: entry, in: directory.path)
-    }
-
-    /// ⌘↑: the enclosing folder.
-    public func openEnclosing() async {
-        guard let parent = browser.directory?.parent else { return }
-        await browser.open(parent)
-    }
-
-    public func goBack() async { await browser.goBack() }
-    public func goForward() async { await browser.goForward() }
 }
 
 /// Add Project's palette page.

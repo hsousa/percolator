@@ -310,6 +310,8 @@ public enum PaletteContent: Sendable {
     case newSession(NewSessionDraft)
     /// Add Project (#916): the host's folder browser, drawn by each platform from the draft.
     case addProject(AddProjectDraft)
+    /// Where a cloned or new project goes (#1725), pushed over its form.
+    case location(LocationPickerModel)
 }
 
 /// What a form's values say right now: the inline problem under each field (by field id) and whether they can be submitted.

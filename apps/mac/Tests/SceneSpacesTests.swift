@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import PercolatorClient
 import PercolatorProtocol
 import PercolatorUI
@@ -197,6 +198,11 @@ import Testing
         #expect(scene.spaceForNewProject(in: nil, store: store) == Self.work)
         #expect(scene.spaceForNewProject(in: group, store: store) == Self.play)
         #expect(scene.spaceForNewProject(in: GroupID(host: Self.host, local: "gone"), store: store) == Self.work)
+        // Add Project's footer follows a space shown behind it.
+        nonisolated(unsafe) var redrawn = false
+        _ = withObservationTracking { scene.spaceForNewProject(in: nil, store: store) } onChange: { redrawn = true }
+        scene.showSpace(Self.play, in: store)
+        #expect(redrawn)
         await store.stop()
     }
 

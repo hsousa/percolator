@@ -123,16 +123,9 @@ final class PaletteFormsUITests: PercolatorCompanionUITestCase {
         let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main"], folders: ["other"]))
         let app = launchApp(pairedWith: fixture)
         XCTAssertTrue(element(app, "session-row-demo").waitForExistence(timeout: 30))
-        openPalette(app, typing: "Add Project")
-        let row = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier BEGINSWITH 'palette-row-' AND label BEGINSWITH 'Add Project'")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
-        row.tap()
-
-        // Opens in the newest project's folder, where `other` sits beside `demo`.
-        let folder = element(app, "palette-add-project-row-other")
-        XCTAssertTrue(folder.waitForExistence(timeout: 15), app.debugDescription)
-        folder.tap()
+        openAddProject(app)
+        XCTAssertFalse(element(app, "palette-add-project-space").exists, "one space offers a choice")
+        element(app, "palette-add-project-row-other").tap()
         let add = element(app, "palette-add-project-add")
         XCTAssertTrue(waitForLabel(add, "other"), "Add reads \(add.label)")
         add.tap()
@@ -142,6 +135,60 @@ final class PaletteFormsUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(element(app, "project-page").waitForExistence(timeout: 20), app.debugDescription)
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(element(app, "project-header-other").waitForExistence(timeout: 20), "the added project isn't listed")
+    }
+
+    /// The project lands in the space picked in the footer, not the shown one (#1725).
+    func testAddAProjectToAnotherSpace() async throws {
+        let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main"], folders: ["other"]))
+        let app = launchApp(pairedWith: fixture)
+        XCTAssertTrue(element(app, "session-row-demo").waitForExistence(timeout: 30))
+        app.buttons["host-button"].tap()
+        XCTAssertTrue(app.buttons["host-new-space"].waitForExistence(timeout: 5))
+        app.buttons["host-new-space"].tap()
+        let name = app.textFields["space-name-field"]
+        XCTAssertTrue(name.waitForExistence(timeout: 10), "no New Space form")
+        name.tap()
+        name.typeText("Side")
+        app.buttons["space-form-save"].tap()
+        XCTAssertTrue(app.buttons["space-chip-Side"].firstMatch.waitForExistence(timeout: 10), "no chip")
+
+        openAddProject(app)
+        let space = element(app, "palette-add-project-space")
+        XCTAssertTrue(waitForValue(space, "Side"), "the shown space isn't preset: \(space.debugDescription)")
+        space.tap()
+        let main = app.buttons["Main"].firstMatch
+        XCTAssertTrue(main.waitForExistence(timeout: 5), app.debugDescription)
+        main.tap()
+        XCTAssertTrue(waitForValue(space, "Main"), "the footer reads \(space.debugDescription)")
+        let folder = element(app, "palette-add-project-row-other")
+        XCTAssertTrue(folder.waitForExistence(timeout: 15))
+        folder.tap()
+        let add = element(app, "palette-add-project-add")
+        XCTAssertTrue(waitForLabel(add, "other"), "Add reads \(add.label)")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "add-project-space"
+        shot.lifetime = .keepAlways
+        self.add(shot)
+        add.tap()
+        XCTAssertTrue(element(app, "project-page").waitForExistence(timeout: 20), app.debugDescription)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(element(app, "project-header-other").waitForExistence(timeout: 20), "the added project isn't listed")
+        XCTAssertTrue(app.buttons["space-chip-Main"].firstMatch.isSelected, "Main isn't the shown space")
+    }
+
+    /// The palette's Add Project step, in the newest project's folder, where `other` sits beside `demo`.
+    private func openAddProject(_ app: XCUIApplication) {
+        openPalette(app, typing: "Add Project")
+        let row = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'palette-row-' AND label BEGINSWITH 'Add Project'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+        row.tap()
+        XCTAssertTrue(element(app, "palette-add-project-row-other").waitForExistence(timeout: 15), app.debugDescription)
+    }
+
+    private func waitForValue(_ element: XCUIElement, _ text: String) -> Bool {
+        let predicate = NSPredicate(format: "value CONTAINS %@", text)
+        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: 10) == .completed
     }
 
     private func waitForLabel(_ element: XCUIElement, _ text: String) -> Bool {

@@ -25,6 +25,7 @@ import Testing
         case .hello: "hello"
         case .projectAdd: "project.add"
         case .hostBrowse: "host.browse"
+        case .hostCheckDestination: "host.checkDestination"
         case .projectTrust: "project.trust"
         case .projectSetTrust: "project.setTrust"
         case .projectTrustFile: "project.trustFile"
@@ -302,6 +303,7 @@ import Testing
         case .diskUsage: "diskUsage"
         case .diskReclaim: "diskReclaim"
         case .hostDirectory: "hostDirectory"
+        case .hostDestination: "hostDestination"
         case .linkPreview: "linkPreview"
         case .browserTab: "browserTab"
         case .browserNotes: "browserNotes"
@@ -757,6 +759,7 @@ import Testing
         266: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         267: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         268: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        269: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -799,6 +802,7 @@ import Testing
             .hello(Hello(protocolVersion: 0, clientKind: .test)),
             .projectAdd(ProjectAddParams(path: "/")),
             .hostBrowse(HostBrowseParams(path: "/")),
+            .hostCheckDestination(HostDestinationParams(parent: "/", name: "x")),
             .projectTrust(ProjectTrustTarget(projectID: project.id)),
             .projectSetTrust(SetTrustParams(projectID: project.id, hash: nil)),
             .projectTrustFile(TrustFileParams(projectID: project.id, file: ".mcp.json")),
@@ -1056,6 +1060,7 @@ import Testing
             .diskUsage(DiskWireTests.usage),
             .diskReclaim(DiskWireTests.reclaim),
             .hostDirectory(HostDirectory(path: "/", home: "/", parent: nil, entries: [], places: [], projectFolders: [])),
+            .hostDestination(HostDestination(path: "/x", parent: "/", home: "/", state: .newFolder)),
             .linkPreview(LinkPreview(url: "https://example.com", kind: .generic, title: "t", fetchedAt: Date(timeIntervalSince1970: 0))),
             .browserTab(browserTab),
             .browserNotes(BrowserNotes(sessionID: session.id, tabID: browserTab, notes: [])),
@@ -1489,6 +1494,7 @@ import Testing
         266: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         267: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         268: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        269: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1783,6 +1789,7 @@ extension WireSurfaceTests {
         266: [64, 96, 96],
         267: [64, 96, 96],
         268: [64, 96, 96],
+        269: [64, 96, 96],
     ]
 }
 

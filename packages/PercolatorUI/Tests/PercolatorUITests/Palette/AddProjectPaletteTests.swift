@@ -11,7 +11,8 @@ import Testing
     private func draft(added: @escaping @MainActor (String) -> Void = { _ in }) -> AddProjectDraft {
         let draft = AddProjectDraft(
             hostName: "This Mac", isLocal: true,
-            browse: { path in
+            placement: ProjectPlacement(spaces: { [] }, suggested: { nil }, defaultFolder: { _ in throw CancellationError() }),
+            browse: { path, _ in
                 if path == "/h" {
                     return HostDirectory(path: "/h", home: "/h", parent: "/", entries: [HostEntry(name: "Code")], places: ["/h"], projectFolders: [])
                 }
@@ -24,7 +25,7 @@ import Testing
                     path: "/h/Code", home: "/h", parent: "/h",
                     entries: [HostEntry(name: "arbor"), HostEntry(name: "dotfiles", isRepo: true)], places: ["/h"], projectFolders: [])
             },
-            add: { path in
+            add: { path, _ in
                 added(path)
                 return Project(id: ProjectID(host: Self.host, local: path), name: "p", path: path, isGitRepository: true)
             },

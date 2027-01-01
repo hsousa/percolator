@@ -448,7 +448,11 @@ public enum ProtocolVersion {
     /// 268: Percolator's section in an issue page (#1707, ADR 0073): the event `browser.sectionAction` (`BrowserSectionAction`,
     ///      only to the connection that clicked; an older client skips it), `browser.issueSection` as `HostSettingKey` and
     ///      `HostSettings.browserIssueSection` (optional)
-    public static let current = 268
+    /// 269: where a new project goes (#1725): `HostBrowseParams.space` (optional, malformed reads nil) and
+    ///      `host.checkDestination` (`HostDestinationParams`) -> `hostDestination` (`HostDestination`), person only
+    public static let current = 269
+    /// The first version whose daemon checks a new project's destination (#1725).
+    public static let projectDestination = 269
     /// The first version whose panel tabs keep a table's columns.
     public static let panelTables = 265
     /// The first version whose clients take left-out tool results and ask for them (#1704).

@@ -109,6 +109,59 @@ import PercolatorProtocol
         #expect(model.selection == "dotfiles", "back lands on the folder that was open")
     }
 
+    /// #1725: the chosen space moves the starting folder, never a folder the person opened or picked.
+    @Test func restartingAsksAgainOnlyUntilThePersonMoves() async {
+        let host = FakeHost()
+        let model = selectingModel(host)
+        await model.start()
+        #expect(!model.personMoved)
+        await model.restart()
+        #expect(host.requests.withLock { $0 } == [nil, nil])
+        #expect(!model.canGoBack)
+        model.selection = "dotfiles"
+        #expect(model.personMoved)
+        await model.restart()
+        model.selection = "arbor"
+        #expect(model.personMoved, "the row that came up selected, picked")
+        await model.openSelected()
+        await model.goBack()
+        #expect(model.personMoved)
+        await model.restart()
+        #expect(host.requests.withLock { $0 } == [nil, nil, "/h/Code/arbor", "/h/Code"])
+    }
+
+    @Test func aFolderBeingOpenedOrRefusedCountsAsMoved() async {
+        let host = FakeHost()
+        let model = model(host)
+        await model.start()
+        let opening = Task { await model.open("/h/slow") }
+        #expect(await waitFor { host.isParked })
+        #expect(model.personMoved)
+        host.release()
+        await opening.value
+        let failing = FakeHost()
+        failing.failing.withLock { _ = $0.insert("/h") }
+        let refused = self.model(failing)
+        await refused.start()
+        await refused.open("/h")
+        #expect(refused.error != nil && refused.personMoved)
+    }
+
+    @Test func theParentFolderIsTheSelectedEntryElseTheFolderShown() async {
+        let model = model()
+        #expect(model.parentFolder == nil)
+        await model.start()
+        #expect(model.parentFolder == "/h/Code")
+        model.selection = "dotfiles"
+        #expect(model.parentFolder == "/h/Code/dotfiles")
+        model.selection = "locked"
+        #expect(model.parentFolder == nil)
+        await model.openSelected()
+        #expect(model.directory?.path == "/h/Code")
+        await model.openEnclosing()
+        #expect(model.directory?.path == "/h")
+    }
+
     @Test func aPlainBrowserStillLoadsWithNoSelection() async {
         let model = model()
         await model.start()

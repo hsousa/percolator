@@ -268,6 +268,30 @@ import PercolatorProtocol
         #expect(HostBrowser.recentProjectPath(projects: [], sessions: sessions) == nil)
     }
 
+    /// #1725: the chosen space's own recent project first, a group's space counting for the projects in it.
+    @Test func theRecentProjectOfTheChosenSpaceComesFirst() {
+        let projects = ["a", "b", "c"].map(Self.project)
+        let sessions = [Self.session("s1", in: projects[0], at: 1), Self.session("s2", in: projects[1], at: 2), Self.session("s3", in: projects[2], at: 3)]
+        let (main, work, empty) = (Self.space("main"), Self.space("work"), Self.space("empty"))
+        let group = SidebarGroup(id: GroupID(host: Self.host, local: "g"), name: "G", projectIDs: [projects[1].id], space: work)
+        var layout = SidebarLayout.empty
+        layout.spaces = [main, work, empty].map { SidebarSpace(id: $0, name: $0.local) }
+        layout.entries = [.project(projects[0].id), .group(group), .project(projects[2].id)]
+        layout.projectSpaces = [projects[0].id: work, projects[2].id: main]
+        func recent(_ space: SpaceID?, _ layout: SidebarLayout?) -> String? {
+            HostBrowser.recentProjectPath(projects: projects, sessions: sessions, space: space, layout: layout)
+        }
+        #expect(recent(work, layout) == "/p/b")
+        #expect(recent(main, layout) == "/p/c")
+        #expect(recent(empty, layout) == "/p/c", "no project there: the one used last in any space")
+        #expect(recent(Self.space("gone"), layout) == "/p/c")
+        #expect(recent(nil, layout) == "/p/c")
+        #expect(recent(work, nil) == "/p/c")
+        #expect(HostBrowser.recentProjectPath(projects: [], sessions: [], space: work, layout: layout) == nil)
+    }
+
+    private static func space(_ local: String) -> SpaceID { SpaceID(host: host, local: local) }
+
     /// #893: `project.add` makes no session, so a project added after every session was created is the recent one; one
     /// added before loses to a newer session elsewhere.
     @Test func aJustAddedProjectWithoutSessionsIsTheRecentOne() {

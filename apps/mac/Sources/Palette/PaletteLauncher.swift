@@ -102,14 +102,15 @@ import SwiftUI
     static func addProjectPage(group: GroupID?, host: HostScope, scene: SceneModel, window: NSWindow?) -> PalettePage? {
         let store = host.store
         guard case .connected = store.connection else { return nil }
+        // The group's space, else the one the window shows, until the person picks another (#1725).
+        let placement = ProjectPlacement(store: store) { [weak scene] in scene?.spaceForNewProject(in: group, store: store) }
         let draft = AddProjectDraft(
-            hostName: host.connection.name, isLocal: host.ref == .local,
-            browse: { path in try await store.browseHost(path: path) },
-            add: { [weak scene] path in
-                try await store.addProject(path: path, space: scene?.spaceForNewProject(in: group, store: store))
-            },
+            hostName: host.connection.name, isLocal: host.ref == .local, placement: placement,
+            browse: { path, space in try await store.browseHost(path: path, space: space) },
+            add: { path, space in try await store.addProject(path: path, space: space) },
             existing: { id in store.projects.first { $0.id == id } })
         draft.onAdded = { [weak scene, weak window] project in
+            let group = ClientSceneState.groupForNewProject(group, space: placement.space, layout: store.sidebar)
             scene?.projectAdded(project, into: group, store: store)
             if let window, let model = PalettePresenter.shared.model(over: window) { model.close() }
         }

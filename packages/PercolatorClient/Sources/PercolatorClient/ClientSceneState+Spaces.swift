@@ -29,6 +29,14 @@ extension ClientSceneState {
         return entry.flatMap(layout.space(of:)) ?? shownSpace(in: layout)
     }
 
+    /// The group a project added from `group`'s menu joins: that one, unless the person chose another space (joining would
+    /// move the project back to the group's, #1725) or the group is gone.
+    public static func groupForNewProject(_ group: GroupID?, space: SpaceID?, layout: SidebarLayout) -> GroupID? {
+        let entry = layout.entries.first { if case .group(let entry) = $0 { entry.id == group } else { false } }
+        guard let entry else { return nil }
+        return space == nil || layout.space(of: entry) == space ? group : nil
+    }
+
     /// Shows the selected session's or project's space and remembers it as that space's last selection: after every change
     /// of selection, however it came about, and when the selected session first appears in the mirror. Without a selection,
     /// or for one the layout doesn't have yet, nothing changes.

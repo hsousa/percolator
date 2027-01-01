@@ -2,12 +2,23 @@ import Foundation
 import PercolatorProtocol
 
 extension DaemonStore {
-    /// Lists a folder on the host for Add Project (`host.browse`); nil = the daemon's starting folder. Plain request.
-    public func browseHost(path: String?) async throws -> HostDirectory {
-        guard case .hostDirectory(let directory) = try await send(.hostBrowse(HostBrowseParams(path: path))) else {
+    /// Lists a folder on the host for Add Project (`host.browse`); nil = the daemon's starting folder for a project added to
+    /// `space` (#1725; a daemon before 269 doesn't look at it). Plain request.
+    public func browseHost(path: String?, space: SpaceID? = nil) async throws -> HostDirectory {
+        guard case .hostDirectory(let directory) = try await send(.hostBrowse(HostBrowseParams(path: path, space: space))) else {
             throw ClientError.unexpectedResponse
         }
         return directory
+    }
+
+    /// Whether a cloned or new project can go at `name` in `parent` (`host.checkDestination`, #1725); nothing is created.
+    /// `opened`: the folder the person opened, or `parent` once they confirm. Throws `unsupported` before 269.
+    public func checkDestination(parent: String, name: String?, opened: String?) async throws -> HostDestination {
+        let params = HostDestinationParams(parent: parent, name: name, opened: opened)
+        guard case .hostDestination(let destination) = try await send(.hostCheckDestination(params)) else {
+            throw ClientError.unexpectedResponse
+        }
+        return destination
     }
 
     /// `host.setSetting` (#212): one allowlisted key (`HostSettingKey`). Plain request: the new values arrive with the

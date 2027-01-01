@@ -15,6 +15,8 @@ extension SceneModel {
     /// else the shown one. Nil: a daemon without spaces.
     func spaceForNewProject(in group: GroupID?, store: DaemonStore) -> SpaceID? {
         guard store.supportsSpaces else { return nil }
+        // Add Project's footer draws it: a link may show another space behind the palette.
+        _ = storedSpace
         return unobservedState.spaceForNewProject(in: group, layout: store.sidebar)
     }
 

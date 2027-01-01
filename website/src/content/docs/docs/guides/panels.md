@@ -93,6 +93,10 @@ look at the issue. Change both prompts in **Settings > Panels > My issues**, und
 `{url}` are replaced. The text filter narrows the list as you type, matching any part of a word in the title, number,
 repository, author or labels.
 
+Each list holds up to 100 issues: the newest in **This Repo**, the most recently updated in the others. The text filter and
+**With Session** look only at those. When there may be more, the panel says so, also when nothing matches. Choose a
+**State** or a **Label** to get the latest 100 of those instead.
+
 ### A GitHub Project view
 
 Pick a view under its project's name, and the panel lists the issues that view shows on GitHub, so the plan you keep there is
@@ -102,7 +106,7 @@ column of a board) and, as coloured badges, its visible single-select fields
 such as Status or Priority, which an issue's details list too. To change any of these, edit the view on GitHub. State and Sort By don't apply here
 and are hidden; Label, With Session and the text filter narrow the list without fetching again.
 
-The list holds up to 300 of the view's items (fewer when this panel's prompts are very long) and says when there are more. Draft items and pull requests are left out.
+The list holds up to 300 of the view's items (fewer when this panel's prompts are very long) and says when there are more, also when nothing matches. Draft items and pull requests are left out.
 A view sorted by a field the panel can't sort by, such as reviewers, keeps the project's own order from there on, and
 the panel says so. Only your own open projects are offered, not an organization's.
 

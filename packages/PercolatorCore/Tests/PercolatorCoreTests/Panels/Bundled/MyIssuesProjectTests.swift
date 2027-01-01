@@ -394,6 +394,13 @@ import Testing
         #expect(!asked(gh).contains { $0.hasPrefix("C300") })
     }
 
+    /// Nothing matching in a view cut at the limit says what was searched (#1692); a view that fits says only that nothing matches.
+    @Test(arguments: [(384, " Only the first 300 of this view's 384 items were searched."), (300, "")])
+    func anEmptyResultSaysWhenTheViewWasCut(count: Int, note: String) throws {
+        let tree = try render(gh(try paged(count)), state: ["query": .string("1079")])
+        #expect(tree["body"]?["message"] == .string("No issues match this text." + note))
+    }
+
     @Test func anIssueOnTwoPagesIsListedOnce() throws {
         var project = try paged(299)
         project.items[150] = try Self.item(Self.issue(20))

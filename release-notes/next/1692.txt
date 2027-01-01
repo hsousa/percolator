@@ -1,0 +1,1 @@
+FIXED: My issues says when only the latest 100 issues were searched. (#1692)

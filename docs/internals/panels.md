@@ -46,7 +46,7 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   github.com `origin`. A lazy detail is the whole tree again plus that row's `detail`, reusing the query's last list
   (`lists.json`, newest 8, no new search: GitHub allows ~30 a minute); a toolbar change reuses a list under 5 minutes
   old, and a filter-only change (same list as the last run, `last-list`) any list. The text filter is local, never sent
-  to `gh`. Details stay in `details.json` (newest 50, shared
+  to `gh` (typing reruns the script, debounced), so a list of `LIMIT` issues carries a note saying what was searched (#1692, `cutNote`), an empty result too. Details stay in `details.json` (newest 50, shared
   by every tab) and are reused only when loaded since the list was last fetched (`detailsSince`, compared with the entry's `seq`): setting an issue field doesn't move `updatedAt`, so a refresh loads the selected one again while the client keeps showing it (loaded ones only, stored without
   `actions`, which each run rebuilds from its own props); a list that fails to refetch is dropped; a tree inlines at most 256 KiB of them besides the asked
   one, the rest stay lazy. A detail (#1661) is three calls at once (`detailCommands`): `gh issue view`, the comments, and the

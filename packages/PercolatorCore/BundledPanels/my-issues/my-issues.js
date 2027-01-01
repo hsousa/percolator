@@ -131,6 +131,7 @@ function render(input) {
   const { issues, labels, detailRuns, project } = loaded;
   if (loaded.withheld) notes.push(`GitHub left something out of this list: ${loaded.withheld}`);
   if (project) notes.push(...project.notes);
+  else if (isCut(issues)) notes.push(cutNote(query));
 
   const shown = {};
   const selected = asked && issues.find((issue) => issue.id === asked.id);
@@ -256,7 +257,19 @@ function countBadge(issues, query, project) {
   }
   const count = issues.filter((issue) => !issue.isLoaded).length;
   if (query.state !== "open" || count === 0) return null;
-  return { text: count >= LIMIT ? `${LIMIT}+` : `${count}`, role: "info" };
+  return { text: isCut(issues) ? `${LIMIT}+` : `${count}`, role: "info" };
+}
+
+// Whether a search or a repository may have more issues than were fetched: a full page doesn't say.
+function isCut(issues) {
+  return issues.filter((issue) => !issue.isLoaded).length >= LIMIT;
+}
+
+// What the text, With Session and the list itself leave out then. GitHub applied the state and the label.
+function cutNote(query) {
+  const order = query.scope === "repo" ? "newest" : "most recently updated"; // as `issuesArguments` asks
+  const state = query.state === "all" ? "" : `${query.state} `;
+  return `Only the ${LIMIT} ${order} ${state}issues${query.label ? " with this label" : ""} were searched.`;
 }
 
 function hasLabel(issue, label) {
@@ -853,7 +866,7 @@ function fetchView(view, ends, runs) {
   const more = pages.at(-1).next !== null;
   const withheld = pages.map((page) => page.withheld).find(Boolean);
 
-  const notes = more ? [`This view has more than fits here: these are among its first ${items.length} of ${total} items.`] : [];
+  const notes = more ? [`Only the first ${items.length} of this view's ${total} items were searched.`] : [];
   if (changed) notes.push("This view changed while it was read: some issues may miss a field until the next refresh.");
   if (withheld) notes.push(`GitHub left something out of this view: ${withheld}`);
   const sorts = [];

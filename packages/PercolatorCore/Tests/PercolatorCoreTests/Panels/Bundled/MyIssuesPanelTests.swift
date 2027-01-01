@@ -82,6 +82,51 @@ import Testing
         #expect(closed["badge"] == nil)
     }
 
+    private func issues(_ count: Int) -> String {
+        let all = (1...count).map { n in
+            #"{"number":\#(n),"title":"I\#(n)","url":"https://github.com/me/app/issues/\#(n)","repository":{"nameWithOwner":"me/app"},"state":"open","labels":[{"name":"bug"}]}"#
+        }
+        return "[\(all.joined(separator: ","))]"
+    }
+
+    /// What the panel says over its list, or in place of an empty one.
+    private func said(_ tree: JSONValue) -> String {
+        (tree["body"]?["header"]?.arrayValue?.first?["text"] ?? tree["body"]?["message"])?.stringValue ?? ""
+    }
+
+    /// Filtering a list GitHub cut short says so (#1692), also when nothing matches, and asks GitHub nothing more.
+    @Test(arguments: [
+        ("repo", "open", "", "Only the 100 newest open issues were searched."),
+        ("repo", "all", "", "Only the 100 newest issues were searched."),
+        ("repo", "all", "bug", "Only the 100 newest issues with this label were searched."),
+        ("assigned", "closed", "", "Only the 100 most recently updated closed issues were searched."),
+    ]) func aListCutAtTheLimitSaysSo(source: String, state: String, label: String, note: String) throws {
+        let values: [String: JSONValue] = ["source": .string(source), "state": .string(state), "label": .string(label)]
+        for (count, isCut) in [(99, false), (100, true)] {
+            let temp = try TempDir()
+            defer { temp.remove() }
+            let gh = FakeCommands([(["label", "list"], .json("[]")), (["search", "issues"], .json(issues(count)))], repo: issues(count))
+            let whole = try render(PrintedTree.input(state: values, repo: Self.repo), gh, cache: temp.url)
+            #expect(try PrintedTree.problems(whole).isEmpty)
+            #expect(PrintedTree.rows(whole).count == count && said(whole) == (isCut ? note : ""))
+            for filter in [["query": JSONValue.string("1079")], ["hasSession": .bool(true)]] {
+                let quiet = FakeCommands(fallback: .failed("rate limited"))
+                let event: JSONValue = .object(["kind": .string("state")])
+                let none = try render(PrintedTree.input(event: event, state: values.merging(filter) { $1 }, repo: Self.repo), quiet, cache: temp.url)
+                #expect(quiet.calls.isEmpty && none["body"]?["kind"] == .string("empty"))
+                #expect(said(none).hasPrefix("No issues match") && said(none).hasSuffix(note) == isCut, "\(said(none))")
+            }
+        }
+    }
+
+    /// The parents listed beside a label's issues aren't what GitHub cut.
+    @Test func parentsLoadedForALabelNeverCountTowardsTheLimit() throws {
+        let rare = Self.listJSON.replacingOccurrences(of: #""ios""#, with: #""rare""#).replacingOccurrences(of: #""number":9"#, with: #""number":900"#)
+        let gh = FakeCommands([(["label", "list"], .json("[]"))], repo: rare.dropLast() + "," + issues(100).dropFirst())
+        let tree = try render(PrintedTree.input(state: ["source": .string("repo"), "label": .string("rare")], repo: Self.repo), gh)
+        #expect(PrintedTree.rows(tree).count == 1 && said(tree).isEmpty)
+    }
+
     @Test func thisRepoListsTheSessionsRepositoryWithItsLabels() async throws {
         let gh = FakeCommands([(["label", "list"], .json(Self.labelsJSON))], repo: Self.listJSON)
         let tree = try render(PrintedTree.input(state: ["scope": .string("repo")], repo: Self.repo), gh)

@@ -25,8 +25,17 @@
 - Demo sidebar (85 rows, most with news), optimized dev build, M5 Pro at 120 Hz, 2500 pt/s, before and after alternated, three runs each: 61-72 to 112-118 frames/s, main-thread CPU p50 11.5-14.1 to 6.7-8.7 ms a frame.
 - What is left is SwiftUI building and laying out each row that comes into view (~7 ms a frame). The floor, plain one-line `Text` rows in the same `List`: 120 frames/s, 3.4 ms.
 - No measurable gain once the hints stand (four alternated runs each): one AppKit probe for the List instead of two per row, rows reporting their frames only during a drag. Nor, before it, one run each: no tooltips, no context menus, no selection fill, no `TimelineView`s.
-- The drag preview's bitmap is drawn by the preview's body, so for a drag only: SwiftUI asks for the preview as it builds the row.
 - One run says little: the same build read 70 and 117 minutes apart. Alternate the builds, several runs each.
+- Working sessions (#1715, ADR 0075): the numbers above had none. Each upsert of a working session (up to ~13 a second) re-ran its List row, which read the session. 126 rows, 10 working with upserts every 75 ms, one optimized build holding both, List and table alternated, one run of three rounds each, the Mac busy with other builds throughout:
+
+  | | List | Own table, drawn session rows |
+  |---|---|---|
+  | 10 working | 21-23 frames/s, 43-46 ms | 116-118 frames/s, 4.6-4.7 ms |
+  | 10 working, one busy process per core | 25-27 frames/s, 38-40 ms | 119-120 frames/s, 3.9-4.3 ms |
+  | none working | 110-117 frames/s, 7.3-8.4 ms | 118-120 frames/s, 4.2-4.7 ms |
+
+  (ms = main-thread CPU p50 a frame.) The table's session rows read their session per row outside SwiftUI, so an upsert redraws one row and a scroll builds none. Nothing a session row reads may be read in `SidebarTable.updateNSView`.
+- A hosted header is built again only when its row or `SidebarTable.hostedContext` changes: setting every header's `rootView` on each sidebar update (a switch makes several) added 5-14 ms to `session.switch`. Measured off screen: the four perf tests in the VM lane (`TEST_RUNNER_PERCOLATOR_PERF=1 scripts/test.sh --ui -only-testing:… ` with `perf.sh`'s build settings), this branch and its base alternated, medians of 10 switches: before the fix 57/65 and 38/48 ms against the base's 48/51 and 33/37 (one-turn/large); after it 23/26 and 19/24 against 23/30. VM numbers compare only with a base run beside them, never with #625's; the hitch metric reads 0 there too.
 
 ## Diff tab (Mac, #1653)
 

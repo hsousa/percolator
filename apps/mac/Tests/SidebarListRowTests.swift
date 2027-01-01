@@ -44,59 +44,17 @@ import Testing
         .init(id: .group(play), project: nil, group: play),
     ]
 
-    /// A List row moving to a new cell (same view identity, same state) can report its frame there and appear before or
-    /// after the old placement disappears; in every order the row ends visible with its latest frame.
-    @MainActor @Test func aRowStaysHittableWhateverOrderItsPlacementsAppearAndDisappearIn() {
+    /// A drop lands on the row the table says is under it: the table's top plus the drop's table-local location is the
+    /// window height the frames are read in. Without a table there is nothing to hit.
+    @MainActor @Test func aDropHitsTheRowTheTableReportsUnderIt() {
         let row = SidebarRowID.project(Self.d)
         let slots: [SidebarDrop.Slot] = [.init(id: row, project: Self.d, group: nil)]
-        let old = CGRect(x: 0, y: 10, width: 100, height: 30), new = CGRect(x: 0, y: 12, width: 100, height: 30)
-        typealias Step = (SidebarDragTracking) -> Void
-        let orders: [[Step]] = [
-            // New appears and reports, then the old placement disappears.
-            [{ $0.appeared(row) }, { $0.setFrame(new, of: row) }, { $0.disappeared(row) }],
-            // The old placement disappears first.
-            [{ $0.disappeared(row) }, { $0.appeared(row) }, { $0.setFrame(new, of: row) }],
-            // The new frame comes before the old disappearance, the new appearance after it.
-            [{ $0.setFrame(new, of: row) }, { $0.disappeared(row) }, { $0.appeared(row) }],
-        ]
-        for steps in orders {
-            let tracking = SidebarDragTracking()
-            tracking.appeared(row)
-            tracking.setFrame(old, of: row)
-            for step in steps { step(tracking) }
-            #expect(tracking.frames == [row: new])
-        }
-        // Gone for good: no frame to hit.
         let tracking = SidebarDragTracking()
-        tracking.appeared(row)
-        tracking.setFrame(old, of: row)
-        tracking.disappeared(row)
+        tracking.list = CGRect(x: 0, y: 50, width: 200, height: 400)
         #expect(tracking.frames.isEmpty)
         #expect(tracking.hit(CGPoint(x: 5, y: 15), rows: slots) == nil)
-        // The List's top plus the drop's List-local location is the window height the frames are read in.
-        tracking.appeared(row)
-        tracking.list = CGRect(x: 0, y: 50, width: 200, height: 400)
-        tracking.setFrame(CGRect(x: 0, y: 60, width: 100, height: 20), of: row)
+        tracking.liveFrames = { [row: CGRect(x: 0, y: 60, width: 100, height: 20)] }
         #expect(tracking.hit(CGPoint(x: 5, y: 15), rows: slots) == SidebarDrop.Hit(row: row, fraction: 0.25))
-    }
-
-    /// #1652: SwiftUI asks for a row's drag preview as it builds the row; the bitmap is drawn for a drag only.
-    @MainActor @Test func aRowComingIntoViewDrawsNoDragPreview() async throws {
-        var drawn = 0, shown = 0
-        let tracking = SidebarDragTracking()
-        let window = TestWindow(size: NSSize(width: 260, height: 300))
-        window.contentView = NSHostingView(rootView: List(0..<5, id: \.self) { index in
-            Text("row \(index)")
-                .modifier(SidebarDragSource(id: .session(Self.d1), disabledHelp: nil, tracking: tracking) {
-                    drawn += 1
-                    return AnyView(Text("preview"))
-                })
-                .onAppear { shown += 1 }
-        })
-        window.show()
-        defer { window.close() }
-        while shown < 5 { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(drawn == 0)
     }
 
     /// Ring outside the header outline outside the glyph, for a hovered header stacked 4pt between two others (the

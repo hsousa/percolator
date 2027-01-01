@@ -33,11 +33,13 @@ final class SessionHierarchyUITests: PercolatorUITestCase {
         let armed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: once)
         XCTAssertEqual(XCTWaiter().wait(for: [armed], timeout: 15), .completed, "the buttons never armed")
         once.click()
-        guard case .sessionCreated(let created) = try await answer.value else {
-            XCTFail("the spawn wasn't answered with a created session")
-            throw CancellationError()
+        // Under the `ask` policy the spawn answers `spawnPending` and the Allow starts the child: read it back.
+        _ = try await answer.value
+        return try await daemon.poll("the spawned child", timeout: .seconds(15)) {
+            try await self.daemon.withConnection { _, welcome in
+                welcome.snapshot.sessions.first { $0.parentID == seed.root.id && $0.status != .creating }
+            }
         }
-        return created.session
     }
 
     func testTheParentCollapsesAndExpandsItsChild() async throws {

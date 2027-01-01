@@ -3,55 +3,9 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// A session row in its own view: its account and provider read the session, so only this row follows that session's
-/// changes and the list (built from `sidebarSessions`) isn't re-run by them. The row's id (`session-row-<name>`) is set
-/// by `SidebarSessionRowView` on its text block; never on this wrapper. Its queue chip reads the host's `SlotQueue`
-/// here too (#192): only this session's status, so a push re-runs only the rows whose status changed (#633).
-private struct SidebarSessionRow: View {
-    let row: SidebarModel.Row
-    let store: DaemonStore
-    let slots: SlotQueue
-    /// An auto-renamed title typing in (#233), with the window's.
-    let titles: TitleRevealCenter
-    let respond: ((PermissionDecision) -> Void)?
-    /// Its project header's leading padding (top level or group member): the title stays in line with the project name.
-    let projectLeading: CGFloat
-    /// Whether another top-level session follows it in its project (the tree's ├ or └); a child: its parent's next child.
-    let isLast: Bool
-    /// What the row is in the hierarchy (#704): a child steps in, a parent draws a line to its children.
-    let nesting: SidebarTreeNesting
-    let toggleChildren: () -> Void
-    /// Shows the parent in another project (the row's ↗).
-    let openParent: (SessionID) -> Void
-    @AppStorage(ProviderBadgeMode.storageKey) private var providerBadgeMode = ProviderBadgeMode.default.rawValue
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.textMotion) private var textMotion
-
-    var body: some View {
-        let session = store.session(row.id)
-        let content = SidebarRowInputs.content(
-            for: row, session: session, account: session.flatMap { sidebarAccount(for: $0, store: store) },
-            slot: slots.status(for: row.id), landing: store.queuedLanding(of: row.id)
-        )
-        SidebarSessionRowView(
-            content: content,
-            // Drawn typing in; the row's label stays the whole name.
-            title: titles.title(
-                for: row.id, name: content.name, animated: Motion.animatesText(reduceMotion: reduceMotion, textMotion: textMotion)),
-            providerBadge: providerBadge(for: session, store: store, modeRaw: providerBadgeMode),
-            leadingInset: row.isNested
-                ? SidebarMetrics.childTextInset(projectLeading: projectLeading)
-                : SidebarMetrics.sessionTextInset(projectLeading: projectLeading),
-            tree: SidebarTreePosition(projectLeading: projectLeading, isLast: isLast, nesting: nesting),
-            rowID: "session-row-\(row.name)", respond: respond, toggleChildren: toggleChildren,
-            openParent: openParent
-        )
-    }
-}
-
 /// The account `session` names in its row: nil when it is the effective default.
 @MainActor
-private func sidebarAccount(for session: Session, store: DaemonStore) -> SidebarAccountBadge? {
+func sidebarAccount(for session: Session, store: DaemonStore) -> SidebarAccountBadge? {
     SidebarRowInputs.account(
         for: session, projectDefault: store.projects.first { $0.id == session.projectID }?.defaultAccountID,
         globalDefaults: store.defaultAccountIDs, accounts: store.accounts
@@ -67,13 +21,13 @@ private func workspaceContent(of section: SidebarModel.ProjectSection, store: Da
 }
 
 /// A project header in its own view: it owns the hover state (so a pointer entering or leaving re-runs only this view,
-/// not the List body). Selecting it shows the project page (#892). The menu and popover are the sidebar's.
+/// not the sidebar's body). Selecting it shows the project page (#892). The menu and popover are the sidebar's.
 private struct SidebarProjectHeader<Menu: View, PopoverContent: View>: View {
     let section: SidebarModel.ProjectSection
     let store: DaemonStore
     let slots: SlotQueue
     let icons: ProjectIconCache
-    /// Read here (`isSelected`), never by the List body: a selection change re-runs only the two headers it touches.
+    /// Read here (`isSelected`), never by the sidebar's body: a selection change re-runs only the two headers it touches.
     let scene: SceneModel
     let onNewSession: () -> Void
     let onToggleCollapse: () -> Void
@@ -107,62 +61,12 @@ private struct SidebarProjectHeader<Menu: View, PopoverContent: View>: View {
 
 /// The provider badge of `session` under the stored mode: nil when none qualifies.
 @MainActor
-private func providerBadge(for session: Session?, store: DaemonStore, modeRaw: String) -> ProviderBadge.Label? {
+func providerBadge(for session: Session?, store: DaemonStore, modeRaw: String) -> ProviderBadge.Label? {
     guard ProviderBadge.isShown(registeredProviders: store.providers.count), let session else { return nil }
     let project = store.projects.first { $0.id == session.projectID }
     guard let provider = ProviderBadge.provider(
         for: session, project: project, providers: store.providers, mode: ProviderBadgeMode(stored: modeRaw)) else { return nil }
     return ProviderBadge.label(for: provider, info: store.providerInfo(for: provider))
-}
-
-/// Records a sidebar row's frame in the window (`.global`) while it is on screen, from its background: an
-/// `onGeometryChange` on the row itself stops a click selecting it (VM-bisected, macOS 27); a background doesn't.
-/// Appearances are counted, frames never dropped: a List moving a row to a new cell (same state) may report the new
-/// frame and appear before or after the old placement disappears (a dropped first-row frame sent drops to the next row,
-/// VM-traced).
-private struct SidebarRowFrameReader: View {
-    let id: SidebarRowID
-    let tracking: SidebarDragTracking
-
-    var body: some View {
-        Color.clear
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { tracking.setFrame($0, of: id) }
-            .onAppear { tracking.appeared(id) }
-            .onDisappear { tracking.disappeared(id) }
-            .accessibilityHidden(true)
-    }
-}
-
-/// A row's selection fill as its own view: it reads the row's selection flag (`SceneModel.isSelected`), so a selection
-/// change re-runs only the fills of the rows it touches and no row or List body (#633).
-private struct SidebarSelectionFill: View {
-    let scene: SceneModel
-    let selection: SceneSelection
-    /// Row height above the fill: air the row carries that a selection must not cover.
-    var topInset: CGFloat = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let selected = switch selection {
-        case .session(let id): scene.isSelected(id)
-        case .project(let id): scene.isSelected(project: id)
-        }
-        SidebarSelectionBackground(selected: selected)
-            .padding(.top, topInset)
-            .animation(Motion.toggle(reduceMotion: reduceMotion), value: topInset)
-    }
-}
-
-/// What animates the sidebar: the layout (order, groups, sorts), the projects and rows shown (a session added or
-/// archived fades in/out; a re-sort alone doesn't) and the collapsed groups.
-private struct SidebarAnimationKey: Equatable {
-    let layout: SidebarLayout
-    let ids: [ProjectID]
-    /// From the model's rows, never `store.sidebarSessions`: that keeps archived sessions, so archiving changes nothing.
-    let rowIDs: Set<SidebarRowID>
-    let collapsed: Set<GroupID>
-    let collapsedProjects: Set<ProjectID>
-    let collapsedParents: Set<SessionID>
 }
 
 /// What the sidebar's sheets can name: the host's projects and groups.
@@ -185,7 +89,7 @@ struct SidebarView: View {
     @State private var editorProject: ProjectID?
     @State private var groupName: GroupNameRequest?
     @State private var sidebarHeight: CGFloat = 0
-    /// The footer scroll area's height; a change re-reveals the selected row (the List shrinks from the bottom).
+    /// The footer scroll area's height; a change re-reveals the selected row (the table shrinks from the bottom).
     @State private var footerHeight: CGFloat = 0
     /// The footer has a card, for the list to end behind.
     @State private var showsFooter = false
@@ -198,11 +102,11 @@ struct SidebarView: View {
     @State private var targetGroup: GroupID?
     /// The group a project drag is in or would land in (`SidebarDrop.highlightedGroup`): outlined over its extent.
     @State private var highlightedGroup: GroupID?
-    /// The drag's unobserved bookkeeping: the List's and rows' frames for the List-level drop, the drag's source row.
+    /// The drag's unobserved bookkeeping: the table's and rows' frames for the table-level drop, the drag's source row.
     @State private var tracking = SidebarDragTracking()
-    /// The List's table: which rows are on screen, and the animated scroll to one.
+    /// The shown space's table: which rows are on screen, and the animated scroll to one.
     @State private var scroll = SidebarScroll()
-    /// The spaces' Lists on their track: a swipe moves it.
+    /// The spaces' tables on their track: a swipe moves it.
     @State private var pager = SpacePagerModel()
     /// The host's installed Xcodes for the session menus' Xcode submenu (#1067): read here, a menu builds only when open.
     @State private var installedXcodes: [XcodeInstall]?
@@ -211,19 +115,9 @@ struct SidebarView: View {
     private var isCollapsed: Bool { shellSidebar?.isCollapsed ?? false }
     private var footerOverlap: CGFloat { showsFooter ? SidebarFooter.listOverlap : 0 }
 
-    /// No leading or trailing List inset on header and session rows: their views inset their own content
-    /// (`SidebarMetrics`), so the session title lines up with the project name measured from the row's edge.
-    /// No vertical inset either (#894): the row pads itself, so the tree line runs unbroken through the List rows.
-    private static let rowInsets = EdgeInsets()
-    /// A project header's insets: symmetric, so the selection fill (the whole row, as the List's own highlight) has even
-    /// padding; the top one is also the gap between projects (with the row above's bottom inset).
-    private static let headerInsets = EdgeInsets()
-    /// A group header's List insets: none. The air above it (`groupTopSpace`) is the row's own padding: macOS 27 mirrors a
-    /// top List inset onto the bottom, which put a gap between the header and its first project.
-    private static let groupInsets = EdgeInsets()
     /// The air above a group header: where one group (or a loose project) ends and the next begins.
     private static let groupTopSpace = Spacing.m
-    /// The gap between group headers stacked in one List row (`SidebarListRow.groupRun`).
+    /// The gap between group headers stacked in one table row (`SidebarListRow.groupRun`).
     private static let stackedGroupSpacing = Spacing.xs
 
     /// A project header's leading padding: a group member's tile is inset from its group header's glyph; an ungrouped
@@ -313,11 +207,11 @@ struct SidebarView: View {
         host.store.databaseProblem.map { DatabaseProblemPresentation($0, hostName: host.connection.name) }
     }
 
-    /// What one space's List shows.
+    /// What one space's table shows.
     private struct SpaceRows {
         let model: SidebarModel
         let rows: [SidebarRow]
-        /// One entry per List row (the table's rows).
+        /// One entry per table row.
         let listRows: [SidebarListRow]
         let sections: [ProjectID: SidebarModel.ProjectSection]
 
@@ -348,9 +242,9 @@ struct SidebarView: View {
         return SpacePager(model: pager, space: space, order: layout.spaces.map(\.id), landing: { scene.landingSpace }, isBuilt: { page in
             scroll.hasRows(page) || spaceRows(page).listRows.isEmpty
         }, page: { page in
-            list(page == space ? shown : spaceRows(page))
+            table(page == space ? shown : spaceRows(page))
         })
-        // From here on it is the sidebar's, not one space's List: a switch neither closes a sheet nor slides these.
+        // From here on it is the sidebar's, not one space's table: a switch neither closes a sheet nor slides these.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { tracking.list = $0 }
         .mask { SidebarFade() }
         .overlay { SidebarUpdateHints(scroll: scroll, updates: updates) }
@@ -376,7 +270,7 @@ struct SidebarView: View {
         .task(id: InstalledXcodes.key(host)) {
             installedXcodes = await InstalledXcodes.read(host.store)
         }
-        // The drag's safety net: a cancelled drag (released outside the List or the window) reports `.ended` only once
+        // The drag's safety net: a cancelled drag (released outside the table or the window) reports `.ended` only once
         // its image has slid back, ~2 s after the release (VM-traced); Esc is untraced. Like a tab drag (#265), two
         // released-button ticks end it (`TabDragWatchdog`), so rows never stay dimmed after the button is up.
         .task(id: dragging) {
@@ -393,48 +287,45 @@ struct SidebarView: View {
         }
     }
 
-    /// One space's List. What outlives a switch is on the pager (`sessionList`).
-    private func list(_ content: SpaceRows) -> some View {
+    /// One space's rows in our own table (`SidebarTable`, ADR 0075): session rows drawn, headers hosted. The drop, its
+    /// feedback and the empty states stay SwiftUI's, on the table as they were on the table.
+    private func table(_ content: SpaceRows) -> some View {
         let store = host.store
         let layout = store.sidebar
         let (model, rows, listRows, sections) = (content.model, content.rows, content.listRows, content.sections)
         let slots = rows.map(\.slot)
-        return ScrollViewReader { proxy in
-        List(selection: $scene.selection) {
-            // One flat list (group headers, project headers, session rows), not nested `Section`s: a macOS sidebar List
-            // puts ~16pt between sections. No `.reorderable()`/`reorderContainer`: inside `List(selection:)` it stops a
-            // mouse click from selecting a row (VM-bisected, macOS 27). Rows are plain drag sources; the List is the one
-            // drop target and finds the row under the pointer from the rows' frames.
-            let separated = SidebarListRow.separatedProjects(rows)
-            ForEach(listRows) { listRow in
-                if let headers = listRow.headers {
-                    // Stacked headers share a List row (`SidebarListRow`); each stays its own drag source and frame. A lone
-                    // header takes this branch too, so a run growing or shrinking never swaps the row's view.
-                    VStack(alignment: .leading, spacing: Self.stackedGroupSpacing) {
-                        ForEach(headers) { header in
-                            placed(.group(header), store: store, layout: layout, sections: sections)
-                        }
-                    }
-                    .padding(.top, listRow.id == listRows.first?.id ? 0 : Self.groupTopSpace)
-                    // A space may hold nothing but groups.
-                    .background(SidebarScrollProbe(scroll: scroll).accessibilityHidden(true))
-                    .listRowInsets(Self.groupInsets)
-                    .selectionDisabled()
-                    .accessibilityElement(children: .contain)
-                    .transition(.opacity)
-                } else if case .row(let row) = listRow {
-                    placed(row, store: store, layout: layout, sections: sections, topSpace: separated.contains(row.id) ? Self.groupTopSpace : 0)
-                        .transition(.opacity)
-                }
-            }
-        }
-        .accessibilityIdentifier("sidebar")
-        // The window's chrome is the sidebar's surface too (#1560).
-        .listStyle(.sidebar)
-        .scrollContentBackground(.hidden)
+        let separated = SidebarListRow.separatedProjects(rows)
+        // Read here, in the body: a drag rebuilds the rows it dims.
+        let dimmed: Set<SidebarRowID> = dragging == nil ? [] : Set(rows.filter { dims($0.slot) }.map(\.id))
+        return SidebarTable(
+            rows: listRows, separated: separated, groupTopSpace: Self.groupTopSpace, stackedGroupSpacing: Self.stackedGroupSpacing,
+            dimmed: dimmed, sessionDragHelp: SidebarDrop.disabledHelp(.session, in: layout),
+            projectDragHelp: SidebarDrop.disabledHelp(.project, in: layout),
+            bottomInset: footerOverlap, footerHeight: footerHeight, host: host, scene: scene, scroll: scroll, tracking: tracking,
+            actions: SidebarTable.Actions(
+                hosted: { hostedRow($0, first: listRows.first?.id, separated: separated, store: store, layout: layout, sections: sections) },
+                menu: { row, project in AnyView(rowMenu(row, store: store, section: sections[project], layout: layout)) },
+                respond: { respond(to: $0, store: store) },
+                toggleChildren: { setParent($0.id, collapsed: !$0.childrenCollapsed) },
+                openParent: { select(.session($0)) },
+                dragImage: { dragImage(of: $0, store: store) },
+                dragBegan: { id in
+                    tracking.source = id
+                    if dragging != id { dragging = id }
+                },
+                dragEnded: { endDrag() }
+            ),
+            // What `hostedRow` takes from here by value, beyond its row: the rest it reads when it draws.
+            hostedContext: AnyHashable([
+                AnyHashable(targetGroup), AnyHashable(SidebarDrop.disabledHelp(.group, in: layout)),
+                AnyHashable(SidebarDrop.disabledHelp(.project, in: layout)), AnyHashable(ObjectIdentifier(editorFlow)),
+                AnyHashable(reduceMotion), AnyHashable(host.ref),
+            ])
+        )
+        // The rows end behind the footer card (`bottomInset`), not above it.
+        .ignoresSafeArea(.container, edges: .bottom)
         .onDragSessionUpdated { drag in
-            // The drag in flight is the row whose payload SwiftUI asked for; a drag that ends anywhere (dropped,
-            // cancelled, released outside the List) clears it (a cancel late: the watchdog below usually first).
+            // A header's drag (SwiftUI's): the row whose payload SwiftUI asked for. A session row's is the table's own.
             switch drag.phase {
             case .initial, .active:
                 if let source = tracking.source, dragging != source { dragging = source }
@@ -444,21 +335,21 @@ struct SidebarView: View {
                 break
             }
         }
-        // The drop is the List's: a drop destination on a row (any form) stops a click selecting it (VM-bisected).
+        // The drop is the whole table's, as it was the table's.
         .dropDestination(for: SidebarDragPayload.self) { items, session in
             listDrop(items, at: session.location, rows: slots, layout: layout, sections: sections)
         }
         .onDropSessionUpdated { session in
             switch session.phase {
             case .entering, .active:
+                // A drag whose start went unreported is known once it is over the rows.
+                if dragging == nil, let source = tracking.source { dragging = source }
                 guard let hit = tracking.hit(session.location, rows: slots) else { return clearHover() }
                 hover(hit.row, fraction: hit.fraction, rows: slots, layout: layout)
             default:
                 clearHover()
             }
         }
-        // Drag feedback over the List, never in a row: the rows keep their layout, the line sits in the gap between
-        // two rows, the outline around a group's extent (frames from `tracking`, read when the feedback changes).
         .overlay(alignment: .topLeading) {
             SidebarDragFeedback(
                 indicator: indicator,
@@ -467,13 +358,6 @@ struct SidebarView: View {
                 frames: tracking.frames, list: tracking.list, rows: slots
             )
         }
-        .animation(
-            Motion.toggle(reduceMotion: reduceMotion),
-            value: SidebarAnimationKey(
-                layout: layout, ids: store.projects.map(\.id), rowIDs: Set(rows.map(\.id)), collapsed: scene.collapsedGroupIDs,
-                collapsedProjects: scene.collapsedProjectIDs, collapsedParents: scene.collapsedParentIDs
-            )
-        )
         .overlay {
             if let problem = databaseProblem, placement(of: problem) == .emptyState {
                 DatabaseProblemEmptyState(problem)
@@ -484,64 +368,73 @@ struct SidebarView: View {
                 .emptyStateFill()
             }
         }
-        .onChange(of: footerHeight) {
-            // The List shrinks from the bottom when the footer grows: keep the selected row in view (nil anchor =
-            // minimal scroll, nothing when it is already visible).
-            switch scene.selection {
-            case .session(let id)?: proxy.scrollTo(SidebarRowID.session(id))
-            case .project(let id)?: proxy.scrollTo(SidebarRowID.project(id))
-            case nil: break
-            }
+    }
+
+    /// A project header or a run of group headers for the table: the views the table showed, each its own drag source and
+    /// accessibility container (#174), filling the table row.
+    private func hostedRow(
+        _ listRow: SidebarListRow, first: SidebarRowID?, separated: Set<SidebarRowID>, store: DaemonStore, layout: SidebarLayout,
+        sections: [ProjectID: SidebarModel.ProjectSection]
+    ) -> AnyView {
+        if let headers = listRow.headers {
+            return AnyView(
+                VStack(alignment: .leading, spacing: Self.stackedGroupSpacing) {
+                    ForEach(headers) { header in
+                        let row = SidebarRow.group(header)
+                        let source = dragSource(row, layout: layout)
+                        groupHeader(header, layout: layout, dragSource: source)
+                            .opacity(dims(row.slot) ? 0.45 : 1)
+                            .modifier(source)
+                            .accessibilityElement(children: .contain)
+                    }
+                }
+                .padding(.top, listRow.id == first ? 0 : Self.groupTopSpace)
+                // A lone header in a row at the floor sits in its middle, as in the table.
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .accessibilityElement(children: .contain)
+                .ignoresSafeArea()
+            )
         }
+        guard case .row(let row) = listRow, case .project(let section) = row else { return AnyView(EmptyView()) }
+        return AnyView(
+            header(section)
+                .padding(.top, separated.contains(row.id) ? Self.groupTopSpace : 0)
+                .opacity(dims(row.slot) ? 0.45 : 1)
+                // No `.draggable` and no tap gesture: the press on a project header reaches the table, which selects the
+                // row and drags it, as it does a session row (a SwiftUI drag never started there, VM-tested).
+                .modifier(SidebarDragDisabledHelp(text: SidebarDrop.disabledHelp(.project, in: layout)))
+                .accessibilityElement(children: .contain)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .ignoresSafeArea()
+        )
+    }
+
+    /// What follows the pointer while the table drags a row: a session's glyph and title, a project's header without the
+    /// trunk stub (a lone connector under the tile looks broken), as a bitmap.
+    private func dragImage(of row: SidebarRow, store: DaemonStore) -> NSImage? {
+        if case .project(let section) = row {
+            let project = store.projects.first { $0.id == section.id }
+            let icon = ProjectIcon(resolved: project?.settings?.effectiveIcon)
+            let iconData: Data? = if case .image(let token) = icon { host.projectIcons.image(for: section.id, token: token) } else { nil }
+            let view = SidebarProjectHeaderView(
+                projectName: section.name, icon: icon, iconImage: iconData.map { ProjectTileImage(project: section.id, data: $0) },
+                tint: ProjectTint.shown(project?.settings), workspace: workspaceContent(of: section, store: store, slots: host.slots),
+                rollup: section.rollup, collapsed: section.isCollapsed,
+                showsTrunk: false, selected: false, hovering: false,
+                leadingPadding: SidebarMetrics.headerHorizontalPadding, onNewSession: nil
+            )
+            .fixedSize()
+            return SidebarDragImage.render(view, appearance: NSApp.effectiveAppearance)
         }
+        guard case .session(let sessionRow, _, _, _, _) = row else { return nil }
+        let content = SidebarRowInputs.content(
+            for: sessionRow, session: store.session(sessionRow.id), account: nil, slot: host.slots.status(for: sessionRow.id),
+            landing: store.queuedLanding(of: sessionRow.id)
+        )
+        return SidebarDragImage.render(SidebarSessionDragPreview(content: content, title: content.name), appearance: NSApp.effectiveAppearance)
     }
 
     // MARK: Rows
-
-    /// A row as the List (or a stacked-header run) shows it: a plain drag source with its frame reader.
-    private func placed(
-        _ row: SidebarRow, store: DaemonStore, layout: SidebarLayout, sections: [ProjectID: SidebarModel.ProjectSection],
-        topSpace: CGFloat = 0
-    ) -> some View {
-        rowView(row, store: store, layout: layout, sections: sections, topSpace: topSpace)
-            .modifier(dragSource(row, store: store, layout: layout, sections: sections))
-            .background { SidebarRowFrameReader(id: row.id, tracking: tracking) }
-            // Its own accessibility container inside the drag source (#174): without it a drag row's frame can
-            // swallow the rows after it for XCUITest and pointer-driven assistive tools.
-            .accessibilityElement(children: .contain)
-    }
-
-    @ViewBuilder
-    private func rowView(
-        _ row: SidebarRow, store: DaemonStore, layout: SidebarLayout, sections: [ProjectID: SidebarModel.ProjectSection],
-        topSpace: CGFloat
-    ) -> some View {
-        switch row {
-        case .group(let header):
-            groupHeader(header, layout: layout, dragSource: dragSource(row, store: store, layout: layout, sections: sections))
-                .listRowInsets(Self.groupInsets)
-                .selectionDisabled()
-                .opacity(dims(row.slot) ? 0.45 : 1)
-        case .project(let section):
-            headerRow(section, topSpace: topSpace)
-                .opacity(dims(row.slot) ? 0.45 : 1)
-        case .session(let sessionRow, let project, let group, let isLast, let nesting):
-            SidebarSessionRow(
-                row: sessionRow, store: store, slots: host.slots, titles: host.titleReveals,
-                respond: respond(to: sessionRow, store: store),
-                projectLeading: Self.projectLeading(grouped: group != nil), isLast: isLast, nesting: nesting,
-                toggleChildren: { setParent(sessionRow.id, collapsed: !sessionRow.childrenCollapsed) },
-                openParent: { select(.session($0)) }
-            )
-                .listRowInsets(Self.rowInsets)
-                .background(NativeSelectionSuppressor().accessibilityHidden(true))
-                .background(SidebarScrollProbe(scroll: scroll).accessibilityHidden(true))
-                .listRowBackground(SidebarSelectionFill(scene: scene, selection: .session(sessionRow.id)))
-                .tag(SceneSelection.session(sessionRow.id))
-                .contextMenu { rowMenu(sessionRow, store: store, section: sections[project], layout: layout) }
-                .opacity(dims(row.slot) ? 0.45 : 1)
-        }
-    }
 
     /// While dragging (approved UX): a dragged project or group dims with what travels with it; a dragged session dims
     /// everything outside its project (it can only move within it).
@@ -554,48 +447,8 @@ struct SidebarView: View {
         }
     }
 
-    private func dragSource(
-        _ row: SidebarRow, store: DaemonStore, layout: SidebarLayout, sections: [ProjectID: SidebarModel.ProjectSection]
-    ) -> SidebarDragSource {
-        SidebarDragSource(
-            id: row.id, disabledHelp: SidebarDrop.disabledHelp(SidebarDragPayload(id: row.id).kind, in: layout), tracking: tracking,
-            preview: preview(of: row, store: store)
-        )
-    }
-
-    private func preview(of row: SidebarRow, store: DaemonStore) -> (() -> AnyView)? {
-        if case .project(let section) = row { return projectPreview(of: section, store: store) }
-        guard case .session(let sessionRow, _, _, _, _) = row else { return nil }
-        return {
-            let session = store.session(sessionRow.id)
-            let content = SidebarRowInputs.content(
-                for: sessionRow, session: session, account: nil, slot: host.slots.status(for: sessionRow.id),
-                landing: store.queuedLanding(of: sessionRow.id)
-            )
-            let view = SidebarSessionDragPreview(content: content, title: content.name)
-            // A bitmap: SwiftUI's preview renderer drew only the shapes of the view (no text, no symbols).
-            guard let image = SidebarDragImage.render(view, appearance: NSApp.effectiveAppearance) else { return AnyView(view) }
-            return AnyView(Image(nsImage: image))
-        }
-    }
-
-    /// A dragged project: its header as a bitmap, without the trunk stub (a lone connector under the tile looks broken).
-    private func projectPreview(of section: SidebarModel.ProjectSection, store: DaemonStore) -> () -> AnyView {
-        {
-            let project = store.projects.first { $0.id == section.id }
-            let icon = ProjectIcon(resolved: project?.settings?.effectiveIcon)
-            let iconData: Data? = if case .image(let token) = icon { host.projectIcons.image(for: section.id, token: token) } else { nil }
-            let view = SidebarProjectHeaderView(
-                projectName: section.name, icon: icon, iconImage: iconData.map { ProjectTileImage(project: section.id, data: $0) },
-                tint: ProjectTint.shown(project?.settings), workspace: workspaceContent(of: section, store: store, slots: host.slots),
-                rollup: section.rollup, collapsed: section.isCollapsed,
-                showsTrunk: false, selected: false, hovering: false,
-                leadingPadding: SidebarMetrics.headerHorizontalPadding, onNewSession: nil
-            )
-            .fixedSize()
-            guard let image = SidebarDragImage.render(view, appearance: NSApp.effectiveAppearance) else { return AnyView(view) }
-            return AnyView(Image(nsImage: image))
-        }
+    private func dragSource(_ row: SidebarRow, layout: SidebarLayout) -> SidebarDragSource {
+        SidebarDragSource(id: row.id, disabledHelp: SidebarDrop.disabledHelp(SidebarDragPayload(id: row.id).kind, in: layout), tracking: tracking)
     }
 
     private func groupHeader(_ header: SidebarModel.GroupHeader, layout: SidebarLayout, dragSource: SidebarDragSource) -> some View {
@@ -681,7 +534,7 @@ struct SidebarView: View {
         if highlighted != highlightedGroup { highlightedGroup = highlighted }
     }
 
-    /// A drop on the List at `location` (its space) lands on the row under it. The drag session may report its end
+    /// A drop on the table at `location` (its space) lands on the row under it. The drag session may report its end
     /// before this runs, so the dragged row comes from the payload, not `dragging`.
     private func listDrop(
         _ items: [SidebarDragPayload], at location: CGPoint, rows: [SidebarDrop.Slot], layout: SidebarLayout,
@@ -721,20 +574,6 @@ struct SidebarView: View {
     }
 
     // MARK: Pieces
-
-    /// The project header: selecting it shows the project's page (#892). The tag is a plain `SceneSelection` (the List
-    /// ignores an `Optional` one).
-    /// `topSpace`: air above a loose project that follows a group, inside the row; the selection fill starts below it.
-    private func headerRow(_ section: SidebarModel.ProjectSection, topSpace: CGFloat) -> some View {
-        header(section)
-            .padding(.top, topSpace)
-            .animation(Motion.toggle(reduceMotion: reduceMotion), value: topSpace)
-            .listRowInsets(Self.headerInsets)
-            .background(NativeSelectionSuppressor().accessibilityHidden(true))
-            .background(SidebarScrollProbe(scroll: scroll).accessibilityHidden(true))
-            .listRowBackground(SidebarSelectionFill(scene: scene, selection: .project(section.id), topInset: topSpace))
-            .tag(SceneSelection.project(section.id))
-    }
 
     /// Tile and name (the home is its own row, #892); it sets `project-header-<name>` and `new-session-<name>` itself.
     private func header(_ section: SidebarModel.ProjectSection) -> some View {

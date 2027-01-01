@@ -3,9 +3,8 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// The sidebar List's `NSTableView`: which List rows are on screen, and an animated scroll to one. AppKit because a
-/// List's `ScrollViewReader` doesn't animate on macOS and no SwiftUI API reports its visible rows. A table row is a
-/// List row, by index.
+/// The sidebar's `NSTableView` (`SidebarTable`): which of its rows are on screen, and an animated scroll to one. A
+/// table row is a `SidebarListRow`, by index.
 @MainActor @Observable final class SidebarScroll {
     /// The rows whose middle is clear of the toolbar and the footer; nil until the table is known. During a scroll, those
     /// from before it, until it rests: what follows them draws in the window's hosting view, and AppKit answers an update
@@ -21,7 +20,7 @@ import SwiftUI
     /// Counts the scroll's moves: one during the wait starts it over.
     @ObservationIgnored private var moves = 0
     @ObservationIgnored private let clock: any Clock<Duration>
-    /// The space whose List this is about: another that is there too (`SpacePager`, a swipe) doesn't count.
+    /// The space whose table this is about: another that is there too (`SpacePager`, a swipe) doesn't count.
     @ObservationIgnored private(set) var page: SpaceID?
     /// Every page's table while it lives: one that was there before it is shown has no new row to say so.
     @ObservationIgnored private var tables: [SpaceID?: WeakTable] = [:]
@@ -30,12 +29,12 @@ import SwiftUI
 
     /// Room left around a revealed row, so an update hint doesn't cover it.
     private static let margin: CGFloat = 32
-    /// How long the List stands still before the scroll counts as over (the transcript's `chromeScrollRest`).
+    /// How long the table stands still before the scroll counts as over (the transcript's `chromeScrollRest`).
     static let scrollRest: Duration = .milliseconds(100)
 
     init(clock: any Clock<Duration> = ContinuousClock()) { self.clock = clock }
 
-    /// `page`'s List shows from now on.
+    /// `page`'s table shows from now on.
     func show(_ page: SpaceID?) {
         guard page != self.page else { return }
         tables = tables.filter { $0.value.table?.window != nil }
@@ -51,10 +50,10 @@ import SwiftUI
         measureSoon()
     }
 
-    /// Whether `page`'s List has made rows.
+    /// Whether `page`'s table is there.
     func hasRows(_ page: SpaceID?) -> Bool { tables[page]?.table != nil }
 
-    /// Called by every row's probe. Rows arriving in a List shorter than its view move no bounds and no frame, so each
+    /// Called by every update of the table. Rows arriving in a table shorter than its view move no bounds and no frame, so each
     /// call measures again.
     func attach(_ table: NSTableView, page: SpaceID? = nil) {
         if tables[page]?.table !== table { tables[page] = WeakTable(table: table) }
@@ -146,40 +145,9 @@ import SwiftUI
     }
 }
 
-/// Hands the List's table to `SidebarScroll` from a row's background, as its space's (`\.sidebarPage`).
-struct SidebarScrollProbe: NSViewRepresentable {
-    let scroll: SidebarScroll
-
-    final class Probe: NSView {
-        var scroll: SidebarScroll?
-        var page: SpaceID?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            attach()
-        }
-
-        func attach() {
-            guard window != nil else { return }
-            let table = sequence(first: superview, next: { $0?.superview }).lazy.compactMap { $0 as? NSTableView }.first
-            if let table { scroll?.attach(table, page: page) }
-        }
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    }
-
-    func makeNSView(context: Context) -> Probe { Probe() }
-
-    func updateNSView(_ view: Probe, context: Context) {
-        view.scroll = scroll
-        view.page = context.environment.sidebarPage
-        view.attach()
-    }
-}
-
 /// Brings the window's selection into view each time it changes (⌘K, ⇧⌘[ / ⇧⌘], a new session). A row that isn't listed
 /// yet (a session just created, a group still expanding) is revealed when it is. Its own view: it reads the selection,
-/// which the List body never does (#633).
+/// which the sidebar body never does (#633).
 struct SidebarSelectionReveal: View {
     let scene: SceneModel
     let scroll: SidebarScroll
@@ -204,13 +172,13 @@ struct SidebarSelectionReveal: View {
                 if anchor.selected != revealed { revealed = nil }
                 guard revealed == nil, let index = anchor.index else { return }
                 revealed = anchor.selected
-                // After the List has taken the rows of this update.
+                // After the table has taken the rows of this update.
                 Task { @MainActor in scroll.reveal(index, animated: !reduceMotion) }
             }
     }
 }
 
-/// The pills over the List's ends while rows with news are scrolled out of view. Its own view: only it follows the
+/// The pills over the table's ends while rows with news are scrolled out of view. Its own view: only it follows the
 /// scroll position.
 struct SidebarUpdateHints: View {
     let scroll: SidebarScroll

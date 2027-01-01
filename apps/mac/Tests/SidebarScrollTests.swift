@@ -5,7 +5,38 @@ import SwiftUI
 import Testing
 @testable import Percolator_Dev
 
-/// `SidebarScroll` against a real sidebar List: a table row is a List row, and a reveal scrolls it into view.
+/// Hands the table above it to `SidebarScroll`, as `SidebarTable` does with its own.
+private struct SidebarScrollProbe: NSViewRepresentable {
+    let scroll: SidebarScroll
+
+    final class Probe: NSView {
+        var scroll: SidebarScroll?
+        var page: SpaceID?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            attach()
+        }
+
+        func attach() {
+            guard window != nil else { return }
+            let table = sequence(first: superview, next: { $0?.superview }).lazy.compactMap { $0 as? NSTableView }.first
+            if let table { scroll?.attach(table, page: page) }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+
+    func updateNSView(_ view: Probe, context: Context) {
+        view.scroll = scroll
+        view.page = context.environment.sidebarPage
+        view.attach()
+    }
+}
+
+/// `SidebarScroll` against a real table (a List's): which rows show, and a reveal scrolls one into view.
 @Suite(.timeLimit(.minutes(1))) struct SidebarScrollTests {
     private struct Fixture: View {
         let scroll: SidebarScroll

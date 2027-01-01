@@ -528,8 +528,9 @@ private struct HeaderTitleLine<Collapse: View, Accessory: View>: View {
 }
 
 /// The pending approval: tool name, then Allow / Deny (beside it, or below it in a narrow row). Without a responder
-/// (`respond` nil) the tool shows alone. The tool name is in the row's label, so hidden here.
-private struct ApprovalPart: View {
+/// (`respond` nil) the tool shows alone. The tool name is in the row's label, so hidden here. The Mac's drawn row hosts
+/// it as it is (`SidebarSessionRowNSView`).
+struct ApprovalPart: View {
     let tool: String
     let pending: PendingRequestSummary
     let inlineWidth: CGFloat

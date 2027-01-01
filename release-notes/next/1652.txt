@@ -1,1 +1,2 @@
-FIXED mac: The sidebar scrolls smoothly on 120 Hz screens. (#1652)
+FIXED mac: The sidebar scrolls smoothly, also with many sessions working. (#1652, #1715)
+INTERNAL ios: Mac sidebar rows drawn in an own table in the shared UI package. (#1715)

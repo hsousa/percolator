@@ -43,6 +43,7 @@
         { "path": "PercolatorMacTests.xcconfig" },
         { "path": "PercolatorMacUITests.xcconfig" },
         { "path": "PercolatorMenuBar.xcconfig" },
+        { "path": "PercolatorSafari.xcconfig" },
         { "path": "Project.xcconfig" },
       ],
     },
@@ -61,6 +62,20 @@
       "children": [
         { "path": "Percolator-dev.icon", "target-membership": [ "Percolator/resources" ] },
         { "path": "Percolator.icon", "target-membership": [ "Percolator/resources" ] },
+      ],
+    }, {
+      "kind": "folder",
+      "path": "SafariExtension",
+      "target-membership": [
+        "PercolatorSafari",
+      ],
+      "membership-exceptions": [
+        {
+          "target": "PercolatorSafari",
+          "exclusions": [
+            "Info.plist",
+          ],
+        },
       ],
     },
     { "kind": "folder", "path": "Shared", "target-membership": [ "Percolator", "PercolatorMenuBar" ] },
@@ -104,6 +119,7 @@
         { "path": "<PRODUCTS>/PercolatorMacTests.xctest", "id": "8CE5A31F8B7F1D5412E93C78", "type": "wrapper.cfbundle", "index": false },
         { "path": "<PRODUCTS>/PercolatorMacUITests.xctest", "id": "39DBAFD4D7AC2022E470EC75", "type": "wrapper.cfbundle", "index": false },
         { "path": "<PRODUCTS>/Percolator Dev Menu.app", "id": "16F86B51A859869E33E87F8B", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/PercolatorSafari.appex", "id": "5AFA21000000000000000001", "type": "wrapper.app-extension", "index": false, "target-membership": [ { "build-phase": "Percolator/copy/Embed Foundation Extensions", "header-preservation": "remove-on-copy" } ] },
       ],
     },
   ],
@@ -121,6 +137,7 @@
       ],
       "dependencies": [
         "PercolatorMenuBar",
+        "PercolatorSafari",
         { "kind": "package", "package": "SwiftLintPlugins", "product-name": "SwiftLintBuildToolPlugin", "product-type": "build-tool-plugin" },
       ],
       "build-phases": [
@@ -152,6 +169,10 @@
           "run-on-every-build": true,
           "shell": "/bin/sh",
           "script": "\"$SRCROOT/Scripts/embed-browser-host.sh\"",
+        }, {
+          "kind": "copy",
+          "name": "Embed Foundation Extensions",
+          "bundle-base-path": "plugins-directory",
         },
       ],
       "package-product-members": [
@@ -198,6 +219,42 @@
           "build-phase": { "build-phase": "frameworks" },
         }, {
           "product-name": "PercolatorUI",
+          "build-phase": { "build-phase": "frameworks" },
+        },
+      ],
+    }, {
+      "name": "PercolatorSafari",
+      "id": "5AFA21000000000000000007",
+      "product": "Products/PercolatorSafari.appex",
+      "product-type": "app-extension",
+      "legacy-provisioning-style": "automatic",
+      "legacy-team-id": "THP5S299RN",
+      "specialized-configurations": [
+        { "name": "Debug", "file": "Config/PercolatorSafari.xcconfig" },
+        { "name": "Release", "file": "Config/PercolatorSafari.xcconfig" },
+      ],
+      "dependencies": [
+        { "kind": "package", "package": "SwiftLintPlugins", "product-name": "SwiftLintBuildToolPlugin", "product-type": "build-tool-plugin" },
+      ],
+      "build-phases": [
+        "compile-sources",
+        "resources",
+        "frameworks",
+        {
+          "kind": "script",
+          "name": "Put the extension's scripts in",
+          "log-environment-variables": true,
+          "run-on-every-build": true,
+          "shell": "/bin/sh",
+          "script": "\"$SRCROOT/Scripts/safari-extension.sh\"",
+        },
+      ],
+      "package-product-members": [
+        {
+          "product-name": "PercolatorClient",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "product-name": "PercolatorProtocol",
           "build-phase": { "build-phase": "frameworks" },
         },
       ],

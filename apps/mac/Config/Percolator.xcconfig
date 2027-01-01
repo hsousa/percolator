@@ -12,7 +12,9 @@ ENABLE_HARDENED_RUNTIME = NO
 ENABLE_HARDENED_RUNTIME[config=Release] = YES
 // get-task-allow = false, stated: a hardened daemon's person check matches it (#542; LWCR can't match an absent key).
 // Debug keeps Xcode's injected true (refused by a Release daemon).
-CODE_SIGN_ENTITLEMENTS[config=Release] = Release.entitlements
+// Both: the app group the Safari extension reaches the app through (#1710, ADR 0077). A team-prefixed one needs no profile.
+CODE_SIGN_ENTITLEMENTS[config=Release] = App.entitlements
+CODE_SIGN_ENTITLEMENTS[config=Debug] = AppDebug.entitlements
 // The app has no App Intents; skipping extraction silences "Metadata extraction skipped" (tool warning).
 // Only this target and the menu bar helper: remove it when App Intents are added.
 LM_SKIP_METADATA_EXTRACTION = YES
@@ -38,6 +40,9 @@ PERCOLATOR_URL_SCHEME[config=Release] = percolator
 // The menu bar helper's PRODUCT_NAME (PercolatorMenuBar.xcconfig), for embed-daemon.sh's ProgramArguments.
 PERCOLATOR_MENU_BAR_NAME[config=Debug] = Percolator Dev Menu
 PERCOLATOR_MENU_BAR_NAME[config=Release] = Percolator Menu
+// The app group, as in App(Debug).entitlements and PercolatorSafari.xcconfig. Short: its folder's socket path has 103 bytes.
+PERCOLATOR_APP_GROUP[config=Debug] = THP5S299RN.percolator-dev
+PERCOLATOR_APP_GROUP[config=Release] = THP5S299RN.percolator
 // Sparkle (`UpdatePolicy`): no updater without an https feed and a key, so Debug never runs one.
 PERCOLATOR_FEED_URL[config=Debug] =
 PERCOLATOR_FEED_URL[config=Release] = https:/$()/percolator.updates.butitworks.com/appcast.xml

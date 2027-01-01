@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "__NAME__",
+  "description": "Shows the session of a GitHub issue in its page, or opens Percolator to start one.",
+  "version": "__VERSION__",
+  "permissions": ["nativeMessaging"],
+  "background": { "scripts": ["background.js"], "persistent": false },
+  "content_scripts": [
+    { "matches": ["https://github.com/*"], "js": ["github.js", "section.js", "content.js"], "run_at": "document_idle" }
+  ],
+  "icons": { "48": "icons/48.png", "128": "icons/128.png" }
+}

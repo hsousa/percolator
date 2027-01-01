@@ -25,11 +25,13 @@ import Testing
             return app
         }
 
+        @Sendable func dial() throws -> any FrameTransport {
+            guard let next = apps.withLock({ $0.isEmpty ? nil : $0.removeFirst() }) else { throw POSIXError(.ECONNREFUSED) }
+            return next
+        }
+
         func relay() -> IssueLinkRelay {
-            IssueLinkRelay(browser: "helium", scheme: "percolator-dev", clock: clock, dial: {
-                guard let next = self.apps.withLock({ $0.isEmpty ? nil : $0.removeFirst() }) else { throw POSIXError(.ECONNREFUSED) }
-                return next
-            }, reply: { data in
+            IssueLinkRelay(browser: "helium", scheme: "percolator-dev", clock: clock, dial: dial, reply: { data in
                 let reply = try? JSONDecoder().decode(IssueLinkReply.self, from: data)
                 self.told.withLock { $0.append(reply ?? IssueLinkReply(id: -1)) }
             })

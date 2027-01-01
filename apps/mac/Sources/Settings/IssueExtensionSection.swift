@@ -3,17 +3,14 @@ import PercolatorClient
 import PercolatorUI
 import SwiftUI
 
-/// Settings > General: the browsers that show an issue's session in its GitHub page (#1709). Absent without one installed (`GeneralPane` looks again
-/// when it opens).
+/// Settings > General: the browsers that show an issue's session in its GitHub page (#1709): Safari, then the installed Chromium ones
+/// (`GeneralPane` looks again when it opens).
 struct IssueExtensionSection: View {
     let extensions: IssueExtensions
 
     var body: some View {
-        if !extensions.folders.isEmpty { section }
-    }
-
-    private var section: some View {
         Section {
+            safari
             ForEach(extensions.folders) { folder in
                 Toggle(folder.name, isOn: Binding(get: { extensions.on.contains(folder.id) }, set: { extensions.set(folder, on: $0) }))
                     .accessibilityIdentifier("settings-issue-extension-\(folder.browsers[0].id)")
@@ -45,8 +42,26 @@ struct IssueExtensionSection: View {
         } footer: {
             Text("""
                 An extension shows an issue’s session in its GitHub page, and opens Percolator to start one. Turning a browser \
-                on lets that browser’s extension ask this app. This setting stays on this Mac.
+                on lets that browser’s extension ask this app; Safari’s is turned on in Safari. This setting stays on this Mac.
                 """)
+        }
+    }
+
+    /// No switch (#1710): only Safari turns its extensions on. Asked again when the person comes back from there.
+    private var safari: some View {
+        LabeledContent("Safari") {
+            Button("Open Safari Settings…") { Task { await extensions.openSafariSettings() } }
+                .accessibilityIdentifier("settings-issue-extension-safari-open")
+        }
+        .settingDetail {
+            SafariExtensionStatusText(status: extensions.safariStatus, error: extensions.safariError)
+                .accessibilityIdentifier("settings-issue-extension-status-safari")
+        }
+        .task {
+            await extensions.refreshSafari()
+            for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification).map({ _ in () }) {
+                await extensions.refreshSafari()
+            }
         }
     }
 
@@ -54,6 +69,23 @@ struct IssueExtensionSection: View {
     private func reveal(_ folder: URL) {
         let parent = folder.deletingLastPathComponent()
         if !NSWorkspace.shared.selectFile(folder.path, inFileViewerRootedAtPath: parent.path) { NSWorkspace.shared.open(parent) }
+    }
+}
+
+private struct SafariExtensionStatusText: View {
+    let status: IssueExtensions.SafariStatus
+    let error: String?
+
+    var body: some View {
+        if let error {
+            Text("Safari’s extension has a problem: \(error)")
+        } else {
+            switch status {
+            case .on: Text("On")
+            case .off: Text("Off. Turn on Percolator in Safari’s settings, under Extensions, and allow it on github.com.")
+            case .unknown: Text("Safari doesn’t list the extension yet. Quit Safari and open it again.")
+            }
+        }
     }
 }
 

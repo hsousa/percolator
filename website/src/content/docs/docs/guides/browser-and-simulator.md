@@ -17,6 +17,7 @@ covers:
   - apps/mac/Sources/Browser/WorkItemActions.swift
   - helpers/issue-section/section.js
   - helpers/chromium-extension/content.js
+  - helpers/safari-extension/manifest.json
   - packages/PercolatorClient/Sources/PercolatorClient/IssueLink/ChromiumBrowser.swift
   - apps/mac/Sources/Settings/IssueExtensionSection.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Browser/BrowserIssueSection.swift
@@ -121,9 +122,18 @@ GitHub's page can read what the section shows. To turn it off, use **Show sessio
 
 ### The session in other browsers
 
-On the Mac, an extension shows the same section in GitHub's issue pages in Helium, Google Chrome, Brave, Microsoft Edge, Vivaldi and Arc. So far it has been tried by hand in Helium only. It shows the sessions of every host you added to Percolator. **Show Session** brings Percolator forward on the session. **Start Session** opens New Session filled in, and nothing starts until you send the message.
+On the Mac, an extension shows the same section in GitHub's issue pages in Safari, Helium, Google Chrome, Brave, Microsoft Edge, Vivaldi and Arc. Of the Chromium browsers it has been tried by hand in Helium only so far. It shows the sessions of every host you added to Percolator. **Show Session** brings Percolator forward on the session. **Start Session** opens New Session filled in, and nothing starts until you send the message.
 
-To install it:
+In Safari, the extension comes with Percolator:
+
+1. In Percolator, open Settings > General and click **Open Safari Settings…** under **Issues in other browsers**.
+2. Turn on **Percolator** in Safari's list of extensions.
+3. Allow it on github.com: Safari asks the first time you open a page there, or set it under **Edit Websites…**.
+4. Reload the issue's page.
+
+Percolator's settings show whether Safari has it turned on. It is updated with Percolator. If Safari doesn't list it, quit Safari and open it again.
+
+To install it in the other browsers:
 
 1. In Percolator, open Settings > General and turn on your browser under **Issues in other browsers**. Google Chrome and Brave share one switch.
 2. Click **Show in Finder** next to **Extension**.
@@ -132,11 +142,11 @@ To install it:
 
 The status under the switch changes to **Connected** while an issue is open in the browser. The browser may ask whether Percolator can be opened the first time you click a button.
 
-After an update of Percolator, the section may ask you to update the extension. Click the reload button on its card in the Extensions page, then reload the issue's page.
+After an update of Percolator, the section in these browsers may ask you to update the extension. Click the reload button on its card in the Extensions page, then reload the issue's page.
 
 While Percolator isn't running, the section only has an **Open in Percolator** button. A session on a host that isn't connected says **Not connected**.
 
-The extension runs on github.com only, and can only ask Percolator which session an issue has. It can't change anything. To remove it, turn off the switch in Settings and remove the extension in the browser.
+The extension runs on github.com only, and can only ask Percolator which session an issue has. It can't change anything. To remove it, turn off the switch in Settings and remove the extension in the browser. In Safari, turn it off in Safari's settings.
 
 ### Sleeping tabs
 

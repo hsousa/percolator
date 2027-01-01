@@ -103,6 +103,12 @@ expect "the browsers' extension -> Client (BrowserRegistrationTests), --host, th
   "PercolatorClient $g --host build:--mac scripts/tests/test-d.sh" helpers/chromium-extension/manifest.json
 expect "the extension's tests -> --host" "$g --host" helpers/chromium-extension/tests/extension_tests.swift
 expect "the extension's script -> the Mac app, its test" "build:--mac scripts/tests/test-d.sh" scripts/chromium-extension.sh
+printf '"$here/../safari-extension.sh"\n' > "$repo/scripts/tests/test-d.sh"
+expect "Safari's extension -> --host, the Mac app, its script's test (#1710)" "$g --host build:--mac scripts/tests/test-d.sh" \
+  helpers/safari-extension/background.js
+expect "Safari's extension ships the shared scripts" "$g --host build:--mac scripts/tests/test-d.sh" helpers/issue-section/section.js
+expect "Safari's extension's tests -> --host" "$g --host" helpers/safari-extension/tests/extension_tests.swift
+expect "Safari's script -> the Mac app, its test" "build:--mac scripts/tests/test-d.sh" scripts/safari-extension.sh
 expect "browser host -> not the live check's test" "$g --host" helpers/browser-host/src/host.mm
 rm "$repo/scripts/tests/test-d.sh"
 expect "browser host scripts -> --host (guards read only helpers/)" "--host" scripts/browser-host/test.sh

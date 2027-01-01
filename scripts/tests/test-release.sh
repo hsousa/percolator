@@ -100,6 +100,13 @@ case "$1" in
       mkdir -p "$contents/Resources/browser-extension"
       echo '{}' > "$contents/Resources/browser-extension/manifest.json"
     fi
+    if [[ -z "${STUB_NO_SAFARI:-}" ]]; then
+      safari="$contents/PlugIns/PercolatorSafari.appex/Contents"
+      mkdir -p "$safari/MacOS" "$safari/Resources"; echo safari > "$safari/MacOS/PercolatorSafari"
+      [[ -n "${STUB_NO_SAFARI_SCRIPTS:-}" ]] || echo '{}' > "$safari/Resources/manifest.json"
+      printf '<plist version="1.0"><dict><key>PercolatorAppGroup</key><string>%s</string></dict></plist>' \
+        "${STUB_SAFARI_GROUP-THP5S299RN.percolator}" > "$safari/Info.plist"
+    fi
     if [[ -z "${STUB_NO_BUNDLED_PANELS:-}" ]]; then
       mkdir -p "$contents/Resources/bundled-panels/my-issues"
       echo '{}' > "$contents/Resources/bundled-panels/my-issues/panel.json"
@@ -127,6 +134,7 @@ case "$1" in
 <dict>
   <key>CFBundleShortVersionString</key><string>${STUB_VERSION-$version}</string>
   <key>CFBundleVersion</key><string>${STUB_BUILD-$build}</string>
+  <key>PercolatorAppGroup</key><string>THP5S299RN.percolator</string>
   <key>SUFeedURL</key><string>${STUB_FEED-https://percolator.updates.butitworks.com/appcast.xml}</string>
   <key>SUPublicEDKey</key><string>${STUB_KEY-testPublicKey=}</string>
   <key>PercolatorBetaFeedURL</key><string>${STUB_BETA_FEED-https://percolator.updates.butitworks.com/beta/appcast.xml}</string>
@@ -155,6 +163,7 @@ case " $* " in
     # STUB_DROP_ENTITLEMENT / STUB_ADD_ENTITLEMENT = "<bundle>:<key>" take one away from / give one to one bundle.
     keys=()
     case "$target" in
+      */PercolatorSafari.appex) keys=(com.apple.security.app-sandbox) ;;
       *"/Percolator Browser Host Helper (Renderer).app") keys=(com.apple.security.cs.allow-jit) ;;
       *"/Percolator Browser Host Helper (GPU).app") keys=(com.apple.security.cs.allow-unsigned-executable-memory) ;;
       *"/Percolator Browser Host Helper (Plugin).app")
@@ -176,6 +185,10 @@ case " $* " in
     fi
     if ((${#keys[@]} + ${#falses[@]})); then
       echo '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'
+      # The app group of the app and its Safari extension (#1710); STUB_NO_GROUP names one signed without.
+      if [[ "$target" == */Percolator.app || "$target" == */PercolatorSafari.appex ]] && ! matches "${STUB_NO_GROUP:-}"; then
+        echo "  <key>com.apple.security.application-groups</key><array><string>${STUB_SIGNED_GROUP:-THP5S299RN.percolator}</string></array>"
+      fi
       for key in ${keys[@]+"${keys[@]}"}; do echo "  <key>$key</key>"; echo '  <true/>'; done
       for key in ${falses[@]+"${falses[@]}"}; do echo "  <key>$key</key>"; echo '  <false/>'; done
       [[ -n "${STUB_NOISY:-}" ]] && for ((i = 0; i < 5000; i++)); do echo "  <key>com.example.padding.$i</key><false/>"; done
@@ -542,7 +555,7 @@ ${2-}
 PERCOLATOR_SU_PUBLIC_KEY = ${1-testPublicKey=}
 XCCONFIG
   printf '// Project settings.\nMARKETING_VERSION = 0.1\nCURRENT_PROJECT_VERSION = 1\n' > "$repo/apps/mac/Config/Project.xcconfig"
-  cp "$here/../../apps/mac/Release.entitlements" "$repo/apps/mac/Release.entitlements"
+  cp "$here/../../apps/mac/"{Release,App}.entitlements "$repo/apps/mac/"
   mkdir -p "$repo/apps/ios/Config"
   printf '// iOS project settings.\nMARKETING_VERSION = 0.1\nCURRENT_PROJECT_VERSION = 1\n' > "$repo/apps/ios/Config/Project.xcconfig"
   proto 163 163
@@ -1464,6 +1477,13 @@ stops "a missing panels helper" "percolator-panels is missing from the app" STUB
 stops "missing bundled panels" "the bundled panels are missing from the app" STUB_NO_BUNDLED_PANELS=1
 stops "a missing issue link helper" "percolator-issue-link is missing from the app" STUB_NO_ISSUE_LINK=1
 stops "a missing browser extension" "the browser extension is missing from the app" STUB_NO_BROWSER_EXTENSION=1
+stops "a missing Safari extension" "PercolatorSafari.appex is missing from the app" STUB_NO_SAFARI=1
+stops "a Safari extension without its scripts" "the Safari extension has no scripts" STUB_NO_SAFARI_SCRIPTS=1
+stops "a Safari extension without the hardened runtime" "PercolatorSafari.appex is not signed with the hardened runtime" STUB_NO_RUNTIME=PercolatorSafari.appex
+stops "a Safari extension without the sandbox" "PercolatorSafari.appex lacks the com.apple.security.app-sandbox entitlement" \
+  STUB_DROP_ENTITLEMENT=PercolatorSafari.appex:com.apple.security.app-sandbox
+stops "an app signed without the app group" "Percolator.app isn't signed for the app group" STUB_NO_GROUP=Percolator.app
+stops "a Safari extension of another app group" "PercolatorSafari.appex isn't signed for the app group" STUB_SAFARI_GROUP=THP5S299RN.percolator-dev
 stops "a helper with get-task-allow" "get-task-allow entitlement" STUB_TASK_ALLOW=percolatord
 stops "a menu bar helper without the hardened runtime" "Percolator Menu.app is not signed with the hardened runtime" "STUB_NO_RUNTIME=Percolator Menu.app"
 stops "a menu bar helper with a bad signature" "verify failed for Percolator Menu.app" "STUB_VERIFY_FAIL=Percolator Menu.app"
@@ -1473,19 +1493,21 @@ stops "an app that doesn't state get-task-allow false" "Percolator.app doesn't s
 stops "a menu bar helper that doesn't state get-task-allow false" "Percolator Menu.app doesn't state get-task-allow false" \
   "STUB_NO_TASK_DENY=Percolator Menu.app"
 # Xcode's Developer ID signing drops a stated get-task-allow false: the export's app and menu bar helper are re-signed
-# with Release.entitlements (helper first, the app's seal covers it), hardened and timestamped, before every check.
+# with their own entitlements file (helper first, the app's seal covers it), hardened and timestamped, before every check.
 make_repo
 run -- mac --version 26.2 --dry-run
-resign="^codesign --force --options runtime --timestamp --entitlements $repo/apps/mac/Release.entitlements"
-resign="$resign --sign FEDCBA9876543210FEDCBA9876543210FEDCBA98"
-((status == 0)) && in_order '^xcodebuild -exportArchive' "$resign .*/Contents/Helpers/Percolator Menu.app\$" \
-  "$resign .*/export/Percolator.app\$" '^codesign --verify'
-check "the export's menu bar helper, then its app, are re-signed with Release.entitlements before the checks" $?
+resign() { echo "^codesign --force --options runtime --timestamp --entitlements $repo/apps/mac/$1.entitlements --sign FEDCBA9876543210FEDCBA9876543210FEDCBA98"; }
+((status == 0)) && in_order '^xcodebuild -exportArchive' "$(resign Release) .*/Contents/Helpers/Percolator Menu.app\$" \
+  "$(resign App) .*/export/Percolator.app\$" '^codesign --verify'
+check "the export's menu bar helper, then its app, are re-signed with their entitlements before the checks" $?
 stops "a failed re-sign of the app" "can't re-sign Percolator.app" STUB_RESIGN_FAIL=Percolator.app
 stops "a failed re-sign of the menu bar helper" "can't re-sign Percolator Menu.app" "STUB_RESIGN_FAIL=Percolator Menu.app"
 make_repo
 git_ rm -q apps/mac/Release.entitlements; commit_all "no entitlements"
 stops "a missing Release.entitlements" "no apps/mac/Release.entitlements"
+make_repo
+git_ rm -q apps/mac/App.entitlements; commit_all "no app entitlements"
+stops "a missing App.entitlements" "no apps/mac/App.entitlements"
 make_repo
 
 # The EdDSA key (#1191): exported by generate_keys (trusted by the Keychain item: no prompt) into a private folder,

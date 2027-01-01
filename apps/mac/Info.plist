@@ -36,6 +36,8 @@
 		<key>NSAllowsArbitraryLoadsInWebContent</key>
 		<true/>
 	</dict>
+	<key>PercolatorAppGroup</key>
+	<string>$(PERCOLATOR_APP_GROUP)</string>
 	<key>PercolatorBetaFeedURL</key>
 	<string>$(PERCOLATOR_BETA_FEED_URL)</string>
 	<key>SUFeedURL</key>

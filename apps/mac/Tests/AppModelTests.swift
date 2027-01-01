@@ -651,7 +651,7 @@ import Testing
         defaults.set(BrowserFolder.grouping(ChromiumBrowser.all).map(\.id), forKey: IssueExtensions.onKey)
         let extensions = AppModel.makeIssueExtensions(hosts: HostScopeFixtures.hosts(), options: normalLaunch(), defaults: defaults)
         extensions.start()
-        #expect(extensions.on.isEmpty && extensions.folders.isEmpty && !extensions.service.isListening)
+        #expect(extensions.on.isEmpty && extensions.folders.isEmpty && !extensions.service.isListening && !extensions.service.isListeningToSafari)
     }
 
     /// An issue's link (#1709) offers New Session once the hosts answered; nothing is asked of a daemon.
@@ -691,6 +691,18 @@ import Testing
         #expect(extensions.service.shippedVersion != nil)
         let helper = Bundle.main.bundleURL.appending(path: "Contents/Helpers/\(IssueLinkHelper.name)")
         #expect(FileManager.default.isExecutableFile(atPath: helper.path))
+    }
+
+    /// The Safari extension (#1710) the build put in: the scripts, an id inside the app's (else macOS ignores it) and the app's group.
+    @Test func theAppHoldsItsSafariExtension() throws {
+        let url = try #require(Bundle.main.builtInPlugInsURL).appending(path: AppModel.safariExtensionName)
+        let safari = try #require(Bundle(url: url))
+        #expect(safari.bundleIdentifier == Bundle.main.bundleIdentifier.map { "\($0).safari" })
+        for file in ["manifest.json", "background.js", "content.js", "github.js", "section.js"] {
+            #expect(safari.url(forResource: file, withExtension: nil) != nil, "\(file)")
+        }
+        let group = Bundle.main.object(forInfoDictionaryKey: SafariIssueLink.groupKey) as? String
+        #expect(group?.isEmpty == false && group == safari.object(forInfoDictionaryKey: SafariIssueLink.groupKey) as? String)
     }
 
     /// Once connected, This Mac's own session is shown at once; one no host has shows nothing.

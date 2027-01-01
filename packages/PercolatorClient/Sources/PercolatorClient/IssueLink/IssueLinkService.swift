@@ -21,7 +21,7 @@ import PercolatorProtocol
     /// The browsers that are on: another's connection ends.
     public var allowed = Set(ChromiumBrowser.all.map(\.id)) {
         didSet {
-            for connection in connections.values where connection.browser.map({ !allowed.contains($0) }) ?? false {
+            for connection in connections.values where !connection.isSafari && connection.browser.map({ !allowed.contains($0) }) ?? false {
                 // Said, or the helper would take it for an app that quit and wait for it.
                 connection.outbox.yield(IssueLinkReply(welcome: false).data)
                 connection.outbox.finish()
@@ -35,6 +35,8 @@ import PercolatorProtocol
     static let pause: Duration = .milliseconds(200)
 
     private struct Connection {
+        /// Came over Safari's own socket: Safari's switch decides, and its extension is the app's own copy, so never outdated.
+        let isSafari: Bool
         var browser: String?
         var version: String?
         var asks: [Int: WorkItem] = [:]
@@ -51,6 +53,7 @@ import PercolatorProtocol
     @ObservationIgnored private let defaults: UserDefaults?
     @ObservationIgnored private var refreshing: Task<Void, Never>?
     @ObservationIgnored private var listener: IssueLinkListener?
+    @ObservationIgnored private var safariListener: IssueLinkListener?
 
     /// `defaults`: where `seen` is kept; nil: memory only.
     public init(
@@ -88,16 +91,29 @@ import PercolatorProtocol
     public func stop() {
         listener?.cancel()
         listener = nil
-        for connection in connections.values { connection.outbox.finish() }
+        for connection in connections.values where !connection.isSafari { connection.outbox.finish() }
+    }
+
+    public var isListeningToSafari: Bool { safariListener != nil }
+
+    /// As long as the app runs: whether Safari's extension is on is Safari's (ADR 0077).
+    public func listen(toSafariAt place: SafariIssueLink.Place) throws {
+        guard safariListener == nil else { return }
+        safariListener = try IssueLinkListener(socket: place.socket, helper: place.program) { [weak self] transport in
+            Task { @MainActor in
+                guard let self else { return transport.cancel() }
+                await self.serve(transport, isSafari: true)
+            }
+        }
     }
 
     /// One helper's connection, until it ends.
-    func serve(_ transport: any FrameTransport) async {
+    func serve(_ transport: any FrameTransport, isSafari: Bool = false) async {
         defer { transport.cancel() }
-        guard connections.count < Self.maxConnections, (try? await transport.start()) != nil else { return }
+        guard connections.values.count(where: { $0.isSafari == isSafari }) < Self.maxConnections, (try? await transport.start()) != nil else { return }
         let id = UUID()
         let (messages, outbox) = AsyncStream.makeStream(of: Data.self)
-        connections[id] = Connection(outbox: outbox)
+        connections[id] = Connection(isSafari: isSafari, outbox: outbox)
         let writer = Task {
             for await message in messages {
                 do { try await transport.send(Frame(kind: .control, payload: message)) } catch { break }
@@ -120,10 +136,13 @@ import PercolatorProtocol
     private func take(_ request: IssueLinkRequest, from id: UUID) -> Bool {
         switch request {
         case .hello(let version, let browser):
-            guard let browser, allowed.contains(browser) else { return false }
+            let isSafari = connections[id]?.isSafari == true
+            guard let browser, isSafari ? browser == SafariIssueLink.browser : allowed.contains(browser) else { return false }
             connections[id]?.outbox.yield(IssueLinkReply(welcome: true).data)
             connections[id]?.browser = browser
             connections[id]?.version = version
+            // Safari's asks anew every few seconds, and Settings reads its state from Safari.
+            if isSafari { break }
             seen[browser] = Seen(version: version, at: Date())
             defaults?.set(try? JSONEncoder().encode(seen), forKey: Self.seenKey)
         case .ask(let tab, let item):
@@ -146,7 +165,7 @@ import PercolatorProtocol
                 for (tab, item) in connection.asks {
                     // Right after launch: a host that hasn't answered may have its session.
                     guard isSettled || facts.session(on: item) != nil else { continue }
-                    let reply = reply(to: tab, about: item, version: connection.version, facts: facts)
+                    let reply = reply(to: tab, about: item, isOutdated: !connection.isSafari && connection.version.map(isOutdated) ?? true, facts: facts)
                     guard connection.sent[tab] != reply else { continue }
                     connections[id]?.sent[tab] = reply
                     connection.outbox.yield(reply.data)
@@ -168,9 +187,9 @@ import PercolatorProtocol
         }
     }
 
-    private func reply(to tab: Int, about item: WorkItem, version: String?, facts: HostSessions) -> IssueLinkReply {
+    private func reply(to tab: Int, about item: WorkItem, isOutdated: Bool, facts: HostSessions) -> IssueLinkReply {
         var state = IssueSection(item, in: nil, among: facts.sessions, isOffline: { facts.offline.contains($0.id) })
-        if version.map(isOutdated) ?? true { state.notice = "Update Percolator’s extension: reload it, then this page." }
+        if isOutdated { state.notice = "Update Percolator’s extension: reload it, then this page." }
         let link = facts.session(on: item).map { AppURLRoute.sessionURL($0.id, scheme: scheme) } ?? AppURLRoute.issueURL(item, scheme: scheme)
         return IssueLinkReply(id: tab, state: state, link: link.absoluteString)
     }

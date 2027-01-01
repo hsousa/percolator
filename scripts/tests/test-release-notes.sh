@@ -461,7 +461,7 @@ based; change apps/ios/Sources/A.swift
 chk; [[ $? -eq 1 ]] && out_has "ios" && ! out_has "mac"; check "check: iOS app code needs ios only" $?
 based; change apps/ios/Sources/A.swift; note 1 "FIXED ios: Thing. (#1)"; change
 chk; check "check: iOS app code with an ios fragment passes" $?
-for p in helpers/browser-host/src/a.cc helpers/issue-section/a.js helpers/chromium-extension/a.js packages/PercolatorCore/Sources/PercolatorCore/A.swift \
+for p in helpers/browser-host/src/a.cc helpers/issue-section/a.js helpers/chromium-extension/a.js helpers/safari-extension/a.js packages/PercolatorCore/Sources/PercolatorCore/A.swift \
   packages/PercolatorSlots/Sources/Slots/A.swift apps/mac/MenuBar/A.swift; do
   based; change "$p"; chk; [[ $? -eq 1 ]] && out_has "mac" && ! out_has "ios"; check "check: $p needs mac" $?
 done
@@ -476,7 +476,7 @@ chk; check "check: a fragment without a platform list covers every platform" $?
 based; change apps/mac/Sources/A.swift apps/ios/Sources/B.swift; noten 1 "NEW mac: A. (#1)" "FIXED ios: B. (#1)"; change
 chk; check "check: one fragment's lines together cover both platforms" $?
 based; change packages/PercolatorCore/Tests/PercolatorCoreTests/A.swift apps/mac/Tests/A.swift apps/mac/UITests/A.swift \
-  apps/ios/Tests/A.swift apps/ios/UITests/A.swift helpers/browser-host/tests/a.cc helpers/issue-section/tests/a.swift helpers/chromium-extension/tests/a.swift packages/PercolatorUI/Tests/T/A.swift
+  apps/ios/Tests/A.swift apps/ios/UITests/A.swift helpers/browser-host/tests/a.cc helpers/issue-section/tests/a.swift helpers/chromium-extension/tests/a.swift helpers/safari-extension/tests/a.swift packages/PercolatorUI/Tests/T/A.swift
 chk; check "check: tests-only passes" $?
 based; change docs/a.md scripts/a.sh website/a.astro apps/mac/AGENTS.md packages/PercolatorCore/Sources/PercolatorCore/Git/AGENTS.md \
   apps/mac/CLAUDE.md tools/ProjectFormatCheck/Sources/A.swift .github/workflows/a.yml README.md

@@ -11,6 +11,8 @@ final class IssueExtensionSettingsUITests: PercolatorUITestCase {
         try FileManager.default.createDirectory(at: helium, withIntermediateDirectories: true)
         launchApp()
         openSettings(tab: "General", pane: "settings-provider-badge")
+        XCTAssertTrue(element("settings-issue-extension-safari-open").waitForExistence(timeout: 10), "Safari isn't listed (#1710)")
+        XCTAssertTrue(element("settings-issue-extension-status-safari").exists, "nothing says whether Safari's extension is on")
         let toggle = element("settings-issue-extension-helium")
         XCTAssertTrue(toggle.waitForExistence(timeout: 10), "no switch for an installed browser")
         XCTAssertFalse(element("settings-issue-extension-vivaldi").exists, "a browser that isn't installed is listed")

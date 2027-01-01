@@ -65,9 +65,9 @@ How parts of `apps/mac` work, per feature. Read on demand; rules for every chang
 
 ## Project (ADR 0011)
 - Open `apps/Percolator.xcworkspace` in Xcode (both apps): only one open project can own a local package, so with the two projects in separate windows the second reports "Missing package product". Scripts build each project directly.
-- Checked-in `Percolator.xcodeproj` (`project.xcproj`, JSON5; Xcode 27.2 writes it, 27.0 reads it). Folders `Sources`, `Shared` (app + menu bar helper), `MenuBar`, `Tests`, `UITests`; excluded there: `.swiftlint.yml`, AGENTS.md, CLAUDE.md, the UI tests' entitlements (else copied as resources). `Info.plist` committed = the source of URL types, Sparkle, ATS and UTI keys.
+- Checked-in `Percolator.xcodeproj` (`project.xcproj`, JSON5; Xcode 27.2 writes it, 27.0 reads it). Folders `Sources`, `Shared` (app + menu bar helper), `MenuBar`, `SafariExtension`, `Tests`, `UITests`; excluded there: `.swiftlint.yml`, AGENTS.md, CLAUDE.md, the UI tests' entitlements (else copied as resources). `Info.plist` committed = the source of URL types, Sparkle, ATS and UTI keys.
 - Settings: `Config/Project.xcconfig` + one per target, flavors as `[config=Debug|Release]`. A target-level setting in `project.xcproj` beats the xcconfig: keep target `build-settings` empty. Packages: Protocol, Client, UI, SwiftLintPlugins, Sparkle (the guard's allowlist).
-- Phases: `embed-daemon.sh` pre-build. The app depends on `PercolatorMenuBar` without an Embed App phase: Xcode's copy names the product by its Debug PRODUCT_NAME in every configuration (Release looked for "Percolator Dev Menu.app"); `embed-menu-bar.sh` post-build copies it. `embed-browser-host.sh` (#322) runs every build (Xcode tracks a directory input by its own mtime only; the script's stamps skip work) and declares the host executable as output: without it an incremental build that only changed the host skipped CodeSign and left the app's seal without it ("file added").
+- Phases: `embed-daemon.sh` pre-build. The app depends on `PercolatorMenuBar` without an Embed App phase: Xcode's copy names the product by its Debug PRODUCT_NAME in every configuration (Release looked for "Percolator Dev Menu.app"); `embed-menu-bar.sh` post-build copies it. `PercolatorSafari.appex` (one name in every configuration) has an Xcode copy phase. `embed-browser-host.sh` (#322) runs every build (Xcode tracks a directory input by its own mtime only; the script's stamps skip work) and declares the host executable as output: without it an incremental build that only changed the host skipped CodeSign and left the app's seal without it ("file added").
 - `//` in an xcconfig value starts a comment: write `/$()/` (feed URL; `scripts/release.sh` reads the Sparkle key the same way). No comments in `project.xcproj` (Xcode drops them). Editing by hand: copy Xcode's layout (a folder without exceptions is one line; with them, multi-line, blocks joined `}, {`); the guard names the first non-canonical line.
 
 ## Add Project (#916)
@@ -90,6 +90,14 @@ How parts of `apps/mac` work, per feature. Read on demand; rules for every chang
 - Version: `version_name` = `<version> (<hash of the files>)`; another than the shipped one = notice in the page and in Settings.
 - Under `-UITesting` and hosted tests `<home>/browsers` stands in for Application Support (a browser is installed when its folder is there).
 - By hand: load the Debug extension in a real browser, click both buttons, quit the app (Open in Percolator), rebuild with a changed script (update notice).
+
+## Issue extension for Safari (#1710, ADR 0077)
+- Target `PercolatorSafari` (`Contents/PlugIns/PercolatorSafari.appex`, sandboxed): `SafariExtensionHandler` → Client `SafariIssueLink` → one `IssueLinkRelay` per request → `<app group>/issue-link.sock` (`IssueLinkService.listen(toSafariAt:)`). Scripts: `helpers/safari-extension/background.js` + the Chromium extension's `content.js` and icons + `helpers/issue-section/*.js`, put in by `scripts/safari-extension.sh`.
+- Safari starts the handler per `sendNativeMessage` and ends one that keeps a request long. Request `{client, version, asks: [{id, url, state, link}]}` = every tab and what its page was told last; it returns at the first different answer, empty after 20 s, or `refused`. The scripts ask again at once (1…60 s apart after `refused` or an error). `client` = one background page: its newer request ends its older one.
+- App group `THP5S299RN.percolator[-dev]`: in App/AppDebug/Safari/SafariDebug`.entitlements`, both xcconfigs and both Info.plists (`PercolatorAppGroup`). Team-prefixed, so no profile. Tried and refused by the sandbox: a socket elsewhere, also with a `temporary-exception` for its path. A process not signed for the group never asks for its folder (macOS would ask the person).
+- Never outdated, no `seen`: Settings asks `SFSafariExtensionManager` when it opens and when the app becomes active.
+- Several Debug builds on one Mac: a click opens whichever copy LaunchServices picks for `percolator-dev://`. An ad hoc one (`.build/xcslot-vm`) then asks for the keychain.
+- By hand: turn it on in Safari, click both buttons, leave a page open for minutes and change its session, quit and reopen the app.
 
 ## Palette forms (#867, #917)
 

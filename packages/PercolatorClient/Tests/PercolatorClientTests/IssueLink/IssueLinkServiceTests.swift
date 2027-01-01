@@ -194,6 +194,35 @@ import Testing
         await rig.finish()
     }
 
+    // MARK: Safari (#1710)
+
+    /// Its own socket, its own switch: the Chromium browsers' switches and versions say nothing about it, and nothing else may
+    /// pose as it.
+    @Test func safariIsAnsweredWhateverTheOtherBrowsersSwitchesSay() async throws {
+        let rig = try Rig(["a"])
+        rig.service.allowed = []
+        try await rig.connect("a", [Self.session("one", host: "a", at: 1)])
+        let (app, helper) = LoopbackTransport.pair()
+        let serving = Task { await rig.service.serve(app, isSafari: true) }
+        try await helper.send(Frame(kind: .control, payload: IssueLinkRequest.hello(version: "27.0", browser: "safari").data))
+        try await helper.send(Frame(kind: .control, payload: IssueLinkRelayTests.ask(1)))
+        var answers = helper.frames.makeAsyncIterator()
+        let reply = try await Self.next(&answers)
+        #expect(reply.state?.session?.name == "one" && reply.state?.notice == nil)
+        rig.service.allowed = ["helium"]
+        rig.service.stop()
+        #expect(rig.service.connected == ["safari"])
+        #expect(rig.service.seen.isEmpty)
+        for (browser, isSafari) in [("safari", false), ("helium", true)] {
+            let (app, helper) = LoopbackTransport.pair()
+            try await helper.send(Frame(kind: .control, payload: IssueLinkRequest.hello(version: "27.0", browser: browser).data))
+            await rig.service.serve(app, isSafari: isSafari)
+        }
+        helper.cancel()
+        await serving.value
+        await rig.finish()
+    }
+
     // MARK: Links
 
     @Test func aSessionLinkLeadsToTheHostThatHasIt() async throws {

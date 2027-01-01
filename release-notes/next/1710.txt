@@ -1,0 +1,2 @@
+NEW mac: Safari shows an issue's session in its GitHub page too, or opens Percolator to start one. Turn it on from Settings > General. (#1710)
+INTERNAL ios: The shared client has the Safari extension's connection, which only the Mac app uses. (#1710)

@@ -25,12 +25,13 @@ import Testing
         }
 
         /// The app, as launched from `app`.
-        func launch(app: String = "P", socket: URL? = nil) -> IssueExtensions {
+        func launch(app: String = "P", socket: URL? = nil, safari: IssueExtensions.Safari? = nil) -> IssueExtensions {
             registration = BrowserRegistration(
                 support: root.appending(path: "support"), helper: URL(filePath: "/Applications/\(app).app/h"), flavor: .debug)
             return IssueExtensions(
                 service: IssueLinkService(hosts: hosts, scheme: "percolator-dev", shippedVersion: "new", defaults: defaults),
-                registration: registration, extensionFolder: nil, socket: socket ?? root.appending(path: "l.sock"), defaults: defaults,
+                registration: registration, extensionFolder: nil, socket: socket ?? root.appending(path: "l.sock"),
+                safari: safari ?? .init(place: nil, isOn: { nil }, openSettings: { nil }), defaults: defaults,
                 isInstalled: { self.installed.contains($0.id) })
         }
 
@@ -52,6 +53,41 @@ import Testing
         #expect(rig.registration.isOn(Self.helium) && !rig.registration.isOn(Self.chrome))
         extensions.set(Self.helium, on: false)
         #expect(!extensions.service.isListening && extensions.service.allowed.isEmpty && !rig.registration.isOn(Self.helium))
+    }
+
+    /// Safari (#1710): its socket needs no switch of ours, and Settings says what Safari says.
+    @Test func safarisSocketIsOpenWhileTheAppRunsAndItsStateIsSafaris() async {
+        let rig = Rig()
+        defer { rig.finish() }
+        let place = SafariIssueLink.Place(socket: rig.root.appending(path: "s.sock"), program: URL(filePath: "/bin/ls"))
+        var answers: [Bool?] = [true, false, nil]
+        let extensions = rig.launch(safari: .init(place: place, isOn: { answers.removeFirst() }, openSettings: { "no Safari" }))
+        #expect(!extensions.service.isListeningToSafari && extensions.safariStatus == .unknown)
+        extensions.start()
+        #expect(extensions.service.isListeningToSafari && !extensions.service.isListening && extensions.safariError == nil)
+        extensions.set(Self.helium, on: true)
+        extensions.set(Self.helium, on: false)
+        #expect(FileManager.default.fileExists(atPath: place.socket.path), "the other browsers' switches leave it open")
+        for status in [IssueExtensions.SafariStatus.on, .off, .unknown] {
+            await extensions.refreshSafari()
+            #expect(extensions.safariStatus == status)
+        }
+        await extensions.openSafariSettings()
+        #expect(extensions.safariError == "no Safari")
+    }
+
+    /// Only the extension in the app may ask: another program of the person's is closed unanswered.
+    @Test func safarisSocketAnswersNoOtherProgram() async throws {
+        let rig = Rig()
+        defer { rig.finish() }
+        let place = SafariIssueLink.Place(socket: rig.root.appending(path: "s.sock"), program: URL(filePath: "/bin/ls"))
+        let extensions = rig.launch(safari: .init(place: place, isOn: { nil }, openSettings: { nil }))
+        extensions.start()
+        #expect(extensions.service.isListeningToSafari)
+        let link = SafariIssueLink(scheme: "percolator-dev", dial: { try await SocketTransport.connect(unixPath: place.socket.path) })
+        // Closed while it still connects, it reads as no app running; either way nothing of the app's is told.
+        let answer = await link.answer(SafariIssueLinkTests.question())
+        #expect(answer.refused == true || answer.answers.map(\.state?.closed) == [true])
     }
 
     @Test func aBrowserStaysOnAcrossLaunchesAndFollowsTheApp() throws {

@@ -9,7 +9,7 @@ Read the matching section of `docs/internals/mac-app.md` before changing: bundle
 ## Invariants
 - Debug and Release share no state (ids, scheme `PERCOLATOR_URL_SCHEME`, LaunchAgent, menu bar helper, homes).
 - Protocol mismatch: the app replaces the old daemon itself only when nothing runs in it (`DaemonReplacePolicy`), else a notice with `replace-daemon-button`.
-- Issue extension (ADR 0076): read-only; writes a browser's folder only while its switch is on.
+- Issue extension (ADR 0076, 0077): read-only; writes a browser's folder only while it is on.
 - URLs arrive via `AppDelegate.application(_:open:)`, never `.onOpenURL` (new window); routed by Client `AppURLRoute`, wait in `AppModel.routes` (`PendingRoutes`, `HostsStore.target`), never connect or start a session.
 - Hosted unit tests (`LaunchOptions.isUnitTesting`) never register/connect/open windows. A test window or key send needs `Tests/Support/TestWindow`; app beeps via PercolatorUI `SystemBeep`.
 - No NSView overlay/background over SwiftUI content to catch events (AX hit test breaks); middle-click = local event monitor on a zero-size anchor view.

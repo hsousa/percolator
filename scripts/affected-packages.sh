@@ -137,11 +137,15 @@ lanes() {
       # The test of the live pages' check (#1708) runs it with github.js on the saved pages.
       # The Mac app ships it as an extension too (#1709, embed-daemon.sh).
       helpers/issue-section/*.js)
-        lane_host=1 build_mac=1; add_tests_naming x helpers/issue-section/tests/live_check.swift; add_tests_naming chromium-extension.sh ;;
+        lane_host=1 build_mac=1; add_tests_naming x helpers/issue-section/tests/live_check.swift; add_tests_naming chromium-extension.sh; add_tests_naming safari-extension.sh ;;
       helpers/issue-section/*) lane_host=1; add_tests_naming x helpers/issue-section/tests/live_check.swift ;;
       # BrowserRegistrationTests (Client) reads the manifest and keys.
       helpers/chromium-extension/tests/*) lane_host=1 ;;
-      helpers/chromium-extension/*) lane_host=1 build_mac=1; add PercolatorClient; add_tests_naming chromium-extension.sh ;;
+      # Safari's ships its content.js and icons too (#1710).
+      helpers/chromium-extension/*) lane_host=1 build_mac=1; add PercolatorClient; add_tests_naming chromium-extension.sh; add_tests_naming safari-extension.sh ;;
+      helpers/safari-extension/tests/*) lane_host=1 ;;
+      helpers/safari-extension/*) lane_host=1 build_mac=1; add_tests_naming safari-extension.sh ;;
+      scripts/safari-extension.sh) build_mac=1; add_tests_naming safari-extension.sh ;;
       scripts/chromium-extension.sh) build_mac=1; add_tests_naming chromium-extension.sh ;;
       scripts/browser-host/*) lane_host=1; add_tests_naming "${path#scripts/}" ;;  # test-cef-check.sh: fetch-cef.sh
       scripts/ghostty-vt/*) add PercolatorCore ;;  # GhosttyVtSmokeTests reads the pin
@@ -210,7 +214,7 @@ dirs() {
     esac
     case "$path" in
       packages/*/*|tools/*/*|apps/*/*) rest=${path#*/}; out="$out${path%%/*}/${rest%%/*} " ;;
-      helpers/browser-host/*|helpers/issue-section/*|helpers/chromium-extension/*|scripts/browser-host/*) out="${out}helpers/browser-host " ;;
+      helpers/browser-host/*|helpers/issue-section/*|helpers/chromium-extension/*|helpers/safari-extension/*|scripts/browser-host/*) out="${out}helpers/browser-host " ;;
     esac
   done <<< "$1"
   echo "$out"

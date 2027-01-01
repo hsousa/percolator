@@ -1,0 +1,25 @@
+// Target PercolatorSafari: the Safari issue extension (#1710, ADR 0077), in the app's Contents/PlugIns. Sandboxed, as Safari
+// requires; it reaches the app only through the app group. Its scripts: scripts/safari-extension.sh (a build phase).
+
+INFOPLIST_FILE = SafariExtension/Info.plist
+GENERATE_INFOPLIST_FILE = NO
+// One name in every configuration: the app's copy phase names it.
+PRODUCT_NAME = PercolatorSafari
+PRODUCT_MODULE_NAME = PercolatorSafari
+SKIP_INSTALL = YES
+APPLICATION_EXTENSION_API_ONLY = YES
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks
+LM_SKIP_METADATA_EXTRACTION = YES
+ENABLE_HARDENED_RUNTIME = NO
+ENABLE_HARDENED_RUNTIME[config=Release] = YES
+CODE_SIGN_ENTITLEMENTS[config=Debug] = SafariDebug.entitlements
+CODE_SIGN_ENTITLEMENTS[config=Release] = Safari.entitlements
+// Inside the app's own id, or the app can't embed it.
+PRODUCT_BUNDLE_IDENTIFIER[config=Debug] = com.butitworks.percolator.debug.safari
+PRODUCT_BUNDLE_IDENTIFIER[config=Release] = com.butitworks.percolator.safari
+// Safari lists it by this name.
+PERCOLATOR_SAFARI_NAME[config=Debug] = Percolator Dev
+PERCOLATOR_SAFARI_NAME[config=Release] = Percolator
+// The same as the app's (Percolator.xcconfig) and both entitlements files.
+PERCOLATOR_APP_GROUP[config=Debug] = THP5S299RN.percolator-dev
+PERCOLATOR_APP_GROUP[config=Release] = THP5S299RN.percolator

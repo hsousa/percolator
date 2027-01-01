@@ -1590,11 +1590,13 @@ app="$work/export/Percolator.app"
 
 # #542: Xcode's Developer ID signing drops the stated get-task-allow false (Release.entitlements is their whole set), so
 # the menu bar helper, then the app (its seal covers the helper), are re-signed with it; the checks below read the result.
-release_entitlements="$root/apps/mac/Release.entitlements"
-[[ -f "$release_entitlements" ]] || die "no apps/mac/Release.entitlements"
-step sign "Signing the app and the menu bar helper with Release.entitlements"
+# The app's own file (App.entitlements) adds the app group its Safari extension reaches it through (#1710).
+for name in Release App; do [[ -f "$root/apps/mac/$name.entitlements" ]] || die "no apps/mac/$name.entitlements"; done
+step sign "Signing the app and the menu bar helper with their entitlements"
 for bundle in "$app/Contents/Helpers/Percolator Menu.app" "$app"; do
-  "$CODESIGN" --force --options runtime --timestamp --entitlements "$release_entitlements" --sign "$identity_hash" \
+  signed_with="$root/apps/mac/Release.entitlements"
+  [[ "$bundle" != "$app" ]] || signed_with="$root/apps/mac/App.entitlements"
+  "$CODESIGN" --force --options runtime --timestamp --entitlements "$signed_with" --sign "$identity_hash" \
     "$bundle" || die "can't re-sign $(basename "$bundle")"
 done
 
@@ -1608,7 +1610,8 @@ step verify "Verifying the signature"
 browser_host="$app/Contents/Helpers/Percolator Browser Host.app"
 browser_helpers="$browser_host/Contents/Frameworks"
 helper_app() { echo "$browser_helpers/Percolator Browser Host Helper$1.app"; }
-helpers=("$app/Contents/Helpers/percolatord" "$app/Contents/Helpers/percolator-pty-helper" "$app/Contents/Helpers/percolator-mcp" "$app/Contents/Helpers/percolator-sim-worker" "$app/Contents/Helpers/percolator-panels" "$app/Contents/Helpers/percolator-issue-link" "$app/Contents/Helpers/xcslot" "$app/Contents/Helpers/Percolator Menu.app" "$browser_host" "$browser_helpers/Chromium Embedded Framework.framework")
+safari_extension="$app/Contents/PlugIns/PercolatorSafari.appex"
+helpers=("$safari_extension" "$app/Contents/Helpers/percolatord" "$app/Contents/Helpers/percolator-pty-helper" "$app/Contents/Helpers/percolator-mcp" "$app/Contents/Helpers/percolator-sim-worker" "$app/Contents/Helpers/percolator-panels" "$app/Contents/Helpers/percolator-issue-link" "$app/Contents/Helpers/xcslot" "$app/Contents/Helpers/Percolator Menu.app" "$browser_host" "$browser_helpers/Chromium Embedded Framework.framework")
 for suffix in "" " (GPU)" " (Plugin)" " (Renderer)"; do helpers+=("$(helper_app "$suffix")"); done
 if [[ -d "$browser_helpers" ]]; then
   while IFS= read -r -d '' found; do
@@ -1623,6 +1626,7 @@ unsigned_memory=com.apple.security.cs.allow-unsigned-executable-memory
 no_library_validation=com.apple.security.cs.disable-library-validation
 required_entitlements() { # required_entitlements <helper>: "+key"/"-key" words
   case "$1" in
+    "$safari_extension") echo "+com.apple.security.app-sandbox" ;; # (Safari ignores one without it)
     "$browser_host") echo "-$no_library_validation" ;;
     "$(helper_app "")") echo "-$no_library_validation" ;;
     "$(helper_app " (GPU)")") echo "+$unsigned_memory -$no_library_validation" ;;
@@ -1665,6 +1669,18 @@ for bundle in "$app" "$app/Contents/Helpers/Percolator Menu.app"; do
   entitlements=$(tr -d ' \t\r\n' <<< "$entitlements")
   [[ "$entitlements" == *'<key>com.apple.security.get-task-allow</key><false/>'* ]] ||
     die "$name doesn't state get-task-allow false"
+done
+# #1710: the Safari extension reaches the app over the app group both name in their Info.plist and are signed for.
+[[ -f "$safari_extension/Contents/Resources/manifest.json" ]] || die "the Safari extension has no scripts"
+for bundle in "$app" "$safari_extension"; do
+  name=$(basename "$bundle")
+  group=$("$PLISTBUDDY" -c "Print :PercolatorAppGroup" "$bundle/Contents/Info.plist" 2> /dev/null || true)
+  entitlements=$("$CODESIGN" -d --entitlements - --xml "$bundle" 2> /dev/null) || die "codesign can't read the entitlements of $name"
+  entitlements=$(tr -d ' \t\r\n' <<< "$entitlements")
+  [[ "$group" == "$team".* && "$entitlements" == *"<key>com.apple.security.application-groups</key><array><string>$group</string></array>"* ]] ||
+    die "$name isn't signed for the app group its Info.plist names ('$group')"
+  [[ "$bundle" == "$app" || "$group" == "$app_group" ]] || die "$name's app group is '$group', the app's '$app_group'"
+  app_group=$group
 done
 info="$app/Contents/Info.plist"
 plist_value() { "$PLISTBUDDY" -c "Print :$1" "$info" 2> /dev/null || true; }

@@ -1,6 +1,6 @@
 # 0076. The issue section in every Chromium browser
 
-- Status: Accepted; amends 0073 (which named Helium only)
+- Status: Accepted; amends 0073 (which named Helium only); amended by 0077 (Safari, whose socket needs no switch)
 - Issue: #1709
 
 ## Context

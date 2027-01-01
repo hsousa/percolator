@@ -78,7 +78,7 @@ import PercolatorProtocol
         #expect(Set(found.map(\.sessionID)) == [rig.mine.id, rig.sibling.id, rig.elsewhere.id])
         let elsewhere = try #require(found.first { $0.sessionID == rig.elsewhere.id })
         #expect(elsewhere.sessionName == "elsewhere")
-        #expect(elsewhere.projectName == "other")
+        #expect(elsewhere.projectName == "Other")
         #expect(elsewhere.archived == false)
         #expect(found.first { $0.sessionID == rig.sibling.id }?.archived == true)
         #expect(found.filter { $0.sessionID == rig.mine.id }.map(\.sessionName) == ["mine", "mine"])
@@ -91,7 +91,7 @@ import PercolatorProtocol
         let read = try #require(page(await scoped(rig, .historyRead(HistoryReadParams(sessionID: rig.elsewhere.id)))))
         #expect(read.entries.map(\.text) == ["needle elsewhere"])
         #expect(read.sessionName == "elsewhere")
-        #expect(read.projectName == "other")
+        #expect(read.projectName == "Other")
         // The person's search is named too (the ⌘K palette).
         let person = hits(await rig.handler.handle(.historySearch(HistorySearchParams(query: "needle", sessionID: rig.elsewhere.id))))
         #expect(person.map(\.sessionName) == ["elsewhere"])

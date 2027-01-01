@@ -237,9 +237,9 @@ import Testing
                 .projectSettings(ProjectSettingsParams(sessionID: session.id, changes: changes, shared: shared)),
                 connection: UUID(), isRemote: false, scope: scope)
         }
-        #expect(failure(await send([.tint: .remove], shared: true))?.message == "plain isn't a git repository, so it has no shared settings")
+        #expect(failure(await send([.tint: .remove], shared: true))?.message == "Plain isn't a git repository, so it has no shared settings")
         #expect(failure(await send([.tint: .set(.string("#00FF00")), .setupWait: .set(.bool(true))]))?.message
-            == "plain isn't a git repository, so it has no worktrees to set up")
+            == "Plain isn't a git repository, so it has no worktrees to set up")
         #expect(await rig.f.store.project(plain.id)?.userSettings == nil)
         let written = try project(await send([.tint: .set(.string("#00ff00"))]))
         #expect(written.userSettings == nil, "a tool's answer carries the settings, not the stored record")

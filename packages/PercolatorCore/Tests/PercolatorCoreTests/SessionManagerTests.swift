@@ -12,7 +12,7 @@ import PercolatorProtocol
 
         let project = try await f.manager.addProject(path: sub.path)
         #expect(project.path == f.repo.path)
-        #expect(project.name == "snout")
+        #expect(project.name == "Snout")
         #expect(project.isGitRepository)
         #expect(project.id.host == ManagerFixture.host)
         #expect(try await f.manager.addProject(path: f.repo.path) == project)
@@ -636,7 +636,7 @@ import PercolatorProtocol
         await #expect(throws: ProtocolError.self) { try await f.manager.openTerminal(openParams(session, preset: "build")) }
 
         // Approving a stale hash is refused; approving the shown one works; revoking returns to untrusted.
-        await #expect(throws: ProtocolError(code: .invalidRequest, message: "snout's commands changed since they were shown; review them again")) {
+        await #expect(throws: ProtocolError(code: .invalidRequest, message: "Snout's commands changed since they were shown; review them again")) {
             try await f.manager.setProjectTrust(SetTrustParams(projectID: project.id, hash: hash))
         }
         _ = try await f.manager.setProjectTrust(SetTrustParams(projectID: project.id, hash: changed.hash))
@@ -671,7 +671,7 @@ import PercolatorProtocol
         let project = try await f.manager.addProject(path: f.repo.path)
         let status = try await f.manager.projectTrust(ProjectTrustTarget(projectID: project.id))
         #expect(status.state == .noCommands && status.hash == nil && status.items.isEmpty)
-        await #expect(throws: ProtocolError(code: .invalidRequest, message: "snout's commands changed since they were shown; review them again")) {
+        await #expect(throws: ProtocolError(code: .invalidRequest, message: "Snout's commands changed since they were shown; review them again")) {
             try await f.manager.setProjectTrust(SetTrustParams(projectID: project.id, hash: "made-up"))
         }
         let unknown = ProjectID(host: ManagerFixture.host, local: "nope")

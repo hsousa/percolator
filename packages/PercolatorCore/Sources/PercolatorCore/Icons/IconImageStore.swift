@@ -12,13 +12,13 @@ struct IconImageStore {
     static let localInfix = "local"
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "icons")
 
-    /// The bytes of `resolved`'s image, re-validated now; the token is recomputed from disk (it may differ from
+    /// The bytes of `resolved`'s image (a detected icon may be an Icon Composer bundle, #902), re-validated now; the token is recomputed from disk (it may differ from
     /// `resolved`'s: the file changed since). `notFound` for a symbol, or an image that no longer passes the rules.
     /// The checked file is opened `O_NOFOLLOW_ANY | O_NONBLOCK` and judged by `fstat` on that descriptor (a regular file
     /// of at most 1 MiB), reading at most its size + 1 bytes, so a file swapped (symlink, FIFO, bigger file) after the check
     /// is never followed, blocked on, or read whole.
     func read(root: URL, resolved: ResolvedProjectIcon) throws -> ProjectIconImage {
-        guard case .image(let path, _) = resolved, !IconComposerRenderer.isBundlePath(path) else {
+        guard case .image(let path, _) = resolved else {
             throw ProtocolError(code: .notFound, message: "The project has no readable icon image")
         }
         return try read(root: root, path: path)

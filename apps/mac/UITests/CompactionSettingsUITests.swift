@@ -35,7 +35,7 @@ final class CompactionSettingsUITests: PercolatorUITestCase {
             _ = try await client.request(.projectAdd(ProjectAddParams(path: folder.path)))
         }
         launchApp()
-        openProjectSettings("plain")
+        openProjectSettings("Plain")
         XCTAssertTrue(element("settings-project-name").waitForExistence(timeout: 10))
         XCTAssertFalse(element("settings-compact-after").exists)
     }

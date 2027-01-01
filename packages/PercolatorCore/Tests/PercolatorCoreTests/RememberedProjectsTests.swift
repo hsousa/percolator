@@ -167,7 +167,7 @@ private actor Seen {
             let f = try await fixture(); defer { f.temp.remove() }
             try seedRow(f.database, .rememberedProject, id: f.repo.canonicalized.path, garbage)
             let project = try await f.manager.addProject(path: f.repo.path)
-            #expect(project.name == "snout")
+            #expect(project.name == "Snout")
             _ = try await f.manager.renameProject(ProjectRenameParams(projectID: project.id, name: "Renamed"))
             try await remove(f, project)
             // The garbage was replaced by the new entry.
@@ -184,7 +184,7 @@ private actor Seen {
         try await remove(f, project)
         #expect(await f.store.project(project.id) == nil)
         #expect(await f.manager.rememberedProjects.entry(for: f.repo.canonicalized.path, caseInsensitive: false) == nil)
-        #expect(try await f.manager.addProject(path: f.repo.path).name == "snout")
+        #expect(try await f.manager.addProject(path: f.repo.path).name == "Snout")
     }
 
     @Test func withoutADatabaseNothingIsRemembered() async {
@@ -335,6 +335,6 @@ private actor Seen {
         let project = try await f.manager.addProject(path: f.repo.path)
         try await remove(f, project)
         #expect(await f.store.project(project.id) == nil)
-        #expect(try await f.manager.addProject(path: f.repo.path).name == "snout")
+        #expect(try await f.manager.addProject(path: f.repo.path).name == "Snout")
     }
 }

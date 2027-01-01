@@ -69,7 +69,7 @@ final class WorktreeSetupSettingsUITests: PercolatorUITestCase {
             _ = try await client.request(.projectAdd(ProjectAddParams(path: folder.path)))
         }
         launchApp()
-        openProjectSettings("plain")
+        openProjectSettings("Plain")
         XCTAssertTrue(element("settings-project-name").waitForExistence(timeout: 10))
         XCTAssertFalse(element("settings-worktree-setup-command").exists, "a non-git project shows worktree setup")
     }

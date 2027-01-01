@@ -232,7 +232,7 @@ import Testing
         let plain = try await f.manager.addProject(path: folder.path)
         #expect(plain.settings?.entries.keys.contains(where: \.isWorktreeSetupKey) == false)
         await #expect { try await f.update(plain, .setupCommand, user: .set(.string("make"))) } throws: {
-            ($0 as? ProtocolError)?.message == "plain isn't a git repository, so it has no worktrees to set up"
+            ($0 as? ProtocolError)?.message == "Plain isn't a git repository, so it has no worktrees to set up"
         }
         #expect(await f.store.project(plain.id)?.userSettings == nil)
     }

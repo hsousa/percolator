@@ -51,9 +51,10 @@ public struct SettingsModel: Equatable, Sendable {
         case none
     }
 
-    /// The icon in effect (applied User, else applied Shared, else the global one) as the editor shows it.
+    /// The icon in effect (applied User, else applied Shared, else the detected one, else the global one) as the editor shows it.
     public static func iconDisplay(_ settings: ProjectSettings?) -> IconDisplay {
-        switch (settings ?? ProjectSettings())[.icon].effective?.iconValue {
+        if let detected = settings?.detectedIconPath { return .image((detected as NSString).lastPathComponent) }
+        return switch (settings ?? ProjectSettings())[.icon].effective?.iconValue {
         case .symbol(let name)?: .symbol(name)
         case .emoji(let emoji)?: .emoji(emoji)
         case .image(let path)?: .image((path as NSString).lastPathComponent)

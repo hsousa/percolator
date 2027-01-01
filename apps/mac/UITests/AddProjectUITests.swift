@@ -40,7 +40,7 @@ final class AddProjectUITests: PercolatorUITestCase {
         waitForAddTitle(naming: "other")
         XCTAssertTrue(add.isEnabled)
         add.click()
-        XCTAssertTrue(element("project-header-other").waitForExistence(timeout: 10), "the added project isn't in the sidebar")
+        XCTAssertTrue(element("project-header-Other").waitForExistence(timeout: 10), "the added project isn't in the sidebar")
         waitUntilGone("palette-add-project-list")
     }
 
@@ -76,7 +76,7 @@ final class AddProjectUITests: PercolatorUITestCase {
         waitForAddTitle(naming: "other")
         element("palette-add-project-add").click()
         waitUntilGone("palette-add-project-list")
-        XCTAssertTrue(element("project-header-other").waitForExistence(timeout: 10), "the added project's space isn't shown")
+        XCTAssertTrue(element("project-header-Other").waitForExistence(timeout: 10), "the added project's space isn't shown")
         let layout = try await daemon.sidebar()
         XCTAssertEqual(layout.entries(in: side).count, 1, "other isn't in Side")
     }
@@ -92,7 +92,7 @@ final class AddProjectUITests: PercolatorUITestCase {
         app.typeKey(.downArrow, modifierFlags: [])
         waitForAddTitle(naming: "other")
         app.typeKey(.return, modifierFlags: [])
-        XCTAssertTrue(element("project-header-other").waitForExistence(timeout: 10), "↵ didn't add the project")
+        XCTAssertTrue(element("project-header-Other").waitForExistence(timeout: 10), "↵ didn't add the project")
         waitUntilGone("palette-add-project-list")
     }
 

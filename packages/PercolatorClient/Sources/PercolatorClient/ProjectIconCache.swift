@@ -5,6 +5,13 @@ import PercolatorProtocol
 public extension ProjectSettings {
     /// What the daemon resolved `appearance.icon` to for display (`resolvedIcon`); nil = show the default glyph.
     var effectiveIcon: ResolvedProjectIcon? { resolvedIcon }
+
+    /// The image the daemon found in the repo and shows because nobody set an icon (#902). Only then is an image resolved
+    /// without one in the repo's layers: a global icon is never an image.
+    internal var detectedIconPath: String? {
+        guard self[.icon].layered == nil, case .image(let path, _)? = resolvedIcon else { return nil }
+        return path
+    }
 }
 
 /// Main-actor cache of project icon image bytes, one per host (like `LinkPreviewCache`: owned by the app's host scope,

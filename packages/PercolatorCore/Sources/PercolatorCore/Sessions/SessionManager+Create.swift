@@ -563,7 +563,7 @@ extension SessionManager {
     /// `project`'s worktree folder, refused (`invalidRequest`) inside a hidden home folder or another registered project (#526).
     func worktreeRoot(for project: Project, config: ResolvedConfig) async throws -> URL {
         let others = await store.projects.filter { $0.id != project.id }.map(\.path)
-        return try config.worktreeDirectory(projectName: project.name, paths: paths, otherProjectRoots: others)
+        return try config.worktreeDirectory(projectName: project.folderLabel, paths: paths, otherProjectRoots: others)
     }
 
     /// The first of `<root>/<base>`, `<base>-2`, … up to `maxBranchSuffix` that neither exists nor is a path git still has

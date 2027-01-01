@@ -209,10 +209,8 @@ extension FixtureDaemon {
         for (index, group) in world.groups.enumerated() {
             var projectIDs: [ProjectID] = []
             for project in group.projects {
-                guard let repo = repos[project.name],
-                      case let .project(added) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))) else {
-                    throw FixtureError.unexpectedResponse("project.add \(project.name)")
-                }
+                guard let repo = repos[project.name] else { throw FixtureError.unexpectedResponse("project.add \(project.name)") }
+                let added = try await FixtureDaemon.addProject(client, at: repo)
                 projectIDs.append(added.id)
                 let tint = UpdateProjectSettingParams(projectID: added.id, key: .tint, user: .set(.string(project.tint)))
                 if case .failure(let error) = try await client.request(.projectUpdateSetting(tint)) { throw error }

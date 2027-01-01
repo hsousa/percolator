@@ -437,9 +437,9 @@ final class SidebarGroupsUITests: PercolatorUITestCase {
         addButton.click()
         waitUntilGone("palette-add-project-list")
 
-        XCTAssertTrue(element("project-header-other").waitForExistence(timeout: 10), "the added project isn't in the sidebar")
+        XCTAssertTrue(element("project-header-Other").waitForExistence(timeout: 10), "the added project isn't in the sidebar")
         let projects = try await daemon.projects()
-        let other = try XCTUnwrap(projects.first { $0.name == "other" }).id
+        let other = try XCTUnwrap(projects.first { $0.name == "Other" }).id
         try await waitForLayout("other in Work") { Self.group(named: "Work", in: $0)?.projectIDs == [demo.id, other] }
     }
 
@@ -471,9 +471,9 @@ final class SidebarGroupsUITests: PercolatorUITestCase {
         addButton.click()
         waitUntilGone("palette-add-project-list")
 
-        XCTAssertTrue(element("project-header-other").waitForExistence(timeout: 10), "the added project isn't in the sidebar")
+        XCTAssertTrue(element("project-header-Other").waitForExistence(timeout: 10), "the added project isn't in the sidebar")
         let projects = try await daemon.projects()
-        let other = try XCTUnwrap(projects.first { $0.name == "other" }).id
+        let other = try XCTUnwrap(projects.first { $0.name == "Other" }).id
         try await waitForLayout("other in Work") { Self.group(named: "Work", in: $0)?.projectIDs == [demo.id, other] }
     }
 

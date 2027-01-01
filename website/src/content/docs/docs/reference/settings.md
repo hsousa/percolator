@@ -89,7 +89,7 @@ A project's `.claude/settings.json` and `.mcp.json` are approved on their own. P
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `directory` | string | The folder that holds the project's worktrees. Supports `~` and `{project}`. By default, `~/.percolator/worktrees/` plus the project's name. Needs trust. It cannot be inside a dot-folder of your home folder or inside another project. |
+| `directory` | string | The folder that holds the project's worktrees. Supports `~` and `{project}`. By default, `~/.percolator/worktrees/` plus the name of the project's folder, or the name you gave the project. Needs trust. It cannot be inside a dot-folder of your home folder or inside another project. |
 | `baseRef` | string | The git ref new worktrees branch from. Unset uses the project's default branch, or the main checkout's `HEAD` if Percolator can't find one. |
 | `branchPrefix` | string | Prefix for the branches Percolator creates when it names a session. Empty by default. |
 | `reuse` | boolean or table | Keep and recycle finished worktrees. A boolean sets only `enabled`. |
@@ -164,6 +164,8 @@ A project's `.claude/settings.json` and `.mcp.json` are approved on their own. P
 | `icon.symbol` | string | The name of an SF Symbol to use as the project's icon. Set only one of `icon.symbol`, `icon.emoji` and `icon.image`. |
 | `icon.emoji` | string | One emoji to use as the project's icon. |
 | `icon.image` | string | A path to an image in the repo to use as the icon. |
+
+When you add a project, Percolator takes its name and icon from its files: the display name of its Xcode app, else `productName` in `package.json`, else the folder's name (`my-app` becomes My App), and the best icon it finds in the project. Both stay on this Mac, and nothing is written to the project. An icon set in `.percolator.json` is used instead of the one found, and a name or icon you set is used instead of any other. Projects you added before this got the same once, unless you had renamed them or set an icon.
 
 To change these in the app, choose Edit Project… in the project's menu in the Mac sidebar, or click Edit… in Project Settings…. On iPhone and iPad, open the project's settings and tap its name. You can change the project's name, color and icon there, and each choice applies at once. The Image tab shows the images it finds in the project. On the Mac you can also choose a file or drop one there.
 

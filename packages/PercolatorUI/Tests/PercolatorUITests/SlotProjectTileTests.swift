@@ -39,6 +39,15 @@ import Testing
         #expect(tile.icon == .symbol("hammer"))
     }
 
+    /// #902: a project named after its app still is the folder's.
+    @Test func withoutASessionTheJobsFolderFindsARenamedProject() {
+        var renamed = Self.project(Self.snout, "goose-alarm")
+        renamed.name = "Goose Alarm"
+        let tile = SlotProjectTile.resolve(job: Self.job(project: "goose-alarm"), sessionProject: nil, projects: [Self.projects[0], renamed])
+        #expect(tile.project == Self.snout)
+        #expect(tile.name == "Goose Alarm")
+    }
+
     @Test func noMatchOrAnAmbiguousNameIsTheDefaultTileNamedByTheJob() {
         let none = SlotProjectTile.resolve(job: Self.job(project: "other"), sessionProject: nil, projects: Self.projects)
         #expect(none == SlotProjectTile(project: nil, name: "other", icon: .default, tint: nil))

@@ -86,7 +86,7 @@ import Testing
         #expect(plain.settings?.entries[.defaultWorkspace] == nil)
         await #expect { try await f.update(plain, .defaultWorkspace, user: .set(.string("root"))) } throws: {
             ($0 as? ProtocolError)?.code == .invalidRequest
-                && ($0 as? ProtocolError)?.message == "plain isn't a git repository, so its new sessions always use the project folder"
+                && ($0 as? ProtocolError)?.message == "Plain isn't a git repository, so its new sessions always use the project folder"
         }
         #expect(await f.store.project(plain.id)?.userSettings == nil)
     }

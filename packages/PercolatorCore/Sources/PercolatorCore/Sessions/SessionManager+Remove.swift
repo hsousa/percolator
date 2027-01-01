@@ -96,7 +96,7 @@ extension SessionManager {
             entry: RememberedProjects.Entry(
                 name: current.name, trustedConfigHash: current.trustedConfigHash, defaultAccountID: current.defaultAccountID,
                 defaultProvider: current.defaultProvider, removedAt: now(), trustedLocalHash: current.trustedLocalHash,
-                trustedClaudeFiles: current.trustedClaudeFiles
+                trustedClaudeFiles: current.trustedClaudeFiles, nameDetected: current.detected.map { $0.name != nil }
             ),
             caseInsensitive: caseInsensitive
         )
@@ -187,7 +187,7 @@ extension SessionManager {
         return kept
     }
 
-    /// A folder added anew gets back what its removed project had (#250): name, trust hash, default provider and account,
+    /// A folder added anew gets back what its removed project had (#250): the name the person gave it, trust hash, default provider and account,
     /// in one `projectSettings.update` (settings recomputed, so changed gated content shows trust `changed`). An account
     /// that no longer exists and a provider that isn't registered are skipped, the rest restores. The entry goes only
     /// after the update succeeded.
@@ -197,6 +197,8 @@ extension SessionManager {
         if let id = account, !Account.isSystem(id), await accounts.account(id) == nil { account = nil }
         var provider = entry.defaultProvider
         if let id = provider, await agents.registeredProviderInfo(id, project: project) == nil { provider = nil }
+        // A name the person never chose is read from the folder again (#902).
+        let keepsDetected = entry.nameDetected ?? (entry.name == root.lastPathComponent)
         let name = entry.name
         let hash = entry.trustedConfigHash
         let localHash = entry.trustedLocalHash
@@ -206,7 +208,10 @@ extension SessionManager {
         if let hook = afterRestoreAccountCheck { await hook() }
         do {
             _ = try await projectSettings.update(project.id) {
-                $0.name = name
+                if !keepsDetected {
+                    $0.name = name
+                    $0.detected?.name = nil
+                }
                 $0.trustedConfigHash = hash
                 $0.trustedLocalHash = localHash
                 $0.trustedClaudeFiles = claudeFiles

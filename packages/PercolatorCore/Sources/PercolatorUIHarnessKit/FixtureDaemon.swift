@@ -292,9 +292,7 @@ actor FixtureDaemon {
     private func addGroup(_ client: DaemonClient, name: String, repos: [URL]) async throws {
         var projectIDs: [ProjectID] = []
         for repo in repos {
-            guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))) else {
-                throw FixtureError.unexpectedResponse("project.add \(repo.lastPathComponent)")
-            }
+            let project = try await Self.addProject(client, at: repo)
             _ = try await addRootSession(client, to: project)
             projectIDs.append(project.id)
         }
@@ -303,6 +301,16 @@ actor FixtureDaemon {
         guard case .sidebarLayout = try await client.request(.sidebarApply(SidebarApplyParams(ops: [op]))) else {
             throw FixtureError.unexpectedResponse("sidebar.apply")
         }
+    }
+
+    /// Adds `repo`, named as its folder whatever the daemon reads from its files (#902): specs and tests go by that name.
+    static func addProject(_ client: DaemonClient, at repo: URL) async throws -> Project {
+        let name = repo.lastPathComponent
+        guard case let .project(added) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))),
+              case let .project(project) = try await client.request(.projectRename(ProjectRenameParams(projectID: added.id, name: name))) else {
+            throw FixtureError.unexpectedResponse("project.add \(name)")
+        }
+        return project
     }
 
     /// A root session of `project` named after it.
@@ -328,9 +336,7 @@ actor FixtureDaemon {
     }
 
     private func populate(_ client: DaemonClient, spec: FixtureSpec, repo: URL, remotePort: UInt16) async throws -> FixtureInfo {
-        guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))) else {
-            throw FixtureError.unexpectedResponse("project.add")
-        }
+        let project = try await Self.addProject(client, at: repo)
         // `project.add` makes no session (#893): the first one is a root session named after the project, as the
         // daemon's project home used to be, so a test's fixture looks the same.
         let root = try await addRootSession(client, to: project)

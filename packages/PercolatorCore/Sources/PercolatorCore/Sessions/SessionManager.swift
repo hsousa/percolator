@@ -134,6 +134,10 @@ public actor SessionManager {
     var beforeProjectCommit: (@Sendable () async -> Void)?
     /// Test seam: runs in `removeProject` after the entry is remembered, right before the store commit.
     var afterProjectRemembered: (@Sendable () async -> Void)?
+    /// Reads a project's name and icon from its files (#902).
+    var identityDetector = ProjectIdentityDetector()
+    /// Test seam: runs in `detectMissingIdentities` after a project's files were read, before the result is stored.
+    var afterIdentityRead: (@Sendable (ProjectID) async -> Void)?
     /// Test seam: replaces the volume's case rule in `addProject`'s path matching.
     var caseInsensitiveOverride: Bool?
     /// Test seam: runs in `restoreRememberedSettings` after the account/provider checks, before the update.
@@ -256,10 +260,14 @@ public actor SessionManager {
         let root = isGit ? try await mappingGitErrors { try await worktrees.repositoryRoot(url).canonicalized } : url
         // On a case-insensitive volume `/x/Foo` and `/x/foo` are one folder: reuse the stored project's spelling.
         let caseInsensitive = caseInsensitiveOverride ?? root.isOnCaseInsensitiveVolume
-        let key = await store.projects.first { URL.pathsMatch($0.path, root.path, caseInsensitive: caseInsensitive) }?.path ?? root.path
+        let known = await store.projects.first { URL.pathsMatch($0.path, root.path, caseInsensitive: caseInsensitive) }
+        let key = known?.path ?? root.path
+        // Read before the project exists, so it first shows with its name and icon (#902). Nil for a known one: should it go
+        // while this runs, the next start looks.
+        let detected = known == nil ? await detectIdentity(root) : nil
         // Computed up front (one read, which also counts as the project's first refresh), so the first upsert of a new
         // project already carries its settings (and its remotes, #1411: read after the watch starts, below).
-        var prototype = Project(id: ProjectID(host: hostID), name: root.lastPathComponent, path: root.path, isGitRepository: isGit, createdAt: now())
+        var prototype = Project(id: ProjectID(host: hostID), name: detected?.name?.value ?? root.lastPathComponent, path: root.path, isGitRepository: isGit, createdAt: now(), detected: detected)
         // Watched before the read (as at daemon start), so an edit in between triggers a refresh instead of being missed.
         await configWatcher?.watch(prototype)
         let settings = await projectSettings.computeForNewProject(prototype)

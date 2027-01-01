@@ -7,6 +7,16 @@ extension Project {
     func isUnusedWorkspace(_ session: Session) -> Bool {
         workspaceSessionID == session.id && session.agents.isEmpty && session.terminals.isEmpty
     }
+
+    /// What names its folders on disk: the name the person gave it, else its own folder's. Never a detected name (#902): that
+    /// one has spaces, and would move the worktrees of a project that already has some.
+    var folderLabel: String { detected?.name == nil ? name : URL(fileURLWithPath: path).lastPathComponent }
+
+    /// The person's name for it: no longer the detected one (#902).
+    mutating func rename(to name: String) {
+        self.name = name
+        detected?.name = nil
+    }
 }
 
 /// Each project's workspace (#1634, ADR 0067).
@@ -28,14 +38,36 @@ extension StateStore {
         projects.filter { workspace(of: $0) == nil && !hasUnreadableWorkspace($0.id) }.map(\.id)
     }
 
-    /// Renames the project and its workspace in one transaction. An unchanged name does nothing.
+    /// Renames the project and its workspace in one transaction: the name is then the person's, not the detected one (#902).
+    /// An unchanged name does nothing.
     func renameProject(_ id: ProjectID, to name: String) throws -> Project {
         guard var project = project(id) else { throw StateError.unknownProject(id) }
-        guard var session = workspace(of: project) else { return try updateProject(id) { $0.name = name } }
+        guard var session = workspace(of: project) else { return try updateProject(id) { if $0.name != name { $0.rename(to: name) } } }
         guard project.name != name || session.name != name else { return project }
-        project.name = name
+        if project.name != name { project.rename(to: name) }
         session.name = name
         try commit(project, workspace: session, cause: "renameProject")
+        return project
+    }
+
+    /// Stores what was read from the files of a project from before #902, once (`Project.detected` set), and answers the
+    /// project: its name follows only while it still is the folder's, its icon is kept only while neither the person nor the
+    /// repo set one. Judged and stored in one actor turn, so a rename made meanwhile wins. Nil: gone, or already done.
+    func adoptDetection(_ id: ProjectID, _ found: ProjectDetection) throws -> Project? {
+        guard var project = project(id), project.detected == nil else { return nil }
+        var detected = found
+        if project.name != URL(fileURLWithPath: project.path).lastPathComponent { detected.name = nil }
+        if let icon = project.settings?[.icon], icon.user != nil || icon.shared != nil { detected.icon = nil }
+        project.detected = detected
+        if let name = detected.name?.value { project.name = name }
+        guard var session = workspace(of: project), session.name != project.name else {
+            return try updateProject(id) { [project] in
+                $0.detected = project.detected
+                $0.name = project.name
+            }
+        }
+        session.name = project.name
+        try commit(project, workspace: session, cause: "adoptDetection")
         return project
     }
 

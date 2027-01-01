@@ -29,8 +29,15 @@ struct IconCandidateFinder {
     let maxDepth: Int
     let maxEntries: Int
     let maxCandidates: Int
+    /// Leaves out the folders that hold other projects' files (`ProjectIdentityDetector.isForeign`): detection picks with
+    /// nobody looking, the person's own search lists everything.
+    let skipsForeignFolders: Bool
 
-    init(maxDepth: Int = Self.defaultMaxDepth, maxEntries: Int = Self.defaultMaxEntries, maxCandidates: Int = Self.defaultMaxCandidates) {
+    init(
+        maxDepth: Int = Self.defaultMaxDepth, maxEntries: Int = Self.defaultMaxEntries, maxCandidates: Int = Self.defaultMaxCandidates,
+        skipsForeignFolders: Bool = false
+    ) {
+        self.skipsForeignFolders = skipsForeignFolders
         self.maxDepth = maxDepth
         self.maxEntries = maxEntries
         self.maxCandidates = maxCandidates
@@ -125,7 +132,7 @@ struct IconCandidateFinder {
                     if values?.isDirectory != true { result.files.append(path) }
                     continue
                 }
-                guard !Self.skippedDirectories.contains(name) else { continue }
+                guard !Self.skippedDirectories.contains(name), !(skipsForeignFolders && ProjectIdentityDetector.isForeign(name)) else { continue }
                 let lowered = name.lowercased()
                 if lowered.hasSuffix(".appiconset") {
                     result.appIconSets.append(path)

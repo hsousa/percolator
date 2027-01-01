@@ -45,6 +45,7 @@ public struct IconPickerModel: Equatable, Sendable {
     /// The candidate is the image in effect (same repo-relative path). A rendered bundle is stored elsewhere, so it is
     /// never current.
     public static func isCurrent(_ candidate: IconCandidate, settings: ProjectSettings?) -> Bool {
+        if let detected = settings?.detectedIconPath { return detected == candidate.path }
         guard case .image(let path)? = (settings ?? ProjectSettings())[.icon].effective?.iconValue else { return false }
         return path == candidate.path
     }

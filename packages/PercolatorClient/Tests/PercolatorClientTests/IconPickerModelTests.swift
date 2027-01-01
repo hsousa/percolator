@@ -345,6 +345,15 @@ import Testing
         #expect(!IconPickerModel.isCurrent(Self.logo, settings: nil))
     }
 
+    /// #902: nobody set one, the daemon's find is in use; a bundle too (it is drawn in place, not imported).
+    @Test func aDetectedImageMarksItsCandidate() {
+        for (candidate, other) in [(Self.logo, Self.bundle), (Self.bundle, Self.logo)] {
+            let settings = ProjectSettings(resolvedIcon: .image(path: candidate.path, token: "t"))
+            #expect(IconPickerModel.isCurrent(candidate, settings: settings))
+            #expect(!IconPickerModel.isCurrent(other, settings: settings))
+        }
+    }
+
     @Test func candidateLabelsAreFileNameAndKind() {
         #expect(IconPickerModel.fileName(of: Self.logo) == "logo.png")
         #expect(IconPickerModel.fileName(of: Self.bundle) == "App.icon")

@@ -133,7 +133,7 @@ final class HeldSweepCleaner: WorktreeArtifactCleaning {
 
         let roots = try #require(cleaner.sweptRoots.last)
         let config = await f.manager.configs.config(for: project)
-        let worktreeFolder = try config.worktreeDirectory(projectName: project.name, paths: f.paths).path
+        let worktreeFolder = try config.worktreeDirectory(projectName: project.folderLabel, paths: f.paths).path
         #expect(roots.contains(f.paths.worktreesRoot.path))
         #expect(roots.contains(f.paths.worktreeTrashRoot.path))
         #expect(roots.contains(worktreeFolder))

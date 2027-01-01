@@ -43,7 +43,7 @@ A project is a folder, usually a git repository.
 3. With two or more [spaces](/percolator/docs/guides/sessions-and-worktrees/), the bottom of the step shows the space the project goes in. Click or tap it to choose another.
 4. Click or tap Add.
 
-The project appears in the sidebar. A new project has no sessions yet.
+The project appears in the sidebar, with the name and icon of the app it holds when Percolator finds them, else the name of its folder. You can change both with Edit Project… in its menu. A new project has no sessions yet.
 
 ### Open a project from a link
 

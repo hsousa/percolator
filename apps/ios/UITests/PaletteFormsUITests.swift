@@ -134,7 +134,7 @@ final class PaletteFormsUITests: PercolatorCompanionUITestCase {
         // The added project is selected: its page (pushed at compact), then its header in the list.
         XCTAssertTrue(element(app, "project-page").waitForExistence(timeout: 20), app.debugDescription)
         app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(element(app, "project-header-other").waitForExistence(timeout: 20), "the added project isn't listed")
+        XCTAssertTrue(element(app, "project-header-Other").waitForExistence(timeout: 20), "the added project isn't listed")
     }
 
     /// The project lands in the space picked in the footer, not the shown one (#1725).
@@ -172,7 +172,7 @@ final class PaletteFormsUITests: PercolatorCompanionUITestCase {
         add.tap()
         XCTAssertTrue(element(app, "project-page").waitForExistence(timeout: 20), app.debugDescription)
         app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(element(app, "project-header-other").waitForExistence(timeout: 20), "the added project isn't listed")
+        XCTAssertTrue(element(app, "project-header-Other").waitForExistence(timeout: 20), "the added project isn't listed")
         XCTAssertTrue(app.buttons["space-chip-Main"].firstMatch.isSelected, "Main isn't the shown space")
     }
 

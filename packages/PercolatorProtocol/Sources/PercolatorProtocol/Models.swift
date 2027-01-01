@@ -2,7 +2,7 @@ import Foundation
 
 extension CodingUserInfoKey {
     /// `true` makes `Project.encode` write its persistence-only fields: the legacy `tint`/`agentDefaults` (#248),
-    /// `trustedLocalHash` (#517), `trustedClaudeFiles` (#1271) and `trustedPanels` (#1417). Never set on the wire.
+    /// `trustedLocalHash` (#517), `trustedClaudeFiles` (#1271), `trustedPanels` (#1417) and `detected` (#902). Never set on the wire.
     public static let persistsLegacyProjectSettings = CodingUserInfoKey(rawValue: "persistsLegacyProjectSettings")!
 }
 
@@ -62,6 +62,9 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     /// The project's workspace (ADR 0067): the `.root` session behind the project's page, not one of its listed sessions.
     /// Set only by the daemon; nil until first opened. Malformed decodes nil. Added in 249 (#1634).
     public var workspaceSessionID: SessionID?
+    /// The name and icon read from the project's files (#902), and which of them are in use. Nil = not looked for yet.
+    /// Persistence only, like `trustedLocalHash`; malformed reads nil.
+    public var detected: ProjectDetection?
 
     public init(
         id: ProjectID, name: String, path: String, isGitRepository: Bool, trustedConfigHash: String? = nil, tint: String? = nil,
@@ -70,7 +73,8 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         settings: ProjectSettings? = nil, userSettings: ProjectUserSettings? = nil, createdAt: Date? = nil,
         trustedLocalHash: String? = nil, worktreePool: WorktreePoolCounts? = nil, xcode: String? = nil,
         planApproval: PlanApproval? = nil, uiTestsScreen: Bool? = nil, trustedClaudeFiles: [TrustItem]? = nil,
-        remotes: [GitRemote]? = nil, trustedPanels: [String: String]? = nil, workspaceSessionID: SessionID? = nil
+        remotes: [GitRemote]? = nil, trustedPanels: [String: String]? = nil, workspaceSessionID: SessionID? = nil,
+        detected: ProjectDetection? = nil
     ) {
         self.id = id
         self.name = name
@@ -94,12 +98,13 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         self.remotes = remotes
         self.trustedPanels = trustedPanels
         self.workspaceSessionID = workspaceSessionID
+        self.detected = detected
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, path, isGitRepository, trustedConfigHash, tint, defaultAccountID, agentDefaults, slashCommands
         case defaultProvider, settings, userSettings, createdAt, trustedLocalHash, worktreePool, xcode, planApproval, uiTestsScreen
-        case trustedClaudeFiles, remotes, trustedPanels, workspaceSessionID
+        case trustedClaudeFiles, remotes, trustedPanels, workspaceSessionID, detected
     }
 
     /// Tolerant of every optional field missing; a `slashCommands` array (a project stored before 39) is Claude's.
@@ -133,10 +138,11 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         remotes = container.decodeLossyList(GitRemote.self, forKey: .remotes, limit: GitRemote.maxPerProject)
         trustedPanels = (try? container.decodeIfPresent([String: String].self, forKey: .trustedPanels)) ?? nil
         workspaceSessionID = (try? container.decodeIfPresent(SessionID.self, forKey: .workspaceSessionID)) ?? nil
+        detected = (try? container.decodeIfPresent(ProjectDetection.self, forKey: .detected)) ?? nil
     }
 
     /// Omits the legacy `tint`/`agentDefaults` (never on the wire since 44, #248), `trustedLocalHash` (#517) and
-    /// `trustedClaudeFiles` (#1271) and `trustedPanels` (#1417) unless the
+    /// `trustedClaudeFiles` (#1271), `trustedPanels` (#1417) and `detected` (#902) unless the
     /// encoder's userInfo sets `persistsLegacyProjectSettings` (the daemon's project row writer).
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
@@ -146,6 +152,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
             try container.encodeIfPresent(trustedLocalHash, forKey: .trustedLocalHash)
             try container.encodeIfPresent(trustedClaudeFiles, forKey: .trustedClaudeFiles)
             try container.encodeIfPresent(trustedPanels, forKey: .trustedPanels)
+            try container.encodeIfPresent(detected, forKey: .detected)
         }
         try container.encode(id, forKey: .id)
         try container.encode(name, forKey: .name)
@@ -174,6 +181,44 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         guard !components.isEmpty else { return "/" }
         components.removeLast()
         return "/" + components.joined(separator: "/")
+    }
+}
+
+/// What the daemon read from a project's files (#902). Persisted in the project row, never on the wire.
+public struct ProjectDetection: Codable, Hashable, Sendable {
+    /// The project's name, while it is the detected one: nil once the person named the project.
+    public var name: DetectedName?
+    /// The icon shown while neither the person nor the repo's shared settings set one; nil when none was found, or when an
+    /// older project already had its own.
+    public var icon: DetectedIcon?
+
+    public init(name: DetectedName? = nil, icon: DetectedIcon? = nil) {
+        self.name = name
+        self.icon = icon
+    }
+}
+
+/// A name and where it was read: `key` in the repo-relative `file`, both nil for the folder's own name.
+public struct DetectedName: Codable, Hashable, Sendable {
+    public var value: String
+    public var file: String?
+    public var key: String?
+
+    public init(value: String, file: String? = nil, key: String? = nil) {
+        self.value = value
+        self.file = file
+        self.key = key
+    }
+}
+
+/// An image of the repo (repo-relative; an Icon Composer bundle's path ends in `.icon`) and the kind of place it was found in.
+public struct DetectedIcon: Codable, Hashable, Sendable {
+    public var path: String
+    public var kind: IconCandidateKind
+
+    public init(path: String, kind: IconCandidateKind) {
+        self.path = path
+        self.kind = kind
     }
 }
 

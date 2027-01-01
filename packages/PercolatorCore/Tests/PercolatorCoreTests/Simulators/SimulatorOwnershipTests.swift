@@ -204,8 +204,8 @@ final class CatalogSimctl: SimctlRunning, Sendable {
                 let device = devices.first { $0.udid == udid }
                 return [device?.checkout, device?.project]
             }
-            #expect(owner(Self.mine) == [URL(fileURLWithPath: rig.first.root).lastPathComponent, "snout"])
-            #expect(owner(Self.theirs) == [URL(fileURLWithPath: rig.second.root).lastPathComponent, "paw"])
+            #expect(owner(Self.mine) == [URL(fileURLWithPath: rig.first.root).lastPathComponent, "Snout"])
+            #expect(owner(Self.theirs) == [URL(fileURLWithPath: rig.second.root).lastPathComponent, "Paw"])
             #expect(owner(Self.nobodys) == [nil, nil], "an unregistered device names nothing")
         }
     }

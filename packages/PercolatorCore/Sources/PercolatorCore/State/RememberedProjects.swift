@@ -28,11 +28,14 @@ actor RememberedProjects {
         var trustedLocalHash: String?
         /// `Project.trustedClaudeFiles` (#1271).
         var trustedClaudeFiles: [TrustItem]?
+        /// `name` was the detected one (#902), not the person's. Nil: remembered before detection.
+        var nameDetected: Bool?
 
         init(
             name: String, trustedConfigHash: String?, defaultAccountID: AccountID?, defaultProvider: ProviderID?, removedAt: Date,
-            trustedLocalHash: String? = nil, trustedClaudeFiles: [TrustItem]? = nil
+            trustedLocalHash: String? = nil, trustedClaudeFiles: [TrustItem]? = nil, nameDetected: Bool? = nil
         ) {
+            self.nameDetected = nameDetected
             self.name = name
             self.trustedClaudeFiles = trustedClaudeFiles
             self.trustedConfigHash = trustedConfigHash
@@ -42,7 +45,7 @@ actor RememberedProjects {
             self.removedAt = removedAt
         }
 
-        private enum CodingKeys: String, CodingKey { case name, trustedConfigHash, defaultAccountID, defaultProvider, removedAt, trustedLocalHash, trustedClaudeFiles }
+        private enum CodingKeys: String, CodingKey { case name, trustedConfigHash, defaultAccountID, defaultProvider, removedAt, trustedLocalHash, trustedClaudeFiles, nameDetected }
 
         init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -53,6 +56,7 @@ actor RememberedProjects {
             removedAt = try container.decode(Date.self, forKey: .removedAt)
             trustedLocalHash = try container.decodeIfPresent(String.self, forKey: .trustedLocalHash)
             trustedClaudeFiles = try container.decodeIfPresent([TrustItem].self, forKey: .trustedClaudeFiles)
+            nameDetected = (try? container.decodeIfPresent(Bool.self, forKey: .nameDetected)) ?? nil
         }
 
         func encode(to encoder: any Encoder) throws {
@@ -64,6 +68,7 @@ actor RememberedProjects {
             try container.encode(removedAt, forKey: .removedAt)
             try container.encodeIfPresent(trustedLocalHash, forKey: .trustedLocalHash)
             try container.encodeIfPresent(trustedClaudeFiles, forKey: .trustedClaudeFiles)
+            try container.encodeIfPresent(nameDetected, forKey: .nameDetected)
         }
 
         /// Bounds that keep a hostile row from putting absurd values into a project.

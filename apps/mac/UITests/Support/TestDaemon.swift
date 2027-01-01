@@ -608,7 +608,10 @@ final class TestDaemon: @unchecked Sendable {
         for (name, url) in remotes { try git(["remote", "add", name, url], in: repo) }
 
         let (added, rootID, worktrees) = try await withConnection { client, _ in
-            guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))) else {
+            // Named as its folder, which the tests go by, whatever the daemon reads from its files (#902).
+            guard case let .project(added) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))),
+                  case let .project(project) = try await client.request(
+                      .projectRename(ProjectRenameParams(projectID: added.id, name: repo.lastPathComponent))) else {
                 throw ClientError.unexpectedResponse
             }
             let rootParams = SessionCreateParams(projectID: project.id, name: project.name, workspace: .root)

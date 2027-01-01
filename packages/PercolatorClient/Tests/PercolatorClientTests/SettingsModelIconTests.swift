@@ -213,6 +213,16 @@ import PercolatorProtocol
         #expect(SettingsModel.iconDisplay(nil) == .none)
     }
 
+    /// #902: an image resolved with none set in the repo's layers is the one the daemon found; it covers a global icon.
+    @Test func iconDisplayShowsTheDetectedImage() {
+        let detected = ResolvedProjectIcon.image(path: "public/favicon.png", token: "t")
+        #expect(SettingsModel.iconDisplay(ProjectSettings(resolvedIcon: detected)) == .image("favicon.png"))
+        let overGlobal = ProjectSettings(entries: [.icon: ProjectSettingEntry(inherited: .icon(.symbol("star")))], resolvedIcon: detected)
+        #expect(SettingsModel.iconDisplay(overGlobal) == .image("favicon.png"))
+        let own = ProjectSettings(entries: [.icon: ProjectSettingEntry(user: .icon(.symbol("hammer")))], resolvedIcon: .symbol("hammer"))
+        #expect(SettingsModel.iconDisplay(own) == .symbol("hammer"))
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func setIconWritesTheChosenScope() async throws {
         let project = Fixtures.project()

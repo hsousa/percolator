@@ -154,6 +154,9 @@ actor ProjectSettingsService {
         settings.resolvedIcon = icon.resolved
         if case .image(let path, _)? = icon.resolved {
             iconPaths.set(project.id, path: path, root: root)
+        } else if entries[.icon]?.layered == nil, let detected = project.detected?.icon {
+            // Its file is gone (another branch): back with the file.
+            iconPaths.set(project.id, path: detected.path, root: root)
         } else {
             iconPaths.set(project.id, path: nil, root: root)
         }
@@ -195,13 +198,13 @@ actor ProjectSettingsService {
         return panels.isEmpty ? nil : panels
     }
 
-    /// The icon in force (User, else Shared when applied, else global), resolved against the project root.
+    /// The icon in force (User, else Shared when applied, else the detected one (#902), else global), resolved against the project root.
     private func resolvedIcon(
         _ entry: ProjectSettingEntry?, project: Project, root: URL
     ) -> (resolved: ResolvedProjectIcon?, issues: [ConfigIssue]) {
-        let value = (entry?.userApplied == true ? entry?.user : nil)
-            ?? (entry?.sharedApplied == true ? entry?.shared : nil) ?? entry?.inherited
-        return IconResolver().resolve(value?.iconValue, root: root)
+        if let layered = entry?.layered { return IconResolver().resolve(layered.iconValue, root: root) }
+        if let detected = IconResolver().resolve(detected: project.detected?.icon, root: root) { return (detected, []) }
+        return IconResolver().resolve(entry?.inherited?.iconValue, root: root)
     }
 
     /// Config problems have no client channel; they go to the log (`ConfigIssueLog`), once per change.

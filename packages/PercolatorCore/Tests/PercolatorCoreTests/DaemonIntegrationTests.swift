@@ -152,7 +152,7 @@ import PercolatorClient
         defer { await second.stop() }
         let (again, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         defer { Task { await again.close() } }
-        #expect(welcome.snapshot.projects.map(\.name) == ["notes"])
+        #expect(welcome.snapshot.projects.map(\.name) == ["Notes"])
     }
 
     /// #646: `stop` writes the session changes still inside their save delay, so a restart right after keeps them.
@@ -216,7 +216,7 @@ import PercolatorClient
         #expect(throws: DaemonError.alreadyRunning(lockPath: paths.lockFile.path)) { _ = try SingleInstanceLock(path: paths.lockFile.path) }
         let (again, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         defer { Task { await again.close() } }
-        #expect(welcome.snapshot.projects.map(\.name) == ["notes"])
+        #expect(welcome.snapshot.projects.map(\.name) == ["Notes"])
     }
 
     /// `start` mirrors the stored global default account into the Welcome snapshot (#142).
@@ -292,7 +292,7 @@ import PercolatorClient
         defer { Task { await again.close() } }
         #expect(welcome.snapshot.projects.map(\.name) == ["Journal"])
         // Its sessions keep their names (#893).
-        #expect(welcome.snapshot.sessions.first { $0.id == sessionID }?.name == "notes")
+        #expect(welcome.snapshot.sessions.first { $0.id == sessionID }?.name == "Notes")
         guard case let .failure(error) = try await again.request(.projectRename(ProjectRenameParams(projectID: project.id, name: "   "))) else {
             Issue.record("expected failure"); return
         }

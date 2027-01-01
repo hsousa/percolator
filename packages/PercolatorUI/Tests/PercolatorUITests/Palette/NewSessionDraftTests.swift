@@ -53,7 +53,9 @@ import Testing
             self.refusal = nil
             throw refusal
         }
-        return CreatedSession(session: PaletteFixtures.session("new", name: "New", project: projectID.local))
+        let session = PaletteFixtures.session("new", name: "New", project: projectID.local)
+        onListed?(session)
+        return CreatedSession(session: session)
     }
 
     private(set) var createdAgents: [AgentCreateParams] = []
@@ -120,6 +122,39 @@ import Testing
         #expect(sent.provider == nil)  // a single-provider host's wire is unchanged
         #expect(opened.map(\.1) == ["Fix the login"])
         #expect(draft.error == nil && !draft.isCreating)
+    }
+
+    /// ⌘↵: the palette still closes (`onCommitted`), nothing opens the session, and the next ↵ opens its own again.
+    @Test func aBackgroundCreateIsNeverOpened() async {
+        let draft = draft()
+        var events: [String] = []
+        draft.onCommitted = { events.append("committed") }
+        draft.onListed = { _ in events.append("listed") }
+        draft.onCreated = { [weak draft] _, _ in events.append(draft?.createdInBackground == true ? "background" : "created") }
+        #expect(await draft.create(prompt: "p", inBackground: true))
+        #expect(events == ["committed", "background"])
+        events = []
+        #expect(await draft.create(prompt: "q"))
+        #expect(events == ["committed", "listed", "created"])
+    }
+
+    /// The composer's ⌘Return reaches the create; a popover row still to complete is completed first. New Agent leaves the key.
+    @Test func commandReturnInTheComposerStartsInTheBackground() async {
+        let draft = draft()
+        func composer(_ background: Bool = true) -> Composer {
+            Composer(
+                session: draft.composerAgent, isTurnActive: false, focus: .constant(false), model: draft.composer,
+                hostCommands: ["review"], attachments: draft.attachmentsInput, startsInBackground: background)
+        }
+        draft.seed("/rev")
+        #expect(composer().handleBackgroundKey(.commandReturn))
+        #expect(draft.prompt == "/review " && source.created.isEmpty)
+        draft.seed("Fix it")
+        #expect(!composer(false).handleBackgroundKey(.commandReturn))
+        #expect(!composer().handleBackgroundKey(.returnKey))
+        #expect(composer().handleBackgroundKey(.commandReturn))
+        #expect(await waitFor { source.created.count == 1 && !draft.isCreating })
+        #expect(draft.createdInBackground)
     }
 
     @Test func picksAreSentAndDropOutAfterACreate() async {

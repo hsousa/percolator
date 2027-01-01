@@ -11,6 +11,11 @@ extension SceneModel {
         on host: HostRef, source: any NewSessionSource, for request: NewSessionRequest, fallback: ProjectID?
     ) -> NewSessionDraft? {
         let projects = Set(source.projects.map(\.id))
+        if request.prompt.isEmpty,
+           let back = refusedDrafts.take(on: host, source: source, requested: request.project, over: newSessionDrafts[host]) {
+            if let blank = newSessionDrafts[host], !blank.isCreating { Task { await blank.close() } }
+            newSessionDrafts[host] = back
+        }
         // A draft whose create is in flight is the session starting: reopening starts a blank one and leaves it to finish.
         if let kept = newSessionDrafts[host], !kept.isCreating, kept.reads(source), projects.contains(kept.projectID) {
             if let project = request.project ?? (kept.isBlank ? fallback : nil) { kept.setProject(project) }
@@ -30,5 +35,6 @@ extension SceneModel {
     func dropNewSessionDrafts(keeping keep: ((key: HostRef, value: NewSessionDraft)) -> Bool) {
         for entry in newSessionDrafts where !keep(entry) { Task { await entry.value.close() } }
         newSessionDrafts = newSessionDrafts.filter(keep)
+        refusedDrafts.prune { keep((key: $0.host, value: $0)) }
     }
 }

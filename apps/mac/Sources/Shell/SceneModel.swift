@@ -171,6 +171,8 @@ final class SceneModel {
     /// New Session's drafts, one per host this window showed (#866): kept while the window lives, so ⌘N reopens one;
     /// emptied by a create, dropped with their project.
     @ObservationIgnored var newSessionDrafts: [HostRef: NewSessionDraft] = [:]
+    /// Refused ones another draft took the place of.
+    @ObservationIgnored let refusedDrafts = RefusedDrafts()
     /// New Session's on issues (#1617), apart from ⌘N's, and the title lookup one waits for.
     @ObservationIgnored let workItemDrafts = WorkItemDrafts()
     @ObservationIgnored var workItemStarter = WorkItemStarter()

@@ -212,11 +212,11 @@ import SwiftUI
             guard committed.value || showing() != nil else { return }
             scene?.didList(session, on: ref)
         }
-        draft.onCreated = { [weak scene] created, prompt in
+        draft.onCreated = { [weak scene, weak draft] created, prompt in
             let wasCommitted = committed.value
             committed.value = false
             guard wasCommitted || showing() != nil else { return }
-            scene?.didCreate(created, prompt: prompt, on: ref)
+            scene?.didCreate(created, prompt: prompt, on: ref, inBackground: draft?.createdInBackground == true)
             showing()?.close()
         }
         return draft.page
@@ -264,8 +264,9 @@ import SwiftUI
             committed.value = true
             model.close()
         }
-        draft.onRefused = { [weak scene] text in
+        draft.onRefused = { [weak scene, weak draft] text in
             committed.value = false
+            if let scene, let draft { scene.refusedDrafts.add(draft, current: scene.newSessionDrafts[ref]) }
             if showing() == nil { scene?.errorMessage = text }
         }
         draft.onSetUp = { [weak app] provider in app?.openAgentsSettings(host: ref, provider: provider, open: openSettings) }

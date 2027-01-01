@@ -188,6 +188,7 @@ import SwiftUI
         clickMonitor = nil
         panel.model = nil
         panel.ignoresMouseEvents = true
+        if let pressed = panel.commandReturnAt { HeldReturnGuard.start(pressedAt: pressed) }
         if let parent, parent.isVisible { parent.makeKey() }
         onClosed?()
         let motion = PalettePanelMotion(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
@@ -292,6 +293,8 @@ struct PalettePanelMotion: Equatable {
 /// The palette's key panel: its keys go to the model first (`PaletteKeys`), what it leaves to the field.
 final class PalettePanel: NSPanel {
     weak var model: PaletteModel?
+    /// When it last got ⌘Return (event time), for `HeldReturnGuard`.
+    private(set) var commandReturnAt: TimeInterval?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -299,6 +302,7 @@ final class PalettePanel: NSPanel {
     /// ⌘-chords (⌘K, ⌘↵) reach the window before the main menu here. An app command's chord neither the palette nor its
     /// views take ends here: the menu never runs it behind the palette.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if HeldReturnGuard.isCommandReturn(event) { commandReturnAt = event.timestamp }
         if route(event) { return true }
         return super.performKeyEquivalent(with: event) || PaletteKeys.isAppShortcut(event)
     }

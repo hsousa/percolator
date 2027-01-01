@@ -1,0 +1,1 @@
+NEW: ⌘Return in New Session starts the session in the background. (#1720)

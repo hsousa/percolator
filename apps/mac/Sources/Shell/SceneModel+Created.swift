@@ -45,8 +45,14 @@ extension SceneModel {
     }
 
     /// New Session on `host` made `created`: opened like a created session only while the window still shows that host, so
-    /// a late answer never selects another host's session in this window (#267).
-    func didCreate(_ created: CreatedSession, prompt: String?, on host: HostRef) {
+    /// a late answer never selects another host's session in this window (#267). `inBackground`: never opened; a prompt that
+    /// couldn't start is kept and said in the window's alert too, whichever host it shows by then.
+    func didCreate(_ created: CreatedSession, prompt: String?, on host: HostRef, inBackground: Bool = false) {
+        if inBackground {
+            showStartError(of: created, prompt: prompt)
+            if let error = created.promptError { errorMessage = ErrorMessage.text(for: error) }
+            return
+        }
         guard selectedHost == host else { return }
         didCreate(created, prompt: prompt)
     }

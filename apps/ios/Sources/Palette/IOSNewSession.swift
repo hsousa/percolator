@@ -57,9 +57,12 @@ import PercolatorUI
         return draft.page
     }
 
-    /// The first prompt couldn't start: it goes back to its agent's composer, the reason in the alert.
-    private static func showStartError(of created: CreatedSession, prompt: String?, on host: HostRef, shell: PaletteShell) {
-        guard shell.shownHost?.ref == host, let error = created.promptError, let agent = created.agentID else { return }
+    /// The first prompt couldn't start: it goes back to its agent's composer, the reason in the alert. `onAnyHost`: a session
+    /// started in the background, whichever host the scene shows by then.
+    private static func showStartError(
+        of created: CreatedSession, prompt: String?, on host: HostRef, shell: PaletteShell, onAnyHost: Bool = false
+    ) {
+        guard onAnyHost || shell.shownHost?.ref == host, let error = created.promptError, let agent = created.agentID else { return }
         if let prompt { shell.drafts.seed(prompt, for: agent, on: host, scene: shell.$scene) }
         shell.showError(ErrorMessage.text(for: error))
     }
@@ -91,8 +94,9 @@ import PercolatorUI
             progress.committed = true
             model.close()
         }
-        draft.onRefused = { text in
+        draft.onRefused = { [weak draft] text in
             progress.committed = false
+            if let draft { shell.newSessionDrafts.noteRefused(draft) }
             if showing() == nil { shell.showError(text) }
         }
         return (showing, progress)
@@ -108,11 +112,12 @@ import PercolatorUI
             progress.listed = session.id
             shell.show(session.id, on: host)
         }
-        draft.onCreated = { created, prompt in
+        draft.onCreated = { [weak draft] created, prompt in
             let wasCommitted = progress.committed
             progress.committed = false
             guard wasCommitted || showing() != nil else { return }
             showing()?.close()
+            if draft?.createdInBackground == true { return showStartError(of: created, prompt: prompt, on: host, shell: shell, onAnyHost: true) }
             guard shell.shownHost?.ref == host else { return }
             let session = created.session.id
             if progress.listed != session { shell.show(session, on: host) }

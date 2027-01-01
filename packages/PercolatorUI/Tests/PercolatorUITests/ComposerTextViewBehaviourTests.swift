@@ -248,6 +248,21 @@ import Testing
         #expect(stand.field.modelText == "ab\ncd\n")
     }
 
+    /// ⌘Return is offered as a key equivalent; left, it stays the window's (a request card's Allow).
+    @Test func commandReturnIsTakenOnlyWhereOnKeyWantsIt() throws {
+        let stand = ComposerBehaviourStand("abc")
+        defer { stand.close() }
+        stand.window.makeFirstResponder(stand.field)
+        let event = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: stand.window.windowNumber, context: nil,
+            characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        #expect(!stand.field.performKeyEquivalent(with: event))
+        stand.handles = [.commandReturn]
+        #expect(stand.field.performKeyEquivalent(with: event))
+        #expect(stand.keys == [.commandReturn, .commandReturn])
+        #expect(stand.submits == 0 && stand.field.modelText == "abc")
+    }
+
     /// ↑/↓ the popover leaves go to the prompt history with the caret's visual-line edge (#613); one it leaves too moves
     /// the caret.
     @Test func arrowsThePopoverLeavesGoToTheHistoryWithTheCaretsEdge() {

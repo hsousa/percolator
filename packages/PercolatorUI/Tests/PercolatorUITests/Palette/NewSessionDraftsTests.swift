@@ -70,6 +70,44 @@ import Testing
         #expect(again.projectID == site.id)  // the last pick
     }
 
+    /// Reopened while a create is in flight: a new draft on the same project; the answer leaves what is typed in it alone.
+    @Test func reopeningDuringACreateStartsANewDraft() async throws {
+        let drafts = NewSessionDrafts()
+        let first = try #require(drafts.draft(on: .local, source: source, requested: nil, selected: site.id))
+        source.holdsCreate = true
+        let creating = Task { await first.create(prompt: "one", inBackground: true) }
+        #expect(await waitFor { source.created.count == 1 })
+        let second = try #require(drafts.draft(on: .local, source: source, requested: nil, selected: nil))
+        #expect(second !== first && second.projectID == site.id)
+        second.seed("two")
+        source.release()
+        #expect(await creating.value)
+        #expect(second.prompt == "two")
+        #expect(drafts.draft(on: .local, source: source, requested: nil, selected: nil) === second)
+    }
+
+    /// One refused after another took its place waits until New Session opens with nothing written.
+    @Test func aRefusedDraftComesBackOnceNothingElseIsWritten() async throws {
+        let drafts = NewSessionDrafts()
+        let first = try #require(drafts.draft(on: .local, source: source, requested: nil, selected: app.id))
+        first.onRefused = { [weak first] _ in if let first { drafts.noteRefused(first) } }
+        source.holdsCreate = true
+        source.refusal = ProtocolError(code: .branchExists, message: "taken")
+        first.seed("one")
+        let creating = Task { await first.create(prompt: "one", inBackground: true) }
+        #expect(await waitFor { source.created.count == 1 })
+        let second = try #require(drafts.draft(on: .local, source: source, requested: nil, selected: nil))
+        second.seed("two")
+        source.release()
+        #expect(await creating.value == false)
+        #expect(drafts.draft(on: .local, source: source, requested: nil, selected: nil) === second, "what is written stays")
+        #expect(await second.create(prompt: "two"))
+        second.composer.setText("", in: second.composerTarget)
+        #expect(drafts.draft(on: .local, source: source, requested: site.id, selected: nil) === second, "asked on another project")
+        #expect(drafts.draft(on: .local, source: source, requested: nil, selected: nil) === first)
+        #expect(first.prompt == "one")
+    }
+
     @Test func aReusedBlankDraftFollowsTheSelectionAndARequest() throws {
         let drafts = NewSessionDrafts()
         let draft = try #require(drafts.draft(on: .local, source: source, requested: nil, selected: app.id))

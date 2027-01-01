@@ -1008,6 +1008,28 @@ import Testing
         #expect(late.startErrors.isEmpty && late.state.drafts.isEmpty)
     }
 
+    @Test func aBackgroundCreateLeavesTheSelectionAndSaysWhyItsPromptFailed() {
+        let error = ProtocolError(code: .accountUnavailable, message: "")
+        let (created, agent) = Self.created(promptError: error)
+        let model = SceneModel()
+        let other = SessionID(host: Self.host, local: "other")
+        model.selectedSessionID = other
+        model.didCreate(Self.created().0, prompt: "Fix it", on: .local, inBackground: true)
+        #expect(model.selectedSessionID == other && model.errorMessage == nil)
+        model.didCreate(created, prompt: "Fix it", on: .local, inBackground: true)
+        #expect(model.selectedSessionID == other)
+        #expect(model.state.draft(for: agent) == "Fix it")
+        #expect(model.errorMessage == ErrorMessage.text(for: error))
+
+        // The window shows another host by then: the prompt is kept and the reason said all the same.
+        let moved = Self.modelHoldingHostState()
+        moved.selectHost(.local)
+        moved.errorMessage = nil
+        moved.didCreate(created, prompt: "Fix it", on: Self.studio, inBackground: true)
+        #expect(moved.state.draft(for: agent) == "Fix it")
+        #expect(moved.errorMessage == ErrorMessage.text(for: error) && moved.selectedSessionID != created.session.id)
+    }
+
     /// #946: the row opens it; the create's later answer must not pull the window back, but still reports the prompt.
     @Test func theAnswerForAnAlreadyListedSessionLeavesTheSelectionAlone() {
         let error = ProtocolError(code: .accountUnavailable, message: "")

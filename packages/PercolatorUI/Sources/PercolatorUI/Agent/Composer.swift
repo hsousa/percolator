@@ -231,6 +231,8 @@ struct Composer: View {
     var history: ComposerHistorySource?
     /// A message sent now goes into the running turn (#1512): Send's menu and ⌥Return offer to send it after the turn.
     var choosesDelivery = false
+    /// New Session's: ⌘Return and Send's menu start it without opening it. Needs a draft (`ComposerDraft.SendTerms`).
+    var startsInBackground = false
     /// Attachments (#130); nil: no + menu, paste, drop or strip.
     let attachmentsInput: ComposerAttachmentsInput?
     // Only state that is the same for every agent (ADR 0016); per-agent state is `model`'s.
@@ -259,8 +261,10 @@ struct Composer: View {
         commandDetails: [String: SlashCommandDetail] = [:], typeAhead: Bool = false, typeAheadKeptDigits: Int = 0,
         typeAheadClaimsClicks: Bool = true, surfaceHasFocus: Bool = false,
         commandUsage: [String: SlashCommandUse] = [:], onSlashCommandUsed: ((String) -> Void)? = nil,
-        meetsTranscript: Bool = false, history: ComposerHistorySource? = nil, choosesDelivery: Bool = false
+        meetsTranscript: Bool = false, history: ComposerHistorySource? = nil, choosesDelivery: Bool = false,
+        startsInBackground: Bool = false
     ) {
+        self.startsInBackground = startsInBackground
         self.choosesDelivery = choosesDelivery
         self.meetsTranscript = meetsTranscript
         self.history = history
@@ -582,16 +586,37 @@ struct Composer: View {
         }
         .labelStyle(.iconOnly).buttonStyle(.plain).font(.body.weight(.semibold)).foregroundStyle(.white)
         .disabled(!enabled)
-        .help(choosesDelivery ? Text("Send (Return), or after this turn (Option-Return)", bundle: .module) : Text("Send (Return)", bundle: .module))
+        .help(sendHelp)
         .accessibilityIdentifier("composer-send")
         // Right-click, or a long press on iOS (#1512).
         .contextMenu {
+            if startsInBackground {
+                Button { send(inBackground: true) } label: {
+                    Label { Text("Start in Background", bundle: .module) } icon: { Image(systemName: "rectangle.stack.badge.plus") }
+                }
+                .disabled(!enabled)
+                .accessibilityIdentifier("composer-start-in-background")
+            }
             if choosesDelivery {
                 Button { send(.afterTurn) } label: { Label { Text("Send after this turn", bundle: .module) } icon: { Image(systemName: "clock") } }
                     .disabled(!enabled)
                     .accessibilityIdentifier("composer-send-after-turn")
             }
         }
+    }
+
+    private var sendHelp: Text {
+        if startsInBackground { return Text("Start (Return), or start in the background (Command-Return)", bundle: .module) }
+        return choosesDelivery
+            ? Text("Send (Return), or after this turn (Option-Return)", bundle: .module) : Text("Send (Return)", bundle: .module)
+    }
+
+    /// ⌘Return in New Session: what Return does (a popover row still to complete first), started in the background. False
+    /// anywhere else.
+    func handleBackgroundKey(_ key: ComposerKey) -> Bool {
+        guard key == .commandReturn, startsInBackground else { return false }
+        if !handleSlashKey(.returnKey, inBackground: true) { send(inBackground: true) }
+        return true
     }
 
     /// ⌥Return (#1512): sends after the running turn where that is a choice; false leaves the key to the field.
@@ -605,7 +630,7 @@ struct Composer: View {
     /// move the popover's highlight (wrapping, announced), Tab and Return complete the highlighted row (`pickSlash`, never
     /// a run; Return on a row the typed word names in full sends instead: nothing to complete), Esc dismisses it until the text or the caret's token changes (`SlashPopoverRules.keyAction`). False (the
     /// field's own behaviour) while no popover shows.
-    func handleSlashKey(_ key: ComposerKey) -> Bool {
+    func handleSlashKey(_ key: ComposerKey, inBackground: Bool = false) -> Bool {
         let state = slashState
         let rows = state?.rows ?? []
         let highlighted = SlashPopoverRules.highlightedIndex(model.slashHighlightID, in: rows)
@@ -616,7 +641,7 @@ struct Composer: View {
             model.slashHighlightID = rows[index].id
             AccessibilityNotification.Announcement("/" + rows[index].name).post()
         case .complete(let index): pickSlash(rows[index])
-        case .send: send()
+        case .send: send(inBackground: inBackground)
         case .dismiss: if state != nil { model.dismissSlash(in: target) }
         }
         return true
@@ -672,7 +697,7 @@ struct Composer: View {
         model.setSelection(ComposerSelection(insertionPoint: pick.caret, in: pick.text), in: target)
     }
 
-    func send(_ delivery: PromptDelivery = .now) {
+    func send(_ delivery: PromptDelivery = .now, inBackground: Bool = false) {
         guard ComposerState.canSend(text: text, attachments: attachments, isSending: isBusy, isDisabled: isDisabled) else { return }
         let prompt = text
         let known = knownCommands
@@ -684,10 +709,10 @@ struct Composer: View {
         switch action {
         case .send:
             model.notice = nil
-            sendOrWait(prompt, delivery)
+            sendOrWait(prompt, delivery, inBackground: inBackground)
         case .sendWithNotice(let name):
             model.notice = .unknownCommand(name)
-            sendOrWait(prompt, delivery)
+            sendOrWait(prompt, delivery, inBackground: inBackground)
         case .reject(let message):
             model.notice = .invalid(message)
         case .choose(let command, let choices):
@@ -713,8 +738,9 @@ struct Composer: View {
 
     /// Sends `prompt` with `outgoing` from this agent's model (`ComposerModel.send`): its answer lands on this agent
     /// whichever the composer shows by then.
-    func sendPrompt(_ prompt: String, attachments outgoing: [PromptAttachment], _ delivery: PromptDelivery) {
-        model.send(prompt, attachments: outgoing, delivery: delivery, session: session, in: target, onSend: onSend)
+    func sendPrompt(_ prompt: String, attachments outgoing: [PromptAttachment], _ delivery: PromptDelivery, inBackground: Bool) {
+        model.send(
+            prompt, attachments: outgoing, delivery: delivery, inBackground: inBackground, session: session, in: target, onSend: onSend)
     }
 
     /// A validated settings pick (typed or chosen): `onPick` surfaces a refusal itself, so the draft clears either way (unless

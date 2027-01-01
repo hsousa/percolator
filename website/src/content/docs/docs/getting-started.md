@@ -64,6 +64,8 @@ A session is one place where an agent works. It is either the project folder its
 
 The session starts, the agent begins working, and Percolator names the session from your first message.
 
+To start it in the background, press `⌘Return` instead. The session appears in the sidebar and you stay where you are. You can also right-click the send button (touch and hold it on iPhone and iPad) and choose **Start in Background**.
+
 :::tip
 To use another provider or account, pick it at the top of the settings chip's menu, or press `⌘K` and choose Provider…. A provider that is not installed or not signed in is marked as unavailable. Settings › Agents has a Check Again button.
 :::

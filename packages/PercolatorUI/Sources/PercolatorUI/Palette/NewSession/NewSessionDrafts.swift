@@ -7,6 +7,7 @@ import PercolatorProtocol
 /// discards what it staged (ADR 0021).
 @MainActor public final class NewSessionDrafts {
     public private(set) var drafts: [HostRef: NewSessionDraft] = [:]
+    private let refused = RefusedDrafts()
     /// UI-test seam (#909): every draft made from now on attaches this file in place of the picker.
     public var testAttachFile: URL?
 
@@ -31,10 +32,16 @@ import PercolatorProtocol
     public func draft(
         on host: HostRef, source: any NewSessionSource, requested: ProjectID?, selected: ProjectID?
     ) -> NewSessionDraft? {
+        if let back = refused.take(on: host, source: source, requested: requested, over: drafts[host]) {
+            drop(host)
+            drafts[host] = back
+        }
         let kept = current(on: host, source: source)
+        // One being created is the session starting: a new draft takes its place, on the same project.
+        let last = kept ?? drafts[host]
         let projects = Set(source.projects.map(\.id))
         guard let project = Self.project(
-            requested: requested, selected: selected, kept: kept?.projectID, keptIsBlank: kept?.isBlank ?? true, projects: projects)
+            requested: requested, selected: selected, kept: last?.projectID, keptIsBlank: kept?.isBlank ?? true, projects: projects)
         else { return nil }
         return draft(on: host, source: source, project: project)
     }
@@ -54,14 +61,17 @@ import PercolatorProtocol
 
     /// The kept draft on `host` while it still reads `source` and its project is listed; else it goes (what it staged too).
     private func current(on host: HostRef, source: any NewSessionSource) -> NewSessionDraft? {
-        guard let kept = drafts[host] else { return nil }
+        guard let kept = drafts[host], !kept.isCreating else { return nil }
         if kept.reads(source), source.projects.contains(where: { $0.id == kept.projectID }) { return kept }
         drop(host)
         return nil
     }
 
+    /// `draft`'s create was refused: it comes back when another took its place meanwhile (`RefusedDrafts`).
+    public func noteRefused(_ draft: NewSessionDraft) { refused.add(draft, current: drafts[draft.host]) }
+
     private func drop(_ host: HostRef) {
-        guard let gone = drafts.removeValue(forKey: host) else { return }
+        guard let gone = drafts.removeValue(forKey: host), !gone.isCreating else { return }
         Task { await gone.close() }
     }
 
@@ -79,15 +89,18 @@ import PercolatorProtocol
 
     /// Keeps the drafts of hosts in `live` that still read that host's store and, while connected, still have their project.
     public func prune(_ live: [HostRef: Live]) {
-        for (host, draft) in drafts {
-            if let entry = live[host], draft.reads(entry.source), entry.projects?.contains(draft.projectID) ?? true { continue }
-            drop(host)
+        let keep = { (draft: NewSessionDraft) in
+            guard let entry = live[draft.host], draft.reads(entry.source) else { return false }
+            return entry.projects?.contains(draft.projectID) ?? true
         }
+        for (host, draft) in drafts where !keep(draft) { drop(host) }
+        refused.prune(keeping: keep)
     }
 
     /// The scene went: every draft goes, discarding what it staged.
     public func removeAll() {
         for host in Array(drafts.keys) { drop(host) }
+        refused.prune { _ in false }
     }
 
     public static let projectStepID = "new-session-choose-project"

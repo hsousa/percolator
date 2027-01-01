@@ -21,10 +21,13 @@ public final class ComposerDraft {
         public var declining: String?
         /// Into the running turn, or after it (#1512).
         public var delivery = PromptDelivery.now
+        /// New Session's: the window stays where it is.
+        public var inBackground = false
 
-        public init(declining: String? = nil, delivery: PromptDelivery = .now) {
+        public init(declining: String? = nil, delivery: PromptDelivery = .now, inBackground: Bool = false) {
             self.declining = declining
             self.delivery = delivery
+            self.inBackground = inBackground
         }
     }
 

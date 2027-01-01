@@ -2,7 +2,7 @@
 /// bare ↑ ↓ Tab Esc Return are offered to `onKey` first (the slash popover, Esc's interrupt); ↑/↓ it leaves go to the
 /// prompt history with the caret's edge (#613), then move the caret; Return it leaves submits,
 /// Shift-Return adds a line (a list or quote continues), ⌥Return sends after the running turn where that is a choice
-/// (#1512), Return with another modifier submits; Tab/Shift-Tab nest and
+/// (#1512), ⌘Return starts New Session in the background, Return with another modifier submits; Tab/Shift-Tab nest and
 /// un-nest a list item; an input method composing owns every key. The on-screen keyboard's Return (`softReturn`) has no
 /// modifiers to tell send from a new line (Send is the button): the popover takes it first (completing, never sending), else it adds a line (a list or
 /// quote continues), never submits.
@@ -38,6 +38,7 @@ enum ComposerPressRouting {
         case .returnKey:
             if modifiers == .shift { return .newline }
             if modifiers == .option { return .offer(.optionReturn, otherwise: .submit) }
+            if modifiers == .command { return .offer(.commandReturn, otherwise: .submit) }
             return bare ? .offer(.returnKey, otherwise: .submit) : .submit
         case .up: return bare ? .offer(.up, otherwise: .history(older: true)) : .system
         case .down: return bare ? .offer(.down, otherwise: .history(older: false)) : .system

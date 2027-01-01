@@ -86,6 +86,23 @@ final class NewSessionUITests: PercolatorUITestCase {
         XCTAssertTrue(element("session-row-\(Self.generatedTitle)").waitForExistence(timeout: 20))
     }
 
+    /// ⌘↵ closes the palette and lists the session; the window stays on the one it showed.
+    func testCommandReturnStartsTheSessionInTheBackground() async throws {
+        try installRecordedFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        selectRoot()
+        waitForRootTitle()
+        openNewSession()
+        newSessionField().click()
+        newSessionField().typeText(Self.prompt)
+        app.typeKey(.return, modifierFlags: .command)
+        waitUntilGone("palette-new-session", timeout: 20)
+        XCTAssertTrue(element("session-row-\(Self.generatedTitle)").waitForExistence(timeout: 20), "⌘↵ didn't create the session")
+        waitForRootTitle()
+        XCTAssertFalse(promptBubble().exists, "the window opened the new session")
+    }
+
     /// The composer's Send button creates like ↵ does, clicked anywhere in its circle (not only on the arrow).
     func testTheSendButtonCreatesTheSession() async throws {
         try installRecordedFakeClaude()

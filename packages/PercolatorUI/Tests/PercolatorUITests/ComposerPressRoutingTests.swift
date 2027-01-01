@@ -18,7 +18,7 @@ import Testing
     /// Shift-Return alone adds a line; with another modifier Return submits without the popover (as the Mac's).
     @Test func returnModifiers() {
         #expect(Routing.action(for: .returnKey, modifiers: .shift, composing: false) == .newline)
-        #expect(Routing.action(for: .returnKey, modifiers: .command, composing: false) == .submit)
+        #expect(Routing.action(for: .returnKey, modifiers: .command, composing: false) == .offer(.commandReturn, otherwise: .submit))
         #expect(Routing.action(for: .returnKey, modifiers: [.shift, .command], composing: false) == .submit)
         #expect(Routing.action(for: .returnKey, modifiers: .option, composing: false) == .offer(.optionReturn, otherwise: .submit))
     }

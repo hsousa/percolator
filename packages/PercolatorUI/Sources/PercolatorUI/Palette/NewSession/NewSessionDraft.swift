@@ -31,6 +31,8 @@ import PercolatorProtocol
     /// The last create's refusal, shown in the palette until the next change.
     public private(set) var error: String?
     public private(set) var isCreating = false
+    /// The last create was asked to start in the background: `onListed` isn't called and `onCreated` must not open the session.
+    @ObservationIgnored public private(set) var createdInBackground = false
     public private(set) var branches: BranchList = .loading
     /// The provider + account picked here; nil = the project's (`openingTarget`).
     private var pickedTarget: ProviderAccountChoice?
@@ -201,9 +203,9 @@ import PercolatorProtocol
         let agent = AgentID(host: projectID.host, local: UUID().uuidString.lowercased())
         let uploads = AttachmentUploads(agent: agent, pendingIn: projectID, transport: { [weak source] in source?.attachmentTransport })
         let hooks = ComposerDraft.Hooks(
-            send: { [weak self] text, attachments, _ in
+            send: { [weak self] text, attachments, terms in
                 guard let self else { return .refused(nil) }
-                return await create(prompt: text, attachments: attachments) ? .sent : .refused(refusal)
+                return await create(prompt: text, attachments: attachments, inBackground: terms.inBackground) ? .sent : .refused(refusal)
             },
             persistText: { [weak self] in self?.storedPrompt = $0 },
             persistAttachments: { _ in })
@@ -380,15 +382,17 @@ import PercolatorProtocol
     }
 
     /// Creates the session with `prompt` (prompt first, #209: the daemon names it). A refusal stays inline; a second ↵ while
-    /// one is in flight does nothing. True once created: the draft is then empty for the next ⌘N.
+    /// one is in flight does nothing. True once created: the draft is then empty for the next ⌘N. `inBackground`: the host
+    /// leaves the window where it is.
     @discardableResult
-    public func create(prompt: String, attachments: [PromptAttachment] = []) async -> Bool {
+    public func create(prompt: String, attachments: [PromptAttachment] = [], inBackground: Bool = false) async -> Bool {
         guard !isCreating else { return false }
         if let problem = Self.problem(prompt: prompt, forAgent: sessionID != nil) {
             error = problem
             return false
         }
         isCreating = true
+        createdInBackground = inBackground
         error = nil
         let sent = NewSessionRules.promptToSend(prompt)
         let target = target
@@ -428,7 +432,7 @@ import PercolatorProtocol
         return try await source.createSession(
             projectID: projectID, name: "", prompt: prompt, workspace: workspace.request, accountID: accountToSend, autoName: nil,
             provider: provider, settings: settings, agentID: agent, attachments: attachments,
-            sessionID: SessionID(host: projectID.host), workItem: workItem, onListed: onListed)
+            sessionID: SessionID(host: projectID.host), workItem: workItem, onListed: createdInBackground ? nil : onListed)
     }
 
     /// After a create: the next ⌘N starts over on this project (the composer emptied as the send started).

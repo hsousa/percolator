@@ -3,7 +3,7 @@ import PercolatorProtocol
 import SwiftUI
 
 /// The palette's New Session page (#866), and New Agent's (#1454, no header): a header line (project ▾ · workspace ▾, each a list step), the real composer
-/// (↵ creates; its settings chip holds provider + account, model, effort, mode, where each comes from on hover) and the
+/// (↵ creates, ⌘↵ without opening it; its settings chip holds provider + account, model, effort, mode, where each comes from on hover) and the
 /// last refusal. Draws `NewSessionDraft` only.
 public struct NewSessionView: View {
     let model: PaletteModel
@@ -47,7 +47,8 @@ public struct NewSessionView: View {
                 model: draft.composer, projectCommands: draft.projectCommands, hostCommands: draft.hostCommands,
                 providerID: draft.target.provider.rawValue, providerSlashCommands: draft.providerInfo.slashCommands, attachments: draft.attachmentsInput,
                 commandDetails: draft.commandDetails, commandUsage: draft.commandUsage,
-                onSlashCommandUsed: { [draft] in draft.slashCommandUsed($0) })
+                onSlashCommandUsed: { [draft] in draft.slashCommandUsed($0) },
+                startsInBackground: draft.sessionID == nil)
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: draft.error)
         .overlayPreferenceValue(SlashPopoverRequestKey.self) { request in

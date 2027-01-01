@@ -49,6 +49,24 @@ import Testing
             keyCode: 40, modifiers: .command, characters: "k", fieldEmpty: true, showsForm: false, showsComposer: true) == .commandK)
     }
 
+    /// The ⌘Return that closed a palette, held or pressed twice, never allows a request in the window behind.
+    @MainActor @Test func aHeldCommandReturnStaysThePalettes() throws {
+        func press(_ time: TimeInterval, code: UInt16 = 36, flags: NSEvent.ModifierFlags = .command, held: Bool = false) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: flags, timestamp: time, windowNumber: 0, context: nil,
+                characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: held, keyCode: code))
+        }
+        let held = HeldReturnGuard(pressedAt: 100)
+        #expect(held.takes(try press(102, held: true)), "a repeat, however slow the first")
+        #expect(held.takes(try press(102.05)), "a quick second press")
+        #expect(!held.takes(try press(110)), "a press of its own")
+        #expect(!held.takes(try press(102.06, flags: [])), "no ⌘")
+        #expect(!held.takes(try press(102.06, code: 0)), "another key")
+        let panel = PalettePanel()
+        _ = panel.performKeyEquivalent(with: try press(7))
+        #expect(panel.commandReturnAt == 7)
+    }
+
     @MainActor @Test func anAppShortcutNeverReachesTheMenu() throws {
         let chords: [(UInt16, NSEvent.ModifierFlags, String)] = [
             (17, .command, "t"), (2, .command, "d"), (18, .command, "1"), (45, [.command, .shift], "N"),

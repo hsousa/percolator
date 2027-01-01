@@ -45,9 +45,11 @@ extension ComposerNSTextView {
         return range.location..<NSMaxRange(range)
     }
 
-    /// ⌘B ⌘I ⌘E ⇧⌘X while the field has focus and takes edits.
+    /// ⌘B ⌘I ⌘E ⇧⌘X while the field has focus and takes edits; ⌘Return where `onKey` takes it (New Session), else the window's.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags
+        if window?.firstResponder === self, isEditable, !hasMarkedText(), event.type == .keyDown, [36, 76].contains(event.keyCode),
+           flags.intersection([.shift, .control, .option, .command]) == .command, onKey?(.commandReturn) == true { return true }
         guard window?.firstResponder === self, isEditable, !hasMarkedText(), let key = event.charactersIgnoringModifiers,
               let format = ComposerMarkdownEditing.shortcut(key: key, command: flags.contains(.command), shift: flags.contains(.shift),
                                                             option: flags.contains(.option), control: flags.contains(.control))

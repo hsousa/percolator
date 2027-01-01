@@ -21,6 +21,23 @@ public struct HostBrowseParams: Codable, Hashable, Sendable {
     }
 }
 
+/// Why to warn before a folder becomes a project (ADR 0007: warned, never refused). Classified by the daemon
+/// (`FolderRisks`), worded by `FolderRiskText`. Added in 271 (#544).
+public enum FolderRisk: String, Codable, Hashable, Sendable, CaseIterable {
+    /// The host's home folder.
+    case home
+    /// A folder the home folder is in, `/` included.
+    case aboveHome
+    /// In iCloud Drive, or in a Desktop or Documents that syncs with it.
+    case iCloud
+    /// A newer daemon's.
+    case unknown
+
+    public init(from decoder: any Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+    }
+}
+
 /// `host.checkDestination`: whether a cloned or new project can go at `name` in `parent`. Reads only: nothing is created.
 /// Added in 269 (#1725).
 public struct HostDestinationParams: Codable, Hashable, Sendable {
@@ -70,13 +87,16 @@ public struct HostDestination: Codable, Hashable, Sendable {
     public var state: State
     /// `parent` doesn't exist yet and is created along with the project's folder.
     public var createsParent: Bool
+    /// What to warn about in a project there; nil when none can go there. Added in 271 (#544).
+    public var risk: FolderRisk?
 
-    public init(path: String, parent: String, home: String, state: State, createsParent: Bool = false) {
+    public init(path: String, parent: String, home: String, state: State, createsParent: Bool = false, risk: FolderRisk? = nil) {
         self.path = path
         self.parent = parent
         self.home = home
         self.state = state
         self.createsParent = createsParent
+        self.risk = risk
     }
 
     /// A project can go there.
@@ -94,13 +114,18 @@ public struct HostEntry: Codable, Hashable, Sendable {
     public var projectID: ProjectID?
     /// The daemon may not list it (permissions); navigating into it fails with `permissionDenied`.
     public var unreadable: Bool
+    /// What to warn about before this folder becomes a project. Added in 271 (#544).
+    public var risk: FolderRisk?
 
-    public init(name: String, isRepo: Bool = false, hasConfig: Bool = false, projectID: ProjectID? = nil, unreadable: Bool = false) {
+    public init(
+        name: String, isRepo: Bool = false, hasConfig: Bool = false, projectID: ProjectID? = nil, unreadable: Bool = false, risk: FolderRisk? = nil
+    ) {
         self.name = name
         self.isRepo = isRepo
         self.hasConfig = hasConfig
         self.projectID = projectID
         self.unreadable = unreadable
+        self.risk = risk
     }
 }
 
@@ -121,10 +146,13 @@ public struct HostRepository: Codable, Hashable, Sendable {
     public var path: String
     /// The project at `path`, if any.
     public var projectID: ProjectID?
+    /// What to warn about before the work tree becomes a project. Added in 271 (#544).
+    public var risk: FolderRisk?
 
-    public init(path: String, projectID: ProjectID? = nil) {
+    public init(path: String, projectID: ProjectID? = nil, risk: FolderRisk? = nil) {
         self.path = path
         self.projectID = projectID
+        self.risk = risk
     }
 }
 
@@ -145,10 +173,12 @@ public struct HostDirectory: Codable, Hashable, Sendable {
     public var places: [String]
     /// Parent folders of this host's projects: most projects first, then by path.
     public var projectFolders: [ProjectFolder]
+    /// What to warn about before `path` itself becomes a project. Added in 271 (#544).
+    public var risk: FolderRisk?
 
     public init(
         path: String, home: String, parent: String?, projectID: ProjectID? = nil, repository: HostRepository? = nil,
-        entries: [HostEntry], places: [String], projectFolders: [ProjectFolder]
+        entries: [HostEntry], places: [String], projectFolders: [ProjectFolder], risk: FolderRisk? = nil
     ) {
         self.path = path
         self.home = home
@@ -158,5 +188,6 @@ public struct HostDirectory: Codable, Hashable, Sendable {
         self.entries = entries
         self.places = places
         self.projectFolders = projectFolders
+        self.risk = risk
     }
 }

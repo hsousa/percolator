@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
+import SwiftUI
 import Testing
 @testable import PercolatorUI
 
@@ -98,4 +99,26 @@ import Testing
         destination = HostDestination(path: "/h/Code", parent: "/h/Code", home: "/h", state: .newFolder)
         #expect(LocationPickerText.status(of: destination, name: nil).text == "~/Code")
     }
+
+    #if os(macOS)
+    /// #544: the warning takes its place over the path; an ordinary folder has none.
+    @Test func theWarningIsDrawnForARiskyFolderOnly() async {
+        func height(_ risk: FolderRisk?) async -> CGFloat {
+            let clock = ManualClock()
+            let picker = LocationPickerModel(
+                location: nil, name: "app", hostName: "Studio", isLocal: false,
+                browse: { _ in HostDirectory(path: "/h/x", home: "/h", parent: "/h", entries: [], places: ["/h"], projectFolders: []) },
+                check: { parent, _, _ in HostDestination(path: parent + "/app", parent: parent, home: "/h", state: .newFolder, risk: risk) },
+                clock: clock)
+            await picker.start()
+            await clock.waitForSleepers()
+            clock.advance(by: .milliseconds(200))
+            #expect(await waitFor { picker.destination != nil })
+            return NSHostingView(rootView: LocationPickerView(model: picker) {}.frame(width: 700)).fittingSize.height
+        }
+        let plain = await height(nil)
+        #expect(await height(.iCloud) > plain)
+        #expect(await height(.unknown) == plain)
+    }
+    #endif
 }

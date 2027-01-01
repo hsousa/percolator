@@ -7,6 +7,8 @@ struct HostBrowser: Sendable {
     /// The host's home (the daemon's `NSHomeDirectory()`; a temp folder in tests).
     let home: URL
     var lister = DirectoryLister()
+    /// `FolderRisks.syncedHomeFolders()`; none in tests that don't ask.
+    var syncedHomeFolders: Set<String> = []
 
     static let placeNames = ["Desktop", "Documents", "Developer"]
     /// Home children macOS guards with a privacy (TCC) prompt: listing home reads nothing inside them, so showing home
@@ -21,15 +23,35 @@ struct HostBrowser: Sendable {
     /// (`~/Library/Mobile Documents`), a volume under `/Volumes`, or anything inside one. Case-insensitive (the
     /// default volume format; a wrong match only changes the error's wording).
     static func isPrivacyProtected(_ path: String, home: String) -> Bool {
-        let components = URL(fileURLWithPath: path).standardized.pathComponents.map { $0.lowercased() }
+        let components = lowercasedComponents(path)
         if components.count >= 3, components[1] == "volumes" { return true }
-        let homeComponents = URL(fileURLWithPath: home).standardized.pathComponents.map { $0.lowercased() }
-        guard components.count > homeComponents.count, Array(components.prefix(homeComponents.count)) == homeComponents else {
-            return false
-        }
-        let rest = components.dropFirst(homeComponents.count)
-        if let first = rest.first, protectedHomeChildren.contains(where: { $0.lowercased() == first }) { return true }
-        return rest.starts(with: ["library", "mobile documents"])
+        guard let rest = insideHome(path, home: home), let first = rest.first else { return false }
+        return protectedHomeChildren.contains { $0.lowercased() == first } || isICloudDrive(rest)
+    }
+
+    /// `path`'s lowercased components below `home` (none: home itself); nil outside it. Lexical.
+    static func insideHome(_ path: String, home: String) -> [String]? {
+        let components = lowercasedComponents(path), homeComponents = lowercasedComponents(home)
+        return components.starts(with: homeComponents) ? Array(components.dropFirst(homeComponents.count)) : nil
+    }
+
+    /// Whether `insideHome`'s components are in iCloud Drive's folder (apps' own iCloud folders included).
+    static func isICloudDrive(_ insideHome: [String]) -> Bool { insideHome.starts(with: ["library", "mobile documents"]) }
+
+    /// `path`'s lowercased components, the data volume's own path (`/System/Volumes/Data/Users/…`, which `realpath` keeps)
+    /// as the one everything uses (`/Users/…`).
+    static func lowercasedComponents(_ path: String) -> [String] {
+        let components = URL(fileURLWithPath: path).standardized.pathComponents.map { $0.lowercased() }
+        return components.starts(with: dataVolume) ? ["/"] + components.dropFirst(dataVolume.count) : components
+    }
+
+    static let dataVolume = ["/", "system", "volumes", "data"]
+
+    /// The folder adding `entry` of the listing makes a project, for its risk: the root of the work tree a link leads into
+    /// (`project.add` resolves both), else the folder itself. A folder macOS guards isn't looked into.
+    private func added(_ child: URL, resolved: URL) -> String {
+        guard resolved.path != child.path, !Self.isPrivacyProtected(resolved.path, home: home.canonicalized.path) else { return resolved.path }
+        return Self.repository(containing: resolved)?.path ?? resolved.path
     }
 
     /// `host.browse`'s failure as the person should read it: a privacy denial or a listing timeout (an unanswered
@@ -54,6 +76,7 @@ struct HostBrowser: Sendable {
     func browse(path: String?, projects: [Project], recentProjectPath: String?) throws -> HostDirectory {
         let url = try resolve(path, recentProjectPath: recentProjectPath)
         let caseInsensitive = url.isOnCaseInsensitiveVolume
+        let risks = FolderRisks(home: home, syncedHomeFolders: syncedHomeFolders)
         let isHome = URL.pathsMatch(url.path, home.canonicalized.path, caseInsensitive: caseInsensitive)
         let entries = try lister.list(url, foldersOnly: true, includeHidden: false).map { entry in
             let child = url.appending(path: entry.name, directoryHint: .isDirectory)
@@ -61,15 +84,16 @@ struct HostBrowser: Sendable {
                 return HostEntry(
                     name: entry.name,
                     projectID: Self.project(at: child.path, in: projects, caseInsensitive: caseInsensitive),
-                    unreadable: !entry.isReadable
+                    unreadable: !entry.isReadable, risk: risks.risk(of: child.path)
                 )
             }
+            let resolved = child.canonicalized
             return HostEntry(
                 name: entry.name,
                 isRepo: Self.exists(".git", in: child),
                 hasConfig: Self.exists(".percolator.json", in: child),
-                projectID: Self.project(at: child.canonicalized.path, in: projects, caseInsensitive: caseInsensitive),
-                unreadable: !entry.isReadable
+                projectID: Self.project(at: resolved.path, in: projects, caseInsensitive: caseInsensitive),
+                unreadable: !entry.isReadable, risk: risks.risk(of: added(child, resolved: resolved))
             )
         }
         return HostDirectory(
@@ -78,11 +102,14 @@ struct HostBrowser: Sendable {
             parent: url.path == "/" ? nil : url.deletingLastPathComponent().path,
             projectID: Self.project(at: url.path, in: projects, caseInsensitive: caseInsensitive),
             repository: Self.repository(containing: url).map { root in
-                HostRepository(path: root.path, projectID: Self.project(at: root.path, in: projects, caseInsensitive: caseInsensitive))
+                HostRepository(
+                    path: root.path, projectID: Self.project(at: root.path, in: projects, caseInsensitive: caseInsensitive),
+                    risk: risks.risk(of: root.path))
             },
             entries: entries,
             places: places(),
-            projectFolders: Self.projectFolders(projects)
+            projectFolders: Self.projectFolders(projects),
+            risk: risks.risk(of: url.path)
         )
     }
 

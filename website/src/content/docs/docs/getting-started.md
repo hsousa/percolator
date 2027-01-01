@@ -45,6 +45,11 @@ A project is a folder, usually a git repository.
 
 The project appears in the sidebar, with the name and icon of the app it holds when Percolator finds them, else the name of its folder. You can change both with Edit Project… in its menu. A new project has no sessions yet.
 
+Percolator warns you at the bottom of the step when you pick a folder that is risky as a project. You can still add it.
+
+- **Your home folder, or a folder that contains it.** Agents in the project could read and change everything in it, including your other projects and private files.
+- **A folder that syncs with iCloud.** This is iCloud Drive, and Desktop and Documents when they sync. Agents' edits are uploaded as they work, and syncing can cause conflicts or slow builds.
+
 ### Open a project from a link
 
 A script or a web page can open a project by its git remote:

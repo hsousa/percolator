@@ -102,6 +102,9 @@ public final class LocationPickerModel: Identifiable {
         destination.map { HostBrowserModel.displayPath($0.path, home: $0.home) }
     }
 
+    /// What the daemon warns about for a project there (#544).
+    public var risk: FolderRisk? { error == nil ? destination?.risk : nil }
+
     /// Hands the parent folder over, after asking the daemon if its answer isn't in yet. False: refused, or nothing chosen.
     /// `leave` runs first, so a form that comes back has its values before `onChosen` changes one.
     @discardableResult public func choose(leave: @MainActor () -> Void = {}) async -> Bool {

@@ -6,6 +6,8 @@ import PercolatorProtocol
 struct ProjectDestination: Sendable {
     /// The host's home (a temp folder in tests).
     let home: URL
+    /// `FolderRisks.syncedHomeFolders()`; none in tests that don't ask.
+    var syncedHomeFolders: Set<String> = []
     /// Makes one folder: 0 or `errno` (tests get between the check and the claim here).
     var makeFolder: @Sendable (String) -> Int32 = { mkdir($0, 0o777) == 0 ? 0 : errno }
 
@@ -28,17 +30,20 @@ struct ProjectDestination: Sendable {
     /// Throws for a path that isn't absolute (`invalidRequest`) or that can't be looked up (`permissionDenied`).
     func check(parent: String, name: String?, opened: String?) throws -> HostDestination {
         let asked = URL(fileURLWithPath: try HostBrowser.absolute(parent, home: home), isDirectory: true)
+        let risks = FolderRisks(home: home, syncedHomeFolders: syncedHomeFolders)
         if try isGuarded(asked.path, opened: opened) {
             let valid = name.map(Self.isValidName) ?? true
             return HostDestination(
                 path: valid ? name.map { asked.appending(path: $0).path } ?? asked.path : asked.path, parent: asked.path, home: home.canonicalized.path,
-                state: valid ? .unchecked : .invalidName)
+                state: valid ? .unchecked : .invalidName, risk: valid ? risks.risk(ofProjectIn: asked.path) : nil)
         }
         let found = try locate(parent)
         func answer(_ state: HostDestination.State, at url: URL? = nil) -> HostDestination {
-            HostDestination(
+            var answer = HostDestination(
                 path: (url ?? found.parent).path, parent: found.parent.path, home: home.canonicalized.path, state: state,
                 createsParent: !found.missing.isEmpty && (state == .newFolder))
+            if answer.isAvailable { answer.risk = url.map { risks.risk(of: $0.path) } ?? risks.risk(ofProjectIn: found.parent.path) }
+            return answer
         }
         guard found.isFolder else { return answer(.notAFolder) }
         let takesFolders = access(found.existing.path, W_OK | X_OK) == 0

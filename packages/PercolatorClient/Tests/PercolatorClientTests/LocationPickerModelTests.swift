@@ -231,6 +231,27 @@ import Testing
         #expect(await picker.choose())
     }
 
+    /// #544: the daemon's warning, as long as its answer stands.
+    @Test func theRiskIsTheAnswers() async {
+        let picker = LocationPickerModel(
+            location: nil, name: "app", hostName: "Studio", isLocal: false, browse: { [host] in try await host.browse($0) },
+            check: { parent, _, _ in
+                if parent == "/refused" { throw ProtocolError(code: .invalidRequest, message: "no") }
+                return HostDestination(path: parent + "/app", parent: parent, home: "/h", state: .newFolder, risk: parent == "/h/Code" ? nil : .iCloud)
+            },
+            clock: clock)
+        await picker.start()
+        await settle(picker)
+        #expect(picker.destination != nil && picker.risk == nil)
+        picker.pathText = "/h/Desktop"
+        #expect(picker.risk == nil, "not asked yet")
+        await settle(picker)
+        #expect(picker.risk == .iCloud && picker.canChoose, "warned, not refused")
+        picker.pathText = "/refused"
+        await settle(picker)
+        #expect(picker.error != nil && picker.risk == nil)
+    }
+
     /// The view's task is cancelled when a push makes it disappear for a moment.
     @Test func itOpensAlthoughTheViewsTaskWasCancelled() async {
         let picker = picker()

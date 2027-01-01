@@ -81,6 +81,34 @@ final class AddProjectUITests: PercolatorUITestCase {
         XCTAssertEqual(layout.entries(in: side).count, 1, "other isn't in Side")
     }
 
+    /// A folder above home is warned about as soon as it is picked, and Add stays on offer (#544).
+    func testWarnsAboutAFolderAboveHome() async throws {
+        _ = try await daemon.seed(projectName: "demo")
+        try daemon.makeRepository(named: "other")
+        launchApp()
+        openStep()
+        XCTAssertTrue(element("palette-add-project-row-other").waitForExistence(timeout: 10))
+        element("palette-add-project-row-other").click()
+        waitForAddTitle(naming: "other")
+        XCTAssertFalse(element("palette-add-project-risk").exists, "an ordinary folder is warned about")
+        element("palette-add-project-crumb-/").click()
+        let users = element("palette-add-project-row-Users")
+        XCTAssertTrue(users.waitForExistence(timeout: 10), "the crumb didn't open /")
+        // By key: the row is below the fold, and the list follows the selection.
+        let add = element("palette-add-project-add")
+        for _ in 0..<40 where !add.label.contains("Users") { app.typeKey(.downArrow, modifierFlags: []) }
+        waitForAddTitle(naming: "Users")
+        let risk = element("palette-add-project-risk")
+        XCTAssertTrue(risk.waitForExistence(timeout: 5), "no warning for /Users")
+        XCTAssertTrue((risk.label + (risk.value as? String ?? "")).contains("contains the home folder"), "it reads \(risk.debugDescription)")
+        XCTAssertTrue(add.isEnabled, "the warning stops Add")
+        XCTAssertTrue(users.isHittable, "the warning hides the row it is about")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "add-project-risk"
+        shot.lifetime = .keepAlways
+        self.add(shot)
+    }
+
     /// ↑/↓ select a folder and ↵ adds it, from the keyboard alone (#916).
     func testArrowKeysSelectAndReturnAdds() async throws {
         _ = try await daemon.seed(projectName: "demo")

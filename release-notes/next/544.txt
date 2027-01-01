@@ -1,0 +1,1 @@
+INTERNAL: Add Project warns about the home folder, folders above it and iCloud folders. (#544)

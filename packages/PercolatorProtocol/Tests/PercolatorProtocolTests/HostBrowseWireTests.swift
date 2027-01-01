@@ -46,6 +46,22 @@ import Testing
         #expect(!destination.isAvailable)
     }
 
+    @Test func theRiskIsOnTheWire() throws {
+        let entry = HostEntry(name: "Desktop", risk: .iCloud)
+        let json = #"{"hasConfig":false,"isRepo":false,"name":"Desktop","risk":"iCloud","unreadable":false}"#
+        #expect(String(decoding: try PercolatorJSON.encoder().encode(entry), as: UTF8.self) == json)
+        #expect(FolderRisk.allCases.map(\.rawValue) == ["home", "aboveHome", "iCloud", "unknown"])
+    }
+
+    @Test func aNewerDaemonsRiskReadsUnknownAndAnOlderDaemonsNone() throws {
+        func entry(_ risk: String) throws -> HostEntry {
+            let json = #"{"name":"x","isRepo":false,"hasConfig":false,"unreadable":false\#(risk)}"#
+            return try PercolatorJSON.decoder().decode(HostEntry.self, from: Data(json.utf8))
+        }
+        #expect(try entry(#","risk":"later""#).risk == .unknown)
+        #expect(try entry("").risk == nil)
+    }
+
     @Test func hostDirectoryRoundTrips() throws {
         let directory = HostDirectory(
             path: "/Users/me/Code", home: "/Users/me", parent: "/Users/me", projectID: ProjectID(host: Self.host, local: "code"),

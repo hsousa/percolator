@@ -149,18 +149,25 @@ public final class HostBrowserModel {
     /// What Add adds: the selected entry, else the folder shown. Projects are repo roots (`project.add` maps any path
     /// inside a work tree to its root), so a folder inside a repo targets the repo root instead; a selected entry that is
     /// itself a repo (nested repo, submodule) targets itself.
-    public var target: Target {
-        guard let directory else { return .none }
+    public var target: Target { choice.target }
+
+    /// What the daemon warns about for `target` (#544); nil for a folder that already is a project.
+    public var risk: FolderRisk? {
+        if case .add = target { choice.risk } else { nil }
+    }
+
+    private var choice: (target: Target, risk: FolderRisk?) {
+        guard let directory else { return (.none, nil) }
         if let entry = selectedEntry {
-            if let id = entry.projectID { return .existing(id, name: entry.name) }
-            if entry.unreadable { return .none }
-            if !entry.isRepo, let repository = directory.repository { return Self.target(repository) }
-            return .add(path: Self.join(directory.path, entry.name), name: entry.name)
+            if let id = entry.projectID { return (.existing(id, name: entry.name), entry.risk) }
+            if entry.unreadable { return (.none, entry.risk) }
+            if !entry.isRepo, let repository = directory.repository { return (Self.target(repository), repository.risk) }
+            return (.add(path: Self.join(directory.path, entry.name), name: entry.name), entry.risk)
         }
-        if let repository = directory.repository { return Self.target(repository) }
+        if let repository = directory.repository { return (Self.target(repository), repository.risk) }
         let name = Self.name(of: directory.path)
-        if let id = directory.projectID { return .existing(id, name: name) }
-        return .add(path: directory.path, name: name)
+        if let id = directory.projectID { return (.existing(id, name: name), directory.risk) }
+        return (.add(path: directory.path, name: name), directory.risk)
     }
 
     /// The containing repo's name when `target` is that repo rather than the selected or shown folder itself (the

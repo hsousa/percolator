@@ -187,6 +187,10 @@ struct HostBrowserPane: View {
                 .onChange(of: browser.selection) { _, name in
                     if let name { proxy.scrollTo(name) }
                 }
+                // A warning in the footer (#544) takes its height from the list: the row it is about stays in view.
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { old, new in
+                    if new < old, let name = browser.selection { proxy.scrollTo(name) }
+                }
             }
             .overlay {
                 if directory.entries.isEmpty { ContentUnavailableView(paletteText("No Folders"), systemImage: "folder").emptyStateFill() }

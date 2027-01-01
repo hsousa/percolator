@@ -176,6 +176,32 @@ final class PaletteFormsUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(app.buttons["space-chip-Main"].firstMatch.isSelected, "Main isn't the shown space")
     }
 
+    /// A folder above home is warned about as soon as it is picked, and Add stays on offer (#544).
+    func testAddProjectWarnsAboutAFolderAboveHome() async throws {
+        let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main"], folders: ["other"]))
+        let app = launchApp(pairedWith: fixture)
+        XCTAssertTrue(element(app, "session-row-demo").waitForExistence(timeout: 30))
+        openAddProject(app)
+        let add = element(app, "palette-add-project-add")
+        element(app, "palette-add-project-row-other").tap()
+        XCTAssertTrue(waitForLabel(add, "other"), "Add reads \(add.label)")
+        XCTAssertFalse(element(app, "palette-add-project-risk").exists, "an ordinary folder is warned about")
+        element(app, "palette-add-project-crumb-/").tap()
+        let users = element(app, "palette-add-project-row-Users")
+        XCTAssertTrue(users.waitForExistence(timeout: 15), app.debugDescription)
+        users.tap()
+        XCTAssertTrue(waitForLabel(add, "Users"), "Add reads \(add.label)")
+        let risk = element(app, "palette-add-project-risk")
+        XCTAssertTrue(risk.waitForExistence(timeout: 5), "no warning for /Users")
+        XCTAssertTrue(risk.label.contains("contains the home folder"), "it reads \(risk.label)")
+        XCTAssertTrue(add.isEnabled, "the warning stops Add")
+        XCTAssertTrue(users.isHittable, "the warning hides the row it is about")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "add-project-risk"
+        shot.lifetime = .keepAlways
+        self.add(shot)
+    }
+
     /// The palette's Add Project step, in the newest project's folder, where `other` sits beside `demo`.
     private func openAddProject(_ app: XCUIApplication) {
         openPalette(app, typing: "Add Project")

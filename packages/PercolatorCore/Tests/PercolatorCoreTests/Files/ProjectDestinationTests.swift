@@ -64,6 +64,39 @@ import Testing
         #expect(try rig.state("~/Code/notes/deeper", "app") == .notAFolder)
     }
 
+    /// #544: about the project's own folder, so one in home is fine; nothing to warn about where none can go.
+    @Test func iCloudIsWarnedAboutAndHomeIsAFinePlace() throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        _ = try rig.folder("Library/Mobile Documents/com~apple~CloudDocs/full/src")
+        _ = try rig.folder("Documents")
+        try FileManager.default.createSymbolicLink(
+            atPath: rig.home.path + "/iCloud", withDestinationPath: rig.home.path + "/Library/Mobile Documents/com~apple~CloudDocs")
+        func risk(_ parent: String, _ name: String?, opened: String? = nil, synced: Set<String> = []) throws -> FolderRisk? {
+            try ProjectDestination(home: rig.temp.url, syncedHomeFolders: synced).check(parent: parent, name: name, opened: opened).risk
+        }
+        #expect(try risk("~", "app") == nil)
+        #expect(try risk("~", nil) == nil)
+        #expect(try risk("~/iCloud", "app") == .iCloud)
+        #expect(try risk("~/iCloud", nil) == .iCloud)
+        #expect(try risk("~/iCloud", "full") == nil, "taken")
+        let drive = "~/Library/Mobile Documents/com~apple~CloudDocs"
+        #expect(try risk(drive, "app") == .iCloud, "said before it is looked into")
+        #expect(try risk(drive, "a/b") == nil)
+        #expect(try risk(drive + "/New", "app", opened: drive) == .iCloud)
+        #expect(try risk("~/Documents", "app", synced: ["Documents"]) == .iCloud)
+        #expect(try risk("~/Documents", "app", opened: "~/Documents", synced: ["Documents"]) == .iCloud)
+        #expect(try risk("~/Documents", "app", opened: "~/Documents") == nil)
+    }
+
+    /// An empty home's own folder, named from the one above it.
+    @Test func aProjectThatWouldBeHomeIsWarnedAbout() throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        let answer = try rig.rule.check(parent: rig.home.deletingLastPathComponent().path, name: rig.home.lastPathComponent, opened: nil)
+        #expect(answer.state == .emptyFolder && answer.risk == .home)
+    }
+
     /// Looking into Documents can prompt on the host's screen: only once the person opened it or confirms.
     @Test func aGuardedFolderIsLookedIntoOnlyOnceOpened() throws {
         let rig = try Rig()

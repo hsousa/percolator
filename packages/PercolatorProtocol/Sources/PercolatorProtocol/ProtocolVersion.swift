@@ -452,7 +452,9 @@ public enum ProtocolVersion {
     ///      `host.checkDestination` (`HostDestinationParams`) -> `hostDestination` (`HostDestination`), person only
     /// 270: a project's cleanup rules (#1730): `ProjectSettingKey.disposable` (`disk.disposable`) and the `ProjectSettingValue` it
     ///      holds, a list of `DisposableRule` (an older client skips the key)
-    public static let current = 270
+    /// 271: what to warn about before a folder becomes a project (#544): `FolderRisk` as the optional `risk` of
+    ///      `HostDirectory`, `HostEntry`, `HostRepository` and `HostDestination` (an unknown value reads `unknown`)
+    public static let current = 271
     /// The first version whose daemon checks a new project's destination (#1725).
     public static let projectDestination = 269
     /// The first version whose panel tabs keep a table's columns.

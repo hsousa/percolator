@@ -231,6 +231,58 @@ import PercolatorProtocol
         #expect(opened.repository == HostRepository(path: tree.home.appending(path: "Desktop").path))
     }
 
+    /// #544: every folder that can be picked says what to warn about: the one shown, its entries, and the repo around it.
+    @Test func homeWhatIsAboveItAndICloudCarryTheirRisk() throws {
+        let tree = try makeTree()
+        defer { tree.temp.remove() }
+        let fm = FileManager.default
+        let drive = tree.home.appending(path: "Library/Mobile Documents/com~apple~CloudDocs")
+        try fm.createDirectory(at: drive.appending(path: "app"), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: tree.home.appending(path: "iCloud"), withDestinationURL: drive)
+        func browse(_ path: String, synced: Set<String> = []) throws -> HostDirectory {
+            try HostBrowser(home: tree.home, syncedHomeFolders: synced).browse(path: path, projects: [], recentProjectPath: nil)
+        }
+        func risks(_ directory: HostDirectory) -> [String: FolderRisk] {
+            Dictionary(uniqueKeysWithValues: directory.entries.compactMap { entry in entry.risk.map { (entry.name, $0) } })
+        }
+        let home = try browse("~")
+        #expect(home.risk == .home)
+        #expect(risks(home) == ["iCloud": .iCloud], "a link into iCloud Drive")
+        #expect(risks(try browse("~", synced: ["Desktop"])) == ["iCloud": .iCloud, "Desktop": .iCloud])
+        #expect(try browse("~/Desktop", synced: ["Desktop"]).risk == .iCloud)
+        #expect(try browse("~/Desktop").risk == nil)
+        let above = try browse(tree.home.deletingLastPathComponent().path)
+        #expect(above.risk == .aboveHome && risks(above) == [tree.home.lastPathComponent: .home])
+        #expect(try browse("~/iCloud").risk == .iCloud)
+        #expect(risks(try browse("~/iCloud")) == ["app": .iCloud])
+        let code = try browse("~/Code")
+        #expect(code.risk == nil && risks(code).isEmpty)
+    }
+
+    /// Dotfiles kept as a repo at home: every plain folder below it would add home.
+    @Test func aRepoAtHomeCarriesHomesRisk() throws {
+        let tree = try makeTree()
+        defer { tree.temp.remove() }
+        try FileManager.default.createDirectory(at: tree.home.appending(path: ".git"), withIntermediateDirectories: true)
+        let directory = try HostBrowser(home: tree.home).browse(path: "~/Code", projects: [], recentProjectPath: nil)
+        #expect(directory.repository == HostRepository(path: tree.home.path, risk: .home))
+        #expect(directory.risk == nil)
+    }
+
+    /// Adding a link adds the repo it leads into, which the folder shown says nothing about.
+    @Test func aLinkIntoARepoAtHomeCarriesHomesRisk() throws {
+        let tree = try makeTree()
+        let outside = try TempDir()
+        defer { tree.temp.remove(); outside.remove() }
+        let fm = FileManager.default
+        try fm.createDirectory(at: tree.home.appending(path: ".git"), withIntermediateDirectories: true)
+        for (name, target) in [("plain", "Code/personal/plain"), ("arbor", "Code/personal/arbor"), ("guarded", "Desktop")] {
+            try fm.createSymbolicLink(at: outside.url.appending(path: name), withDestinationURL: tree.home.appending(path: target))
+        }
+        let directory = try HostBrowser(home: tree.home).browse(path: outside.url.path, projects: [], recentProjectPath: nil)
+        #expect(directory.entries.map(\.risk) == [nil, nil, .home], "a repo of its own, a guarded folder, a plain one")
+    }
+
     @Test func bareTildeIsHomeAndANulPathIsRefused() throws {
         let tree = try makeTree()
         defer { tree.temp.remove() }
@@ -313,6 +365,7 @@ import PercolatorProtocol
         ("/Users/me/Library/Mobile Documents", true), ("/Volumes/USB", true), ("/Volumes/NAS/share/x", true),
         ("/Users/me/Documents2", false), ("/Users/me/Code", false), ("/Users/me", false), ("/Users/me/Library", false),
         ("/Users/other/Documents", false), ("/Volumes", false), ("/", false), ("/Users/me/Code/../Documents", true),
+        ("/System/Volumes/Data/Users/me/Documents/x", true),
     ])
     func privacyProtectedLocations(path: String, protected: Bool) {
         #expect(HostBrowser.isPrivacyProtected(path, home: "/Users/me") == protected)

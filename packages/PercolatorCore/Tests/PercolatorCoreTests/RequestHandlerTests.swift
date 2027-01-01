@@ -429,6 +429,27 @@ import PercolatorProtocol
         #expect(await opened(SpaceID(host: ManagerFixture.host, local: "gone")) == any)
     }
 
+    /// #544: the daemon's own home, and what this Mac syncs.
+    @Test func hostBrowseWarnsAboutHomeAndWhatSyncs() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        guard case let .hostDirectory(home) = await handler(f).handle(.hostBrowse(HostBrowseParams(path: "~"))) else {
+            Issue.record("home wasn't listed")
+            return
+        }
+        #expect(home.risk == .home)
+        let synced = FolderRisks.syncedHomeFolders()
+        for entry in home.entries where ["Desktop", "Documents"].contains(entry.name) {
+            #expect(entry.risk == (synced.contains(entry.name) ? .iCloud : nil), "\(entry.name)")
+        }
+        let params = HostDestinationParams(parent: "~/Library/Mobile Documents/com~apple~CloudDocs", name: "app")
+        guard case let .hostDestination(destination) = await handler(f).handle(.hostCheckDestination(params)) else {
+            Issue.record("no answer")
+            return
+        }
+        #expect(destination.state == .unchecked && destination.risk == .iCloud)
+    }
+
     @Test func hostCheckDestinationAnswersAndCreatesNothing() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

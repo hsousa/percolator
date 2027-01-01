@@ -512,4 +512,31 @@ import PercolatorProtocol
         #expect(HostBrowserModel.displayPath("/h", home: "/h") == "~")
         #expect(HostBrowserModel.displayPath("/hx", home: "/h") == "/hx")
     }
+
+    /// #544: the risk is the target's, whichever folder Add would add.
+    @Test func theRiskIsTheTargets() async {
+        func directory(_ path: String, repository: HostRepository? = nil, project: ProjectID? = nil, risk: FolderRisk? = nil) -> HostDirectory {
+            HostDirectory(
+                path: path, home: "/h", parent: "/", projectID: project, repository: repository,
+                entries: [
+                    HostEntry(name: "Desktop", risk: .iCloud), HostEntry(name: "Code"), HostEntry(name: "repo", isRepo: true),
+                    HostEntry(name: "known", projectID: Self.projectID, risk: .iCloud), HostEntry(name: "locked", unreadable: true, risk: .iCloud),
+                ],
+                places: [], projectFolders: [], risk: risk)
+        }
+        func risks(_ directory: HostDirectory) async -> [FolderRisk?] {
+            let model = HostBrowserModel { _ in directory }
+            #expect(model.risk == nil, "nothing loaded")
+            await model.start()
+            return [nil, "Desktop", "Code", "repo", "known", "locked"].map { model.selection = $0; return model.risk }
+        }
+        #expect(await risks(directory("/h", risk: .home)) == [.home, .iCloud, nil, nil, nil, nil])
+        // Inside a repo at home a plain folder adds home; a repo of its own adds itself.
+        let dotfiles = HostRepository(path: "/h", risk: .home)
+        #expect(await risks(directory("/h/x", repository: dotfiles)) == [.home, .home, .home, nil, nil, nil])
+        // Already projects: nothing is added.
+        let known = HostRepository(path: "/h", projectID: Self.projectID, risk: .home)
+        #expect(await risks(directory("/h/x", repository: known)) == [nil, nil, nil, nil, nil, nil])
+        #expect(await risks(directory("/h", project: Self.projectID, risk: .home)).first == .some(nil))
+    }
 }

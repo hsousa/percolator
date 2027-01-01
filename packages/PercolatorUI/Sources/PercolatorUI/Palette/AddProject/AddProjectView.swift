@@ -2,8 +2,8 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// The palette's Add Project step (#916): the host's folders (`HostBrowserPane`) over a footer with the space the project
-/// lands in (#1725) and what ↵ adds. Draws `AddProjectDraft`; keys (↑↓ select, ⌘↑ ⌘↓ folders, ⌘[ ⌘] history, ↵ add) are
+/// The palette's Add Project step (#916): the host's folders (`HostBrowserPane`) over a footer with what to warn about
+/// (#544), the space the project lands in (#1725) and what ↵ adds. Draws `AddProjectDraft`; keys (↑↓ select, ⌘↑ ⌘↓ folders, ⌘[ ⌘] history, ↵ add) are
 /// the palette's (`PaletteModel.handle`), clicks work too.
 public struct AddProjectView: View {
     let draft: AddProjectDraft
@@ -31,6 +31,19 @@ public struct AddProjectView: View {
     // MARK: Footer
 
     private var footer: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            FolderRiskNote(risk: browser.risk, accessibilityID: "palette-add-project-risk")
+            actions
+        }
+        .padding(.horizontal, Spacing.l)
+        .padding(.vertical, Spacing.s)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: browser.target)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: browser.containingRepository)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: draft.error)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: browser.risk)
+    }
+
+    private var actions: some View {
         HStack(spacing: Spacing.m) {
             SpaceMenu(
                 spaces: draft.placement.choices, selection: draft.placement.space, accessibilityID: "palette-add-project-space"
@@ -71,10 +84,5 @@ public struct AddProjectView: View {
                 .disabled(!draft.canAdd)
                 .accessibilityIdentifier("palette-add-project-add")
         }
-        .padding(.horizontal, Spacing.l)
-        .padding(.vertical, Spacing.s)
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: browser.target)
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: browser.containingRepository)
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: draft.error)
     }
 }

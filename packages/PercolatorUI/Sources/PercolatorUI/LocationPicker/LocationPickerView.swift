@@ -33,6 +33,7 @@ public struct LocationPickerView: View {
     private var footer: some View {
         let status = LocationPickerText.status(of: model)
         return VStack(alignment: .leading, spacing: Spacing.s) {
+            FolderRiskNote(risk: model.risk, accessibilityID: "location-picker-risk")
             TextField(paletteText("Folder"), text: $model.pathText, prompt: Text(verbatim: "~/Code"))
                 .textFieldStyle(.roundedBorder)
                 .autocorrectionDisabled()
@@ -60,6 +61,7 @@ public struct LocationPickerView: View {
         .padding(.horizontal, Spacing.l)
         .padding(.vertical, Spacing.s)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: status)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.risk)
     }
 }
 

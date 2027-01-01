@@ -1246,7 +1246,9 @@ public struct RequestHandler: RequestHandling {
         let projects = snapshot.projects
         do {
             return try await Deadline.run(seconds: HostBrowser.timeoutSeconds, timeoutMessage: HostBrowser.timeoutMessage) {
-                try browser.browse(path: params.path, projects: projects, recentProjectPath: recent)
+                var browser = browser
+                browser.syncedHomeFolders = FolderRisks.syncedHomeFolders()
+                return try browser.browse(path: params.path, projects: projects, recentProjectPath: recent)
             }
         } catch {
             throw browser.explaining(error, path: params.path, recentProjectPath: recent)
@@ -1258,7 +1260,8 @@ public struct RequestHandler: RequestHandling {
         let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         do {
             return try await Deadline.run(seconds: HostBrowser.timeoutSeconds, timeoutMessage: HostBrowser.timeoutMessage) {
-                try ProjectDestination(home: home).check(parent: params.parent, name: params.name, opened: params.opened)
+                try ProjectDestination(home: home, syncedHomeFolders: FolderRisks.syncedHomeFolders())
+                    .check(parent: params.parent, name: params.name, opened: params.opened)
             }
         } catch {
             throw HostBrowser(home: home).explaining(error, path: params.parent, recentProjectPath: nil)

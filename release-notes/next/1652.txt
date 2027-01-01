@@ -1,2 +1,2 @@
-FIXED mac: The sidebar scrolls smoothly, also with many sessions working. (#1652, #1715)
-INTERNAL ios: Mac sidebar rows drawn in an own table in the shared UI package. (#1715)
+FIXED mac: The sidebar scrolls smoothly, also with many sessions working. (#1652, #1715, #1719)
+INTERNAL ios: Mac sidebar rows drawn in an own table in the shared UI package. (#1715, #1719)

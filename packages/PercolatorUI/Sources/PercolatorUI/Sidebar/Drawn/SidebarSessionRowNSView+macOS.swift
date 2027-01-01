@@ -263,7 +263,7 @@ public final class SidebarSessionRowNSView: NSView {
                 path.curve(to: to, controlPoint: control)
             }
         }
-        NSColor.secondaryLabelColor.withAlphaComponent(SidebarMetrics.treeLineOpacity).setStroke()
+        SidebarDrawnColours.treeLine.setStroke()
         path.stroke()
     }
 

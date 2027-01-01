@@ -35,6 +35,29 @@ import Testing
         #expect(abs(drawn - swiftUI) < 1, "drawn \(drawn), SwiftUI \(swiftUI)")
     }
 
+    /// The trunk is as dark as the SwiftUI stub above it, in the header: the label colour's own alpha times the factor.
+    @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
+    func theTrunkIsAsDarkAsTheHeadersStub(_ name: NSAppearance.Name) throws {
+        let view = row(spec(SidebarRowContent(name: "main", glyph: .idle)))
+        view.appearance = NSAppearance(named: name)
+        let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let scale = Double(rep.pixelsWide) / view.bounds.width
+        // Summed across the line, so its place between pixels doesn't matter.
+        let trunk = SidebarMetrics.trunkX(projectLeading: 0)
+        let columns = Int((trunk - 2) * scale)..<Int((trunk + 2) * scale)
+        let ink = columns.reduce(0.0) { $0 + Double(rep.colorAt(x: $1, y: Int(3 * scale))?.alphaComponent ?? 0) } / scale
+        let base = try TranscriptDrawnColourTests.resolved(.secondaryLabelColor, in: name).alpha
+        #expect(abs(ink - base * SidebarMetrics.treeLineOpacity) < 0.02, "drawn \(ink), label alpha \(base)")
+    }
+
+    @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
+    func theInactiveSelectionScalesTheLabelColoursAlpha(_ name: NSAppearance.Name) throws {
+        let drawn = try TranscriptDrawnColourTests.resolved(SidebarDrawnColours.inactiveSelection, in: name).alpha
+        let base = try TranscriptDrawnColourTests.resolved(.secondaryLabelColor, in: name).alpha
+        #expect(abs(drawn - base * SidebarMetrics.inactiveSelectionOpacity) < 0.002)
+    }
+
     @Test func aPlainRowIsOneLeafWithTheRowsIDAndLabel() {
         let view = row(spec(SidebarRowContent(name: "main", glyph: .working)))
         let elements = elements(view)

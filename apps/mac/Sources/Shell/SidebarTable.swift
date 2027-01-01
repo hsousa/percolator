@@ -563,7 +563,7 @@ final class SidebarTableRowView: NSTableRowView {
         let active = NSApp.isActive && window?.isMainWindow == true
         let color = active
             ? NSColor.controlAccentColor.withAlphaComponent(SidebarMetrics.selectionFillOpacity)
-            : NSColor.secondaryLabelColor.withAlphaComponent(SidebarMetrics.inactiveSelectionOpacity)
+            : SidebarDrawnColours.inactiveSelection
         color.setFill()
         NSBezierPath(roundedRect: fill, xRadius: SidebarMetrics.selectionCornerRadius, yRadius: SidebarMetrics.selectionCornerRadius).fill()
     }

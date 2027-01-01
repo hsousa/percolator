@@ -78,12 +78,10 @@ public struct PaletteActionList: Sendable {
     }
 }
 
-/// The footer's hints: the selected row's ↵ and ⌘↵ actions, and ⇥'s destination in a `cyclesDestination` scope.
+/// The footer's hints: the selected row's ↵ and ⌘↵ actions.
 public struct PaletteFooter: Sendable {
     public let primary: PaletteAction?
     public let secondary: PaletteAction?
-    /// ⇥ changes where the row opens (#1428).
-    public var cyclesDestination = false
 }
 
 /// The palette's state and keyboard behaviour, platform-free: the root's fixed sections (instant ones first, async
@@ -236,8 +234,7 @@ public struct PaletteFooter: Sendable {
 
     public var footer: PaletteFooter {
         let actions = selectedRow?.item.actions ?? []
-        return PaletteFooter(
-            primary: actions.first, secondary: actions.dropFirst().first, cyclesDestination: destinationTitle != nil && !actions.isEmpty)
+        return PaletteFooter(primary: actions.first, secondary: actions.dropFirst().first)
     }
 
     /// The host scope's name: a host's, or nil for All hosts.
@@ -505,8 +502,8 @@ public struct PaletteFooter: Sendable {
         return action?.landing?().map { PaletteLanding(region: $0, isPicked: pickedDestination) }
     }
 
-    /// ⇥ or a chip tap in a `cyclesDestination` scope: the next destination (Auto → Tab → Side → Bottom), the selection
-    /// kept. False elsewhere.
+    /// ⇥ or a chip tap in a `cyclesDestination` scope: the next destination (Main → Side → Bottom, never back to Auto), the
+    /// selection kept. False elsewhere.
     @discardableResult public func cycleDestination() -> Bool {
         guard page == nil, scope?.cyclesDestination == true else { return false }
         context.destination = context.destination.next

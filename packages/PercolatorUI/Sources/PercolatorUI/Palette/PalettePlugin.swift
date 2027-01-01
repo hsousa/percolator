@@ -39,12 +39,12 @@ public struct PaletteScope: Hashable, Sendable {
 
 /// Where Open… puts a tab (#1428): Auto = `SessionLayout.openingRegion`'s choice, else that region.
 public enum PaletteDestination: String, CaseIterable, Hashable, Sendable {
-    case auto, tab, side, bottom
+    case auto, main, side, bottom
 
     /// The chip naming `region` (a region's +, #1509).
     public init(region: LayoutRegion) {
         switch region {
-        case .main: self = .tab
+        case .main: self = .main
         case .side: self = .side
         case .bottom: self = .bottom
         }
@@ -53,7 +53,7 @@ public enum PaletteDestination: String, CaseIterable, Hashable, Sendable {
     public var region: LayoutRegion? {
         switch self {
         case .auto: nil
-        case .tab: .main
+        case .main: .main
         case .side: .side
         case .bottom: .bottom
         }
@@ -62,7 +62,7 @@ public enum PaletteDestination: String, CaseIterable, Hashable, Sendable {
     public var title: String {
         switch self {
         case .auto: String(localized: "Auto", bundle: #bundle)
-        case .tab: String(localized: "Tab", bundle: #bundle)
+        case .main: String(localized: "Main", bundle: #bundle)
         case .side: String(localized: "Side", bundle: #bundle)
         case .bottom: String(localized: "Bottom", bundle: #bundle)
         }
@@ -72,16 +72,19 @@ public enum PaletteDestination: String, CaseIterable, Hashable, Sendable {
     public var symbol: String {
         switch self {
         case .auto: "rectangle.split.2x1"
-        case .tab: "rectangle.inset.filled"
+        case .main: "rectangle.inset.filled"
         case .side: "sidebar.right"
         case .bottom: "rectangle.bottomthird.inset.filled"
         }
     }
 
-    /// The one ⇥ (or a chip tap) moves to, wrapping.
+    /// The one ⇥ (or a chip tap) moves to, wrapping. Never Auto: whoever changes the place is naming one.
     public var next: PaletteDestination {
-        let all = Self.allCases
-        return all[((all.firstIndex(of: self) ?? 0) + 1) % all.count]
+        switch self {
+        case .auto, .bottom: .main
+        case .main: .side
+        case .side: .bottom
+        }
     }
 }
 

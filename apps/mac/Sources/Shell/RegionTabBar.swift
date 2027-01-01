@@ -2,7 +2,7 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// A region's tab bar with its trailing + (#1509): the + opens this window's Open… aimed at the region (Tab / Side /
+/// A region's tab bar with its trailing + (#1509): the + opens this window's Open… aimed at the region (Main / Side /
 /// Bottom), so the item chosen lands here.
 struct RegionTabBar: View {
     let facts: WorkspaceFacts

@@ -39,10 +39,10 @@ final class OpenPaletteUITests: PercolatorUITestCase {
         let chip = element("palette-destination")
         XCTAssertTrue((chip.label).contains("Auto"), "the chip starts on Auto: \(chip.label)")
 
-        // Files, ⇥ to Tab: it opens in main, not its usual side.
+        // Files, ⇥ to Main: it opens in main, not its usual side.
         app.typeText("files")
         app.typeKey(.tab, modifierFlags: [])
-        XCTAssertTrue(element("palette-destination").label.contains("Tab"), "⇥ didn't move the chip to Tab")
+        XCTAssertTrue(element("palette-destination").label.contains("Main"), "⇥ didn't move the chip to Main")
         app.typeKey(.return, modifierFlags: [])
         _ = try await daemon.poll("Files opened in main", timeout: .seconds(10)) {
             try await self.layout(of: session).main.contains(.files) ? true : nil
@@ -93,7 +93,6 @@ final class OpenPaletteUITests: PercolatorUITestCase {
         // The region it lands in is marked, and ⇥ moves the mark.
         XCTAssertTrue(element("palette-landing-bottom").waitForExistence(timeout: 5), "the bottom isn't marked")
         attachScreen("landing-subtle")
-        app.typeKey(.tab, modifierFlags: [])
         app.typeKey(.tab, modifierFlags: [])
         XCTAssertTrue(element("palette-landing-main").waitForExistence(timeout: 5), "⇥ didn't move the mark")
         attachScreen("landing-picked")

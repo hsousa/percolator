@@ -87,8 +87,8 @@ import Testing
         #expect(model.destinationSymbol == "rectangle.split.2x1")
         let selected = model.selectedID
         let expected: [(String, String)] = [
-            ("Tab", "rectangle.inset.filled"), ("Side", "sidebar.right"), ("Bottom", "rectangle.bottomthird.inset.filled"),
-            ("Auto", "rectangle.split.2x1"), ("Tab", "rectangle.inset.filled"),
+            ("Main", "rectangle.inset.filled"), ("Side", "sidebar.right"), ("Bottom", "rectangle.bottomthird.inset.filled"),
+            ("Main", "rectangle.inset.filled"),
         ]
         for (title, symbol) in expected {
             #expect(model.handle(.tab))
@@ -113,7 +113,7 @@ import Testing
 
     /// A region's + (#1509) aims Open… at that region: its destination round-trips through `region`.
     @Test func aRegionsDestinationIsTheChipThatOpensThere() {
-        #expect(PaletteDestination(region: .main) == .tab)
+        #expect(PaletteDestination(region: .main) == .main)
         #expect(PaletteDestination(region: .side) == .side)
         #expect(PaletteDestination(region: .bottom) == .bottom)
         for region in LayoutRegion.allCases {
@@ -130,11 +130,11 @@ import Testing
         #expect(model.rows.isEmpty, "nothing in the empty state")
         model.query = "open…"
         #expect(model.rows.first?.id == "open:scope")
-        #expect(model.destinationTitle == nil && model.destinationSymbol == nil && !model.footer.cyclesDestination)
+        #expect(model.destinationTitle == nil && model.destinationSymbol == nil)
         #expect(!model.cycleDestination())
         #expect(model.handle(.enter))
         #expect(model.scope?.id == "open")
-        #expect(model.destinationTitle == "Auto" && model.footer.cyclesDestination, "the footer shows ⇥ changes the place")
+        #expect(model.destinationTitle == "Auto", "the chip shows")
         #expect(model.rows.map(\.item.title) == ["Terminal", "Diff", "PR queue"])
         #expect(model.handle(.escape))
         #expect(model.scope == nil && model.destinationTitle == nil)
@@ -190,11 +190,11 @@ import Testing
     @Test func eachRowListsEveryPlaceWithTheChipsFirst() {
         source.kinds = [.files]
         let auto = model()
-        #expect(row(auto, "kind:files")?.actions.map(\.title) == ["Open", "Open in Tab", "Open in Side", "Open in Bottom"])
+        #expect(row(auto, "kind:files")?.actions.map(\.title) == ["Open", "Open in Main", "Open in Side", "Open in Bottom"])
         let side = model(destination: .side)
         let item = row(side, "kind:files")
-        #expect(item?.actions.map(\.id) == ["open", "open-tab", "open-bottom"])
-        #expect(item?.actions.map(\.title) == ["Open in Side", "Open in Tab", "Open in Bottom"])
+        #expect(item?.actions.map(\.id) == ["open", "open-main", "open-bottom"])
+        #expect(item?.actions.map(\.title) == ["Open in Side", "Open in Main", "Open in Bottom"])
         guard let item, let bottom = item.actions.last else { return }
         side.perform(bottom, of: item)
         #expect(actions.log == ["open-kind files bottom \(Self.session) local"], "⌘K's place wins over the chip")
@@ -213,7 +213,7 @@ import Testing
 
     @Test func aPanelWithPropsAsksForThemPrefilledAndSendsThemTyped() async {
         source.panels = [Self.issue]
-        let model = model(destination: .tab)
+        let model = model(destination: .main)
         #expect(await waitFor { model.rows.count == 1 })
         model.handle(.enter)
         #expect(model.form?.fields.map(\.id) == ["issue", "repo"])
@@ -280,7 +280,7 @@ import Testing
         source.kinds = [.diff, .tasks]
         source.tasksAgent = agent
         show(SessionLayout(bottom: [.tasks(agent)], side: [.diff]))
-        let model = model(destination: .tab)
+        let model = model(destination: .main)
         #expect(model.landing?.region == .side)
         model.handle(.down)
         #expect(model.landing?.region == .bottom)
@@ -315,7 +315,7 @@ import Testing
         model.handle(.commandK)
         #expect(model.landing?.region == .side)
         model.handle(.down)
-        #expect(model.landing?.region == .main, "Open in Tab")
+        #expect(model.landing?.region == .main, "Open in Main")
     }
 
     @Test func thereIsNoLandingOutsideOpenNorForAnUnknownSession() {
@@ -386,7 +386,7 @@ import Testing
 
     @Test func destinationsMapToRegions() {
         #expect(PaletteDestination.allCases.map(\.region) == [nil, .main, .side, .bottom])
-        #expect(PaletteDestination.bottom.next == .auto)
+        #expect(PaletteDestination.allCases.map(\.next) == [.main, .side, .bottom, .main], "⇥ never goes back to Auto")
         #expect(Set(PaletteDestination.allCases.map(\.symbol)).count == PaletteDestination.allCases.count, "each place its own symbol")
     }
 

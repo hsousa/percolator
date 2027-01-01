@@ -73,12 +73,18 @@ struct PaletteView: View {
                 Button {
                     model.cycleDestination()
                 } label: {
-                    Label(destination, systemImage: symbol)
-                        .font(.callout)
+                    HStack(spacing: Spacing.s) {
+                        Label(destination, systemImage: symbol)
+                            .font(.callout)
+                        // Hidden, not removed, under the ⌘K list, as the footer's keycaps are.
+                        PaletteKeycaps(keys: "⇥")
+                            .opacity(model.actionList == nil ? 1 : 0)
+                    }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
-                .help("Where it opens: ⇥ switches Auto, Tab, Side and Bottom")
+                .help("Where it opens: ⇥ switches Main, Side and Bottom")
                 .accessibilityLabel("Opens in \(destination)")
                 .accessibilityIdentifier("palette-destination")
             }
@@ -137,9 +143,6 @@ struct PaletteView: View {
                 }
                 if let secondary = model.footer.secondary {
                     hint(secondary.title, "⌘↵").accessibilityIdentifier("palette-footer-secondary")
-                }
-                if model.footer.cyclesDestination {
-                    hint(String(localized: "Change place"), "⇥").accessibilityIdentifier("palette-footer-destination")
                 }
                 if model.footer.primary != nil {
                     hint(String(localized: "Actions"), "⌘K").accessibilityIdentifier("palette-footer-actions")

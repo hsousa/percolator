@@ -1,0 +1,1 @@
+NEW: In the new tab palette, ⇥ switches between Main (was Tab), Side and Bottom, without going back to Auto. (#1722)

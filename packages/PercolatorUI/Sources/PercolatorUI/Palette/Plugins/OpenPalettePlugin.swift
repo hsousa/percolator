@@ -33,8 +33,8 @@ public enum PaletteOpenKind: String, CaseIterable, Hashable, Sendable {
 }
 
 /// The palette's Open… (#1428): everything the window's session can open, New Agent (#1454), the host's built-in tabs, its
-/// panels, with a destination chip (Auto / Tab / Side / Bottom, ⇥ cycles it). A panel with props its `panel.json` asks
-/// for (`ask`, #1486) shows them on a form first.
+/// panels, with a destination chip (Auto / Main / Side / Bottom, ⇥ cycles the last three). A panel with props its `panel.json`
+/// asks for (`ask`, #1486) shows them on a form first.
 /// Panels load once per palette (`prepare`); one whose `panel.json` doesn't parse isn't offered.
 @MainActor public final class OpenPalettePlugin: PalettePlugin {
     public static let section = PaletteSection(id: "open", title: paletteText("Open"), order: 25)
@@ -130,7 +130,7 @@ public enum PaletteOpenKind: String, CaseIterable, Hashable, Sendable {
                 effect: { region in .pushPage { actions.newAgent(in: session, region: region, on: host) } }))]
     }
 
-    /// ↵ opens at the chip's destination; ⌘K also lists each other place (Tab, Side, Bottom).
+    /// ↵ opens at the chip's destination; ⌘K also lists each other place (Main, Side, Bottom).
     static func actions(
         from destination: PaletteDestination, symbol: String?, landing: @escaping @MainActor @Sendable (LayoutRegion?) -> LayoutRegion?,
         effect: (LayoutRegion?) -> PaletteEffect
@@ -177,11 +177,11 @@ public enum PaletteOpenKind: String, CaseIterable, Hashable, Sendable {
 }
 
 extension PaletteDestination {
-    /// A row action's title: Open, or Open in Tab / Side / Bottom.
+    /// A row action's title: Open, or Open in Main / Side / Bottom.
     public var openTitle: String {
         switch self {
         case .auto: paletteText("Open")
-        case .tab: paletteText("Open in Tab")
+        case .main: paletteText("Open in Main")
         case .side: paletteText("Open in Side")
         case .bottom: paletteText("Open in Bottom")
         }

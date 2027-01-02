@@ -190,6 +190,15 @@ struct PercolatorApproval {
         ]
     }
 
+    private static var projectRequestFields: [Field] {
+        [
+            Field("action", String(localized: "Action", bundle: #bundle)), Field("folder", String(localized: "Folder", bundle: #bundle)),
+            Field("url", String(localized: "Repository", bundle: #bundle)), Field("name", String(localized: "Name", bundle: #bundle)),
+            Field("space", String(localized: "Space", bundle: #bundle)), Field("location", String(localized: "Location", bundle: #bundle)),
+            Field("reason", String(localized: "Reason", bundle: #bundle), .text),
+        ]
+    }
+
     private static func fields(of tool: PercolatorTool) -> [Field] {
         let tab = Field("tab", String(localized: "Tab", bundle: #bundle))
         let ref = Field("ref", String(localized: "Element", bundle: #bundle))
@@ -299,10 +308,10 @@ struct PercolatorApproval {
              number("around", String(localized: "Around", bundle: #bundle)), number("before", String(localized: "Before", bundle: #bundle)),
              number("after", String(localized: "After", bundle: #bundle)), number("limit", String(localized: "Limit", bundle: #bundle))]
         case .projectSettings:
-            [Field("set", String(localized: "Set", bundle: #bundle), .settings),
-             Field("unset", String(localized: "Unset", bundle: #bundle), .strings),
+            [Field("set", String(localized: "Set", bundle: #bundle), .settings), Field("unset", String(localized: "Unset", bundle: #bundle), .strings),
              Field("scope", String(localized: "Scope", bundle: #bundle))]
         case .panelOpen: [Field("id", String(localized: "Panel", bundle: #bundle)), Field("props", String(localized: "Props", bundle: #bundle), .object), region]
+        case .projectRequest: projectRequestFields
         case .projectSetupFiles: [Field("files", String(localized: "Files", bundle: #bundle), .strings), Field("tool_files", String(localized: "Other tools' files", bundle: #bundle), .strings)]
         case .panelCheck: panelCheckFields
         case .panelRead: [tab]
@@ -386,6 +395,7 @@ struct PercolatorApproval {
         case .historyRead: (String(localized: "Read history", bundle: #bundle), String(localized: "Allow a stored conversation to be read?", bundle: #bundle))
         case .editorSelection: (String(localized: "Read your editor selection", bundle: #bundle), String(localized: "Allow your editor selection to be read?", bundle: #bundle))
         case .projectSettings: (String(localized: "Change project settings", bundle: #bundle), String(localized: "Allow the project's settings to change?", bundle: #bundle))
+        case .projectRequest: (String(localized: "Ask for a project", bundle: #bundle), String(localized: "Allow the agent to ask you for a project?", bundle: #bundle))
         case .projectSetupFiles: (String(localized: "Note what the setup relies on", bundle: #bundle), String(localized: "Allow these files to be watched for changes to the setup?", bundle: #bundle))
         case .projectSetupTest: (String(localized: "Test the project's setup", bundle: #bundle), String(localized: "Allow the project's setup to run in a throwaway worktree?", bundle: #bundle))
         case .editorSelect: (String(localized: "Select text in a file", bundle: #bundle), String(localized: "Allow this file to be shown with this text selected?", bundle: #bundle))

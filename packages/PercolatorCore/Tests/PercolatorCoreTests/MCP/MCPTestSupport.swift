@@ -369,6 +369,18 @@ actor FakeToolContext: ToolContext {
         return projectAnswer
     }
 
+    var projectRequestAnswer = ProjectRequested(requestID: "r")
+    func setProjectRequestAnswer(_ answer: ProjectRequested) { projectRequestAnswer = answer }
+    /// Each `requestProject` call: kind, path, url, name, space, location, reason.
+    private(set) var projectRequests: [[String?]] = []
+    func requestProject(
+        _ kind: ProjectRequest.Kind, path: String?, url: String?, name: String?, space: String?, location: String?, reason: String
+    ) async throws -> ProjectRequested {
+        projectRequests.append([kind.rawValue, path, url, name, space, location, reason])
+        if let failure { throw failure }
+        return projectRequestAnswer
+    }
+
     var setupTestAnswer = ProjectSetupTest(passed: true)
     func setSetupTest(_ test: ProjectSetupTest) { setupTestAnswer = test }
     func testProjectSetup() async throws -> ProjectSetupTest {

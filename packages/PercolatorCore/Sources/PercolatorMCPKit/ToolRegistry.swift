@@ -86,6 +86,12 @@ public protocol ToolContext: Sendable {
     /// `project.recordSetup` (#1731): the files the setup relies on; both nil = the person kept it as it is.
     func recordProjectSetup(files: [String]?, toolFiles: [String]?) async throws
 
+    /// `session.requestProject` (#1732, ADR 0078): asks the person for a project. Never resent after a lost connection: the
+    /// person may have answered the first request already.
+    func requestProject(
+        _ kind: ProjectRequest.Kind, path: String?, url: String?, name: String?, space: String?, location: String?, reason: String
+    ) async throws -> ProjectRequested
+
     /// `disk.skipped` of this session's project (#1734). Resent after a lost connection: it only reads.
     func diskSkipped() async throws -> DiskSkipped
 

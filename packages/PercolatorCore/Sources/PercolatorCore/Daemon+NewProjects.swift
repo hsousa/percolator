@@ -6,10 +6,12 @@ extension Daemon {
     static func makeProjectMakers(
         registry: ProcessGroupRegistry, testConfig: URL?, base: @escaping @Sendable () async -> [String: String], manager: SessionManager, store: StateStore,
         keepAwake: KeepAwake?
-    ) -> (ProjectCloner, ProjectCreator) {
+    ) async -> (ProjectCloner, ProjectCreator) {
         let turns = ProjectTurns()
         let cloner = makeCloner(turns: turns, registry: registry, testConfig: testConfig, base: base, manager: manager, store: store, keepAwake: keepAwake)
-        return (cloner, makeCreator(turns: turns, testConfig: testConfig, base: base, manager: manager, store: store, cloner: cloner))
+        let creator = makeCreator(turns: turns, testConfig: testConfig, base: base, manager: manager, store: store, cloner: cloner)
+        await manager.setProjectMakers(cloner: cloner, creator: creator)
+        return (cloner, creator)
     }
 
     /// Clones into new projects (#1726).
@@ -19,7 +21,7 @@ extension Daemon {
     ) -> ProjectCloner {
         ProjectCloner(
             options: .daemon(registry: registry, testConfig: testConfig), turns: turns, environment: base,
-            addProject: { try await manager.addProject(path: $0, space: $1) }, publish: { clones in
+            addProject: { try await manager.addProject(path: $0, space: $1, named: $2) }, publish: { clones in
                 await store.setProjectClones(clones)
                 await keepAwake?.setCloning(clones.contains(where: \.isRunning))
             })

@@ -294,6 +294,16 @@ public actor DaemonSession: ToolContext {
         guard case .accepted = response else { throw Self.unexpected(response) }
     }
 
+    /// `session.requestProject` from this session (#1732). Never resent: the person may have answered the first one already.
+    public func requestProject(
+        _ kind: ProjectRequest.Kind, path: String?, url: String?, name: String?, space: String?, location: String?, reason: String
+    ) async throws -> ProjectRequested {
+        let params = ProjectRequestParams(sessionID: sessionID, kind: kind, path: path, url: url, name: name, space: space, parent: location, reason: reason)
+        let response = try await send(.sessionRequestProject(params), resend: false, what: "project_request", lost: .session)
+        guard case .projectRequested(let requested) = response else { throw Self.unexpected(response) }
+        return requested
+    }
+
     /// `disk.skipped` of this session's project (#1734). Resent after a lost connection: it only reads.
     public func diskSkipped() async throws -> DiskSkipped {
         let response = try await send(.diskSkipped(DiskSkippedParams(projectID: try await session().projectID)))

@@ -46,7 +46,7 @@ import Testing
         let base = ["PATH": "/usr/bin:/bin", "HOME": temp.url.path].merging(environment) { $1 }
         let cloner = ProjectCloner(
             options: options, environment: { base },
-            addProject: { path, space in
+            addProject: { path, space, _ in
                 added.withLock { $0.append((path, space, FileManager.default.fileExists(atPath: path + "/README.md"))) }
                 if addFails { throw Refused() }
                 return Project(id: ProjectID(host: ManagerFixture.host, local: "p"), name: "Other", path: path, isGitRepository: true)
@@ -278,6 +278,20 @@ import Testing
         for index in 0 ... ProjectCloner.maxEnded { _ = await r.cloner.finished(try await r.start(name: "f\(index)").id) }
         let kept = await r.cloner.clones.map { URL(filePath: $0.path).lastPathComponent }
         #expect(kept == (1 ... ProjectCloner.maxEnded).map { "f\($0)" })
+    }
+
+    /// The oldest entry, ending last, is pushed out by the ones that ended since; who waits for it still hears how it ended.
+    @Test func aCloneThatOutlivesManyStillSaysHowItEnded() async throws {
+        let r = try await rig(fake: """
+            case "$dest" in */slow) until [ -e "$here/go" ]; do sleep 0.01; done; touch "$dest/README.md";; *) exit 1;; esac
+            """)
+        defer { r.temp.remove() }
+        let slow = try await r.start(name: "slow")
+        let waiting = Task { await r.cloner.finished(slow.id) }
+        for index in 0 ..< ProjectCloner.maxEnded { _ = await r.cloner.finished(try await r.start(name: "f\(index)").id) }
+        try Data().write(to: r.temp.url.appending(path: "go"))
+        #expect(await waiting.value?.projectID?.local == "p")
+        #expect(await !r.cloner.clones.contains { $0.id == slow.id })
     }
 
     // MARK: Untrusted

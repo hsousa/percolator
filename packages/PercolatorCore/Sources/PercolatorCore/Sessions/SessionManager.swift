@@ -97,6 +97,11 @@ public actor SessionManager {
     private var createWaiters: [ProjectID: [CheckedContinuation<Void, Never>]] = [:]
     /// Test seam: runs in `forkSession` after the transcript is written, right before the source is re-checked and the fork inserted.
     var beforeForkInsert: (@Sendable () async -> Void)?
+    /// What an allowed project request goes through (#1732, `+ProjectRequests`).
+    weak var projectCloner: ProjectCloner?
+    weak var projectCreator: ProjectCreator?
+    var projectRequestHost = ProjectRequestHost()
+    func setProjectRequestHost(_ host: ProjectRequestHost) { projectRequestHost = host }
     /// The merge queue (#1590, #1591); nil while none runs.
     var mergeQueue: MergeQueueLink?
     /// Agents whose running turn (`turnsStarted`) tells them of a returned entry (`takeReturned`).
@@ -262,16 +267,25 @@ public actor SessionManager {
 
     // MARK: Projects
 
-    /// `space`: where a new project goes (#1579); nil or a gone one = the first. `name`: the person's for a new project (#368):
-    /// never the detected one, nor one remembered for the folder, even when they are the same.
-    public func addProject(path: String, space: SpaceID? = nil, named name: String? = nil) async throws -> Project {
+    /// THE rule for the folder a project gets: the root of the repository around `path`, else `path`; symlinks resolved.
+    func projectRoot(at path: String) async throws -> (root: URL, isGit: Bool) {
         let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true).canonicalized
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
             throw ProtocolError(code: .invalidRequest, message: "Not a directory: \(url.path)")
         }
         let isGit = await worktrees.isRepository(url)
-        let root = isGit ? try await mappingGitErrors { try await worktrees.repositoryRoot(url).canonicalized } : url
+        return (isGit ? try await mappingGitErrors { try await worktrees.repositoryRoot(url).canonicalized } : url, isGit)
+    }
+
+    /// `space`: where a new project goes (#1579); nil or a gone one = the first. `name`: the person's for a new project (#368):
+    /// never the detected one, nor one remembered for the folder, even when they are the same.
+    /// `expecting`: the root the person was shown (#1732); refused when it is another one by now.
+    public func addProject(path: String, space: SpaceID? = nil, named name: String? = nil, expecting shown: String? = nil) async throws -> Project {
+        let (root, isGit) = try await projectRoot(at: path)
+        guard shown == nil || shown == root.path else {
+            throw ProtocolError(code: .invalidRequest, message: "The folder to add changed since it was shown: look at it again")
+        }
         // On a case-insensitive volume `/x/Foo` and `/x/foo` are one folder: reuse the stored project's spelling.
         let caseInsensitive = caseInsensitiveOverride ?? root.isOnCaseInsensitiveVolume
         let known = await store.projects.first { URL.pathsMatch($0.path, root.path, caseInsensitive: caseInsensitive) }
@@ -864,6 +878,7 @@ public actor SessionManager {
             $0.retitle = nil
             // Its plan ends with it (#1268): nothing pending is answered, no implicit item starts, unarchive starts without one.
             $0.plan = nil
+            $0.projectRequests = nil
             // Its tasks ended with its agents, and the archived session is never updated again to say so.
             for index in $0.agents.indices {
                 $0.agents[index].runningTasks = nil

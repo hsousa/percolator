@@ -471,7 +471,12 @@ public enum ProtocolVersion {
     ///      `gitIdentityMissing`
     /// 278: the repositories in a folder that isn't one (#1727): `host.repositories` (`HostRepositoriesParams`) ->
     ///      `hostRepositories` (`HostRepositories`), person only
-    public static let current = 278
+    /// 279: agents ask for projects (#1732, ADR 0078): `Session.projectRequests` (`ProjectRequest`, omitted when none),
+    ///      `session.requestProject` (`ProjectRequestParams`, tools only) -> `projectRequested` (`ProjectRequested`) and
+    ///      `session.answerProjectRequest` (`ProjectRequestAnswerParams`) -> `accepted`, person only
+    public static let current = 279
+    /// The first version whose agents ask for projects (#1732).
+    public static let projectRequests = 279
     /// The first version whose daemon lists the repositories in a folder (#1727).
     public static let hostRepositories = 278
     /// The first version whose daemon creates projects (#368).

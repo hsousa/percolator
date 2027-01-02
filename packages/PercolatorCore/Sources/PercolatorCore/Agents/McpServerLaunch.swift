@@ -93,7 +93,8 @@ struct McpServerLaunch: Sendable, Hashable {
     static let projectHint = """
         `project_settings` shows and changes this project's Percolator settings (worktree setup and teardown commands, files \
         to copy or link into new worktrees, agent defaults, appearance): user scope by default, `shared` to commit them. A \
-        command you set runs only after the person trusts it. `project_setup_test` and \
+        command you set runs only after the person trusts it. `project_request` asks the person to add a folder, clone a repository or \
+        create a project, never do it from the shell; the answer comes in a later turn. `project_setup_test` and \
         `project_setup_files` are for the project's setup chat only.
         """
     /// The built-in hint for the panel tools (#1426, ADR 0050).

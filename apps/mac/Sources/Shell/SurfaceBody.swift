@@ -308,6 +308,10 @@ private struct AgentSurfaceHost: View, Equatable {
             onAnswerSpawn: { [weak store] pending, answer in try await store?.answerSpawnPlan(pending, answer) },
             // The session's work in the merge queue (#1592): its line, and the first approval as a card, person-only.
             mergeQueue: mergeQueue(store: store, scene: scene, sessionID: sessionID, offersArchive: !inputs.isArchived && !inputs.isProjectWorkspace),
+            // The projects its agents ask for (#1732): answered in the card, person-only.
+            projectRequests: AgentProjectRequests(
+                store: store, sessionID: sessionID, hostName: actions.host.connection.name, isLocal: actions.host.ref == .local,
+                openPrivacySettings: PaletteView.openPrivacySettings),
             // A refused model (#814): the write goes to the layer it came from (`ModelProblemFix`), read when clicked.
             onFixModel: { action in
                 guard let current = store.session(sessionID), let agent = current.agents.first(where: { $0.id == agentID }),

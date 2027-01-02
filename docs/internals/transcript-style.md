@@ -100,7 +100,7 @@ Outlined: task, compaction, subagent, merge queue cards.
 
 ### Request card
 
-A card that needs the person: tool approvals, questions, spawn plans, the merge queue's approval (SwiftUI, hosted; ADR 0014).
+A card that needs the person: tool approvals, questions, spawn plans, projects an agent asks for, the merge queue's approval (SwiftUI, hosted; ADR 0014).
 
 - Anatomy: a Card frame (`requestCard.card`: hairline, radius; no tint, the body is the surface's `.background` so
   the current question tab, filled with it, opens into the card); always a header on the plain card band (`card.bandOpacity`). A waiting approval adds a "Needs you" pill
@@ -109,8 +109,8 @@ A card that needs the person: tool approvals, questions, spawn plans, the merge 
   a question has no pill (obviously waiting). Every section (header, rows, footer) inset by `card.padding`; option-row hover and the
   secondary button fill are the label colour at `hoverOpacity` / `buttonFillOpacity`.
 - Pieces: `PendingCard`, `PendingCardHeader(needsYou:)`, `PendingCardHairline`, `PendingCardFooter`,
-  `PendingCardButtonStyle` (`PendingCardChrome.swift`); cards `PendingApprovalCard` (approval, spawn, merge queue, held) and
-  `QuestionBlock`.
+  `PendingCardButtonStyle` (`PendingCardChrome.swift`); cards `PendingApprovalCard` (approval, spawn, merge queue, held),
+  `ProjectRequestCard` and `QuestionBlock`.
 - Buttons: a hit area at least `requestCard.minHitTarget` square (touch 44; the pill keeps its size).
 - Controls: footer buttons and question tabs round at `controlCornerRadius` (8), a button pressed / disabled at
   `pressedOpacity` / `disabledOpacity`; key caps `keyCapCornerRadius` (5) on the label colour at `keyCapFillOpacity`
@@ -118,6 +118,8 @@ A card that needs the person: tool approvals, questions, spawn plans, the merge 
   line slot (`line.markSlot`, `line.gap` before the label), a check box at `checkboxCornerRadius` (6), unselected
   outlines (and a tab's number) at `controlBorderOpacity`; the Recommended pill the accent at `accentFillOpacity`; a
   sent preview box `previewCornerRadius` (6) on the quaternary label at `previewFillOpacity` (drawn `.quaternaryHalf`).
+- `ProjectRequestCard` (#1732): waiting, being added (no pill, fields disabled, the footer is a spinner or ring with how far it is, plus Cancel
+  while a clone runs), failed (waiting again, the reason over the footnote), gone once the project is there or it was denied: no record.
 - States: waiting, answering (buttons disabled), answered: an approval leaves a decision mark on the tool line; a
   question leaves its record (`QuestionRecordBlock` / drawn `CardRowLayout.record`), a plain Card (status line on the
   band) whose expanded read-only question cards are plain cards too (plain band, no pill). Its status symbol and

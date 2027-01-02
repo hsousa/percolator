@@ -500,6 +500,9 @@ import PercolatorProtocol
             .sessionPlan(SessionPlanParams(sessionID: rig.other.id, summary: "s", mode: .parallel, items: [SpawnPlanDraftItem(title: "t", purpose: "p")])),
             // The person's (#1069): a tool never answers a plan, ends one or sets a project's policy.
             .sessionPlanAnswer(SpawnPlanAnswerParams(sessionID: session, planID: "p", answer: .allow)),
+            // #1732: an agent asks from its own session (`ProjectRequestTests`) and never answers, its own request included.
+            .sessionRequestProject(ProjectRequestParams(sessionID: rig.other.id, kind: .folder, path: "/", reason: "r")),
+            .sessionAnswerProjectRequest(ProjectRequestAnswerParams(sessionID: session, requestID: "r", answer: .allow)),
             .sessionRevokePlan(SessionTarget(sessionID: session)),
             .projectSetPlanApproval(ProjectPlanApprovalParams(projectID: rig.other.projectID, value: .allow)),
             // The person's (#704): a tool never detaches a child from its parent.
@@ -718,7 +721,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 261
+    static let kindCount = 263
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -791,6 +794,8 @@ import PercolatorProtocol
         case .projectClone: 255
         case .projectCancelClone: 256
         case .projectCreate: 259
+        case .sessionRequestProject: 261
+        case .sessionAnswerProjectRequest: 262
         case .projectTrust: 3
         case .projectSetTrust: 4
         case .projectUpdateSetting: 5

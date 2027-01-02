@@ -26,8 +26,8 @@ import Testing
             return HostDirectory(path: path, home: "/h", parent: "/h", entries: [], places: [], projectFolders: [])
         }
 
-        func placement() -> ProjectPlacement {
-            ProjectPlacement(spaces: { self.spaces }, suggested: { self.suggested }, defaultFolder: { try await self.folder($0) })
+        func placement(at location: String? = nil) -> ProjectPlacement {
+            ProjectPlacement(spaces: { self.spaces }, suggested: { self.suggested }, suggestedLocation: location, defaultFolder: { try await self.folder($0) })
         }
     }
 
@@ -109,5 +109,46 @@ import Testing
         host.failure = nil
         await placement.loadLocation()
         #expect(placement.locationError == nil && placement.location == "/h/Code")
+    }
+
+    /// #1732: an agent's location belongs to the space it came with; only the person's own choice outlives a change of space.
+    @Test func aSuggestedLocationGoesWithItsSpace() async {
+        let host = Host()
+        let placement = host.placement(at: "/h/Agents")
+        await placement.loadLocation()
+        #expect(placement.location == "/h/Agents" && !placement.isLocationChosen && !placement.isLocating && host.asked.isEmpty)
+        await placement.choose(space: Self.work)
+        #expect(placement.location == "/h/Work")
+        await placement.choose(space: Self.main)
+        #expect(placement.location == "/h/Agents")
+        placement.choose(location: "/h/Mine")
+        await placement.choose(space: Self.work)
+        #expect(placement.location == "/h/Mine")
+    }
+
+    /// #1732: what another device allowed is taken over, before or after this one loaded, unless the person chose here.
+    @Test func whatAnotherDeviceSettledOnIsTakenOver() async {
+        let host = Host()
+        let early = host.placement()
+        early.adopt(space: Self.work, location: "/h/Theirs")
+        #expect(early.space == Self.work && early.location == nil)
+        await early.loadLocation()
+        #expect(early.location == "/h/Theirs" && host.asked.isEmpty)
+
+        let shown = host.placement()
+        await shown.loadLocation()
+        shown.adopt(space: SpaceID(host: Self.host, local: "gone"), location: nil)
+        #expect(shown.space == Self.main && shown.location == "/h/Code")
+        shown.adopt(space: Self.work, location: "/h/Theirs")
+        #expect(shown.space == Self.work && shown.location == "/h/Theirs" && !shown.isLocationChosen)
+        await shown.choose(space: Self.main)
+        #expect(shown.location == "/h/Code")
+        shown.adopt(space: Self.work, location: "/h/Theirs")
+        #expect(shown.space == Self.main && shown.location == "/h/Code", "the space was picked here")
+
+        let chosen = host.placement()
+        chosen.choose(location: "/h/Mine")
+        chosen.adopt(space: Self.work, location: "/h/Theirs")
+        #expect(chosen.space == Self.main && chosen.location == "/h/Mine")
     }
 }

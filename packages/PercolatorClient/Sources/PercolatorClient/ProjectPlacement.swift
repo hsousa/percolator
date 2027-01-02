@@ -6,7 +6,8 @@ import PercolatorProtocol
 /// of both rules for Add Project, Clone, New and an agent's request.
 ///
 /// The location is the daemon's default for the space (`host.browse` without a path) until the person chooses one:
-/// changing the space moves it until then, never after.
+/// changing the space moves it until then, never after. An agent may suggest one with its space (#1732): it stands in for that
+/// space's default, and is nobody's choice.
 @MainActor @Observable
 public final class ProjectPlacement {
     /// The daemon's starting folder for a project added to a space.
@@ -25,6 +26,7 @@ public final class ProjectPlacement {
     @ObservationIgnored private let currentSpaces: @MainActor () -> [SidebarSpace]
     @ObservationIgnored private let suggested: @MainActor () -> SpaceID?
     @ObservationIgnored private let defaultFolder: DefaultFolder
+    @ObservationIgnored private var suggestedLocation: (space: SpaceID?, path: String)?
     private var picked: SpaceID?
     private var followsSpace = false
     private var loadID = 0
@@ -32,8 +34,10 @@ public final class ProjectPlacement {
     /// `spaces`: the host's as they are now (none from a daemon without spaces); `suggested`: the space until the person picks
     /// one, asked again each time, so a space deleted meanwhile gives way.
     public init(
-        spaces: @escaping @MainActor () -> [SidebarSpace], suggested: @escaping @MainActor () -> SpaceID?, defaultFolder: @escaping DefaultFolder
+        spaces: @escaping @MainActor () -> [SidebarSpace], suggested: @escaping @MainActor () -> SpaceID?,
+        suggestedLocation: String? = nil, defaultFolder: @escaping DefaultFolder
     ) {
+        self.suggestedLocation = suggestedLocation.map { (suggested(), $0) }
         currentSpaces = spaces
         self.suggested = suggested
         self.defaultFolder = defaultFolder
@@ -82,10 +86,27 @@ public final class ProjectPlacement {
         isLocating = false
     }
 
+    /// Another device settled on `space` and `path` (nil: no location) for the same project: taken over while nothing was
+    /// chosen here.
+    public func adopt(space: SpaceID?, location path: String?) {
+        guard !isLocationChosen, picked == nil || picked == space else { return }
+        if let space, currentSpaces().contains(where: { $0.id == space }) { picked = space }
+        guard let path else { return }
+        suggestedLocation = (self.space, path)
+        guard followsSpace else { return }
+        loadID += 1
+        (location, locationError, isLocating) = (path, nil, false)
+    }
+
     private func load() async {
         loadID += 1
         let id = loadID
         locationError = nil
+        if let suggestedLocation, suggestedLocation.space == space {
+            location = suggestedLocation.path
+            isLocating = false
+            return
+        }
         isLocating = true
         defer { if id == loadID { isLocating = false } }
         do {
@@ -103,9 +124,9 @@ public final class ProjectPlacement {
 
 extension ProjectPlacement {
     /// On `store`'s host: its spaces as the sidebar has them, and the daemon's default folder.
-    public convenience init(store: DaemonStore, suggested: @escaping @MainActor () -> SpaceID?) {
+    public convenience init(store: DaemonStore, suggested: @escaping @MainActor () -> SpaceID?, suggestedLocation: String? = nil) {
         self.init(
-            spaces: { store.supportsSpaces ? store.sidebar.spaces : [] }, suggested: suggested,
+            spaces: { store.supportsSpaces ? store.sidebar.spaces : [] }, suggested: suggested, suggestedLocation: suggestedLocation,
             defaultFolder: { try await store.browseHost(path: nil, space: $0) })
     }
 }

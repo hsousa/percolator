@@ -67,6 +67,25 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
     public var failedSetup: String?
     public static let failedSetupExitCode = 3
 
+    /// #1732: what the root session's agent asks the person to add (`session.requestProject` on its tool token, so it needs
+    /// `fakeClaudeTurn`). A clone's `https://git.test/acme/<folder>` comes from `folders`.
+    public var projectRequest: ProjectAsk?
+
+    /// One of `url` (clone), `folder` (one of `folders`) or else `name` alone (a new project).
+    public struct ProjectAsk: Codable, Equatable, Sendable {
+        public var url: String?
+        public var folder: String?
+        public var name: String?
+        public var reason: String
+
+        public init(url: String? = nil, folder: String? = nil, name: String? = nil, reason: String) {
+            self.url = url
+            self.folder = folder
+            self.name = name
+            self.reason = reason
+        }
+    }
+
     public struct Panel: Codable, Equatable, Sendable {
         public static let maxTreeBytes = 64 * 1024
 
@@ -183,8 +202,9 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         fakeClaudeTurn: FakeTurn? = nil, turnInEverySession: Bool = false, folders: [String] = [], slotJob: SlotJob? = nil,
         changedFiles: [String] = [], child: Child? = nil, panel: Panel? = nil,
         committedConfig: String? = nil, terminalProgram: String? = nil, queuedSession: String? = nil, demoSidebar: Bool = false,
-        failedSetup: String? = nil
+        failedSetup: String? = nil, projectRequest: ProjectAsk? = nil
     ) {
+        self.projectRequest = projectRequest
         self.failedSetup = failedSetup
         self.queuedSession = queuedSession
         self.demoSidebar = demoSidebar
@@ -221,6 +241,7 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         queuedSession = try container.decodeIfPresent(String.self, forKey: .queuedSession)
         demoSidebar = try container.decodeIfPresent(Bool.self, forKey: .demoSidebar) ?? false
         failedSetup = try container.decodeIfPresent(String.self, forKey: .failedSetup)
+        projectRequest = try container.decodeIfPresent(ProjectAsk.self, forKey: .projectRequest)
     }
 
     /// The prompt the fixture sends `session`'s agent (nil without a turn). #796: with `turnInEverySession` it names the
@@ -237,7 +258,8 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
     /// as no session or project is, its changed files as `changedFiles`; a `panel` named by the same rules, titled 1-64
     /// characters, its tree a JSON object of at most `Panel.maxTreeBytes`; a `committedConfig` that is a JSON object; a
     /// `terminalProgram` named by the same rules (it lands in the shell's script); a `queuedSession` that is a later, live
-    /// session, only with `fakeClaudeTurn`; a `failedSetup` of 1-200 characters, only with a later session.
+    /// session, only with `fakeClaudeTurn`; a `failedSetup` of 1-200 characters, only with a later session; a
+    /// `projectRequest` only with `fakeClaudeTurn`, for one thing, its `folder` one of `folders`.
     public var problem: String? {
         if let reason = Self.nameProblem(project) { return "project: \(reason)" }
         guard (1...Self.maxSessions).contains(sessions.count) else { return "sessions: 1...\(Self.maxSessions) names" }
@@ -255,7 +277,16 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         }
         if let reason = foldersProblem ?? Self.changedFilesProblem(changedFiles) ?? childProblem ?? panelProblem { return reason }
         if let terminalProgram, let reason = Self.nameProblem(terminalProgram) { return "terminalProgram: \(reason)" }
-        return committedConfigProblem ?? queuedSessionProblem ?? failedSetupProblem
+        return committedConfigProblem ?? queuedSessionProblem ?? failedSetupProblem ?? projectRequestProblem
+    }
+
+    private var projectRequestProblem: String? {
+        guard let projectRequest else { return nil }
+        guard fakeClaudeTurn != nil else { return "projectRequest: needs fakeClaudeTurn (its agent asks)" }
+        if let folder = projectRequest.folder {
+            return projectRequest.url == nil && folders.contains(folder) ? nil : "projectRequest folder: one of folders, without a url"
+        }
+        return projectRequest.url ?? projectRequest.name == nil ? "projectRequest: a url, a folder or a name" : nil
     }
 
     private var failedSetupProblem: String? {

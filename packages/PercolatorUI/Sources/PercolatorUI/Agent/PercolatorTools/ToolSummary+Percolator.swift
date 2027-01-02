@@ -29,7 +29,7 @@ extension PercolatorTool {
             .history
         case .editorSelection, .editorSelect:
             .editor
-        case .projectSettings, .projectSetupTest, .projectSetupFiles:
+        case .projectSettings, .projectSetupTest, .projectSetupFiles, .projectRequest:
             .project
         case .panelList, .panelOpen, .panelCheck, .panelRead:
             .panels
@@ -133,6 +133,13 @@ extension ToolSummary {
     /// `project_setup_test` (#1383) takes none.
     private static func projectTitle(_ tool: PercolatorTool, _ arguments: PercolatorArguments) -> String {
         if tool == .projectSetupFiles { return String(localized: "Noted what the setup relies on", bundle: #bundle) }
+        if tool == .projectRequest {
+            return switch arguments.input["action"]?.stringValue {
+            case "clone": String(localized: "Asked to clone a repository", bundle: #bundle)
+            case "create": String(localized: "Asked to create a project", bundle: #bundle)
+            default: String(localized: "Asked to add a project", bundle: #bundle)
+            }
+        }
         if tool == .projectSetupTest { return String(localized: "Tested the project's setup", bundle: #bundle) }
         let changes = arguments.input["set"]?.objectValue?.isEmpty == false || arguments.input["unset"]?.arrayValue?.isEmpty == false
         return changes ? String(localized: "Changed project settings", bundle: #bundle) : String(localized: "Read project settings", bundle: #bundle)

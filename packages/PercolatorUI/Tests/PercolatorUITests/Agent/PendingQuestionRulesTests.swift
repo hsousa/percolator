@@ -275,6 +275,18 @@ import Testing
         #expect(out.dropFirst().map(\.id) == ["pending-question-a", "pending-spawn-s1", "pending-merge-\(merge.id)"])
     }
 
+    /// Projects asked for (#1732) stand between the two; one that is being added waits for nobody, so it has no keys.
+    @MainActor @Test func projectRequestsAreRowsBetweenSpawnsAndTheMergeQueue() {
+        let merge = MergeQueueFixtures.consent()
+        let project = ProjectRequestModelTests.pending(.folder)
+        let out = PendingQuestionInsertion.rows([C.prompt("u0")], pending: [Self.approval], projects: [project], merge: merge, isTurnActive: true)
+        #expect(out.dropFirst().map(\.id) == ["pending-question-a", "pending-project-r", "pending-merge-\(merge.id)"])
+        #expect(PendingQuestionInsertion.shortcutOwner(requests: [], spawns: [], projects: [project], merge: merge) == "pending-project-r")
+        #expect(PendingQuestionInsertion.shortcutOwner(requests: [Self.approval], spawns: [], projects: [project]) == nil)
+        let working = ProjectRequestModelTests.pending(.folder, state: .working)
+        #expect(PendingQuestionInsertion.shortcutOwner(requests: [], spawns: [], projects: [working], merge: merge) == PendingQuestion(merge: merge).id)
+    }
+
     /// Answered, the call shows again (its record), right where it was; while the answer is on its way (turn running, no
     /// result yet) it stays hidden, so no "Not answered" flashes.
     @Test func theCallComesBackWithItsResult() {

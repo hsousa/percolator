@@ -16,9 +16,12 @@ struct PendingQuestionHost: Equatable {
     /// The merge queue's approval (#1592).
     var mergeAnswer: (@MainActor (PendingMergeConsent, MergeConsentAnswer) async throws -> Void)?
     var mergeDrafts: MergeConsentDrafts?
+    /// The card's model for a project an agent asks for (#1732), the surface's own; and its location picker, over the chat.
+    var projectModel: (@MainActor (PendingProjectRequest) -> ProjectRequestModel?)?
+    var chooseLocation: (@MainActor (LocationPickerModel) -> Void)?
     /// The asking host's name for a remote host.
     var hostName: String?
-    /// The spawn/merge card (row id) that takes ⌘↩ / ⌘⌫: the oldest, and only while no request waits.
+    /// The spawn/project/merge card (row id) that takes ⌘↩ / ⌘⌫: the oldest, and only while no request waits.
     var shortcutOwner: String?
 
     /// The spawn plan answer path. No decision mark (#1069): the asking calls were answered at once; the agent hears
@@ -49,11 +52,14 @@ extension EnvironmentValues {
 /// Pending requests (questions, approvals; #941), spawn approvals and the merge queue's approval are the transcript's last rows on
 /// both apps (#984), never pinned over the composer.
 extension PendingQuestionInsertion {
-    /// The spawn/merge row whose card takes the keys (#941): the oldest spawn, else the merge queue's, and only when no
+    /// The row whose card takes the keys (#941): the oldest spawn, else the oldest project asked for that waits, else the merge queue's, and only when no
     /// request waits (a request's card has them).
-    static func shortcutOwner(requests: [PermissionRequest], spawns: [PendingSpawnPlan], merge: PendingMergeConsent? = nil) -> String? {
+    static func shortcutOwner(
+        requests: [PermissionRequest], spawns: [PendingSpawnPlan], projects: [PendingProjectRequest] = [], merge: PendingMergeConsent? = nil
+    ) -> String? {
         guard requests.isEmpty else { return nil }
         if let spawn = spawns.first { return PendingQuestion(spawn: spawn).id }
+        if let project = projects.first(where: \.request.isPending) { return PendingQuestion(project: project).id }
         return merge.map { PendingQuestion(merge: $0).id }
     }
 }
@@ -82,6 +88,8 @@ struct PendingQuestionRow: View {
             .id(draft.wrappedValue.id)
         case .request(let request): PendingToolApprovalRow(request: request, host: host)
         case .spawn(let pending): PendingSpawnRow(pending: pending, host: host).id(pending.cardKey)
+        // Its model is the surface's: the same card as the request changes.
+        case .project(let pending): PendingProjectRequestRow(pending: pending, host: host).id(pending.id)
         // A fresh card per request: one that changed is armed again and starts from its own command.
         case .merge(let pending): PendingMergeConsentRow(pending: pending, host: host).id(pending.id)
         }

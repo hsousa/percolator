@@ -89,6 +89,10 @@ public struct LocationPickerSheet: View {
                 }
             }
         }
+        #if os(macOS)
+        // A sheet there takes its content's size, and a list has none.
+        .frame(minWidth: 520, minHeight: 440)
+        #endif
     }
 }
 

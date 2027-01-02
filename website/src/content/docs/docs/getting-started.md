@@ -11,6 +11,7 @@ covers:
   - apps/mac/MenuBar/MenuBarContent.swift
   - packages/PercolatorClient/Sources/PercolatorClient/GitRemoteRoute.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Git/ProjectCloner.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Sessions/SessionManager+ProjectRequests.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Git/ProjectCreator.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Files/HostRepositoryFinder.swift
 ---
@@ -90,6 +91,14 @@ Git needs to know who you are for that first commit. If it doesn't, Percolator s
 git config --global user.name "Your Name"
 git config --global user.email "you@example.com"
 ```
+
+### When an agent asks for a project
+
+Agents can't add projects themselves, but they can ask you to. A card appears in the agent's chat when it wants a folder added, a repository cloned or a new project created. It shows what the project is, where it goes, and the agent's reason in its own words. The agent keeps working, and the card waits until you answer.
+
+Change the space or the location first if you like, and the name of a new project. Then choose Allow or Deny. The agent is told what you decided.
+
+Allow adds that one project and nothing more. Sessions in it still follow the project's own approval setting, and its commands wait until you trust them.
 
 ### Set up the project
 

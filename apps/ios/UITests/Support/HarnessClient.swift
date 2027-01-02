@@ -61,6 +61,16 @@ struct FixtureSpec: Encodable {
     var demoSidebar = false
     /// #1731: the project's setup command, which ended with exit code 3 in the first later session's new worktree.
     var failedSetup: String?
+    /// #1732: what the home session's agent asks to add: a `url` to clone, one of `folders`, or a new project's `name`.
+    /// Needs `fakeClaudeTurn`.
+    var projectRequest: ProjectAsk?
+
+    struct ProjectAsk: Encodable {
+        var url: String?
+        var folder: String?
+        var name: String?
+        var reason: String
+    }
 
     enum FakeTurn: String, Encodable {
         /// "Say hello to the phone" -> "Hello from Claude."

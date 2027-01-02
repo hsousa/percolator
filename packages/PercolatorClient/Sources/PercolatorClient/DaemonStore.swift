@@ -171,6 +171,9 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     /// sessions (so the Welcome and every upsert keep it), minus the ones `answerSpawnPlan` is answering. Rebuilt only
     /// when a session's plan or archived state changes.
     public internal(set) var pendingSpawnPlans: [PendingSpawnPlan] = []
+    /// The projects agents asked for (#1732), oldest first, the ones being added too: derived from `Session.projectRequests`
+    /// of unarchived sessions, rebuilt only when those, a name or an archived state change.
+    public internal(set) var projectRequests: [PendingProjectRequest] = []
     /// Plan ids with an `answerSpawnPlan` in flight: hidden until the daemon's upsert ends them, shown again on failure.
     @ObservationIgnored var answeringSpawnPlans: Set<String> = []
     /// Devices paired with this daemon (`device.list`, then `devices` events).
@@ -495,6 +498,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         if changed.contains(where: { $0.old?.plan != $0.new?.plan || ($0.old?.status == .archived) != ($0.new?.status == .archived) }) {
             refreshPendingSpawnPlans()
         }
+        if changed.contains(where: { ($0.old?.projectRequests ?? $0.new?.projectRequests) != nil }) { refreshProjectRequests() }
         mirrorChanged()
         restartOlderDaemonWhenIdle()
     }

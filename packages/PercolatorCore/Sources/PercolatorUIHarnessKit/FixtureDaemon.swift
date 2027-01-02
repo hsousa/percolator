@@ -372,6 +372,9 @@ actor FixtureDaemon {
             let spawned = try await spawnChild(child, of: root.id)
             sessions.append(.init(id: spawned.description, name: child.name))
         }
+        if let ask = spec.projectRequest {
+            try await requestProject(ask, in: root.id, repos: repo.deletingLastPathComponent())
+        }
         if let job = spec.slotJob {
             let slotHome = home.appending(path: "xcslot", directoryHint: .isDirectory)
             // The root session's checkout is the project's repo: the daemon maps the job to it.

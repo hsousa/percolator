@@ -35,7 +35,7 @@ enum TranscriptGallery {
         "card.questionRecord.unanswered", "card.compaction",
         "card.landing.landed", "card.landing.returned", "card.landing.after",
         "card.todos", "card.todos.live", "card.todos.done",
-        "request.approval", "request.question", "request.spawn", "request.mergeQueue",
+        "request.approval", "request.question", "request.spawn", "request.project", "request.mergeQueue",
         "content.code", "content.table", "content.diff", "content.output", "content.output.loading", "content.output.failed", "content.output.gone", "content.raw", "content.imagePlaceholder",
         "content.gallery", "content.gallery.single", "content.gallery.generating",
     ]
@@ -92,6 +92,7 @@ enum TranscriptGallery {
             case .questions: ["request.question"]
             case .request: ["request.approval"]
             case .spawn: ["request.spawn"]
+            case .project: ["request.project"]
             case .merge: ["request.mergeQueue"]
             }
         }
@@ -209,6 +210,10 @@ enum TranscriptGallery {
                         SpawnPlanItem(id: "i3", title: "Review", purpose: "A second pair of eyes on the diff", workspace: .session),
                     ], requestedAt: now
                 )
+            )))]),
+            Entry(name: "waiting: a project", rows: [.pendingQuestion(PendingQuestion(project: PendingProjectRequest(
+                sessionID: sessionID, sessionName: "transcript style", request: ProjectRequest(
+                    id: "project", kind: .clone, url: "https://github.com/acme/widgets", reason: "The fix belongs in the shared widgets.", requestedAt: now)
             )))]),
             Entry(name: "waiting: merge queue", rows: [.pendingQuestion(PendingQuestion(merge: mergeConsent(id: "first", verify: "make test")))]),
             Entry(name: "waiting: merge queue, no command", rows: [.pendingQuestion(PendingQuestion(merge: mergeConsent(id: "empty", verify: nil)))]),

@@ -6,7 +6,7 @@ import PercolatorProtocol
 
 /// `project_settings` (#1382) over `FakeToolContext`: arguments into changes, and the text the agent reads.
 @Suite(.timeLimit(.minutes(1))) struct ProjectToolsTests {
-    static let projectToolNames = ["project_settings", "project_setup_test", "project_setup_files"]
+    static let projectToolNames = ["project_settings", "project_setup_test", "project_setup_files", "project_request"]
 
     static func call(_ context: FakeToolContext, _ arguments: String = "{}") async -> (text: String?, isError: Bool?) {
         let harness = MCPHarness(registry: .project(), context: context)

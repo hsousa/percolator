@@ -225,8 +225,8 @@ public struct RequestHandler: RequestHandling {
             case .projectAdd, .projectTrust, .projectSetTrust, .projectTrustFile, .projectBranches, .projectRename, .projectRemove,
                 .projectOpenWorkspace, .projectResetName, .projectSetUp, .projectDismissSetup, .projectDismissSetupChange,
                 .projectUpdateSetting, .projectSetPanelSetting, .projectSetDefaultAccount, .projectSetDefault, .projectClone, .projectCancelClone,
-                .projectCreate:
-                return try await handleProject(request)
+                .projectCreate, .sessionRequestProject, .sessionAnswerProjectRequest:
+                return try await handleProject(request, tool: tool)
             case .sidebarApply(let params): return .sidebarLayout(try await manager.applySidebar(params))
             case .projectIconImage(let params): return .projectIconImage(try await iconImage(params))
             case .projectImportIcon(let params): return .projectIconImported(try await importIcon(params))
@@ -590,6 +590,9 @@ public struct RequestHandler: RequestHandling {
         case .sessionPlan(let params):
             // `session_plan` (#1069): the calling session's own plan only.
             return params.sessionID == scope.sessionID
+        case .sessionRequestProject(let params):
+            // `project_request` (#1732, ADR 0078): asks from its own session; the answer is the person's.
+            return params.sessionID == scope.sessionID
         case .agentClose(let params):
             // `agent_close` (#1454, ADR 0056): an agent of its own session that the calling one added.
             return await store.session(scope.sessionID)?.agents.first { $0.id == params.agentID }?.addedBy == scope.agentID
@@ -937,7 +940,7 @@ public struct RequestHandler: RequestHandling {
     }
 
     /// `project.*` requests (`route` hands over only those).
-    private func handleProject(_ request: Request) async throws -> Response {
+    private func handleProject(_ request: Request, tool: ToolScope?) async throws -> Response {
         switch request {
         case .projectAdd(let params):
             return .project(try await manager.addProject(path: params.path, space: params.space))
@@ -946,6 +949,13 @@ public struct RequestHandler: RequestHandling {
             return .projectClone(try await cloner.start(url: params.url, parent: params.parent, name: params.name, space: params.space))
         case .projectCancelClone(let target):
             await cloner?.cancel(target.id)
+            return .accepted
+        case .sessionRequestProject(let params):
+            guard tool != nil else { return .failure(ProtocolError(code: .permissionDenied, message: "session.requestProject is only for an agent's tool")) }
+            return .projectRequested(try await manager.requestProject(params, agent: tool?.agentID))
+        case .sessionAnswerProjectRequest(let params):
+            // Person-only (`PersonOnly.candidate`), like a plan's answer.
+            try await manager.answerProjectRequest(params)
             return .accepted
         case .projectCreate(let params):
             guard let creator else { return .failure(ProtocolError(code: .invalidRequest, message: "Creating projects isn't available")) }

@@ -11,7 +11,7 @@ public enum ProjectTools {
     /// give a tool 60 s.
     static let skippedDeadline = Duration.seconds(20)
 
-    static func make(clock: any Clock<Duration> = ContinuousClock()) -> [ToolDefinition] { [settings(clock: clock), setupTest, setupFiles] }
+    static func make(clock: any Clock<Duration> = ContinuousClock()) -> [ToolDefinition] { [settings(clock: clock), setupTest, setupFiles, request] }
 
     private static func settings(clock: any Clock<Duration>) -> ToolDefinition { ToolDefinition(
         name: "project_settings",
@@ -106,6 +106,58 @@ public enum ProjectTools {
             guard let first = try await group.next() else { throw CancellationError() }
             return first
         }
+    }
+
+    /// `project_request` (#1732, ADR 0078): a card in the chat; the daemon acts on the person's answer only.
+    static let request = ToolDefinition(
+        name: "project_request",
+        description: """
+            Asks the person to add a project to this host, when your task needs one that isn't there (session_list lists the projects that are). \
+            `action`: `folder` adds the folder at `folder`; `clone` clones the git repository at `url` and adds it; `create` makes a new \
+            empty project called `name`, a git repository unless the person turns that off. `reason` is one or two sentences the person reads on the card: what you need it for. \
+            `name` is optional for a folder or a clone (the project has a detected name otherwise). `space` (a space's name or id, default: \
+            that of this session's project) and `location` (the folder a cloned or new project's folder goes in, default: the space's) are suggestions: \
+            the person may change them. The call never waits: the person answers on a card, and you hear the outcome in a later turn, with the \
+            project's id, name, space and path, or that they said no. Carry on meanwhile, and don't ask again after a no. A folder that is a \
+            project already answers with that project. An allowed project gives you nothing more: sessions in it follow its own approval \
+            (session_create with `project`), and its commands wait for the person's trust. Never add, clone or make one from the shell to get around this.
+            """,
+        inputSchema: SimulatorTools.schema([
+            "action": .object([
+                "type": .string("string"), "enum": .array(ProjectRequest.Kind.allCases.map { .string($0.rawValue) }),
+                "description": .string("folder (add one that is there), clone (a git repository) or create (a new project)."),
+            ]),
+            "folder": .object(["type": .string("string"), "description": .string("For folder: its absolute path. Inside a git repository, the repository is what gets added.")]),
+            "url": .object(["type": .string("string"), "description": .string("For clone: the repository's address, without a password or token.")]),
+            "name": .object(["type": .string("string"), "description": .string("The project's name; required for create, where it is the folder's too.")]),
+            "space": .object(["type": .string("string"), "description": .string("A space of the sidebar, by name or id.")]),
+            "location": .object(["type": .string("string"), "description": .string("For clone and create: the absolute path of the folder to put it in.")]),
+            "reason": .object(["type": .string("string"), "description": .string("Why you need it, for the person to read (at most \(ProjectRequest.maxReasonLength) characters).")]),
+        ], required: ["action", "reason"])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["action", "folder", "url", "name", "space", "location", "reason"])
+        guard let kind = ProjectRequest.Kind(rawValue: try args.string("action")) else { throw ToolError("action must be folder, clone or create") }
+        let reason = try args.string("reason").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !reason.isEmpty, reason.count <= ProjectRequest.maxReasonLength else {
+            throw ToolError("reason must be 1...\(ProjectRequest.maxReasonLength) characters")
+        }
+        func value(_ name: String, for kinds: Set<ProjectRequest.Kind>, required: Bool = false) throws -> String? {
+            let value = try args.optionalString(name).flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
+            guard value == nil || kinds.contains(kind) else { throw ToolError("\(name) isn't for \(kind.rawValue)") }
+            guard value != nil || !required || !kinds.contains(kind) else { throw ToolError("\(kind.rawValue) needs \(name)") }
+            return value
+        }
+        let path = try value("folder", for: [.folder], required: true), url = try value("url", for: [.clone], required: true)
+        let location = try value("location", for: [.clone, .create])
+        let name = try value("name", for: Set(ProjectRequest.Kind.allCases), required: kind == .create)
+        let answer = try await context.requestProject(
+            kind, path: path, url: url, name: name, space: try value("space", for: Set(ProjectRequest.Kind.allCases)), location: location, reason: reason)
+        if let project = answer.project {
+            let space = project.space.map { " in the space \"\(SimulatorFormat.sanitized($0, max: 120))\"" } ?? ""
+            return ToolResult(text: "That folder is a project already, so the person wasn't asked: "
+                + "\"\(SimulatorFormat.sanitized(project.name, max: 120))\" (\(project.id)) at \(SimulatorFormat.sanitized(project.path, max: 2048))\(space).")
+        }
+        return ToolResult(text: "The person was asked. You hear their answer in a later turn: carry on with what doesn't need it, and end your turn if nothing is left.")
     }
 
     /// #1383. The daemon refuses every caller but the project's setup chat.

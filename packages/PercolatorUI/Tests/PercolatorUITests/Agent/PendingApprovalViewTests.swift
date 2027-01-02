@@ -48,6 +48,38 @@ import Testing
         await session.stop()
     }
 
+    /// #1732: each kind of project request draws its card, on the surface's model; a long folder wraps.
+    @Test func aProjectRequestDrawsItsCard() async {
+        let session = await liveSession()
+        let source = ProjectRequestModelTests.Host()
+        func height(_ pending: PendingProjectRequest) async -> CGFloat {
+            let model = await source.model(pending)
+            let host = PendingQuestionHost(session: session, composerFocused: false, surfaceHasFocus: true, projectModel: { _ in model })
+            return self.height(of: PendingQuestionRow(pending: PendingQuestion(project: pending), host: host))
+        }
+        for kind in ProjectRequest.Kind.allCases { #expect(await height(ProjectRequestModelTests.pending(kind)) > 150, "\(kind)") }
+        let folder = ProjectRequestModelTests.pending(.folder)
+        let long = ProjectRequestModelTests.pending(.folder, path: "/code/" + String(repeating: "folder/", count: 40))
+        #expect(await height(long) > (await height(folder)))
+        let failed = ProjectRequestModelTests.pending(.clone, parent: "/code", failure: ProjectCloneFailure(kind: .signIn, message: "denied"))
+        #expect(await height(failed) > (await height(ProjectRequestModelTests.pending(.clone, parent: "/code"))))
+        #expect(await height(ProjectRequestModelTests.pending(.clone, state: .working, cloneID: "c")) > 150)
+        await session.stop()
+    }
+
+    /// The request changed while another chat was shown: the kept model catches up as its card comes back.
+    @Test func aCardThatComesBackShowsTheRequestAsItIsNow() async {
+        let session = await liveSession()
+        let model = await ProjectRequestModelTests.Host().model(ProjectRequestModelTests.pending(.clone, parent: "/code", state: .working, cloneID: "c"))
+        #expect(model.isAdding)
+        let now = ProjectRequestModelTests.pending(.clone, parent: "/code", failure: ProjectCloneFailure(kind: .signIn, message: "denied"))
+        let host = PendingQuestionHost(session: session, composerFocused: false, surfaceHasFocus: true, projectModel: { _ in model })
+        _ = height(of: PendingQuestionRow(pending: PendingQuestion(project: now), host: host))
+        #expect(await waitFor { !model.isAdding })
+        #expect(model.problem != nil)
+        await session.stop()
+    }
+
     /// #950: a percolator tool's lines draw apart; a long value wraps beside its label and the card grows.
     @Test func aPercolatorToolCardDrawsItsLines() {
         func card(_ base: String) -> PendingApprovalCard {

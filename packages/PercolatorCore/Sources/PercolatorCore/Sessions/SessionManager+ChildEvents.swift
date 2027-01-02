@@ -84,7 +84,7 @@ extension SessionManager {
         await deliverChildEvents(to: parent)
     }
 
-    /// An answer about `parent`'s own plan (#1069): queued for its next turn like a child's event.
+    /// An answer about `parent`'s own plan (#1069) or project request (#1732): queued for its next turn like a child's event.
     func enqueuePlanEvent(_ event: ChildEvent, for parent: SessionID) async {
         guard let parentSession = await store.session(parent), parentSession.status != .archived else { return }
         append(event, to: parent)
@@ -98,7 +98,7 @@ extension SessionManager {
         await deliverChildEvents(to: parent)
     }
 
-    private func append(_ event: ChildEvent, to parent: SessionID) {
+    func append(_ event: ChildEvent, to parent: SessionID) {
         var pending = childEvents[parent, default: []]
         // One batch never grows without bound: the newest events matter, the oldest are dropped.
         if pending.count >= Self.maxPendingChildEvents { pending.removeFirst(pending.count - Self.maxPendingChildEvents + 1) }
@@ -136,12 +136,13 @@ extension SessionManager {
             for event in mine {
                 // The one that added the agent closed: nobody else asked for this.
                 if event.isAboutAgent || event.kind == .setupTrusted { if event.agent == agent { events.append(event) }; continue }
-                if event.kind == .detached || event.kind == .archived || event.isAboutPlan { events.append(event); continue }
+                if event.kind == .detached || event.kind == .archived || event.isAboutPlan || event.isAboutProject { events.append(event); continue }
                 if let child = event.child, await store.session(child)?.parentID == parent { events.append(event) }
             }
             guard !events.isEmpty, let prompt = await agents.continuationPrompt(ChildEvent.body(for: events), for: live) else { return }
             do {
                 try await agents.startTurn(prompt, agent: agent, in: current, project: project, kind: .childEvent(notice: ChildEvent.notice(for: events)))
+                await forgetHeardProjectRequests(events.compactMap(\.projectRequest), in: parent)
             } catch {
                 childEventLogger.error("Couldn't prompt \(parent.local, privacy: .public) about its children: \(String(describing: error), privacy: .public)")
                 // Kept for the next try (an event or a settle), ahead of anything that arrived meanwhile.

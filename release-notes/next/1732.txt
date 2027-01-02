@@ -1,0 +1,1 @@
+NEW: Agents can ask you to add a folder, clone a repository or create a project. A card in the chat shows where it goes and why; change the space, location or name, then allow or deny it. (#1732)

@@ -79,7 +79,12 @@ import Testing
         let session = AgentSession(agent: AgentID(host: HostID(rawValue: "h"), local: "a"), source: { source }, flushInterval: .zero)
         session.start()
         #expect(await waitUntil { session.phase == .live })
-        let host = PendingQuestionHost(session: session, composerFocused: false, surfaceHasFocus: true)
+        var models: [String: ProjectRequestModel] = [:]
+        for case (_, .pendingQuestion(let question)) in Self.rows {
+            if case .project(let pending) = question.payload { models[pending.id] = await ProjectRequestModelTests.Host().model(pending) }
+        }
+        let host = PendingQuestionHost(
+            session: session, composerFocused: false, surfaceHasFocus: true, projectModel: { [models] in models[$0.id] })
         var kinds = Set<String>()
         for (entry, row) in Self.rows {
             guard case .pendingQuestion(let pending) = row else { continue }
@@ -94,7 +99,7 @@ import Testing
             #expect(hosting.fittingSize.height > 100, "\(entry)")
             window.close()
         }
-        #expect(kinds == ["request.approval", "request.question", "request.spawn", "request.mergeQueue"])
+        #expect(kinds == ["request.approval", "request.question", "request.spawn", "request.project", "request.mergeQueue"])
         await session.stop()
     }
 }

@@ -41,15 +41,17 @@ actor ProjectCloner {
 
     private struct Entry {
         var clone: ProjectClone
+        /// The person's name for the project; nil = the detected one.
+        var projectName: String?
         var process: ManagedProcess?
-        var task: Task<Void, Never>?
+        var task: Task<ProjectClone?, Never>?
         var isCancelled = false
         var hasStalled = false
     }
 
     private let options: Options
     private let environment: @Sendable () async -> [String: String]
-    private let addProject: @Sendable (_ path: String, _ space: SpaceID?) async throws -> Project
+    private let addProject: @Sendable (_ path: String, _ space: SpaceID?, _ name: String?) async throws -> Project
     private let publish: @Sendable ([ProjectClone]) async -> Void
     /// Oldest first.
     private var entries: [Entry] = []
@@ -59,7 +61,7 @@ actor ProjectCloner {
 
     init(
         options: Options = Options(), turns: ProjectTurns = ProjectTurns(), environment: @escaping @Sendable () async -> [String: String],
-        addProject: @escaping @Sendable (_ path: String, _ space: SpaceID?) async throws -> Project,
+        addProject: @escaping @Sendable (_ path: String, _ space: SpaceID?, _ name: String?) async throws -> Project,
         publish: @escaping @Sendable ([ProjectClone]) async -> Void
     ) {
         self.options = options
@@ -75,11 +77,12 @@ actor ProjectCloner {
     // MARK: Requests
 
     /// Claims the destination and starts cloning; returns as git starts. Throws `invalidRequest` with the reason for an
-    /// address that isn't a repository's and for a destination that is taken.
-    func start(url: String, parent: String, name: String? = nil, space: SpaceID? = nil) async throws -> ProjectClone {
+    /// address that isn't a repository's and for a destination that is taken. `name`: the folder's; `projectName`: the
+    /// person's for the project (nil = the detected one).
+    func start(url: String, parent: String, name: String? = nil, space: SpaceID? = nil, projectName: String? = nil) async throws -> ProjectClone {
         let source: CloneSource
         do { source = try CloneSource(parsing: url) } catch { throw Self.refusal(error) }
-        return try await turns.take { try await self.begin(source, parent: parent, name: name ?? source.name, space: space) }
+        return try await turns.take { try await self.begin(source, parent: parent, name: name ?? source.name, space: space, projectName: projectName) }
     }
 
     /// Stops a running clone and removes what it made, returning once it has; forgets an ended one. Nothing for one that is
@@ -94,14 +97,14 @@ actor ProjectCloner {
         entries[index].isCancelled = true
         let (process, task) = (entries[index].process, entries[index].task)
         await process?.terminate()
-        await task?.value
+        _ = await task?.value
     }
 
     /// Returns once the clone has ended: as it ended, or nil when it was cancelled or forgotten.
     func finished(_ id: String) async -> ProjectClone? {
         guard let index = index(of: id) else { return nil }
-        await entries[index].task?.value
-        return entries.first { $0.clone.id == id }?.clone
+        // Not its entry, which the ones that ended since may have pushed out.
+        return await entries[index].task?.value
     }
 
     /// The daemon stops: no clone starts any more, git ends and a project being added is. What the clones made goes
@@ -113,7 +116,7 @@ actor ProjectCloner {
         await withTaskGroup(of: Void.self) { group in
             for entry in running {
                 group.addTask {
-                    if let process = entry.process { await process.terminate() } else if entry.clone.phase == .adding { await entry.task?.value }
+                    if let process = entry.process { await process.terminate() } else if entry.clone.phase == .adding { _ = await entry.task?.value }
                 }
             }
         }
@@ -121,11 +124,11 @@ actor ProjectCloner {
 
     /// After `stop`: returns once the ended clones' files are gone.
     func cleanedUp() async {
-        for entry in entries { await entry.task?.value }
+        for entry in entries { _ = await entry.task?.value }
         await lastPublish?.value
     }
 
-    private static func refusal(_ error: CloneSource.Refusal) -> ProtocolError {
+    static func refusal(_ error: CloneSource.Refusal) -> ProtocolError {
         switch error {
         case .notAnAddress: ProtocolError(code: .invalidRequest, message: "That isn't the address of a git repository")
         case .password: ProtocolError(code: .invalidRequest, message: "Percolator doesn't take passwords in an address. Remove it and use this host's own git sign-in.")
@@ -136,7 +139,7 @@ actor ProjectCloner {
 
     private static let stopped = ProtocolError(code: .internalError, message: "Percolator is stopping")
 
-    private func begin(_ source: CloneSource, parent: String, name: String, space: SpaceID?) async throws -> ProjectClone {
+    private func begin(_ source: CloneSource, parent: String, name: String, space: SpaceID?, projectName: String?) async throws -> ProjectClone {
         guard !isStopped else { throw Self.stopped }
         guard runningCount < Self.maxRunning else {
             throw ProtocolError(code: .invalidRequest, message: "\(Self.maxRunning) repositories are being cloned already. Wait for one to finish.")
@@ -155,7 +158,7 @@ actor ProjectCloner {
                 registry: options.registry)
             process.closeInput()
             let clone = ProjectClone(id: UUID().uuidString.lowercased(), url: source.url, path: path, space: space)
-            var entry = Entry(clone: clone, process: process)
+            var entry = Entry(clone: clone, projectName: projectName, process: process)
             entry.task = Task { await self.run(clone.id, process: process, folder: folder) }
             entries.append(entry)
             trimEnded()
@@ -176,14 +179,15 @@ actor ProjectCloner {
         return entries.contains { $0.clone.isRunning && components.starts(with: HostBrowser.lowercasedComponents($0.clone.path)) }
     }
 
-    private func run(_ id: String, process: ManagedProcess, folder: ClaimedFolder) async {
+    /// The clone as it ended; nil: cancelled, or forgotten.
+    private func run(_ id: String, process: ManagedProcess, folder: ClaimedFolder) async -> ProjectClone? {
         let watch = Task { await self.watchProgress(of: id, process: process, folder: folder) }
         let exit = await process.waitForExit()
         watch.cancel()
         await watch.value
-        guard let index = index(of: id) else { return }
+        guard let index = index(of: id) else { return nil }
         entries[index].process = nil
-        let space = entries[index].clone.space
+        let (space, projectName) = (entries[index].clone.space, entries[index].projectName)
         var failure: ProjectCloneFailure
         if entries[index].isCancelled {
             failure = ProjectCloneFailure(kind: .other)
@@ -195,9 +199,8 @@ actor ProjectCloner {
             update(id) { ($0.phase, $0.percent) = (.adding, nil) }
             await publishNow()
             do {
-                let project = try await addProject(folder.claim.url.path, space)
-                await end(id) { ($0.phase, $0.projectID) = (.finished, project.id) }
-                return
+                let project = try await addProject(folder.claim.url.path, space, projectName)
+                return await end(id) { ($0.phase, $0.projectID) = (.finished, project.id) }
             } catch {
                 failure = ProjectCloneFailure(kind: .other, message: (error as? ProtocolError)?.message ?? error.localizedDescription)
             }
@@ -213,9 +216,9 @@ actor ProjectCloner {
         if self.index(of: id).map({ entries[$0].isCancelled }) == true, failure.leftFiles == nil {
             entries.removeAll { $0.clone.id == id }
             await publishNow()
-            return
+            return nil
         }
-        await end(id) { [failure] in ($0.phase, $0.percent, $0.failure) = (.failed, nil, failure) }
+        return await end(id) { [failure] in ($0.phase, $0.percent, $0.failure) = (.failed, nil, failure) }
     }
 
     /// Reads git's progress until cancelled (it exited), and ends a clone that went silent. Silence alone isn't the end: git
@@ -263,10 +266,12 @@ actor ProjectCloner {
         return entries[index].clone != before
     }
 
-    private func end(_ id: String, _ change: (inout ProjectClone) -> Void) async {
+    private func end(_ id: String, _ change: (inout ProjectClone) -> Void) async -> ProjectClone? {
         update(id, change)
+        let ended = index(of: id).map { entries[$0].clone }
         trimEnded()
         await publishNow()
+        return ended
     }
 
     private func trimEnded() {

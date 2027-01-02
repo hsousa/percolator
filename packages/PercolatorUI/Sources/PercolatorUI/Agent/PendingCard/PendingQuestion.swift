@@ -3,7 +3,7 @@ import PercolatorClient
 import PercolatorProtocol
 
 /// What waits on the person as the transcript's last row (#939, #941): the questions (`AskUserQuestion`; every pending
-/// request's on one card, #1703), a tool approval, a spawn approval or the merge queue's approval (#1592). The type keeps
+/// request's on one card, #1703), a tool approval, a spawn approval, a project an agent asks for (#1732) or the merge queue's approval (#1592). The type keeps
 /// its name from #939.
 public struct PendingQuestion: Equatable, Identifiable, Sendable {
     public enum Payload: Hashable, Sendable {
@@ -12,6 +12,7 @@ public struct PendingQuestion: Equatable, Identifiable, Sendable {
         /// A tool approval.
         case request(PermissionRequest)
         case spawn(PendingSpawnPlan)
+        case project(PendingProjectRequest)
         case merge(PendingMergeConsent)
     }
 
@@ -21,6 +22,7 @@ public struct PendingQuestion: Equatable, Identifiable, Sendable {
     public init(request: PermissionRequest) { payload = request.asksQuestions ? .questions([request]) : .request(request) }
     public init(questions: [PermissionRequest]) { payload = .questions(questions) }
     public init(spawn: PendingSpawnPlan) { payload = .spawn(spawn) }
+    public init(project: PendingProjectRequest) { payload = .project(project) }
     public init(merge: PendingMergeConsent) { payload = .merge(merge) }
 
     /// The permission requests behind a question or tool approval row; none for the others.
@@ -28,7 +30,7 @@ public struct PendingQuestion: Equatable, Identifiable, Sendable {
         switch payload {
         case .questions(let requests): requests
         case .request(let request): [request]
-        case .spawn, .merge: []
+        case .spawn, .project, .merge: []
         }
     }
 
@@ -37,6 +39,7 @@ public struct PendingQuestion: Equatable, Identifiable, Sendable {
         case .questions: Self.questionsID
         case .request(let request): Self.idPrefix + request.id
         case .spawn(let spawn): Self.spawnPrefix + spawn.id
+        case .project(let project): Self.projectPrefix + project.id
         case .merge(let merge): Self.mergePrefix + merge.id
         }
     }
@@ -44,6 +47,7 @@ public struct PendingQuestion: Equatable, Identifiable, Sendable {
     static let questionsID = "pending-questions"
     static let idPrefix = "pending-question-"
     static let spawnPrefix = "pending-spawn-"
+    static let projectPrefix = "pending-project-"
     static let mergePrefix = "pending-merge-"
 }
 
@@ -69,20 +73,20 @@ final class PendingQuestionInsertion {
 
     /// The reference.
     static func rows(_ rows: [TranscriptRow], pending: [PermissionRequest], spawns: [PendingSpawnPlan] = [],
-                     merge: PendingMergeConsent? = nil, isTurnActive: Bool) -> [TranscriptRow] {
+                     projects: [PendingProjectRequest] = [], merge: PendingMergeConsent? = nil, isTurnActive: Bool) -> [TranscriptRow] {
         let questions = questionRequests(pending)
         let hidden = Set(hiddenIndices(rows, pending: questions, isTurnActive: isTurnActive))
         return rows.enumerated().filter { !hidden.contains($0.offset) }.map(\.element)
-            + cards(pending, spawns: spawns, merge: merge)
+            + cards(pending, spawns: spawns, projects: projects, merge: merge)
     }
 
     func rows(_ base: TranscriptRows, pending: [PermissionRequest], spawns: [PendingSpawnPlan] = [],
-              merge: PendingMergeConsent? = nil, isTurnActive: Bool) -> TranscriptRows {
+              projects: [PendingProjectRequest] = [], merge: PendingMergeConsent? = nil, isTurnActive: Bool) -> TranscriptRows {
         defer { baseGeneration = base.generation }
         let questions = Self.questionRequests(pending)
         let hidden = Self.hiddenIndices(base, pending: questions, isTurnActive: isTurnActive)
         let ids = hidden.map { base[$0].id }
-        let cards = Self.cards(pending, spawns: spawns, merge: merge)
+        let cards = Self.cards(pending, spawns: spawns, projects: projects, merge: merge)
         if base.generation == baseGeneration, outputGeneration != 0, ids == hiddenIDs, cards == trailing { return output }
         guard !hidden.isEmpty || !cards.isEmpty else {
             if cut == nil || outputGeneration == 0 {
@@ -127,12 +131,15 @@ final class PendingQuestionInsertion {
     }
 
     /// Tool approvals in their order, the questions as one card (always after them, so it never moves as its requests come
-    /// and go, #1703), then spawn approvals, then the merge queue's.
-    private static func cards(_ requests: [PermissionRequest], spawns: [PendingSpawnPlan], merge: PendingMergeConsent?) -> [TranscriptRow] {
+    /// and go, #1703), then spawn approvals, then the projects asked for, then the merge queue's.
+    private static func cards(
+        _ requests: [PermissionRequest], spawns: [PendingSpawnPlan], projects: [PendingProjectRequest], merge: PendingMergeConsent?
+    ) -> [TranscriptRow] {
         let questions = questionRequests(requests)
         return requests.filter { !$0.asksQuestions }.map { .pendingQuestion(PendingQuestion(request: $0)) }
             + (questions.isEmpty ? [] : [.pendingQuestion(PendingQuestion(questions: questions))])
             + spawns.map { .pendingQuestion(PendingQuestion(spawn: $0)) }
+            + projects.map { .pendingQuestion(PendingQuestion(project: $0)) }
             + [merge].compactMap(\.self).map { .pendingQuestion(PendingQuestion(merge: $0)) }
     }
 

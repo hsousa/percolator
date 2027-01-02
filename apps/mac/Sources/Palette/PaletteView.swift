@@ -102,7 +102,7 @@ struct PaletteView: View {
     }
 
     /// The privacy pane can only be opened on the Mac showing the palette.
-    @MainActor private static let openPrivacySettings: @MainActor @Sendable () -> Void = {
+    @MainActor static let openPrivacySettings: @MainActor @Sendable () -> Void = {
         NSWorkspace.shared.open(FullDiskAccessNotice.settingsURL)
     }
 

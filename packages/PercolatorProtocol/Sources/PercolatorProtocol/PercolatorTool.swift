@@ -30,7 +30,7 @@ public enum PercolatorTool: String, CaseIterable, Sendable {
     case editorSelection = "editor_selection", editorSelect = "editor_select"
 
     case projectSettings = "project_settings", projectSetupTest = "project_setup_test"
-    case projectSetupFiles = "project_setup_files"
+    case projectSetupFiles = "project_setup_files", projectRequest = "project_request"
 
     case mergeQueueSubmit = "merge_queue_submit", mergeQueueStatus = "merge_queue_status", mergeQueueRemove = "merge_queue_remove"
 

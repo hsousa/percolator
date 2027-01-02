@@ -72,6 +72,10 @@ public enum Request: Sendable, Equatable {
     case sessionPlan(SessionPlanParams)
     /// `session.plan.answer`: the person allows or denies a session's pending plan -> `.accepted`. Person-only. Added in 152 (#1069).
     case sessionPlanAnswer(SpawnPlanAnswerParams)
+    /// `session.requestProject`: a tool's agent asks the person to add, clone or create a project (ADR 0078) -> `.projectRequested`. Tool only. Added in 279 (#1732).
+    case sessionRequestProject(ProjectRequestParams)
+    /// Person only. Added in 279 (#1732). Result: .accepted.
+    case sessionAnswerProjectRequest(ProjectRequestAnswerParams)
     /// `session.revokePlan`: ends the session's plan (pending or approved) -> `.session`. Person-only. Added in 152 (#1069).
     case sessionRevokePlan(SessionTarget)
     /// `session.detach`: the person detaches a child session from its parent -> `.session` (the child, `parentID` nil). Person-only. Added in 124 (#704).
@@ -509,6 +513,8 @@ public enum Request: Sendable, Equatable {
         case .sessionSpawn: "session.spawn"
         case .sessionPlan: "session.plan"
         case .sessionPlanAnswer: "session.plan.answer"
+        case .sessionRequestProject: "session.requestProject"
+        case .sessionAnswerProjectRequest: "session.answerProjectRequest"
         case .sessionList: "session.list"
         case .sessionSend: "session.send"
         case .heldMessageAnswer: "session.heldMessage.answer"
@@ -780,6 +786,8 @@ public enum Request: Sendable, Equatable {
         case .sessionSpawn(let params): try container.encode(params, forKey: key)
         case .sessionPlan(let params): try container.encode(params, forKey: key)
         case .sessionPlanAnswer(let params): try container.encode(params, forKey: key)
+        case .sessionRequestProject(let params): try container.encode(params, forKey: key)
+        case .sessionAnswerProjectRequest(let params): try container.encode(params, forKey: key)
         case .sessionList(let params): try container.encode(params, forKey: key)
         case .sessionSend(let params): try container.encode(params, forKey: key)
         case .heldMessageAnswer(let params): try container.encode(params, forKey: key)
@@ -1022,6 +1030,8 @@ public enum Request: Sendable, Equatable {
         case "session.spawn": .sessionSpawn(try container.decode(SessionSpawnParams.self, forKey: key))
         case "session.plan": .sessionPlan(try container.decode(SessionPlanParams.self, forKey: key))
         case "session.plan.answer": .sessionPlanAnswer(try container.decode(SpawnPlanAnswerParams.self, forKey: key))
+        case "session.requestProject": .sessionRequestProject(try container.decode(ProjectRequestParams.self, forKey: key))
+        case "session.answerProjectRequest": .sessionAnswerProjectRequest(try container.decode(ProjectRequestAnswerParams.self, forKey: key))
         case "session.list": .sessionList(try container.decode(SessionListParams.self, forKey: key))
         case "session.send": .sessionSend(try container.decode(SessionSendParams.self, forKey: key))
         case "session.heldMessage.answer": .heldMessageAnswer(try container.decode(HeldMessageAnswerParams.self, forKey: key))
@@ -1280,6 +1290,8 @@ public enum Response: Sendable, Equatable {
     case spawnPlan(SpawnPlan)
     /// `session.spawn`'s answer while the person decides. Added in 152 (#1069).
     case spawnPending(SpawnPending)
+    /// `session.requestProject`'s answer. Added in 279 (#1732).
+    case projectRequested(ProjectRequested)
     /// `session.list`'s answer. Added in 126 (#701).
     case sessionDigests(SessionDigests)
     /// `session.send`'s answer. Added in 126 (#701).
@@ -1466,6 +1478,7 @@ public enum Response: Sendable, Equatable {
         case .sessionCreated(let value): try put("sessionCreated", value)
         case .spawnPlan(let value): try put("spawnPlan", value)
         case .spawnPending(let value): try put("spawnPending", value)
+        case .projectRequested(let value): try put("projectRequested", value)
         case .sessionDigests(let value): try put("sessionDigests", value)
         case .sessionSent(let value): try put("sessionSent", value)
         case .agent(let value): try put("agent", value)
@@ -1580,6 +1593,7 @@ public enum Response: Sendable, Equatable {
         case "sessionCreated": .sessionCreated(try container.decode(SessionCreated.self, forKey: key))
         case "spawnPlan": .spawnPlan(try container.decode(SpawnPlan.self, forKey: key))
         case "spawnPending": .spawnPending(try container.decode(SpawnPending.self, forKey: key))
+        case "projectRequested": .projectRequested(try container.decode(ProjectRequested.self, forKey: key))
         case "sessionDigests": .sessionDigests(try container.decode(SessionDigests.self, forKey: key))
         case "sessionSent": .sessionSent(try container.decode(SessionSent.self, forKey: key))
         case "agent": .agent(try container.decode(Agent.self, forKey: key))

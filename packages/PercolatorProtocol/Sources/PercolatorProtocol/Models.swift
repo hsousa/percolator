@@ -634,6 +634,9 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
     /// The issue the session was started on (ADR 0066); nil for none. Set once, at creation, by the daemon. Malformed decodes
     /// nil. Added in 245 (#1616).
     public var workItem: WorkItem?
+    /// The projects this session's agents asked the person to add (ADR 0078), oldest first; nil when none waits. A malformed
+    /// entry is dropped alone. Added in 279 (#1732).
+    public var projectRequests: [ProjectRequest]?
 
     public init(
         id: SessionID,
@@ -660,7 +663,8 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         startHead: String? = nil,
         closedAgents: [Agent]? = nil,
         parentAgentID: AgentID? = nil,
-        workItem: WorkItem? = nil
+        workItem: WorkItem? = nil,
+        projectRequests: [ProjectRequest]? = nil
     ) {
         self.id = id
         self.projectID = projectID
@@ -687,11 +691,12 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         self.closedAgents = closedAgents
         self.parentAgentID = parentAgentID
         self.workItem = workItem
+        self.projectRequests = projectRequests
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt, layout, unread, accountID, namePending, retitle, git, browserTabs,
-            simulatorTabs, previewTabs, panelTabs, outcome, parentID, xcode, plan, spawnGrant, startHead, closedAgents, parentAgentID, workItem
+            simulatorTabs, previewTabs, panelTabs, outcome, parentID, xcode, plan, spawnGrant, startHead, closedAgents, parentAgentID, workItem, projectRequests
     }
 
     /// Tolerant: state files and peers that predate `terminals` decode it as empty.
@@ -723,6 +728,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         closedAgents = (try? container.decodeIfPresent([Agent].self, forKey: .closedAgents)) ?? nil
         parentAgentID = (try? container.decodeIfPresent(AgentID.self, forKey: .parentAgentID)) ?? nil
         workItem = (try? container.decodeIfPresent(WorkItem.self, forKey: .workItem)) ?? nil
+        projectRequests = container.decodeLossyList(ProjectRequest.self, forKey: .projectRequests).flatMap { $0.isEmpty ? nil : $0 }
         try adoptSessionWideState(from: container)
     }
 
@@ -774,6 +780,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         try container.encodeIfPresent(closedAgents, forKey: .closedAgents)
         try container.encodeIfPresent(parentAgentID, forKey: .parentAgentID)
         try container.encodeIfPresent(workItem, forKey: .workItem)
+        try container.encodeIfPresent(projectRequests, forKey: .projectRequests)
     }
 }
 

@@ -13,7 +13,7 @@ public enum PersonOnly: Hashable, Sendable {
     /// `RequestHandling`'s default; `RequestHandler` narrows it to the loosening direction from current state.
     public static func candidate(_ request: Request) -> PersonOnly? {
         switch request {
-        case .agentRespond, .browserSitesAnswer, .personApprovalAnswer, .sessionPlanAnswer, .sessionRevokePlan, .projectSetPlanApproval,
+        case .agentRespond, .browserSitesAnswer, .personApprovalAnswer, .sessionPlanAnswer, .sessionAnswerProjectRequest, .sessionRevokePlan, .projectSetPlanApproval,
              .sessionDetach, .heldMessageAnswer: .answer
         // #1416 (ADR 0050): a panel click may run a verb; only the person's own click does.
         case .panelAct: .answer

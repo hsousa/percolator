@@ -61,6 +61,8 @@ import Testing
         case .sessionSpawn: "session.spawn"
         case .sessionPlan: "session.plan"
         case .sessionPlanAnswer: "session.plan.answer"
+        case .sessionRequestProject: "session.requestProject"
+        case .sessionAnswerProjectRequest: "session.answerProjectRequest"
         case .sessionList: "session.list"
         case .sessionSend: "session.send"
         case .heldMessageAnswer: "session.heldMessage.answer"
@@ -302,6 +304,7 @@ import Testing
         case .sessionCreated: "sessionCreated"
         case .spawnPlan: "spawnPlan"
         case .spawnPending: "spawnPending"
+        case .projectRequested: "projectRequested"
         case .sessionDigests: "sessionDigests"
         case .sessionSent: "sessionSent"
         case .agent: "agent"
@@ -626,6 +629,8 @@ import Testing
             .sessionSpawn(SessionSpawnParams(sessionID: session.id, prompt: "p")),
             .sessionPlan(SessionPlanParams(sessionID: session.id, summary: "s", mode: .parallel, items: [SpawnPlanDraftItem(title: "t", purpose: "p")])),
             .sessionPlanAnswer(SpawnPlanAnswerParams(sessionID: session.id, planID: "p", answer: .deny)),
+            .sessionRequestProject(ProjectRequestParams(sessionID: session.id, kind: .folder, path: "/p", reason: "r")),
+            .sessionAnswerProjectRequest(ProjectRequestAnswerParams(sessionID: session.id, requestID: "r", answer: .deny)),
             .sessionList(SessionListParams(sessionID: session.id)),
             .sessionSend(SessionSendParams(sessionID: session.id, to: session.id, text: "t")),
             .heldMessageAnswer(HeldMessageAnswerParams(messageID: "m", release: true)),
@@ -846,6 +851,7 @@ import Testing
             .sessionCreated(SessionCreated(session: session, promptError: nil)),
             .spawnPlan(SpawnPlanWireTests.plan),
             .spawnPending(SpawnPending(planID: "p", itemID: "i")),
+            .projectRequested(ProjectRequested(requestID: "r")),
             .sessionDigests(SessionDigests(sessions: [])),
             .sessionSent(SessionSent(status: .held, reason: "r")),
             .agent(Agent(id: agent, conversationID: nil, previousConversationIDs: [])),
@@ -1306,6 +1312,7 @@ import Testing
         276: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         277: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         278: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        279: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1610,6 +1617,7 @@ extension WireSurfaceTests {
         276: [64, 96, 96],
         277: [64, 96, 96],
         278: [64, 96, 96],
+        279: [64, 96, 96],
     ]
 }
 

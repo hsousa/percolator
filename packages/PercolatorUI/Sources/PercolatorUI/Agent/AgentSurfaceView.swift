@@ -51,6 +51,8 @@ public struct AgentSurfaceView: View {
     let onAnswerSpawn: (@MainActor (PendingSpawnPlan, SpawnApprovalAnswer) async throws -> Void)?
     /// The session's work in the merge queue (#1592): its line above the composer, and its first approval as a card.
     let mergeQueue: AgentMergeQueue
+    /// The projects the session's agents ask for (#1732), as cards.
+    let projectRequests: AgentProjectRequests
     /// A remote host's name for its cards.
     let hostName: String?
     /// Fixes a refused model (#814, `ModelProblemFix`): the host applies the write to the layer it came from and surfaces a
@@ -133,12 +135,13 @@ public struct AgentSurfaceView: View {
         providerRecovery: ProviderRecovery = ProviderRecovery(), state: AgentSurfaceState? = nil,
         spawnApprovals: [PendingSpawnPlan] = [],
         onAnswerSpawn: (@MainActor (PendingSpawnPlan, SpawnApprovalAnswer) async throws -> Void)? = nil,
-        mergeQueue: AgentMergeQueue = AgentMergeQueue(), hostName: String? = nil,
+        mergeQueue: AgentMergeQueue = AgentMergeQueue(), projectRequests: AgentProjectRequests = AgentProjectRequests(), hostName: String? = nil,
         onFixModel: ((ModelProblemFix.Action) -> Void)? = nil
     ) {
         self.onFixModel = onFixModel
         self.hostName = hostName
         self.mergeQueue = mergeQueue
+        self.projectRequests = projectRequests
         self.spawnApprovals = spawnApprovals
         self.onAnswerSpawn = onAnswerSpawn
         self.state = state
@@ -321,6 +324,10 @@ public struct AgentSurfaceView: View {
             if let files { ImageViewerSheet(item: item, files: files) }
         }
         #endif
+        // Over the chat, back to the card (#1732). Another agent's stays with it.
+        .sheet(item: Binding(get: { surface.locationPicker }, set: { surface.locationPicker = $0 })) { picker in
+            LocationPickerSheet(model: picker, openPrivacySettings: projectRequests.openPrivacySettings)
+        }
         .environment(\.attachmentPreviews, attachments?.previews)
         .environment(\.transcriptAttachments, transcriptAttachmentsHolder.resolve(agent: session.agentID, input: attachments))
         .environment(\.openTask, TasksGating.gated(onOpenTasks.map { open in { key in open(key) } }, provider: provider))
@@ -332,7 +339,7 @@ public struct AgentSurfaceView: View {
 
     /// Something of the session's asks the person in the transcript's last rows, with or without a conversation above it.
     private var hasAsk: Bool {
-        mergeQueue.shownConsent != nil || (onAnswerSpawn != nil && !spawnApprovals.isEmpty)
+        mergeQueue.shownConsent != nil || !projectRequests.pending.isEmpty || (onAnswerSpawn != nil && !spawnApprovals.isEmpty)
     }
 
     private func transcript(_ facts: AgentSurfaceFacts) -> some View {
@@ -343,11 +350,14 @@ public struct AgentSurfaceView: View {
                 session: session, composerFocused: composerFocused, surfaceHasFocus: hasSurfaceFocus,
                 onFocusGained: onFocusGained, spawnAnswer: onAnswerSpawn,
                 mergeAnswer: mergeQueue.onAnswer, mergeDrafts: mergeQueue.drafts,
+                projectModel: { [surface, projectRequests] in surface.projectRequest($0, in: projectRequests) },
+                chooseLocation: { [surface] in surface.locationPicker = $0 },
                 hostName: hostName,
                 shortcutOwner: PendingQuestionInsertion.shortcutOwner(
-                    requests: facts.pendingRequests, spawns: spawnApprovals, merge: mergeQueue.shownConsent)
+                    requests: facts.pendingRequests, spawns: spawnApprovals, projects: projectRequests.pending, merge: mergeQueue.shownConsent)
             ),
             spawnApprovals: onAnswerSpawn == nil ? [] : spawnApprovals,
+            projectRequests: projectRequests.pending,
             mergeConsent: mergeQueue.shownConsent,
             slot: slot
         )

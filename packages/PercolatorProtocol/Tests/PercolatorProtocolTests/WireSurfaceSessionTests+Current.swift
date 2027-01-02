@@ -28,6 +28,7 @@ extension WireSurfaceTests {
         session.parentAgentID = agent.id
         let item = WorkItem(tracker: .github, key: "o/r#1", reference: "#1", repository: "o/r", url: "https://github.com/o/r/issues/1")
         session.workItem = item
+        session.projectRequests = [ProjectRequest(id: "r", kind: .folder, path: "/p", reason: "r", requestedAt: date)]
         let current = try [
             "Session": keys(session),
             "WorkItem": keys(item),

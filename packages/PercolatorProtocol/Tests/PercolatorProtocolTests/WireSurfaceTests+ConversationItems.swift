@@ -234,5 +234,6 @@ extension WireSurfaceTests {
         276: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         277: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         278: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        279: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 }

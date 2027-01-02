@@ -204,18 +204,21 @@ public struct PlacementRows: View {
     let check: PlacementCheck
     let hostName: String
     let idPrefix: String
+    /// Long paths are cut in a form; never in a request card.
+    let truncates: Bool
     let chooseSpace: @MainActor (SpaceID) -> Void
     let chooseLocation: @MainActor () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
-        placement: ProjectPlacement, check: PlacementCheck, hostName: String, idPrefix: String,
+        placement: ProjectPlacement, check: PlacementCheck, hostName: String, idPrefix: String, truncates: Bool = true,
         chooseSpace: @escaping @MainActor (SpaceID) -> Void, chooseLocation: @escaping @MainActor () -> Void
     ) {
         self.placement = placement
         self.check = check
         self.hostName = hostName
         self.idPrefix = idPrefix
+        self.truncates = truncates
         self.chooseSpace = chooseSpace
         self.chooseLocation = chooseLocation
     }
@@ -246,7 +249,7 @@ public struct PlacementRows: View {
                 Text(verbatim: status.text)
                     .font(.callout)
                     .foregroundStyle(status.isProblem ? AnyShapeStyle(.statusError) : AnyShapeStyle(.secondary))
-                    .lineLimit(2)
+                    .lineLimit(truncates ? 2 : nil)
                     .truncationMode(.middle)
                     .accessibilityIdentifier("\(idPrefix)-destination")
                     .transition(.opacity)

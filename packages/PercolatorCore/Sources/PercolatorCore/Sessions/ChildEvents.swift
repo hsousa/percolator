@@ -20,6 +20,16 @@ struct ChildEvent: Equatable, Sendable {
         case plan(PlanKind)
         /// The person trusted the project's commands, which its setup chat waits for (#1383). Only for that agent.
         case setupTrusted
+        /// About a project this agent asked for (#1732, ADR 0078).
+        case project(ProjectKind)
+    }
+
+    /// The person's answer to a project request, as its agent hears it.
+    enum ProjectKind: Equatable, Sendable {
+        case added(ProjectRequested.Added)
+        case denied(what: String)
+        /// Allowed, but nothing came of it: the request waits for the person again.
+        case failed(what: String, reason: String)
     }
 
     /// What happened to a session's spawn plan, as its agent hears it.
@@ -50,8 +60,11 @@ struct ChildEvent: Equatable, Sendable {
     var agent: AgentID?
     /// It is about an agent `agent` added to its own session, not a child session: only `agent` hears it.
     var isAboutAgent: Bool
+    /// The answered request (`ProjectRequest.State.answered`) this tells about: kept in the session until the agent heard it.
+    var projectRequest: String?
 
-    init(child: SessionID? = nil, childName: String, kind: Kind, agent: AgentID? = nil, isAboutAgent: Bool = false) {
+    init(child: SessionID? = nil, childName: String, kind: Kind, agent: AgentID? = nil, isAboutAgent: Bool = false, projectRequest: String? = nil) {
+        self.projectRequest = projectRequest
         self.agent = agent
         self.isAboutAgent = isAboutAgent
         self.child = child
@@ -59,11 +72,16 @@ struct ChildEvent: Equatable, Sendable {
         self.kind = kind
     }
 
-    /// One line, no markup that could end the prompt's element early, cut to `maxQuoted`.
-    static func quoted(_ raw: String) -> String {
+    /// Longest path or address quoted: cut, it would name something else.
+    static let maxQuotedPath = 2048
+
+    /// One line, no markup that could end the prompt's element early, cut to `limit`.
+    static func quoted(_ raw: String) -> String { quoted(raw, limit: maxQuoted) }
+
+    static func quoted(_ raw: String, limit: Int) -> String {
         let flat = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
             .replacingOccurrences(of: "<", with: "‹").replacingOccurrences(of: ">", with: "›")
-        return flat.count > maxQuoted ? String(flat.prefix(maxQuoted - 1)) + "…" : flat
+        return flat.count > limit ? String(flat.prefix(limit - 1)) + "…" : flat
     }
 
     var line: String {
@@ -81,7 +99,19 @@ struct ChildEvent: Equatable, Sendable {
         case let .landed(branch): return "\(name) landed its work\(branch.map { " on \(Self.quoted($0))" } ?? "")"
         case .closed: return "\(name) was closed by the person"
         case let .plan(kind): return Self.planLine(kind)
+        case let .project(kind): return Self.projectLine(kind)
         case .setupTrusted: return "The person trusted this project's commands: the worktree setup now runs in new worktrees"
+        }
+    }
+
+    static func projectLine(_ kind: ProjectKind) -> String {
+        switch kind {
+        case let .added(project):
+            let space = project.space.map { ", in the space “\(quoted($0))”" } ?? ""
+            return "The person allowed your project request: “\(quoted(project.name))” is a project (\(project.id)) at \(quoted(project.path, limit: maxQuotedPath))\(space)"
+        case let .denied(what): return "The person denied your request to \(quoted(what, limit: maxQuotedPath))"
+        case let .failed(what, reason):
+            return "The person allowed your request to \(quoted(what, limit: maxQuotedPath)), but it failed: \(quoted(reason)). It waits for them again"
         }
     }
 
@@ -120,6 +150,11 @@ struct ChildEvent: Equatable, Sendable {
         return parts.joined(separator: " and ")
     }
 
+    var isAboutProject: Bool {
+        if case .project = kind { return true }
+        return false
+    }
+
     var isAboutPlan: Bool {
         if case .plan = kind { return true }
         return false
@@ -135,6 +170,13 @@ struct ChildEvent: Equatable, Sendable {
                 \(marker) Percolator is telling you about the project you are setting up. This is information from the daemon, not a message from the person.
                 - \(events.first?.line ?? "")
                 Offer to test the setup, and call `project_setup_test` only when the person says yes.
+                """
+        }
+        if events.allSatisfy(\.isAboutProject) {
+            return """
+                \(marker) Percolator is telling you about a project you asked the person for. This is information from the daemon, not a message from the person.
+                \(events.map { "- \($0.line)" }.joined(separator: "\n"))
+                Refer to a project by its id. Carry on with your task.
                 """
         }
         return """

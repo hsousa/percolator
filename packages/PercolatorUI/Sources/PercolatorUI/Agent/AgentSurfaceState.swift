@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PercolatorClient
 import PercolatorProtocol
 
 /// An agent surface's per-agent view state (ADR 0016): what is in flight or must come back when the surface shows the
@@ -34,6 +35,22 @@ public final class AgentSurfaceState {
     @ObservationIgnored let toast = ActionToastModel()
     /// Where the transcript was left: position, pin, expanded rows (#795).
     @ObservationIgnored let transcript = TranscriptMemory()
+
+    /// The cards of the projects asked for (#1732), by request: what the person changed on them.
+    @ObservationIgnored private var projectRequests: [String: ProjectRequestModel] = [:]
+    /// The location picker over the chat, opened from one of them.
+    var locationPicker: LocationPickerModel?
+
+    /// The card's model for `pending`, made once; the ones of requests that are gone from `all` go.
+    func projectRequest(_ pending: PendingProjectRequest, in all: AgentProjectRequests) -> ProjectRequestModel? {
+        if projectRequests.keys.contains(where: { id in !all.pending.contains { $0.id == id } }) {
+            projectRequests = projectRequests.filter { kept in all.pending.contains { $0.id == kept.key } }
+        }
+        if let known = projectRequests[pending.id] { return known }
+        let model = all.makeModel?(pending)
+        projectRequests[pending.id] = model
+        return model
+    }
 
     public convenience init() { self.init(composer: ComposerModel()) }
 

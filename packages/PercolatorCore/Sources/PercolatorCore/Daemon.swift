@@ -458,7 +458,7 @@ public final class Daemon: Sendable {
         let mergeQueue = await Self.makeMergeQueue(
             manager: manager, database: database, paths: paths, registry: registry, slots: slots, keepAwake: keepAwake, notifier: notifier, panels: panels)
         await agents.setLanding { [weak mergeQueue] in await mergeQueue?.landing(of: $0) }
-        let (cloner, creator) = Self.makeProjectMakers(registry: registry, testConfig: cloneGitConfig, base: base, manager: manager, store: store, keepAwake: keepAwake)
+        let (cloner, creator) = await Self.makeProjectMakers(registry: registry, testConfig: cloneGitConfig, base: base, manager: manager, store: store, keepAwake: keepAwake)
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews, fullDiskAccess: fullDiskAccess,
@@ -1093,6 +1093,8 @@ public final class Daemon: Sendable {
             await manager.reconcileWorktreePools()
             // Before the refresh: an edit of a project's config file from here on reaches its settings.
             await manager.startConfigWatcher()
+            // Before serving, while every one being added is a previous daemon's (#1732).
+            await manager.settleProjectRequests()
             // Before serving: an older daemon's `Project.tint`/`agentDefaults` move to the User layer (#248).
             await manager.migrateLegacySettings()
             // Before serving: an approval from before #1271 (Claude files inside the shared hash) carried over.
@@ -1185,6 +1187,7 @@ public final class Daemon: Sendable {
                 continuations.withLock {
                     $0 = Task {
                         await manager.continueInterruptedTurns()
+                        await manager.deliverAllChildEvents()
                         // After them: a session told of returned work is not in a turn about to go on.
                         await mergeQueue.start()
                         await manager.followIdentities()

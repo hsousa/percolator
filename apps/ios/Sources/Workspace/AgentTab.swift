@@ -129,6 +129,7 @@ struct AgentTab: View {
                 MergeQueueSceneActions(store: store, scene: $0)
                     .surface(of: sessionID, offersArchive: !inputs.isArchived && !inputs.isProjectWorkspace)
             } ?? AgentMergeQueue(),
+            projectRequests: AgentProjectRequests(store: store, sessionID: sessionID, hostName: hostName, isLocal: false),
             hostName: hostName,
             onFixModel: { action in
                 guard let current = store.session(sessionID), let agent = current.agents.first(where: { $0.id == agentID }),

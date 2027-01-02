@@ -31,7 +31,7 @@ import Testing
         let file = f.temp.url.appending(path: "gitconfig")
         try config.replacing("$TEMP", with: f.temp.url.canonicalized.path).write(to: file, atomically: true, encoding: .utf8)
         let base: @Sendable () async -> [String: String] = { ["PATH": "/usr/bin:/bin", "HOME": f.temp.url.path] }
-        let (cloner, creator) = Daemon.makeProjectMakers(
+        let (cloner, creator) = await Daemon.makeProjectMakers(
             registry: f.registry, testConfig: file, base: base, manager: f.manager, store: f.store, keepAwake: nil)
         return Rig(f: f, creator: creator, cloner: cloner)
     }

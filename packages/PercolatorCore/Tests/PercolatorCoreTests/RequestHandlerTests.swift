@@ -501,7 +501,7 @@ import PercolatorProtocol
         try "[url \"file://\(f.repo.path)\"]\n\tinsteadOf = https://git.test/acme/widgets\n".write(to: config, atomically: true, encoding: .utf8)
         let cloner = ProjectCloner(
             options: .daemon(registry: f.registry, testConfig: config), environment: { ["PATH": "/usr/bin:/bin"] },
-            addProject: { try await f.manager.addProject(path: $0, space: $1) }, publish: { await f.store.setProjectClones($0) })
+            addProject: { try await f.manager.addProject(path: $0, space: $1, named: $2) }, publish: { await f.store.setProjectClones($0) })
         let handler = RequestHandler(
             manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test, cloner: cloner)
         let events = f.hub.subscribe()

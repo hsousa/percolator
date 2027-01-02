@@ -118,6 +118,19 @@ enum RemoteNames {
     }
 
     /// #1726: shown while it clones, and why it failed. Try Again reads the address again (`CloneSource`).
+    /// What the person approves (#1732): nothing hidden in it, nothing cut.
+    static func clean(_ request: ProjectRequest) -> ProjectRequest {
+        var request = request
+        request.path = request.path.map(plain)
+        request.url = request.url.map(plain)
+        request.name = request.name.map(plain)
+        request.parent = request.parent.map(plain)
+        request.reason = plain(request.reason)
+        let message = request.failure?.message.map(plain)
+        request.failure?.message = message
+        return request
+    }
+
     static func clean(_ clone: ProjectClone) -> ProjectClone {
         var clone = clone
         clone.url = plain(clone.url)
@@ -254,6 +267,7 @@ enum RemoteNames {
         session.browserTabs = session.browserTabs?.map(clean)
         // #1419: a panel tab's title and badge come from a remote panel program.
         session.panelTabs = session.panelTabs?.map(clean)
+        session.projectRequests = session.projectRequests?.map(clean)
         session.agents = session.agents.map(clean)
         session.closedAgents = session.closedAgents?.map(clean)
         return session

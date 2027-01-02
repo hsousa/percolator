@@ -25,7 +25,7 @@ public struct AddProjectView: View {
     public var body: some View {
         VStack(spacing: 0) {
             // The Mac's are in the palette's header.
-            if geometry.choiceStyle == .segmented, draft.tabs.count > 1 {
+            if geometry.choiceStyle == .fullWidth, draft.tabs.count > 1 {
                 AddProjectTabs(draft: draft)
                     .padding(.horizontal, Spacing.l)
                     .padding(.vertical, Spacing.s)

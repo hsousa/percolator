@@ -103,7 +103,7 @@ How-it-works and id lists for shared UI. Invariants: `packages/PercolatorUI/AGEN
 ## Palette renderer (#1081)
 
 - `Palette/View/` draws the result list, rows and forms for both apps; the Mac `PaletteView` adds field, breadcrumb, host chip, footer and the ⌘K menu (`PaletteActionMenu`), keys through `PalettePanel`.
-- `PaletteGeometry.mac` = the Mac panel's numbers (rows size to text, 6 pt selection, flat sections, choice = a button per option, each with its id). `.touch`: 44 pt rows, grouped section cards with dividers, choice = segmented `Picker` (one id `palette-form-choice-<field>`), trailing chevron on rows whose first action pushes a page or enters a scope (`showsChevron(for:)`).
+- `PaletteGeometry.mac` = the Mac panel's numbers (rows size to text, 6 pt selection, flat sections, choice = segmented `Picker` as wide as its options; its segments have no id, UI tests find them as `radioButtons[<title>]`). `.touch`: 44 pt rows, grouped section cards with dividers, choice = the same `Picker` at full width (both: id `palette-form-choice-<field>`), trailing chevron on rows whose first action pushes a page or enters a scope (`showsChevron(for:)`).
 
 ## Files preview tab (`Files/Preview/`, #476)
 

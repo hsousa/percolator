@@ -1,0 +1,1 @@
+FIXED: Fork Session on the Mac shows which workspace option is selected. (#1737)

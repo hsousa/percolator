@@ -102,33 +102,21 @@ public struct PaletteFormView: View {
         }
     }
 
-    @ViewBuilder
+    /// Segmented on both hosts: the Mac draws no tint on a `ControlGroup`'s buttons (#1737). On the Mac the segments have no
+    /// id of their own, only their titles.
     private func choice(_ fieldID: String, options: [PaletteFormField.Option]) -> some View {
-        switch geometry.choiceStyle {
-        case .buttons:
-            // A button per option (each keeps its own id, which a segmented `Picker` doesn't on the Mac).
-            ControlGroup {
-                ForEach(options) { option in
-                    let selected = model.formValues[fieldID] == option.id
-                    Button { model.formValues[fieldID] = option.id } label: { Text(option.title) }
-                        .tint(selected ? .accentColor : nil)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        .accessibilityIdentifier("palette-form-choice-\(fieldID)-\(option.id)")
-                }
+        let compact = geometry.choiceStyle == .compact
+        return Picker(selection: binding(fieldID)) {
+            ForEach(options) { option in
+                Text(option.title).tag(option.id)
             }
-            .fixedSize()
-        case .segmented:
-            Picker(selection: binding(fieldID)) {
-                ForEach(options) { option in
-                    Text(option.title).tag(option.id)
-                }
-            } label: {
-                EmptyView()
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .accessibilityIdentifier("palette-form-choice-\(fieldID)")
+        } label: {
+            EmptyView()
         }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize(horizontal: compact, vertical: compact)
+        .accessibilityIdentifier("palette-form-choice-\(fieldID)")
     }
 
     private func binding(_ id: String) -> Binding<String> {

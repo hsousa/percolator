@@ -50,6 +50,35 @@ import Testing
         window.contentView = nil
     }
 
+    /// #1737: the Mac drew every option alike. The control itself must hold the selection, and follow it.
+    @Test func aMacChoiceShowsWhichOptionIsSelected() async throws {
+        let form = PaletteForm(
+            fields: [PaletteFormField(id: "where", label: "Workspace", initial: "a",
+                                      kind: .choice([.init(id: "a", title: "Same"), .init(id: "b", title: "New worktree")]))],
+            submitTitle: "Fork"
+        ) { _ in nil }
+        let model = PaletteModel(plugins: [], context: PaletteContext(windowHost: .local, hosts: []),
+                                 page: PalettePage(id: "f", title: "Fork", content: .form(form)))
+        let hosting = NSHostingView(rootView: PaletteFormView(model: model, form: form).environment(\.paletteGeometry, .mac))
+        let window = TestWindow(width: 500, height: 300)
+        window.contentView = hosting
+        defer { window.contentView = nil }
+        hosting.layoutSubtreeIfNeeded()
+        func segments(in view: NSView) -> NSSegmentedControl? {
+            (view as? NSSegmentedControl) ?? view.subviews.lazy.compactMap { segments(in: $0) }.first
+        }
+        func selected() -> String? {
+            guard let control = segments(in: hosting), control.selectedSegment >= 0 else { return nil }
+            return control.label(forSegment: control.selectedSegment)
+        }
+        #expect(selected() == "Same")
+        model.formValues["where"] = "b"
+        #expect(await waitFor { selected() == "New worktree" })
+        let control = try #require(segments(in: hosting))
+        #expect(control.trackingMode == .selectOne)
+        #expect(control.frame.width < 400, "as wide as its options, not the form")
+    }
+
     /// #1486: a form taller than the palette scrolls its fields; the submit button stays inside.
     @Test func aLongFormFitsTheHeightItGets() async {
         let fields = (0..<6).map { PaletteFormField(id: "f\($0)", label: "F\($0)", initial: String(repeating: "x\n", count: 8), kind: .textarea) }

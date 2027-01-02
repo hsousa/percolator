@@ -287,7 +287,7 @@ public struct AddProjectTabs: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .fixedSize(horizontal: geometry.choiceStyle == .buttons, vertical: true)
+            .fixedSize(horizontal: geometry.choiceStyle == .compact, vertical: true)
             .accessibilityIdentifier("palette-add-project-tabs")
         }
     }

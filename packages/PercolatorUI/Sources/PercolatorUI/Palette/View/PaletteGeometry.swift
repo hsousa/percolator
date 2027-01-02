@@ -1,14 +1,14 @@
 import SwiftUI
 
 /// The palette's sizes for one kind of host (#1081, the `SidebarGeometry` pattern): `mac` (the default, the Mac panel's
-/// compact rows) or `touch` (iOS: 44 pt rows in grouped sections, segmented choices, a chevron on rows that open a page).
+/// compact rows) or `touch` (iOS: 44 pt rows in grouped sections, full-width choices, a chevron on rows that open a page).
 /// A host sets it with `.environment(\.paletteGeometry, …)`; the shared palette views read only this.
 public struct PaletteGeometry: Equatable, Sendable {
-    /// How a form's choice field draws its options.
+    /// How wide a segmented choice is (a form's choice field, Add Project's tabs).
     public enum ChoiceStyle: Equatable, Sendable {
-        /// A button per option, each with its own id (a segmented `Picker` exposes none on the Mac).
-        case buttons
-        case segmented
+        /// As wide as its options.
+        case compact
+        case fullWidth
     }
 
     /// 0 = the row's own height.
@@ -39,14 +39,14 @@ public struct PaletteGeometry: Equatable, Sendable {
         rowMinHeight: 0, rowHorizontalPadding: Spacing.l, rowVerticalPadding: Spacing.s, symbolWidth: 18,
         selectionCornerRadius: 6, listPadding: Spacing.xs, sectionHeaderHorizontalPadding: Spacing.l,
         sectionHeaderTopPadding: Spacing.m, groupsSections: false, sectionCornerRadius: 0, sectionHorizontalInset: 0,
-        formPadding: Spacing.xl, choiceStyle: .buttons, showsPushChevron: false, rowActionsMenu: false, chipMinSize: 0
+        formPadding: Spacing.xl, choiceStyle: .compact, showsPushChevron: false, rowActionsMenu: false, chipMinSize: 0
     )
 
     public static let touch = PaletteGeometry(
         rowMinHeight: 44, rowHorizontalPadding: 16, rowVerticalPadding: Spacing.m, symbolWidth: 24,
         selectionCornerRadius: 10, listPadding: 0, sectionHeaderHorizontalPadding: 32,
         sectionHeaderTopPadding: Spacing.xl, groupsSections: true, sectionCornerRadius: 12, sectionHorizontalInset: 16,
-        formPadding: 16, choiceStyle: .segmented, showsPushChevron: true, rowActionsMenu: true, chipMinSize: 44
+        formPadding: 16, choiceStyle: .fullWidth, showsPushChevron: true, rowActionsMenu: true, chipMinSize: 44
     )
 
     /// Whether `item`'s row draws a chevron: its first action (↵, the tap) pushes a page or enters a scope.

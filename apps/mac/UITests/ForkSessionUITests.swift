@@ -20,6 +20,15 @@ final class ForkSessionUITests: PercolatorUITestCase {
         app.scrollViews["transcript"].firstMatch.staticTexts.matching(NSPredicate(format: "value CONTAINS %@", text))
     }
 
+    /// A Workspace option, by its title: a segmented `Picker`'s segments have no id on the Mac (#1737).
+    private func workspace(_ title: String) -> XCUIElement {
+        app.radioButtons[title].firstMatch
+    }
+
+    private func isPicked(_ option: XCUIElement) -> Bool {
+        option.isSelected || option.value as? Int == 1
+    }
+
     /// Seeds `demo`, sends one prompt to its home agent (the resume fake writes Claude's transcript under the test's own
     /// config dir, so the daemon can fork it), then opens the fork step from the reply's Fork.
     /// Returns how many text elements show the reply in the source transcript, so the fork can be held to the same count.
@@ -50,7 +59,9 @@ final class ForkSessionUITests: PercolatorUITestCase {
         let sourceCount = try await openForkStep()
         XCTAssertGreaterThan(sourceCount, 0)
         XCTAssertEqual(element("palette-form-field-name").value as? String, "demo fork")
-        element("palette-form-choice-workspace-same").click()
+        XCTAssertTrue(isPicked(workspace("Same workspace")), "the form doesn't show where the fork goes")
+        XCTAssertFalse(isPicked(workspace("New worktree")))
+        workspace("Same workspace").click()
         element("palette-form-submit").click()
 
         XCTAssertTrue(element("palette-form-field-name").waitForNonExistence(timeout: 20), "the palette stayed: \(element("palette-form-error").label)")
@@ -86,9 +97,11 @@ final class ForkSessionUITests: PercolatorUITestCase {
 
     func testForkingIntoANewWorktreeCreatesItsBranch() async throws {
         let sourceCount = try await openForkStep()
-        element("palette-form-choice-workspace-newWorktree").click()
+        workspace("New worktree").click()
         let branch = element("palette-form-field-branch")
         XCTAssertTrue(branch.waitForExistence(timeout: 10))
+        XCTAssertTrue(isPicked(workspace("New worktree")), "New worktree isn't shown as picked")
+        XCTAssertFalse(isPicked(workspace("Same workspace")))
         branch.click()
         branch.typeText("forked-branch")
         element("palette-form-submit").click()
@@ -108,7 +121,7 @@ final class ForkSessionUITests: PercolatorUITestCase {
 
     func testAnExistingBranchShowsInlineAndKeepsTheStep() async throws {
         try await openForkStep(seedBranches: ["taken"])
-        element("palette-form-choice-workspace-newWorktree").click()
+        workspace("New worktree").click()
         let branch = element("palette-form-field-branch")
         XCTAssertTrue(branch.waitForExistence(timeout: 10))
         branch.click()

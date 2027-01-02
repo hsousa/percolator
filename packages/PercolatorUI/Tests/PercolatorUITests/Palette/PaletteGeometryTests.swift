@@ -15,7 +15,7 @@ import Testing
         #expect(mac.listPadding == Spacing.xs)
         #expect(mac.formPadding == Spacing.xl)
         #expect(!mac.groupsSections)
-        #expect(mac.choiceStyle == .buttons, "each option keeps its own id")
+        #expect(mac.choiceStyle == .compact)
         #expect(!mac.showsPushChevron)
         #expect(!mac.rowActionsMenu, "the Mac lists actions with ⌘K")
     }
@@ -25,7 +25,7 @@ import Testing
         #expect(touch.rowMinHeight >= 44, "a touch target")
         #expect(touch.groupsSections)
         #expect(touch.sectionCornerRadius > 0)
-        #expect(touch.choiceStyle == .segmented)
+        #expect(touch.choiceStyle == .fullWidth)
         #expect(touch.showsPushChevron)
         #expect(touch.symbolWidth > PaletteGeometry.mac.symbolWidth)
         #expect(touch.rowActionsMenu, "long-press lists every action (#1082)")

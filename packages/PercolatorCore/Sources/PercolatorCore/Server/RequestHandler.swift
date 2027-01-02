@@ -217,7 +217,7 @@ public struct RequestHandler: RequestHandling {
             case .hello(let hello):
                 return await welcome(hello)
             case .projectAdd, .projectTrust, .projectSetTrust, .projectTrustFile, .projectBranches, .projectRename, .projectRemove,
-                .projectOpenWorkspace, .projectSetUp, .projectDismissSetup,
+                .projectOpenWorkspace, .projectResetName, .projectSetUp, .projectDismissSetup,
                 .projectUpdateSetting, .projectSetPanelSetting, .projectSetDefaultAccount, .projectSetDefault:
                 return try await handleProject(request)
             case .sidebarApply(let params): return .sidebarLayout(try await manager.applySidebar(params))
@@ -947,6 +947,8 @@ public struct RequestHandler: RequestHandling {
             return .branches(try await manager.projectBranches(params))
         case .projectRename(let params):
             return .project(try await manager.renameProject(params))
+        case .projectResetName(let target):
+            return .project(try await manager.resetProjectName(target))
         case .projectOpenWorkspace(let target):
             return .session(try await manager.openProjectWorkspace(target.projectID))
         case .projectSetUp(let target):

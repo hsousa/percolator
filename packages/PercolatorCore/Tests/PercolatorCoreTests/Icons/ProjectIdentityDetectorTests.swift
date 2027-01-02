@@ -271,4 +271,128 @@ import Testing
         try f.write("logo.png", data: IconFixture.png())
         #expect(ProjectIdentityDetector().detect(root: f.root).icon?.path == "A/AppIcon.appiconset/a.png")
     }
+
+    // MARK: Following (#1729)
+
+    /// One more file in the repo doesn't take over from the icon in use; a better kind or the file going does.
+    @Test func theIconInUseStaysAmongEquals() throws {
+        let f = try IconFixture(name: "my-app")
+        defer { f.remove() }
+        func icon(_ current: DetectedIcon?) -> DetectedIcon? { ProjectIdentityDetector().detect(root: f.root, keeping: ProjectDetection(icon: current)).icon }
+        let logo = try f.write("logo.png", data: IconFixture.png())
+        let used = try #require(icon(nil))
+        try f.write("add-icon.png", data: IconFixture.png())
+        #expect(icon(nil)?.path == "add-icon.png")
+        #expect(icon(used) == used)
+        try FileManager.default.removeItem(at: logo)
+        #expect(icon(used)?.path == "add-icon.png")
+        try f.write("public/favicon.png", data: IconFixture.png())
+        #expect(icon(DetectedIcon(path: "add-icon.png", kind: .file)) == DetectedIcon(path: "public/favicon.png", kind: .web))
+    }
+
+    /// Of an asset catalog the set in use stays, with the image it names now; a development build's gives way.
+    @Test func theAppIconSetInUseStays() throws {
+        let f = try IconFixture(name: "my-app")
+        defer { f.remove() }
+        func icon(_ current: String) -> String? {
+            ProjectIdentityDetector().detect(root: f.root, keeping: ProjectDetection(icon: DetectedIcon(path: current, kind: .xcodeAppIcon))).icon?.path
+        }
+        func set(_ name: String, image: String) throws {
+            try f.write("\(name).appiconset/Contents.json", text: #"{"images":[{"filename":"\#(image)","size":"1024x1024"}]}"#)
+            try f.write("\(name).appiconset/\(image)", data: IconFixture.png())
+        }
+        try set("AppIcon", image: "a.png")
+        try set("AppIcon-Blue", image: "b.png")
+        try set("AppIcon-Beta", image: "c.png")
+        #expect(icon("AppIcon.appiconset/a.png") == "AppIcon.appiconset/a.png")
+        #expect(icon("AppIcon-Beta.appiconset/c.png") == "AppIcon-Blue.appiconset/b.png")
+        try set("AppIcon", image: "new.png")
+        #expect(icon("AppIcon.appiconset/a.png") == "AppIcon.appiconset/new.png")
+    }
+
+    /// A submodule is the project's; a linked worktree is a branch's.
+    @Test func linkedWorktreesAreSkipped() throws {
+        let f = try IconFixture(name: "my-app")
+        defer { f.remove() }
+        try f.write("sub/package.json", text: #"{"productName": "Sub"}"#)
+        try f.write("sub/.git", text: "gitdir: /x/my-app/.git/worktrees/sub\n")
+        try f.write("sub/public/favicon.png", data: IconFixture.png())
+        #expect(ProjectIdentityDetector().detect(root: f.root) == ProjectDetection(name: DetectedName(value: "My App")))
+        for directory in ["../.git/modules/sub", "../.git/modules/worktrees/sub", "/x/.git/worktrees/wt/modules/sub"] {
+            try f.write("sub/.git", text: "gitdir: \(directory)\n")
+            let found = ProjectIdentityDetector().detect(root: f.root)
+            #expect(found.name?.value == "Sub", "\(directory)")
+            #expect(found.icon?.path == "sub/public/favicon.png", "\(directory)")
+        }
+    }
+
+    /// An icon the search leaves out by now isn't kept, nor is a bundle that no longer renders.
+    @Test func anIconThatNoLongerQualifiesGoes() throws {
+        let f = try IconFixture(name: "my-app")
+        defer { f.remove() }
+        func icon(_ path: String, _ kind: IconCandidateKind) -> String? {
+            ProjectIdentityDetector().detect(root: f.root, keeping: ProjectDetection(icon: DetectedIcon(path: path, kind: kind))).icon?.path
+        }
+        try f.write("my-icon.png", data: IconFixture.png())
+        try f.write("wt/assets/logo.png", data: IconFixture.png())
+        #expect(icon("wt/assets/logo.png", .file) == "wt/assets/logo.png")
+        try f.write("wt/.git", text: "gitdir: /x/.git/worktrees/wt\n")
+        #expect(icon("wt/assets/logo.png", .file) == "my-icon.png")
+        let layers = IconComposerRendererTests.layers(#"{ "image-name" : "a.png" }"#)
+        try f.writeBundle("A.icon", json: layers, assets: ["a.png": IconFixture.png()])
+        try f.writeBundle("B.icon", json: layers, assets: ["a.png": IconFixture.png()])
+        #expect(icon("B.icon", .iconComposer) == "B.icon")
+        try f.write("B.icon/icon.json", text: "{")
+        #expect(icon("B.icon", .iconComposer) == "A.icon")
+    }
+
+    /// A file being edited or holding conflict markers doesn't take the name away; one without a name does.
+    @Test func aBrokenSourceKeepsTheName() throws {
+        let f = try IconFixture(name: "my-app")
+        defer { f.remove() }
+        func keeps(_ name: DetectedName) -> Bool { ProjectIdentityDetector().detect(root: f.root, keeping: ProjectDetection(name: name)).name == name }
+        let package = DetectedName(value: "Goose Alarm", file: "package.json", key: "productName")
+        try f.write("package.json", text: #"{"productName": "Goose Alarm""#)
+        #expect(keeps(package))
+        #expect(!keeps(DetectedName(value: "Mine")), "a folder's name has no file to be broken")
+        try f.write("package.json", text: "{}")
+        #expect(!keeps(package))
+        try FileManager.default.removeItem(at: f.root.appending(path: "package.json"))
+        #expect(!keeps(package))
+
+        let project = DetectedName(value: "Goose Alarm", file: "App.xcodeproj", key: Self.displayName)
+        let plist = DetectedName(value: "Goose Alarm", file: "App/Info.plist", key: "CFBundleDisplayName")
+        try f.write("App.xcodeproj/project.pbxproj", text: "{\n<<<<<<< HEAD\n")
+        #expect(keeps(project) && keeps(plist))
+        try f.write("App.xcodeproj/project.pbxproj", text: pbxproj([("App", "application", "")]))
+        #expect(!keeps(project) && !keeps(plist))
+        try f.write("App/Info.plist", text: "<plist>\n<<<<<<< HEAD\n")
+        #expect(keeps(plist))
+        try f.write("App.xcodeproj/project.xcproj", text: "{")
+        #expect(keeps(project))
+    }
+
+    /// A submodule's or linked worktree's `.git` is a file.
+    @Test func aStoppedMergeIsSeenInTheRealGitDirectory() throws {
+        let f = try IconFixture(name: "my-app")
+        defer { f.remove() }
+        try f.write(".git", text: "gitdir: ../real\n")
+        #expect(!ProjectIdentityDetector.isMidGitOperation(f.root))
+        try f.write("../real/MERGE_HEAD", text: "")
+        #expect(ProjectIdentityDetector.isMidGitOperation(f.root))
+    }
+
+    @Test(arguments: [
+        ("package.json", true), ("apps/mac/package.json", true), ("App.xcodeproj/project.pbxproj", true), ("App.xcodeproj", true),
+        ("Config/App.xcconfig", true), ("App/Info.plist", true), ("index.html", true), ("public/favicon.svg", true), ("docs/logo.png", true),
+        ("my-app.png", true), ("brand.svg", true), ("public/img/brand.jpg", true), ("A.xcassets/AppIcon.appiconset/64.png", true), ("A.xcassets/AppIcon.appiconset/Contents.json", true),
+        ("A.icon/icon.json", true), ("A.icon", true), ("res/mipmap-xhdpi/x.png", true), (".git/logs/HEAD", true), (".git/HEAD", true),
+        ("README.md", false), ("Sources/App.swift", false), ("shots/one.png", false), ("data/Contents.json", false),
+        ("node_modules/a/package.json", false), (".build/x/Info.plist", false), (".claude/worktrees/a/package.json", false),
+        (".git/worktrees/a/logs/HEAD", false), (".git/index", false), ("", false)
+    ])
+    func sources(path: String, counts: Bool) {
+        #expect(ProjectIdentityDetector.isSource("/x/my-app/\(path)", root: "/x/my-app") == counts)
+        #expect(!ProjectIdentityDetector.isSource("/x/my-app-two/\(path)", root: "/x/my-app"))
+    }
 }

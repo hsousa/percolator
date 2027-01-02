@@ -2,7 +2,7 @@ import Foundation
 
 extension CodingUserInfoKey {
     /// `true` makes `Project.encode` write its persistence-only fields: the legacy `tint`/`agentDefaults` (#248),
-    /// `trustedLocalHash` (#517), `trustedClaudeFiles` (#1271), `trustedPanels` (#1417) and `detected` (#902). Never set on the wire.
+    /// `trustedLocalHash` (#517), `trustedClaudeFiles` (#1271) and `trustedPanels` (#1417). Never set on the wire.
     public static let persistsLegacyProjectSettings = CodingUserInfoKey(rawValue: "persistsLegacyProjectSettings")!
 }
 
@@ -62,8 +62,8 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     /// The project's workspace (ADR 0067): the `.root` session behind the project's page, not one of its listed sessions.
     /// Set only by the daemon; nil until first opened. Malformed decodes nil. Added in 249 (#1634).
     public var workspaceSessionID: SessionID?
-    /// The name and icon read from the project's files (#902), and which of them are in use. Nil = not looked for yet.
-    /// Persistence only, like `trustedLocalHash`; malformed reads nil.
+    /// The name and icon read from the project's files (#902), and whether the name is in use. Set only by the daemon. Nil = not
+    /// looked for yet; malformed reads nil. On the wire since 274 (#1729).
     public var detected: ProjectDetection?
     /// Setting the project up with an agent (#1383); nil = never offered nor dismissed. Set only by the daemon. Malformed decodes
     /// nil. Added in 272.
@@ -147,7 +147,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     }
 
     /// Omits the legacy `tint`/`agentDefaults` (never on the wire since 44, #248), `trustedLocalHash` (#517) and
-    /// `trustedClaudeFiles` (#1271), `trustedPanels` (#1417) and `detected` (#902) unless the
+    /// `trustedClaudeFiles` (#1271) and `trustedPanels` (#1417) unless the
     /// encoder's userInfo sets `persistsLegacyProjectSettings` (the daemon's project row writer).
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
@@ -157,7 +157,6 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
             try container.encodeIfPresent(trustedLocalHash, forKey: .trustedLocalHash)
             try container.encodeIfPresent(trustedClaudeFiles, forKey: .trustedClaudeFiles)
             try container.encodeIfPresent(trustedPanels, forKey: .trustedPanels)
-            try container.encodeIfPresent(detected, forKey: .detected)
         }
         try container.encode(id, forKey: .id)
         try container.encode(name, forKey: .name)
@@ -174,6 +173,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         try container.encodeIfPresent(planApproval, forKey: .planApproval)
         try container.encodeIfPresent(uiTestsScreen, forKey: .uiTestsScreen)
         try container.encodeIfPresent(workspaceSessionID, forKey: .workspaceSessionID)
+        try container.encodeIfPresent(detected, forKey: .detected)
         try container.encodeIfPresent(setup, forKey: .setup)
         if encoder.userInfo[.persistsLegacyProjectSettings] as? Bool != true {
             try container.encodeIfPresent(worktreePool, forKey: .worktreePool)
@@ -190,17 +190,23 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// What the daemon read from a project's files (#902). Persisted in the project row, never on the wire.
+/// What the daemon read from a project's files (#902).
 public struct ProjectDetection: Codable, Hashable, Sendable {
     /// The project's name, while it is the detected one: nil once the person named the project.
     public var name: DetectedName?
-    /// The icon shown while neither the person nor the repo's shared settings set one; nil when none was found, or when an
-    /// older project already had its own.
+    /// The icon found, shown while neither the person nor the repo's shared settings set one; nil when there is none.
     public var icon: DetectedIcon?
 
     public init(name: DetectedName? = nil, icon: DetectedIcon? = nil) {
         self.name = name
         self.icon = icon
+    }
+
+    /// A malformed icon reads nil: the name still says whose it is.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decodeIfPresent(DetectedName.self, forKey: .name)
+        icon = (try? container.decodeIfPresent(DetectedIcon.self, forKey: .icon)) ?? nil
     }
 }
 

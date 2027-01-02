@@ -124,6 +124,37 @@ import Testing
         #expect(clock.sleeperCount == 0)
     }
 
+    /// What a project's name and icon are read from has its own stream and a longer quiet window (#1729).
+    @Test(.timeLimit(.minutes(1)))
+    func identityChangesAreReportedOnTheirOwn() async throws {
+        let fake = FakeWatching(), clock = ManualClock()
+        let (calls, continuation) = AsyncStream.makeStream(of: ProjectID.self)
+        let icons = IconWatchPaths()
+        let watcher = ProjectConfigWatcher(
+            watching: fake, clock: clock, iconPaths: icons, identityDebounce: .seconds(5), onIdentityChange: { continuation.yield($0) }
+        ) { _ in Issue.record("no config file changed") }
+        // Git or not.
+        let project = Self.project(at: "/tmp/ptr-identity", git: false)
+        let root = URL(fileURLWithPath: project.path).canonicalized.path
+        await watcher.watch(project)
+        #expect(fake.started == 2)
+        #expect(fake.fire(path: root + "/README.md") == 0)
+        #expect(fake.fire(path: root + "/package.json") == 1)
+        await clock.waitForSleepers(1)
+        clock.advance(by: .milliseconds(4999))
+        #expect(clock.sleeperCount == 1)
+        clock.advance(by: .milliseconds(1))
+        var iterator = calls.makeAsyncIterator()
+        #expect(await iterator.next() == project.id)
+        // The icon in use counts whatever its name.
+        icons.set(project.id, path: "art/x.png", root: URL(fileURLWithPath: root))
+        #expect(fake.fire(path: root + "/art/x.png") == 1)
+        await clock.waitForSleepers(1)
+        await watcher.unwatch(project.id)
+        #expect(fake.stopped == 2)
+        #expect(clock.sleeperCount == 0)
+    }
+
     @Test func eachProjectIsWatchedOnce() async {
         let fake = FakeWatching()
         let watcher = ProjectConfigWatcher(watching: fake) { _ in }
@@ -153,6 +184,17 @@ import Testing
         let watcher = ProjectConfigWatcher(watching: RefusingWatching()) { _ in }
         await watcher.watch(Self.project())
         #expect(await watcher.watchedProjects.isEmpty)
+    }
+
+    /// The config files stay watched when only the name and icon's stream can't start.
+    @Test func aRefusedIdentityWatchLeavesTheConfigWatch() async {
+        let fake = FakeWatching()
+        let watcher = ProjectConfigWatcher(watching: RefusingWatching(after: fake), onIdentityChange: { _ in }) { _ in }
+        let project = Self.project()
+        await watcher.watch(project)
+        #expect(await watcher.watchedProjects == [project.id])
+        await watcher.unwatch(project.id)
+        #expect(fake.stopped == 1)
     }
 
     // MARK: Real FSEvents
@@ -264,7 +306,7 @@ import Testing
         _ = try await f.update(project, .icon, user: .set(.icon(.image("logo.png"))))
         try Data(repeating: 0x42, count: 10).write(to: logo)
         // Another image under the root isn't watched.
-        #expect(fake.fire(path: f.repo.canonicalized.appending(path: "other.png").path) == 0)
+        #expect(fake.fire(path: f.repo.canonicalized.appending(path: "shots/other.png").path) == 0)
         #expect(await Self.report("logo.png", f, fake))
         #expect(await waitFor {
             guard case .image(_, let token)? = await f.store.project(project.id)?.settings?.resolvedIcon else { return false }
@@ -351,9 +393,10 @@ import Testing
         let first = try await f.manager.addProject(path: f.repo.path)
         let again = try await f.manager.addProject(path: f.repo.path)
         #expect(again.id == first.id)
-        #expect(fake.started - fake.stopped == 1)
+        // Its config files, and what its name and icon are read from.
+        #expect(fake.started - fake.stopped == 2)
         await #expect(throws: ProtocolError.self) { try await f.manager.addProject(path: "/definitely/not/here") }
-        #expect(fake.started - fake.stopped == 1)
+        #expect(fake.started - fake.stopped == 2)
         #expect(await f.manager.configWatcher?.watchedProjects == [first.id])
         await f.manager.stopConfigWatcher()
         #expect(fake.started == fake.stopped)
@@ -369,7 +412,7 @@ import Testing
         defer { chmod(projects.path, 0o700) }
 
         await #expect(throws: (any Error).self) { try await f.manager.addProject(path: f.repo.path) }
-        #expect(fake.started == 1)
+        #expect(fake.started == 2)
         #expect(fake.started - fake.stopped == 0)
         #expect(await f.manager.configWatcher?.watchedProjects.isEmpty == true)
         #expect(await f.manager.projectSettings.rememberedProjects.isEmpty)
@@ -396,13 +439,13 @@ import Testing
         let fake = FakeWatching()
         _ = try await f.manager.addProject(path: f.repo.path)
         await f.manager.startConfigWatcher(watching: fake)
-        #expect(fake.started == 1)
+        #expect(fake.started == 2)
         // A project added later is watched too.
         let second = try await GitFixture.makeRepository(in: f.temp.url, name: "second")
         _ = try await f.manager.addProject(path: second.path)
-        #expect(fake.started == 2)
+        #expect(fake.started == 4)
         await f.manager.stopConfigWatcher()
-        #expect(fake.stopped == 2)
+        #expect(fake.stopped == 4)
     }
 
     /// Polls `condition` until it holds (`waitFor`: bounded by the test's time limit).

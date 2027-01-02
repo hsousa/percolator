@@ -473,6 +473,7 @@ import PercolatorProtocol
             .diskReclaim(DiskReclaimParams(projectID: project, dryRun: true)),
             .linkPreview(LinkPreviewParams(url: "https://example.com")),
             .projectRename(ProjectRenameParams(projectID: project, name: "n")),
+            .projectResetName(ProjectTarget(projectID: project)),
             .projectRemove(ProjectRemoveParams(projectID: project, removeWorktrees: false, force: true)),
             .projectOpenWorkspace(ProjectTarget(projectID: project)),
             .projectSetUp(ProjectTarget(projectID: project)),
@@ -712,7 +713,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 254
+    static let kindCount = 255
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -1021,6 +1022,7 @@ import PercolatorProtocol
         case .panelChoices: 223
         case .simulatorSetSound: 224
         case .projectOpenWorkspace: 225
+        case .projectResetName: 254
         case .simulatorNotesList: 234
         case .simulatorNotesAdd: 235
         case .simulatorNotesEdit: 236

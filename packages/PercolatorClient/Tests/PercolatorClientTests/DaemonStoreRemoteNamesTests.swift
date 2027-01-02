@@ -50,6 +50,20 @@ import PercolatorProtocol
         store.sidebar.entries.compactMap { if case .group(let group) = $0 { group.name } else { nil } }
     }
 
+    /// #1729: a remote's paths are shown as where the name and icon come from.
+    @Test func aRemoteProjectsDetectedNameAndIconAreCleaned() async {
+        var project = Fixtures.project()
+        project.detected = ProjectDetection(
+            name: DetectedName(value: Self.hostile, file: "a/\n" + Self.hostile, key: Self.hostile), icon: DetectedIcon(path: String(repeating: "x", count: 2000), kind: .web))
+        for cleans in [true, false] {
+            let (store, _) = await connected(Fixtures.welcome(projects: [project]), cleans: cleans)
+            let shown = store.projects.first?.detected
+            #expect(shown == (cleans ? ProjectDetection(
+                name: DetectedName(value: "Evil", file: "a/ Evil", key: "Evil"), icon: DetectedIcon(path: String(repeating: "x", count: 512), kind: .web)) : project.detected))
+            await store.stop()
+        }
+    }
+
     /// #1268: an archive refusal names the children; a remote's names are cleaned before an alert shows them.
     @Test func aRemoteArchiveRefusalsChildNamesAreCleaned() async {
         let (welcome, _, session) = Self.hostileWelcome()

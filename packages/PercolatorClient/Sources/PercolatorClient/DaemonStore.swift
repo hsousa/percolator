@@ -1311,6 +1311,14 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         return project
     }
 
+    /// Gives up the name the person gave: the daemon reads the project's files again and follows them (`project.resetName`).
+    @discardableResult
+    public func resetProjectName(_ id: ProjectID) async throws -> Project {
+        guard case .project(let project) = try await send(.projectResetName(ProjectTarget(projectID: id))) else { throw ClientError.unexpectedResponse }
+        if projects.contains(where: { $0.id == project.id }) { upsert(project) }
+        return project
+    }
+
     /// Removes the project (`project.remove`): its work stops (`force`; else live work is refused `sessionBusy`), its
     /// state goes, `removeWorktrees` deletes the clean owned worktrees. The answer is applied at once (the
     /// `project.removed` event then changes nothing); a refusal throws and leaves the mirror alone.

@@ -1183,7 +1183,7 @@ public final class Daemon: Sendable {
                         await manager.continueInterruptedTurns()
                         // After them: a session told of returned work is not in a turn about to go on.
                         await mergeQueue.start()
-                        await manager.detectMissingIdentities()
+                        await manager.followIdentities()
                     }
                 }
             }

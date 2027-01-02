@@ -41,6 +41,7 @@ import Testing
         case .diskReclaim: "disk.reclaim"
         case .linkPreview: "link.preview"
         case .projectRename: "project.rename"
+        case .projectResetName: "project.resetName"
         case .projectOpenWorkspace: "project.openWorkspace"
         case .projectSetUp: "project.setUp"
         case .projectDismissSetup: "project.dismissSetup"
@@ -597,6 +598,7 @@ import Testing
             .diskReclaim(DiskReclaimParams(projectID: project.id, dryRun: true)),
             .linkPreview(LinkPreviewParams(url: "https://example.com")),
             .projectRename(ProjectRenameParams(projectID: project.id, name: "n")),
+            .projectResetName(ProjectTarget(projectID: project.id)),
             .projectRemove(ProjectRemoveParams(projectID: project.id, removeWorktrees: false, force: false)),
             .projectOpenWorkspace(ProjectTarget(projectID: project.id)),
             .projectSetUp(ProjectTarget(projectID: project.id)),
@@ -1284,6 +1286,7 @@ import Testing
         271: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         272: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         273: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        274: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1583,6 +1586,7 @@ extension WireSurfaceTests {
         271: [64, 96, 96],
         272: [64, 96, 96],
         273: [64, 96, 96],
+        274: [64, 96, 96],
     ]
 }
 

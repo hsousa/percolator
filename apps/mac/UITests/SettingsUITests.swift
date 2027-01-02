@@ -86,6 +86,29 @@ final class SettingsUITests: PercolatorUITestCase {
         XCTAssertEqual(stored.1, "demo")
     }
 
+    /// #1729: a name set by hand says so, goes back to the repo's, and then follows it.
+    func testTheNameGoesBackToAutomaticAndFollowsTheRepo() async throws {
+        let seed = try await daemon.seed(
+            projectName: "demo", sessions: ["main"], committedFiles: ["package.json": #"{"productName": "Goose Alarm"}"#])
+        launchApp()
+        openProjectSettings()
+        expectText("settings-project-source", contains: "Name: Set by you")
+        element("settings-project-edit").click()
+        let automatic = element("project-name-automatic")
+        XCTAssertTrue(automatic.waitForExistence(timeout: 10), "no way back to the automatic name")
+        automatic.click()
+        expectText("project-name-source", contains: "From productName in package.json")
+        waitUntilGone("project-name-automatic")
+        XCTAssertTrue(projectHeader("Goose Alarm").waitForExistence(timeout: 10))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "project-editor-source"
+        shot.lifetime = .keepAlways
+        add(shot)
+
+        try #"{"productName": "Goose Siren"}"#.write(to: seed.repo.appending(path: "package.json"), atomically: true, encoding: .utf8)
+        XCTAssertTrue(projectHeader("Goose Siren").waitForExistence(timeout: 30), "the new name wasn't followed")
+    }
+
     func testAnAgentDefaultPickedInSettingsIsKeptByTheDaemon() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()

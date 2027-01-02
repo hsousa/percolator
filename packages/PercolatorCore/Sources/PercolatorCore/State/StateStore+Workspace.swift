@@ -50,14 +50,17 @@ extension StateStore {
         return project
     }
 
-    /// Stores what was read from the files of a project from before #902, once (`Project.detected` set), and answers the
-    /// project: its name follows only while it still is the folder's, its icon is kept only while neither the person nor the
-    /// repo set one. Judged and stored in one actor turn, so a rename made meanwhile wins. Nil: gone, or already done.
-    func adoptDetection(_ id: ProjectID, _ found: ProjectDetection) throws -> Project? {
-        guard var project = project(id), project.detected == nil else { return nil }
+    /// Stores what the files of the project say now and answers the project; nil when it is gone. The name follows while it
+    /// is the detected one (never looked for yet: while it is the folder's), or with `resetting`, the name
+    /// the person gives up, while it still is that one; the person's stays.
+    /// The icon found is always kept: one the person or the repo set wins over it (`ProjectSettingsService`). Judged and
+    /// stored in one actor turn, so a rename made while the files were read wins.
+    func applyDetection(_ id: ProjectID, _ found: ProjectDetection, resetting: String? = nil) throws -> Project? {
+        guard var project = project(id) else { return nil }
+        let folder = URL(fileURLWithPath: project.path, isDirectory: true)
+        let follows = project.name == resetting || (project.detected.map { $0.name != nil } ?? (project.name == folder.lastPathComponent))
         var detected = found
-        if project.name != URL(fileURLWithPath: project.path).lastPathComponent { detected.name = nil }
-        if let icon = project.settings?[.icon], icon.user != nil || icon.shared != nil { detected.icon = nil }
+        detected.name = follows ? found.name.map { availableName($0, folder: folder, for: id) } : nil
         project.detected = detected
         if let name = detected.name?.value { project.name = name }
         guard var session = workspace(of: project), session.name != project.name else {
@@ -67,8 +70,14 @@ extension StateStore {
             }
         }
         session.name = project.name
-        try commit(project, workspace: session, cause: "adoptDetection")
+        try commit(project, workspace: session, cause: "applyDetection")
         return project
+    }
+
+    /// `name`, or the folder's when another project already has it: two checkouts of one app stay apart.
+    func availableName(_ name: DetectedName, folder: URL, for id: ProjectID?) -> DetectedName {
+        let isTaken = projects.contains { $0.id != id && $0.name.caseInsensitiveCompare(name.value) == .orderedSame }
+        return isTaken ? ProjectIdentityDetector.folderName(folder) : name
     }
 
     /// The live session `project`'s field names; nil without one.

@@ -1,0 +1,1 @@
+NEW: A project's name and icon follow its files until you set your own, and Edit Project shows where they come from. (#1729)

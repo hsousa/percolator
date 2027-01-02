@@ -17,6 +17,11 @@ final class HostProjectSettingsUITests: PercolatorCompanionUITestCase {
         for _ in 0 ..< 12 where !(target.exists && target.isHittable) { app.swipeUp() }
     }
 
+    private func expect(_ app: XCUIApplication, _ id: String, contains text: String) {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", text), object: element(app, id))
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: 10), .completed, "\(id) doesn't say \(text)")
+    }
+
     private func launch() async throws -> XCUIApplication {
         let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main"]))
         let app = launchApp(pairedWith: fixture)
@@ -76,6 +81,8 @@ final class HostProjectSettingsUITests: PercolatorCompanionUITestCase {
         app.buttons["project-menu-settings"].tap()
         let edit = element(app, "project-settings-edit")
         XCTAssertTrue(edit.waitForExistence(timeout: 5), app.debugDescription)
+        // #1729: where the name and icon come from.
+        XCTAssertTrue(edit.label.contains("Name: "), "the row doesn't say where the name comes from: \(edit.label)")
         edit.tap()
         XCTAssertTrue(element(app, "project-editor").waitForExistence(timeout: 5), app.debugDescription)
 
@@ -104,6 +111,14 @@ final class HostProjectSettingsUITests: PercolatorCompanionUITestCase {
         shot.name = "project-editor"
         shot.lifetime = .keepAlways
         add(shot)
+        // #1729: both are the person's now, and the icon goes back to automatic.
+        expect(app, "project-name-source", contains: "Set by you")
+        let automatic = app.buttons["project-icon-automatic"]
+        for _ in 0 ..< 6 where !(automatic.exists && automatic.isHittable) { app.swipeUp() }
+        expect(app, "project-icon-source", contains: "Set by you")
+        automatic.tap()
+        expect(app, "project-icon-source", contains: "Automatic")
+        XCTAssertTrue(automatic.waitForNonExistence(timeout: 5), "an automatic icon still offers Use Automatic")
         app.buttons["settings.done"].tap()
         XCTAssertTrue(element(app, "project-header-renamed").waitForExistence(timeout: 10), app.debugDescription)
     }

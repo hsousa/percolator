@@ -46,7 +46,7 @@ struct ProjectEditorPage: View {
         let display = SettingsModel.iconDisplay(found.settings)
         return Form {
             Section {
-                HStack(spacing: Spacing.m) {
+                HStack(alignment: .top, spacing: Spacing.m) {
                     ProjectEditorTile(project: found, icons: icons, side: 40)
                     ProjectNameField(project: found, store: store) { [flow] error in
                         let text = ErrorMessage.text(for: error)
@@ -61,6 +61,7 @@ struct ProjectEditorPage: View {
                 ProjectColorGrid(settings: found.settings, flow: flow, send: { try await store.setTint($0, project: found) }, onOutcome: report)
             }
             Section {
+                ProjectSourceLine(.icon, source: ProjectIdentitySource.icon(of: found)) { apply { try await store.resetIcon(project) } }
                 IconChooser(
                     tabs: IconPickerModel.projectTabs(emoji: store.supportsEmojiIcons),
                     tab: Binding(get: { flow.chosenTab ?? IconPickerModel(display: display).tab }, set: { flow.chosenTab = $0; flow.clearError() }),

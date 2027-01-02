@@ -7,6 +7,8 @@ import Synchronization
 /// (`IconWatchPaths`) of every git project: one FSEvents stream per project root, filtered to those paths, debounced (each event restarts the window). `onChange` runs once
 /// per quiet window; it refreshes the project's settings (a no-op for the daemon's own writes). A non-git project is watched only for its `.git` appearing (`SessionManager.adoptGitIfNeeded`). A stream FSEvents refuses is logged and dropped: no polling fallback, settings still
 /// refresh on start and on requests.
+/// With `onIdentityChange`, a second stream per project (git or not) reports changes of what its name and icon are read from
+/// (`ProjectIdentityDetector.isSource`, #1729) after a longer quiet window: reading them again walks the folder.
 actor ProjectConfigWatcher {
     private let watching: any FileWatching
     private let debounce: Duration
@@ -14,13 +16,19 @@ actor ProjectConfigWatcher {
     private let onChange: @Sendable (ProjectID) async -> Void
     /// The resolved icon image per project (`ProjectSettingsService` keeps it current): an event on it counts too (#133).
     private let iconPaths: IconWatchPaths
+    private let identityDebounce: Duration
+    private let onIdentityChange: (@Sendable (ProjectID) async -> Void)?
     private var watches: [ProjectID: (handle: any FileWatchHandle, debouncer: Debouncer)] = [:]
+    private var identityWatches: [ProjectID: (handle: any FileWatchHandle, debouncer: Debouncer)] = [:]
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "settings")
 
     init(
         watching: any FileWatching, debounce: Duration = .milliseconds(200), clock: any Clock<Duration> = ContinuousClock(),
-        iconPaths: IconWatchPaths = IconWatchPaths(), onChange: @escaping @Sendable (ProjectID) async -> Void
+        iconPaths: IconWatchPaths = IconWatchPaths(), identityDebounce: Duration = .seconds(5),
+        onIdentityChange: (@Sendable (ProjectID) async -> Void)? = nil, onChange: @escaping @Sendable (ProjectID) async -> Void
     ) {
+        self.identityDebounce = identityDebounce
+        self.onIdentityChange = onIdentityChange
         self.watching = watching
         self.debounce = debounce
         self.clock = clock
@@ -58,13 +66,32 @@ actor ProjectConfigWatcher {
         // The stream starts off this actor (#563): a refresh after this returns sees what came before; an edit fseventsd
         // drops from the young stream is caught by its rescans (#659).
         await handle.started()
+        await watchIdentity(id, root: rootURL)
+    }
+
+    private func watchIdentity(_ id: ProjectID, root: URL) async {
+        // Unwatched while the first stream started: nothing would stop this one.
+        guard let onIdentityChange, watches[id] != nil, identityWatches[id] == nil else { return }
+        let debouncer = Debouncer(delay: identityDebounce, clock: clock) { await onIdentityChange(id) }
+        let iconPaths = iconPaths, path = root.path
+        let handle = watching.watch(
+            root, isRelevant: { ProjectIdentityDetector.isSource($0, root: path) || iconPaths.matches(id, eventPath: $0) },
+            onChange: { debouncer.poke() })
+        guard handle.isWatching else {
+            handle.stop()
+            debouncer.stop()
+            return
+        }
+        identityWatches[id] = (handle, debouncer)
+        await handle.started()
     }
 
     /// Stops watching the project; a change waiting out its debounce is dropped.
     func unwatch(_ id: ProjectID) {
-        guard let watch = watches.removeValue(forKey: id) else { return }
-        watch.debouncer.stop()
-        watch.handle.stop()
+        for watch in [watches.removeValue(forKey: id), identityWatches.removeValue(forKey: id)].compactMap(\.self) {
+            watch.debouncer.stop()
+            watch.handle.stop()
+        }
     }
 
     func stopAll() {

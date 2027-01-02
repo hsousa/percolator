@@ -18,6 +18,8 @@ public enum Request: Sendable, Equatable {
     /// Person only (ADR 0058, #1565).
     case projectSetPanelSetting(SetPanelSettingParams)
     case projectRename(ProjectRenameParams)
+    /// Back to the name read from the project's files, which are read again. Person only. Added in 274 (#1729). Result: `.project`.
+    case projectResetName(ProjectTarget)
     /// The project's workspace, made without an agent when it has none (ADR 0067); idempotent. Person only. Result: `.session`.
     /// Added in 249 (#1634).
     case projectOpenWorkspace(ProjectTarget)
@@ -475,6 +477,7 @@ public enum Request: Sendable, Equatable {
         case .projectUpdateSetting: "project.updateSetting"
         case .projectSetPanelSetting: "project.setPanelSetting"
         case .projectRename: "project.rename"
+        case .projectResetName: "project.resetName"
         case .projectOpenWorkspace: "project.openWorkspace"
         case .projectSetUp: "project.setUp"
         case .projectDismissSetup: "project.dismissSetup"
@@ -739,6 +742,7 @@ public enum Request: Sendable, Equatable {
         case .projectUpdateSetting(let params): try container.encode(params, forKey: key)
         case .projectSetPanelSetting(let params): try container.encode(params, forKey: key)
         case .projectRename(let params): try container.encode(params, forKey: key)
+        case .projectResetName(let params): try container.encode(params, forKey: key)
         case .projectOpenWorkspace(let params): try container.encode(params, forKey: key)
         case .projectSetUp(let params): try container.encode(params, forKey: key)
         case .projectDismissSetup(let params): try container.encode(params, forKey: key)
@@ -974,6 +978,7 @@ public enum Request: Sendable, Equatable {
         case "project.updateSetting": .projectUpdateSetting(try container.decode(UpdateProjectSettingParams.self, forKey: key))
         case "project.setPanelSetting": .projectSetPanelSetting(try container.decode(SetPanelSettingParams.self, forKey: key))
         case "project.rename": .projectRename(try container.decode(ProjectRenameParams.self, forKey: key))
+        case "project.resetName": .projectResetName(try container.decode(ProjectTarget.self, forKey: key))
         case "project.openWorkspace": .projectOpenWorkspace(try container.decode(ProjectTarget.self, forKey: key))
         case "project.setUp": .projectSetUp(try container.decode(ProjectTarget.self, forKey: key))
         case "project.dismissSetup": .projectDismissSetup(try container.decode(ProjectTarget.self, forKey: key))

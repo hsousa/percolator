@@ -20,7 +20,12 @@ struct ProjectSettingsPage: View {
                             ProjectEditorTile(project: found, icons: icons, side: 30)
                             VStack(alignment: .leading, spacing: Spacing.xxs) {
                                 Text(verbatim: found.name)
-                                Text("Name, color and icon").font(.footnote).foregroundStyle(.secondary)
+                                let sources = ProjectIdentitySource.summary(of: found)
+                                Group {
+                                    if sources.isEmpty { Text("Name, color and icon") } else { Text(verbatim: sources.joined(separator: "\n")) }
+                                }
+                                .font(.footnote).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("project-settings-source")
                             }
                         }
                     }

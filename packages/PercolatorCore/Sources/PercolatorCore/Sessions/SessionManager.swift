@@ -142,8 +142,10 @@ public actor SessionManager {
     var afterProjectRemembered: (@Sendable () async -> Void)?
     /// Reads a project's name and icon from its files (#902).
     var identityDetector = ProjectIdentityDetector()
-    /// Test seam: runs in `detectMissingIdentities` after a project's files were read, before the result is stored.
+    /// Test seam: runs in `readIdentity` after a project's files were read, before the result is stored.
     var afterIdentityRead: (@Sendable (ProjectID) async -> Void)?
+    /// The last read queued per project (`readIdentity`).
+    var identityReads: [ProjectID: Task<Project?, any Error>] = [:]
     /// Test seam: replaces the volume's case rule in `addProject`'s path matching.
     var caseInsensitiveOverride: Bool?
     /// Test seam: runs in `restoreRememberedSettings` after the account/provider checks, before the update.

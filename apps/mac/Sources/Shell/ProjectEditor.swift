@@ -31,6 +31,10 @@ struct ProjectIdentityRow: View {
                 ChangingValue(text: project.name, id: "settings-project-name").fontWeight(.semibold)
             }
         }
+        .settingDetail {
+            let lines = ProjectIdentitySource.summary(of: project)
+            if !lines.isEmpty { ChangingValue(text: lines.joined(separator: "\n"), id: "settings-project-source") }
+        }
     }
 }
 
@@ -70,7 +74,7 @@ struct ProjectEditor: View {
         let tint = SettingScope(settings: project.settings, key: .tint)
         let icon = SettingScope(settings: project.settings, key: .icon)
         VStack(alignment: .leading, spacing: Spacing.l) {
-            HStack(spacing: Spacing.m) {
+            HStack(alignment: .top, spacing: Spacing.m) {
                 ProjectEditorTile(project: project, host: host, side: 40)
                 ProjectNameField(project: project, store: store) { scene.errorMessage = ErrorMessage.text(for: $0) }
                     .textFieldStyle(.roundedBorder)
@@ -79,6 +83,7 @@ struct ProjectEditor: View {
                 ProjectColorGrid(settings: project.settings, flow: flow, send: { try await store.setTint($0, project: project) }, onOutcome: report)
             }
             section("Icon", scope: icon) {
+                ProjectSourceLine(.icon, source: ProjectIdentitySource.icon(of: project)) { apply { try await store.resetIcon(project.id) } }
                 IconChooser(
                     tabs: IconPickerModel.projectTabs(emoji: store.supportsEmojiIcons),
                     tab: Binding(get: { flow.chosenTab ?? IconPickerModel(display: display).tab }, set: { flow.chosenTab = $0; flow.clearError() }),

@@ -459,7 +459,11 @@ public enum ProtocolVersion {
     ///      person only, and the tool-only `project.testSetup` (`SessionTarget`) -> `projectSetupTest` (`ProjectSetupTest`)
     /// 273: what cleanup rules match but never delete (#1734): `disk.skipped` (`DiskSkippedParams`) -> `diskSkipped` (`DiskSkipped`);
     ///      tools for their own session's project
-    public static let current = 273
+    /// 274: where a project's name and icon come from (#1729): `Project.detected` (`ProjectDetection`, optional, malformed reads
+    ///      nil; before, only in the project row) and `project.resetName` (`ProjectTarget`) -> `project`, person only
+    public static let current = 274
+    /// The first version whose projects say where their name and icon come from, and can go back to them (#1729).
+    public static let projectIdentity = 274
     /// The first version whose daemon keeps what a project needs from its cleanup rules, and says what (#1734).
     public static let diskSkipped = 273
     /// The first version whose daemon sets a project up with an agent (#1383).

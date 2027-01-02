@@ -82,6 +82,18 @@ struct XcodeDisplayName {
 
     // MARK: Files
 
+    /// The project's file is there and isn't a property list (or JSON).
+    func isBroken(project: String) -> Bool {
+        if let data = IconImageStore.readRegularFile(root.appending(path: "\(project)/project.xcproj"), max: Self.maxProjectBytes) {
+            return (try? JSONSerialization.jsonObject(with: data, options: .json5Allowed)) == nil
+        }
+        guard let data = IconImageStore.readRegularFile(root.appending(path: "\(project)/project.pbxproj"), max: Self.maxProjectBytes) else { return false }
+        return OpenStepPlist.parse(data) == nil
+    }
+
+    /// Git's conflict markers in an Info.plist or xcconfig, which are read by text.
+    func hasConflict(_ path: String) -> Bool { text(path).map { "\n\($0)".contains("\n<<<<<<< ") } ?? false }
+
     private func text(_ path: String) -> String? {
         IconImageStore.readRegularFile(root.appending(path: path), max: Self.maxFileBytes).flatMap { String(data: $0, encoding: .utf8) }
     }

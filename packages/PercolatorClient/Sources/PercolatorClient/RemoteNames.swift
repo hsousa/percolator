@@ -213,9 +213,22 @@ enum RemoteNames {
         return String(scalars)
     }
 
+    /// A path shown on one line, cut far past any real one.
+    private static func line(_ text: String) -> String {
+        String(plain(text).map { $0.isNewline || $0 == "\t" ? " " : $0 }.prefix(512))
+    }
+
     static func clean(_ project: Project) -> Project {
         var project = project
         project.name = DeviceName.cleaned(project.name)
+        // #1729: shown as where the name and icon come from.
+        if var name = project.detected?.name {
+            name.value = DeviceName.cleaned(name.value)
+            name.file = name.file.map(line)
+            name.key = name.key.map(DeviceName.cleaned)
+            project.detected?.name = name
+        }
+        if let path = project.detected?.icon?.path { project.detected?.icon?.path = line(path) }
         return project
     }
 

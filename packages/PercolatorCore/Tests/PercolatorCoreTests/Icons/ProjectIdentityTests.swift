@@ -109,7 +109,7 @@ import Testing
             let copy = f.temp.url.canonicalized.appending(path: folder)
             try FileManager.default.copyItem(at: f.repo, to: copy)
             let id = existing ? try await older(f, name: folder, path: copy.path).id : try await f.manager.addProject(path: copy.path).id
-            await f.manager.detectMissingIdentities()
+            await f.manager.followIdentities()
             let name = try await current(f, id).name
             #expect(name == ProjectIdentityDetector.tidied(folder))
         }
@@ -162,29 +162,26 @@ import Testing
 
     // MARK: Projects from before
 
-    @Test func anUntouchedProjectGetsBothOnce() async throws {
+    @Test func anUntouchedProjectGetsBoth() async throws {
         let f = try await fixture(); defer { f.temp.remove() }
         let old = try await older(f)
-        await f.manager.detectMissingIdentities()
+        await f.manager.followIdentities()
         let project = try await current(f, old.id)
         #expect(project.name == "Goose Alarm")
         #expect(project.detected?.name == Self.detectedName)
         #expect(path(project.settings?.resolvedIcon) == "logo.png")
         #expect(await f.store.workspace(of: project)?.name == "Goose Alarm")
-        // Kept across a restart, and never looked for again.
+        // Kept across a restart.
         await f.store.flush()
         let reloaded = StateStore(paths: f.paths, hub: EventHub())
         try await reloaded.load()
         #expect(await reloaded.project(old.id)?.detected == project.detected)
-        try Data(#"{"productName": "Other"}"#.utf8).write(to: f.repo.appending(path: "package.json"))
-        await f.manager.detectMissingIdentities()
-        #expect(try await current(f, old.id).name == "Goose Alarm")
     }
 
     @Test func aRenamedProjectKeepsItsNameAndGetsAnIcon() async throws {
         let f = try await fixture(); defer { f.temp.remove() }
         let old = try await older(f, name: "Mine")
-        await f.manager.detectMissingIdentities()
+        await f.manager.followIdentities()
         let project = try await current(f, old.id)
         #expect(project.name == "Mine")
         #expect(project.detected == ProjectDetection(icon: DetectedIcon(path: "logo.png", kind: .file)))
@@ -194,10 +191,10 @@ import Testing
     @Test func aProjectWithAnIconKeepsItAndGetsAName() async throws {
         let f = try await fixture(); defer { f.temp.remove() }
         let old = try await older(f, userIcon: .symbol("hammer"))
-        await f.manager.detectMissingIdentities()
+        await f.manager.followIdentities()
         let project = try await current(f, old.id)
         #expect(project.name == "Goose Alarm")
-        #expect(project.detected == ProjectDetection(name: Self.detectedName))
+        #expect(project.detected == ProjectDetection(name: Self.detectedName, icon: DetectedIcon(path: "logo.png", kind: .file)))
         #expect(project.settings?.resolvedIcon == .symbol("hammer"))
     }
 
@@ -207,7 +204,7 @@ import Testing
         await f.manager.onIdentityRead { [manager = f.manager] id in
             _ = try? await manager.renameProject(ProjectRenameParams(projectID: id, name: "Mine"))
         }
-        await f.manager.detectMissingIdentities()
+        await f.manager.followIdentities()
         let project = try await current(f, old.id)
         #expect(project.name == "Mine")
         #expect(project.detected?.name == nil)
@@ -220,7 +217,7 @@ import Testing
         await f.manager.onIdentityRead { [manager = f.manager] id in
             _ = try? await manager.removeProject(id, removeWorktrees: false, force: true)
         }
-        await f.manager.detectMissingIdentities()
+        await f.manager.followIdentities()
         #expect(await f.store.project(old.id) == nil)
     }
 
@@ -228,10 +225,10 @@ import Testing
         let f = try await fixture(); defer { f.temp.remove() }
         let away = f.temp.url.canonicalized.appending(path: "away")
         let old = try await older(f, name: "away", path: away.path)
-        await f.manager.detectMissingIdentities()
+        await f.manager.followIdentities()
         #expect(try await current(f, old.id).detected == nil)
         try FileManager.default.createDirectory(at: away, withIntermediateDirectories: true)
-        await f.manager.detectMissingIdentities()
+        await f.manager.followIdentities()
         #expect(try await current(f, old.id).name == "Away")
     }
 
@@ -240,10 +237,213 @@ import Testing
         let old = try await older(f)
         await f.store.flush()
         try StateRows.failWrites(f.paths, of: "project")
-        await f.manager.detectMissingIdentities()
+        await f.manager.followIdentities()
         let project = try await current(f, old.id)
         #expect(project.name == "snout")
         #expect(project.detected == nil)
+    }
+
+    // MARK: Following the repo (#1729)
+
+    private func rename(_ f: ManagerFixture, to name: String) throws {
+        try Data(#"{"productName": "\#(name)"}"#.utf8).write(to: f.repo.appending(path: "package.json"))
+    }
+
+    /// Protocol requests as the app sends them.
+    private func resetName(_ f: ManagerFixture, _ id: ProjectID) async -> Response {
+        await RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test)
+            .handle(.projectResetName(ProjectTarget(projectID: id)))
+    }
+
+    @Test func aChangedNameIsFollowed() async throws {
+        let f = try await fixture(); defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        try rename(f, to: "Goose Siren")
+        await f.manager.followIdentity(project.id)
+        let renamed = try await current(f, project.id)
+        #expect(renamed.name == "Goose Siren")
+        #expect(renamed.detected?.name == DetectedName(value: "Goose Siren", file: "package.json", key: "productName"))
+        #expect(await f.store.workspace(of: renamed)?.name == "Goose Siren")
+        // Its worktrees stay where they are.
+        #expect(renamed.folderLabel == project.folderLabel)
+        try FileManager.default.removeItem(at: f.repo.appending(path: "package.json"))
+        await f.manager.followIdentity(project.id)
+        #expect(try await current(f, project.id).detected?.name == DetectedName(value: "Snout"))
+    }
+
+    @Test func aNameThePersonGaveIsNeverReplaced() async throws {
+        let f = try await fixture(); defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        _ = try await f.manager.renameProject(ProjectRenameParams(projectID: project.id, name: "Mine"))
+        try rename(f, to: "Goose Siren")
+        await f.manager.followIdentity(project.id)
+        let after = try await current(f, project.id)
+        #expect(after.name == "Mine")
+        #expect(after.detected?.name == nil)
+    }
+
+    @Test func backToTheAutomaticNameReadsItAgainAndFollows() async throws {
+        let f = try await fixture(); defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        _ = try await f.manager.renameProject(ProjectRenameParams(projectID: project.id, name: "Mine"))
+        try rename(f, to: "Goose Siren")
+        guard case .project(let reset) = await resetName(f, project.id) else { Issue.record("expected the project"); return }
+        #expect(reset.name == "Goose Siren")
+        #expect(reset.detected?.name?.key == "productName")
+        #expect(await f.store.workspace(of: reset)?.name == "Goose Siren")
+        try rename(f, to: "Goose Horn")
+        await f.manager.followIdentity(project.id)
+        #expect(try await current(f, project.id).name == "Goose Horn")
+    }
+
+    @Test func aRenameWhileGoingBackToAutomaticWins() async throws {
+        let f = try await fixture(); defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        _ = try await f.manager.renameProject(ProjectRenameParams(projectID: project.id, name: "Mine"))
+        await f.manager.onIdentityRead { [manager = f.manager] id in
+            _ = try? await manager.renameProject(ProjectRenameParams(projectID: id, name: "Newer"))
+        }
+        _ = await resetName(f, project.id)
+        let after = try await current(f, project.id)
+        #expect(after.name == "Newer")
+        #expect(after.detected?.name == nil)
+    }
+
+    @Test func backToTheAutomaticNameIsRefusedWithoutTheFolderOrTheProject() async throws {
+        let f = try await fixture(); defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        _ = try await f.manager.renameProject(ProjectRenameParams(projectID: project.id, name: "Mine"))
+        try FileManager.default.moveItem(at: f.repo, to: f.temp.url.appending(path: "away"))
+        guard case .failure(let error) = await resetName(f, project.id) else { Issue.record("expected a refusal"); return }
+        #expect(error.code == .invalidRequest)
+        #expect(try await current(f, project.id).name == "Mine")
+        guard case .failure(let unknown) = await resetName(f, ProjectID(host: ManagerFixture.host, local: "gone")) else { Issue.record("expected a refusal"); return }
+        #expect(unknown.code == .notFound)
+    }
+
+    @Test func backToTheAutomaticNameFailsWhenItCantBeSaved() async throws {
+        let f = try await fixture(); defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        _ = try await f.manager.renameProject(ProjectRenameParams(projectID: project.id, name: "Mine"))
+        await f.store.flush()
+        try StateRows.failWrites(f.paths, of: "project")
+        guard case .failure(let error) = await resetName(f, project.id) else { Issue.record("expected a refusal"); return }
+        #expect(error.code == .internalError)
+        #expect(try await current(f, project.id).name == "Mine")
+    }
+
+    @Test func aNewAndARemovedIconAreFollowed() async throws {
+        let f = try await fixture(icon: false); defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        #expect(project.settings?.resolvedIcon == nil)
+        let logo = f.repo.appending(path: "logo.png"), web = f.repo.appending(path: "public/favicon.png")
+        try IconFixture.png().write(to: logo)
+        await f.manager.followIdentity(project.id)
+        #expect(path(try await current(f, project.id).settings?.resolvedIcon) == "logo.png")
+        // A better kind takes over.
+        try FileManager.default.createDirectory(at: web.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try IconFixture.png().write(to: web)
+        await f.manager.followIdentity(project.id)
+        #expect(path(try await current(f, project.id).settings?.resolvedIcon) == "public/favicon.png")
+        try FileManager.default.removeItem(at: web)
+        await f.manager.followIdentity(project.id)
+        #expect(path(try await current(f, project.id).settings?.resolvedIcon) == "logo.png")
+        try FileManager.default.removeItem(at: logo)
+        await f.manager.followIdentity(project.id)
+        let without = try await current(f, project.id)
+        #expect(without.settings?.resolvedIcon == nil)
+        #expect(without.detected?.icon == nil)
+    }
+
+    /// The person's icon stays, and going back shows what the repo has by now.
+    @Test func aSetIconStaysAndResetShowsTheCurrentOne() async throws {
+        let f = try await fixture(); defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        _ = try await f.update(project, .icon, user: .set(.icon(.symbol("hammer"))))
+        try FileManager.default.moveItem(at: f.repo.appending(path: "logo.png"), to: f.repo.appending(path: "new-logo.png"))
+        await f.manager.followIdentity(project.id)
+        #expect(try await current(f, project.id).settings?.resolvedIcon == .symbol("hammer"))
+        #expect(path(try await f.update(project, .icon, user: .remove).settings?.resolvedIcon) == "new-logo.png")
+    }
+
+    @Test func onlyTheProjectFolderCounts() async throws {
+        let f = try await fixture(); defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        // Inside the project, where the search would see it, and outside.
+        for path in [f.repo.appending(path: "checkouts/two"), f.temp.url.appending(path: "three")] {
+            try await GitFixture.git(["worktree", "add", "-b", path.lastPathComponent, path.path], in: f.repo)
+            try Data(#"{"productName": "Branch Name"}"#.utf8).write(to: path.appending(path: "package.json"))
+            try FileManager.default.createDirectory(at: path.appending(path: "public"), withIntermediateDirectories: true)
+            try IconFixture.png().write(to: path.appending(path: "public/favicon.png"))
+        }
+        try FileManager.default.removeItem(at: f.repo.appending(path: "package.json"))
+        await f.manager.followIdentity(project.id)
+        let after = try await current(f, project.id)
+        #expect(after.name == "Snout")
+        #expect(path(after.settings?.resolvedIcon) == "logo.png")
+    }
+
+    /// Half a merge and an unmounted disk say nothing about the name.
+    @Test func aMergeUnderWayOrAMissingFolderChangesNothing() async throws {
+        let f = try await fixture(); defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let merging = f.repo.appending(path: ".git/MERGE_HEAD")
+        try Data().write(to: merging)
+        try rename(f, to: "Theirs")
+        await f.manager.followIdentity(project.id)
+        #expect(try await current(f, project.id) == project)
+        try FileManager.default.removeItem(at: merging)
+        let away = f.temp.url.appending(path: "away")
+        try FileManager.default.moveItem(at: f.repo, to: away)
+        await f.manager.followIdentity(project.id)
+        #expect(try await current(f, project.id).name == "Goose Alarm")
+        try FileManager.default.moveItem(at: away, to: f.repo)
+        await f.manager.followIdentity(project.id)
+        #expect(try await current(f, project.id).name == "Theirs")
+    }
+
+    /// The other checkout's name is free once it goes by another.
+    @Test func aTakenNameIsNotFollowed() async throws {
+        let f = try await fixture(); defer { f.temp.remove() }
+        let copy = f.temp.url.canonicalized.appending(path: "snout-two")
+        try FileManager.default.copyItem(at: f.repo, to: copy)
+        let first = try await f.manager.addProject(path: f.repo.path), second = try await f.manager.addProject(path: copy.path)
+        await f.manager.followIdentities()
+        #expect(try await current(f, first.id).name == "Goose Alarm")
+        #expect(try await current(f, second.id).name == "Snout Two")
+        _ = try await f.manager.renameProject(ProjectRenameParams(projectID: first.id, name: "Mine"))
+        await f.manager.followIdentities()
+        #expect(try await current(f, second.id).name == "Goose Alarm")
+    }
+
+    /// Nothing to publish, nothing sent.
+    @Test func anUnchangedProjectPublishesNothing() async throws {
+        let f = try await fixture(); defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let before = try await current(f, project.id), resolved = await f.manager.projectSettings.resolveCount
+        await f.manager.followIdentity(project.id)
+        #expect(try await current(f, project.id) == before)
+        #expect(await f.manager.projectSettings.resolveCount == resolved)
+    }
+
+    /// A folder that isn't a git repository is followed too.
+    @Test func aPlainFolderIsFollowed() async throws {
+        let f = try await ManagerFixture.make(); defer { f.temp.remove() }
+        let folder = f.temp.url.canonicalized.appending(path: "plain")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let project = try await f.manager.addProject(path: folder.path)
+        #expect(project.name == "Plain")
+        try Data(#"{"productName": "Goose Alarm"}"#.utf8).write(to: folder.appending(path: "package.json"))
+        let logo = folder.appending(path: "logo.png")
+        try IconFixture.png().write(to: logo)
+        await f.manager.followIdentity(project.id)
+        let after = try await current(f, project.id)
+        #expect(after.name == "Goose Alarm")
+        #expect(path(after.settings?.resolvedIcon) == "logo.png")
+        // New bytes at the same path show too: nothing else watches the file.
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: logo.path)
+        await f.manager.followIdentity(project.id)
+        #expect(try await current(f, project.id).settings?.resolvedIcon != after.settings?.resolvedIcon)
     }
 
     // MARK: Removed and added again

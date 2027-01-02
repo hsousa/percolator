@@ -3,7 +3,8 @@ import PercolatorProtocol
 import SwiftUI
 
 /// The project's name in its editor (#1583): its text until edited, sent on Return, when the field loses focus and when it
-/// goes; Esc puts the name back. A refusal puts the name back and is told to `onError`. Id `project-name-field`.
+/// goes; Esc puts the name back. A refusal puts the name back and is told to `onError`. Id `project-name-field`. Under it,
+/// where the name comes from and Use Automatic (`ProjectSourceLine`), which drops what was typed.
 public struct ProjectNameField: View {
     private let project: Project
     private let store: DaemonStore
@@ -21,6 +22,21 @@ public struct ProjectNameField: View {
     }
 
     public var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            field
+            ProjectSourceLine(.name, source: ProjectIdentitySource.name(of: project), useAutomatic: useAutomatic)
+        }
+    }
+
+    private func useAutomatic() {
+        name = baseline
+        focused = false
+        Task { [store, onError, id = project.id] in
+            do { try await store.resetProjectName(id) } catch { onError(error) }
+        }
+    }
+
+    private var field: some View {
         TextField(text: $name, prompt: Text("Project name", bundle: #bundle)) { Text("Name", bundle: #bundle) }
             .labelsHidden()
             // A settings row's popover inherits the row's trailing alignment.

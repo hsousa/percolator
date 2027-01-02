@@ -237,9 +237,10 @@ extension SessionManager {
     /// between is missed); `addProject` adds later ones. A second call does nothing.
     func startConfigWatcher(watching: any FileWatching = FSEventsWatching()) async {
         guard configWatcher == nil else { return }
-        let watcher = ProjectConfigWatcher(watching: watching, iconPaths: projectSettings.iconPaths) { [weak self] id in
-            await self?.configFilesChanged(id)
-        }
+        let watcher = ProjectConfigWatcher(
+            watching: watching, iconPaths: projectSettings.iconPaths,
+            onIdentityChange: { [weak self] in await self?.followIdentity($0) },
+            onChange: { [weak self] in await self?.configFilesChanged($0) })
         configWatcher = watcher
         for project in await store.projects { await watcher.watch(project) }
     }

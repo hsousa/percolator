@@ -238,7 +238,7 @@ extension SessionManager {
     func startConfigWatcher(watching: any FileWatching = FSEventsWatching()) async {
         guard configWatcher == nil else { return }
         let watcher = ProjectConfigWatcher(
-            watching: watching, iconPaths: projectSettings.iconPaths,
+            watching: watching, iconPaths: projectSettings.iconPaths, setupPaths: setupPaths,
             onIdentityChange: { [weak self] in await self?.followIdentity($0) },
             onChange: { [weak self] in await self?.configFilesChanged($0) })
         configWatcher = watcher
@@ -273,6 +273,8 @@ extension SessionManager {
         await refreshRemotes(id)
         let sessions = await store.sessions(in: id)
         let result = await projectSettings.refreshReportingPrevious(id)
+        // Not waited for: it runs git, and agents mustn't wait for it (#1731).
+        Task { await self.checkSetup(id) }
         // Not in `Project.settings`: compared on its own (#1322). Off this path: it runs xcslot per private simulator, and
         // agents mustn't wait for it (`SimulatorServicesSync.stop` refuses it once the daemon stops).
         if let previous = result.previous, let hook = simulatorServicesChanged, !shuttingDown {

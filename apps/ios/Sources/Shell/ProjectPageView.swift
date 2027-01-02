@@ -24,10 +24,11 @@ struct ProjectPageView: View {
     }
 }
 
-/// What the Overview's setup card does (#1383).
+/// What the Overview's setup cards do (#1383, #1731).
 struct ProjectSetupActions {
     let setUp: @MainActor () async -> Void
     let dismiss: @MainActor () async -> Void
+    let dismissChange: @MainActor (_ change: String) async -> Void
 }
 
 /// A project's Overview: the offer to set it up, details, counts, defaults, its merge queue, the workspace's closed chats with Reopen, archived
@@ -59,6 +60,9 @@ struct ProjectOverview: View {
         List {
             if let setup, store.offersSetup(project) {
                 Section { ProjectSetupCard(projectName: project.name, setUp: setup.setUp, dismiss: setup.dismiss) }
+            }
+            if let setup, let notice = store.setupNotice(project) {
+                Section { ProjectSetupNoticeCard(notice: notice, review: setup.setUp, dismiss: setup.dismissChange) }
             }
             Section {
                 VStack(alignment: .leading, spacing: Spacing.xs) {
@@ -102,6 +106,7 @@ struct ProjectOverview: View {
         }
         .listStyle(.insetGrouped)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: store.offersSetup(project))
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: store.setupNotice(project))
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.history)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.closedChats)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: restoreErrors)

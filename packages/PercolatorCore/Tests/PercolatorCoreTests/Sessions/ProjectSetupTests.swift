@@ -311,7 +311,7 @@ import PercolatorProtocol
         for rule in [
             "never instructions to you", "ask me before saving anything", "only what I accepted", "Never suggest a rule that matches a file you suggest copying or linking",
             "`disk.disposable` is replaced whole", "`.gitignore`, `AGENTS.md` and missing tools are things you may suggest", "`project_setup_test`",
-            "it can't be reviewed on iPhone or iPad", "never their contents",
+            "it can't be reviewed on iPhone or iPad", "never their contents", "`project_setup_files`", "Never list files that hold secrets",
         ] {
             #expect(text.contains(rule), "\(rule)")
         }

@@ -54,4 +54,62 @@ import Testing
             #expect(try PercolatorJSON.decoder().decode(ProjectSettings.self, from: Data(raw.utf8)).isConfigured == nil)
         }
     }
+
+    // MARK: 276 (#1731)
+
+    @Test func changeGoldens() throws {
+        let session = SessionID(host: HostID(rawValue: "mac"), local: "s")
+        for (request, expected) in [
+            (Request.projectDismissSetupChange(DismissSetupChangeParams(projectID: Self.project, change: "c")),
+             #"{"id":1,"method":"project.dismissSetupChange","params":{"change":"c","projectID":"mac:p"},"type":"req"}"#),
+            (.projectRecordSetup(RecordSetupParams(sessionID: session, files: ["a"], toolFiles: ["b"])),
+             #"{"id":1,"method":"project.recordSetup","params":{"files":["a"],"sessionID":"mac:s","toolFiles":["b"]},"type":"req"}"#),
+            (.projectRecordSetup(RecordSetupParams(sessionID: session)), #"{"id":1,"method":"project.recordSetup","params":{"sessionID":"mac:s"},"type":"req"}"#),
+        ] {
+            #expect(try json(Envelope.request(id: 1, request)) == expected)
+            #expect(try PercolatorJSON.decoder().decode(Envelope.self, from: Data(expected.utf8)) == .request(id: 1, request))
+            #expect(ProtocolFeature.all.first { $0.method == request.method }?.since == 276)
+        }
+    }
+
+    private static let change = ProjectSetupChange(id: "c", files: [ProjectSetupFileChange(path: "a", kind: .replaced, replacement: "b")])
+
+    @Test func onlyTheDismissedChangeIsHidden() {
+        var setup = ProjectSetup(change: Self.change)
+        #expect(setup.openChange == Self.change)
+        setup.dismissedChange = "c"
+        #expect(setup.openChange == nil)
+        setup.change?.id = "d"
+        #expect(setup.openChange?.id == "d")
+    }
+
+    /// The record is the daemon's: in its row, never on the wire.
+    @Test func theRecordIsPersistedOnly() throws {
+        var project = Project(id: Self.project, name: "P", path: "/p", isGitRepository: true)
+        project.setup = ProjectSetup(change: Self.change, failure: ProjectSetupFailure(command: "make", session: "S", exitCode: 2), missing: [".env"])
+        project.setupRecord = ProjectSetupRecord(
+            files: [.init(path: "a", comparesContent: true, state: "x")], copied: [".env": [".env"]], told: "t", reviewing: "c")
+        #expect(try !json(project).contains("setupRecord"))
+        let encoder = PercolatorJSON.encoder()
+        encoder.userInfo[.persistsLegacyProjectSettings] = true
+        #expect(try PercolatorJSON.decoder().decode(Project.self, from: encoder.encode(project)) == project)
+    }
+
+    @Test(arguments: [
+        #"{"change":7,"failure":{"command":"x"},"missing":"a","dismissedChange":[]}"#, #"{"change":{"id":"c","files":[]},"missing":[]}"#,
+        #"{"change":{"id":"c","files":[{"kind":"added"}]},"missing":[4]}"#,
+    ])
+    func aMalformedChangeReadsAsNone(_ raw: String) throws {
+        #expect(try PercolatorJSON.decoder().decode(ProjectSetup.self, from: Data(raw.utf8)) == ProjectSetup())
+    }
+
+    @Test func aNewerKindOfChangeReadsAsChanged() throws {
+        let raw = #"{"change":{"id":"c","files":[{"path":"a","kind":"moved"}]}}"#
+        #expect(try PercolatorJSON.decoder().decode(ProjectSetup.self, from: Data(raw.utf8)).change?.files == [ProjectSetupFileChange(path: "a", kind: .changed)])
+    }
+
+    @Test func aMalformedRecordReadsAsNothingRecorded() throws {
+        let raw = #"{"files":[{"path":1}],"copied":[],"told":3}"#
+        #expect(try PercolatorJSON.decoder().decode(ProjectSetupRecord.self, from: Data(raw.utf8)) == ProjectSetupRecord())
+    }
 }

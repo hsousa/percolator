@@ -211,7 +211,9 @@ struct SessionWorkspace: View {
             ProjectOverview(
                 project: project, host: host, scene: $scene, mergeQueue: mergeQueueScene,
                 reopen: { [actions] agent in await actions.openAgentTab(agent) },
-                setup: ProjectSetupActions(setUp: { [actions] in await actions.setUpProject() }, dismiss: { [actions] in await actions.dismissProjectSetup() }))
+                setup: ProjectSetupActions(
+                    setUp: { [actions] in await actions.setUpProject() }, dismiss: { [actions] in await actions.dismissProjectSetup() },
+                    dismissChange: { [actions] change in await actions.dismissSetupChange(change) }))
                 .projectOverviewBar(of: project.id, openSettings: openProjectSettings)
                 .id(project.id)
                 .paneBarSurface(.overview)

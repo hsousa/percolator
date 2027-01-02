@@ -2,7 +2,7 @@ import Foundation
 
 extension CodingUserInfoKey {
     /// `true` makes `Project.encode` write its persistence-only fields: the legacy `tint`/`agentDefaults` (#248),
-    /// `trustedLocalHash` (#517), `trustedClaudeFiles` (#1271) and `trustedPanels` (#1417). Never set on the wire.
+    /// `trustedLocalHash` (#517), `trustedClaudeFiles` (#1271), `trustedPanels` (#1417) and `setupRecord` (#1731). Never set on the wire.
     public static let persistsLegacyProjectSettings = CodingUserInfoKey(rawValue: "persistsLegacyProjectSettings")!
 }
 
@@ -68,6 +68,8 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     /// Setting the project up with an agent (#1383); nil = never offered nor dismissed. Set only by the daemon. Malformed decodes
     /// nil. Added in 272.
     public var setup: ProjectSetup?
+    /// What the daemon compares the project folder with (#1731). Persistence only, like `trustedLocalHash`; malformed reads nil.
+    public var setupRecord: ProjectSetupRecord?
 
     public init(
         id: ProjectID, name: String, path: String, isGitRepository: Bool, trustedConfigHash: String? = nil, tint: String? = nil,
@@ -108,7 +110,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, name, path, isGitRepository, trustedConfigHash, tint, defaultAccountID, agentDefaults, slashCommands
         case defaultProvider, settings, userSettings, createdAt, trustedLocalHash, worktreePool, xcode, planApproval, uiTestsScreen
-        case trustedClaudeFiles, remotes, trustedPanels, workspaceSessionID, detected, setup
+        case trustedClaudeFiles, remotes, trustedPanels, workspaceSessionID, detected, setup, setupRecord
     }
 
     /// Tolerant of every optional field missing; a `slashCommands` array (a project stored before 39) is Claude's.
@@ -144,10 +146,11 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         workspaceSessionID = (try? container.decodeIfPresent(SessionID.self, forKey: .workspaceSessionID)) ?? nil
         detected = (try? container.decodeIfPresent(ProjectDetection.self, forKey: .detected)) ?? nil
         setup = (try? container.decodeIfPresent(ProjectSetup.self, forKey: .setup)) ?? nil
+        setupRecord = (try? container.decodeIfPresent(ProjectSetupRecord.self, forKey: .setupRecord)) ?? nil
     }
 
     /// Omits the legacy `tint`/`agentDefaults` (never on the wire since 44, #248), `trustedLocalHash` (#517) and
-    /// `trustedClaudeFiles` (#1271) and `trustedPanels` (#1417) unless the
+    /// `trustedClaudeFiles` (#1271), `trustedPanels` (#1417) and `setupRecord` (#1731) unless the
     /// encoder's userInfo sets `persistsLegacyProjectSettings` (the daemon's project row writer).
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
@@ -157,6 +160,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
             try container.encodeIfPresent(trustedLocalHash, forKey: .trustedLocalHash)
             try container.encodeIfPresent(trustedClaudeFiles, forKey: .trustedClaudeFiles)
             try container.encodeIfPresent(trustedPanels, forKey: .trustedPanels)
+            try container.encodeIfPresent(setupRecord, forKey: .setupRecord)
         }
         try container.encode(id, forKey: .id)
         try container.encode(name, forKey: .name)

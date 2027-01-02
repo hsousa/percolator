@@ -262,6 +262,8 @@ import Testing
         case .projectSimulatorServices: "project.simulatorServices"
         case .projectSettings: "project.settings"
         case .projectTestSetup: "project.testSetup"
+        case .projectDismissSetupChange: "project.dismissSetupChange"
+        case .projectRecordSetup: "project.recordSetup"
         case .simulatorUITree: "simulator.uiTree"
         case .simulatorApp: "simulator.app"
         case .simulatorText: "simulator.text"
@@ -607,7 +609,7 @@ import Testing
             .projectRemove(ProjectRemoveParams(projectID: project.id, removeWorktrees: false, force: false)),
             .projectOpenWorkspace(ProjectTarget(projectID: project.id)),
             .projectSetUp(ProjectTarget(projectID: project.id)),
-            .projectDismissSetup(ProjectTarget(projectID: project.id)),
+            .projectDismissSetup(ProjectTarget(projectID: project.id)), .projectDismissSetupChange(DismissSetupChangeParams(projectID: project.id, change: "c")),
             .sidebarApply(SidebarApplyParams(ops: Self.allSidebarOps())),
             .sessionCreate(SessionCreateParams(projectID: project.id, name: "n", workspace: nil)),
             .sessionFork(SessionForkParams(sessionID: session.id, agentID: agent, messageID: "msg_1", workspace: .same, name: "n")),
@@ -822,6 +824,7 @@ import Testing
             .projectSimulatorServices(ProjectSimulatorServicesParams(projectID: project.id, set: ["x": true], unset: ["y"])),
             .projectSettings(ProjectSettingsParams(sessionID: session.id, changes: [.setupWait: .set(.bool(true))], shared: true)),
             .projectTestSetup(SessionTarget(sessionID: session.id)),
+            .projectRecordSetup(RecordSetupParams(sessionID: session.id, files: ["a"])),
         ]
     }
 
@@ -1294,6 +1297,7 @@ import Testing
         273: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         274: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         275: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        276: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1595,6 +1599,7 @@ extension WireSurfaceTests {
         273: [64, 96, 96],
         274: [64, 96, 96],
         275: [64, 96, 96],
+        276: [64, 96, 96],
     ]
 }
 

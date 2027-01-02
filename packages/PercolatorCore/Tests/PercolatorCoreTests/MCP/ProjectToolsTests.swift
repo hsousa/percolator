@@ -6,7 +6,7 @@ import PercolatorProtocol
 
 /// `project_settings` (#1382) over `FakeToolContext`: arguments into changes, and the text the agent reads.
 @Suite(.timeLimit(.minutes(1))) struct ProjectToolsTests {
-    static let projectToolNames = ["project_settings", "project_setup_test"]
+    static let projectToolNames = ["project_settings", "project_setup_test", "project_setup_files"]
 
     static func call(_ context: FakeToolContext, _ arguments: String = "{}") async -> (text: String?, isError: Bool?) {
         let harness = MCPHarness(registry: .project(), context: context)
@@ -68,6 +68,18 @@ import PercolatorProtocol
                 npm ERR!
                 The worktree is removed.
             """)
+    }
+
+    /// #1731.
+    @Test func setupFilesPassesBothListsAndNoneMeansKept() async {
+        let context = FakeToolContext(), harness = MCPHarness(registry: .project(), context: context)
+        let recorded = await harness.callTool(id: 1, "project_setup_files", arguments: #"{"files": ["a"], "tool_files": ["b"]}"#)
+        let kept = await harness.callTool(id: 2, "project_setup_files")
+        #expect(await harness.callTool(id: 3, "project_setup_files", arguments: #"{"file": ["a"]}"#).isError == true)
+        #expect(recorded.isError == false && recorded.text?.hasPrefix("Recorded.") == true)
+        #expect(kept.text?.contains("won't mention this change again") == true)
+        #expect(await context.recordedSetups == [[["a"], ["b"]], [nil, nil]])
+        await harness.finish()
     }
 
     @Test func aStoppedSetupTestSaysSoAndArgumentsAreRefused() async {

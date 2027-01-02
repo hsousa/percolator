@@ -346,12 +346,14 @@ actor FixtureDaemon {
         var sessions: [FixtureInfo.SessionInfo] = [.init(id: root.id.description, name: root.name)]
         if let turn = spec.fakeClaudeTurn { try await runTurn(turn, prompt: spec.prompt(inSession: root.name), client, in: root) }
         if let panel = spec.panel { try await Self.openPanel(panel, in: root.id, client) }
-        for name in spec.sessions.dropFirst() {
+        if let command = spec.failedSetup { try await failSetups(running: command, of: project.id, client) }
+        for (index, name) in spec.sessions.dropFirst().enumerated() {
             let params = SessionCreateParams(projectID: project.id, name: name, workspace: .newWorktree(branch: nil, baseRef: nil))
             guard case let .sessionCreated(created) = try await client.request(.sessionCreate(params)) else {
                 throw FixtureError.unexpectedResponse("session.create \(name)")
             }
             sessions.append(.init(id: created.session.id.description, name: created.session.name))
+            if index == 0, spec.failedSetup != nil { try await waitForFailedSetup(of: project.id, program: spec.terminalProgram) }
             if spec.archived.contains(name) {
                 let archive = SessionArchiveParams(sessionID: created.session.id, removeWorktree: false, force: true)
                 guard case .session = try await client.request(.sessionArchive(archive)) else {
@@ -384,6 +386,28 @@ actor FixtureDaemon {
         return FixtureInfo(
             id: id, link: invitation.link, hostID: hostID, project: spec.project, sessions: sessions, remotePort: remotePort,
             slotJobID: slotJob?.id, workspaceID: project.workspaceSessionID?.description)
+    }
+
+    /// #1731: `command` becomes the project's setup, and every terminal's shell fails from now on.
+    private func failSetups(running command: String, of project: ProjectID, _ client: DaemonClient) async throws {
+        try Self.executable("#!/bin/zsh -f\nexit \(FixtureSpec.failedSetupExitCode)\n", at: home.appending(path: "fake-shell"))
+        let params = UpdateProjectSettingParams(projectID: project, key: .setupCommand, user: .set(.string(command)))
+        guard case .project = try await client.request(.projectUpdateSetting(params)) else {
+            throw FixtureError.unexpectedResponse("project.updateSetting")
+        }
+    }
+
+    /// Until the daemon says `project`'s setup failed; then terminals work as before.
+    private func waitForFailedSetup(of project: ProjectID, program: String?, timeout: Duration = .seconds(20)) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while true {
+            let (client, welcome) = try await DaemonClient.connect(socketPath: socket, clientKind: .test)
+            await client.close()
+            if welcome.snapshot.projects.first(where: { $0.id == project })?.setup?.failure != nil { break }
+            guard ContinuousClock.now < deadline else { throw FixtureError.unexpectedResponse("the failing setup: no failure reported") }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try Self.executable(Self.shellScript(program: program), at: home.appending(path: "fake-shell"))
     }
 
     /// Sends `prompt` (naming `turn`: `FixtureSpec.prompt(inSession:)`) to the session's agent and waits for the turn to

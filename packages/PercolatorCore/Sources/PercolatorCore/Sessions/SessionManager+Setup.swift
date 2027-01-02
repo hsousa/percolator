@@ -9,8 +9,14 @@ extension SessionManager {
     /// A started setup: the Setup terminal, whether it runs the configured command, and whether it printed notices.
     struct SetupRun: Sendable {
         let terminal: TerminalID
-        let runsCommand: Bool
+        /// The command it runs, if any.
+        let command: String?
         let hasNotices: Bool
+        let session: Session
+        let project: ProjectID
+        /// Made for new work, as the next one will be: not set up again, nor a checkout of earlier work.
+        let isNewWorktree: Bool
+        var runsCommand: Bool { command != nil }
     }
 
     /// Most files one `copy` brings over; a larger match copies nothing (a glob that caught a build folder).
@@ -31,10 +37,12 @@ extension SessionManager {
     /// Copies, links, runs `checkoutReady`, then opens the Setup terminal when there is a command to run or something to say. Nil when the
     /// session isn't in a worktree of a git project, nothing is configured, or the terminal couldn't open (logged). Never
     /// throws: a create goes on without setup.
-    func startWorktreeSetup(_ session: Session, project: Project, config: ResolvedConfig) async -> SetupRun? {
+    func startWorktreeSetup(_ session: Session, project: Project, config: ResolvedConfig, isNewWorktree: Bool) async -> SetupRun? {
         let setup = config.worktreeSetup
         guard project.isGitRepository, case .worktree = session.workspace else { return nil }
         let notices = setup.isEmpty ? [] : await copyAndLink(setup, session: session, project: project)
+        // What it copied is known from here on, and what is gone is said (#1731).
+        if !setup.copy.isEmpty { Task { await self.checkSetup(project.id) } }
         await checkoutReady?(session, project)
         guard setup.command != nil || !notices.isEmpty else { return nil }
         do {
@@ -43,7 +51,8 @@ extension SessionManager {
                 session: session, project: project
             )
             await placeTab(.terminal(info.id), in: session.id)
-            return SetupRun(terminal: info.id, runsCommand: setup.command != nil, hasNotices: !notices.isEmpty)
+            return SetupRun(
+                terminal: info.id, command: setup.command, hasNotices: !notices.isEmpty, session: session, project: project.id, isNewWorktree: isNewWorktree)
         } catch {
             Self.logger.error("Couldn't open the Setup terminal of \(session.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
             return nil
@@ -87,7 +96,7 @@ extension SessionManager {
     /// and its terminal closed on success in the background.
     func setUpCheckout(_ session: Session) async {
         guard let project = await store.project(session.projectID),
-              let run = await startWorktreeSetup(session, project: project, config: await configs.config(for: project)) else { return }
+              let run = await startWorktreeSetup(session, project: project, config: await configs.config(for: project), isNewWorktree: false) else { return }
         Task { _ = await self.finishWorktreeSetup(run) }
     }
 
@@ -95,6 +104,7 @@ extension SessionManager {
     func finishWorktreeSetup(_ run: SetupRun) async -> Bool {
         guard run.runsCommand else { return false }
         let code = await terminals.waitForExit(run.terminal)
+        Task { await self.noteSetupRun(run, code: code) }
         guard code == 0 else { return false }
         if !run.hasNotices { try? await terminals.close(run.terminal) }
         return true
@@ -136,7 +146,7 @@ extension SessionManager {
             return (try? await store.revealTab(.terminal(running.id), in: current.id)) ?? current
         }
         // Nil: copy/link done with nothing to show (or the terminal couldn't open, logged).
-        guard let run = await startWorktreeSetup(current, project: project, config: config) else {
+        guard let run = await startWorktreeSetup(current, project: project, config: config, isNewWorktree: false) else {
             return await store.session(current.id) ?? current
         }
         Task { _ = await self.finishWorktreeSetup(run) }

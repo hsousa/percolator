@@ -197,7 +197,7 @@ public struct RequestHandler: RequestHandling {
     public func handle(_ request: Request, connection: UUID, isRemote: Bool, scope: ToolScope?, unverified: Bool) async -> Response {
         if let scope, let history = await toolHistory(request, scope: scope) { return history }
         if let scope, let settings = await toolProjectSettings(request, scope: scope) { return settings }
-        if let scope, let test = await toolSetupTest(request, scope: scope) { return test }
+        if let scope, let answer = await toolSetupChat(request, scope: scope) { return answer }
         if let scope, await !allows(request, for: scope) { return .failure(ToolScope.denied(request)) }
         if let scope, let refusal = await toolPanelCheckRefusal(request, scope: scope) { return .failure(refusal) }
         return await route(request, connection: connection, isRemote: isRemote, tool: scope, unverified: unverified && scope == nil)
@@ -220,7 +220,7 @@ public struct RequestHandler: RequestHandling {
             case .hello(let hello):
                 return await welcome(hello)
             case .projectAdd, .projectTrust, .projectSetTrust, .projectTrustFile, .projectBranches, .projectRename, .projectRemove,
-                .projectOpenWorkspace, .projectResetName, .projectSetUp, .projectDismissSetup,
+                .projectOpenWorkspace, .projectResetName, .projectSetUp, .projectDismissSetup, .projectDismissSetupChange,
                 .projectUpdateSetting, .projectSetPanelSetting, .projectSetDefaultAccount, .projectSetDefault, .projectClone, .projectCancelClone:
                 return try await handleProject(request)
             case .sidebarApply(let params): return .sidebarLayout(try await manager.applySidebar(params))
@@ -234,7 +234,7 @@ public struct RequestHandler: RequestHandling {
                 return .worktreePool(try await manager.emptyWorktreePool(params.projectID))
             case .projectSimulatorServices(let params):
                 return .simulatorServices(try await projectSimulatorServicesState(params))
-            case .projectSettings, .projectTestSetup:
+            case .projectSettings, .projectTestSetup, .projectRecordSetup:
                 // #1382: tool connections are answered by `toolProjectSettings`; the person writes with `project.updateSetting`.
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is for agent tools"))
             case .diskUsage, .diskSkipped, .diskReclaim:
@@ -964,6 +964,8 @@ public struct RequestHandler: RequestHandling {
             return .sessionCreated(try await manager.setUpProject(target.projectID))
         case .projectDismissSetup(let target):
             return .project(try await manager.dismissProjectSetup(target.projectID))
+        case .projectDismissSetupChange(let params):
+            return .project(try await manager.dismissSetupChange(params))
         case .projectRemove(let params):
             let removal = try await manager.removeProject(params.projectID, removeWorktrees: params.removeWorktrees, force: params.force)
             // #1429: its panels' last runs go with it; their settings stay in the project's own files (ADR 0058).

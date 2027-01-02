@@ -128,6 +128,9 @@ public actor SessionManager {
     var setupStarts: [ProjectID: Task<SessionCreated, any Error>] = [:]
     /// Setup tests running, one per project at most.
     var setupTests: [ProjectID: SetupTestRun] = [:]
+    /// The last setup check queued per project (#1731); the next one waits for it.
+    var setupChecks: [ProjectID: Task<Void, Never>] = [:]
+    nonisolated let setupPaths = SetupWatchPaths()
     var setupTestTimeout: Duration = .seconds(600)
     func setSetupTestTimeout(_ timeout: Duration) { setupTestTimeout = timeout }
     var projectCreateWaiters: [ProjectID: [CheckedContinuation<Void, Never>]] = [:]
@@ -349,6 +352,8 @@ public actor SessionManager {
         let project = try await inFileOrder(params.projectID) { try await $0.storeProjectTrust(params) }
         // Not waited for: it may start the setup chat's turn.
         if withheld { Task { await self.noteSetupTrusted(project.id) } }
+        // A failure of the command this one replaces is over (#1731).
+        Task { await self.checkSetup(project.id) }
         return project
     }
 

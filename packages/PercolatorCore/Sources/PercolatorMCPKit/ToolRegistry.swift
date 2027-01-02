@@ -83,6 +83,8 @@ public protocol ToolContext: Sendable {
     func projectSettings(changes: [ProjectSettingKey: SettingChange], shared: Bool) async throws -> Project
     /// `project.testSetup` (#1383): the project's setup tried in a worktree the daemon makes and removes. Takes minutes.
     func testProjectSetup() async throws -> ProjectSetupTest
+    /// `project.recordSetup` (#1731): the files the setup relies on; both nil = the person kept it as it is.
+    func recordProjectSetup(files: [String]?, toolFiles: [String]?) async throws
 
     /// `disk.skipped` of this session's project (#1734). Resent after a lost connection: it only reads.
     func diskSkipped() async throws -> DiskSkipped

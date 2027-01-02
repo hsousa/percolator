@@ -59,6 +59,13 @@ struct ProjectOverview: View {
                     ProjectSetupCard(projectName: project.name, setUp: { await actions.setUpProject(project.id) }, dismiss: { await actions.dismissProjectSetup(project.id) })
                 }
             }
+            if let notice = store.setupNotice(project) {
+                Section {
+                    ProjectSetupNoticeCard(
+                        notice: notice, review: { await actions.setUpProject(project.id) },
+                        dismiss: { await actions.dismissSetupChange(project.id, change: $0) })
+                }
+            }
             Section {
                 header(model)
                 LabeledContent("Live sessions") { value(model.liveSummary, id: "project-live") }
@@ -77,6 +84,7 @@ struct ProjectOverview: View {
         }
         .formStyle(.grouped)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: store.offersSetup(project))
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: store.setupNotice(project))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("project-page")
     }

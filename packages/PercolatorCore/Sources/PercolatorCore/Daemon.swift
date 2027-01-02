@@ -1200,6 +1200,7 @@ public final class Daemon: Sendable {
                         // After them: a session told of returned work is not in a turn about to go on.
                         await mergeQueue.start()
                         await manager.followIdentities()
+                        await manager.checkAllSetups()
                     }
                 }
             }

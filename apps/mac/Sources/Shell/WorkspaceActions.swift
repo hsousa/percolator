@@ -59,6 +59,11 @@ struct WorkspaceActions {
         }
     }
 
+    /// Hides the Overview's out-of-date card for that change, on every device (#1731).
+    func dismissSetupChange(_ project: ProjectID, change: String) async {
+        do { try await store.dismissSetupChange(project, change: change) } catch { scene.errorMessage = ErrorMessage.text(for: error) }
+    }
+
     /// Hides the Overview's setup card on every device.
     func dismissProjectSetup(_ project: ProjectID) async {
         do { try await store.dismissProjectSetup(project) } catch { scene.errorMessage = ErrorMessage.text(for: error) }

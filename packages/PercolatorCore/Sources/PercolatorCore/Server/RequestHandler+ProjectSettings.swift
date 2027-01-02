@@ -12,14 +12,24 @@ extension RequestHandler {
         "This agent's permission mode only reads, so it can't run the project's setup: ask the person, or switch modes first"
     static let unansweredSetup = "Nothing is saved before the person answers: show them your suggestions and ask which to save first"
 
-    /// A tool's `project.testSetup` (#1383), judged before the allowlist; nil for any other request.
-    func toolSetupTest(_ request: Request, scope: ToolScope) async -> Response? {
-        guard case .projectTestSetup(let target) = request else { return nil }
-        guard target.sessionID == scope.sessionID else { return .failure(ToolScope.denied(request)) }
+    /// A setup chat's `project.testSetup` (#1383) and `project.recordSetup` (#1731), judged before the allowlist; nil for any
+    /// other request.
+    func toolSetupChat(_ request: Request, scope: ToolScope) async -> Response? {
+        let session: SessionID, refusal: String
+        switch request {
         // It runs the project's commands.
-        if await agentOnlyReads(scope) { return .failure(ProtocolError(code: .permissionDenied, message: Self.readOnlyAgentTest)) }
+        case .projectTestSetup(let target): (session, refusal) = (target.sessionID, Self.readOnlyAgentTest)
+        case .projectRecordSetup(let params): (session, refusal) = (params.sessionID, Self.readOnlyAgentWrite)
+        default: return nil
+        }
+        guard session == scope.sessionID else { return .failure(ToolScope.denied(request)) }
+        if await agentOnlyReads(scope) { return .failure(ProtocolError(code: .permissionDenied, message: refusal)) }
         do {
-            return .projectSetupTest(try await manager.testProjectSetup(session: target.sessionID, agent: scope.agentID))
+            guard case .projectRecordSetup(let params) = request else {
+                return .projectSetupTest(try await manager.testProjectSetup(session: session, agent: scope.agentID))
+            }
+            try await manager.recordSetup(params, agent: scope.agentID)
+            return .accepted
         } catch let error as ProtocolError {
             return .failure(error)
         } catch {

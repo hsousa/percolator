@@ -205,7 +205,7 @@ struct PercolatorApproval {
         return switch tool {
         case .browserOpen: [url, path, region, reveal]
         case .browserList, .simulatorList, .workspaceLayout, .sessionList, .diskUsage, .editorSelection, .panelList,
-             .mergeQueueStatus, .mergeQueueRemove: []
+             .mergeQueueStatus, .mergeQueueRemove, .projectSetupTest: []
         case .browserSnapshot, .browserBack, .browserForward, .browserReload: [tab]
         case .browserScreenshot: [tab, Field("full_page", String(localized: "Whole page", bundle: #bundle), .bool)]
         case .browserClick: [tab, ref]
@@ -303,7 +303,7 @@ struct PercolatorApproval {
              Field("unset", String(localized: "Unset", bundle: #bundle), .strings),
              Field("scope", String(localized: "Scope", bundle: #bundle))]
         case .panelOpen: [Field("id", String(localized: "Panel", bundle: #bundle)), Field("props", String(localized: "Props", bundle: #bundle), .object), region]
-        case .projectSetupTest: []
+        case .projectSetupFiles: [Field("files", String(localized: "Files", bundle: #bundle), .strings), Field("tool_files", String(localized: "Other tools' files", bundle: #bundle), .strings)]
         case .panelCheck: panelCheckFields
         case .panelRead: [tab]
         case .mergeQueueSubmit: mergeQueueSubmitFields
@@ -386,6 +386,7 @@ struct PercolatorApproval {
         case .historyRead: (String(localized: "Read history", bundle: #bundle), String(localized: "Allow a stored conversation to be read?", bundle: #bundle))
         case .editorSelection: (String(localized: "Read your editor selection", bundle: #bundle), String(localized: "Allow your editor selection to be read?", bundle: #bundle))
         case .projectSettings: (String(localized: "Change project settings", bundle: #bundle), String(localized: "Allow the project's settings to change?", bundle: #bundle))
+        case .projectSetupFiles: (String(localized: "Note what the setup relies on", bundle: #bundle), String(localized: "Allow these files to be watched for changes to the setup?", bundle: #bundle))
         case .projectSetupTest: (String(localized: "Test the project's setup", bundle: #bundle), String(localized: "Allow the project's setup to run in a throwaway worktree?", bundle: #bundle))
         case .editorSelect: (String(localized: "Select text in a file", bundle: #bundle), String(localized: "Allow this file to be shown with this text selected?", bundle: #bundle))
         case .panelList: (String(localized: "List panels", bundle: #bundle), String(localized: "Allow this session's panels to be listed?", bundle: #bundle))

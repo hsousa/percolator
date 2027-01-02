@@ -139,6 +139,27 @@ final class ProjectWorkspaceUITests: PercolatorCompanionUITestCase {
         XCTAssertFalse(start.exists, "the card stays beside its open chat")
     }
 
+    /// #1731: a setup that failed in a new worktree says so until it works again, and Fix Setup… opens the chat with what broke.
+    func testAFailedSetupSaysSoAndOpensTheSetupChat() async throws {
+        let fixture = try await startFixture(
+            FixtureSpec(project: "demo", sessions: ["main", "fix"], fakeClaudeTurn: .text, failedSetup: "npm ci"))
+        let app = launchApp(pairedWith: fixture)
+        let header = element(app, "project-header-demo")
+        XCTAssertTrue(header.waitForExistence(timeout: 30), app.debugDescription)
+        header.tap()
+        let detail = app.staticTexts["project-setup-notice-detail"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(detail.label.hasPrefix("“npm ci” ended with exit code 3 in “fix”."), detail.label)
+        XCTAssertFalse(app.buttons["project-setup-notice-dismiss"].exists, "what broke can be dismissed")
+        XCTAssertFalse(app.buttons["project-setup-start"].exists, "the first-time card shows too")
+        keep(app, "project-setup-broken")
+        app.buttons["project-setup-review"].tap()
+        XCTAssertTrue(element(app, "agent-surface").waitForExistence(timeout: 20), app.debugDescription)
+        let told = app.staticTexts.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'prompt-bubble-' AND label CONTAINS 'npm ci'")).firstMatch
+        XCTAssertTrue(told.waitForExistence(timeout: 20), app.debugDescription)
+    }
+
     /// A workspace's chat has no Fork from Here (its reply's other actions stay).
     func testAReplyInAWorkspaceOffersNoFork() async throws {
         let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main"], fakeClaudeTurn: .text))

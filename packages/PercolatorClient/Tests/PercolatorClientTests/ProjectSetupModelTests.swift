@@ -63,6 +63,34 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    /// #1731: also while the chat that fixes it is open, and never beside the first-time card.
+    @Test func whatBrokeGoesBeforeWhatChangedAndADismissedChangeSaysNothing() async {
+        let change = ProjectSetupChange(id: "c", files: [ProjectSetupFileChange(path: "a", kind: .added)])
+        let failure = ProjectSetupFailure(command: "make", session: "s", exitCode: 1)
+        let (store, _) = await connected(Self.project(), chatOpen: true)
+        func notice(_ setup: ProjectSetup?, git: Bool = true) -> ProjectSetupNotice? { store.setupNotice(Self.project(configured: true, git: git, setup: setup)) }
+        #expect(notice(nil) == nil && notice(ProjectSetup(dismissed: true)) == nil)
+        #expect(notice(ProjectSetup(agentID: Self.chat, change: change)) == .outOfDate(change))
+        #expect(notice(ProjectSetup(change: change, dismissedChange: "c")) == nil)
+        #expect(notice(ProjectSetup(change: change, dismissedChange: "b")) == .outOfDate(change))
+        #expect(notice(ProjectSetup(change: change, failure: failure)) == .broken(failure, missing: []))
+        #expect(notice(ProjectSetup(missing: [".env"])) == .broken(nil, missing: [".env"]))
+        #expect(notice(ProjectSetup(missing: [".env"]), git: false) == nil)
+        #expect(!store.offersSetup(Self.project(setup: ProjectSetup(failure: failure))))
+        await store.stop()
+    }
+
+    @Test func dismissingAChangeNamesIt() async throws {
+        let project = Self.project()
+        let (store, link) = await connected(project) { _ in .project(project) }
+        try await store.dismissSetupChange(project.id, change: "c")
+        #expect(link.intents.contains(.projectDismissSetupChange(DismissSetupChangeParams(projectID: project.id, change: "c"))))
+        await store.stop()
+        let (other, _) = await connected(project)
+        await #expect(throws: ClientError.self) { try await other.dismissSetupChange(project.id, change: "c") }
+        await other.stop()
+    }
+
     @Test func settingUpAnswersTheChatAndDismissingAsksTheDaemon() async throws {
         let project = Self.project(), session = Self.session(chatOpen: true)
         let (store, link) = await connected(project) { request in

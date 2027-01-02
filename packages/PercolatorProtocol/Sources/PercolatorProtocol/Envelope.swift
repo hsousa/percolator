@@ -30,6 +30,8 @@ public enum Request: Sendable, Equatable {
     case projectSetUp(ProjectTarget)
     /// Hides the Overview's setup card on every device. Person only. Added in 272.
     case projectDismissSetup(ProjectTarget)
+    /// Hides the Overview's "may be out of date" card for that change only, on every device; `.project`. Person only. Added in 276 (#1731).
+    case projectDismissSetupChange(DismissSetupChangeParams)
     /// `project.iconImage`: the bytes of the project's resolved icon image; answered with `.projectIconImage`. Added in 52 (#133).
     case projectIconImage(ProjectIconImageParams)
     /// `project.importIcon`: store an image in the repo as the project's icon file; answered with `.projectIconImported`. Added in 52 (#133).
@@ -437,6 +439,8 @@ public enum Request: Sendable, Equatable {
     case projectSettings(ProjectSettingsParams)
     /// The setup chat's tool: runs the project's worktree setup in a throwaway worktree. Added in 272 (#1383).
     case projectTestSetup(SessionTarget)
+    /// The setup chat's tool: the files the setup relies on, or that the person kept it as it is. Added in 276 (#1731).
+    case projectRecordSetup(RecordSetupParams)
     /// `slots.subscribe`: follow the machine-wide build/test queue; answered with `.slotSnapshot`, then `slots` envelopes. Added in 46 (#192).
     case slotsSubscribe
     /// `slots.unsubscribe`: stop following the queue. Added in 46 (#192).
@@ -486,6 +490,7 @@ public enum Request: Sendable, Equatable {
         case .projectOpenWorkspace: "project.openWorkspace"
         case .projectSetUp: "project.setUp"
         case .projectDismissSetup: "project.dismissSetup"
+        case .projectDismissSetupChange: "project.dismissSetupChange"
         case .projectRemove: "project.remove"
         case .sidebarApply: "sidebar.apply"
         case .sessionCreate: "session.create"
@@ -718,6 +723,7 @@ public enum Request: Sendable, Equatable {
         case .projectSimulatorServices: "project.simulatorServices"
         case .projectSettings: "project.settings"
         case .projectTestSetup: "project.testSetup"
+        case .projectRecordSetup: "project.recordSetup"
         case .slotsSubscribe: "slots.subscribe"
         case .slotsUnsubscribe: "slots.unsubscribe"
         case .slotsPrioritize: "slots.prioritize"
@@ -753,6 +759,7 @@ public enum Request: Sendable, Equatable {
         case .projectOpenWorkspace(let params): try container.encode(params, forKey: key)
         case .projectSetUp(let params): try container.encode(params, forKey: key)
         case .projectDismissSetup(let params): try container.encode(params, forKey: key)
+        case .projectDismissSetupChange(let params): try container.encode(params, forKey: key)
         case .projectRemove(let params): try container.encode(params, forKey: key)
         case .sidebarApply(let params): try container.encode(params, forKey: key)
         case .sessionCreate(let params): try container.encode(params, forKey: key)
@@ -940,6 +947,7 @@ public enum Request: Sendable, Equatable {
         case .projectSimulatorServices(let params): try container.encode(params, forKey: key)
         case .projectSettings(let params): try container.encode(params, forKey: key)
         case .projectTestSetup(let params): try container.encode(params, forKey: key)
+        case .projectRecordSetup(let params): try container.encode(params, forKey: key)
         case .hostSetSetting(let params): try container.encode(params, forKey: key)
         case .hostSetUserShims(let params): try container.encode(params, forKey: key)
         case .simulatorList(let params): try container.encode(params, forKey: key)
@@ -991,6 +999,7 @@ public enum Request: Sendable, Equatable {
         case "project.openWorkspace": .projectOpenWorkspace(try container.decode(ProjectTarget.self, forKey: key))
         case "project.setUp": .projectSetUp(try container.decode(ProjectTarget.self, forKey: key))
         case "project.dismissSetup": .projectDismissSetup(try container.decode(ProjectTarget.self, forKey: key))
+        case "project.dismissSetupChange": .projectDismissSetupChange(try container.decode(DismissSetupChangeParams.self, forKey: key))
         case "project.remove": .projectRemove(try container.decode(ProjectRemoveParams.self, forKey: key))
         case "sidebar.apply": .sidebarApply(try container.decode(SidebarApplyParams.self, forKey: key))
         case "session.create": .sessionCreate(try container.decode(SessionCreateParams.self, forKey: key))
@@ -1234,6 +1243,7 @@ public enum Request: Sendable, Equatable {
         case "project.simulatorServices": .projectSimulatorServices(try container.decode(ProjectSimulatorServicesParams.self, forKey: key))
         case "project.settings": .projectSettings(try container.decode(ProjectSettingsParams.self, forKey: key))
         case "project.testSetup": .projectTestSetup(try container.decode(SessionTarget.self, forKey: key))
+        case "project.recordSetup": .projectRecordSetup(try container.decode(RecordSetupParams.self, forKey: key))
         case "sub": .sub(try container.decode(Topic.self, forKey: key))
         case "unsub": .unsub(try container.decode(Topic.self, forKey: key))
         default: throw UnknownRequestMethod(method: method)

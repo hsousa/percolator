@@ -464,7 +464,12 @@ public enum ProtocolVersion {
     /// 275: cloning into a project (#1726): `project.clone` (`ProjectCloneParams`) -> `projectClone` (`ProjectClone`),
     ///      `project.cancelClone` (`ProjectCloneTarget`), event `project.clones`, `Snapshot.projectClones` (omitted when
     ///      empty), `DaemonDrain.clones` (optional)
-    public static let current = 275
+    /// 276: a setup that fails or is out of date (#1731): `ProjectSetup.change`, `.dismissedChange`, `.failure` and `.missing` (all
+    ///      optional), `project.dismissSetupChange` (`DismissSetupChangeParams`) -> `project`, person only, and the tool-only
+    ///      `project.recordSetup` (`RecordSetupParams`) -> `accepted`
+    public static let current = 276
+    /// The first version whose daemon says when a project's setup fails or may be out of date (#1731).
+    public static let setupChanges = 276
     /// The first version whose daemon clones (#1726).
     public static let projectClone = 275
     /// The first version whose projects say where their name and icon come from, and can go back to them (#1729).

@@ -9,6 +9,8 @@ covers:
   - packages/PercolatorCore/Sources/PercolatorCore/Sessions/SessionManager+Setup.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Sessions/SessionManager+ProjectSetup.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Sessions/ProjectSetupPrompt.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Sessions/SessionManager+SetupCheck.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Sessions/ProjectSetupFiles.swift
   - packages/PercolatorClient/Sources/PercolatorClient/DaemonStore+ProjectSetup.swift
   - packages/PercolatorUI/Sources/PercolatorUI/ProjectSetup/*
   - packages/PercolatorUI/Sources/PercolatorUI/Palette/ForkSession/*
@@ -206,6 +208,17 @@ The offer is there while nothing but the project's icon or color is set. Dismiss
 
 - Right-click the project in the sidebar (touch and hold it on iPhone and iPad) and choose **Set Up Project…**.
 - Press `⌘K` and type "set up", or choose **Set Up Project…** in **Open…**.
+
+### When setup breaks or goes out of date
+
+The project's Overview tells you when its setup needs attention:
+
+- **Worktree setup failed** or **A file to copy is missing**: the setup command failed in a new worktree, or a file to copy was in the project folder before and is gone. You can't dismiss this. It goes away when setup works again, for example after **Run Setup Again** succeeds or the file is back. Choose **Fix Setup…** to work on it with the agent.
+- **Setup may be out of date**: a file the setup relied on, such as a lockfile, was added, removed or replaced, or another tool's setup file changed. Ordinary edits say nothing. Choose **Review Setup…**, or dismiss it. A dismissed change stays hidden on all your devices, and a later change shows again.
+
+Both buttons open the setup chat with what happened. The agent proposes only what should be different, saves nothing until you accept, and a changed command needs your trust again.
+
+Percolator looks at the project folder only, so a change in a worktree counts once it is in that folder. Settings you wrote yourself are only checked for what broke, because the agent never noted which files they rely on.
 
 ## Naming
 

@@ -182,6 +182,7 @@ extension SessionManager {
         try await agents.recallDelivered(target.id, agent: target.agentID, in: session)
         let removed = try await agents.removeQueued(target.id, agent: target.agentID, in: session)
         if removed.origin == .agentCompaction { await agents.removeAgentFollowUps(agent: target.agentID, in: session) }
+        await noteUnread(removed, agent: target.agentID)
     }
 
     /// Takes queued prompt `target.id` out of the queue and answers its text, for the composer to edit; `notFound` if it
@@ -195,6 +196,7 @@ extension SessionManager {
         try await agents.recallDelivered(target.id, agent: target.agentID, in: session)
         let taken = try await agents.removeQueued(target.id, agent: target.agentID, in: session)
         if taken.origin == .agentCompaction { await agents.removeAgentFollowUps(agent: target.agentID, in: session) }
+        await noteUnread(taken, agent: target.agentID)
         return QueueTaken(text: taken.text, attachments: taken.attachments)
     }
 

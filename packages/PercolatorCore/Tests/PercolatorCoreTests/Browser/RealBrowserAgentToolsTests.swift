@@ -63,6 +63,7 @@ actor HostToolContext: ToolContext {
     func diskPrune(dryRun: Bool) async throws -> DiskReclaimResult { throw Self.unused }
     func projectSettings(changes: [ProjectSettingKey: SettingChange], shared: Bool) async throws -> Project { throw Self.unused }
     func testProjectSetup() async throws -> ProjectSetupTest { throw Self.unused }
+    func recordProjectSetup(files: [String]?, toolFiles: [String]?) async throws { throw Self.unused }
     func searchHistory(_ params: HistorySearchParams) async throws -> HistorySearchResults { throw Self.unused }
     func readHistory(_ params: HistoryReadParams) async throws -> HistoryReadPage { throw Self.unused }
     func simulators() async throws -> [SimulatorDevice] { throw Self.unused }

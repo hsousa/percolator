@@ -33,17 +33,24 @@ extension SessionManager {
         guard project.isGitRepository else {
             throw ProtocolError(code: .invalidRequest, message: "\(project.name) isn't a git repository: worktree setup and cleanup rules need one")
         }
-        if let open = project.setup?.agentID, workspace.agents.contains(where: { $0.id == open }) {
+        // As it is now: what broke or changed meanwhile goes into the chat (#1731).
+        await checkSetup(id)
+        let current = await store.project(id) ?? project
+        let news = ProjectSetupPrompt.News(current)
+        if let open = current.setup?.agentID, workspace.agents.contains(where: { $0.id == open }) {
+            if let news, news.key != current.setupRecord?.told { try await tell(news, chat: open, project: current) }
             return SessionCreated(session: workspace, agentID: open)
         }
         // Named before its first turn: its tools find the gate closed from the start.
-        let agent = AgentID(host: hostID), before = project.setup
-        try await updateSetup(id) {
-            $0.agentID = agent
-            $0.answered = false
+        let agent = AgentID(host: hostID), before = current.setup
+        try await updateSetup(id) { setup, record in
+            setup.agentID = agent
+            setup.answered = false
+            record.told = news?.key
+            record.reviewing = news?.change?.id
         }
         do {
-            let reason: ProjectSetupPrompt.Reason = project.settings?.isConfigured == true ? .configured : .firstTime
+            let reason: ProjectSetupPrompt.Reason = news.map { .changed($0) } ?? (current.settings?.isConfigured == true ? .configured : .firstTime)
             let created = try await createAgent(
                 AgentCreateParams(sessionID: workspace.id, prompt: ProjectSetupPrompt.text(reason)), addedBy: nil,
                 title: ProjectSetupPrompt.title, newID: agent)
@@ -54,28 +61,60 @@ extension SessionManager {
             }
             return created
         } catch {
-            try? await updateSetup(id) {
-                $0.agentID = before?.agentID
-                $0.answered = before?.answered ?? false
+            try? await updateSetup(id) { setup, record in
+                setup.agentID = before?.agentID
+                setup.answered = before?.answered ?? false
+                record.told = nil
+                record.reviewing = nil
             }
             throw error
+        }
+    }
+
+    /// Sends `news` into the open setup chat. Nothing is saved until the person answers again, whatever they accepted before.
+    private func tell(_ news: ProjectSetupPrompt.News, chat: AgentID, project: Project) async throws {
+        let before = project.setupRecord
+        try await updateSetup(project.id) { setup, record in
+            setup.answered = false
+            record.told = news.key
+            record.reviewing = news.change?.id
+        }
+        do {
+            try await prompt(AgentPromptParams(agentID: chat, text: ProjectSetupPrompt.text(.changed(news))))
+        } catch {
+            // Untold, so the next try sends it; the gate stays shut.
+            try? await updateSetup(project.id) { _, record in
+                record.told = before?.told
+                record.reviewing = before?.reviewing
+            }
+            throw error
+        }
+    }
+
+    /// A queued prompt was taken out before the agent read it: a review is sent again the next time it is asked for (#1731).
+    func noteUnread(_ prompt: QueuedPrompt, agent: AgentID) async {
+        guard ProjectSetupPrompt.isReview(prompt.text), let project = await store.projects.first(where: { $0.setup?.agentID == agent }) else { return }
+        try? await updateSetup(project.id) { _, record in
+            record.told = nil
+            record.reviewing = nil
         }
     }
 
     /// `project.dismissSetup`: the Overview offers it no more, on any device.
     public func dismissProjectSetup(_ id: ProjectID) async throws -> Project {
         guard await store.project(id) != nil else { throw ProtocolError(code: .notFound, message: "No such project \(id)") }
-        try await updateSetup(id) { $0.dismissed = true }
+        try await updateSetup(id) { setup, _ in setup.dismissed = true }
         guard let project = await store.project(id) else { throw ProtocolError(code: .notFound, message: "No such project \(id)") }
         return project
     }
 
-    private func updateSetup(_ id: ProjectID, _ change: @escaping @Sendable (inout ProjectSetup) -> Void) async throws {
+    func updateSetup(_ id: ProjectID, _ change: @escaping @Sendable (inout ProjectSetup, inout ProjectSetupRecord) -> Void) async throws {
         do {
             try await projectSettings.update(id) {
-                var setup = $0.setup ?? ProjectSetup()
-                change(&setup)
+                var setup = $0.setup ?? ProjectSetup(), record = $0.setupRecord ?? ProjectSetupRecord()
+                change(&setup, &record)
                 $0.setup = setup
+                if $0.setupRecord != nil || record != ProjectSetupRecord() { $0.setupRecord = record }
             }
         } catch {
             throw ProtocolError(code: .internalError, message: "Couldn't save the project: \(error.localizedDescription)")
@@ -87,8 +126,11 @@ extension SessionManager {
     /// The person wrote to `agent` or answered its question: a setup chat may save from here on.
     func notePersonAnswered(_ agent: AgentID) async {
         guard let project = await store.projects.first(where: { $0.setup?.agentID == agent }), project.setup?.answered == false else { return }
+        // A review still queued asks again in its own turn: an answer to what came before says nothing about it (#1731).
+        if let session = await store.session(containingAgent: agent),
+           await agents.queue(of: agent, in: session).items.contains(where: { ProjectSetupPrompt.isReview($0.text) }) { return }
         do {
-            try await updateSetup(project.id) { if $0.agentID == agent { $0.answered = true } }
+            try await updateSetup(project.id) { setup, _ in if setup.agentID == agent { setup.answered = true } }
         } catch {
             Self.logger.error("Couldn't open \(project.name, privacy: .public)'s setup chat for saving: \(error.localizedDescription, privacy: .public)")
         }
@@ -157,7 +199,10 @@ extension SessionManager {
                     self.setupTests[project.id] = nil
                     self.endProjectCreate(project.id)
                 }
-                return try await self.runSetupTest(setup, project: project)
+                let test = try await self.runSetupTest(setup, project: project)
+                // Also when a copy went wrong: that is the copy's trouble, not the command's.
+                if test.exitCode == 0, let command = setup.command { await self.checkSetup(project.id, outcome: .worked(command)) }
+                return test
             }
             setupTests[project.id] = SetupTestRun(setup: setup, agent: agent, task: task)
             return try await task.value

@@ -479,8 +479,10 @@ import PercolatorProtocol
             .projectOpenWorkspace(ProjectTarget(projectID: project)),
             .projectSetUp(ProjectTarget(projectID: project)),
             .projectDismissSetup(ProjectTarget(projectID: project)),
+            .projectDismissSetupChange(DismissSetupChangeParams(projectID: project, change: "c")),
             // #1383: the setup chat's alone (`toolSetupTest`).
             .projectTestSetup(SessionTarget(sessionID: rig.other.id)),
+            .projectRecordSetup(RecordSetupParams(sessionID: rig.other.id)),
             .sidebarApply(SidebarApplyParams(ops: [.setProjectSort(.alphabetical)])),
             .sessionCreate(SessionCreateParams(projectID: project, name: "n", workspace: .root)),
             .sessionFork(SessionForkParams(sessionID: session, agentID: agent, messageID: "msg_1", workspace: .same, name: "n")),
@@ -714,7 +716,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 257
+    static let kindCount = 259
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -1040,6 +1042,8 @@ import PercolatorProtocol
         case .projectDismissSetup: 251
         case .projectTestSetup: 252
         case .diskSkipped: 253
+        case .projectDismissSetupChange: 257
+        case .projectRecordSetup: 258
         }
     }
 }

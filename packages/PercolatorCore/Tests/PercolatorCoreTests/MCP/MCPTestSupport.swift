@@ -376,6 +376,12 @@ actor FakeToolContext: ToolContext {
         return setupTestAnswer
     }
 
+    private(set) var recordedSetups: [[[String]?]] = []
+    func recordProjectSetup(files: [String]?, toolFiles: [String]?) async throws {
+        if let failure { throw failure }
+        recordedSetups.append([files, toolFiles])
+    }
+
     func diskUsage() async throws -> DiskUsage {
         diskUsageCalls += 1
         if let failure { throw failure }

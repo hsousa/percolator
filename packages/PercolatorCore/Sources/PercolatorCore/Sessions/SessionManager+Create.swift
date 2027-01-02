@@ -400,7 +400,9 @@ extension SessionManager {
         // Either way `checkoutReady` runs first (#1517).
         let setupRun: SetupRun?
         if plan.needsCheckout {
-            setupRun = await startWorktreeSetup(session, project: project, config: config)
+            // A branch that was there may be older than the setup (#1731).
+            let isOldBranch = if case .existingBranch = plan { true } else { false }
+            setupRun = await startWorktreeSetup(session, project: project, config: config, isNewWorktree: !isOldBranch)
         } else {
             await checkoutReady?(session, project)
             setupRun = nil

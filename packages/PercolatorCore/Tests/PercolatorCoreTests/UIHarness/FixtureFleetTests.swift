@@ -419,6 +419,20 @@ import PercolatorMCPKit
         #expect(await fleet.stop(info.id))
     }
 
+    /// `failedSetup` (#1731): the project says so, and the terminals opened afterwards work.
+    @Test func aFailedSetupIsReported() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app", sessions: ["main", "fix"], failedSetup: "npm ci"))
+        let daemon = try #require(await fleet.daemon(info.id))
+        let (client, welcome) = try await DaemonClient.connect(socketPath: await daemon.socket, clientKind: .test)
+        let failure = try #require(welcome.snapshot.projects.first?.setup?.failure)
+        #expect(failure.command == "npm ci" && failure.exitCode == FixtureSpec.failedSetupExitCode && failure.session == "fix")
+        await client.close()
+        #expect(await fleet.stop(info.id))
+    }
+
     /// `committedConfig` (#1541): what the project's own config asks to run waits for approval in its root session.
     @Test func aCommittedConfigWaitsForApproval() async throws {
         let temp = try TempDir()

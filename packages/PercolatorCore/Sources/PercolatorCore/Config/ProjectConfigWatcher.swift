@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Synchronization
 
 /// Watches the two repo config files (`.percolator.json`, `.percolator.local.json`), `.git/config` (remotes, #1411) and the resolved icon image
-/// (`IconWatchPaths`) of every git project: one FSEvents stream per project root, filtered to those paths, debounced (each event restarts the window). `onChange` runs once
+/// (`IconWatchPaths`), and the files its setup relies on (`SetupWatchPaths`, #1731), of every git project: one FSEvents stream per project root, filtered to those paths, debounced (each event restarts the window). `onChange` runs once
 /// per quiet window; it refreshes the project's settings (a no-op for the daemon's own writes). A non-git project is watched only for its `.git` appearing (`SessionManager.adoptGitIfNeeded`). A stream FSEvents refuses is logged and dropped: no polling fallback, settings still
 /// refresh on start and on requests.
 /// With `onIdentityChange`, a second stream per project (git or not) reports changes of what its name and icon are read from
@@ -18,13 +18,15 @@ actor ProjectConfigWatcher {
     private let iconPaths: IconWatchPaths
     private let identityDebounce: Duration
     private let onIdentityChange: (@Sendable (ProjectID) async -> Void)?
+    /// The files the project's setup relied on, and the ones it copies (#1731).
+    private let setupPaths: SetupWatchPaths
     private var watches: [ProjectID: (handle: any FileWatchHandle, debouncer: Debouncer)] = [:]
     private var identityWatches: [ProjectID: (handle: any FileWatchHandle, debouncer: Debouncer)] = [:]
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "settings")
 
     init(
         watching: any FileWatching, debounce: Duration = .milliseconds(200), clock: any Clock<Duration> = ContinuousClock(),
-        iconPaths: IconWatchPaths = IconWatchPaths(), identityDebounce: Duration = .seconds(5),
+        iconPaths: IconWatchPaths = IconWatchPaths(), setupPaths: SetupWatchPaths = SetupWatchPaths(), identityDebounce: Duration = .seconds(5),
         onIdentityChange: (@Sendable (ProjectID) async -> Void)? = nil, onChange: @escaping @Sendable (ProjectID) async -> Void
     ) {
         self.identityDebounce = identityDebounce
@@ -33,6 +35,7 @@ actor ProjectConfigWatcher {
         self.debounce = debounce
         self.clock = clock
         self.iconPaths = iconPaths
+        self.setupPaths = setupPaths
         self.onChange = onChange
     }
 
@@ -48,13 +51,14 @@ actor ProjectConfigWatcher {
         let debouncer = Debouncer(delay: debounce, clock: clock) { await onChange(id) }
         let rootURL = URL(fileURLWithPath: project.path, isDirectory: true).canonicalized
         let root = rootURL.path
-        let iconPaths = iconPaths
+        let iconPaths = iconPaths, setupPaths = setupPaths
         let handle = watching.watch(
             rootURL,
             isRelevant: {
                 // A non-git project only waits for its `.git` to appear (it then becomes a git project).
                 guard isGit else { return Self.isGitMarker($0, root: root) }
                 return Self.isConfigFile($0, root: root) || Self.isRemoteConfig($0, root: root) || iconPaths.matches(id, eventPath: $0)
+                    || setupPaths.matches(id, eventPath: $0)
             }, onChange: { debouncer.poke() })
         guard handle.isWatching else {
             handle.stop()

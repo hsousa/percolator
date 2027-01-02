@@ -35,7 +35,7 @@ Full detail for `PercolatorCore/Config/AGENTS.md`.
 - Write: temp `.<name>.<uuid>.tmp` via `O_CREAT|O_EXCL` with the target's mode then `fchmod` before any byte; `rename(2)`.
 
 ## `ProjectConfigWatcher` (`SessionManager.configWatcher`)
-- One FSEvents stream per git project root; relevant = `.percolator.json`/`.percolator.local.json` directly under the canonical root (`/var` vs `/private/var`) or the resolved icon image (`IconWatchPaths`); `.git` unwatched. 200 ms trailing debounce. Own writes trigger it; unchanged refresh -> no upsert.
+- One FSEvents stream per git project root; relevant = `.percolator.json`/`.percolator.local.json` directly under the canonical root (`/var` vs `/private/var`) or the resolved icon image (`IconWatchPaths`) or a file the setup relied on (`SetupWatchPaths`, #1731); `.git` unwatched. 200 ms trailing debounce. Own writes trigger it; unchanged refresh -> no upsert.
 - `startConfigWatcher` in `Daemon.start` after `reconcileWorktreePools`, before migration and `refreshAllSettings`. FSEvents refused: logged once, no polling. A young stream's rescans (`../Diff/AGENTS.md`, #659) refresh the project too.
 
 ## Host settings (`HostSettingsService`)

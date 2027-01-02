@@ -288,6 +288,12 @@ public actor DaemonSession: ToolContext {
         return test
     }
 
+    /// Resent after a lost connection: the same lists record the same again.
+    public func recordProjectSetup(files: [String]?, toolFiles: [String]?) async throws {
+        let response = try await send(.projectRecordSetup(RecordSetupParams(sessionID: sessionID, files: files, toolFiles: toolFiles)))
+        guard case .accepted = response else { throw Self.unexpected(response) }
+    }
+
     /// `disk.skipped` of this session's project (#1734). Resent after a lost connection: it only reads.
     public func diskSkipped() async throws -> DiskSkipped {
         let response = try await send(.diskSkipped(DiskSkippedParams(projectID: try await session().projectID)))

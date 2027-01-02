@@ -80,6 +80,11 @@ struct WorkspaceActions {
         do { await openAgentTab(try await store.setUpProject(session.projectID).agent) } catch { errorMessage = ErrorMessage.text(for: error) }
     }
 
+    /// Hides the Overview's out-of-date card for that change, on every device (#1731).
+    func dismissSetupChange(_ change: String) async {
+        do { try await store.dismissSetupChange(session.projectID, change: change) } catch { errorMessage = ErrorMessage.text(for: error) }
+    }
+
     /// Hides the Overview's setup card on every device.
     func dismissProjectSetup() async {
         do { try await store.dismissProjectSetup(session.projectID) } catch { errorMessage = ErrorMessage.text(for: error) }

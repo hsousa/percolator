@@ -124,6 +124,8 @@ extension SessionManager {
         dropDiskUsage(id)
         await configWatcher?.unwatch(id)
         await projectSettings.forget(id)
+        await setupChecks[id]?.value
+        setupPaths.forget(id)
         IconThumbnailCache(root: paths.iconCacheRoot).removeProject(id)
         await sessionsRemoved?(sessions.map(\.id))
         await simulatorsAbandoned?(AbandonedSimulators(project: current, sessions: sessions, projectRemoved: true))

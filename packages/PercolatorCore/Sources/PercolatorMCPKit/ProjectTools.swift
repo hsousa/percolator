@@ -11,7 +11,7 @@ public enum ProjectTools {
     /// give a tool 60 s.
     static let skippedDeadline = Duration.seconds(20)
 
-    static func make(clock: any Clock<Duration> = ContinuousClock()) -> [ToolDefinition] { [settings(clock: clock), setupTest] }
+    static func make(clock: any Clock<Duration> = ContinuousClock()) -> [ToolDefinition] { [settings(clock: clock), setupTest, setupFiles] }
 
     private static func settings(clock: any Clock<Duration>) -> ToolDefinition { ToolDefinition(
         name: "project_settings",
@@ -121,6 +121,34 @@ public enum ProjectTools {
     ) { arguments, context in
         _ = try Arguments(arguments, allowed: [])
         return ToolResult(text: describe(try await context.testProjectSetup()))
+    }
+
+    /// #1731. The daemon refuses every caller but the project's setup chat.
+    static let setupFiles = ToolDefinition(
+        name: "project_setup_files",
+        description: """
+            For the chat that sets this project up (Set Up Project), after the person answered and the accepted settings are saved: names the files \
+            the setup relies on, so Percolator can say later that it may be out of date. files: paths whose being there matters (package \
+            manifests, lockfiles, version files); editing one says nothing. List ones that aren't there yet too when their arrival would change the \
+            setup, such as another package manager's lockfile. tool_files: other tools' setup files, whose content matters too. Each call replaces \
+            the lists. Without arguments: the person kept the setup as it is, so the change this chat was opened with isn't mentioned again.
+            """,
+        inputSchema: SimulatorTools.schema([
+            "files": .object([
+                "type": .string("array"), "items": .object(["type": .string("string")]),
+                "description": .string("Paths relative to the project folder, no patterns, at most \(RecordSetupParams.maxFiles)."),
+            ]),
+            "tool_files": .object([
+                "type": .string("array"), "items": .object(["type": .string("string")]),
+                "description": .string("Other tools' setup files, such as conductor.json: paths relative to the project folder."),
+            ]),
+        ])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["files", "tool_files"])
+        let files = try args.optionalStrings("files"), toolFiles = try args.optionalStrings("tool_files")
+        try await context.recordProjectSetup(files: files, toolFiles: toolFiles)
+        guard files != nil || toolFiles != nil else { return ToolResult(text: "Kept as it is: Percolator won't mention this change again.") }
+        return ToolResult(text: "Recorded. Percolator tells the person when one of these files is added, removed or replaced, or a tool file changes.")
     }
 
     // MARK: Arguments

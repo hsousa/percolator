@@ -54,6 +54,8 @@ import PercolatorProtocol
         let refused = await mine.callTool(id: 1, "project_setup_test")
         #expect(refused.isError == true)
         #expect(refused.text?.contains("Only the project's setup chat") == true, "\(refused.text ?? "")")
+        let notRecorded = await mine.callTool(id: 2, "project_setup_files")
+        #expect(notRecorded.text?.contains("Only the project's setup chat") == true, "\(notRecorded.text ?? "")")
         await mine.finish()
 
         _ = try await rig.f.manager.updateProjectSetting(
@@ -65,6 +67,9 @@ import PercolatorProtocol
         let setup = MCPHarness(context: DaemonSession(socket: rig.socket, token: token, sessionID: chat.session.id, agentID: agent))
         let result = await setup.callTool(id: 1, "project_setup_test")
         #expect(result.text?.contains("Nothing copied for missing.env") == true, "\(result.text ?? "")")
+        await rig.f.manager.notePersonAnswered(agent)
+        #expect(await setup.callTool(id: 2, "project_setup_files", arguments: #"{"files": ["a"]}"#).isError == false)
+        #expect(await rig.f.store.project(rig.mine.projectID)?.setupRecord?.files?.map(\.path) == ["a"])
         await setup.finish()
     }
 }

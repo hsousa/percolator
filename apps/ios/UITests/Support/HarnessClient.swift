@@ -59,6 +59,8 @@ struct FixtureSpec: Encodable {
     var queuedSession: String?
     /// #1593: the daemon's sample sidebar too (`DemoSidebarSeed`), merge queues included.
     var demoSidebar = false
+    /// #1731: the project's setup command, which ended with exit code 3 in the first later session's new worktree.
+    var failedSetup: String?
 
     enum FakeTurn: String, Encodable {
         /// "Say hello to the phone" -> "Hello from Claude."

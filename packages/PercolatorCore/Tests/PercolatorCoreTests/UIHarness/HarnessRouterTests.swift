@@ -251,6 +251,15 @@ private struct Boom: Error, CustomStringConvertible {
         #expect(await fixtures.started == [FixtureSpec(committedConfig: #"{"terminals":[]}"#)])
     }
 
+    /// #1731: a setup that failed in the first later session.
+    @Test func aFailedSetupIsDecoded() async {
+        let fixtures = FakeFixtures()
+        let body = Data(#"{"sessions":["main","fix"],"failedSetup":"npm ci"}"#.utf8)
+        let response = await HarnessRouter(fixtures: fixtures).handle(HarnessRequest(method: "POST", path: "/daemons", body: body))
+        #expect(response.status == 200)
+        #expect(await fixtures.started == [FixtureSpec(sessions: ["main", "fix"], failedSetup: "npm ci")])
+    }
+
     /// #1394: the program every terminal runs as.
     @Test func aTerminalProgramIsDecoded() async {
         let fixtures = FakeFixtures()
@@ -303,6 +312,8 @@ private struct Boom: Error, CustomStringConvertible {
         #"{"panel":{"name":"prs","title":"T"}}"#,
         // #1541: a committed config is a JSON object.
         #"{"committedConfig":"[]"}"#, #"{"committedConfig":"nope"}"#,
+        // #1731: a setup fails in a later session's worktree.
+        #"{"failedSetup":"npm ci"}"#, #"{"sessions":["main","fix"],"failedSetup":""}"#,
         // #1394: a terminal's program is a plain name, never shell syntax.
         #"{"terminalProgram":""}"#, #"{"terminalProgram":"a;b"}"#, #"{"terminalProgram":"-c"}"#,
     ])

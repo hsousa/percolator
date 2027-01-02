@@ -199,13 +199,7 @@ public final class CloneDraft {
 
     /// The location picker at where the form stands; choosing comes back with it.
     public func makePicker() -> LocationPickerModel {
-        let picker = LocationPickerModel(
-            location: placement.location, name: repositoryName, hostName: hostName, isLocal: isLocal, browse: source.browse, check: source.check)
-        picker.onChosen = { [weak self] path in
-            self?.placement.choose(location: path)
-            self?.destination.recheck()
-        }
-        return picker
+        destination.makePicker(hostName: hostName, isLocal: isLocal, browse: source.browse)
     }
 }
 
@@ -262,6 +256,17 @@ public final class PlacementCheck {
                 self?.error = error
             }
         }
+    }
+
+    /// The location picker at where the form stands; the location chosen there becomes the placement's.
+    func makePicker(hostName: String, isLocal: Bool, browse: @escaping HostBrowserModel.Browse) -> LocationPickerModel {
+        let picker = LocationPickerModel(
+            location: placement.location, name: name, hostName: hostName, isLocal: isLocal, browse: browse, check: check)
+        picker.onChosen = { [weak self] path in
+            self?.placement.choose(location: path)
+            self?.recheck()
+        }
+        return picker
     }
 
     /// The host would take it, or looks once it is confirmed.

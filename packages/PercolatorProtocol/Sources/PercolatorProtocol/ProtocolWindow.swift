@@ -127,6 +127,7 @@ public struct ProtocolFeature: Hashable, Sendable {
         ProtocolFeature(method: "project.cancelClone", since: ProtocolVersion.projectClone),
         ProtocolFeature(method: "project.dismissSetupChange", since: ProtocolVersion.setupChanges),
         ProtocolFeature(method: "project.recordSetup", since: ProtocolVersion.setupChanges),
+        ProtocolFeature(method: "project.create", since: ProtocolVersion.projectCreate),
     ]
 
     /// Whether a peer speaking `peerVersion` knows `method`: true for any method without an entry in `table`.

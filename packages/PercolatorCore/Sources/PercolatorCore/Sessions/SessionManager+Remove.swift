@@ -198,14 +198,14 @@ extension SessionManager {
     /// in one `projectSettings.update` (settings recomputed, so changed gated content shows trust `changed`). An account
     /// that no longer exists and a provider that isn't registered are skipped, the rest restores. The entry goes only
     /// after the update succeeded.
-    func restoreRememberedSettings(for project: Project, root: URL, caseInsensitive: Bool) async {
+    func restoreRememberedSettings(for project: Project, root: URL, caseInsensitive: Bool, name restoresName: Bool = true) async {
         guard let entry = await rememberedProjects.entry(for: root.path, caseInsensitive: caseInsensitive) else { return }
         var account = entry.defaultAccountID
         if let id = account, !Account.isSystem(id), await accounts.account(id) == nil { account = nil }
         var provider = entry.defaultProvider
         if let id = provider, await agents.registeredProviderInfo(id, project: project) == nil { provider = nil }
         // A name the person never chose is read from the folder again (#902).
-        let keepsDetected = entry.nameDetected ?? (entry.name == root.lastPathComponent)
+        let keepsName = !restoresName || (entry.nameDetected ?? (entry.name == root.lastPathComponent))
         let name = entry.name
         let hash = entry.trustedConfigHash
         let localHash = entry.trustedLocalHash
@@ -215,7 +215,7 @@ extension SessionManager {
         if let hook = afterRestoreAccountCheck { await hook() }
         do {
             _ = try await projectSettings.update(project.id) {
-                if !keepsDetected {
+                if !keepsName {
                     $0.name = name
                     $0.detected?.name = nil
                 }

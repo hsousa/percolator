@@ -38,11 +38,16 @@ public struct Git: Sendable {
         self.timeout = timeout
     }
 
+    /// Would point git at another repository than the folder it runs in (a git hook that started the daemon exports them).
+    private static let repositoryVariables: Set = [
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
+    ]
+
     /// The daemon's environment with git kept non-interactive (`GIT_TERMINAL_PROMPT=0`: a credential or host-key question
     /// fails instead of waiting on a terminal nobody has) and `GIT_OPTIONAL_LOCKS=0` (`status` and friends don't take
     /// `index.lock` to refresh the index, so they can't make an agent's `git commit` fail).
-    static func environment() -> [String: String] {
-        var environment = ProcessInfo.processInfo.environment
+    static func environment(_ base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+        var environment = base.filter { !repositoryVariables.contains($0.key) }
         environment["GIT_TERMINAL_PROMPT"] = "0"
         environment["GIT_OPTIONAL_LOCKS"] = "0"
         // English messages: callers match stderr text (`WorktreeService.isAlreadyCheckedOut`).
@@ -53,6 +58,22 @@ public struct Git: Sendable {
     /// Added for a network command nobody asked for: no askpass program or credential-manager window. An SSH agent
     /// that confirms each use still asks.
     static let unattended = ["GIT_ASKPASS": "", "SSH_ASKPASS_REQUIRE": "never", "GCM_INTERACTIVE": "never"]
+
+    /// The host's login-shell environment (its proxy, `SSH_AUTH_SOCK`, `GIT_AUTHOR_NAME`), for git that acts as the person:
+    /// without what would point it at another repository, write traces or ask something. `globalConfig`: read instead of the
+    /// host's (`CloneTestConfig`).
+    static func hostEnvironment(_ base: [String: String], globalConfig: URL?) -> [String: String] {
+        let dropped = repositoryVariables.union(["GIT_CURL_VERBOSE", "GIT_PROTOCOL_FROM_USER", "SSH_ASKPASS"])
+        var environment = base.filter { !dropped.contains($0.key) && !$0.key.hasPrefix("GIT_TRACE") }
+        environment.merge(unattended) { _, added in added }
+        environment["GIT_TERMINAL_PROMPT"] = "0"
+        if let globalConfig {
+            environment["GIT_CONFIG_GLOBAL"] = globalConfig.path
+            environment["GIT_CONFIG_NOSYSTEM"] = "1"
+        }
+        environment["LC_ALL"] = "C"
+        return environment
+    }
 
     /// Runs git in `directory`; returns stdout or throws `GitError` on a non-zero exit, `CommandTimedOut` past `timeout`
     /// (this call's, else the instance's). `input` goes to git's stdin, `environment` is added to git's. Cancelling the

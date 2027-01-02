@@ -2038,7 +2038,7 @@ extension SlotTimelineWireTests {
                 "startedAt", "worktree",
             ],
         ],
-    ].merging(Dictionary(uniqueKeysWithValues: (244...276).map { ($0, fields244) })) { $1 }
+    ].merging(Dictionary(uniqueKeysWithValues: (244...277).map { ($0, fields244) })) { $1 }
 
     private static let fields244: [String: [String]] = [
         "SlotFollowParams": ["jobID"],

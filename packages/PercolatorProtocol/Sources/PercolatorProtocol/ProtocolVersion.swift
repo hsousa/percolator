@@ -467,7 +467,11 @@ public enum ProtocolVersion {
     /// 276: a setup that fails or is out of date (#1731): `ProjectSetup.change`, `.dismissedChange`, `.failure` and `.missing` (all
     ///      optional), `project.dismissSetupChange` (`DismissSetupChangeParams`) -> `project`, person only, and the tool-only
     ///      `project.recordSetup` (`RecordSetupParams`) -> `accepted`
-    public static let current = 276
+    /// 277: creating a project (#368): `project.create` (`ProjectCreateParams`) -> `project`, person only, and the error code
+    ///      `gitIdentityMissing`
+    public static let current = 277
+    /// The first version whose daemon creates projects (#368).
+    public static let projectCreate = 277
     /// The first version whose daemon says when a project's setup fails or may be out of date (#1731).
     public static let setupChanges = 276
     /// The first version whose daemon clones (#1726).

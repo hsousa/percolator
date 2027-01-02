@@ -1479,7 +1479,7 @@ extension DaemonStore {
         if live != liveSessionCount { liveSessionCount = live }
     }
 
-    private func upsert(_ project: Project) {
+    func upsert(_ project: Project) {
         if let index = projects.firstIndex(where: { $0.id == project.id }) {
             projects[index] = project
         } else {

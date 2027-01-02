@@ -620,6 +620,9 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         /// Added in 207 (#1424): a click's verb (or pick) that the tab's last good tree no longer carries: the panel
         /// changed under the click, which the person redoes on what it shows now.
         case panelActionGone
+        /// Added in 277 (#368): `project.create` with git on a host whose git has no `user.name` or `user.email`; nothing was
+        /// created.
+        case gitIdentityMissing
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

@@ -21,7 +21,7 @@ import Testing
         try roundTrip(
             .response(id: 1, .projectClone(ProjectClone(id: "c", url: "u", path: "/p"))),
             #"{"id":1,"ok":true,"result":{"kind":"projectClone","value":{"id":"c","path":"/p","phase":"connecting","url":"u"}},"type":"res"}"#)
-        #expect(ProtocolFeature.all.filter { $0.method.hasPrefix("project.c") }.map(\.since) == [275, 275])
+        #expect(ProtocolFeature.all.filter { ["project.clone", "project.cancelClone"].contains($0.method) }.map(\.since) == [275, 275])
     }
 
     @Test func aBadCloneDropsItselfAndNewerValuesDecode() throws {

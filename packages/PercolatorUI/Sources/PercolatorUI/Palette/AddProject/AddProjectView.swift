@@ -25,13 +25,17 @@ public struct AddProjectView: View {
     public var body: some View {
         VStack(spacing: 0) {
             // The Mac's are in the palette's header.
-            if geometry.choiceStyle == .segmented, draft.clone != nil {
+            if geometry.choiceStyle == .segmented, draft.tabs.count > 1 {
                 AddProjectTabs(draft: draft)
                     .padding(.horizontal, Spacing.l)
                     .padding(.vertical, Spacing.s)
             }
             if draft.tab == .clone, let clone = draft.clone {
                 CloneView(draft: clone, chooseSpace: { space in Task { await draft.choose(space: space) } }, chooseLocation: {
+                    pushPage(LocationPickerPage.make($0))
+                })
+            } else if draft.tab == .new, let create = draft.create {
+                NewProjectView(draft: create, chooseSpace: { space in Task { await draft.choose(space: space) } }, chooseLocation: {
                     pushPage(LocationPickerPage.make($0))
                 })
             } else {

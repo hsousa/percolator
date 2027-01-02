@@ -10,7 +10,7 @@ Knobs and helpers of `apps/mac/UITests/Support`. Run policy and invariants: `app
 - `PERCOLATOR_SIMCTL` / `PERCOLATOR_SIM_WORKER`: fake `simctl` and simulator worker.
 - `PERCOLATOR_GIT_STATUS` (`TestDaemon(gitStatus:)`): whether the daemon computes `Session.git`. `TestDaemon` sets `0` unless a suite shows git summaries, so other suites' daemons watch nothing (Core `Git/AGENTS.md`, `GitStatusSwitch`).
 - `PERCOLATOR_TEST_PROVIDERS=codex` (`extraProviders`): register extra providers.
-- `PERCOLATOR_CLONE_GIT_CONFIG=<home>/clone.gitconfig`: what `project.clone`'s git reads instead of the host's config (`git.md` Cloning). `TestDaemon.serveClones([address prefix: file:// or server URL])` writes it; the iOS `FixtureDaemon` maps `https://git.test/acme/<name>` to its `folders`. Never clone an address it doesn't map (network).
+- `PERCOLATOR_CLONE_GIT_CONFIG=<home>/clone.gitconfig`: what `project.clone`'s and `project.create`'s git read instead of the host's config (`git.md` Cloning). `TestDaemon.serveClones([address prefix: file:// or server URL])` writes it, `setGitIdentity()` an identity (none otherwise); the iOS `FixtureDaemon` maps `https://git.test/acme/<name>` to its `folders`. Never clone an address it doesn't map (network).
 - `PERCOLATOR_REMOTE_ANY_PORT=1`: remote listener binds port 0 whatever port is configured (#780, `scripts/AGENTS.md` Ports).
 - `PERCOLATOR_AUTONAME=0` unless `autoName: true` (Core `Sessions/AGENTS.md`); `PERCOLATOR_CATALOG_PROBE=0` (Core `Agents/AGENTS.md`).
 

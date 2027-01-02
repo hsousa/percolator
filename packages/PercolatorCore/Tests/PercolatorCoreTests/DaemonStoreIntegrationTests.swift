@@ -62,4 +62,27 @@ import PercolatorProtocol
         #expect(store.projects.map(\.id) == [ended?.projectID].compactMap { $0 })
         #expect(store.projects.count == 1)
     }
+    /// A project goes from the client to the daemon's disk and back (#368).
+    @Test(.timeLimit(.minutes(1)))
+    func aProjectIsCreatedThroughTheStore() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let config = temp.url.appending(path: "gitconfig")
+        try Data().write(to: config)
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let daemon = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment, cloneGitConfig: config)
+        try await daemon.start()
+        defer { await daemon.stop() }
+        let store = DaemonStore(connector: SocketConnector(socket: paths.socket, clientKind: .test))
+        defer { await store.stop() }
+        store.start()
+        await waitUntil { if case .connected = store.connection { true } else { false } }
+
+        let parent = temp.url.appending(path: "Code").path
+        let error = await #expect(throws: ProtocolError.self) { try await store.createProject(name: "moon", parent: parent, git: true) }
+        #expect(error?.code == .gitIdentityMissing && !FileManager.default.fileExists(atPath: parent))
+        try "[user]\n\tname = Ada\n\temail = ada@example.com\n".write(to: config, atomically: true, encoding: .utf8)
+        let project = try await store.createProject(name: "moon", parent: parent, git: true)
+        #expect(project.isGitRepository && store.projects.map(\.id) == [project.id])
+    }
 }

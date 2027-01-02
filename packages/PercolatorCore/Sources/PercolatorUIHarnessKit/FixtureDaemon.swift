@@ -95,6 +95,7 @@ actor FixtureDaemon {
         // Readable = Full Disk Access granted, so the Mac's real TCC state never reaches a test.
         try Data().write(to: home.appending(path: "fda-probe"))
         // #1726: `https://git.test/acme/<name>` clones a fixture repo (`FixtureSpec.folders`), never anything over a network.
+        // New projects (#368) have no git identity.
         try Data("[url \"file://\(home.path)/repos/\"]\n\tinsteadOf = https://git.test/acme/\n".utf8).write(to: home.appending(path: "clone.gitconfig"))
         _ = try FixtureSimulator.link(into: home, shared: FixtureSimulator.writeShared(into: simulatorBin))
         FileManager.default.createFile(atPath: home.appending(path: "daemon.log").path, contents: nil)

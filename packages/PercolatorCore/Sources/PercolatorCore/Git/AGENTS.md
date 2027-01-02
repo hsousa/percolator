@@ -10,6 +10,7 @@ Read `docs/internals/git.md` before changing `ProcessRunner`, `copyWorkingState`
 - `copyWorkingState`: throws on first failure, caller removes worktree + branch (`removeOrphanedWorktree`); read-only prefix on `diff HEAD`; temp patch always removed.
 - `GitExclude.ensureLocalFileExcluded` / `ensureIconExcluded` / `removeIconExclude`: LF and CRLF aware, never append twice; icon timing in `../Icons/AGENTS.md`.
 - `ProjectCloner` (#1726) = the ONE way a repository gets onto the host (`project.clone`, any later caller): address and repo untrusted, nobody answers a prompt. Never loosen its arguments, environment, transports or `newSession`, never log or return an address that `CloneSource` didn't read. Read `docs/internals/git.md` Cloning before changing it.
+- `ProjectCreator` (#368) = the ONE way a new project is made (`project.create`, any later caller). Git runs as the person in the folder itself (`Git.hostEnvironment`): no hooks, no signing, and never an identity git makes up (`user.useConfigOnly`): `gitIdentityMissing`. Like a clone it goes in a `ClaimedFolder` and leaves nothing when it fails.
 
 ## GitStatusService (#196)
 - `Session.git: GitSummary?` derived, never persisted (`StateStore.save` strips it); `StateStore.setGit` is the ONLY setter, memory only, publishes only on change, ignores non-nil for archived/missing sessions.

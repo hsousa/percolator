@@ -1,0 +1,1 @@
+NEW: Add Project can create a new project: type a name, choose where it goes, and it starts with a git repository that's ready for sessions. (#368)

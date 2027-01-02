@@ -28,6 +28,7 @@ import Testing
         case .hostCheckDestination: "host.checkDestination"
         case .projectClone: "project.clone"
         case .projectCancelClone: "project.cancelClone"
+        case .projectCreate: "project.create"
         case .projectTrust: "project.trust"
         case .projectSetTrust: "project.setTrust"
         case .projectTrustFile: "project.trustFile"
@@ -590,6 +591,7 @@ import Testing
             .hostBrowse(HostBrowseParams(path: "/")),
             .hostCheckDestination(HostDestinationParams(parent: "/", name: "x")),
             .projectClone(ProjectCloneParams(url: "o/r", parent: "/")), .projectCancelClone(ProjectCloneTarget(id: "c")),
+            .projectCreate(ProjectCreateParams(name: "n", parent: "/")),
             .projectTrust(ProjectTrustTarget(projectID: project.id)),
             .projectSetTrust(SetTrustParams(projectID: project.id, hash: nil)),
             .projectTrustFile(TrustFileParams(projectID: project.id, file: ".mcp.json")),
@@ -1298,6 +1300,7 @@ import Testing
         274: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         275: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         276: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        277: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1600,6 +1603,7 @@ extension WireSurfaceTests {
         274: [64, 96, 96],
         275: [64, 96, 96],
         276: [64, 96, 96],
+        277: [64, 96, 96],
     ]
 }
 

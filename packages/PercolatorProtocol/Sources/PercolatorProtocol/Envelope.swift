@@ -12,6 +12,8 @@ public enum Request: Sendable, Equatable {
     /// Person only. Added in 275 (#1726). Results: .projectClone as it starts, .accepted.
     case projectClone(ProjectCloneParams)
     case projectCancelClone(ProjectCloneTarget)
+    /// Person only. Added in 277 (#368). Result: .project.
+    case projectCreate(ProjectCreateParams)
     case projectTrust(ProjectTrustTarget)
     case projectSetTrust(SetTrustParams)
     /// One Claude project file a trust review lists, now and as approved. Result: .trustFile. Added in 115 (#744).
@@ -479,6 +481,7 @@ public enum Request: Sendable, Equatable {
         case .hostBrowse: "host.browse"
         case .hostCheckDestination: "host.checkDestination"
         case .projectClone: "project.clone"
+        case .projectCreate: "project.create"
         case .projectCancelClone: "project.cancelClone"
         case .projectTrust: "project.trust"
         case .projectSetTrust: "project.setTrust"
@@ -748,6 +751,7 @@ public enum Request: Sendable, Equatable {
         case .hostBrowse(let params): try container.encode(params, forKey: key)
         case .hostCheckDestination(let params): try container.encode(params, forKey: key)
         case .projectClone(let params): try container.encode(params, forKey: key)
+        case .projectCreate(let params): try container.encode(params, forKey: key)
         case .projectCancelClone(let target): try container.encode(target, forKey: key)
         case .projectTrust(let params): try container.encode(params, forKey: key)
         case .projectSetTrust(let params): try container.encode(params, forKey: key)
@@ -987,6 +991,7 @@ public enum Request: Sendable, Equatable {
         case "project.add": .projectAdd(try container.decode(ProjectAddParams.self, forKey: key))
         case "host.browse": .hostBrowse(try container.decodeIfPresent(HostBrowseParams.self, forKey: key) ?? HostBrowseParams())
         case "host.checkDestination": .hostCheckDestination(try container.decode(HostDestinationParams.self, forKey: key))
+        case "project.create": .projectCreate(try container.decode(ProjectCreateParams.self, forKey: key))
         case "project.clone": .projectClone(try container.decode(ProjectCloneParams.self, forKey: key))
         case "project.cancelClone": .projectCancelClone(try container.decode(ProjectCloneTarget.self, forKey: key))
         case "project.trust": .projectTrust(try container.decode(ProjectTrustTarget.self, forKey: key))

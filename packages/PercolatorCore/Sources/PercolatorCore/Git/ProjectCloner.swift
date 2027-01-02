@@ -53,17 +53,17 @@ actor ProjectCloner {
     private let publish: @Sendable ([ProjectClone]) async -> Void
     /// Oldest first.
     private var entries: [Entry] = []
-    /// Starts take turns: two at once would both find the same new folder empty.
-    private var lastStart: Task<Void, Never>?
+    private let turns: ProjectTurns
     private var lastPublish: Task<Void, Never>?
     private var isStopped = false
 
     init(
-        options: Options = Options(), environment: @escaping @Sendable () async -> [String: String],
+        options: Options = Options(), turns: ProjectTurns = ProjectTurns(), environment: @escaping @Sendable () async -> [String: String],
         addProject: @escaping @Sendable (_ path: String, _ space: SpaceID?) async throws -> Project,
         publish: @escaping @Sendable ([ProjectClone]) async -> Void
     ) {
         self.options = options
+        self.turns = turns
         self.environment = environment
         self.addProject = addProject
         self.publish = publish
@@ -79,13 +79,7 @@ actor ProjectCloner {
     func start(url: String, parent: String, name: String? = nil, space: SpaceID? = nil) async throws -> ProjectClone {
         let source: CloneSource
         do { source = try CloneSource(parsing: url) } catch { throw Self.refusal(error) }
-        let previous = lastStart
-        let start = Task {
-            await previous?.value
-            return try await self.begin(source, parent: parent, name: name ?? source.name, space: space)
-        }
-        lastStart = Task { _ = try? await start.value }
-        return try await start.value
+        return try await turns.take { try await self.begin(source, parent: parent, name: name ?? source.name, space: space) }
     }
 
     /// Stops a running clone and removes what it made, returning once it has; forgets an ended one. Nothing for one that is
@@ -114,7 +108,7 @@ actor ProjectCloner {
     /// meanwhile: that can take long, so the rest of the shutdown never waits for it (`cleanedUp`).
     func stop() async {
         isStopped = true
-        await lastStart?.value
+        await turns.ended()
         let running = entries.filter(\.clone.isRunning)
         await withTaskGroup(of: Void.self) { group in
             for entry in running {
@@ -147,7 +141,7 @@ actor ProjectCloner {
         guard runningCount < Self.maxRunning else {
             throw ProtocolError(code: .invalidRequest, message: "\(Self.maxRunning) repositories are being cloned already. Wait for one to finish.")
         }
-        let folder = try await claim(parent: parent, name: name)
+        let folder = try await ClaimedFolder.claim(parent: parent, name: name, home: options.home)
         let environment = Self.gitEnvironment(await self.environment(), options: options)
         let path = folder.claim.url.path
         do {
@@ -176,32 +170,13 @@ actor ProjectCloner {
         }
     }
 
-    /// `ProjectDestination.claim` within `host.browse`'s deadline. One that comes through after it is given back.
-    private func claim(parent: String, name: String) async throws -> ClonedFolder {
-        let home = options.home
-        let abandoned = OSAllocatedUnfairLock(initialState: false)
-        do {
-            return try await Deadline.run(seconds: HostBrowser.timeoutSeconds, timeoutMessage: HostBrowser.timeoutMessage) {
-                let claim = try ProjectDestination(home: home).claim(parent: parent, name: name)
-                guard !abandoned.withLock({ $0 }), let folder = ClonedFolder(claim) else {
-                    claim.release()
-                    throw ProtocolError(code: .internalError, message: HostBrowser.timeoutMessage)
-                }
-                return folder
-            }
-        } catch {
-            abandoned.withLock { $0 = true }
-            throw HostBrowser(home: home).explaining(error, path: parent, recentProjectPath: nil)
-        }
-    }
-
     /// A running clone's folder, or one inside it.
-    private func isTaken(_ path: String) -> Bool {
+    func isTaken(_ path: String) -> Bool {
         let components = HostBrowser.lowercasedComponents(path)
         return entries.contains { $0.clone.isRunning && components.starts(with: HostBrowser.lowercasedComponents($0.clone.path)) }
     }
 
-    private func run(_ id: String, process: ManagedProcess, folder: ClonedFolder) async {
+    private func run(_ id: String, process: ManagedProcess, folder: ClaimedFolder) async {
         let watch = Task { await self.watchProgress(of: id, process: process, folder: folder) }
         let exit = await process.waitForExit()
         watch.cancel()
@@ -245,7 +220,7 @@ actor ProjectCloner {
 
     /// Reads git's progress until cancelled (it exited), and ends a clone that went silent. Silence alone isn't the end: git
     /// says nothing while it downloads one large LFS file, but the folder grows.
-    private func watchProgress(of id: String, process: ManagedProcess, folder: ClonedFolder) async {
+    private func watchProgress(of id: String, process: ManagedProcess, folder: ClaimedFolder) async {
         var last = ""
         var quiet: Duration = .zero
         /// The folder's size half the limit ago, while it has been quiet since.
@@ -322,68 +297,15 @@ actor ProjectCloner {
          "-c", "credential.interactive=false", "clone", "--progress", "--no-recurse-submodules", "--", url, path]
     }
 
-    /// The login shell's environment (its proxy, `SSH_AUTH_SOCK`), without what would point git at another repository, write
-    /// traces or ask the person something.
     static func gitEnvironment(_ base: [String: String], options: Options) -> [String: String] {
-        let dropped: Set = [
-            "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-            "GIT_NAMESPACE", "GIT_CURL_VERBOSE", "GIT_PROTOCOL_FROM_USER", "SSH_ASKPASS",
-        ]
-        var environment = base.filter { !dropped.contains($0.key) && !$0.key.hasPrefix("GIT_TRACE") }
-        environment.merge(Git.unattended) { _, added in added }
-        environment["GIT_TERMINAL_PROMPT"] = "0"
+        var environment = Git.hostEnvironment(base, globalConfig: options.globalConfig)
         environment["GIT_ALLOW_PROTOCOL"] = options.protocols
-        if let config = options.globalConfig {
-            environment["GIT_CONFIG_GLOBAL"] = config.path
-            environment["GIT_CONFIG_NOSYSTEM"] = "1"
-        }
-        environment["LC_ALL"] = "C"
         return environment
     }
 }
 
-/// The folder a clone goes in, and how to take back what was put there.
-private struct ClonedFolder: Sendable {
-    let claim: ProjectDestination.Claim
-    private let device: dev_t
-    private let inode: ino_t
-
-    /// Nil when the folder is gone again.
-    init?(_ claim: ProjectDestination.Claim) {
-        var info = stat()
-        guard lstat(claim.url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
-        self.claim = claim
-        (device, inode) = (info.st_dev, info.st_ino)
-    }
-
-    func size() -> Int64 {
-        let files = FileManager.default.enumerator(at: claim.url, includingPropertiesForKeys: [.fileSizeKey])
-        var total: Int64 = 0
-        while let file = files?.nextObject() as? URL { total += Int64((try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) }
-        return total
-    }
-
-    /// Empties the claimed folder and removes the folders the claim made. Never touches a folder put in its place since.
-    /// False when something stays behind.
-    func remove() -> Bool {
-        let path = claim.url.path
-        var info = stat()
-        guard lstat(path, &info) == 0 else {
-            claim.release()
-            return true
-        }
-        guard info.st_dev == device, info.st_ino == inode else { return true }
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? [] {
-            try? FileManager.default.removeItem(atPath: path + "/" + name)
-        }
-        let isEmpty = (try? FileManager.default.contentsOfDirectory(atPath: path))?.isEmpty ?? false
-        claim.release()
-        return isEmpty
-    }
-}
-
-/// UI tests clone without a network (#1726): `PERCOLATOR_CLONE_GIT_CONFIG` names the git config clones read instead of the
-/// host's, whose `url.<file://…>.insteadOf` maps addresses to local repositories. Ignored outside DEBUG builds.
+/// UI tests clone without a network (#1726): `PERCOLATOR_CLONE_GIT_CONFIG` names the git config clones and new projects
+/// (`ProjectCreator`) read instead of the host's, whose `url.<file://…>.insteadOf` maps addresses to local repositories. Ignored outside DEBUG builds.
 public enum CloneTestConfig {
     public static func url(
         environment: [String: String] = ProcessInfo.processInfo.environment, debug: Bool = PercolatorHome.isDebugBuild

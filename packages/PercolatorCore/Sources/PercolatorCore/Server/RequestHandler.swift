@@ -121,6 +121,8 @@ public struct RequestHandler: RequestHandling {
     let simulatorNotes: SimulatorNotesService?
     /// Nil (bare test handlers): `project.clone` is refused.
     let cloner: ProjectCloner?
+    /// Nil (bare test handlers): `project.create` is refused.
+    let creator: ProjectCreator?
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
@@ -135,9 +137,10 @@ public struct RequestHandler: RequestHandling {
         simulatorShutdown: (@Sendable (String) async throws -> Void)? = nil,
         simulatorKeeper: SimulatorKeeper? = nil, simulatorServices: SimulatorServicesSync? = nil, simulatorMuter: SimulatorMuter? = nil, panels: PanelService? = nil,
         attachments: AttachmentService? = nil, mergeQueue: MergeQueue? = nil, browserNotes: BrowserNotesService? = nil,
-        simulatorNotes: SimulatorNotesService? = nil, cloner: ProjectCloner? = nil
+        simulatorNotes: SimulatorNotesService? = nil, cloner: ProjectCloner? = nil, creator: ProjectCreator? = nil
     ) {
         self.cloner = cloner
+        self.creator = creator
         self.browserNotes = browserNotes
         self.simulatorNotes = simulatorNotes
         self.mergeQueue = mergeQueue
@@ -221,7 +224,8 @@ public struct RequestHandler: RequestHandling {
                 return await welcome(hello)
             case .projectAdd, .projectTrust, .projectSetTrust, .projectTrustFile, .projectBranches, .projectRename, .projectRemove,
                 .projectOpenWorkspace, .projectResetName, .projectSetUp, .projectDismissSetup, .projectDismissSetupChange,
-                .projectUpdateSetting, .projectSetPanelSetting, .projectSetDefaultAccount, .projectSetDefault, .projectClone, .projectCancelClone:
+                .projectUpdateSetting, .projectSetPanelSetting, .projectSetDefaultAccount, .projectSetDefault, .projectClone, .projectCancelClone,
+                .projectCreate:
                 return try await handleProject(request)
             case .sidebarApply(let params): return .sidebarLayout(try await manager.applySidebar(params))
             case .projectIconImage(let params): return .projectIconImage(try await iconImage(params))
@@ -943,6 +947,9 @@ public struct RequestHandler: RequestHandling {
         case .projectCancelClone(let target):
             await cloner?.cancel(target.id)
             return .accepted
+        case .projectCreate(let params):
+            guard let creator else { return .failure(ProtocolError(code: .invalidRequest, message: "Creating projects isn't available")) }
+            return .project(try await creator.create(name: params.name, parent: params.parent, git: params.git, space: params.space))
         case .projectTrust(let target):
             return .projectTrust(try await manager.projectTrust(target))
         case .projectSetTrust(let params):

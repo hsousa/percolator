@@ -268,7 +268,7 @@ public struct PlacementRows: View {
     }
 }
 
-/// Add Project's ways in: a folder on the host, or a repository to clone. Nothing with a daemon that can't clone.
+/// Add Project's ways in (`AddProjectDraft.tabs`). Nothing with a daemon that only takes a folder.
 public struct AddProjectTabs: View {
     @Bindable var draft: AddProjectDraft
     @Environment(\.paletteGeometry) private var geometry
@@ -276,9 +276,9 @@ public struct AddProjectTabs: View {
     public init(draft: AddProjectDraft) { self.draft = draft }
 
     public var body: some View {
-        if draft.clone != nil {
+        if draft.tabs.count > 1 {
             Picker(selection: $draft.tab) {
-                ForEach(AddProjectDraft.Tab.allCases, id: \.self) { Text(verbatim: $0.title).tag($0) }
+                ForEach(draft.tabs, id: \.self) { Text(verbatim: $0.title).tag($0) }
             } label: {
                 EmptyView()
             }

@@ -113,7 +113,7 @@ import SwiftUI
                 if let window, let model = PalettePresenter.shared.model(over: window) { model.close() }
             },
             // The person went on: what they look at stays.
-            clonedUnseen: { [weak scene] project, space in scene?.join(project, to: joined(space), store: store) },
+            addedUnseen: { [weak scene] project, space in scene?.join(project, to: joined(space), store: store) },
             failedUnseen: { [weak scene] text in scene?.errorMessage = text })
         return AddProjectPage.make(draft)
     }

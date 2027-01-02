@@ -11,6 +11,7 @@ covers:
   - apps/mac/MenuBar/MenuBarContent.swift
   - packages/PercolatorClient/Sources/PercolatorClient/GitRemoteRoute.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Git/ProjectCloner.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Git/ProjectCreator.swift
 ---
 
 Percolator is a native Mac app that runs coding agents, such as Claude Code and Codex, in sessions. Each session has its own transcript, terminals, files and diff. This page takes you from download to a running agent.
@@ -67,6 +68,24 @@ Percolator clones on the Mac you add the project to, with that Mac's own git sig
 ```sh
 gh auth login
 gh auth setup-git
+```
+
+### Create a new project
+
+To start something new, let Percolator make the folder and the git repository.
+
+1. Open Add Project, then choose New at the top.
+2. Type a name. It's the name of the project and of its folder.
+3. Check where it goes. Click or tap the location to choose another folder, or to type the path of a new one.
+4. Click or tap Create.
+
+The repository starts with an empty first commit, so you can create worktree sessions right away. To make a plain folder instead, turn off Git repository. A project without git has no worktrees, diffs or merge queue.
+
+Git needs to know who you are for that first commit. If it doesn't, Percolator says so and creates nothing. Run this on the Mac the project goes on, then click or tap Create again:
+
+```sh
+git config --global user.name "Your Name"
+git config --global user.email "you@example.com"
 ```
 
 ### Set up the project

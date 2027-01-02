@@ -262,8 +262,9 @@ public actor SessionManager {
 
     // MARK: Projects
 
-    /// `space`: where a new project goes (#1579); nil or a gone one = the first.
-    public func addProject(path: String, space: SpaceID? = nil) async throws -> Project {
+    /// `space`: where a new project goes (#1579); nil or a gone one = the first. `name`: the person's for a new project (#368):
+    /// never the detected one, nor one remembered for the folder, even when they are the same.
+    public func addProject(path: String, space: SpaceID? = nil, named name: String? = nil) async throws -> Project {
         let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true).canonicalized
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
@@ -277,10 +278,11 @@ public actor SessionManager {
         let key = known?.path ?? root.path
         // Read before the project exists, so it first shows with its name and icon (#902). Nil for a known one: should it go
         // while this runs, the next start looks.
-        let detected = known == nil ? await detectIdentity(root) : nil
+        var detected = known == nil ? await detectIdentity(root) : nil
+        if name != nil { detected?.name = nil }
         // Computed up front (one read, which also counts as the project's first refresh), so the first upsert of a new
         // project already carries its settings (and its remotes, #1411: read after the watch starts, below).
-        var prototype = Project(id: ProjectID(host: hostID), name: detected?.name?.value ?? root.lastPathComponent, path: root.path, isGitRepository: isGit, createdAt: now(), detected: detected)
+        var prototype = Project(id: ProjectID(host: hostID), name: name ?? detected?.name?.value ?? root.lastPathComponent, path: root.path, isGitRepository: isGit, createdAt: now(), detected: detected)
         // Watched before the read (as at daemon start), so an edit in between triggers a refresh instead of being missed.
         await configWatcher?.watch(prototype)
         let settings = await projectSettings.computeForNewProject(prototype)
@@ -309,7 +311,7 @@ public actor SessionManager {
         // The stored project of this folder is being removed: handing it back would hand back a project about to vanish.
         let beingRemoved = ProtocolError(code: .sessionBusy, message: "\(project.name) is being removed; add it again once it's gone")
         guard !removingProjects.contains(project.id) else { throw beingRemoved }
-        if project.id == prototype.id { await restoreRememberedSettings(for: project, root: root, caseInsensitive: caseInsensitive) }
+        if project.id == prototype.id { await restoreRememberedSettings(for: project, root: root, caseInsensitive: caseInsensitive, name: name == nil) }
         // After the restore, which may rename the project.
         if await store.projectsWithoutWorkspace().contains(project.id) { await ensureWorkspaces(of: [project.id]) }
         // A removal may have been marked, or even committed, while the settings restore (or the store hop) suspended: re-check

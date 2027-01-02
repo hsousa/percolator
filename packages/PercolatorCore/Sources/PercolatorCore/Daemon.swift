@@ -154,6 +154,7 @@ public final class Daemon: Sendable {
     /// Nil without a bundled `xcslot`.
     private let vmImages: VMImageSetup?
     private let cloner: ProjectCloner
+    private let creator: ProjectCreator
     /// `host.setSetting` and `Snapshot.hostSettings` (#212); seeded at `start`.
     let hostSettings: HostSettingsService
     /// Internal for tests.
@@ -457,7 +458,7 @@ public final class Daemon: Sendable {
         let mergeQueue = await Self.makeMergeQueue(
             manager: manager, database: database, paths: paths, registry: registry, slots: slots, keepAwake: keepAwake, notifier: notifier, panels: panels)
         await agents.setLanding { [weak mergeQueue] in await mergeQueue?.landing(of: $0) }
-        let cloner = Self.makeCloner(registry: registry, testConfig: cloneGitConfig, base: base, manager: manager, store: store, keepAwake: keepAwake)
+        let (cloner, creator) = Self.makeProjectMakers(registry: registry, testConfig: cloneGitConfig, base: base, manager: manager, store: store, keepAwake: keepAwake)
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews, fullDiskAccess: fullDiskAccess,
@@ -470,7 +471,7 @@ public final class Daemon: Sendable {
             simulatorSamples: { [booted = pieces.booted] in await booted.samples(udid: $0) },
             simulatorShutdown: { [simulators] in try await simulators.personShutdown(udid: $0) }, simulatorKeeper: pieces.keeper,
             simulatorServices: pieces.services, simulatorMuter: muter, panels: panels, attachments: attachmentService, mergeQueue: mergeQueue,
-            browserNotes: browserNotes, simulatorNotes: simulatorNotes, cloner: cloner
+            browserNotes: browserNotes, simulatorNotes: simulatorNotes, cloner: cloner, creator: creator
         )
         (self.hostSettings, self.vmImages, self.browser, self.panels) = (hostSettings, vmImages, browser, panels)
         (self.browserNotes, self.simulatorNotes, self.simulators, self.simulatorLanes) = (browserNotes, simulatorNotes, simulators, lanes)
@@ -498,7 +499,7 @@ public final class Daemon: Sendable {
         self.gitStatusEnabled = gitStatus
         (self.lowSpaceMonitorEnabled, self.conversationMoveHome) = (lowSpaceMonitor, conversationMoveHome)
         self.gitStatus = gitStatusService
-        (self.slots, self.remote, self.cloner) = (slots, remote, cloner)
+        (self.slots, self.remote, self.cloner, self.creator) = (slots, remote, cloner, creator)
         self.notifier = notifier
         self.pushSender = pushSender
         (self.keepAwake, self.mergeQueue) = (keepAwake, mergeQueue)
@@ -539,19 +540,6 @@ public final class Daemon: Sendable {
             disk: SimulatorNotesStore(database: database, root: paths.simulatorNotesRoot), store: store, hub: hub, simulators: simulators,
             attach: attach, prompt: prompt)
         return (onPages, onApps)
-    }
-
-    /// Clones into new projects (#1726).
-    private static func makeCloner(
-        registry: ProcessGroupRegistry, testConfig: URL?, base: @escaping @Sendable () async -> [String: String], manager: SessionManager, store: StateStore,
-        keepAwake: KeepAwake?
-    ) -> ProjectCloner {
-        ProjectCloner(
-            options: .daemon(registry: registry, testConfig: testConfig), environment: base,
-            addProject: { try await manager.addProject(path: $0, space: $1) }, publish: { clones in
-                await store.setProjectClones(clones)
-                await keepAwake?.setCloning(clones.contains(where: \.isRunning))
-            })
     }
 
     /// The merge queue (ADR 0061), known to the session side before anything is served; it runs nothing until `start`.
@@ -1360,7 +1348,8 @@ public final class Daemon: Sendable {
         await accountService.beginShutdown()
         // Before the manager stops: a drain under way ends, its held queues stored to load running after a restart.
         await drainer.takeOver()
-        // Before the manager stops: a cloned project being added is still added.
+        // Before the manager stops: a cloned or new project being added is still added.
+        await creator.stop()
         await cloner.stop()
         await manager.beginShutdown()
         // While its commands' groups are still ours to end; a started push goes on by itself.

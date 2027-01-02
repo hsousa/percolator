@@ -353,7 +353,7 @@ import UIKit
                 join(project, space)
             },
             // The person went on: what they look at stays.
-            clonedUnseen: join, failedUnseen: { shell.showError($0) })
+            addedUnseen: join, failedUnseen: { shell.showError($0) })
         return AddProjectPage.make(draft)
     }
 

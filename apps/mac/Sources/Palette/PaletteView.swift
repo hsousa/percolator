@@ -140,7 +140,7 @@ struct PaletteView: View {
                 if let title = model.addProject.map(\.primaryTitle) ?? String(localized: "Choose") {
                     hint(title, "↵").accessibilityIdentifier("palette-footer-primary")
                 }
-                if model.addProject?.tab != .clone {
+                if model.addProject?.browsesFolders != false {
                     hint(String(localized: "Open folder"), "⌘↓")
                     hint(String(localized: "Enclosing folder"), "⌘↑")
                 }

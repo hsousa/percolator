@@ -852,6 +852,11 @@ final class TestDaemon: @unchecked Sendable {
         try config.write(to: home.appending(path: "clone.gitconfig"), atomically: true, encoding: .utf8)
     }
 
+    /// Who git commits as in new projects (`project.create`); nobody unless called.
+    func setGitIdentity() throws {
+        try "[user]\n\tname = Test\n\temail = test@example.com\n".write(to: home.appending(path: "clone.gitconfig"), atomically: true, encoding: .utf8)
+    }
+
     /// Runs `sqlite3` on the home's daemon database (`ProviderStateEditing`: the state rows); its output.
     func sqlite(_ sql: String) throws -> String {
         let process = Process()

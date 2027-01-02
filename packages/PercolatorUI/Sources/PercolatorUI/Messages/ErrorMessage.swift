@@ -67,6 +67,7 @@ public enum ErrorMessage {
         case .sessionQueued: String(localized: "The session has work in the merge queue.", bundle: #bundle)
         case .panelNotFound: String(localized: "That panel isn't defined for this session any more.", bundle: #bundle)
         case .panelUntrusted: String(localized: "That panel needs your approval before it runs.", bundle: #bundle)
+        case .gitIdentityMissing: String(localized: "Git has no name and email for commits on that Mac.", bundle: #bundle)
         case .panelActionGone: String(localized: "That panel action isn't there any more.", bundle: #bundle)
         case .reportUnconfirmed: String(localized: "The session still has work left to finish.", bundle: #bundle)
         case .launchFailed: String(localized: "The process could not be started.", bundle: #bundle)

@@ -270,6 +270,44 @@ final class PaletteFormsUITests: PercolatorCompanionUITestCase {
         XCTAssertEqual(address.value as? String, "https://git.test/acme/nowhere/missing")
     }
 
+    /// New (#368): without a git identity (the fixture has none) nothing is created; without git the project is there, at the
+    /// location the picker gave.
+    func testCreateAProject() async throws {
+        let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main"], folders: ["other"]))
+        let app = launchApp(pairedWith: fixture)
+        XCTAssertTrue(element(app, "session-row-demo").waitForExistence(timeout: 30))
+        openAddProject(app)
+        app.segmentedControls.firstMatch.buttons["New"].tap()
+        let name = element(app, "palette-new-name")
+        replace(name, with: "moon-garden")
+        XCTAssertTrue(waitForLabel(element(app, "palette-new-destination"), "moon-garden will be created"), app.debugDescription)
+        element(app, "palette-new-location").tap()
+        let path = element(app, "location-picker-path")
+        XCTAssertTrue(path.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(waitForValue(path, "repos"))
+        let parent = try XCTUnwrap(path.value as? String)
+        replace(path, with: parent + "/made")
+        XCTAssertTrue(waitForLabel(element(app, "location-picker-status"), "will be created"), app.debugDescription)
+        element(app, "location-picker-choose").tap()
+        XCTAssertTrue(path.waitForNonExistence(timeout: 10), "the picker stayed")
+        XCTAssertTrue(waitForLabel(element(app, "palette-new-destination"), "made/moon-garden will be created"), app.debugDescription)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "the keyboard is back over the Create button")
+        let create = element(app, "palette-new-create")
+        create.tap()
+        XCTAssertTrue(waitForLabel(element(app, "palette-new-failure"), "Git doesn’t know who you are"), app.debugDescription)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "new-project-no-identity"
+        shot.lifetime = .keepAlways
+        self.add(shot)
+        app.switches["palette-new-git"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        XCTAssertTrue(element(app, "palette-new-failure").waitForNonExistence(timeout: 10), "git is still on")
+        create.tap()
+        XCTAssertTrue(element(app, "palette").waitForNonExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(element(app, "project-page").waitForExistence(timeout: 20), app.debugDescription)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(element(app, "project-header-moon-garden").waitForExistence(timeout: 20), "the new project isn't listed")
+    }
+
     /// The palette's Add Project step, in the newest project's folder, where `other` sits beside `demo`.
     private func openAddProject(_ app: XCUIApplication) {
         openPalette(app, typing: "Add Project")

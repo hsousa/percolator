@@ -147,8 +147,9 @@ final class SettingsUITests: PercolatorUITestCase {
         selectRoot()
         waitForRootTitle()
         rootRow().rightClick()
-        XCTAssertTrue(element("session-menu-rename").waitForExistence(timeout: 5), "the row offers no session rename")
-        XCTAssertFalse(element("session-menu-rename-project").exists, "the row renames its project")
+        // By title: a context menu's items carry no accessibility id (they read `menuAction:`).
+        XCTAssertTrue(app.menuItems["Rename…"].waitForExistence(timeout: 5), "the row offers no session rename")
+        XCTAssertFalse(app.menuItems["Rename Project…"].exists, "the row renames its project")
         XCTAssertTrue(app.menuItems["Archive"].exists, "the row's menu offers no Archive")
         app.typeKey(.escape, modifierFlags: [])
     }

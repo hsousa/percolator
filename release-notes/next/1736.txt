@@ -1,0 +1,1 @@
+INTERNAL mac: The settings UI test finds a session row's Rename by title. (#1736)

@@ -196,6 +196,7 @@ public struct ConfigLoader: Sendable {
             globalIssues.append(issue)
         }
         var files = raw
+        files.unreadable = layers.contains(where: \.unreadable)
         files.globalIssues = globalIssues
         var resolved = ResolvedConfig(merged)
         // Noted only when no honoured layer supplies a setup command (a withheld teardown is silent: nothing to show it in).
@@ -218,6 +219,8 @@ public struct ConfigLoader: Sendable {
         /// project, logged once under `ConfigIssueLog.globalSource`. A problem in its `sessions.autoName.references` isn't
         /// here: a repo layer can replace that list, so it is the project's.
         public var globalIssues: [ConfigIssue]
+        /// A layer's file is there but couldn't be read or isn't valid: what it says is unknown, not absent (#1734).
+        public var unreadable = false
     }
 
     public func readLayers(repositoryRoot: URL?) -> ConfigLayers {
@@ -263,17 +266,22 @@ public struct ConfigLoader: Sendable {
         var name: String
         var gate: LayerGate
         var config: PercolatorConfig?
+        /// The file is there but gave no config.
+        var unreadable = false
     }
 
     /// Reads one file; a repo file (`repositoryRoot` set) loses its global-only keys. Its icon is validated either way.
     private func readLayer(_ url: URL, repositoryRoot: URL?, gate: LayerGate, issues: inout [ConfigIssue]) -> Layer {
         var config = read(url, isGlobal: repositoryRoot == nil, issues: &issues)
+        // A dangling link too: what it stands for is gone, not unset.
+        var info = stat()
+        let unreadable = config == nil && (lstat(url.path, &info) == 0 || errno != ENOENT && errno != ENOTDIR)
         if repositoryRoot != nil {
             config = config?.removingGlobalOnlyKeys(file: url.path, issues: &issues)
         }
         let icon = Self.validatedIcon(config?.appearance?.icon, repositoryRoot: repositoryRoot, file: url.path, issues: &issues)
         config?.appearance?.icon = icon
-        return Layer(path: url.path, name: url.lastPathComponent, gate: gate, config: config)
+        return Layer(path: url.path, name: url.lastPathComponent, gate: gate, config: config, unreadable: unreadable)
     }
 
     /// Remote access is on but nothing would listen (also `RemoteStatus.failure`).

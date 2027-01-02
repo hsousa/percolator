@@ -61,7 +61,7 @@ extension SessionManager {
         await diskScanHook?()
         guard let project = await store.project(id) else { throw Self.noSuchProject(id) }
         let checkouts = await diskCheckouts(project)
-        let context = project.isGitRepository ? await disposableContext(project, rules: await disposableRules(project)) : nil
+        let context = project.isGitRepository ? await disposableContext(project) : nil
         let artifacts = await cleaner?.artifacts(of: checkouts.map(\.path)) ?? [:]
         // Beside the sizing: `xcslot` may take its whole timeout.
         async let images = vmImages?.images()
@@ -71,7 +71,7 @@ extension SessionManager {
             var disposable: [String] = []
             var vmResultsNotIgnored = false
             if let context {
-                let plan = await disposableSweeper.plan(checkout: checkout.url, rules: context.rules, protected: context.protected)
+                let plan = await disposableSweeper.plan(checkout: checkout.url, rules: context.rules, protected: context.protected, needs: context.needs)
                 disposable = DisposableSweeper.outermost(plan.targets, caseInsensitive: checkout.caseInsensitive)
                     .map { plan.root.path + "/" + $0 }
                 vmResultsNotIgnored = plan.vmResultsNotIgnored

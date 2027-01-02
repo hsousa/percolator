@@ -142,6 +142,54 @@ import Testing
         await store.stop()
     }
 
+    /// #1734: what the saved rules match but never delete.
+    @Test func theSheetSaysWhatTheRulesSkip() async {
+        let project = Self.project(shared: Self.shared)
+        for (answer, text) in [
+            (DiskSkipped(paths: [".env.local", "config/a\nb"]), "These rules match files the project needs, which are never deleted: .env.local, config/ab."),
+            (DiskSkipped(paths: (0..<120).map { "f\($0)" }),
+             "These rules match files the project needs, which are never deleted: f0, f1, f2, f3, f4, f5, f6, f7, f8, f9 and 110 more."),
+            (DiskSkipped(paths: nil), "Percolator deletes nothing in this project now, because it can’t read the project’s settings, git or the build queue."),
+            (DiskSkipped(paths: []), nil),
+        ] {
+            let link = ScriptedLink(welcome: Fixtures.welcome(projects: [project])) { request in
+                guard case .diskSkipped(DiskSkippedParams(projectID: project.id)) = request else { return .accepted }
+                return .diskSkipped(answer)
+            }
+            let store = await connected(link)
+            let model = CleanupRulesModel(project: project, store: store)
+            #expect(model.skippedText == nil)
+            await model.loadSkipped()
+            #expect(model.skippedText == text)
+            await store.stop()
+        }
+    }
+
+    /// A host without the guard is never said to have it.
+    @Test func onlyAHostWithTheGuardIsSaidToKeepEnvFiles() async {
+        for (version, guarded) in [(ProtocolVersion.diskSkipped, true), (ProtocolVersion.diskSkipped - 1, false)] {
+            var welcome = Fixtures.welcome(projects: [Self.project(shared: Self.shared)])
+            welcome.protocolVersion = version
+            let store = await connected(ScriptedLink(welcome: welcome) { _ in .accepted })
+            let text = CleanupRulesModel(project: Self.project(shared: Self.shared), store: store).explanation
+            #expect(text.contains("are never deleted") == guarded && text.contains("such as .env.") != guarded, "\(text)")
+            await store.stop()
+        }
+    }
+
+    @Test func withoutRulesOrAnAnswerNothingIsSaidAboutThem() async {
+        let asked = { (link: ScriptedLink) in link.intents.contains { if case .diskSkipped = $0 { true } else { false } } }
+        let (store, link) = await store(Self.project())
+        let none = CleanupRulesModel(project: Self.project(), store: store)
+        await none.loadSkipped()
+        #expect(none.skippedText == nil && !asked(link))
+        // `.accepted` is no answer to it.
+        let model = CleanupRulesModel(project: Self.project(shared: Self.shared), store: store)
+        await model.loadSkipped()
+        #expect(model.skipped == nil && asked(link))
+        await store.stop()
+    }
+
     @Test func noMoreRulesThanTheDaemonTakes() async {
         let project = Self.project()
         let (store, _) = await store(project)

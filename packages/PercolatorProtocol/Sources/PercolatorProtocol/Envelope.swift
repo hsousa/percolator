@@ -36,6 +36,8 @@ public enum Request: Sendable, Equatable {
     case projectEmptyWorktreePool(ProjectTarget)
     /// `disk.usage`: the project's disk use (cached, or a background scan); answered `.diskUsage`. Added in 109 (#804).
     case diskUsage(DiskUsageParams)
+    /// `disk.skipped`: what the project's cleanup rules match but never delete; answered `.diskSkipped`. Added in 273 (#1734).
+    case diskSkipped(DiskSkippedParams)
     /// `disk.reclaim`: dry-run candidates or deletion of chosen items; answered `.diskReclaim`. Added in 109 (#804).
     case diskReclaim(DiskReclaimParams)
     /// `project.remove`: answered with `.projectRemoved`. Added in 42 (#242).
@@ -510,6 +512,7 @@ public enum Request: Sendable, Equatable {
         case .projectIconCandidates: "project.iconCandidates"
         case .projectEmptyWorktreePool: "project.emptyWorktreePool"
         case .diskUsage: "disk.usage"
+        case .diskSkipped: "disk.skipped"
         case .diskReclaim: "disk.reclaim"
         case .linkPreview: "link.preview"
         case .layoutApply: "layout.apply"
@@ -773,6 +776,7 @@ public enum Request: Sendable, Equatable {
         case .projectIconCandidates(let params): try container.encode(params, forKey: key)
         case .projectEmptyWorktreePool(let params): try container.encode(params, forKey: key)
         case .diskUsage(let params): try container.encode(params, forKey: key)
+        case .diskSkipped(let params): try container.encode(params, forKey: key)
         case .diskReclaim(let params): try container.encode(params, forKey: key)
         case .linkPreview(let params): try container.encode(params, forKey: key)
         case .layoutApply(let params): try container.encode(params, forKey: key)
@@ -1007,6 +1011,7 @@ public enum Request: Sendable, Equatable {
         case "project.iconCandidates": .projectIconCandidates(try container.decode(ProjectIconCandidatesParams.self, forKey: key))
         case "project.emptyWorktreePool": .projectEmptyWorktreePool(try container.decode(ProjectTarget.self, forKey: key))
         case "disk.usage": .diskUsage(try container.decode(DiskUsageParams.self, forKey: key))
+        case "disk.skipped": .diskSkipped(try container.decode(DiskSkippedParams.self, forKey: key))
         case "disk.reclaim": .diskReclaim(try container.decode(DiskReclaimParams.self, forKey: key))
         case "link.preview": .linkPreview(try container.decode(LinkPreviewParams.self, forKey: key))
         case "layout.apply": .layoutApply(try container.decode(LayoutApplyParams.self, forKey: key))
@@ -1262,6 +1267,8 @@ public enum Response: Sendable, Equatable {
     case agentCompact(AgentCompactResult)
     /// `disk.usage`'s answer. Added in 109 (#804).
     case diskUsage(DiskUsage)
+    /// `disk.skipped`'s answer. Added in 273 (#1734).
+    case diskSkipped(DiskSkipped)
     /// `disk.reclaim`'s answer. Added in 109 (#804).
     case diskReclaim(DiskReclaimResult)
     /// host.browse's answer. Added in 42 (#208).
@@ -1432,6 +1439,7 @@ public enum Response: Sendable, Equatable {
         case .worktreePool(let value): try put("worktreePool", value)
         case .agentCompact(let value): try put("agentCompact", value)
         case .diskUsage(let value): try put("diskUsage", value)
+        case .diskSkipped(let value): try put("diskSkipped", value)
         case .diskReclaim(let value): try put("diskReclaim", value)
         case .hostDirectory(let value): try put("hostDirectory", value)
         case .hostDestination(let value): try put("hostDestination", value)
@@ -1543,6 +1551,7 @@ public enum Response: Sendable, Equatable {
         case "worktreePool": .worktreePool(try container.decode(WorktreePoolCounts.self, forKey: key))
         case "agentCompact": .agentCompact(try container.decode(AgentCompactResult.self, forKey: key))
         case "diskUsage": .diskUsage(try container.decode(DiskUsage.self, forKey: key))
+        case "diskSkipped": .diskSkipped(try container.decode(DiskSkipped.self, forKey: key))
         case "diskReclaim": .diskReclaim(try container.decode(DiskReclaimResult.self, forKey: key))
         case "hostDirectory": .hostDirectory(try container.decode(HostDirectory.self, forKey: key))
         case "hostDestination": .hostDestination(try container.decode(HostDestination.self, forKey: key))

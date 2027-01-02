@@ -92,4 +92,30 @@ import PercolatorProtocol
         #expect(FileManager.default.fileExists(atPath: paths.old))
         await harness.finish()
     }
+
+    /// #1734: `project_settings` refuses a rule naming what worktrees copy, takes a broader one and lists what that skips.
+    @Test func projectSettingsSaysWhatItsCleanupRulesSkip() async throws {
+        let rig = try await ToolConnectionTests.rig()
+        defer { Task { await rig.teardown() } }
+        let paths = try await Self.declare(rig)
+        let harness = MCPHarness(context: try await Self.session(rig))
+
+        let refused = await harness.callTool(
+            id: 1, "project_settings",
+            arguments: #"{"set": {"worktrees.setup.copy": ["results/old/**"], "disk.disposable": [{"glob": "results/old", "keep": 1}]}}"#)
+        #expect(refused.isError == true)
+        #expect(refused.text?.contains("which cleanup never deletes") == true, "\(refused.text ?? "")")
+
+        let accepted = await harness.callTool(
+            id: 2, "project_settings",
+            arguments: #"{"set": {"worktrees.setup.copy": ["results/old/**"], "disk.disposable": [{"glob": "results/*", "keep": 1}]}}"#)
+        #expect(accepted.isError == false, "\(accepted.text ?? "")")
+        let line = accepted.text?.split(separator: "\n").first { $0.contains("Matched but never deleted") }
+        #expect(line?.contains("results/old") == true && line?.contains("results/new") == false, "\(accepted.text ?? "")")
+
+        let pruned = await harness.callTool(id: 3, "disk_prune")
+        #expect(pruned.isError == false, "\(pruned.text ?? "")")
+        #expect(FileManager.default.fileExists(atPath: paths.old))
+        await harness.finish()
+    }
 }

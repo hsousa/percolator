@@ -37,13 +37,13 @@ extension SessionManager {
     /// each idle held slot with build output, each shut-down registered simulator with caches, each VM image of another Xcode.
     private func reclaimCandidates(_ project: Project) async -> [DiskReclaimEntry] {
         var entries: [DiskReclaimEntry] = []
-        let context = await disposableContext(project, rules: await disposableRules(project))
+        let context = await disposableContext(project)
         let checkouts = await diskCheckouts(project)
         let artifacts = await cleaner?.artifacts(of: checkouts.map(\.path)) ?? [:]
         if let context {
             var targets = artifacts.values.flatMap(\.expiredSimulators).map(\.directory.path)
             for checkout in context.checkouts {
-                let plan = await disposableSweeper.plan(checkout: checkout, rules: context.rules, protected: context.protected)
+                let plan = await disposableSweeper.plan(checkout: checkout, rules: context.rules, protected: context.protected, needs: context.needs)
                 let caseInsensitive = await BlockingIO.runToCompletion { plan.root.isOnCaseInsensitiveVolume }
                 targets += DisposableSweeper.outermost(plan.targets, caseInsensitive: caseInsensitive).map { plan.root.path + "/" + $0 }
             }
@@ -97,7 +97,7 @@ extension SessionManager {
     /// DerivedData folders.
     private func buildOutput(of checkout: DiskCheckout, context: DisposableContext, derivedData: [URL]) async -> [String] {
         let plan = await disposableSweeper.plan(
-            checkout: checkout.url, rules: context.rules, protected: context.protected, ignoringRetention: true)
+            checkout: checkout.url, rules: context.rules, protected: context.protected, needs: context.needs, ignoringRetention: true)
         let paths = DisposableSweeper.outermost(plan.targets, caseInsensitive: checkout.caseInsensitive).map { plan.root.path + "/" + $0 }
         return paths + derivedData.map(\.path)
     }
@@ -122,7 +122,7 @@ extension SessionManager {
             let result = await serializedWithDisposableSweeps(project.id) { await self.reclaimAutomatic(project) }
             switch result {
             case .gone: throw Self.noSuchProject(project.id)
-            case .unknown: return skipped("Couldn't tell what is in use (git or xcslot unreadable)")
+            case .unknown: return skipped(Self.cantTellDisposable)
             case let .swept(bytes, removedAny): return done(bytes, removedAny: removedAny, otherwise: "Nothing to delete, or a build is using it")
             }
         case .freeSlot:
@@ -146,8 +146,8 @@ extension SessionManager {
             guard let path = item.path, let slot = poolSlot(at: path, in: project.id),
                   let checkout = await diskCheckouts(project).first(where: { $0.path == slot.path }),
                   checkout.slot == .held else { return skipped("Not a held slot of this project") }
-            guard let context = await disposableContext(project, rules: await disposableRules(project)) else {
-                return skipped("Couldn't tell what is in use (git or xcslot unreadable)")
+            guard let context = await disposableContext(project) else {
+                return skipped(Self.cantTellDisposable)
             }
             guard !context.isTicketed(checkout.path, caseInsensitive: checkout.caseInsensitive) else {
                 return skipped("A build is queued or running in it")
@@ -156,9 +156,9 @@ extension SessionManager {
             var freed: Int64 = 0
             var removedAny = false
             let plan = await disposableSweeper.plan(
-                checkout: checkout.url, rules: context.rules, protected: context.protected, ignoringRetention: true)
+                checkout: checkout.url, rules: context.rules, protected: context.protected, needs: context.needs, ignoringRetention: true)
             try ensureNotRemoving(project.id)
-            let matched = await BlockingIO.runToCompletion { ReclaimDeletion.matches(plan.targets, in: plan.root) }
+            let matched = await BlockingIO.runToCompletion { ReclaimDeletion.matches(plan) }
             freed += matched.bytes
             removedAny = matched.removedAny
             let derived = await cleaner?.artifacts(of: [checkout.path])[checkout.path]?.derivedData ?? []
@@ -196,15 +196,14 @@ extension SessionManager {
     /// The daemon sweep, measuring what it deletes (run in the project's sweep queue).
     private func reclaimAutomatic(_ project: Project) async -> AutomaticOutcome {
         guard !removingProjects.contains(project.id) else { return .gone }
-        let rules = await disposableRules(project)
         let expired = await expiredSimulators(of: await diskCheckouts(project)).values.flatMap { $0 }
-        guard let context = await disposableContext(project, rules: rules) else { return .unknown }
+        guard let context = await disposableContext(project) else { return .unknown }
         var freed: Int64 = 0
         var removedAny = false
         for checkout in context.checkouts {
-            let plan = await disposableSweeper.plan(checkout: checkout, rules: rules, protected: context.protected)
+            let plan = await disposableSweeper.plan(checkout: checkout, rules: context.rules, protected: context.protected, needs: context.needs)
             guard !removingProjects.contains(project.id) else { return .gone }
-            let result = await BlockingIO.runToCompletion { ReclaimDeletion.matches(plan.targets, in: plan.root) }
+            let result = await BlockingIO.runToCompletion { ReclaimDeletion.matches(plan) }
             freed += result.bytes
             removedAny = removedAny || result.removedAny
         }

@@ -51,6 +51,9 @@ public final class CleanupRulesModel: Identifiable {
     public private(set) var failure: (any Error)?
     /// The sheet takes no edit and no Cancel meanwhile: the list on its way is the one that applies.
     public private(set) var isSaving = false
+    /// What the rules the sheet opened with match but never delete (#1734); nil until told, without rules, or when the host
+    /// can't say.
+    public private(set) var skipped: DiskSkipped?
     @ObservationIgnored private let store: DaemonStore
     /// The rules the sheet opened with: saving them unedited writes nothing, whatever changed elsewhere since.
     @ObservationIgnored private let opened: [DisposableRule]
@@ -104,6 +107,47 @@ public final class CleanupRulesModel: Identifiable {
             failure = error
             return false
         }
+    }
+
+    // MARK: what stays
+
+    /// What the sheet says a rule may name. A host that predates the guard (#1734) deletes `.env` files and setup's like any other.
+    public var explanation: String {
+        let rules = String(localized: """
+            Each rule names ignored files by a path inside the project, where * matches anything in one folder name. Keep spares the \
+            newest matches; Older Than deletes only matches unchanged for that many days.
+            """)
+        let limits = store.supports(method: "disk.skipped")
+            ? String(localized: """
+                Files named .env or .env.*, and the files and folders new worktrees copy or link, are never deleted, but a rule that \
+                matches a folder deletes the .env files inside it. Don’t name other files you can’t rebuild.
+                """)
+            : String(localized: "Don’t name files you can’t rebuild, such as .env.")
+        return rules + " " + limits
+    }
+
+    /// Asks what the saved rules skip. A host that predates it, or a failure, leaves it unsaid.
+    public func loadSkipped() async {
+        guard !opened.isEmpty, store.supports(method: "disk.skipped") else { return }
+        skipped = try? await store.skippedByCleanup(projectID)
+    }
+
+    /// Most names the sheet lists.
+    private static let maxNames = 10
+
+    /// What the sheet says about it; nil when nothing is skipped.
+    public var skippedText: String? {
+        guard let skipped else { return nil }
+        guard let paths = skipped.paths else {
+            return String(localized: "Percolator deletes nothing in this project now, because it can’t read the project’s settings, git or the build queue.")
+        }
+        guard !paths.isEmpty else { return nil }
+        // File names: no control or direction characters in the sheet.
+        let names = paths.prefix(Self.maxNames).map { DeviceName.cleaned($0) + ($0.count > DeviceName.maxLength ? "…" : "") }.joined(separator: ", ")
+        let more = skipped.total - min(paths.count, Self.maxNames)
+        return more > 0
+            ? String(localized: "These rules match files the project needs, which are never deleted: \(names) and \(more) more.")
+            : String(localized: "These rules match files the project needs, which are never deleted: \(names).")
     }
 
     // MARK: the draft

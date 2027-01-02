@@ -288,6 +288,13 @@ public actor DaemonSession: ToolContext {
         return test
     }
 
+    /// `disk.skipped` of this session's project (#1734). Resent after a lost connection: it only reads.
+    public func diskSkipped() async throws -> DiskSkipped {
+        let response = try await send(.diskSkipped(DiskSkippedParams(projectID: try await session().projectID)))
+        guard case .diskSkipped(let skipped) = response else { throw Self.unexpected(response) }
+        return skipped
+    }
+
     /// `history.search` (#1150). Resent after a lost connection: it only reads.
     public func searchHistory(_ params: HistorySearchParams) async throws -> HistorySearchResults {
         let response = try await send(.historySearch(params))

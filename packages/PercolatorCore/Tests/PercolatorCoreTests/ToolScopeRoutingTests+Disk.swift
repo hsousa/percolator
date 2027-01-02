@@ -24,6 +24,17 @@ extension ToolScopeRoutingTests {
         expectDenied(await scoped(rig, .diskUsage(DiskUsageParams(projectID: elsewhere, sessionID: rig.mine.id))))
     }
 
+    /// #1734: `project_settings` names what the project's rules skip.
+    @Test func whatCleanupSkipsInItsOwnProjectIsAllowed() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        guard case .diskSkipped(let skipped) = await scoped(rig, .diskSkipped(DiskSkippedParams(projectID: rig.mine.projectID))) else {
+            Issue.record("expected diskSkipped")
+            return
+        }
+        #expect(skipped == DiskSkipped(paths: []))
+    }
+
     @Test func diskReclaimOfItsOwnSessionsDeclaredRulesIsAllowed() async throws {
         let rig = try await Self.rig()
         defer { rig.f.temp.remove() }

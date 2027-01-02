@@ -5,9 +5,15 @@ import PercolatorProtocol
 /// through the same daemon write path as Settings. The daemon refuses another session, `agent.permissionMode`, and a
 /// read-only agent's writes, and never approves a command an agent wrote (`RequestHandler.toolProjectSettings`).
 public enum ProjectTools {
-    public static let all: [ToolDefinition] = [settings, setupTest]
+    public static let all: [ToolDefinition] = make()
 
-    static let settings = ToolDefinition(
+    /// How long the answer waits for what the cleanup rules skip (#1734): it reads every checkout, and clients such as Codex
+    /// give a tool 60 s.
+    static let skippedDeadline = Duration.seconds(20)
+
+    static func make(clock: any Clock<Duration> = ContinuousClock()) -> [ToolDefinition] { [settings(clock: clock), setupTest] }
+
+    private static func settings(clock: any Clock<Duration>) -> ToolDefinition { ToolDefinition(
         name: "project_settings",
         description: """
             Show or change the Percolator settings of the project this session belongs to: appearance (tint, icon), agent \
@@ -18,7 +24,9 @@ public enum ProjectTools {
             {"glob", "keep", "olderThanDays"} saying which build output Percolator may delete in every checkout of the project, such as \
             {"glob": "build/reports/*", "keep": 5}. glob is relative to the checkout and matched one folder at a time, without **; keep spares the \
             newest N matches, olderThanDays the ones changed in the last N days, and a rule needs one of them above 0. Only files git ignores \
-            are deleted, but that includes ones nobody can rebuild, such as .env: name build output only. The user list replaces the shared \
+            are deleted, and never a file named .env or .env.* or what worktrees.setup.copy / .link list: a rule naming one of those is refused, and \
+            a broader glob skips them (the answer lists them). A rule matching a folder still deletes the .env files inside it. \
+            Any other ignored file goes, also one nobody can rebuild: name build output only. The user list replaces the shared \
             one, [] means no rules, and rules apply without the person's trust). Without arguments it lists every key with \
             its effective value and where it comes from. set takes {config key: value} (a string, true/false, an integer, \
             a list of strings or cleanup rules, or an icon {"symbol": name} / {"emoji": one emoji} / {"image": repo path}, or null to unset); unset takes config keys. \
@@ -67,7 +75,37 @@ public enum ProjectTools {
         default: throw ToolError("scope is user or shared")
         }
         let project = try await context.projectSettings(changes: changes, shared: shared)
-        return ToolResult(text: describe(project, changed: changes, shared: shared))
+        let hasRules = project.isGitRepository && project.settings?[.disposable].effective?.rulesValue?.isEmpty == false
+        let asks = changes.isEmpty || [.disposable, .setupCopy, .setupLink].contains { changes[$0] != nil }
+        let skipped = hasRules && asks ? try await skipped(context, clock: clock) : nil
+        return ToolResult(text: describe(project, changed: changes, shared: shared, skipped: skipped))
+    } }
+
+    /// What the daemon said the rules skip; `unanswered` when it failed or took longer than `skippedDeadline`.
+    enum Skipped: Sendable, Equatable {
+        case told(DiskSkipped)
+        case unanswered
+    }
+
+    private static func skipped(_ context: any ToolContext, clock: any Clock<Duration>) async throws -> Skipped {
+        try await withThrowingTaskGroup(of: Skipped.self) { group in
+            group.addTask {
+                do {
+                    return .told(try await context.diskSkipped())
+                } catch let error as CancellationError {
+                    throw error
+                } catch {
+                    return .unanswered
+                }
+            }
+            group.addTask {
+                try await clock.sleep(for: skippedDeadline)
+                return .unanswered
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else { throw CancellationError() }
+            return first
+        }
     }
 
     /// #1383. The daemon refuses every caller but the project's setup chat.
@@ -161,7 +199,7 @@ public enum ProjectTools {
     }
 
     /// The answer: what was written where, then one line per key (repo values are text from files: quoted, escaped).
-    static func describe(_ project: Project, changed: [ProjectSettingKey: SettingChange], shared: Bool) -> String {
+    static func describe(_ project: Project, changed: [ProjectSettingKey: SettingChange], shared: Bool, skipped: Skipped? = nil) -> String {
         let folder = SimulatorFormat.sanitized(project.path, max: 1000)
         var lines: [String] = []
         if !changed.isEmpty {
@@ -195,8 +233,22 @@ public enum ProjectTools {
         lines.append("Settings of \(SimulatorFormat.sanitized(project.name, max: 200)) (\(folder); \(scopes)):")
         for key in ProjectSettingKey.allCases where project.isGitRepository || !key.isGitOnly {
             lines.append(line(key, settings[key], localTracked: settings.localFileTracked))
+            if key == .disposable, let skipped { lines += skippedLines(skipped) }
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// What the cleanup rules match but never delete (#1734): file names, quoted and escaped.
+    static func skippedLines(_ answer: Skipped) -> [String] {
+        guard case .told(let skipped) = answer else {
+            return ["  Couldn't list what these rules match but never delete: call project_settings again to see it. The rules apply all the same."]
+        }
+        guard let paths = skipped.paths else {
+            return ["  Percolator can't tell what these rules match now (the project's settings, git or xcslot can't be read), so it deletes nothing."]
+        }
+        guard !paths.isEmpty else { return [] }
+        let more = skipped.total > paths.count ? " and \(skipped.total - paths.count) more" : ""
+        return ["  Matched but never deleted (.env files, or needed by worktrees.setup.copy / .link): " + paths.map(quoted).joined(separator: ", ") + more]
     }
 
     static func line(_ key: ProjectSettingKey, _ entry: ProjectSettingEntry, localTracked: Bool = false) -> String {

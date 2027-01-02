@@ -349,3 +349,27 @@ public struct DiskReclaimResult: Codable, Hashable, Sendable {
         freedBytes = try container.decode(Int64.self, forKey: .freedBytes)
     }
 }
+
+/// `disk.skipped` (273, #1734): what the project's cleanup rules match in its checkouts but cleanup never deletes, because
+/// the project needs it. A tool connection may ask about its own session's project only.
+public struct DiskSkippedParams: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+
+    public init(projectID: ProjectID) { self.projectID = projectID }
+}
+
+/// `disk.skipped`'s answer, read now. Added in 273 (#1734).
+public struct DiskSkipped: Codable, Hashable, Sendable {
+    /// Relative to the checkout, sorted, each once however many checkouts have it; at most `maxPaths`. Nil: the daemon can't tell
+    /// (the project's settings, git or xcslot can't be read), and deletes nothing in the project meanwhile.
+    public var paths: [String]?
+    /// How many there are, those past `maxPaths` included.
+    public var total: Int
+
+    public static let maxPaths = 100
+
+    public init(paths: [String]?) {
+        self.paths = paths.map { Array($0.prefix(Self.maxPaths)) }
+        total = paths?.count ?? 0
+    }
+}

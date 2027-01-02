@@ -104,7 +104,7 @@ import Testing
         try make("tools/ProjectFormatCheck/.build/coverage", daysAgo: 20)
         try make("tools/ProjectFormatCheck/.build/arm64-apple-macosx", daysAgo: 90)
 
-        let deleted = await DisposableSweeper(now: { now }).sweep(checkout: repo, rules: rules)
+        let deleted = await DisposableSweeper(now: { now }).sweep(checkout: repo, rules: rules, needs: .environmentFiles)
 
         let perf = [1, 2].flatMap { run in
             [".xcresult", ".trace", ".trace.log"].map { ".build/perf/2026110\(run)-101010-idle" + $0 }

@@ -457,7 +457,11 @@ public enum ProtocolVersion {
     /// 272: setting a project up with an agent (#1383): `Project.setup` (`ProjectSetup`), `ProjectSettings.isConfigured`,
     ///      `project.setUp` (`ProjectTarget`) -> `sessionCreated`, `project.dismissSetup` (`ProjectTarget`) -> `project`, both
     ///      person only, and the tool-only `project.testSetup` (`SessionTarget`) -> `projectSetupTest` (`ProjectSetupTest`)
-    public static let current = 272
+    /// 273: what cleanup rules match but never delete (#1734): `disk.skipped` (`DiskSkippedParams`) -> `diskSkipped` (`DiskSkipped`);
+    ///      tools for their own session's project
+    public static let current = 273
+    /// The first version whose daemon keeps what a project needs from its cleanup rules, and says what (#1734).
+    public static let diskSkipped = 273
     /// The first version whose daemon sets a project up with an agent (#1383).
     public static let projectSetup = 272
     /// The first version whose daemon checks a new project's destination (#1725).

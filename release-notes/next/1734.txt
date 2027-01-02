@@ -1,0 +1,1 @@
+NEW: Cleanup never deletes files and folders your new worktrees copy or link, or a .env file a rule matches by name. (#1734)

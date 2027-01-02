@@ -45,8 +45,10 @@ import Testing
             return lstat(repo.appending(path: relative).path, &info) == 0
         }
 
-        func sweep(_ rules: [DisposableRule], protected: [String] = []) async -> [String] {
-            await sweeper.sweep(checkout: repo, rules: rules, protected: protected)
+        func sweep(
+            _ rules: [DisposableRule], protected: [String] = [], copy: [String] = [], link: [String] = []
+        ) async -> [String] {
+            await sweeper.sweep(checkout: repo, rules: rules, protected: protected, needs: NeededPaths(copy: copy, link: link))
         }
     }
 
@@ -67,14 +69,14 @@ import Testing
         try rig.folder(".build/xcslot-vm/results/1-1", daysAgo: 3)
         try rig.folder("loose/a", daysAgo: 3)
         // Retention would keep it anyway: nothing to say.
-        #expect(await !rig.sweeper.plan(checkout: rig.repo, rules: DisposableRule.builtIns).vmResultsNotIgnored)
+        #expect(await !rig.sweeper.plan(checkout: rig.repo, rules: DisposableRule.builtIns, needs: .environmentFiles).vmResultsNotIgnored)
         for run in 2...6 { try rig.folder(".build/xcslot-vm/results/\(run)-\(run)", daysAgo: 3) }
-        let builtIn = await rig.sweeper.plan(checkout: rig.repo, rules: DisposableRule.builtIns)
+        let builtIn = await rig.sweeper.plan(checkout: rig.repo, rules: DisposableRule.builtIns, needs: .environmentFiles)
         #expect(builtIn.vmResultsNotIgnored && builtIn.targets.isEmpty)
-        let own = await rig.sweeper.plan(checkout: rig.repo, rules: [DisposableRule(glob: "loose/*", olderThanDays: 1)])
+        let own = await rig.sweeper.plan(checkout: rig.repo, rules: [DisposableRule(glob: "loose/*", olderThanDays: 1)], needs: .environmentFiles)
         #expect(!own.vmResultsNotIgnored && own.targets.isEmpty)
         try GitFixture.write(".build/\n", to: ".gitignore", in: rig.repo)
-        let ignored = await rig.sweeper.plan(checkout: rig.repo, rules: DisposableRule.builtIns)
+        let ignored = await rig.sweeper.plan(checkout: rig.repo, rules: DisposableRule.builtIns, needs: .environmentFiles)
         #expect(!ignored.vmResultsNotIgnored)
     }
 
@@ -202,7 +204,7 @@ import Testing
         try FileManager.default.removeItem(at: rig.repo.appending(path: "results"))
         try FileManager.default.createSymbolicLink(at: rig.repo.appending(path: "results"), withDestinationURL: outside)
 
-        #expect(!DisposableSweeper.delete("results/run", in: rig.repo))
+        #expect(!DisposableSweeper.delete("results/run", of: DisposableSweeper.Plan(root: rig.repo)))
         #expect(FileManager.default.fileExists(atPath: outside.appending(path: "run").path))
     }
 
@@ -345,7 +347,7 @@ import Testing
         defer { rig.temp.remove() }
         try rig.folder("results/a", daysAgo: 10)
         let sweeper = DisposableSweeper(git: Git(runner: FailingLsFiles()), now: { Self.now })
-        #expect(await sweeper.sweep(checkout: rig.repo, rules: [DisposableRule(glob: "results/*", olderThanDays: 1)]).isEmpty)
+        #expect(await sweeper.sweep(checkout: rig.repo, rules: [DisposableRule(glob: "results/*", olderThanDays: 1)], needs: .environmentFiles).isEmpty)
         #expect(rig.exists("results/a"))
     }
 
@@ -372,7 +374,7 @@ import Testing
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let sweeper = DisposableSweeper(now: { Self.now })
         let deleted = await sweeper.sweep(
-            checkout: temp.url.appending(path: "plain"), rules: [DisposableRule(glob: "results/*", olderThanDays: 1)]
+            checkout: temp.url.appending(path: "plain"), rules: [DisposableRule(glob: "results/*", olderThanDays: 1)], needs: .environmentFiles
         )
         #expect(deleted.isEmpty)
         #expect(FileManager.default.fileExists(atPath: folder.path))
@@ -384,7 +386,7 @@ import Testing
         try rig.folder("results/old", daysAgo: 10)
         try rig.folder("results/new", daysAgo: 1)
 
-        let plan = await rig.sweeper.plan(checkout: rig.repo, rules: [DisposableRule(glob: "results/*", olderThanDays: 7)])
+        let plan = await rig.sweeper.plan(checkout: rig.repo, rules: [DisposableRule(glob: "results/*", olderThanDays: 7)], needs: .environmentFiles)
         #expect(plan.root == rig.repo.canonicalized)
         #expect(plan.targets == ["results/old"])
         #expect(rig.exists("results/old") && rig.exists("results/new"))
@@ -400,7 +402,7 @@ import Testing
 
         let plan = await rig.sweeper.plan(
             checkout: rig.repo, rules: [DisposableRule(glob: "results/*", keep: 5), DisposableRule(glob: "*.log", keep: 1)],
-            ignoringRetention: true)
+            needs: .environmentFiles, ignoringRetention: true)
         // Still only what git ignores: retention is the only rule set aside.
         #expect(plan.targets == ["results/new", "results/old"])
     }
@@ -412,7 +414,7 @@ import Testing
         try rig.age("results/run", daysAgo: 10)
 
         let rules = [DisposableRule(glob: "results/*", olderThanDays: 7), DisposableRule(glob: "results/*/*", olderThanDays: 7)]
-        let plan = await rig.sweeper.plan(checkout: rig.repo, rules: rules)
+        let plan = await rig.sweeper.plan(checkout: rig.repo, rules: rules, needs: .environmentFiles)
         #expect(plan.targets == ["results/run", "results/run/inner"])
         #expect(DisposableSweeper.outermost(plan.targets, caseInsensitive: false) == ["results/run"])
         #expect(await rig.sweep(rules) == ["results/run"])
@@ -442,7 +444,7 @@ import Testing
         let rig = try await Rig.make()
         defer { rig.temp.remove() }
         try rig.folder("results/old", daysAgo: 10)
-        let plan = await rig.sweeper.plan(checkout: rig.repo, rules: [DisposableRule(glob: "../x", olderThanDays: 1)])
+        let plan = await rig.sweeper.plan(checkout: rig.repo, rules: [DisposableRule(glob: "../x", olderThanDays: 1)], needs: .environmentFiles)
         #expect(plan.targets.isEmpty)
         #expect(plan.root == rig.repo.canonicalized)
     }

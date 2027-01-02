@@ -351,6 +351,18 @@ actor FakeToolContext: ToolContext {
 
     func setProject(_ project: Project) { projectAnswer = project }
 
+    var skipped: DiskSkipped? = DiskSkipped(paths: [])
+    var skippedCalls = 0
+    /// `diskSkipped` never answers, until cancelled.
+    var skippedHangs = false
+    func setSkipped(_ answer: DiskSkipped?) { skipped = answer }
+    func hangSkipped() { skippedHangs = true }
+    func diskSkipped() async throws -> DiskSkipped {
+        skippedCalls += 1
+        if skippedHangs { try await Task.sleep(for: .seconds(600)) }
+        guard let skipped else { throw ToolError("lost") }
+        return skipped
+    }
     func projectSettings(changes: [ProjectSettingKey: SettingChange], shared: Bool) async throws -> Project {
         projectSettingsCalls.append((changes, shared))
         if let failure { throw failure }

@@ -84,6 +84,9 @@ public protocol ToolContext: Sendable {
     /// `project.testSetup` (#1383): the project's setup tried in a worktree the daemon makes and removes. Takes minutes.
     func testProjectSetup() async throws -> ProjectSetupTest
 
+    /// `disk.skipped` of this session's project (#1734). Resent after a lost connection: it only reads.
+    func diskSkipped() async throws -> DiskSkipped
+
     // History tools (#1150, ADR 0037): the host's stored conversations, as far as `agent.historyAccess` lets the daemon
     // answer. Both only read: resent after a lost connection.
     func searchHistory(_ params: HistorySearchParams) async throws -> HistorySearchResults

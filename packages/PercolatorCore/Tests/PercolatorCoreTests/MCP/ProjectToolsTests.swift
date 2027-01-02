@@ -161,6 +161,51 @@ import PercolatorProtocol
         #expect(calls.map(\.shared) == [false, false, true, false])
     }
 
+    /// #1734: what the rules match but never delete is said under them; unknown is never "none".
+    @Test func whatCleanupSkipsIsSaidWithTheRules() async {
+        let context = FakeToolContext()
+        _ = await Self.call(context)
+        #expect(await context.skippedCalls == 0, "nothing to ask without rules")
+        await context.setProject(Self.project([.disposable: ProjectSettingEntry(user: .rules([DisposableRule(glob: "*", keep: 1)]))]))
+        #expect(await Self.call(context).text?.contains("never deleted") == false)
+        await context.setSkipped(DiskSkipped(paths: [".env.local", "a\"b"] + (0..<120).map { "f\($0)" }))
+        let text = await Self.call(context).text ?? ""
+        #expect(text.contains("(user)\n  Matched but never deleted (.env files, or needed by worktrees.setup.copy / .link): \".env.local\", \"a\\\"b\", "), "\(text)")
+        #expect(text.contains(" and 22 more\n") || text.hasSuffix(" and 22 more"), "\(text)")
+        await context.setSkipped(DiskSkipped(paths: nil))
+        #expect(await Self.call(context).text?.contains("so it deletes nothing") == true)
+        // No answer says nothing about what cleanup does.
+        await context.setSkipped(nil)
+        let failed = await Self.call(context)
+        #expect(failed.isError == false && failed.text?.contains("deletes nothing") == false, "\(failed.text ?? "")")
+        #expect(failed.text?.contains("Couldn't list what these rules match but never delete") == true)
+    }
+
+    /// Listing it reads every checkout: only for a plain read, or a change of the rules or the lists, and never for long.
+    @Test func whatCleanupSkipsIsAskedOnlyWhenItMattersAndNotForLong() async {
+        let context = FakeToolContext()
+        await context.setProject(Self.project([.disposable: ProjectSettingEntry(user: .rules([DisposableRule(glob: "*", keep: 1)]))]))
+        _ = await Self.call(context, ##"{"set": {"tint": "#DC143C"}}"##)
+        #expect(await context.skippedCalls == 0)
+        for (index, arguments) in [
+            "{}", #"{"set": {"worktrees.setup.copy": ["a"]}}"#, #"{"unset": ["worktrees.setup.link"]}"#,
+            #"{"set": {"disk.disposable": [{"glob": "*", "keep": 1}]}}"#,
+        ].enumerated() {
+            _ = await Self.call(context, arguments)
+            #expect(await context.skippedCalls == index + 1, "\(arguments)")
+        }
+
+        await context.hangSkipped()
+        let clock = ManualClock()
+        let harness = MCPHarness(registry: ToolRegistry(ProjectTools.make(clock: clock)), context: context)
+        async let answer = harness.callTool(id: 1, "project_settings", arguments: "{}")
+        await clock.waitForSleepers()
+        clock.advance(by: ProjectTools.skippedDeadline)
+        let result = await answer
+        #expect(result.isError == false && result.text?.contains("Couldn't list what these rules match") == true, "\(result.text ?? "")")
+        await harness.finish()
+    }
+
     @Test func theSharedScopeSaysToCommitTheFile() async throws {
         let context = FakeToolContext()
         let text = await Self.call(context, #"{"set": {"worktrees.setup.link": ["node_modules"]}, "scope": "shared"}"#).text ?? ""

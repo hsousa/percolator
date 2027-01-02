@@ -8,21 +8,20 @@ import PercolatorProtocol
 extension SessionManager {
     func sessionDiskUsage(session id: SessionID, in project: Project) async throws -> DiskUsage {
         let (checkout, all) = try await sessionCheckout(id, in: project)
-        let declared = project.isGitRepository ? await configs.config(for: project).disposable : []
         // Every checkout's path: artifacts go to the deepest one, so a nested worktree keeps its own DerivedData.
         let own = await cleaner?.artifacts(of: all.map(\.path))[checkout.path] ?? CheckoutArtifacts()
         // Expired private simulators are disposable with or without rules, where a prune can run at all (git).
         let expired = project.isGitRepository ? own.expiredSimulators.map(\.directory.path) : []
         var root = checkout.url
-        // Nil = nothing declared, expired nor matched by a built-in rule, or what is in use can't be told (git or xcslot
-        // unreadable): never "nothing to delete".
+        // Nil = nothing declared, expired nor matched by a built-in rule, or what is in use can't be told (git, xcslot
+        // or the config unreadable): never "nothing to delete".
         var disposable: [String]?
         var vmResultsNotIgnored = false
-        if project.isGitRepository, let context = await disposableContext(project, rules: await effectiveRules(declared)) {
-            let plan = await disposableSweeper.plan(checkout: checkout.url, rules: context.rules, protected: context.protected)
+        if project.isGitRepository, let context = await disposableContext(project) {
+            let plan = await disposableSweeper.plan(checkout: checkout.url, rules: context.rules, protected: context.protected, needs: context.needs)
             root = plan.root
             vmResultsNotIgnored = plan.vmResultsNotIgnored
-            if !declared.isEmpty || !expired.isEmpty || !plan.targets.isEmpty {
+            if context.declaresRules || !expired.isEmpty || !plan.targets.isEmpty {
                 disposable = DisposableSweeper.outermost(plan.targets, caseInsensitive: checkout.caseInsensitive)
             }
         }
@@ -83,6 +82,8 @@ extension SessionManager {
         return (checkout, all)
     }
 
+    /// Why nothing goes without a `DisposableContext`.
+    static let cantTellDisposable = "Couldn't tell what is in use or needed (git, xcslot or the project's settings unreadable)"
     private static let buildRunning = "A build is running in it: prune once it ends"
 
     /// One prune (or its dry run) of the session's checkout, everything re-read now. Errors as a value: it runs in the
@@ -100,10 +101,9 @@ extension SessionManager {
         } catch {
             return .failure(error)
         }
-        let rules = await disposableRules(project)
         let expired = await expiredSimulators(of: all)[checkout.path] ?? []
-        guard let context = await disposableContext(project, rules: rules) else {
-            return skipped("Couldn't tell what is in use (git or xcslot unreadable)")
+        guard let context = await disposableContext(project) else {
+            return skipped(Self.cantTellDisposable)
         }
         guard !context.isTicketed(checkout.path, caseInsensitive: checkout.caseInsensitive, runningOnly: true) else {
             return skipped(Self.buildRunning)
@@ -113,7 +113,7 @@ extension SessionManager {
         guard !(await store.snapshot.sessions).contains(where: { others.contains($0.id) && Self.isBusy($0) }) else {
             return skipped("Another session working in this checkout is busy: prune once it settles")
         }
-        let plan = await disposableSweeper.plan(checkout: checkout.url, rules: rules, protected: context.protected)
+        let plan = await disposableSweeper.plan(checkout: checkout.url, rules: context.rules, protected: context.protected, needs: context.needs)
         let caseInsensitive = checkout.caseInsensitive
         if dryRun {
             let outer = DisposableSweeper.outermost(plan.targets, caseInsensitive: caseInsensitive)
@@ -127,7 +127,7 @@ extension SessionManager {
         }
         // Planning awaited git: a queued build may have started since. Read again right before deleting.
         if let ticketWorktrees {
-            guard let tickets = await ticketWorktrees() else { return skipped("Couldn't tell what is in use (git or xcslot unreadable)") }
+            guard let tickets = await ticketWorktrees() else { return skipped(Self.cantTellDisposable) }
             let checkoutPath = checkout.path
             let running = await BlockingIO.runToCompletion {
                 tickets.contains {
@@ -138,7 +138,7 @@ extension SessionManager {
             guard !running else { return skipped(Self.buildRunning) }
         }
         guard !removingProjects.contains(project.id) else { return .failure(Self.noSuchProject(project.id)) }
-        let result = await BlockingIO.runToCompletion { ReclaimDeletion.matches(plan.targets, in: plan.root) }
+        let result = await BlockingIO.runToCompletion { ReclaimDeletion.matches(plan) }
         let devices = await deleteExpiredSimulators(expired)
         guard result.removedAny || !devices.paths.isEmpty else { return skipped("Nothing to delete, or a build is using it") }
         let removed = DisposableSweeper.outermost(result.removed, caseInsensitive: caseInsensitive) + devices.paths

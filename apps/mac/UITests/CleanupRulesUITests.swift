@@ -35,4 +35,22 @@ final class CleanupRulesUITests: PercolatorUITestCase {
         XCTAssertEqual(
             XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: counted, object: element("settings-cleanup-count"))], timeout: 10), .completed)
     }
+
+    /// #1734: a broad rule is taken, and the sheet says what it never deletes.
+    func testTheSheetSaysWhatTheRulesSkip() async throws {
+        let seed = try await daemon.seed(
+            projectName: "demo", sessions: ["main"], committedFiles: [
+                ".gitignore": ".e*\n", ".percolator.json": #"{"disk": {"disposable": [{"glob": ".e*", "olderThanDays": 9}]}}"#,
+            ])
+        try "TOKEN=1\n".write(to: seed.repo.appending(path: ".env.local"), atomically: true, encoding: .utf8)
+        launchApp()
+        openProjectSettings()
+        let edit = element("settings-cleanup-edit")
+        XCTAssertTrue(edit.waitForExistence(timeout: 10), "no Cleanup Rules row")
+        edit.click()
+        let skipped = element("cleanup-rules-skipped")
+        XCTAssertTrue(skipped.waitForExistence(timeout: 10), "the sheet doesn't say what stays")
+        let text = (skipped.value as? String) ?? ""
+        XCTAssertTrue((text + skipped.label).contains(".env.local"), text)
+    }
 }

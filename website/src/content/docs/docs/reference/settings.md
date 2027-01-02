@@ -259,9 +259,16 @@ To change these in the app, choose Edit Project… in the project's menu in the 
 | `disposable[].keep` | number | Keep the newest N matches. |
 | `disposable[].olderThanDays` | number | Delete only matches older than this. |
 
-Set `keep`, `olderThanDays` or both. A rule that would delete every match is refused, and so is an absolute path or one with `..`. Only files git ignores are ever deleted, but that includes ones you can't rebuild, such as `.env`: name build output only.
+Set `keep`, `olderThanDays` or both. A rule that would delete every match is refused, and so is an absolute path or one with `..`. Only files git ignores are ever deleted.
 
-On the Mac, the same list is **Cleanup Rules** in a project's settings. Agents can read and change it with the `project_settings` tool. Either way, a list with a rule that isn't valid, or with more than 32 rules, is refused and nothing is written. Cleanup rules apply without your trust, because they can only delete ignored files.
+Some ignored files are never deleted, whatever a rule says:
+
+- Files named `.env` or `.env.*`. One deep inside a folder that a rule deletes, such as a package in `node_modules`, goes with the folder.
+- What [`worktrees.setup`](#worktrees) copies or links into new worktrees, anything inside it, and any folder that holds it.
+
+A rule that names one of these directly is refused. A broader rule that also matches one is accepted and skips it. If Percolator can't read one of the settings files, it deletes nothing in that project. Any other ignored file can go, even one you can't rebuild, so name build output only.
+
+On the Mac, the same list is **Cleanup Rules** in a project's settings. Agents can read and change it with the `project_settings` tool. Either way, a list with a rule that isn't valid, or with more than 32 rules, is refused and nothing is written. Both also list the files your rules match but never delete. Cleanup rules apply without your trust, because they can only delete ignored files.
 
 ## Host
 

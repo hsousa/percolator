@@ -6,7 +6,7 @@ import os
 /// Applies a project's `disk.disposable` rules (#801, ADR 0017) to one checkout. A match is deleted only when it was
 /// reached without following a symbolic link, git reports it ignored (`check-ignore`: never a tracked path, nor a folder
 /// holding one) and `ls-files` lists nothing tracked in it, it holds no checkout (`.git`, or a `protected` path inside
-/// it), retention gives it up, and it holds no `.running` marker with a live pid. Blocking file work runs on `BlockingIO`.
+/// it), the project doesn't need it (`NeededPaths`, #1734), retention gives it up, and it holds no `.running` marker with a live pid. Blocking file work runs on `BlockingIO`.
 struct DisposableSweeper: Sendable {
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "disk")
     /// Marker a long-running writer outside xcslot puts in its folder: its first line is a pid.
@@ -34,24 +34,31 @@ struct DisposableSweeper: Sendable {
         var targets: [String] = []
         /// A built-in rule matched something git doesn't ignore, which therefore stays (#1044).
         var vmResultsNotIgnored = false
+        /// Ignored matches that stay because the project needs them (#1734), whatever retention says (relative, sorted).
+        var needed: [String] = []
+        /// What `needed` was judged by, for `delete` to ask again.
+        var needs = NeededPaths.environmentFiles
+        var caseInsensitive = true
+        /// Git couldn't say what it ignores or tracks: nothing goes, and an empty `needed` means nothing.
+        var gitFailed = false
     }
 
     /// Deletes what `rules` give up in `checkout`; returns the deleted relative paths (sorted). Never throws: a git failure
     /// deletes nothing in this checkout. `protected`: canonical paths of other checkouts and project roots, never deleted
     /// with a match that holds them.
     @discardableResult
-    func sweep(checkout: URL, rules: [DisposableRule], protected: [String] = []) async -> [String] {
-        let plan = await plan(checkout: checkout, rules: rules, protected: protected)
+    func sweep(checkout: URL, rules: [DisposableRule], protected: [String] = [], needs: NeededPaths) async -> [String] {
+        let plan = await plan(checkout: checkout, rules: rules, protected: protected, needs: needs)
         guard !plan.targets.isEmpty else { return [] }
         return await BlockingIO.runToCompletion {
-            plan.targets.filter { Self.delete($0, in: plan.root) }
+            plan.targets.filter { Self.delete($0, of: plan) }
         }
     }
 
     /// What a sweep would delete in `checkout` now. Deletes nothing. `ignoringRetention` (#804, an idle held slot's build output): every eligible match, whatever `keep` and
     /// `olderThanDays` say.
     func plan(
-        checkout: URL, rules: [DisposableRule], protected: [String] = [], ignoringRetention: Bool = false
+        checkout: URL, rules: [DisposableRule], protected: [String] = [], needs: NeededPaths, ignoringRetention: Bool = false
     ) async -> Plan {
         let patterns = rules.compactMap { rule -> (rule: DisposableRule, components: [String])? in
             guard case .success(let components) = rule.check() else { return nil }
@@ -63,7 +70,8 @@ struct DisposableSweeper: Sendable {
             patterns.map { Self.matches(of: $0.components, in: root) }
         }
         let candidates = Set(perRule.flatMap { $0.map(\.relative) }).sorted()
-        guard !candidates.isEmpty, let ignored = await ignored(candidates, in: root) else { return Plan(root: root) }
+        guard !candidates.isEmpty else { return Plan(root: root) }
+        guard let ignored = await ignored(candidates, in: root) else { return Plan(root: root, gitFailed: true) }
         // Only when retention would have given one up: more of them than it keeps.
         let vmResultsNotIgnored = zip(patterns, perRule).contains { pattern, matches in
             pattern.rule.builtIn && matches.count > (pattern.rule.keep ?? 0) && matches.contains { !ignored.contains($0.relative) }
@@ -71,17 +79,24 @@ struct DisposableSweeper: Sendable {
         let nothing = Plan(root: root, vmResultsNotIgnored: vmResultsNotIgnored)
         // Only what git ignores goes on to `ls-files` (a broad glob can match thousands of paths: keep argv short).
         let ignoredCandidates = candidates.filter(ignored.contains)
-        guard !ignoredCandidates.isEmpty, let tracked = await tracked(ignoredCandidates, in: root) else { return nothing }
+        guard !ignoredCandidates.isEmpty else { return nothing }
+        guard let tracked = await tracked(ignoredCandidates, in: root) else {
+            return Plan(root: root, vmResultsNotIgnored: vmResultsNotIgnored, gitFailed: true)
+        }
         let caseInsensitive = await BlockingIO.runToCompletion { root.isOnCaseInsensitiveVolume }
         func inside(_ path: String, _ folder: String) -> Bool { Confinement.isInside(path, folder, caseInsensitive: caseInsensitive) }
         // Other checkouts strictly inside this one: a match holding one, or inside one (its own index decides there), stays.
         let nested = protected.filter { inside($0, root.path) && !inside(root.path, $0) }
-        let eligible = Set(ignoredCandidates.filter { relative in
+        let deletable = ignoredCandidates.filter { relative in
             let absolute = root.path + "/" + relative
             return !tracked.contains { inside($0, relative) }
                 && !nested.contains { inside($0, absolute) || inside(absolute, $0) }
                 && !Self.reservedNames.contains(String(relative.split(separator: "/")[0]))
-        })
+        }
+        let needed = await BlockingIO.runToCompletion {
+            deletable.filter { needs.isNeeded($0, in: root, caseInsensitive: caseInsensitive) }
+        }
+        let eligible = Set(deletable).subtracting(needed)
         let cutoffNow = now()
         var kept = Set<String>()
         var builtInKept = Set<String>()
@@ -106,8 +121,12 @@ struct DisposableSweeper: Sendable {
         }
         // A built-in rule's keep never holds back what a project rule gives up: that path, or a folder holding it.
         kept.formUnion(builtInKept.filter { path in !projectDoomed.contains { inside(path, $0) } })
+        kept.formUnion(needed)
         // Kept by any rule wins: a path is never deleted when it, or anything inside it, is what another rule keeps.
         var plan = nothing
+        plan.needed = needed
+        plan.needs = needs
+        plan.caseInsensitive = caseInsensitive
         plan.targets = doomed.filter { folder in !kept.contains { inside($0, folder) } }.sorted()
         return plan
     }
@@ -199,12 +218,14 @@ struct DisposableSweeper: Sendable {
     // MARK: Deletion
 
     /// Deletes `relative` unless a component on its way became a link since matching (an agent may swap a folder for one
-    /// pointing outside), or it holds a checkout (`.git` anywhere in it) or a live `.running` marker anywhere in it. True
+    /// pointing outside), the project needs it by now, or it holds a checkout (`.git` anywhere in it) or a live `.running` marker anywhere in it. True
     /// when deleted. Residual race: a swap between this check and `removeItem` (which itself never follows links).
-    static func delete(_ relative: String, in root: URL) -> Bool {
+    static func delete(_ relative: String, of plan: Plan) -> Bool {
+        let root = plan.root
         let path = root.path + "/" + relative
         guard reachedWithoutLinks(relative, in: root), let info = lstatInfo(path) else { return false }
         if (info.st_mode & S_IFMT) == S_IFDIR, holdsCheckoutOrLiveRun(path) { return false }
+        guard !plan.needs.isNeeded(relative, in: root, caseInsensitive: plan.caseInsensitive) else { return false }
         do {
             try FileManager.default.removeItem(atPath: path)
             logger.info("Deleted disposable \(path, privacy: .public)")

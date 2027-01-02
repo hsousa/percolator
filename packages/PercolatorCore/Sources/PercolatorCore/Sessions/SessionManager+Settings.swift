@@ -113,12 +113,14 @@ extension SessionManager {
         if shared, !project.isGitRepository {
             throw ProtocolError(code: .invalidRequest, message: "\(project.name) isn't a git repository, so it has no shared settings")
         }
+        // Rules are judged by, and written after, the lists this same call leaves (#1734).
+        let needs = changes[.disposable] == nil ? nil : await neededPaths(after: changes, shared: shared, project: project)
         var validatedChanges: [(ProjectSettingKey, SettingChange)] = []
-        for key in changes.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
+        for key in changes.keys.sorted(by: { ($0 == .disposable ? 1 : 0, $0.rawValue) < ($1 == .disposable ? 1 : 0, $1.rawValue) }) {
             if !project.isGitRepository, let reason = Self.gitOnlyRefusal(key, project: project.name) {
                 throw ProtocolError(code: .invalidRequest, message: reason)
             }
-            guard let change = try await validated(changes[key], key: key, project: project) else { continue }
+            guard let change = try await validated(changes[key], key: key, project: project, needs: needs) else { continue }
             validatedChanges.append((key, change))
         }
         // It is what stands between a branch and the remote: taking it out would land unchecked work (#1591). Validated first:
@@ -134,6 +136,11 @@ extension SessionManager {
                 throw ProtocolError(code: .personRequired, message: reason)
             }
         }
+        // Each key is its own write: with both changing, no rules apply until the lists are in place, so neither a sweep in
+        // between nor a write that fails leaves rules deleting what the old settings and the new ones both keep (#1734).
+        if changes[.disposable] != nil, changes[.setupCopy] != nil || changes[.setupLink] != nil {
+            validatedChanges.insert((.disposable, .set(.disposableRules([]))), at: 0)
+        }
         var updated = project
         for (key, change) in validatedChanges {
             let params = UpdateProjectSettingParams(
@@ -141,6 +148,23 @@ extension SessionManager {
             updated = try await updateProjectSetting(params, approvesTrust: !key.isTrustGated || change == .remove)
         }
         return updated
+    }
+
+    /// What the project needs once `changes` are written to one layer (#1734).
+    private func neededPaths(after changes: [ProjectSettingKey: SettingChange], shared: Bool, project: Project) async -> NeededPaths {
+        let layers = await configs.layers(for: project).layers
+        func list(_ key: ProjectSettingKey) -> [String] {
+            func value(_ layer: PercolatorConfig?, changed: Bool) -> [String]? {
+                switch changes[key] {
+                case .set(let value)? where changed: value.stringsValue
+                case .remove? where changed: nil
+                default: layer?.settingValue(key)?.stringsValue
+                }
+            }
+            return ResolvedWorktreeSetup.entries(
+                value(layers.local, changed: !shared) ?? value(layers.shared, changed: shared) ?? value(layers.global, changed: false) ?? [])
+        }
+        return NeededPaths(copy: list(.setupCopy), link: list(.setupLink))
     }
 
     /// Why an agent may not set gated `key` (#1382): each file's approval is one hash, so a new unapproved value would
@@ -296,8 +320,11 @@ extension SessionManager {
         }
     }
 
-    /// The change with its value normalized (tint uppercased), or the refusal.
-    private func validated(_ change: SettingChange?, key: ProjectSettingKey, project: Project) async throws -> SettingChange? {
+    /// The change with its value normalized (tint uppercased), or the refusal. `needs`: what cleanup rules are judged by, nil = the
+    /// project's lists now.
+    private func validated(
+        _ change: SettingChange?, key: ProjectSettingKey, project: Project, needs: NeededPaths? = nil
+    ) async throws -> SettingChange? {
         guard case .set(let value) = change else { return change }
         func wrongKind() -> ProtocolError {
             ProtocolError(code: .invalidRequest, message: "\(key.rawValue) doesn't take that kind of value")
@@ -368,6 +395,13 @@ extension SessionManager {
         case .disposable:
             guard let rules = value.rulesValue else { throw wrongKind() }
             if let reason = DisposableRule.refusal(of: rules) {
+                throw ProtocolError(code: .invalidRequest, message: "\(key.rawValue): \(reason)")
+            }
+            var needed = needs
+            if needed == nil { needed = NeededPaths(await configs.config(for: project).worktreeSetup) }
+            let path = project.path
+            let caseInsensitive = await BlockingIO.runToCompletion { URL(fileURLWithPath: path, isDirectory: true).isOnCaseInsensitiveVolume }
+            if let reason = needed?.refusal(of: rules, caseInsensitive: caseInsensitive) {
                 throw ProtocolError(code: .invalidRequest, message: "\(key.rawValue): \(reason)")
             }
             return .set(.disposableRules(rules))

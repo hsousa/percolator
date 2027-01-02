@@ -234,10 +234,8 @@ public struct RequestHandler: RequestHandling {
             case .projectSettings, .projectTestSetup:
                 // #1382: tool connections are answered by `toolProjectSettings`; the person writes with `project.updateSetting`.
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is for agent tools"))
-            case .diskUsage(let params):
-                return .diskUsage(try await manager.diskUsage(params))
-            case .diskReclaim(let params):
-                return .diskReclaim(try await manager.diskReclaim(params))
+            case .diskUsage, .diskSkipped, .diskReclaim:
+                return try await handleDisk(request)
             case .hostBrowse, .hostCheckDestination:
                 return try await handleHostFolders(request)
             case .sessionCreate(let params):
@@ -539,7 +537,7 @@ public struct RequestHandler: RequestHandling {
     /// `terminal.open` in its own session (shell or preset, the params carry no command) and `terminal.close` of a
     /// terminal its session holds; read-only `diff.file`/`files.*`/`editor.selection` of its own session; the agent
     /// simulator tools' requests (`allowsSimulator`); `disk.usage` and `disk.reclaim` (`automatic` items only) scoped to its
-    /// own session (#810, ADR 0018); `agent.compact` of its own agent (#905); `panel.list|check|open|view` of its own session (#1426). `history.search`/`history.read` never reach
+    /// own session (#810, ADR 0018); `disk.skipped` of its session's project (#1734); `agent.compact` of its own agent (#905); `panel.list|check|open|view` of its own session (#1426). `history.search`/`history.read` never reach
     /// here: `toolHistory` judges them first (ADR 0037).
     private func allows(_ request: Request, for scope: ToolScope) async -> Bool {
         if request.simulatorSessionID != nil { return await allowsSimulator(request, for: scope) }
@@ -619,6 +617,9 @@ public struct RequestHandler: RequestHandling {
         case .diskUsage(let params):
             // ADR 0018: its own session's checkout only, never the project's answer.
             guard params.sessionID == scope.sessionID else { return false }
+            return await store.session(scope.sessionID)?.projectID == params.projectID
+        case .diskSkipped(let params):
+            // Names only, for `project_settings` (#1734): the project whose rules it may read and write.
             return await store.session(scope.sessionID)?.projectID == params.projectID
         case .diskReclaim(let params):
             // ADR 0018: the declared rules over its own checkout only; free slots, held-slot build output and simulator
@@ -1238,6 +1239,15 @@ public struct RequestHandler: RequestHandling {
             path = try await BlockingIO.run { try IconImageStore().importImage(root: root, data: data, ext: ext, keeping: keeping) }
         }
         return ImportProjectIconResult(path: path)
+    }
+
+    private func handleDisk(_ request: Request) async throws -> Response {
+        switch request {
+        case .diskUsage(let params): .diskUsage(try await manager.diskUsage(params))
+        case .diskSkipped(let params): .diskSkipped(try await manager.diskSkipped(params))
+        case .diskReclaim(let params): .diskReclaim(try await manager.diskReclaim(params))
+        default: .failure(ProtocolError(code: .invalidRequest, message: "Not a disk request"))
+        }
     }
 
     /// The host's folders for Add Project (#208, #1725).

@@ -36,13 +36,17 @@ struct CleanupRulesSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.l) {
             Text("Cleanup Rules").font(.headline)
-            Text("""
-                Each rule names ignored files by a path inside the project, where * matches anything in one folder name. Keep spares the \
-                newest matches; Older Than deletes only matches unchanged for that many days. Don’t name files you can’t rebuild, such as .env.
-                """)
+            Text(verbatim: model.explanation)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             rules.disabled(model.isSaving)
+            if let skipped = model.skippedText {
+                Text(verbatim: skipped)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("cleanup-rules-skipped")
+            }
             if let problem = model.problem ?? model.failure.map({ ErrorMessage.text(for: $0) }) {
                 Text(verbatim: problem)
                     .foregroundStyle(.statusError)
@@ -68,6 +72,7 @@ struct CleanupRulesSheet: View {
         .padding(Spacing.xl)
         .frame(width: 560)
         .interactiveDismissDisabled(model.isSaving)
+        .task { await model.loadSkipped() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("cleanup-rules")
     }

@@ -34,30 +34,47 @@ extension SessionManager {
         pendingDisposableSweeps.remove(id)
         guard !removingProjects.contains(id), let project = await store.project(id), project.isGitRepository else { return }
         // Read now, not when queued: a rule removed meanwhile deletes nothing.
-        let rules = await disposableRules(project)
-        guard let context = await disposableContext(project, rules: rules) else { return }
+        guard let context = await disposableContext(project) else { return }
         for checkout in context.checkouts {
-            await disposableSweeper.sweep(checkout: checkout, rules: rules, protected: context.protected)
+            await disposableSweeper.sweep(checkout: checkout, rules: context.rules, protected: context.protected, needs: context.needs)
         }
+    }
+
+    /// `disk.skipped` (#1734): what the rules match in the project's checkouts, a build in them or not, and the project needs.
+    func diskSkipped(_ params: DiskSkippedParams) async throws -> DiskSkipped {
+        guard let project = await store.project(params.projectID), !removingProjects.contains(project.id) else {
+            throw Self.noSuchProject(params.projectID)
+        }
+        guard project.isGitRepository else { return DiskSkipped(paths: []) }
+        guard let context = await disposableContext(project) else { return DiskSkipped(paths: nil) }
+        var needed = Set<String>()
+        for checkout in context.everyCheckout {
+            let plan = await disposableSweeper.plan(
+                checkout: checkout, rules: context.rules, protected: context.protected, needs: context.needs)
+            guard !plan.gitFailed else { return DiskSkipped(paths: nil) }
+            needed.formUnion(plan.needed)
+        }
+        return DiskSkipped(paths: needed.sorted())
     }
 
     func setVMResultsKeepSetting(_ setting: (@Sendable () async -> String?)?) { vmResultsKeepSetting = setting }
 
-    /// The rules that apply to a git project's checkouts now: the built-in ones and the config's.
-    func disposableRules(_ project: Project) async -> [DisposableRule] {
-        await effectiveRules(configs.config(for: project).disposable)
-    }
-
-    func effectiveRules(_ declared: [DisposableRule]) async -> [DisposableRule] {
-        DisposableRule.effective(declared, vmResultsKeep: await vmResultsKeepSetting?())
-    }
-
-    /// What applying `rules` to the project needs, read now from one snapshot: the checkouts they apply to (root + every
+    /// What cleaning up a git project needs, read now: the rules that apply (the built-in ones and the config's) and what the
+    /// project needs (#1734), both from one read of its config; from one snapshot, the checkouts they apply to (root + every
     /// live, non-creating session's workspace + the merge queue's worktree; canonical, existing, deduped) minus any an xcslot ticket's worktree lies in
     /// (a build queued or running there may be writing what a rule matches), every checkout path a match must never hold
-    /// (canonical) and the tickets' worktrees (canonical). Nil when one of them can't be known (`git worktree list`
-    /// failed, the xcslot store is unreadable): nothing may be deleted then.
-    func disposableContext(_ project: Project, rules: [DisposableRule]) async -> DisposableContext? {
+    /// (canonical) and the tickets' worktrees (canonical). Nil when one of them can't be known (a config file or the xcslot store
+    /// is unreadable, `git worktree list` failed): nothing may be deleted then.
+    func disposableContext(_ project: Project) async -> DisposableContext? {
+        let read = await configs.layers(for: project)
+        // A file that can't be read may be the one naming what the project needs.
+        guard !read.layers.unreadable else {
+            Self.logger.error("Skipped disposable paths of \(project.name, privacy: .public): its config can't be read")
+            return nil
+        }
+        let declared = read.config.disposable
+        let rules = DisposableRule.effective(declared, vmResultsKeep: await vmResultsKeepSetting?())
+        let needs = NeededPaths(read.config.worktreeSetup)
         let snapshot = await store.snapshot
         let live = snapshot.sessions.filter { $0.status != .archived }
         // Every other place a checkout lives (one being created included): a match holding one is never deleted.
@@ -89,11 +106,13 @@ extension SessionManager {
         return await BlockingIO.runToCompletion { [protected] in
             let canonical = tickets.map { TicketPlace(worktree: URL(fileURLWithPath: $0.worktree, isDirectory: true).canonicalized.path, running: $0.running) }
             let paths = canonical.map(\.worktree)
-            let unticketed = Self.uniqueExisting(checkouts).filter { checkout in
+            let every = Self.uniqueExisting(checkouts)
+            let unticketed = every.filter { checkout in
                 !paths.contains { Confinement.isInside($0, checkout.url.path, caseInsensitive: checkout.caseInsensitive) }
             }
             return DisposableContext(
-                rules: rules, checkouts: unticketed.map(\.url), protected: protected.map(\.canonicalized.path), tickets: canonical)
+                rules: rules, declaresRules: !declared.isEmpty, needs: needs, checkouts: unticketed.map(\.url), everyCheckout: every.map(\.url),
+                protected: protected.map(\.canonicalized.path), tickets: canonical)
         }
     }
 
@@ -125,8 +144,13 @@ extension SessionManager {
 /// `SessionManager.disposableContext`'s answer.
 struct DisposableContext: Sendable {
     var rules: [DisposableRule]
+    /// The config has a rule of its own (the rest are built in).
+    var declaresRules: Bool
+    var needs: NeededPaths
     /// Where the rules apply now (unticketed).
     var checkouts: [URL]
+    /// Those a build holds now included.
+    var everyCheckout: [URL]
     var protected: [String]
     /// Canonical worktrees.
     var tickets: [TicketPlace]

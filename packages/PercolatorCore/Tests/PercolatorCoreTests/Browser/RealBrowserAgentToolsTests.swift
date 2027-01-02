@@ -59,6 +59,7 @@ actor HostToolContext: ToolContext {
         throw Self.unused
     }
     func panelView(_ tab: PanelTabID) async throws -> PanelView { throw Self.unused }
+    func diskSkipped() async throws -> DiskSkipped { throw Self.unused }
     func diskPrune(dryRun: Bool) async throws -> DiskReclaimResult { throw Self.unused }
     func projectSettings(changes: [ProjectSettingKey: SettingChange], shared: Bool) async throws -> Project { throw Self.unused }
     func testProjectSetup() async throws -> ProjectSetupTest { throw Self.unused }

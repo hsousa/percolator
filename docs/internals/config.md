@@ -17,7 +17,7 @@ Full detail for `PercolatorCore/Config/AGENTS.md`.
 - `browser.sleepTabs` (#1666): bool, default on, global only; mistaken value -> issue `sleepTabsInvalid`, rest applies. Read per sleep pass.
 - `browser.issueSection` (#1707): bool, default on, global only; mistaken value -> issue `issueSectionInvalid`, rest applies. A change reaches open pages through `hostSettings.updated`.
 - `browser.memoryLimitGB` (#1675): int GB, unset = Automatic (`BrowserSleepPolicy.automaticMemoryLimitGB`), 0 = no limit, clamped `0...256`, global only; mistaken value -> issue `memoryLimitInvalid`, rest applies. Read per sleep pass.
-- `disk.disposable`: in global -> dropped + issue; each rule checked by `validatedDisposable`. `disk.lowSpace` (#803): tolerant decode (`DiskConfig`).
+- `disk.disposable`: in global -> dropped + issue; each rule checked by `validatedDisposable`. `ConfigLayers.unreadable`: a layer's file is there but gave no config, so what it lists is unknown: cleanup then deletes nothing (#1734). `disk.lowSpace` (#803): tolerant decode (`DiskConfig`).
 - `xcslot.shims|simIsolation`: `../Slots/AGENTS.md`; `xcslot.simIdleShutdownMinutes|simBootCap`: `../Simulators/AGENTS.md`. `remote.networks` kept entries canonical. `push.relays` (#1125): entries checked by `PushRelay.origin`; non-list -> default. `push.awayAfterMinutes` (#1127): wrong type = unset.
 
 ## Trust gate

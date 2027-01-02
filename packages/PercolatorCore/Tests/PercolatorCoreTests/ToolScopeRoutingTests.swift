@@ -468,6 +468,8 @@ import PercolatorProtocol
             .mergeQueueSetArchiveWhenLanded(MergeQueueArchiveParams(sessionID: session, archives: true)),
             .mergeQueueUpdateFolder(MergeQueueUpdateFolderParams(projectID: project)),
             .diskUsage(DiskUsageParams(projectID: project)),
+            // #1734: its own project's is allowed (`+Disk`).
+            .diskSkipped(DiskSkippedParams(projectID: ProjectID(host: host, local: "elsewhere"))),
             .diskReclaim(DiskReclaimParams(projectID: project, dryRun: true)),
             .linkPreview(LinkPreviewParams(url: "https://example.com")),
             .projectRename(ProjectRenameParams(projectID: project, name: "n")),
@@ -710,7 +712,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 253
+    static let kindCount = 254
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -1032,6 +1034,7 @@ import PercolatorProtocol
         case .projectSetUp: 250
         case .projectDismissSetup: 251
         case .projectTestSetup: 252
+        case .diskSkipped: 253
         }
     }
 }

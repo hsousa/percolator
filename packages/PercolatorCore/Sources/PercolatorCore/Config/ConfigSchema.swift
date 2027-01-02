@@ -107,7 +107,7 @@ extension DiskConfig: ConfigTable {
     static func schema(of key: CodingKeys) -> ConfigSchema {
         switch key {
         case .disposable: .list(DisposableRule.schema)
-        case .lowSpace: .value
+        case .lowSpace, .idleBuildHours, .buildLimit: .value
         }
     }
 }

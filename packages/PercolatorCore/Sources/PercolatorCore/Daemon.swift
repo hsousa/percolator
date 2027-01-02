@@ -1256,10 +1256,14 @@ public final class Daemon: Sendable {
         worktreePoolSweeper.withLock { $0?.cancel(); $0 = task }
     }
 
-    /// Checks free space on the worktree volumes now, then every 10 min (#803).
+    /// Checks free space on the worktree volumes now, then every 10 min (#803); hourly, the builds of idle sessions (ADR 0080).
     private func startLowSpaceMonitor() {
         let manager = manager
-        let task = Task { await manager.runLowSpaceMonitor(clock: ContinuousClock()) }
+        let task = Task {
+            async let idleBuilds: Void = manager.runIdleBuildSweeps(clock: ContinuousClock())
+            await manager.runLowSpaceMonitor(clock: ContinuousClock())
+            await idleBuilds
+        }
         lowSpaceMonitor.withLock { $0?.cancel(); $0 = task }
     }
 

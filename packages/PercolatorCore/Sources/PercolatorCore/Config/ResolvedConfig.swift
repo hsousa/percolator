@@ -224,6 +224,11 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var disposable: [DisposableRule]
     /// `disk.lowSpace` from the global config (#803), GB; nil = the default threshold, `0` = off (`LowSpaceThreshold`).
     public var lowSpaceGB: Double?
+    /// `disk.idleBuildHours` from the global config (ADR 0080); `0` = off.
+    public var idleBuildHours: Double = ResolvedConfig.defaultIdleBuildHours
+    public static let defaultIdleBuildHours: Double = 24
+    /// `disk.buildLimit` from the global config (ADR 0080), GB; nil = the default share of the volume, `0` = off (`BuildLimit`).
+    public var buildLimitGB: Double?
     /// `simulators.services` merged per id over every layer (#1322, ADR 0045): the overrides of the built-in defaults the
     /// checkout's private simulators run with (`SimulatorServiceSettings`).
     public var simulatorServices: [String: Bool]
@@ -262,6 +267,8 @@ public struct ResolvedConfig: Sendable, Equatable {
         issuePrompt = config.sessions?.issuePrompt ?? IssuePrompt.defaultTemplate
         panels = config.panels?.byName ?? [:]
         lowSpaceGB = config.disk?.lowSpace
+        idleBuildHours = config.disk?.idleBuildHours ?? Self.defaultIdleBuildHours
+        buildLimitGB = config.disk?.buildLimit
         let auto = config.sessions?.autoName
         autoName = ResolvedAutoName(
             enabled: auto?.enabled ?? true, models: auto?.model?.resolved(default: ResolvedAutoName.defaultModels) ?? ResolvedAutoName.defaultModels,

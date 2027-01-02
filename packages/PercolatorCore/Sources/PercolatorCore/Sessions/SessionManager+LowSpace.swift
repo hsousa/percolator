@@ -126,7 +126,7 @@ extension SessionManager {
         return result
     }
 
-    /// Trashes the volume's free slots, oldest released first across projects, then idle merge queue worktrees, then those
+    /// Trashes the volume's free slots, oldest released first across projects, then the builds of idle sessions (ADR 0080), then idle merge queue worktrees, then those
     /// queues' caches, until it is above the threshold, then reports once per episode: slots trashed, or still low with nothing left to free. Returns the volume when it is
     /// still below the threshold (or nil: above again, or the daemon is stopping); unreadable now = the check's figure.
     private func reclaim(_ volume: WatchedVolume) async -> DiskLowVolume? {
@@ -152,6 +152,15 @@ extension SessionManager {
                 await waitForWorktreeCleanups(project.id)
                 free = await readFree() ?? free
                 if free >= volume.threshold { break }
+            }
+            // Then the builds of idle sessions, longest idle first.
+            if free < volume.threshold, let age = await idleBuildAge().map({ min($0, Self.lowSpaceIdleBuildAge) }) {
+                for checkout in await idleCheckouts(since: now().addingTimeInterval(-age)) where free < volume.threshold {
+                    guard !shuttingDown else { return nil }
+                    let mount = await BlockingIO.runToCompletion { reader.space(of: URL(fileURLWithPath: checkout.path, isDirectory: true))?.mountPath }
+                    guard mount == mountPath, await clearBuilds(of: checkout, age: age) else { continue }
+                    free = await readFree() ?? free
+                }
             }
             // Last: an idle merge queue's worktree costs its next landing a cold build.
             for project in await store.projects where free < volume.threshold && project.isGitRepository && !removingProjects.contains(project.id) {

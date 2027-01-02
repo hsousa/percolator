@@ -51,4 +51,34 @@ import Testing
             #expect(issues.map(\.message) == [#""disk.lowSpace" isn't a number of GB >= 0; ignored"#])
         }
     }
+
+    /// `disk.idleBuildHours` (ADR 0080): global only, 24 by default, `0` off.
+    @Test func idleBuildHoursDefaultsToADayAndReadsTheGlobalConfigOnly() throws {
+        #expect(try load().0.idleBuildHours == 24)
+        #expect(try load(global: #"{"disk": {"idleBuildHours": 2.5}}"#).0.idleBuildHours == 2.5)
+        #expect(try load(global: #"{"disk": {"idleBuildHours": 0}}"#).0.idleBuildHours == 0)
+        for raw in ["1", "-1"] {
+            let (config, issues) = try load(repo: #"{"disk": {"idleBuildHours": \#(raw)}}"#)
+            #expect(config.idleBuildHours == 24)
+            #expect(issues.map(\.message) == [#""disk.idleBuildHours" is only allowed in the global config; ignored"#])
+        }
+        let (invalid, issues) = try load(global: #"{"disk": {"idleBuildHours": "1", "lowSpace": 80}}"#)
+        #expect(invalid.idleBuildHours == 24 && invalid.lowSpaceGB == 80)
+        #expect(issues.map(\.message) == [#""disk.idleBuildHours" isn't a number of hours >= 0; ignored"#])
+    }
+
+    /// `disk.buildLimit` (ADR 0080): global only, unset = the default share, `0` off.
+    @Test func theBuildLimitReadsTheGlobalConfigOnly() throws {
+        #expect(try load().0.buildLimitGB == nil)
+        #expect(try load(global: #"{"disk": {"buildLimit": 4000}}"#).0.buildLimitGB == 4000)
+        #expect(try load(global: #"{"disk": {"buildLimit": 0}}"#).0.buildLimitGB == 0)
+        for raw in ["1", "-1"] {
+            let (config, issues) = try load(repo: #"{"disk": {"buildLimit": \#(raw)}}"#)
+            #expect(config.buildLimitGB == nil)
+            #expect(issues.map(\.message) == [#""disk.buildLimit" is only allowed in the global config; ignored"#])
+        }
+        let (invalid, issues) = try load(global: #"{"disk": {"buildLimit": -5, "lowSpace": 80}}"#)
+        #expect(invalid.buildLimitGB == nil && invalid.lowSpaceGB == 80)
+        #expect(issues.map(\.message) == [#""disk.buildLimit" isn't a number of GB >= 0; ignored"#])
+    }
 }

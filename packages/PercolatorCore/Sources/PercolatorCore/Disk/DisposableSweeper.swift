@@ -5,8 +5,8 @@ import os
 
 /// Applies a project's `disk.disposable` rules (#801, ADR 0017) to one checkout. A match is deleted only when it was
 /// reached without following a symbolic link, git reports it ignored (`check-ignore`: never a tracked path, nor a folder
-/// holding one) and `ls-files` lists nothing tracked in it, it holds no checkout (`.git`, or a `protected` path inside
-/// it), the project doesn't need it (`NeededPaths`, #1734), retention gives it up, and it holds no `.running` marker with a live pid. Blocking file work runs on `BlockingIO`.
+/// holding one) and `ls-files` lists nothing tracked in it, it holds no checkout (`.git` outside
+/// SwiftPM's dependency clones, or a `protected` path inside it), the project doesn't need it (`NeededPaths`, #1734), retention gives it up, and it holds no `.running` marker with a live pid. Blocking file work runs on `BlockingIO`.
 struct DisposableSweeper: Sendable {
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "disk")
     /// Marker a long-running writer outside xcslot puts in its folder: its first line is a pid.
@@ -249,15 +249,28 @@ struct DisposableSweeper: Sendable {
         return true
     }
 
-    /// Anything named `.git` in the tree, or a `.running` marker with a live pid (the enumerator never follows links).
+    /// Anything named `.git` in the tree but SwiftPM's own clones of dependencies, or a `.running` marker with a live pid
+    /// (the enumerator never follows links).
     private static func holdsCheckoutOrLiveRun(_ folder: String) -> Bool {
         guard let entries = FileManager.default.enumerator(atPath: folder) else { return true }
         while let entry = entries.nextObject() as? String {
             let name = (entry as NSString).lastPathComponent
-            if name == ".git" { return true }
+            if name == ".git", !isPackageDependency(entry, in: folder) { return true }
             if name == runningMarker, isRunning(markerAt: folder + "/" + entry) { return true }
         }
         return false
+    }
+
+    /// `entry` (a `.git`) lies in `<scratch>/checkouts/<package>/`, `<scratch>` being `folder` or inside it and holding
+    /// SwiftPM's `workspace-state.json`: a clone it makes again (a submodule's `.git` too), nobody's checkout.
+    private static func isPackageDependency(_ entry: String, in folder: String) -> Bool {
+        let components = entry.split(separator: "/")
+        return components.indices.contains { index in
+            guard components[index] == "checkouts", index + 2 < components.count else { return false }
+            let scratch = ([folder] + components[..<index].map(String.init)).joined(separator: "/")
+            guard let info = lstatInfo(scratch + "/workspace-state.json") else { return false }
+            return (info.st_mode & S_IFMT) == S_IFREG
+        }
     }
 
     /// A regular `.running` file whose first line is the pid of a live process.

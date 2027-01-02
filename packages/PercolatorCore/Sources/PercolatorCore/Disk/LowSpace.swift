@@ -19,21 +19,16 @@ public protocol VolumeSpaceReading: Sendable {
     func space(of url: URL) -> VolumeSpace?
 }
 
-/// `statfs` for the mount point and size; free = the capacity available for important usage (what Finder shows: purgeable
-/// space counts), `statfs` available blocks when that can't be read.
+/// `statfs`: mount point, size and the blocks free now. Never the capacity "available for important usage": it counts
+/// space macOS might purge (over 140 GB on a volume with 67 GB free), so a full disk never looked low.
 struct SystemVolumeSpace: VolumeSpaceReading {
     func space(of url: URL) -> VolumeSpace? {
-        // A fresh URL with no cached values: a reused one would answer an earlier free space.
-        var url = URL(fileURLWithPath: url.path, isDirectory: true)
-        url.removeAllCachedResourceValues()
         var stats = statfs()
         guard statfs(url.path, &stats) == 0 else { return nil }
         let mountPath = withUnsafeBytes(of: stats.f_mntonname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
         let blockSize = Int64(stats.f_bsize)
         let total = Int64(stats.f_blocks) * blockSize
-        let important = (try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
-            .volumeAvailableCapacityForImportantUsage
-        let free = important.map { min($0, total) } ?? Int64(stats.f_bavail) * blockSize
+        let free = min(Int64(clamping: stats.f_bavail) * blockSize, total)
         return VolumeSpace(mountPath: mountPath, total: total, free: free)
     }
 }
@@ -47,9 +42,23 @@ enum LowSpaceThreshold {
     /// Free bytes below which a volume is low: the configured GB, else max(50 GB, 5% of `total`). Nil = off (`0`).
     static func bytes(configuredGB: Double?, total: Int64) -> Int64? {
         guard let configuredGB else { return max(floorBytes, total / 20) }
-        guard configuredGB > 0 else { return nil }
-        // Past Int64 (`1e10` GB) the conversion would trap: such a threshold means "always low".
-        let bytes = (configuredGB * bytesPerGB).rounded()
+        return configured(configuredGB)
+    }
+
+    /// GB as bytes; nil = off (`0`). Past Int64 (`1e10` GB) the conversion would trap: `.max`.
+    fileprivate static func configured(_ gigabytes: Double) -> Int64? {
+        guard gigabytes > 0 else { return nil }
+        let bytes = (gigabytes * bytesPerGB).rounded()
         return bytes < Double(Int64.max) ? Int64(bytes) : .max
+    }
+}
+
+/// `disk.buildLimit` (ADR 0080).
+enum BuildLimit {
+    /// What the build output of Percolator's worktrees may take on a volume: the configured GB, else max(50 GB, an eighth
+    /// of `total`). Nil = no limit (`0`).
+    static func bytes(configuredGB: Double?, total: Int64) -> Int64? {
+        guard let configuredGB else { return max(LowSpaceThreshold.floorBytes, total / 8) }
+        return LowSpaceThreshold.configured(configuredGB)
     }
 }

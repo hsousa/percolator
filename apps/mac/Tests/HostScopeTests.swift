@@ -77,7 +77,7 @@ import Testing
     }
 
     static func directory() -> URL {
-        FileManager.default.temporaryDirectory.appending(path: "percolator-hostscope-\(UUID().uuidString)", directoryHint: .isDirectory)
+        TestScratch.folder("hostscope")
     }
 
     static func url(_ name: String) -> URL { URL(string: "wss://\(name).example.com/percolator")! }

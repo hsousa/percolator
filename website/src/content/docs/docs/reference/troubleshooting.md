@@ -79,7 +79,13 @@ If it says your login shell could not be read, or took too long to start, your s
 
 ## Low on disk
 
-Worktrees, build products and simulators take space. When free space drops below a limit, Percolator shows a Low disk space notice and starts to free what it can, such as worktrees nobody is using and ignored files. It never deletes files git tracks.
+Worktrees, build products and simulators take space. When free space drops below a limit, Percolator shows a Low disk space notice and starts to free what it can, such as worktrees nobody is using and ignored files. It never deletes files git tracks. It counts the space that is free right now, so Finder, which adds what macOS could clear, may show more.
+
+When a session has been idle for a day, Percolator deletes the Swift and Xcode build output of its worktree, or after an hour when space is low. Your code, your changes and the chat stay, and the next build there takes longer. Change the wait with `disk.idleBuildHours`. A second build kept inside a `.build` folder, such as one for code coverage, goes after 12 hours without use.
+
+All worktrees together may use one eighth of the disk for build output, or 50 GB if that is more. Past that, Percolator deletes the builds unused the longest, and keeps the ones you are working with. Change the limit with `disk.buildLimit`.
+
+Percolator also deletes what Xcode's test runs leave behind: system log archives after a day, and build folders that hold only logs and test results after three days.
 
 To free space yourself, open a project's disk usage (**Show Disk Usage**) to see what each checkout uses, then choose **Reclaim…**. You can also set when Percolator steps in with `disk.lowSpace`, and tell it which ignored files it may delete with `disk.disposable`. See the [disk section of the settings reference](/percolator/docs/reference/settings/#disk).
 

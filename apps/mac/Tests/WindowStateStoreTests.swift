@@ -5,9 +5,7 @@ import Testing
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct WindowStateStoreTests {
     private func tempFile() -> URL {
-        FileManager.default.temporaryDirectory
-            .appending(path: "percolator-windows-\(UUID().uuidString)", directoryHint: .isDirectory)
-            .appending(path: "windows.json")
+        TestScratch.folder("windows").appending(path: "windows.json")
     }
 
     private func store(

@@ -405,6 +405,10 @@ public struct ConfigLoader: Sendable {
 
     /// `disk.lowSpace` isn't a number >= 0 (#803); the default threshold applies.
     static let lowSpaceInvalid = #""disk.lowSpace" isn't a number of GB >= 0; ignored"#
+    /// `disk.idleBuildHours` isn't a number >= 0; the default applies.
+    static let idleBuildHoursInvalid = #""disk.idleBuildHours" isn't a number of hours >= 0; ignored"#
+    /// `disk.buildLimit` isn't a number >= 0; the default limit applies.
+    static let buildLimitInvalid = #""disk.buildLimit" isn't a number of GB >= 0; ignored"#
 
     static let planApprovalInvalid = #""sessions.planApproval" isn't "ask" or "allow"; plans ask the person"#
     static let historyAccessInvalid = #""agent.historyAccess" isn't "host", "project" or "off"; agents read no history"#
@@ -498,6 +502,17 @@ public struct ConfigLoader: Sendable {
                     // A repo layer's valid value gets the global-only issue from `removingGlobalOnlyKeys`; an invalid one here.
                     issues.append(ConfigIssue(
                         file: url.path, message: isGlobal ? Self.lowSpaceInvalid : #""disk.lowSpace" is only allowed in the global config; ignored"#
+                    ))
+                }
+                if config.disk?.buildLimit == nil, let raw = (object["disk"] as? [String: Any])?["buildLimit"], !(raw is NSNull) {
+                    issues.append(ConfigIssue(
+                        file: url.path, message: isGlobal ? Self.buildLimitInvalid : #""disk.buildLimit" is only allowed in the global config; ignored"#
+                    ))
+                }
+                if config.disk?.idleBuildHours == nil, let raw = (object["disk"] as? [String: Any])?["idleBuildHours"], !(raw is NSNull) {
+                    issues.append(ConfigIssue(
+                        file: url.path,
+                        message: isGlobal ? Self.idleBuildHoursInvalid : #""disk.idleBuildHours" is only allowed in the global config; ignored"#
                     ))
                 }
             }

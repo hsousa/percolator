@@ -193,6 +193,33 @@ import Testing
         #expect(rig.exists("results/repo/deep") && rig.exists("results/run/step/.running"))
     }
 
+    /// A SwiftPM scratch folder (`.build/coverage`) holds a clone of each dependency: they never keep it.
+    @Test func swiftPMsDependencyClonesDontKeepABuildFolder() async throws {
+        let rig = try await Rig.make()
+        defer { rig.temp.remove() }
+        func git(_ relative: String) throws {
+            try FileManager.default.createDirectory(at: rig.repo.appending(path: relative + "/.git"), withIntermediateDirectories: true)
+        }
+        try git("build/coverage/checkouts/Dep")
+        try git("build/coverage/checkouts/Dep/vendor/submodule")
+        try git("build/coverage/ios/SourcePackages/checkouts/Dep")
+        try GitFixture.write("{}", to: "build/coverage/workspace-state.json", in: rig.repo)
+        try GitFixture.write("{}", to: "build/coverage/ios/SourcePackages/workspace-state.json", in: rig.repo)
+        // No workspace state beside `checkouts`: someone's own clones.
+        try git("build/own/checkouts/Mine")
+        // A checkout elsewhere in a scratch folder.
+        try git("build/mixed/work")
+        try GitFixture.write("{}", to: "build/mixed/workspace-state.json", in: rig.repo)
+        // A live run inside a dependency still counts.
+        try git("build/live/checkouts/Dep")
+        try GitFixture.write("{}", to: "build/live/workspace-state.json", in: rig.repo)
+        try GitFixture.write("\(getpid())\n", to: "build/live/checkouts/Dep/.running", in: rig.repo)
+        for name in ["coverage", "own", "mixed", "live"] { try rig.age("build/" + name, daysAgo: 10) }
+
+        #expect(await rig.sweep([DisposableRule(glob: "build/*", olderThanDays: 3)]) == ["build/coverage"])
+        #expect(rig.exists("build/own/checkouts/Mine/.git") && rig.exists("build/mixed/work/.git") && rig.exists("build/live"))
+    }
+
     @Test func aFolderSwappedForALinkAfterMatchingIsNotDeletedThroughIt() async throws {
         let rig = try await Rig.make()
         defer { rig.temp.remove() }

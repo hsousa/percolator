@@ -113,7 +113,7 @@ enum HostFixtures {
     static let keyB = Data(repeating: 9, count: 32).base64EncodedString()
 
     static func directory() -> URL {
-        FileManager.default.temporaryDirectory.appending(path: "percolator-hostsstore-\(UUID().uuidString)", directoryHint: .isDirectory)
+        TestScratch.folder("hostsstore")
     }
 
     static func url(_ name: String) -> URL { URL(string: "wss://\(name).example.com/percolator")! }

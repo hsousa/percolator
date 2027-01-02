@@ -44,7 +44,7 @@ If a file cannot be read, or a value has the wrong type, Percolator skips that p
 
 These apply only in `~/.percolator/config.json`. In a project file they are ignored:
 
-`claude`, `codex`, `remote`, `linkPreviews`, `xcslot`, `host`, `push`, `disk.lowSpace`, `agent.historyAccess`, `sessions.autoName.instructions`, `sessions.planApproval` and `sessions.maxLiveChildren`.
+`claude`, `codex`, `remote`, `linkPreviews`, `xcslot`, `host`, `push`, `disk.lowSpace`, `disk.idleBuildHours`, `disk.buildLimit`, `agent.historyAccess`, `sessions.autoName.instructions`, `sessions.planApproval` and `sessions.maxLiveChildren`.
 
 ### Project-only keys
 
@@ -254,6 +254,8 @@ To change these in the app, choose Edit Project… in the project's menu in the 
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `lowSpace` | number | Free space, in GB, below which Percolator reclaims disk. Unset is the larger of 50 GB and one twentieth of the disk. 0 turns it off. Global only. |
+| `idleBuildHours` | number | Hours a session's worktree may sit idle before Percolator deletes its build output. The default is 24. 0 turns it off. Global only. |
+| `buildLimit` | number | The most space, in GB, the build output of all worktrees may take. Past it, Percolator deletes the builds unused the longest. Unset is the larger of 50 GB and one eighth of the disk. 0 is no limit. Global only. |
 | `disposable` | list | Rules for ignored files Percolator may delete in a checkout. Project files only. |
 | `disposable[].glob` | string | A path relative to the checkout, matched one folder at a time. No `**`. |
 | `disposable[].keep` | number | Keep the newest N matches. |

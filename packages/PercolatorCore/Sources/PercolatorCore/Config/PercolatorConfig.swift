@@ -430,25 +430,38 @@ public struct AttachmentsConfig: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey, CaseIterable { case imageSize }
 }
 
-/// `disk`: what the daemon may reclaim (ADR 0017). `disposable` is read from the project layers only, `lowSpace` from the
+/// `disk`: what the daemon may reclaim (ADR 0017). `disposable` is read from the project layers only, the others from the
 /// global config only.
 public struct DiskConfig: Codable, Sendable, Equatable {
     public var disposable: [DisposableRule]?
     /// `disk.lowSpace` (#803): free GB (1e9 bytes) below which the low-space monitor reclaims; `0` = off.
     public var lowSpace: Double?
+    /// `disk.idleBuildHours` (ADR 0080): hours without activity after which a session's worktree loses its build output
+    /// (nil = 24); `0` = never, low space included.
+    public var idleBuildHours: Double?
+    /// `disk.buildLimit` (ADR 0080): GB (1e9 bytes) the build output of Percolator's worktrees may take per volume
+    /// (nil = `BuildLimit`'s share of the volume); `0` = no limit.
+    public var buildLimit: Double?
 
-    public init(disposable: [DisposableRule]? = nil, lowSpace: Double? = nil) {
+    public init(disposable: [DisposableRule]? = nil, lowSpace: Double? = nil, idleBuildHours: Double? = nil, buildLimit: Double? = nil) {
         self.disposable = disposable
         self.lowSpace = lowSpace
+        self.idleBuildHours = idleBuildHours
+        self.buildLimit = buildLimit
     }
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case disposable, lowSpace }
+    enum CodingKeys: String, CodingKey, CaseIterable { case disposable, lowSpace, idleBuildHours, buildLimit }
 
-    /// A `lowSpace` that isn't a number >= 0 reads as unset (the loader reports it), never failing the layer.
+    /// A number that isn't one >= 0 reads as unset (the loader reports it), never failing the layer.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         disposable = try container.decodeIfPresent([DisposableRule].self, forKey: .disposable)
-        lowSpace = (try? container.decodeIfPresent(Double.self, forKey: .lowSpace)).flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        func amount(_ key: CodingKeys) -> Double? {
+            (try? container.decodeIfPresent(Double.self, forKey: key)).flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        }
+        lowSpace = amount(.lowSpace)
+        idleBuildHours = amount(.idleBuildHours)
+        buildLimit = amount(.buildLimit)
     }
 }
 
@@ -811,7 +824,10 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
                 simBootCap: overlay.xcslot?.simBootCap ?? xcslot?.simBootCap
             ),
             attachments: AttachmentsConfig(imageSize: overlay.attachments?.imageSize ?? attachments?.imageSize),
-            disk: DiskConfig(disposable: overlay.disk?.disposable ?? disk?.disposable, lowSpace: overlay.disk?.lowSpace ?? disk?.lowSpace),
+            disk: DiskConfig(
+                disposable: overlay.disk?.disposable ?? disk?.disposable, lowSpace: overlay.disk?.lowSpace ?? disk?.lowSpace,
+                idleBuildHours: overlay.disk?.idleBuildHours ?? disk?.idleBuildHours, buildLimit: overlay.disk?.buildLimit ?? disk?.buildLimit
+            ),
             browser: BrowserConfig(
                 sleepTabs: overlay.browser?.sleepTabs ?? browser?.sleepTabs, memoryLimitGB: overlay.browser?.memoryLimitGB ?? browser?.memoryLimitGB,
                 issueSection: overlay.browser?.issueSection ?? browser?.issueSection
@@ -847,7 +863,8 @@ extension PercolatorConfig {
     }
 
     /// Drops what only the global config may set (a repo file's `claude`, `codex`, `remote`, `linkPreviews`,
-    /// `xcslot`, `browser`, `host`, `push`, `sessions.autoName.instructions`, `agent.historyAccess`, `disk.lowSpace`), reporting each.
+    /// `xcslot`, `browser`, `host`, `push`, `sessions.autoName.instructions`, `agent.historyAccess`, `disk.lowSpace`,
+    /// `disk.idleBuildHours`, `disk.buildLimit`), reporting each.
     func removingGlobalOnlyKeys(file: String, issues: inout [ConfigIssue]) -> PercolatorConfig {
         var copy = self
         func report(_ key: String) {
@@ -908,6 +925,14 @@ extension PercolatorConfig {
         if disk?.lowSpace != nil {
             report("disk.lowSpace")
             copy.disk?.lowSpace = nil
+        }
+        if disk?.idleBuildHours != nil {
+            report("disk.idleBuildHours")
+            copy.disk?.idleBuildHours = nil
+        }
+        if disk?.buildLimit != nil {
+            report("disk.buildLimit")
+            copy.disk?.buildLimit = nil
         }
         return copy
     }

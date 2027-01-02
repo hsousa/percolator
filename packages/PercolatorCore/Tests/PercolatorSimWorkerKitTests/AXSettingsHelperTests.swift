@@ -53,7 +53,7 @@ private final class FakeRunner: CommandRunning, @unchecked Sendable {
 }
 
 private func makeDir() -> URL {
-    FileManager.default.temporaryDirectory.appendingPathComponent("axhelper-\(UUID().uuidString)/cache", isDirectory: true)
+    TestScratch.folder("axhelper").appending(path: "cache", directoryHint: .isDirectory)
 }
 
 /// Injectable monotonic clock for the negative-cache TTL.

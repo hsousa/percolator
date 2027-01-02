@@ -59,13 +59,19 @@ struct WorktreeArtifactCleaner: WorktreeArtifactCleaning {
     private let isInUse: @Sendable (String) async -> Bool
     /// This home's daemons' use locks (#1029); nil = none known (tests).
     private let uses: SimulatorUses?
+    /// Where Xcode leaves UI test log archives; nil = not swept (tests).
+    private let testLogs: URL?
+    private let now: @Sendable () -> Date
     private let io = DispatchQueue(label: "percolator.slots.cleanup")
 
     init(
         derivedData: (@Sendable () -> URL?)? = nil, home: URL = FileManager.default.homeDirectoryForCurrentUser,
         registry: any SimulatorRegistry, runner: any CommandRunning = ProcessRunner(),
-        isInUse: @escaping @Sendable (String) async -> Bool = { _ in false }, uses: SimulatorUses? = nil
+        isInUse: @escaping @Sendable (String) async -> Bool = { _ in false }, uses: SimulatorUses? = nil,
+        testLogs: URL? = nil, now: @escaping @Sendable () -> Date = { Date() }
     ) {
+        self.testLogs = testLogs
+        self.now = now
         self.derivedData = derivedData
         self.home = { home }
         self.registry = registry
@@ -80,6 +86,8 @@ struct WorktreeArtifactCleaner: WorktreeArtifactCleaning {
         runner: any CommandRunning = ProcessRunner(), isInUse: @escaping @Sendable (String) async -> Bool, uses: SimulatorUses
     ) {
         derivedData = nil
+        testLogs = XcodeTestLeftovers.logsFolder
+        now = { Date() }
         self.registry = registry
         self.runner = runner
         self.isInUse = isInUse
@@ -125,6 +133,12 @@ struct WorktreeArtifactCleaner: WorktreeArtifactCleaning {
                 Self.logger.error("Couldn't delete DerivedData \(failure.folder, privacy: .public): \(failure.message, privacy: .public)")
             }
         case .failure(let error): Self.logger.error("xcslot derived-data failed: \(error.message, privacy: .public)")
+        }
+        let (derivedData, now) = (await derivedDataRoot(home: home), now())
+        await onIO {
+            for folder in XcodeTestLeftovers.sweep(derivedData: derivedData, logs: testLogs, now: now) {
+                Self.logger.info("deleted Xcode test leftover \(folder, privacy: .public)")
+            }
         }
     }
 

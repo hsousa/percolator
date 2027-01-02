@@ -209,6 +209,8 @@ public actor SessionManager {
     var lowSpaceCheckPending = false
     /// Mount points reported low this episode (`disk.lowSpace` sent); dropped once the volume is above the threshold.
     var lowSpaceEpisodes: Set<String> = []
+    /// Measured build folders by path (ADR 0080, `+BuildLimit`): measured again only once one changed.
+    var buildSizes: [String: BuildSize] = [:]
     /// `disk.usage` (#804, `+DiskUsage`): the newest scan per project, kept until the next one or the project's removal.
     var diskUsageCache: [ProjectID: DiskUsage] = [:]
     /// The scan running per project: a request meanwhile joins it.

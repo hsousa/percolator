@@ -63,6 +63,42 @@ struct HistoryCLITests {
         #expect(records.last?.usedAtAdmission == 0)
     }
 
+    /// The hold, what used memory (the holder's tree at least) and nothing for the run that never waited (#1738).
+    @Test func aRunHeldForMemoryRecordsTheHold() async throws {
+        let box = try CLISandbox(budget: 3)
+        let holder = try box.launch(["run", "--label", "first", "--"] + box.blocker("h"))
+        #expect(await eventually { box.orderLines() == ["h-start"] })
+        let waiter = try box.launch(["run", "--label", "held", "--", "true"], env: ["XCSLOT_MEMORY_PRESSURE": "warn"])
+        #expect(await eventually { waiter.stderr.contains("xcslot: waiting for memory") })
+        box.go("h")
+        #expect(await holder.wait() == 0)
+        #expect(await waiter.wait() == 0)
+        let records = box.store.history.records()
+        #expect(records.first { $0.label == "first" }?.memoryHold == nil)
+        let held = try #require(records.first { $0.label == "held" })
+        let hold = try #require(held.memoryHold)
+        #expect(hold.warnSeconds > 0 && hold.criticalSeconds == 0)
+        #expect(hold.seconds <= held.waitSeconds + 0.01)
+        let usage = try #require(hold.usage)
+        #expect(usage.level == .warn)
+        #expect(usage.runs.count == 1 && usage.runs.bytes > 0)
+        #expect(!usage.others.isEmpty && usage.others.count <= MemoryUsage.maxOthers)
+        #expect((usage.availableBytes ?? 0) > 0 && usage.swapUsedBytes != nil)
+        #expect(try await box.run(["history"]).job.stdout.contains("  held for memory "))
+    }
+
+    @Test func aRunWithTheGateOffRecordsNoHold() async throws {
+        let box = try CLISandbox(budget: 3)
+        let holder = try box.launch(["run", "--"] + box.blocker("h"))
+        #expect(await eventually { box.orderLines() == ["h-start"] })
+        let env = ["XCSLOT_MEMORY_PRESSURE": "critical", "XCSLOT_MEMORY_GATE": "0"]
+        #expect(try await box.run(["run", "--label", "free", "--", "true"], env: env).status == 0)
+        box.go("h")
+        #expect(await holder.wait() == 0)
+        let records = box.store.history.records()
+        #expect(records.count == 2 && records.allSatisfy { $0.memoryHold == nil })
+    }
+
     @Test func aRunThatGaveUpOrRanUnqueuedRecordsNothing() async throws {
         let box = try CLISandbox()
         let holder = try box.launch(["run", "--"] + box.blocker("h"))

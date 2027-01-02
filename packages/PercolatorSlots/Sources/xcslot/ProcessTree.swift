@@ -1,4 +1,5 @@
 import Darwin
+import Foundation
 import Slots
 
 /// A job's process tree via libproc: the child, its process group, and every descendant (`proc_listchildpids`
@@ -92,6 +93,27 @@ enum ProcessTree {
             if let value = cpuNanoseconds(pid) { cpu[pid] = value }
         }
         return cpu
+    }
+
+    /// Every process of the Mac for a `MemoryUsage` (~10 ms for 1200). Another user's has no readable footprint.
+    static func system() -> [MemoryUsage.Process] {
+        list { proc_listallpids($0, $1) }.compactMap { pid in
+            var info = proc_bsdshortinfo()
+            let size = Int32(MemoryLayout<proc_bsdshortinfo>.size)
+            guard proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size else { return nil }
+            return MemoryUsage.Process(
+                pid: pid, parent: Int32(bitPattern: info.pbsi_ppid), group: Int32(bitPattern: info.pbsi_pgid),
+                name: executable(pid) ?? withUnsafeBytes(of: info.pbsi_comm) { cString($0) }, bytes: footprint(pid)
+            )
+        }
+    }
+
+    /// The executable's file name (`pbsi_comm` cuts it at 15 characters).
+    private static func executable(_ pid: pid_t) -> String? {
+        var buffer = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        let count = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        guard count > 0 else { return nil }
+        return buffer.prefix(Int(count)).split(separator: UInt8(ascii: "/")).last.map { String(decoding: $0, as: UTF8.self) }
     }
 
     /// The tree for a hang report (gone processes skipped).

@@ -81,6 +81,7 @@ struct RunCommand {
         let weight = queued ? resolvedWeight(store: store, identity: identity, cold: cold) : options.weight
         // Across device yields: a folder wait before one still counts for the run's record (#815).
         var folderWaited = false
+        var memoryHold = MemoryHoldTimer()
         // The queued hint is printed once per run, across device yields (#1008).
         var hinted = false
         while true {
@@ -92,17 +93,19 @@ struct RunCommand {
             guard queued else { return runUnqueued(lease) }
             if let status = await runQueued(
                 store: store, identity: identity, weight: weight, build: build, lease: lease, start: start, startedAt: startedAt,
-                deadline: deadline, folderWaited: &folderWaited, hinted: &hinted
+                deadline: deadline, folderWaited: &folderWaited, memoryHold: &memoryHold, hinted: &hinted
             ) { return status }
             // Yielded: a nested run holding a slot waits for our device while we wait for a slot. Start over.
         }
     }
 
     /// Enqueue, wait, run. nil = yielded the device lease (ticket and lease released; the caller leases again).
-    /// `folderWaited`: an earlier ticket of this run waited for its build folder; set when this one does.
+    /// `folderWaited`: an earlier ticket of this run waited for its build folder; set when this one does. `memoryHold` adds
+    /// up over this run's tickets.
     private func runQueued(
         store: SlotStore, identity: WorkspaceIdentity, weight: Int, build: BuildRun, lease: DeviceLease?, start: ContinuousClock.Instant,
-        startedAt: Date, deadline: ContinuousClock.Instant, folderWaited: inout Bool, hinted: inout Bool
+        startedAt: Date, deadline: ContinuousClock.Instant, folderWaited: inout Bool, memoryHold: inout MemoryHoldTimer,
+        hinted: inout Bool
     ) async -> Int32? {
         let held: HeldTicket
         do {
@@ -125,7 +128,8 @@ struct RunCommand {
         let budget: Int
         let folderWait: Bool
         let admission = await waitForAdmission(
-            held, store: store, deadline: deadline, lease: lease, timeline: timeline, folderWaited: folderWaited, hinted: &hinted
+            held, store: store, deadline: deadline, lease: lease, timeline: timeline, folderWaited: folderWaited, memoryHold: &memoryHold,
+            hinted: &hinted
         )
         if case .yielded(true) = admission { folderWaited = true }
         switch admission {
@@ -236,7 +240,8 @@ struct RunCommand {
         // Failed tests only when the output was parsed: nil = unknown, never "none failed".
         let failed = captured ? timeline?.failedTests : nil
         let cost = RunCost(
-            budget: budget, used: held.usedAtAdmission, jobs: jobs, qos: qos.qos, meter: meter, failed: failed, folderWait: folderWait
+            budget: budget, used: held.usedAtAdmission, jobs: jobs, qos: qos.qos, meter: meter, failed: failed, folderWait: folderWait,
+            memoryHold: memoryHold.hold
         )
         let record = record(ticket: ticket, startedAt: startedAt, cost: cost, exit: exit)
         if !report(record, facts: facts, output: output, bundle: { bundle(false) }) { try? store.history.append(record) }
@@ -269,7 +274,7 @@ struct RunCommand {
             ticket: ticket, startedAt: startedAt, budget: cost.budget, usedAtAdmission: cost.used, jobs: cost.jobs,
             cores: ProcessInfo.processInfo.activeProcessorCount, endedAt: Date(), exit: exit, cpuSeconds: cost.meter.cpuSeconds,
             peakMemoryBytes: cost.meter.peakBytes, qos: cost.qos.rawValue, failed: cost.failed,
-            folderWait: cost.folderWait ? true : nil
+            folderWait: cost.folderWait ? true : nil, memoryHold: cost.memoryHold
         )
     }
 
@@ -291,6 +296,7 @@ struct RunCommand {
         var meter: RunMeter
         var failed: FailedTests?
         var folderWait: Bool
+        var memoryHold: MemoryHold?
     }
 
     /// What `BuildState` read from the command before enqueue (#751, #815).
@@ -402,7 +408,7 @@ struct RunCommand {
     /// devices (checked on each wake; a failed check never yields).
     private func waitForAdmission(
         _ held: HeldTicket, store: SlotStore, deadline: ContinuousClock.Instant, lease: DeviceLease?, timeline: TimelineRecorder?,
-        folderWaited: Bool, hinted: inout Bool
+        folderWaited: Bool, memoryHold: inout MemoryHoldTimer, hinted: inout Bool
     ) async -> WaitOutcome {
         let devices = store.devices
         let (wake, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -435,12 +441,20 @@ struct RunCommand {
             } catch {
                 return .failed(error)
             }
+            var heldAt: MemoryPressure?
+            if case .waitingForMemory(let level, _, _, _) = result { heldAt = level }
+            if memoryHold.attempt(heldAt: heldAt, now: .now), let heldAt {
+                memoryHold.sample(MemorySampler.usage(level: heldAt, store: store))
+            }
             if result == .admitted { return .admitted(budget: budget, folderWait: folderWait) }
             switch result {
             case .waitingForFolder, .waitingForOutsideBuild: folderWait = true
             default: break
             }
-            if let lease, (try? devices.slotHoldingWaiter(for: lease.udids)) == true { return .yielded(folderWait: folderWait) }
+            if let lease, (try? devices.slotHoldingWaiter(for: lease.udids)) == true {
+                _ = memoryHold.attempt(heldAt: nil, now: .now)  // the device wait that follows is not a memory hold
+                return .yielded(folderWait: folderWait)
+            }
             if let line = reporter.line(for: result, now: Date()) {
                 Console.error(line)
                 timeline?.event(TimelineEvent(at: Date(), kind: .wait, message: line))

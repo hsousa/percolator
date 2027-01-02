@@ -49,6 +49,8 @@ public struct RunRecord: Codable, Sendable, Equatable {
     /// Some admission attempt found the build folder held (`AdmissionResult.waitingForFolder`); nil = never or an older
     /// writer.
     public var folderWait: Bool?
+    /// The memory gate held the run (#1738); nil = never or an older writer.
+    public var memoryHold: MemoryHold?
     /// The tests that failed in the run before and passed in this one, their suites' second run (`TestRerun`, #1602; first
     /// `FailedTests.maxNames`), and how many in all; nil = none or an older writer.
     public var flakyTests: [String]?
@@ -59,7 +61,7 @@ public struct RunRecord: Codable, Sendable, Equatable {
         project: String, worktree: String, weight: Int, budget: Int?, usedAtAdmission: Int?, jobs: Int?, cores: Int?,
         startedAt: Date? = nil, enqueuedAt: Date, admittedAt: Date?, endedAt: Date, exit: Int32, cpuSeconds: Double?,
         peakMemoryBytes: UInt64?, qos: String? = nil, cold: Bool? = nil, failedTests: [String]? = nil, failedTestCount: Int? = nil,
-        buildFolder: String? = nil, folderWait: Bool? = nil
+        buildFolder: String? = nil, folderWait: Bool? = nil, memoryHold: MemoryHold? = nil
     ) {
         self.formatVersion = formatVersion
         self.pool = pool
@@ -87,19 +89,21 @@ public struct RunRecord: Codable, Sendable, Equatable {
         self.failedTestCount = failedTestCount
         self.buildFolder = buildFolder
         self.folderWait = folderWait
+        self.memoryHold = memoryHold
     }
 
     /// The record of `ticket` (admitted) ending now.
     public init(
         ticket: Ticket, startedAt: Date?, budget: Int?, usedAtAdmission: Int?, jobs: Int?, cores: Int?, endedAt: Date, exit: Int32,
-        cpuSeconds: Double?, peakMemoryBytes: UInt64?, qos: String? = nil, failed: FailedTests? = nil, folderWait: Bool? = nil
+        cpuSeconds: Double?, peakMemoryBytes: UInt64?, qos: String? = nil, failed: FailedTests? = nil, folderWait: Bool? = nil,
+        memoryHold: MemoryHold? = nil
     ) {
         self.init(
             pool: ticket.pool, seq: ticket.seq, pid: ticket.pid, label: ticket.label, command: ticket.command, project: ticket.project,
             worktree: ticket.worktree, weight: ticket.weight, budget: budget, usedAtAdmission: usedAtAdmission, jobs: jobs, cores: cores,
             startedAt: startedAt, enqueuedAt: ticket.enqueuedAt, admittedAt: ticket.admittedAt, endedAt: endedAt, exit: exit, cpuSeconds: cpuSeconds,
             peakMemoryBytes: peakMemoryBytes, qos: qos, cold: ticket.cold, failedTests: failed?.names, failedTestCount: failed?.count,
-            buildFolder: ticket.buildFolder, folderWait: folderWait
+            buildFolder: ticket.buildFolder, folderWait: folderWait, memoryHold: memoryHold
         )
     }
 
@@ -115,7 +119,7 @@ public struct RunRecord: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey {
         case formatVersion, pool, seq, pid, label, command, project, worktree, weight, budget, usedAtAdmission, jobs, cores
         case startedAt, enqueuedAt, admittedAt, endedAt, exit, cpuSeconds, peakMemoryBytes, qos, cold
-        case failedTests, failedTestCount, buildFolder, folderWait, flakyTests, flakyTestCount
+        case failedTests, failedTestCount, buildFolder, folderWait, flakyTests, flakyTestCount, memoryHold
     }
 
     public init(from decoder: any Decoder) throws {
@@ -149,6 +153,7 @@ public struct RunRecord: Codable, Sendable, Equatable {
         folderWait = optional(.folderWait)
         flakyTests = optional(.flakyTests)
         flakyTestCount = optional(.flakyTestCount)
+        memoryHold = optional(.memoryHold)
     }
 }
 
@@ -157,9 +162,9 @@ public struct RunRecord: Codable, Sendable, Equatable {
 /// read, pruned (`pruned`) and renamed over. Readers need no lock.
 public struct RunHistory: Sendable {
     public static let maxAge: TimeInterval = 30 * 24 * 3600
-    public static let maxRecords = 2000
-    /// The file size that triggers a prune: well above `maxRecords` records (~0.5 KB each), so it runs every ~1000 appends.
-    public static let pruneBytes = 2 * 1024 * 1024
+    public static let maxRecords = 5000
+    /// The file size that triggers a prune: well above `maxRecords` records (~0.9 KB each), so it runs every ~1000 appends.
+    public static let pruneBytes = 6 * 1024 * 1024
     /// A file over this is not read (`records()` = none); the next prune starts it over with the new record.
     static let maxBytes = 8 * 1024 * 1024
     /// How long an append waits for the lock before giving up (the run's exit must never hang on its history).
@@ -284,9 +289,9 @@ public struct RunHistory: Sendable {
                 column == row.count - 1 ? text : text + String(repeating: " ", count: widths[column] - text.count)
             }.joined(separator: "  ")
         }
-        // A row with failed tests gets them on the next line (#759), one that waited for its build folder that (#815), a second run its flaky tests (#1602).
+        // A row with failed tests gets them on the next line (#759), one that waited for its build folder that (#815), one held for memory that (#1738), a second run its flaky tests (#1602).
         return ([lines[0]] + zip(records, lines.dropFirst()).flatMap { record, line in
-            [line] + [failedLine(record), flakyLine(record), folderLine(record)].compactMap(\.self)
+            [line] + [failedLine(record), flakyLine(record), folderLine(record), record.memoryHold.map { "  " + $0.summary }].compactMap(\.self)
         }).joined(separator: "\n")
     }
 

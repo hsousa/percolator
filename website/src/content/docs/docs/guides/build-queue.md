@@ -153,7 +153,7 @@ Settings > Simulators has these controls:
 | Shut down idle session simulators after | Minutes a booted simulator sits unused before it is shut down. The default is 20. Enter 0 to never shut them down. |
 | Mute simulators during test runs | Private simulators make [no sound while a test run uses them](/percolator/docs/guides/browser-and-simulator/#sound-during-test-runs). On by default. |
 
-Under memory pressure, idle simulators shut down first so builds can run. Booted simulators also show in the queue the card opens, where you can shut one down or keep it.
+Under memory pressure, builds run one at a time, and idle simulators shut down first so builds can run. `xcslot history` shows how long each run was held for memory and what was using it. Booted simulators also show in the queue the card opens, where you can shut one down or keep it.
 
 If a simulator uses at least half of your Mac's processor cores for two minutes, Percolator sends you a notification, whether or not Percolator started it. Click it to open the queue on that simulator, where you can shut it down. Until it calms down, the simulator is marked **High CPU** in the queue, and the card shows a warning sign. Percolator never shuts it down for you. The extra simulators Xcode makes for parallel testing are not checked.
 

@@ -170,6 +170,12 @@ public final class HostBrowserModel {
         return (.add(path: directory.path, name: name), directory.risk)
     }
 
+    /// `target`'s path when that folder isn't in a repository: it may hold some (#1727).
+    public var plainFolder: String? {
+        guard case .add(let path, _) = target, directory?.repository == nil, selectedEntry?.isRepo != true else { return nil }
+        return path
+    }
+
     /// The containing repo's name when `target` is that repo rather than the selected or shown folder itself (the
     /// sheet says so, so "Add “root”" makes sense).
     public var containingRepository: String? {

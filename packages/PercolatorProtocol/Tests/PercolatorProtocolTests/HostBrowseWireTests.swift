@@ -39,6 +39,16 @@ import Testing
         #expect(ProtocolFeature.all.first { $0.method == "host.checkDestination" }?.since == 269)
     }
 
+    @Test func repositoriesGoldens() throws {
+        let request = Envelope.request(id: 3, .hostRepositories(HostRepositoriesParams(path: "~/shop", opened: "/h")))
+        let requestJSON = #"{"id":3,"method":"host.repositories","params":{"opened":"/h","path":"~/shop"},"type":"req"}"#
+        #expect(String(decoding: try PercolatorJSON.encoder().encode(request), as: UTF8.self) == requestJSON)
+        #expect(try PercolatorJSON.decoder().decode(Envelope.self, from: Data(requestJSON.utf8)) == request)
+        let answer = Envelope.response(id: 3, .hostRepositories(HostRepositories(path: "/h/shop", names: ["api", "web"], isPartial: true)))
+        #expect(try PercolatorJSON.decoder().decode(Envelope.self, from: PercolatorJSON.encoder().encode(answer)) == answer)
+        #expect(ProtocolFeature.all.first { $0.method == "host.repositories" }?.since == 278)
+    }
+
     @Test func anUnknownDestinationStateIsRefused() throws {
         let json = #"{"path":"/a/b","parent":"/a","home":"/h","state":"later","createsParent":false}"#
         let destination = try PercolatorJSON.decoder().decode(HostDestination.self, from: Data(json.utf8))

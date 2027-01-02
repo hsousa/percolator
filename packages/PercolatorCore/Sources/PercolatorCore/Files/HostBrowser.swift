@@ -29,6 +29,18 @@ struct HostBrowser: Sendable {
         return protectedHomeChildren.contains { $0.lowercased() == first } || isICloudDrive(rest)
     }
 
+    /// macOS may prompt for a look inside `path`, and the person hasn't opened it or a folder around it.
+    static func isGuarded(_ path: String, opened: String?, home: URL) throws -> Bool {
+        func isProtected(_ path: String) -> Bool { isPrivacyProtected(path, home: home.path) || isPrivacyProtected(path, home: home.canonicalized.path) }
+        guard isProtected(path) else { return false }
+        guard let opened else { return true }
+        func components(_ path: String) -> [String] { URL(fileURLWithPath: path).standardized.pathComponents.map { $0.lowercased() } }
+        // Home being open says nothing about the guarded folders in it.
+        let around = try absolute(opened, home: home)
+        guard isProtected(around) else { return true }
+        return !components(path).starts(with: components(around))
+    }
+
     /// `path`'s lowercased components below `home` (none: home itself); nil outside it. Lexical.
     static func insideHome(_ path: String, home: String) -> [String]? {
         let components = lowercasedComponents(path), homeComponents = lowercasedComponents(home)

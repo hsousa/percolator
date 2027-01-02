@@ -9,6 +9,8 @@ public enum Request: Sendable, Equatable {
     case hostBrowse(HostBrowseParams)
     /// Person only. Added in 269 (#1725). Result: .hostDestination.
     case hostCheckDestination(HostDestinationParams)
+    /// Person only. Added in 278 (#1727). Result: .hostRepositories.
+    case hostRepositories(HostRepositoriesParams)
     /// Person only. Added in 275 (#1726). Results: .projectClone as it starts, .accepted.
     case projectClone(ProjectCloneParams)
     case projectCancelClone(ProjectCloneTarget)
@@ -480,6 +482,7 @@ public enum Request: Sendable, Equatable {
         case .projectAdd: "project.add"
         case .hostBrowse: "host.browse"
         case .hostCheckDestination: "host.checkDestination"
+        case .hostRepositories: "host.repositories"
         case .projectClone: "project.clone"
         case .projectCreate: "project.create"
         case .projectCancelClone: "project.cancelClone"
@@ -750,6 +753,7 @@ public enum Request: Sendable, Equatable {
         case .projectAdd(let params): try container.encode(params, forKey: key)
         case .hostBrowse(let params): try container.encode(params, forKey: key)
         case .hostCheckDestination(let params): try container.encode(params, forKey: key)
+        case .hostRepositories(let params): try container.encode(params, forKey: key)
         case .projectClone(let params): try container.encode(params, forKey: key)
         case .projectCreate(let params): try container.encode(params, forKey: key)
         case .projectCancelClone(let target): try container.encode(target, forKey: key)
@@ -991,6 +995,7 @@ public enum Request: Sendable, Equatable {
         case "project.add": .projectAdd(try container.decode(ProjectAddParams.self, forKey: key))
         case "host.browse": .hostBrowse(try container.decodeIfPresent(HostBrowseParams.self, forKey: key) ?? HostBrowseParams())
         case "host.checkDestination": .hostCheckDestination(try container.decode(HostDestinationParams.self, forKey: key))
+        case "host.repositories": .hostRepositories(try container.decode(HostRepositoriesParams.self, forKey: key))
         case "project.create": .projectCreate(try container.decode(ProjectCreateParams.self, forKey: key))
         case "project.clone": .projectClone(try container.decode(ProjectCloneParams.self, forKey: key))
         case "project.cancelClone": .projectCancelClone(try container.decode(ProjectCloneTarget.self, forKey: key))
@@ -1304,6 +1309,8 @@ public enum Response: Sendable, Equatable {
     case hostDirectory(HostDirectory)
     /// host.checkDestination's answer. Added in 269 (#1725).
     case hostDestination(HostDestination)
+    /// host.repositories' answer. Added in 278 (#1727).
+    case hostRepositories(HostRepositories)
     case projectSetupTest(ProjectSetupTest)
     /// project.clone's answer. Added in 275 (#1726).
     case projectClone(ProjectClone)
@@ -1474,6 +1481,7 @@ public enum Response: Sendable, Equatable {
         case .diskReclaim(let value): try put("diskReclaim", value)
         case .hostDirectory(let value): try put("hostDirectory", value)
         case .hostDestination(let value): try put("hostDestination", value)
+        case .hostRepositories(let value): try put("hostRepositories", value)
         case .projectSetupTest(let value): try put("projectSetupTest", value)
         case .projectClone(let value): try put("projectClone", value)
         case .linkPreview(let value): try put("linkPreview", value)
@@ -1587,6 +1595,7 @@ public enum Response: Sendable, Equatable {
         case "diskReclaim": .diskReclaim(try container.decode(DiskReclaimResult.self, forKey: key))
         case "hostDirectory": .hostDirectory(try container.decode(HostDirectory.self, forKey: key))
         case "hostDestination": .hostDestination(try container.decode(HostDestination.self, forKey: key))
+        case "hostRepositories": .hostRepositories(try container.decode(HostRepositories.self, forKey: key))
         case "projectSetupTest": .projectSetupTest(try container.decode(ProjectSetupTest.self, forKey: key))
         case "projectClone": .projectClone(try container.decode(ProjectClone.self, forKey: key))
         case "linkPreview": .linkPreview(try container.decode(LinkPreview.self, forKey: key))

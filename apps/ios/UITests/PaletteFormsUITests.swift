@@ -177,6 +177,62 @@ final class PaletteFormsUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(app.buttons["space-chip-Main"].firstMatch.isSelected, "Main isn't the shown space")
     }
 
+    /// A folder that isn't a repository offers the ones in it (#1727): all, then those left selected.
+    func testAddTheRepositoriesInAFolder() async throws {
+        let app = try await pickAFolderOfRepositories()
+        let add = element(app, "palette-add-project-add")
+        XCTAssertTrue(waitForLabel(add, "Add 3 Projects"), "Add reads \(add.label)")
+        XCTAssertTrue(element(app, "palette-add-project-offer").label.contains("isn’t a repository"), app.debugDescription)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "add-project-offer"
+        shot.lifetime = .keepAlways
+        self.add(shot)
+        app.switches["palette-add-project-offer-docs"].firstMatch.tap()
+        XCTAssertTrue(waitForLabel(add, "Add 2 Projects"), "Add reads \(add.label)")
+        add.tap()
+        XCTAssertTrue(element(app, "palette").waitForNonExistence(timeout: 30), "the palette stayed")
+        XCTAssertTrue(element(app, "project-page").waitForExistence(timeout: 20), app.debugDescription)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(element(app, "project-header-Api").waitForExistence(timeout: 20), "api isn't listed")
+        XCTAssertTrue(element(app, "project-header-Web").waitForExistence(timeout: 20), "web isn't listed")
+        XCTAssertFalse(element(app, "project-header-Docs").exists, "docs was added")
+    }
+
+    func testAddAllTheRepositoriesInAFolder() async throws {
+        let app = try await pickAFolderOfRepositories()
+        let add = element(app, "palette-add-project-add")
+        XCTAssertTrue(waitForLabel(add, "Add 3 Projects"), "Add reads \(add.label)")
+        add.tap()
+        XCTAssertTrue(element(app, "palette").waitForNonExistence(timeout: 30), "the palette stayed")
+        XCTAssertTrue(element(app, "project-page").waitForExistence(timeout: 20), app.debugDescription)
+        app.navigationBars.buttons.firstMatch.tap()
+        for name in ["Api", "Docs", "Web"] {
+            XCTAssertTrue(element(app, "project-header-\(name)").waitForExistence(timeout: 20), "\(name) isn't listed")
+        }
+    }
+
+    func testAddAFolderOfRepositoriesAsOneProject() async throws {
+        let app = try await pickAFolderOfRepositories()
+        let asOne = element(app, "palette-add-project-as-one")
+        XCTAssertTrue(asOne.waitForExistence(timeout: 20), app.debugDescription)
+        asOne.tap()
+        XCTAssertTrue(element(app, "palette").waitForNonExistence(timeout: 30), "the palette stayed")
+        XCTAssertTrue(element(app, "project-page").waitForExistence(timeout: 20), app.debugDescription)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(element(app, "project-header-Shop").waitForExistence(timeout: 20), "the folder isn't listed")
+        XCTAssertFalse(element(app, "project-header-Api").exists, "a repository was added too")
+    }
+
+    /// Add Project with `shop` picked, which holds `api`, `docs` and `web`.
+    private func pickAFolderOfRepositories() async throws -> XCUIApplication {
+        let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main"], folders: ["other", "shop/api", "shop/docs", "shop/web"]))
+        let app = launchApp(pairedWith: fixture)
+        XCTAssertTrue(element(app, "session-row-demo").waitForExistence(timeout: 30))
+        openAddProject(app)
+        element(app, "palette-add-project-row-shop").tap()
+        return app
+    }
+
     /// A folder above home is warned about as soon as it is picked, and Add stays on offer (#544).
     func testAddProjectWarnsAboutAFolderAboveHome() async throws {
         let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main"], folders: ["other"]))

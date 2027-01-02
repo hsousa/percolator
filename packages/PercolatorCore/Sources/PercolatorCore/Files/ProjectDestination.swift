@@ -31,7 +31,7 @@ struct ProjectDestination: Sendable {
     func check(parent: String, name: String?, opened: String?) throws -> HostDestination {
         let asked = URL(fileURLWithPath: try HostBrowser.absolute(parent, home: home), isDirectory: true)
         let risks = FolderRisks(home: home, syncedHomeFolders: syncedHomeFolders)
-        if try isGuarded(asked.path, opened: opened) {
+        if try HostBrowser.isGuarded(asked.path, opened: opened, home: home) {
             let valid = name.map(Self.isValidName) ?? true
             return HostDestination(
                 path: valid ? name.map { asked.appending(path: $0).path } ?? asked.path : asked.path, parent: asked.path, home: home.canonicalized.path,
@@ -98,19 +98,6 @@ struct ProjectDestination: Sendable {
         case .invalidName, .unchecked, .unknown: "That name can't be used for a folder"
         }
         return ProtocolError(code: .invalidRequest, message: message)
-    }
-
-    /// macOS may prompt for a look inside `path`, and the person hasn't opened it or a folder around it.
-    private func isGuarded(_ path: String, opened: String?) throws -> Bool {
-        guard HostBrowser.isPrivacyProtected(path, home: home.path) || HostBrowser.isPrivacyProtected(path, home: home.canonicalized.path)
-        else { return false }
-        guard let opened else { return true }
-        func components(_ path: String) -> [String] { URL(fileURLWithPath: path).standardized.pathComponents.map { $0.lowercased() } }
-        // Home being open says nothing about the guarded folders in it.
-        let around = try HostBrowser.absolute(opened, home: home)
-        guard HostBrowser.isPrivacyProtected(around, home: home.path) || HostBrowser.isPrivacyProtected(around, home: home.canonicalized.path)
-        else { return true }
-        return !components(path).starts(with: components(around))
     }
 
     private struct Located {

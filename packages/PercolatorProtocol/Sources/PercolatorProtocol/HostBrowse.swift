@@ -103,6 +103,40 @@ public struct HostDestination: Codable, Hashable, Sendable {
     public var isAvailable: Bool { state == .newFolder || state == .emptyFolder }
 }
 
+/// `host.repositories`: the git repositories directly in a folder that isn't in one, which could each be a project. Reads
+/// only. Added in 278 (#1727).
+public struct HostRepositoriesParams: Codable, Hashable, Sendable {
+    /// Absolute path (a leading `~` is the host's home).
+    public var path: String
+    /// As `HostDestinationParams.opened`: the folder the person opened, or `path` itself once they confirm.
+    public var opened: String?
+
+    public init(path: String, opened: String? = nil) {
+        self.path = path
+        self.opened = opened
+    }
+}
+
+/// `host.repositories`' answer. Repositories that already are projects, linked worktrees and symlinks are left out. Added in
+/// 278 (#1727).
+public struct HostRepositories: Codable, Hashable, Sendable {
+    /// The folder, symlinks resolved.
+    public var path: String
+    /// The repositories' folder names, in Finder order. None for a folder inside a repository.
+    public var names: [String]
+    /// The folder holds more than the daemon looks at or lists.
+    public var isPartial: Bool
+    /// macOS guards the folder and the person hasn't opened it: asked again, as `opened`, once they confirm.
+    public var unchecked: Bool
+
+    public init(path: String, names: [String] = [], isPartial: Bool = false, unchecked: Bool = false) {
+        self.path = path
+        self.names = names
+        self.isPartial = isPartial
+        self.unchecked = unchecked
+    }
+}
+
 /// A folder in a `HostDirectory`. Added in 42 (#208).
 public struct HostEntry: Codable, Hashable, Sendable {
     public var name: String

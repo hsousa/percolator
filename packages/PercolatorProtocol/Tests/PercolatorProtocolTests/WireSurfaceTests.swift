@@ -26,6 +26,7 @@ import Testing
         case .projectAdd: "project.add"
         case .hostBrowse: "host.browse"
         case .hostCheckDestination: "host.checkDestination"
+        case .hostRepositories: "host.repositories"
         case .projectClone: "project.clone"
         case .projectCancelClone: "project.cancelClone"
         case .projectCreate: "project.create"
@@ -315,6 +316,7 @@ import Testing
         case .diskReclaim: "diskReclaim"
         case .hostDirectory: "hostDirectory"
         case .hostDestination: "hostDestination"
+        case .hostRepositories: "hostRepositories"
         case .projectSetupTest: "projectSetupTest"
         case .projectClone: "projectClone"
         case .linkPreview: "linkPreview"
@@ -590,6 +592,7 @@ import Testing
             .projectAdd(ProjectAddParams(path: "/")),
             .hostBrowse(HostBrowseParams(path: "/")),
             .hostCheckDestination(HostDestinationParams(parent: "/", name: "x")),
+            .hostRepositories(HostRepositoriesParams(path: "/")),
             .projectClone(ProjectCloneParams(url: "o/r", parent: "/")), .projectCancelClone(ProjectCloneTarget(id: "c")),
             .projectCreate(ProjectCreateParams(name: "n", parent: "/")),
             .projectTrust(ProjectTrustTarget(projectID: project.id)),
@@ -857,6 +860,7 @@ import Testing
             .diskReclaim(DiskWireTests.reclaim),
             .hostDirectory(HostDirectory(path: "/", home: "/", parent: nil, entries: [], places: [], projectFolders: [])),
             .hostDestination(HostDestination(path: "/x", parent: "/", home: "/", state: .newFolder)),
+            .hostRepositories(HostRepositories(path: "/x")),
             .projectSetupTest(ProjectSetupTest(passed: true)),
             .projectClone(ProjectClone(id: "c", url: "u", path: "/x")),
             .linkPreview(LinkPreview(url: "https://example.com", kind: .generic, title: "t", fetchedAt: Date(timeIntervalSince1970: 0))),
@@ -1301,6 +1305,7 @@ import Testing
         275: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         276: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         277: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        278: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1604,6 +1609,7 @@ extension WireSurfaceTests {
         275: [64, 96, 96],
         276: [64, 96, 96],
         277: [64, 96, 96],
+        278: [64, 96, 96],
     ]
 }
 

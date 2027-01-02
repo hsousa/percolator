@@ -81,6 +81,53 @@ final class AddProjectUITests: PercolatorUITestCase {
         XCTAssertEqual(layout.entries(in: side).count, 1, "other isn't in Side")
     }
 
+    /// A folder that isn't a repository offers the ones in it (#1727): ↵ adds all of them, to the folder's space.
+    func testReturnAddsTheRepositoriesInAFolder() async throws {
+        try await pickAFolderOfRepositories()
+        let note = element("palette-add-project-offer")
+        XCTAssertTrue((note.label + (note.value as? String ?? "")).contains("isn’t a repository"), "it reads \(note.debugDescription)")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "add-project-offer"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.typeKey(.return, modifierFlags: [])
+        waitUntilGone("palette-add-project-list")
+        for name in ["Api", "Docs", "Web"] {
+            XCTAssertTrue(element("project-header-\(name)").waitForExistence(timeout: 10), "\(name) isn't in the sidebar")
+        }
+    }
+
+    func testAddsOnlyTheRepositoriesLeftSelected() async throws {
+        try await pickAFolderOfRepositories()
+        element("palette-add-project-offer-docs").click()
+        waitForAddTitle(naming: "Add 2 Projects")
+        element("palette-add-project-add").click()
+        waitUntilGone("palette-add-project-list")
+        XCTAssertTrue(element("project-header-Api").waitForExistence(timeout: 10), "api isn't in the sidebar")
+        XCTAssertTrue(element("project-header-Web").waitForExistence(timeout: 10), "web isn't in the sidebar")
+        XCTAssertFalse(element("project-header-Docs").exists, "docs was added")
+    }
+
+    func testAddsAFolderOfRepositoriesAsOneProject() async throws {
+        try await pickAFolderOfRepositories()
+        element("palette-add-project-as-one").click()
+        waitUntilGone("palette-add-project-list")
+        XCTAssertTrue(element("project-header-Shop").waitForExistence(timeout: 10), "the folder isn't in the sidebar")
+        XCTAssertFalse(element("project-header-Api").exists, "a repository was added too")
+    }
+
+    /// The step with `shop` picked, which holds `api`, `docs` and `web`, all on offer.
+    private func pickAFolderOfRepositories() async throws {
+        _ = try await daemon.seed(projectName: "demo")
+        for name in ["api", "docs", "web"] { try daemon.makeRepository(named: name, parent: "repos/shop") }
+        launchApp()
+        openStep()
+        let row = element("palette-add-project-row-shop")
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.click()
+        waitForAddTitle(naming: "Add 3 Projects", timeout: 10)
+    }
+
     /// A folder above home is warned about as soon as it is picked, and Add stays on offer (#544).
     func testWarnsAboutAFolderAboveHome() async throws {
         _ = try await daemon.seed(projectName: "demo")

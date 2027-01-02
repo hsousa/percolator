@@ -135,6 +135,7 @@ struct IconCandidateFinder {
         var index = 0
         let fileManager = FileManager.default
         let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey]
+        let isRepository = ProjectIdentityDetector.isRepository(root)
         while index < queue.count, visited < maxEntries {
             let (dir, depth) = queue[index]
             index += 1
@@ -155,7 +156,7 @@ struct IconCandidateFinder {
                     if values?.isDirectory != true { result.files.append(path) }
                     continue
                 }
-                guard !Self.skippedDirectories.contains(name), !(forDetection && (rules.isForeign(name) || ProjectIdentityDetector.isLinkedWorktree(entry))) else { continue }
+                guard !Self.skippedDirectories.contains(name), !(forDetection && (rules.isForeign(name) || ProjectIdentityDetector.isForeignCheckout(entry, rootIsRepository: isRepository))) else { continue }
                 let lowered = name.lowercased()
                 if lowered.hasSuffix(".appiconset") {
                     result.appIconSets.append(path)

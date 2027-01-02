@@ -59,6 +59,11 @@ public struct AddProjectView: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             FolderRiskNote(risk: browser.risk, accessibilityID: "palette-add-project-risk")
+            if let offer = draft.offer, draft.offersRepositories, let folder = browser.plainFolder {
+                RepositoryOfferView(offer: offer, folder: (folder as NSString).lastPathComponent, isAdding: draft.isAdding) {
+                    Task { await draft.addFolder() }
+                }
+            }
             actions
         }
         .padding(.horizontal, Spacing.l)
@@ -67,6 +72,7 @@ public struct AddProjectView: View {
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: browser.containingRepository)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: draft.error)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: browser.risk)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: draft.offer?.names)
     }
 
     private var actions: some View {

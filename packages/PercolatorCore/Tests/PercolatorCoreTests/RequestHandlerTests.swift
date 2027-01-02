@@ -468,6 +468,27 @@ import PercolatorProtocol
         #expect(error.code == .invalidRequest)
     }
 
+    /// #1727: the repositories beside a project, without it.
+    @Test func hostRepositoriesLeavesOutWhatIsAProject() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let parent = f.repo.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: parent.appending(path: "zebra/.git"), withIntermediateDirectories: true)
+        func names() async -> [String]? {
+            guard case let .hostRepositories(found) = await handler(f).handle(.hostRepositories(HostRepositoriesParams(path: parent.path))) else { return nil }
+            return found.names
+        }
+        #expect(await names()?.contains(f.repo.lastPathComponent) == true)
+        _ = try await f.manager.addProject(path: f.repo.path)
+        #expect(await names()?.contains(f.repo.lastPathComponent) == false)
+        #expect(await names()?.contains("zebra") == true)
+        guard case let .failure(error) = await handler(f).handle(.hostRepositories(HostRepositoriesParams(path: "shop"))) else {
+            Issue.record("a relative path was taken")
+            return
+        }
+        #expect(error.code == .invalidRequest)
+    }
+
     /// #1726: the answer, the event and the snapshot all carry the clone; the project is a real one.
     @Test func cloningIsRoutedAndSeenByEveryClient() async throws {
         let f = try await ManagerFixture.make()

@@ -32,10 +32,13 @@ private actor Gate {
         let events: AsyncStream<SequencedEvent>
         private let continuation: AsyncStream<SequencedEvent>.Continuation
         private let seq = Mutex<UInt64>(0)
-        /// `project.create` is answered once this opens.
+        /// `project.create`, and `project.add` of a repository in `/h/shop`, are answered once this opens.
         let gate = Gate()
 
-        init(protocolVersion: Int = ProtocolVersion.current) {
+        let refusesWeb: Bool
+
+        init(protocolVersion: Int = ProtocolVersion.current, refusesWeb: Bool = false) {
+            self.refusesWeb = refusesWeb
             welcome = Welcome(
                 protocolVersion: protocolVersion, daemonVersion: "test", hostID: AddProjectStoreTests.host, snapshot: Snapshot(projects: [], sessions: []), seq: 0)
             (events, continuation) = AsyncStream.makeStream(of: SequencedEvent.self)
@@ -45,8 +48,18 @@ private actor Gate {
 
         func request(_ request: Request) async throws -> Response {
             if case .projectCreate = request { await gate.wait() }
+            if case .projectAdd(let params) = request {
+                await gate.wait()
+                if params.path.hasSuffix("web"), refusesWeb { return .failure(ProtocolError(code: .invalidRequest, message: "No such folder")) }
+                let name = (params.path as NSString).lastPathComponent
+                return .project(Project(id: ProjectID(host: AddProjectStoreTests.host, local: name), name: name, path: params.path, isGitRepository: true))
+            }
             return switch request {
+            case .hostBrowse(let params) where params.path != nil:
+                .hostDirectory(HostDirectory(path: params.path ?? "", home: "/h", parent: "/h", entries: [], places: [], projectFolders: []))
             case .hostBrowse: .hostDirectory(HostDirectory(path: "/h/Code", home: "/h", parent: "/h", entries: [], places: [], projectFolders: []))
+            case .hostRepositories(let params):
+                .hostRepositories(HostRepositories(path: params.path, names: params.path == "/h/shop" ? ["api", "docs", "web"] : []))
             case .hostCheckDestination: .hostDestination(HostDestination(path: "/h/Code/widgets", parent: "/h/Code", home: "/h", state: .newFolder))
             case .projectClone: .projectClone(AddProjectStoreTests.clone)
             case .projectCreate(let params):
@@ -65,13 +78,16 @@ private actor Gate {
 
     /// Add Project filled in with `acme/widgets`, its clone running.
     @MainActor private final class Opened {
-        let link = Link()
+        let link: Link
         let store: DaemonStore
         private(set) var draft: AddProjectDraft?
         var isShown = true
         var heard: [String] = []
 
-        init() { store = DaemonStore(connector: Connector(link: link)) }
+        init(link: Link = Link()) {
+            self.link = link
+            store = DaemonStore(connector: Connector(link: link))
+        }
 
         func open(address: String? = nil) async -> AddProjectDraft {
             store.start()
@@ -165,6 +181,51 @@ private actor Gate {
         case (_, false): #expect(opened.heard == ["listed Widgets"])
         case (_, true): #expect(opened.heard == [failed])
         }
+        await opened.store.stop()
+    }
+
+    /// The repositories of a folder (#1727): the first is shown and the rest are listed, last one first so each joins a group
+    /// before the ones sent ahead of it. Anywhere else, or with one refused, all are only listed.
+    @Test(arguments: ["watched", "closed", "tab", "folder"], [false, true])
+    func severalReportWhereThePersonIs(meanwhile: String, refused: Bool) async throws {
+        let opened = Opened(link: Link(refusesWeb: refused))
+        let draft = await opened.open()
+        await draft.start()
+        await draft.browser.open("/h/shop")
+        #expect(await waitFor { draft.offersRepositories })
+        #expect(draft.primaryTitle == "Add 3 Projects")
+        let commit = Task { await draft.commit() }
+        #expect(await waitFor { draft.isAdding })
+        switch meanwhile {
+        case "closed": opened.isShown = false
+        case "tab": draft.tab = .new
+        case "folder": await draft.browser.open("/h/Code")
+        default: break
+        }
+        await opened.link.gate.open()
+        #expect(await commit.value == !refused)
+        let failed = "Couldn’t add “web”. \(ErrorMessage.text(for: ProtocolError(code: .invalidRequest, message: "No such folder")))"
+        switch (meanwhile, refused) {
+        case ("watched", false): #expect(opened.heard == ["listed web", "listed docs", "added api"])
+        case ("watched", true):
+            #expect(opened.heard == ["listed docs", "listed api"])
+            #expect(draft.error == failed && draft.offer?.names == ["web"])
+        case (_, false): #expect(opened.heard == ["listed web", "listed docs", "listed api"])
+        case (_, true): #expect(opened.heard == ["listed docs", "listed api", failed])
+        }
+        await opened.store.stop()
+    }
+
+    /// Before 278 nothing says what a folder holds: it is added as it always was.
+    @Test(arguments: [277, 278]) func anOlderDaemonOffersNoRepositories(version: Int) async {
+        let opened = Opened(link: Link(protocolVersion: version))
+        let draft = await opened.open()
+        #expect((draft.offer != nil) == (version == 278))
+        await draft.start()
+        await draft.browser.open("/h/shop")
+        await opened.link.gate.open()
+        #expect(await draft.commit() == (version == 277))
+        #expect(opened.heard == (version == 277 ? ["added shop"] : []))
         await opened.store.stop()
     }
 

@@ -243,7 +243,7 @@ public struct RequestHandler: RequestHandling {
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is for agent tools"))
             case .diskUsage, .diskSkipped, .diskReclaim:
                 return try await handleDisk(request)
-            case .hostBrowse, .hostCheckDestination:
+            case .hostBrowse, .hostCheckDestination, .hostRepositories:
                 return try await handleHostFolders(request)
             case .sessionCreate(let params):
                 return .sessionCreated(try await manager.createSession(params))
@@ -1270,11 +1270,12 @@ public struct RequestHandler: RequestHandling {
         }
     }
 
-    /// The host's folders for Add Project (#208, #1725).
+    /// The host's folders for Add Project (#208, #1725, #1727).
     private func handleHostFolders(_ request: Request) async throws -> Response {
         switch request {
         case .hostBrowse(let params): .hostDirectory(try await browseHost(params))
         case .hostCheckDestination(let params): .hostDestination(try await checkDestination(params))
+        case .hostRepositories(let params): .hostRepositories(try await findRepositories(params))
         default: .failure(ProtocolError(code: .invalidRequest, message: "Not a folder request"))
         }
     }
@@ -1307,6 +1308,19 @@ public struct RequestHandler: RequestHandling {
             }
         } catch {
             throw HostBrowser(home: home).explaining(error, path: params.parent, recentProjectPath: nil)
+        }
+    }
+
+    /// `host.repositories` within `host.browse`'s deadline and with its privacy wording.
+    private func findRepositories(_ params: HostRepositoriesParams) async throws -> HostRepositories {
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        let projects = await store.projects
+        do {
+            return try await Deadline.run(seconds: HostBrowser.timeoutSeconds, timeoutMessage: HostBrowser.timeoutMessage) {
+                try HostRepositoryFinder(home: home).find(in: params.path, opened: params.opened, projects: projects)
+            }
+        } catch {
+            throw HostBrowser(home: home).explaining(error, path: params.path, recentProjectPath: nil)
         }
     }
 

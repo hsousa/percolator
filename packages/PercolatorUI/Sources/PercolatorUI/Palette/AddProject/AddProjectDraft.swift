@@ -25,6 +25,8 @@ public final class AddProjectDraft {
     /// The New tab (#368); nil on a daemon that can't create projects.
     public let create: NewProjectDraft?
     public let browser: HostBrowserModel
+    /// The repositories in the folder picked (#1727); nil on a daemon that can't list them.
+    public let offer: RepositoryOffer?
     /// The space it lands in (#1725).
     public let placement: ProjectPlacement
     /// The host's name (the breadcrumb's home) and whether it is This Mac (its privacy pane can be opened).
@@ -33,7 +35,12 @@ public final class AddProjectDraft {
     public private(set) var isAdding = false
     /// The project added, or the existing one the person asked to see; the host then closes the palette.
     @ObservationIgnored public var onAdded: (@MainActor (Project) -> Void)?
+    /// The step still shows: a folder whose lookup the person didn't wait for isn't added.
+    @ObservationIgnored var isShown: @MainActor () -> Bool = { true }
+    /// Several were added to the space, or some refused, from the folder given.
+    @ObservationIgnored public var onAddedSeveral: (@MainActor (AddedProjects, SpaceID?, String) -> Void)?
 
+    @ObservationIgnored private let requestSeveral: @MainActor @Sendable ([String], SpaceID?) async -> AddedProjects
     @ObservationIgnored private let request: @MainActor @Sendable (String, SpaceID?) async throws -> Project
     @ObservationIgnored private let existing: @MainActor (ProjectID) -> Project?
     @ObservationIgnored private var started = false
@@ -43,8 +50,11 @@ public final class AddProjectDraft {
     public init(
         hostName: String, isLocal: Bool, placement: ProjectPlacement, browse: @escaping @MainActor @Sendable (String?, SpaceID?) async throws -> HostDirectory,
         add: @escaping @MainActor @Sendable (String, SpaceID?) async throws -> Project, existing: @escaping @MainActor (ProjectID) -> Project?,
-        clone: CloneDraft? = nil, create: NewProjectDraft? = nil
+        clone: CloneDraft? = nil, create: NewProjectDraft? = nil, offer: RepositoryOffer? = nil,
+        addSeveral: @escaping @MainActor @Sendable ([String], SpaceID?) async -> AddedProjects = { _, _ in AddedProjects() }
     ) {
+        self.offer = offer
+        requestSeveral = addSeveral
         self.clone = clone
         self.create = create
         // Filled in from a link or a panel: that is what it was opened for.
@@ -56,6 +66,7 @@ public final class AddProjectDraft {
         self.isLocal = isLocal
         self.request = add
         self.existing = existing
+        browser.onChange = { [weak browser, weak offer] in offer?.follow(browser?.plainFolder, opened: browser?.directory?.path) }
     }
 
     /// Loads the daemon's starting folder, once (the view appearing again keeps the folder shown).
@@ -68,16 +79,16 @@ public final class AddProjectDraft {
     }
 
     /// The person picked another space: the browser opens at its folder, unless they already went somewhere or haven't
-    /// seen it yet.
+    /// seen it yet. Repositories they picked from count as well.
     public func choose(space: SpaceID) async {
-        guard !isAdding, await placement.choose(space: space), started else { return }
+        guard !isAdding, await placement.choose(space: space), started, offer?.isTouched != true else { return }
         await browser.restart()
     }
 
     /// ↵'s title on the shown tab, for the palette's footer; nil where ↵ does nothing.
     public var primaryTitle: String? {
         switch tab {
-        case .folder: return paletteText("Add")
+        case .folder: return offersRepositories ? (canAdd ? addTitle : nil) : paletteText("Add")
         case .new: return create?.isCreating == true ? nil : paletteText("Create")
         case .clone:
             return switch clone?.screen {
@@ -102,10 +113,14 @@ public final class AddProjectDraft {
         return failure.text
     }
 
-    public var canAdd: Bool { browser.canAdd && !isAdding }
+    public var canAdd: Bool { browser.canAdd && !isAdding && (!offersRepositories || offer?.selected.isEmpty == false) }
+
+    /// The folder picked holds repositories: Add adds the selected ones.
+    public var offersRepositories: Bool { offer?.names.isEmpty == false && offer?.folder == browser.plainFolder }
 
     public var addTitle: String {
-        if case .add(_, let name) = browser.target { paletteText("Add “\(name)”") } else { paletteText("Add") }
+        if let offer, offersRepositories { return RepositoryOfferText.add(count: offer.selected.count) }
+        return if case .add(_, let name) = browser.target { paletteText("Add “\(name)”") } else { paletteText("Add") }
     }
 
     /// ↵: adds the target, or shows it when it already is a project. False: nothing to do (or an add is under way).
@@ -116,6 +131,8 @@ public final class AddProjectDraft {
         case .existing(let id, _):
             return show(id)
         case .add(let path, _):
+            if offersRepositories { return await addSelected(in: path) }
+            if await findsRepositories(in: path) { return false }
             return await add(path: path)
         case .none:
             return false
@@ -129,8 +146,37 @@ public final class AddProjectDraft {
         return true
     }
 
+    /// The folder itself, whatever it holds.
+    @discardableResult public func addFolder() async -> Bool {
+        guard let path = browser.plainFolder else { return false }
+        return await add(path: path)
+    }
+
+    /// Looks before a folder is added that the daemon hasn't looked into yet. True: repositories are on offer now, or the
+    /// person went to another folder, tab or out of the palette meanwhile; nothing is added.
+    private func findsRepositories(in path: String) async -> Bool {
+        guard canAdd, let offer, offer.folder == path, !offer.isSettled else { return false }
+        isAdding = true
+        defer { isAdding = false }
+        await offer.confirm()
+        return offersRepositories || browser.plainFolder != path || tab != .folder || !isShown()
+    }
+
+    private func addSelected(in folder: String) async -> Bool {
+        guard canAdd, let offer else { return false }
+        let target = browser.target, space = placement.space
+        isAdding = true
+        defer { isAdding = false }
+        let paths = offer.selectedPaths
+        let added = await requestSeveral(paths, space)
+        if offer.folder == folder { offer.remove(paths: Set(paths).subtracting(added.failures.map(\.path))) }
+        failure = RepositoryOfferText.failure(added).map { (target, $0) }
+        onAddedSeveral?(added, space, folder)
+        return added.failures.isEmpty
+    }
+
     private func add(path: String) async -> Bool {
-        guard canAdd else { return false }
+        guard browser.canAdd, !isAdding else { return false }
         let target = browser.target
         isAdding = true
         defer { isAdding = false }
@@ -171,8 +217,21 @@ extension AddProjectDraft {
         self.init(
             hostName: hostName, isLocal: isLocal, placement: placement, browse: { path, space in try await store.browseHost(path: path, space: space) },
             add: { path, space in try await store.addProject(path: path, space: space) }, existing: { id in store.projects.first { $0.id == id } },
-            clone: clone, create: create)
+            clone: clone, create: create,
+            offer: store.supportsRepositories ? RepositoryOffer { try await store.repositories(in: $0, opened: $1) } : nil,
+            addSeveral: { await store.addProjects(paths: $0, space: $1) })
         onAdded = { added($0, placement.space) }
+        self.isShown = { [weak self] in self.map(isShown) ?? false }
+        onAddedSeveral = { [weak self] outcome, space, folder in
+            let isWatched = self.map { isShown($0) && $0.tab == .folder && $0.browser.plainFolder == folder } ?? false
+            var projects = outcome.projects
+            // The first is selected, once all are added: with some refused the palette stays, for the rest.
+            let shown = isWatched && outcome.failures.isEmpty && !projects.isEmpty ? projects.removeFirst() : nil
+            // Last one first: each joins a group at its end as it is now, so before the ones sent ahead of it.
+            for project in projects.reversed() { addedUnseen(project, space) }
+            if let shown { added(shown, space) }
+            if !isWatched, let text = RepositoryOfferText.failure(outcome) { failedUnseen(text) }
+        }
         // The clone keeps its form until it ends; the palette keeps only the draft around it.
         let shows: @MainActor (ProjectClone) -> Bool = { [weak self] ended in
             guard let self else { return false }

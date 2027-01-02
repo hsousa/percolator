@@ -202,6 +202,23 @@ import PercolatorProtocol
         #expect(model.target == .none)
     }
 
+    /// #1727: only a folder outside git may hold repositories worth offering.
+    @Test func thePlainFolderIsATargetOutsideAnyRepository() async {
+        let fake = FakeHost()
+        let model = HostBrowserModel(browse: fake.browse)
+        #expect(model.plainFolder == nil)
+        await model.start(at: "/h")
+        #expect(model.plainFolder == "/h")
+        model.selection = "Code"
+        #expect(model.plainFolder == "/h/Code")
+        for path in ["/h/Code/arbor", "/h/Code/arbor/src", "/h/Code/dotfiles"] {
+            await model.open(path)
+            #expect(model.plainFolder == nil, "\(path)")
+        }
+        model.selection = "zsh"
+        #expect(model.plainFolder == nil, "a folder in a repository")
+    }
+
     @Test func insideAProjectTheCurrentFolderIsExisting() async {
         let model = model()
         await model.start()

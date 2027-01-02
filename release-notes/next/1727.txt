@@ -1,0 +1,1 @@
+NEW: Add a folder that holds several repositories and Percolator offers to add each one as its own project, so you get worktrees and diffs for all of them. (#1727)

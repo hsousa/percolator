@@ -469,7 +469,11 @@ public enum ProtocolVersion {
     ///      `project.recordSetup` (`RecordSetupParams`) -> `accepted`
     /// 277: creating a project (#368): `project.create` (`ProjectCreateParams`) -> `project`, person only, and the error code
     ///      `gitIdentityMissing`
-    public static let current = 277
+    /// 278: the repositories in a folder that isn't one (#1727): `host.repositories` (`HostRepositoriesParams`) ->
+    ///      `hostRepositories` (`HostRepositories`), person only
+    public static let current = 278
+    /// The first version whose daemon lists the repositories in a folder (#1727).
+    public static let hostRepositories = 278
     /// The first version whose daemon creates projects (#368).
     public static let projectCreate = 277
     /// The first version whose daemon says when a project's setup fails or may be out of date (#1731).

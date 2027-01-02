@@ -50,6 +50,18 @@ struct ProjectIdentityDetector: Sendable {
         return parts.count > 2 && parts[parts.count - 2] == "worktrees" && parts[parts.count - 3] != "modules"
     }
 
+    /// `folder` has a `.git` file or folder of its own.
+    static func isRepository(_ folder: URL) -> Bool {
+        var info = stat()
+        return lstat(folder.appending(path: ".git").path, &info) == 0
+    }
+
+    /// A checkout inside the project whose name and icon aren't the project's: a linked worktree, and in a project folder
+    /// that isn't a repository any repository (#1727: one of several must not name the folder around them).
+    static func isForeignCheckout(_ folder: URL, rootIsRepository: Bool) -> Bool {
+        rootIsRepository ? isLinkedWorktree(folder) : isRepository(folder)
+    }
+
     /// The path in a `.git` file (`gitdir: <path>`), as written.
     private static func gitDirectory(named data: Data) -> String? {
         let text = String(decoding: data, as: UTF8.self)
@@ -156,11 +168,11 @@ struct ProjectIdentityDetector: Sendable {
 
     /// Whether a folder on the way to `path` is one the searches leave out.
     private static func isInForeignFolder(_ path: String, root: URL) -> Bool {
-        let rules = rules(root.path)
+        let rules = rules(root.path), isRepository = isRepository(root)
         var folder = root
         for name in path.split(separator: "/").dropLast() {
             folder.append(path: String(name))
-            if rules.isForeign(String(name)) || isLinkedWorktree(folder) { return true }
+            if rules.isForeign(String(name)) || isForeignCheckout(folder, rootIsRepository: isRepository) { return true }
         }
         return false
     }
@@ -234,6 +246,7 @@ struct ProjectIdentityDetector: Sendable {
         var queue: [(path: String, depth: Int)] = [("", 0)]
         var index = 0, visited = 0
         let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey]
+        let isRepository = Self.isRepository(root)
         func channel(_ path: String) -> Int { rules.isDevelopment(path) ? 1 : 0 }
         while index < queue.count, visited < maxEntries {
             let (folder, depth) = queue[index]
@@ -255,7 +268,7 @@ struct ProjectIdentityDetector: Sendable {
                 }
                 if name.lowercased().hasSuffix(".xcodeproj") {
                     found.append(Source(kind: .xcode, path: path, depth: depth, channel: channel(path)))
-                } else if depth < maxDepth, !rules.isForeign(name), !Self.isLinkedWorktree(entry) {
+                } else if depth < maxDepth, !rules.isForeign(name), !Self.isForeignCheckout(entry, rootIsRepository: isRepository) {
                     folders.append(path)
                 }
             }

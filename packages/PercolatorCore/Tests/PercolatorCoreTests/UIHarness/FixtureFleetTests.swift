@@ -388,12 +388,13 @@ import PercolatorMCPKit
         let temp = try TempDir()
         defer { temp.remove() }
         let fleet = try Self.fleet(root: temp.url)
-        let info = try await fleet.start(FixtureSpec(project: "app", folders: ["other"]))
+        let info = try await fleet.start(FixtureSpec(project: "app", folders: ["other", "shop/api"]))
         let daemon = try #require(await fleet.daemon(info.id))
         let (client, welcome) = try await DaemonClient.connect(socketPath: await daemon.socket, clientKind: .test)
         #expect(welcome.snapshot.projects.map(\.name) == ["app"])
         let repos = await daemon.home.appending(path: "repos")
         #expect(FileManager.default.fileExists(atPath: repos.appending(path: "other/.git").path))
+        #expect(FileManager.default.fileExists(atPath: repos.appending(path: "shop/api/.git").path))
         await client.close()
         #expect(await fleet.stop(info.id))
     }

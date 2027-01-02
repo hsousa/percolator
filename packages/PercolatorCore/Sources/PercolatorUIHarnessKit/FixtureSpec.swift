@@ -5,7 +5,8 @@ import Foundation
 /// projects (each with one root session named after it) in one sidebar group, listed before `project`, which
 /// stays top-level. `archived` (#892): later session names archived once made (a project page's history). `fakeClaudeTurn`
 /// (#982): `claude` is the recorded fake (`fake-claude`) and the root session's agent has run that turn (`FakeTurn`).
-/// `folders` (#1084): git repos made beside the project's, never added (Add Project has something to add).
+/// `folders` (#1084): git repos made beside the project's, never added (Add Project has something to add); `shop/api` (#1727)
+/// is one in the plain folder `shop`.
 /// `changedFiles` (#441): paths left changed, uncommitted, in the project's checkout: the root session's diff (worktree
 /// sessions see none).
 /// Missing keys take the defaults.
@@ -313,11 +314,14 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         return nil
     }
 
-    /// Folders: 0...`maxFolders` new names, each once, none a project's.
+    /// Folders: 0...`maxFolders` new names, or `folder/name`, each once, none a project's, none in another.
     private var foldersProblem: String? {
         guard folders.count <= Self.maxFolders else { return "folders: 0...\(Self.maxFolders) names" }
         for name in folders {
-            if let reason = Self.nameProblem(name) { return "folder \"\(name)\": \(reason)" }
+            let parts = name.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+            guard parts.count <= 2 else { return "folder \"\(name)\": at most one folder around it" }
+            if let reason = parts.lazy.compactMap(Self.nameProblem).first { return "folder \"\(name)\": \(reason)" }
+            if parts.count == 2, ([project] + (group?.projects ?? []) + folders).contains(parts[0]) { return "folder \"\(name)\": in another repository" }
         }
         let projects = [project] + (group?.projects ?? [])
         guard Set(folders).count == folders.count, Set(folders).isDisjoint(with: projects) else {

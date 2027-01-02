@@ -523,6 +523,7 @@ import Testing
     @Test func linkedWorktreesAreSkipped() throws {
         let f = try IconFixture(name: "my-app")
         defer { f.remove() }
+        try f.write(".git/HEAD", text: "ref: refs/heads/main")
         try f.write("sub/package.json", text: #"{"productName": "Sub"}"#)
         try f.write("sub/.git", text: "gitdir: /x/my-app/.git/worktrees/sub\n")
         try f.write("sub/public/favicon.png", data: IconFixture.png())
@@ -533,6 +534,24 @@ import Testing
             #expect(found.name?.value == "Sub", "\(directory)")
             #expect(found.icon?.path == "sub/public/favicon.png", "\(directory)")
         }
+    }
+
+    /// #1727: a folder holding repositories, added as one project, goes by its own name and files.
+    @Test func repositoriesInAPlainFolderDontNameIt() throws {
+        let f = try IconFixture(name: "my-shop")
+        defer { f.remove() }
+        for (repo, name) in [("api", "Shop API"), ("group/web", "Shop Web")] {
+            try f.write("\(repo)/.git/HEAD", text: "ref: refs/heads/main")
+            try f.write("\(repo)/package.json", text: #"{"productName": "\#(name)"}"#)
+            try f.write("\(repo)/public/favicon.png", data: IconFixture.png())
+        }
+        #expect(ProjectIdentityDetector().detect(root: f.root) == ProjectDetection(name: DetectedName(value: "My Shop")))
+        // What an earlier version took from one of them goes too.
+        let used = ProjectDetection(
+            name: DetectedName(value: "Shop API", file: "api/package.json", key: "productName"), icon: DetectedIcon(path: "api/public/favicon.png", kind: .file))
+        #expect(ProjectIdentityDetector().detect(root: f.root, keeping: used) == ProjectDetection(name: DetectedName(value: "My Shop")))
+        try f.write("tray/public/favicon.png", data: IconFixture.png())
+        #expect(ProjectIdentityDetector().detect(root: f.root).icon?.path == "tray/public/favicon.png", "the folder's own files count")
     }
 
     /// An icon the search leaves out by now isn't kept, nor is a bundle that no longer renders.

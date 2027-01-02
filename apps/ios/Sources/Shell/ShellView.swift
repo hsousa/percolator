@@ -176,8 +176,8 @@ struct ShellView: View {
         // A remote link (#1411) waits for the hosts; a `percolator(-dev)://pair` link (anything else) goes to the pairing
         // sheet, which confirms it (never pairs by itself).
         .onOpenURL { url in
-            if case .openRemote(let key) = AppURLRoute.parse(url, localHost: nil, scheme: flavor.urlScheme) {
-                app.routes.requestRemote(key)
+            if case .openRemote(let remote) = AppURLRoute.parse(url, localHost: nil, scheme: flavor.urlScheme) {
+                app.routes.requestRemote(remote)
                 return
             }
             showPairing()
@@ -261,7 +261,7 @@ struct ShellView: View {
         let selection: HostSession?
         let readiness: PendingRoutes.Readiness?
         let host: HostRef?
-        let remote: RemoteKey?
+        let remote: RemoteRequest?
         let remoteReady: Bool
         /// Pairing holds a remote link: closing it takes the link.
         let pairing: Bool
@@ -297,12 +297,13 @@ struct ShellView: View {
             scene.selectHost(host)
         }
         // Pairing keeps the screen: the link waits for it.
-        if pairing == nil, let key = app.routes.takeRemote(hostsSettled: hosts.hostsSettled) { openRemote(key) }
+        if pairing == nil, let remote = app.routes.takeRemote(hostsSettled: hosts.hostsSettled) { openRemote(remote) }
     }
 
     /// A remote link (#1411) over every connected host: one project is shown; several open the picker; none opens Add
-    /// Project (with a host choice first when several hosts could add it). No connected host: the alert.
-    private func openRemote(_ key: RemoteKey) {
+    /// Project on Clone, filled in with it (with a host choice first when several hosts could). No connected host: the alert.
+    private func openRemote(_ remote: RemoteRequest) {
+        let key = remote.key
         let actions = IOSPaletteActions(shell: paletteShell)
         let name: (HostRef) -> String = { ref in hosts.connection(for: ref)?.name ?? ref.rawValue }
         let show: @MainActor @Sendable (RemoteMatch) -> Void = { match in
@@ -318,12 +319,12 @@ struct ShellView: View {
         case .several(let matches):
             page = RemoteRoutePages.picker(key, matches: matches, hostName: name, open: show)
         case .none(let refs) where refs.count == 1:
-            page = actions.addProject(on: refs[0])
+            page = actions.addProject(on: refs[0], group: nil, clone: remote.address)
         case .none(let refs) where refs.isEmpty:
             actionError = String(localized: "No connected host to open \(key.description) on.")
             return
         case .none(let refs):
-            page = RemoteRoutePages.hostChoice(key, hosts: refs, hostName: name) { actions.addProject(on: $0) }
+            page = RemoteRoutePages.hostChoice(key, hosts: refs, hostName: name) { actions.addProject(on: $0, group: nil, clone: remote.address) }
         }
         if let page { openPalette(on: page) }
     }
@@ -471,8 +472,8 @@ struct ShellView: View {
                     // A panel click's own effects (#1424): copy here, open its session, Add Project on its host.
                     .environment(\.panelHostActions, PanelHostActions(
                         show: { [store = host.store] id in scene.show(id, in: store) },
-                        addProject: { [ref = host.ref] in
-                            if let page = IOSPaletteActions(shell: paletteShell).addProject(on: ref) { openPalette(on: page) }
+                        addProject: { [ref = host.ref] clone in
+                            if let page = IOSPaletteActions(shell: paletteShell).addProject(on: ref, group: nil, clone: clone) { openPalette(on: page) }
                         },
                         // A composer insert (#1425): into this scene's draft of the agent, its tab selected.
                         insert: { [memory, store = host.store] insert, id in

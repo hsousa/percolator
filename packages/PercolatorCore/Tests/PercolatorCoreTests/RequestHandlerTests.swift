@@ -468,6 +468,45 @@ import PercolatorProtocol
         #expect(error.code == .invalidRequest)
     }
 
+    /// #1726: the answer, the event and the snapshot all carry the clone; the project is a real one.
+    @Test func cloningIsRoutedAndSeenByEveryClient() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        guard case .failure = await handler(f).handle(.projectClone(ProjectCloneParams(url: "a/b", parent: "/"))) else {
+            Issue.record("a handler without a cloner cloned")
+            return
+        }
+        let config = f.temp.url.appending(path: "gitconfig")
+        try "[url \"file://\(f.repo.path)\"]\n\tinsteadOf = https://git.test/acme/widgets\n".write(to: config, atomically: true, encoding: .utf8)
+        let cloner = ProjectCloner(
+            options: .daemon(registry: f.registry, testConfig: config), environment: { ["PATH": "/usr/bin:/bin"] },
+            addProject: { try await f.manager.addProject(path: $0, space: $1) }, publish: { await f.store.setProjectClones($0) })
+        let handler = RequestHandler(
+            manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test, cloner: cloner)
+        let events = f.hub.subscribe()
+        let parent = f.temp.url.appending(path: "clones").path
+        guard case let .projectClone(clone) = await handler.handle(.projectClone(ProjectCloneParams(url: "https://git.test/acme/widgets", parent: parent))) else {
+            Issue.record("no clone")
+            return
+        }
+        let ended = try #require(await cloner.finished(clone.id))
+        let projectID = try #require(ended.projectID)
+        let project = try #require(await f.store.project(projectID))
+        #expect(project.path == clone.path && project.isGitRepository)
+        #expect(await f.store.snapshot.projectClones == [ended])
+        var seen: [String] = []
+        for await event in events {
+            if case .projectUpserted = event.event { seen.append("project") }
+            if case let .projectClones(clones) = event.event, clones.clones.first?.phase == .finished {
+                seen.append("finished")
+                break
+            }
+        }
+        #expect(seen.last == "finished" && seen.contains("project"), "the project comes before its clone ends")
+        #expect(await handler.handle(.projectCancelClone(ProjectCloneTarget(id: clone.id))) == .accepted)
+        #expect(await f.store.projectClones.isEmpty)
+    }
+
     @Test func filesListAndReadAreRoutedToTheFileService() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

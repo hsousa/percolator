@@ -80,6 +80,8 @@ public actor StateStore {
     private(set) var mergeQueues: [ProjectID: ProjectMergeQueue] = [:]
     /// The UI-test VM images (`VMImageSetup`); nil until it learns something. Never persisted.
     public private(set) var vmImage: VMImageState?
+    /// Set only by `setProjectClones`.
+    var projectClones: [ProjectClone] = []
     /// The host's settings (`HostSettingsService`); nil when this daemon runs none (tests).
     public private(set) var hostSettings: HostSettings?
     /// The restart/quit waiting for idle agents (`DaemonDrainer`, #494); live, never persisted.
@@ -452,7 +454,7 @@ public actor StateStore {
             defaultAccountID: defaultAccountID, defaultAccountIDs: defaultAccountIDs, slashCommands: slashCommands,
             fullDiskAccess: fullDiskAccess, slashCommandDetails: slashCommandDetails, hostSettings: hostSettings, drain: drain,
             slashCommandUsage: slashCommandUsage, lowSpaceVolumes: lowSpaceVolumes, vmImage: vmImage,
-            databaseProblem: databaseProblem, mergeQueues: mergeQueues.values.sorted { $0.projectID.description < $1.projectID.description }
+            databaseProblem: databaseProblem, mergeQueues: mergeQueues.values.sorted { $0.projectID.description < $1.projectID.description }, projectClones: projectClones
         )
     }
 

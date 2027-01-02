@@ -3,7 +3,7 @@ import PercolatorProtocol
 import XCTest
 
 /// `percolator-dev://open?remote=…` (#1411): one project holding the remote is shown; several open the picker (every
-/// time); none opens Add Project on the only host.
+/// time); none opens Add Project on the only host, ready to clone it (#1726).
 final class RemoteURLUITests: PercolatorUITestCase {
     func testOneMatchShowsTheProject() async throws {
         _ = try await daemon.seed(projectName: "demo", remotes: ["origin": "git@github.com:acme/demo.git"])
@@ -35,12 +35,14 @@ final class RemoteURLUITests: PercolatorUITestCase {
         }
     }
 
-    func testNoMatchOpensAddProject() async throws {
+    func testNoMatchOffersToCloneIt() async throws {
         _ = try await daemon.seed(projectName: "demo", remotes: ["origin": "git@github.com:acme/demo.git"])
         launchApp()
         XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
         try await openLink("gitlab.com/acme/elsewhere")
-        XCTAssertTrue(element("palette-add-project-list").waitForExistence(timeout: 20), "no match didn't open Add Project")
+        let address = element("palette-clone-address")
+        XCTAssertTrue(address.waitForExistence(timeout: 20), "no match didn't open Add Project on Clone")
+        XCTAssertEqual(address.value as? String, "https://gitlab.com/acme/elsewhere")
     }
 
     /// Hands the remote link to the running app as Launch Services does (not `app.open(_:)`, a second instance; #185).

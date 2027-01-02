@@ -7,6 +7,7 @@ import Testing
 @MainActor @Suite(.timeLimit(.minutes(1))) struct GitRemoteRouteTests {
     static let scheme = "percolator-dev"
     static let key = RemoteKey(parsing: "hsousa/percolator")!
+    static let request = RemoteRequest(parsing: "hsousa/percolator")!
 
     static func project(_ host: String, _ local: String, _ name: String, remote: String?) -> Project {
         Project(
@@ -19,10 +20,12 @@ import Testing
     @Test func anOpenURLRoundTripsEverySpelling() {
         for remote in ["hsousa/percolator", "git@github.com:hsousa/percolator.git", "https://github.com/hsousa/percolator/issues/1411"] {
             let url = AppURLRoute.openRemoteURL(remote, scheme: Self.scheme)
-            #expect(AppURLRoute.parse(url, localHost: nil, scheme: Self.scheme) == .openRemote(Self.key), "\(remote)")
+            #expect(AppURLRoute.parse(url, localHost: nil, scheme: Self.scheme) == .openRemote(RemoteRequest(parsing: remote)!), "\(remote)")
+            #expect(RemoteRequest(parsing: remote)?.key == Self.key)
         }
         let raw = URL(string: "percolator-dev://open?remote=git%40github.com%3Ahsousa%2Fpercolator.git")!
-        #expect(AppURLRoute.parse(raw, localHost: HostID(rawValue: "mac"), scheme: Self.scheme) == .openRemote(Self.key))
+        #expect(AppURLRoute.parse(raw, localHost: HostID(rawValue: "mac"), scheme: Self.scheme)
+            == .openRemote(RemoteRequest(parsing: "git@github.com:hsousa/percolator.git")!))
     }
 
     @Test func aMalformedOpenURLIsIgnored() {
@@ -84,37 +87,48 @@ import Testing
         #expect(GitRemoteRoute.resolve(Self.key, hosts: [both[1]], origin: .local) == .none(addOn: [.local]))
     }
 
+    /// #1726: what Clone is filled in with keeps the spelling asked for, and never a credential.
+    @Test(arguments: [
+        ("Acme/Widgets", "https://github.com/Acme/Widgets"), ("git@github.com:Acme/Widgets.git", "git@github.com:Acme/Widgets.git"),
+        ("https://github.com/Acme/Widgets/issues/12", "https://github.com/Acme/Widgets"),
+        ("https://me:secret@github.com/Acme/Widgets", "https://github.com/acme/widgets"),
+    ])
+    func aRemoteRequestKeepsItsAddress(raw: String, address: String) {
+        #expect(RemoteRequest(parsing: raw)?.address == address)
+        #expect(RemoteRequest(parsing: raw)?.key == RemoteKey(parsing: "acme/widgets"))
+    }
+
     // MARK: Pending
 
     @Test func aRemoteWaitsForHostsToSettle() {
         let routes = PendingRoutes(clock: ManualClock())
-        routes.requestRemote(Self.key)
+        routes.requestRemote(Self.request)
         #expect(routes.takeRemote(hostsSettled: false) == nil)
-        #expect(routes.remote == Self.key)
-        #expect(routes.takeRemote(hostsSettled: true) == Self.key)
+        #expect(routes.remote == Self.request)
+        #expect(routes.takeRemote(hostsSettled: true) == Self.request)
         #expect(routes.takeRemote(hostsSettled: true) == nil)
     }
 
     @Test func aRemoteResolvesAnywayOnceTheWaitRunsOut() async {
         let clock = ManualClock()
         let routes = PendingRoutes(clock: clock)
-        routes.requestRemote(Self.key)
+        routes.requestRemote(Self.request)
         await clock.waitForSleepers(1)
         clock.advance(by: routes.remoteWait - .seconds(1))
         await Task.yield()
         #expect(!routes.remoteWaitOver)
         clock.advance(by: .seconds(1))
         while !routes.remoteWaitOver, !Task.isCancelled { await Task.yield() }
-        #expect(routes.takeRemote(hostsSettled: false) == Self.key)
+        #expect(routes.takeRemote(hostsSettled: false) == Self.request)
         #expect(!routes.remoteWaitOver)
     }
 
     @Test func aNewerRemoteReplacesTheOldAndRestartsTheWait() async {
         let clock = ManualClock()
         let routes = PendingRoutes(clock: clock)
-        routes.requestRemote(Self.key)
+        routes.requestRemote(Self.request)
         await clock.waitForSleepers(1)
-        let other = RemoteKey(parsing: "o/r")!
+        let other = RemoteRequest(parsing: "o/r")!
         routes.requestRemote(other)
         await clock.waitForSleepers(1)
         #expect(routes.remote == other)
@@ -126,14 +140,14 @@ import Testing
     @Test func anUntakenRemoteIsDroppedAfterItsLifetime() async {
         let clock = ManualClock()
         let routes = PendingRoutes(clock: clock, remoteWait: .seconds(10), remoteLifetime: .seconds(30))
-        routes.requestRemote(Self.key)
+        routes.requestRemote(Self.request)
         await clock.waitForSleepers(1)
         clock.advance(by: .seconds(10))
         while !routes.remoteWaitOver, !Task.isCancelled { await Task.yield() }
         await clock.waitForSleepers(1)
         clock.advance(by: .seconds(19))
         await Task.yield()
-        #expect(routes.remote == Self.key)
+        #expect(routes.remote == Self.request)
         clock.advance(by: .seconds(1))
         while routes.remote != nil, !Task.isCancelled { await Task.yield() }
         #expect(!routes.remoteWaitOver)

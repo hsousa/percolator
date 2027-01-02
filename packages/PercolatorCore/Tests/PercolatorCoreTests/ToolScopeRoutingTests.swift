@@ -441,6 +441,7 @@ import PercolatorProtocol
             .projectAdd(ProjectAddParams(path: rig.f.repo.path)),
             .hostBrowse(HostBrowseParams(path: "/")),
             .hostCheckDestination(HostDestinationParams(parent: "/", name: "x")),
+            .projectClone(ProjectCloneParams(url: "o/r", parent: "/")), .projectCancelClone(ProjectCloneTarget(id: "c")),
             .projectTrust(ProjectTrustTarget(projectID: project)),
             .projectSetTrust(SetTrustParams(projectID: project, hash: nil)),
             .projectTrustFile(TrustFileParams(projectID: project, file: ".mcp.json")),
@@ -713,7 +714,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 255
+    static let kindCount = 257
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -782,6 +783,8 @@ import PercolatorProtocol
         case .projectAdd: 1
         case .hostBrowse: 2
         case .hostCheckDestination: 249
+        case .projectClone: 255
+        case .projectCancelClone: 256
         case .projectTrust: 3
         case .projectSetTrust: 4
         case .projectUpdateSetting: 5

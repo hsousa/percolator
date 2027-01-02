@@ -257,6 +257,7 @@ extension WireSurfaceTests {
         272: ["fiveHour", "modelWeekly", "modelWeeklyUpdatedAt", "plan", "sevenDay", "updatedAt"],
         273: ["fiveHour", "modelWeekly", "modelWeeklyUpdatedAt", "plan", "sevenDay", "updatedAt"],
         274: ["fiveHour", "modelWeekly", "modelWeeklyUpdatedAt", "plan", "sevenDay", "updatedAt"],
+        275: ["fiveHour", "modelWeekly", "modelWeeklyUpdatedAt", "plan", "sevenDay", "updatedAt"],
     ]
 
     /// `ModelUsageWindow`'s JSON keys; pinned from version 62, which added it.
@@ -474,6 +475,7 @@ extension WireSurfaceTests {
         272: ["name", "window"],
         273: ["name", "window"],
         274: ["name", "window"],
+        275: ["name", "window"],
     ]
 
     @Test func currentVersionMatchesItsPinnedModelUsageWindowFields() throws {

@@ -7,6 +7,20 @@ import PercolatorProtocol
 /// (a folder that is already a project is shown instead), and the refusal of the last add. The page's view draws it.
 @MainActor @Observable
 public final class AddProjectDraft {
+    public enum Tab: String, CaseIterable, Sendable {
+        case folder, clone
+
+        var title: String {
+            switch self {
+            case .folder: paletteText("Folder")
+            case .clone: paletteText("Clone")
+            }
+        }
+    }
+
+    public var tab: Tab
+    /// The Clone tab (#1726); nil on a daemon that can't clone.
+    public let clone: CloneDraft?
     public let browser: HostBrowserModel
     /// The space it lands in (#1725).
     public let placement: ProjectPlacement
@@ -25,8 +39,12 @@ public final class AddProjectDraft {
 
     public init(
         hostName: String, isLocal: Bool, placement: ProjectPlacement, browse: @escaping @MainActor @Sendable (String?, SpaceID?) async throws -> HostDirectory,
-        add: @escaping @MainActor @Sendable (String, SpaceID?) async throws -> Project, existing: @escaping @MainActor (ProjectID) -> Project?
+        add: @escaping @MainActor @Sendable (String, SpaceID?) async throws -> Project, existing: @escaping @MainActor (ProjectID) -> Project?,
+        clone: CloneDraft? = nil
     ) {
+        self.clone = clone
+        // Filled in from a link or a panel: that is what it was opened for.
+        tab = clone?.address.isEmpty == false ? .clone : .folder
         // Without a path the daemon opens where the chosen space's projects are.
         browser = HostBrowserModel(selectsEntry: true) { path in try await browse(path, path == nil ? placement.space : nil) }
         self.placement = placement
@@ -45,11 +63,25 @@ public final class AddProjectDraft {
         await Task { await browser.start() }.value
     }
 
-    /// The person picked another space: the browser opens at its folder, unless they already went somewhere.
+    /// The person picked another space: the browser opens at its folder, unless they already went somewhere or haven't
+    /// seen it yet.
     public func choose(space: SpaceID) async {
-        guard !isAdding, await placement.choose(space: space) else { return }
+        guard !isAdding, await placement.choose(space: space), started else { return }
         await browser.restart()
     }
+
+    /// ↵'s title on the shown tab, for the palette's footer; nil where ↵ does nothing.
+    public var primaryTitle: String? {
+        guard tab == .clone, let clone else { return paletteText("Add") }
+        return switch clone.screen {
+        case .form: paletteText("Clone")
+        case .running: nil
+        case .failed: paletteText("Try Again")
+        }
+    }
+
+    /// The folder browser takes the palette's arrows while it shows.
+    var shownBrowser: HostBrowserModel? { tab == .folder ? browser : nil }
 
     public var error: String? {
         guard let failure, failure.target == browser.target else { return nil }
@@ -64,6 +96,7 @@ public final class AddProjectDraft {
 
     /// ↵: adds the target, or shows it when it already is a project. False: nothing to do (or an add is under way).
     @discardableResult public func commit() async -> Bool {
+        if tab == .clone, let clone { return await clone.commit() }
         switch browser.target {
         case .existing(let id, _):
             return show(id)
@@ -102,5 +135,33 @@ public final class AddProjectDraft {
 public enum AddProjectPage {
     @MainActor public static func make(_ draft: AddProjectDraft) -> PalettePage {
         PalettePage(id: "add-project", title: paletteText("Add Project"), content: .addProject(draft))
+    }
+}
+
+extension AddProjectDraft {
+    /// On `store`'s host, as both apps open it. `address`: what Clone is filled in with (a link or a panel whose remote no
+    /// project holds). `isShown`: a palette still shows this draft. `added` is given the space it went in. A clone that ends
+    /// once the person went on to something else, in the palette or out of it, is only listed (`clonedUnseen`) or reported
+    /// (`failedUnseen`).
+    public convenience init(
+        store: DaemonStore, hostName: String, isLocal: Bool, placement: ProjectPlacement, address: String? = nil,
+        isShown: @escaping @MainActor (AddProjectDraft) -> Bool, added: @escaping @MainActor (Project, SpaceID?) -> Void,
+        clonedUnseen: @escaping @MainActor (Project, SpaceID?) -> Void, failedUnseen: @escaping @MainActor (String) -> Void
+    ) {
+        let clone = store.supportsClone
+            ? CloneDraft(address: address ?? "", hostName: hostName, isLocal: isLocal, placement: placement, source: CloneDraft.Source(store: store))
+            : nil
+        self.init(
+            hostName: hostName, isLocal: isLocal, placement: placement, browse: { path, space in try await store.browseHost(path: path, space: space) },
+            add: { path, space in try await store.addProject(path: path, space: space) }, existing: { id in store.projects.first { $0.id == id } },
+            clone: clone)
+        onAdded = { added($0, placement.space) }
+        // The clone keeps its form until it ends; the palette keeps only the draft around it.
+        let shows: @MainActor (ProjectClone) -> Bool = { [weak self] ended in
+            guard let self else { return false }
+            return isShown(self) && tab == .clone && self.clone?.shows(ended) == true
+        }
+        clone?.onCloned = { project, ended in shows(ended) ? added(project, ended.space) : clonedUnseen(project, ended.space) }
+        clone?.onFailed = { failure, ended in if !shows(ended) { failedUnseen(failure.summary) } }
     }
 }

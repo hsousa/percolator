@@ -18,6 +18,8 @@ public final class ProjectPlacement {
     public private(set) var isLocationChosen = false
     /// The host's home, to shorten paths with.
     public private(set) var home: String?
+    /// Another default location is on its way: `location` is still the last one.
+    public private(set) var isLocating = false
     public private(set) var locationError: (any Error)?
 
     @ObservationIgnored private let currentSpaces: @MainActor () -> [SidebarSpace]
@@ -77,12 +79,15 @@ public final class ProjectPlacement {
         location = path
         isLocationChosen = true
         locationError = nil
+        isLocating = false
     }
 
     private func load() async {
         loadID += 1
         let id = loadID
         locationError = nil
+        isLocating = true
+        defer { if id == loadID { isLocating = false } }
         do {
             let directory = try await defaultFolder(space)
             // A later space, or the person's own choice, came first.

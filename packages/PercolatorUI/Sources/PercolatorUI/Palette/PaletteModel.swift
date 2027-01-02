@@ -270,10 +270,10 @@ public struct PaletteFooter: Sendable {
     }
 
     /// The shown page's folder browser: it takes the arrows and the folder keys.
-    private var browser: HostBrowserModel? { addProject?.browser ?? location?.browser }
+    private var browser: HostBrowserModel? { addProject?.shownBrowser ?? location?.browser }
 
     /// The page has neither the palette's own field nor its rows.
-    public var hidesField: Bool { form != nil || newSession != nil || browser != nil }
+    public var hidesField: Bool { form != nil || newSession != nil || addProject != nil || location != nil }
 
     /// ↵ or Choose on the location picker: hands the folder over and goes back to the form; stays on a refusal.
     public func chooseLocation() {
@@ -327,7 +327,7 @@ public struct PaletteFooter: Sendable {
         case .optionTab:
             return cycleHostScope()
         case .backspaceOnEmpty:
-            return browser == nil && back()
+            return addProject == nil && location == nil && back()
         case .commandUp, .commandDown, .historyBack, .historyForward:
             return handleBrowserKey(key)
         case .escape:

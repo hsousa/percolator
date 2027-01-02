@@ -9,7 +9,7 @@ import SwiftUI
 public struct PanelHostActions: Sendable {
     public var pasteboard: MessagePasteboard
     public var show: @MainActor @Sendable (SessionID) -> Void
-    public var addProject: (@MainActor @Sendable () -> Void)?
+    public var addProject: (@MainActor @Sendable (_ clone: String?) -> Void)?
     /// `composer.insert`: the window puts it into the agent's draft (`AgentSurfaceState.insert(_:)`) and shows the agent.
     public var insert: (@MainActor @Sendable (PanelComposerInsert, SessionID) -> Void)?
     /// Shows the tab's `PanelSettingsSheet` (#1568): `settings.open`, and iOS's ⋯ > Settings. Nil from a daemon too old for it.
@@ -20,7 +20,7 @@ public struct PanelHostActions: Sendable {
 
     public init(
         pasteboard: MessagePasteboard = .system, show: @escaping @MainActor @Sendable (SessionID) -> Void,
-        addProject: (@MainActor @Sendable () -> Void)? = nil,
+        addProject: (@MainActor @Sendable (_ clone: String?) -> Void)? = nil,
         insert: (@MainActor @Sendable (PanelComposerInsert, SessionID) -> Void)? = nil,
         configure: (@MainActor @Sendable (PanelTabKey) -> Void)? = nil,
         showOpened: (@MainActor @Sendable (Surface) -> Void)? = nil
@@ -95,7 +95,7 @@ enum PanelPickText {
     static func message(_ pick: PanelProjectPick, canAdd: Bool) -> String? {
         guard pick.projects.isEmpty else { return nil }
         return canAdd
-            ? String(localized: "Add it as a project, then click again, or pick a project to use.", bundle: #bundle)
+            ? String(localized: "Clone it or add it as a project, then click again, or pick a project to use.", bundle: #bundle)
             : String(localized: "Pick a project to use.", bundle: #bundle)
     }
 }

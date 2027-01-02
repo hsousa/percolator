@@ -26,6 +26,8 @@ import Testing
         case .projectAdd: "project.add"
         case .hostBrowse: "host.browse"
         case .hostCheckDestination: "host.checkDestination"
+        case .projectClone: "project.clone"
+        case .projectCancelClone: "project.cancelClone"
         case .projectTrust: "project.trust"
         case .projectSetTrust: "project.setTrust"
         case .projectTrustFile: "project.trustFile"
@@ -311,6 +313,7 @@ import Testing
         case .hostDirectory: "hostDirectory"
         case .hostDestination: "hostDestination"
         case .projectSetupTest: "projectSetupTest"
+        case .projectClone: "projectClone"
         case .linkPreview: "linkPreview"
         case .browserTab: "browserTab"
         case .browserNotes: "browserNotes"
@@ -419,6 +422,7 @@ import Testing
         case .daemonDrain: "daemon.drain"
         case .hostAccessUpdated: "host.access"
         case .vmImageUpdated: "vmImage.updated"
+        case .projectClones: "project.clones"
         case .hostSettingsUpdated: "host.settings"
         case .browserTabState: "browser.tabState"
         case .browserNotes: "browser.notes"
@@ -583,6 +587,7 @@ import Testing
             .projectAdd(ProjectAddParams(path: "/")),
             .hostBrowse(HostBrowseParams(path: "/")),
             .hostCheckDestination(HostDestinationParams(parent: "/", name: "x")),
+            .projectClone(ProjectCloneParams(url: "o/r", parent: "/")), .projectCancelClone(ProjectCloneTarget(id: "c")),
             .projectTrust(ProjectTrustTarget(projectID: project.id)),
             .projectSetTrust(SetTrustParams(projectID: project.id, hash: nil)),
             .projectTrustFile(TrustFileParams(projectID: project.id, file: ".mcp.json")),
@@ -848,6 +853,7 @@ import Testing
             .hostDirectory(HostDirectory(path: "/", home: "/", parent: nil, entries: [], places: [], projectFolders: [])),
             .hostDestination(HostDestination(path: "/x", parent: "/", home: "/", state: .newFolder)),
             .projectSetupTest(ProjectSetupTest(passed: true)),
+            .projectClone(ProjectClone(id: "c", url: "u", path: "/x")),
             .linkPreview(LinkPreview(url: "https://example.com", kind: .generic, title: "t", fetchedAt: Date(timeIntervalSince1970: 0))),
             .browserTab(browserTab),
             .browserNotes(BrowserNotes(sessionID: session.id, tabID: browserTab, notes: [])),
@@ -937,7 +943,7 @@ import Testing
             .pairingRequested(PairingInfo(id: "p", code: "123456", deviceName: "iPhone", expiresAt: Date(timeIntervalSince1970: 0))),
             .pairingResult(PairingResult(id: "p", outcome: .approved)), .devicesUpdated([]),
             .invitationResult(InvitationResult(id: "i", outcome: .paired)), .remoteStatusUpdated(RemoteStatus(enabled: false, listening: [], connections: 0)),
-            .hostAccessUpdated(HostAccess(fullDiskAccess: true)), .vmImageUpdated(VMImageState()), .daemonStopping(DaemonStopping(restart: false)),
+            .hostAccessUpdated(HostAccess(fullDiskAccess: true)), .vmImageUpdated(VMImageState()), .projectClones(ProjectClones(clones: [])), .daemonStopping(DaemonStopping(restart: false)),
             .daemonDrain(DaemonDrainEvent(drain: DaemonDrain(action: .quit, blockers: []))),
             .hostSettingsUpdated(HostSettingsWireTests.sample),
             .browserTabState(BrowserTabState(sessionID: session.id, tab: BrowserTab(id: browserTab, url: ""))),
@@ -1287,6 +1293,7 @@ import Testing
         272: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         273: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         274: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        275: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1587,6 +1594,7 @@ extension WireSurfaceTests {
         272: [64, 96, 96],
         273: [64, 96, 96],
         274: [64, 96, 96],
+        275: [64, 96, 96],
     ]
 }
 

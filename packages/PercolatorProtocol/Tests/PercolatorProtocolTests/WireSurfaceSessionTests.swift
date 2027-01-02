@@ -2488,5 +2488,5 @@ extension WireSurfaceTests {
             "SetAccountParams": ["accountID", "agentID", "restart", "sessionID"],
         ],
     ].merging(Dictionary(uniqueKeysWithValues: (228...244).map { ($0, promptFirstFields228) })) { $1 }
-        .merging(Dictionary(uniqueKeysWithValues: (245...274).map { ($0, promptFirstFields245) })) { $1 }
+        .merging(Dictionary(uniqueKeysWithValues: (245...275).map { ($0, promptFirstFields245) })) { $1 }
 }

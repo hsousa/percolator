@@ -629,7 +629,7 @@ private struct SceneSideEffects: View {
             // Add Project (#916): the same palette, on the step.
             .onChange(of: scene.addProjectRequest) { _, request in
                 guard request != nil, let request = scene.takeAddProjectRequest() else { return }
-                PaletteLauncher.openAddProject(group: request.group, app: app, scene: scene, window: nil)
+                PaletteLauncher.openAddProject(group: request.group, clone: request.clone, app: app, scene: scene, window: nil)
             }
             .onChange(of: app.detachedAddHostOpen) { consumePendingInvitation() }
             .background { ViewedReporter(app: app, scene: scene, host: host, viewed: viewed) }
@@ -735,8 +735,8 @@ private struct SceneSideEffects: View {
 
     /// A remote link (#1411): the active window with no sheet up resolves it once the hosts settled, on its palette.
     private func consumePendingRemote() {
-        guard appearsActive, !scene.hasOtherPresentation, app.pendingRemote?.ready == true, let key = app.takePendingRemote() else { return }
-        PaletteLauncher.openRemote(key, app: app, scene: scene, window: nil)
+        guard appearsActive, !scene.hasOtherPresentation, app.pendingRemote?.ready == true, let remote = app.takePendingRemote() else { return }
+        PaletteLauncher.openRemote(remote, app: app, scene: scene, window: nil)
     }
 
     /// A session or issue link (#1709): the active window with no sheet up, once the link's host is known.

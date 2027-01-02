@@ -9,9 +9,13 @@ public struct AddProjectView: View {
     let draft: AddProjectDraft
     /// Opens the host's privacy pane (This Mac only: nil elsewhere), offered when a folder can't be read.
     let openPrivacySettings: (@MainActor () -> Void)?
+    /// Pushes the location picker over the step (`LocationPickerPage`), which Back returns to as it was.
+    let pushPage: @MainActor (PalettePage) -> Void
+    @Environment(\.paletteGeometry) private var geometry
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init(draft: AddProjectDraft, openPrivacySettings: (@MainActor () -> Void)? = nil) {
+    public init(draft: AddProjectDraft, openPrivacySettings: (@MainActor () -> Void)? = nil, pushPage: @escaping @MainActor (PalettePage) -> Void) {
+        self.pushPage = pushPage
         self.draft = draft
         self.openPrivacySettings = openPrivacySettings
     }
@@ -19,6 +23,24 @@ public struct AddProjectView: View {
     private var browser: HostBrowserModel { draft.browser }
 
     public var body: some View {
+        VStack(spacing: 0) {
+            // The Mac's are in the palette's header.
+            if geometry.choiceStyle == .segmented, draft.clone != nil {
+                AddProjectTabs(draft: draft)
+                    .padding(.horizontal, Spacing.l)
+                    .padding(.vertical, Spacing.s)
+            }
+            if draft.tab == .clone, let clone = draft.clone {
+                CloneView(draft: clone, chooseSpace: { space in Task { await draft.choose(space: space) } }, chooseLocation: {
+                    pushPage(LocationPickerPage.make($0))
+                })
+            } else {
+                folder
+            }
+        }
+    }
+
+    private var folder: some View {
         VStack(spacing: 0) {
             HostBrowserPane(
                 browser: browser, hostName: draft.hostName, idPrefix: "palette-add-project", openPrivacySettings: openPrivacySettings)

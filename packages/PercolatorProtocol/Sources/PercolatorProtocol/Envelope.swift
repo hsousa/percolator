@@ -9,6 +9,9 @@ public enum Request: Sendable, Equatable {
     case hostBrowse(HostBrowseParams)
     /// Person only. Added in 269 (#1725). Result: .hostDestination.
     case hostCheckDestination(HostDestinationParams)
+    /// Person only. Added in 275 (#1726). Results: .projectClone as it starts, .accepted.
+    case projectClone(ProjectCloneParams)
+    case projectCancelClone(ProjectCloneTarget)
     case projectTrust(ProjectTrustTarget)
     case projectSetTrust(SetTrustParams)
     /// One Claude project file a trust review lists, now and as approved. Result: .trustFile. Added in 115 (#744).
@@ -471,6 +474,8 @@ public enum Request: Sendable, Equatable {
         case .projectAdd: "project.add"
         case .hostBrowse: "host.browse"
         case .hostCheckDestination: "host.checkDestination"
+        case .projectClone: "project.clone"
+        case .projectCancelClone: "project.cancelClone"
         case .projectTrust: "project.trust"
         case .projectSetTrust: "project.setTrust"
         case .projectTrustFile: "project.trustFile"
@@ -736,6 +741,8 @@ public enum Request: Sendable, Equatable {
         case .projectAdd(let params): try container.encode(params, forKey: key)
         case .hostBrowse(let params): try container.encode(params, forKey: key)
         case .hostCheckDestination(let params): try container.encode(params, forKey: key)
+        case .projectClone(let params): try container.encode(params, forKey: key)
+        case .projectCancelClone(let target): try container.encode(target, forKey: key)
         case .projectTrust(let params): try container.encode(params, forKey: key)
         case .projectSetTrust(let params): try container.encode(params, forKey: key)
         case .projectTrustFile(let params): try container.encode(params, forKey: key)
@@ -972,6 +979,8 @@ public enum Request: Sendable, Equatable {
         case "project.add": .projectAdd(try container.decode(ProjectAddParams.self, forKey: key))
         case "host.browse": .hostBrowse(try container.decodeIfPresent(HostBrowseParams.self, forKey: key) ?? HostBrowseParams())
         case "host.checkDestination": .hostCheckDestination(try container.decode(HostDestinationParams.self, forKey: key))
+        case "project.clone": .projectClone(try container.decode(ProjectCloneParams.self, forKey: key))
+        case "project.cancelClone": .projectCancelClone(try container.decode(ProjectCloneTarget.self, forKey: key))
         case "project.trust": .projectTrust(try container.decode(ProjectTrustTarget.self, forKey: key))
         case "project.setTrust": .projectSetTrust(try container.decode(SetTrustParams.self, forKey: key))
         case "project.trustFile": .projectTrustFile(try container.decode(TrustFileParams.self, forKey: key))
@@ -1281,6 +1290,8 @@ public enum Response: Sendable, Equatable {
     /// host.checkDestination's answer. Added in 269 (#1725).
     case hostDestination(HostDestination)
     case projectSetupTest(ProjectSetupTest)
+    /// project.clone's answer. Added in 275 (#1726).
+    case projectClone(ProjectClone)
     /// `link.preview`'s answer. Added in 43 (#228).
     case linkPreview(LinkPreview)
     /// `browser.open`'s answer: the tab opened or reused. Added in 46 (#255).
@@ -1449,6 +1460,7 @@ public enum Response: Sendable, Equatable {
         case .hostDirectory(let value): try put("hostDirectory", value)
         case .hostDestination(let value): try put("hostDestination", value)
         case .projectSetupTest(let value): try put("projectSetupTest", value)
+        case .projectClone(let value): try put("projectClone", value)
         case .linkPreview(let value): try put("linkPreview", value)
         case .browserTab(let value): try put("browserTab", value)
         case .browserNotes(let value): try put("browserNotes", value)
@@ -1561,6 +1573,7 @@ public enum Response: Sendable, Equatable {
         case "hostDirectory": .hostDirectory(try container.decode(HostDirectory.self, forKey: key))
         case "hostDestination": .hostDestination(try container.decode(HostDestination.self, forKey: key))
         case "projectSetupTest": .projectSetupTest(try container.decode(ProjectSetupTest.self, forKey: key))
+        case "projectClone": .projectClone(try container.decode(ProjectClone.self, forKey: key))
         case "linkPreview": .linkPreview(try container.decode(LinkPreview.self, forKey: key))
         case "browserTab": .browserTab(try container.decode(BrowserTabID.self, forKey: key))
         case "browserNotes": .browserNotes(try container.decode(BrowserNotes.self, forKey: key))
@@ -1693,6 +1706,8 @@ public enum Event: Sendable, Equatable {
     case hostAccessUpdated(HostAccess)
     /// The VM images or their setup changed (#1045). Full replacement. Added in 150.
     case vmImageUpdated(VMImageState)
+    /// A clone started, moved on or ended (#1726). Full replacement. Added in 275.
+    case projectClones(ProjectClones)
     /// The host's settings (`Snapshot.hostSettings`), pushed whenever they change (a `host.setSetting`, or a re-resolve on a non-tool hello). Carries
     /// state: the whole new value, which a client applies to its `Snapshot.hostSettings`. Added in 65 (#212).
     case hostSettingsUpdated(HostSettings)
@@ -1768,6 +1783,7 @@ public enum Event: Sendable, Equatable {
         case .daemonDrain: "daemon.drain"
         case .hostAccessUpdated: "host.access"
         case .vmImageUpdated: "vmImage.updated"
+        case .projectClones: "project.clones"
         case .hostSettingsUpdated: "host.settings"
         case .browserTabState: "browser.tabState"
         case .browserNotes: "browser.notes"
@@ -1819,6 +1835,7 @@ public enum Event: Sendable, Equatable {
         case .daemonDrain(let event): try container.encode(event, forKey: key)
         case .hostAccessUpdated(let access): try container.encode(access, forKey: key)
         case .vmImageUpdated(let state): try container.encode(state, forKey: key)
+        case .projectClones(let clones): try container.encode(clones, forKey: key)
         case .hostSettingsUpdated(let settings): try container.encode(settings, forKey: key)
         case .browserTabState(let state): try container.encode(state, forKey: key)
         case .browserNotes(let notes): try container.encode(notes, forKey: key)
@@ -1868,6 +1885,7 @@ public enum Event: Sendable, Equatable {
         case "daemon.drain": .daemonDrain(try container.decode(DaemonDrainEvent.self, forKey: key))
         case "host.access": .hostAccessUpdated(try container.decode(HostAccess.self, forKey: key))
         case "vmImage.updated": .vmImageUpdated(try container.decode(VMImageState.self, forKey: key))
+        case "project.clones": .projectClones(try container.decode(ProjectClones.self, forKey: key))
         case "host.settings": .hostSettingsUpdated(try container.decode(HostSettings.self, forKey: key))
         case "browser.tabState": .browserTabState(try container.decode(BrowserTabState.self, forKey: key))
         case "browser.notes": .browserNotes(try container.decode(BrowserNotes.self, forKey: key))

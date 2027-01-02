@@ -160,6 +160,17 @@ final class FakePowerAssertion: PowerAssertion {
         await off.keepAwake.stop()
     }
 
+    /// #1726: nobody may be at the Mac a phone clones on.
+    @Test func aRunningCloneHoldsUntilItEnds() async {
+        let rig = await Rig([Self.session("a")])
+        await rig.keepAwake.setCloning(true)
+        #expect(rig.assertion.held)
+        await rig.keepAwake.setCloning(false)
+        await rig.passGrace()
+        #expect(await waitFor { !rig.assertion.held })
+        await rig.keepAwake.stop()
+    }
+
     @Test func manySessionsShareOneHeldUntilTheLastStops() async {
         let rig = await Rig([Self.running("a"), Self.running("b")])
         #expect(rig.assertion.holds == 1)

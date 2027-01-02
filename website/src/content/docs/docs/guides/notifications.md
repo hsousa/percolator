@@ -100,7 +100,7 @@ If no Mac is connected to the host, you count as away.
 
 ## Keep the Mac awake
 
-A sleeping Mac can't run agents or send pushes. **Stay awake while agents work** stops the host from sleeping while an agent runs a turn, a background task or a build, and for a minute after. An agent waiting for you doesn't count. The display still sleeps, and closing a laptop's lid still puts the Mac to sleep.
+A sleeping Mac can't run agents or send pushes. **Stay awake while agents work** stops the host from sleeping while an agent runs a turn, a background task or a build, or while it clones a repository, and for a minute after. An agent waiting for you doesn't count. The display still sleeps, and closing a laptop's lid still puts the Mac to sleep.
 
 It is on by default. Find it under **Settings**, **Host**, **Agents**, **Sleep**. The iPhone shows the same switch on the host's page. In the config file it is `host.keepAwake`.
 

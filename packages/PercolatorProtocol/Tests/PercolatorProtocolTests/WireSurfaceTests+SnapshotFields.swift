@@ -2383,6 +2383,16 @@ extension WireSurfaceTests {
                 "providers", "sessions", "sidebar", "slashCommandDetails", "slashCommandUsage", "slashCommands", "usage", "vmImage",
             ],
         ],
+        275: [
+            "Project": [
+                "createdAt", "defaultAccountID", "defaultProvider", "detected", "id", "isGitRepository", "name", "path", "remotes", "settings", "setup", "slashCommands",
+                "trustedConfigHash", "uiTestsScreen", "userSettings", "workspaceSessionID", "xcode",
+            ],
+            "Snapshot": [
+                "accounts", "databaseProblem", "defaultAccountID", "defaultAccountIDs", "drain", "fullDiskAccess", "hostSettings", "lowSpaceVolumes", "mergeQueues", "modelCatalogs", "projectClones", "projects",
+                "providers", "sessions", "sidebar", "slashCommandDetails", "slashCommandUsage", "slashCommands", "usage", "vmImage",
+            ],
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedProjectAndSnapshotFields() throws {
@@ -2403,7 +2413,8 @@ extension WireSurfaceTests {
             drain: DaemonDrain(action: .quit, blockers: []),
             slashCommandUsage: [.claude: ["compact": SlashCommandUse(score: 1, at: Date(timeIntervalSince1970: 0))]],
             lowSpaceVolumes: [DiskLowVolume(volumePath: "/", freeBytes: 1, thresholdBytes: 2)], vmImage: VMImageState(),
-            databaseProblem: DatabaseProblem(reason: .openFailed, detail: "d"), mergeQueues: [MergeQueueWireTests.queue]
+            databaseProblem: DatabaseProblem(reason: .openFailed, detail: "d"), mergeQueues: [MergeQueueWireTests.queue],
+            projectClones: [ProjectClone(id: "c", url: "u", path: "/p")]
         )
         let current = try ["Project": keys(project), "Snapshot": keys(snapshot)]
         #expect(Self.projectAndSnapshotFields[ProtocolVersion.current] == current)

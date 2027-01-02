@@ -130,10 +130,10 @@ struct PanelDialogs: ViewModifier {
 
     private var live: Bool { runner.detailSheetShown == inDetailSheet }
 
-    private var addProject: (@MainActor @Sendable () -> Void)? {
+    private var addProject: (@MainActor @Sendable (String?) -> Void)? {
         guard let add = hostActions?.addProject else { return nil }
         let runner = runner
-        return { runner.outsideDetailSheet { add() } }
+        return { clone in runner.outsideDetailSheet { add(clone) } }
     }
 
     func body(content: Content) -> some View {
@@ -291,7 +291,8 @@ struct PanelProblemView: View {
 struct PanelProjectPickDialog: ViewModifier {
     let model: PanelTabModel
     let live: Bool
-    let addProject: (@MainActor @Sendable () -> Void)?
+    /// Opens Add Project on the panel's host, on Clone filled in with an address (#1726).
+    let addProject: (@MainActor @Sendable (_ clone: String?) -> Void)?
 
     func body(content: Content) -> some View {
         content.confirmationDialog(
@@ -304,9 +305,15 @@ struct PanelProjectPickDialog: ViewModifier {
                 Button(project.name) { model.pick(pick, project: project.id) }
             }
             if pick.projects.isEmpty, let addProject {
+                if let remote = RemoteRequest(parsing: pick.remote) {
+                    Button(String(localized: "Clone…", bundle: #bundle)) {
+                        model.cancelPick()
+                        addProject(remote.address)
+                    }
+                }
                 Button(String(localized: "Add Project…", bundle: #bundle)) {
                     model.cancelPick()
-                    addProject()
+                    addProject(nil)
                 }
             }
             Button(String(localized: "Cancel", bundle: #bundle), role: .cancel) { model.cancelPick() }

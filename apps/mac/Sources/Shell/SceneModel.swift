@@ -221,10 +221,11 @@ final class SceneModel {
     }
 
     /// "Add Project…" was picked (the sidebar's `+`, a group header's menu): the window opens its palette on the Add
-    /// Project step (`RootView`), then clears it (#916). `group`: the group the added project joins.
+    /// Project step (`RootView`), then clears it (#916). `group`: the group the added
+    /// project joins; `clone`: the address Clone is filled in with.
     private(set) var addProjectRequest: AddProjectRequest?
 
-    func requestAddProject(group: GroupID? = nil) { addProjectRequest = AddProjectRequest(group: group) }
+    func requestAddProject(group: GroupID? = nil, clone: String? = nil) { addProjectRequest = AddProjectRequest(group: group, clone: clone) }
 
     func takeAddProjectRequest() -> AddProjectRequest? {
         defer { addProjectRequest = nil }

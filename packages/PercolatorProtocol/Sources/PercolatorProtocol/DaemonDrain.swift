@@ -24,14 +24,18 @@ public struct DaemonDrain: Codable, Hashable, Sendable {
     /// Whether new prompts queue until the restart (true) or keep running, the daemon stopping the first time nothing is
     /// busy (false). Missing means true: an older daemon's drain holds. Added in 172 (#1248); read `holds`.
     public var holdsNewWork: Bool?
+    /// How many of `blockerCount` are running clones, which no session has (so never in `blockers`); nil = none, or an
+    /// older daemon's. Added in 275 (#1726).
+    public var clones: Int?
 
     /// The first protocol whose daemons can drain without holding new work (`DaemonShutdownParams.holdNewWork`).
     public static let firstNonHoldingProtocol = 172
 
-    public init(action: Action, blockers: [DrainBlocker], blockerCount: Int? = nil, holdsNewWork: Bool? = nil) {
+    public init(action: Action, blockers: [DrainBlocker], blockerCount: Int? = nil, holdsNewWork: Bool? = nil, clones: Int? = nil) {
         self.action = action
         self.blockers = Array(blockers.prefix(Self.maxBlockers))
-        self.blockerCount = max(blockerCount ?? blockers.count, self.blockers.count)
+        self.clones = clones.flatMap { $0 > 0 ? $0 : nil }
+        self.blockerCount = max(blockerCount ?? blockers.count + (self.clones ?? 0), self.blockers.count)
         self.holdsNewWork = holdsNewWork
     }
 
@@ -40,7 +44,7 @@ public struct DaemonDrain: Codable, Hashable, Sendable {
     /// `holdsNewWork`, with a missing value read as true.
     public var holds: Bool { holdsNewWork ?? true }
 
-    private enum CodingKeys: String, CodingKey { case action, blockers, blockerCount, holdsNewWork }
+    private enum CodingKeys: String, CodingKey { case action, blockers, blockerCount, holdsNewWork, clones }
 
     /// Lossy: a malformed blocker is dropped alone, a missing or wrong-typed count reads as the blockers sent, a
     /// wrong-typed hold flag as missing.
@@ -50,7 +54,8 @@ public struct DaemonDrain: Codable, Hashable, Sendable {
         let blockers = container.decodeLossyList(DrainBlocker.self, forKey: .blockers) ?? []
         let count = (try? container.decodeIfPresent(Int.self, forKey: .blockerCount)) ?? nil
         let holds = (try? container.decodeIfPresent(Bool.self, forKey: .holdsNewWork)) ?? nil
-        self.init(action: action, blockers: blockers, blockerCount: count, holdsNewWork: holds)
+        let clones = (try? container.decodeIfPresent(Int.self, forKey: .clones)) ?? nil
+        self.init(action: action, blockers: blockers, blockerCount: count, holdsNewWork: holds, clones: clones)
     }
 }
 

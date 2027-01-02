@@ -25,7 +25,8 @@ final class FixtureHTTPServer: @unchecked Sendable {
 
     /// Every request gets `page(host)`, `host` = the request's `Host` header ("" when absent): a page reached through a
     /// forward (#259) shows the forward's port, not the one in the URL the tab shows.
-    init(page: @escaping @Sendable (_ hostHeader: String) -> String) throws {
+    /// `status`: with its headers, one per line (a server that asks to sign in).
+    init(status: String = "200 OK", page: @escaping @Sendable (_ hostHeader: String) -> String) throws {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
@@ -35,7 +36,7 @@ final class FixtureHTTPServer: @unchecked Sendable {
                 paths.withLock { $0.append(Self.target(in: data ?? Data())) }
                 served.withLock { $0 += 1 }
                 let body = Data(page(Self.hostHeader(in: data ?? Data())).utf8)
-                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+                let head = "HTTP/1.1 \(status)\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
                 connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
             }
         }

@@ -24,7 +24,8 @@ public enum DaemonDrainMessage {
     static func waitingFor(_ drain: DaemonDrain) -> String {
         let turns = drain.blockers.count { $0.kind == .turn || $0.kind == .housekeeping || $0.kind == .unknown }
         let tasks = drain.blockers.count { $0.kind == .task }
-        let cut = max(drain.blockerCount - drain.blockers.count, 0)
+        let clones = drain.clones ?? 0
+        let cut = cutCount(drain)
         var parts: [String] = []
         if turns > 0 {
             parts.append(turns == 1 ? String(localized: "1 turn", bundle: #bundle) : String(localized: "\(turns) turns", bundle: #bundle))
@@ -34,8 +35,16 @@ public enum DaemonDrainMessage {
                 ? String(localized: "1 background task", bundle: #bundle)
                 : String(localized: "\(tasks) background tasks", bundle: #bundle))
         }
+        if clones > 0 { parts.append(cloneCount(clones)) }
         if cut > 0 { parts.append(String(localized: "\(cut) more", bundle: #bundle)) }
         return parts.joined(separator: String(localized: " and ", bundle: #bundle))
+    }
+
+    /// Session blockers the daemon cut from its list: clones are counted beside them (#1726).
+    static func cutCount(_ drain: DaemonDrain) -> Int { max(drain.blockerCount - drain.blockers.count - (drain.clones ?? 0), 0) }
+
+    private static func cloneCount(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 clone", bundle: #bundle) : String(localized: "\(count) clones", bundle: #bundle)
     }
 
     /// One line per blocker, "<session>: <what>", at most `maxLines` (then "and N more"). A session this client doesn't
@@ -44,8 +53,9 @@ public enum DaemonDrainMessage {
         var lines = drain.blockers.prefix(maxLines).map { blocker in
             "\(sessionName(blocker.sessionID, in: sessions)): \(what(blocker))"
         }
-        let rest = drain.blockerCount - lines.count
+        let rest = drain.blockerCount - (drain.clones ?? 0) - lines.count
         if rest > 0 { lines.append(String(localized: "and \(rest) more", bundle: #bundle)) }
+        if let clones = drain.clones { lines.append(cloneCount(clones)) }
         return lines
     }
 

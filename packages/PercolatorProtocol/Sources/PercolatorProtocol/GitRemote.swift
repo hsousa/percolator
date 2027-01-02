@@ -63,7 +63,7 @@ public struct RemoteKey: Hashable, Sendable, CustomStringConvertible {
 
     public static let defaultHost = "github.com"
     /// Hosts whose repositories are always `owner/repo`: any later segment is a web page (`/issues/12`, `/discussions`).
-    private static let twoSegmentHosts: Set<String> = ["github.com", "bitbucket.org"]
+    static let twoSegmentHosts: Set<String> = ["github.com", "bitbucket.org"]
     private static let maxSegmentLength = 255
 
     public var description: String { "\(host)/\(path)" }

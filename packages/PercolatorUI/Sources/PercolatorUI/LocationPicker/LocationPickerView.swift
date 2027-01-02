@@ -3,8 +3,8 @@ import PercolatorProtocol
 import SwiftUI
 
 /// Chooses where a cloned or new project goes (#1725): the host's folders over the path, which can be typed, and where the
-/// project would be. Draws `LocationPickerModel`. The Mac pushes it as a palette step (`LocationPickerPage`); elsewhere it
-/// is a sheet (`LocationPickerSheet`).
+/// project would be. Draws `LocationPickerModel`. Both palettes push it as a step (`LocationPickerPage`); over
+/// anything else it is a sheet (`LocationPickerSheet`).
 public struct LocationPickerView: View {
     @Bindable var model: LocationPickerModel
     /// Opens the host's privacy pane (This Mac only), offered when a folder can't be read.
@@ -65,7 +65,7 @@ public struct LocationPickerView: View {
     }
 }
 
-/// The location picker as a sheet: iPhone and iPad, and over a chat. Choosing closes it; so does Cancel, changing nothing.
+/// The location picker as a sheet, where there is no palette (over a chat). Choosing closes it; so does Cancel, changing nothing.
 public struct LocationPickerSheet: View {
     let model: LocationPickerModel
     let openPrivacySettings: (@MainActor () -> Void)?

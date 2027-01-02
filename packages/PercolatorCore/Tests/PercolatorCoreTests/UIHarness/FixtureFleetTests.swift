@@ -724,9 +724,10 @@ import PercolatorMCPKit
         #expect(try String(contentsOf: home.appending(path: "host.json"), encoding: .utf8) == #"{"id":"ui-x"}"#)
         let environment = FixtureDaemon.environment(home: home)
         for key in ["PERCOLATOR_HOME", "HOME"] { #expect(environment[key] == home.path) }
-        for key in ["XCSLOT_HOME", "PERCOLATOR_TERMINAL_SHELL", "PERCOLATOR_FULL_DISK_ACCESS_PROBE"] {
+        for key in ["XCSLOT_HOME", "PERCOLATOR_TERMINAL_SHELL", "PERCOLATOR_FULL_DISK_ACCESS_PROBE", "PERCOLATOR_CLONE_GIT_CONFIG"] {
             #expect(environment[key]?.hasPrefix(home.path + "/") == true, "\(key)")
         }
+        #expect(try String(contentsOf: home.appending(path: "clone.gitconfig"), encoding: .utf8).contains("file://\(home.path)/repos/"))
         #expect(FileManager.default.isExecutableFile(atPath: home.appending(path: "claude-stub").path))
         // #294: the fake simulator, never this Mac's simctl or Xcode device frames.
         for key in ["PERCOLATOR_SIMCTL", "PERCOLATOR_SIM_WORKER"] {

@@ -36,4 +36,30 @@ import PercolatorProtocol
         #expect(store.session(session.id)?.layout?.main.last == .diff)
         #expect(store.projects.map(\.id) == [project.id])
     }
+
+    /// A clone goes from the client to a project in the client's list, over the wire (#1726).
+    @Test(.timeLimit(.minutes(1)))
+    func aCloneBecomesAProjectOfTheStore() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        _ = try await GitFixture.makeRepository(in: temp.url, name: "other.git")
+        let config = temp.url.appending(path: "gitconfig")
+        try "[url \"file://\(temp.url.path)/\"]\n\tinsteadOf = https://git.test/acme/\n".write(to: config, atomically: true, encoding: .utf8)
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let daemon = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment, cloneGitConfig: config)
+        try await daemon.start()
+        defer { await daemon.stop() }
+        let store = DaemonStore(connector: SocketConnector(socket: paths.socket, clientKind: .test))
+        defer { await store.stop() }
+        store.start()
+        await waitUntil { if case .connected = store.connection { true } else { false } }
+
+        let clone = try await store.cloneProject(url: "https://git.test/acme/other.git", parent: temp.url.appending(path: "Code").path)
+        var ended: ProjectClone?
+        store.followClone(clone.id) { ended = $0 }
+        await waitUntil { ended != nil }
+        #expect(ended?.phase == .finished)
+        #expect(store.projects.map(\.id) == [ended?.projectID].compactMap { $0 })
+        #expect(store.projects.count == 1)
+    }
 }

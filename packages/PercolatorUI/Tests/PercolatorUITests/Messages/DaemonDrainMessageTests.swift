@@ -59,4 +59,15 @@ import Testing
             "and 2 more",
         ])
     }
+
+    /// Clones have no session: counted beside the blockers (#1726).
+    @Test func runningClonesAreCounted() {
+        let both = DaemonDrain(action: .restart, blockers: [DrainBlocker(kind: .turn, sessionID: Self.known)], blockerCount: 5, clones: 2)
+        #expect(DaemonDrainMessage.summary(both) == "Restarting the daemon once agents are idle: waiting for 1 turn and 2 clones and 2 more.")
+        #expect(DaemonDrainMessage.lines(both, sessions: Self.sessions) == ["fix-login: working", "and 2 more", "2 clones"])
+        #expect(DaemonDrainMessage.cutCount(both) == 2)
+        let one = DaemonDrain(action: .quit, blockers: [], blockerCount: 1, clones: 1)
+        #expect(DaemonDrainMessage.summary(one) == "Quitting the daemon once agents are idle: waiting for 1 clone.")
+        #expect(DaemonDrainMessage.lines(one, sessions: [:]) == ["1 clone"])
+    }
 }

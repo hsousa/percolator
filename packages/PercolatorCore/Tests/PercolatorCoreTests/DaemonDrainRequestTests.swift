@@ -140,6 +140,20 @@ import Testing
         #expect(sawDrain)
     }
 
+    /// #1726: a running clone holds a restart up; a failed one that waits to be dismissed doesn't.
+    @Test func aRunningCloneBlocksTheDrain() async throws {
+        let r = try await rig(busy: false)
+        defer { r.f.temp.remove() }
+        let clone = ProjectClone(id: "c", url: "u", path: "/p")
+        await r.f.store.setProjectClones([clone, ProjectClone(id: "d", url: "u", path: "/q", phase: .failed)])
+        #expect(await r.handler.handle(.daemonShutdown(DaemonShutdownParams(restart: true, whenIdle: true))) == .accepted)
+        #expect(await r.f.store.drain?.clones == 1)
+        #expect(r.asked.withLock { $0 }.isEmpty)
+        await r.f.store.setProjectClones([])
+        #expect(await r.handler.handle(.daemonShutdown(DaemonShutdownParams(restart: true, whenIdle: true))) == .accepted)
+        #expect(r.asked.withLock { $0 } == [true])
+    }
+
     @Test func withoutAHandlerAWhenIdleRequestIsRefused() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

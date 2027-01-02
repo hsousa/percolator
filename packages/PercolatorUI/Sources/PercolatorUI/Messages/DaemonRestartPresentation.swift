@@ -102,7 +102,7 @@ public struct DaemonRestartPresentation: Equatable, Sendable {
             return
         }
         summary = DaemonDrainMessage.summary(drain)
-        moreCount = max(drain.blockerCount - drain.blockers.count, 0)
+        moreCount = DaemonDrainMessage.cutCount(drain)
         if drain.isIdle {
             showsSpinner = true
             rows = []

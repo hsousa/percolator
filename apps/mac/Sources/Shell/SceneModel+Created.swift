@@ -62,6 +62,11 @@ extension SceneModel {
     /// daemon clamps the index). A group removed meanwhile just shows the project.
     func projectAdded(_ project: Project, into group: GroupID?, store: DaemonStore) {
         show(project: project, layout: store.sidebar, projects: store.projects)
+        join(project, to: group, store: store)
+    }
+
+    /// The group half of `projectAdded`, alone for a clone that ended after its palette closed (#1726).
+    func join(_ project: Project, to group: GroupID?, store: DaemonStore) {
         guard let group else { return }
         let ops = MoveToGroupMenu.opsAdding(project.id, to: group, in: store.sidebar)
         guard !ops.isEmpty else { return }

@@ -133,6 +133,9 @@ public struct Snapshot: Codable, Hashable, Sendable {
     /// The projects' merge queues (`mergeQueue.updated`); empty when none was used or from a daemon that predates it,
     /// omitted when empty, a bad entry drops itself only. Added in 235 (#1591).
     public var mergeQueues: [ProjectMergeQueue]
+    /// The host's clones (`project.clones`); empty from a daemon that predates it, omitted when empty, a bad entry drops
+    /// itself only. Live state, never persisted. Added in 275 (#1726).
+    public var projectClones: [ProjectClone]
 
     public init(
         projects: [Project], sessions: [Session], accounts: [Account] = [], usage: [AccountID: AccountUsage] = [:],
@@ -141,7 +144,8 @@ public struct Snapshot: Codable, Hashable, Sendable {
         slashCommands: [ProviderID: [String]] = [:], fullDiskAccess: Bool? = nil,
         slashCommandDetails: [ProviderID: [SlashCommandDetail]] = [:], hostSettings: HostSettings? = nil, drain: DaemonDrain? = nil,
         slashCommandUsage: [ProviderID: [String: SlashCommandUse]] = [:], lowSpaceVolumes: [DiskLowVolume] = [],
-        vmImage: VMImageState? = nil, databaseProblem: DatabaseProblem? = nil, mergeQueues: [ProjectMergeQueue] = []
+        vmImage: VMImageState? = nil, databaseProblem: DatabaseProblem? = nil, mergeQueues: [ProjectMergeQueue] = [],
+        projectClones: [ProjectClone] = []
     ) {
         self.projects = projects
         self.sessions = sessions
@@ -162,11 +166,12 @@ public struct Snapshot: Codable, Hashable, Sendable {
         self.vmImage = vmImage
         self.databaseProblem = databaseProblem
         self.mergeQueues = mergeQueues
+        self.projectClones = projectClones
     }
 
     private enum CodingKeys: String, CodingKey {
         case projects, sessions, accounts, usage, providers, modelCatalogs, sidebar, defaultAccountID, defaultAccountIDs, slashCommands, slashCommandDetails, fullDiskAccess,
-            hostSettings, drain, slashCommandUsage, lowSpaceVolumes, vmImage, databaseProblem, mergeQueues
+            hostSettings, drain, slashCommandUsage, lowSpaceVolumes, vmImage, databaseProblem, mergeQueues, projectClones
     }
 
     /// Tolerant: a daemon that predates accounts sends none.
@@ -191,6 +196,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         vmImage = (try? container.decodeIfPresent(VMImageState.self, forKey: .vmImage)) ?? nil
         databaseProblem = (try? container.decodeIfPresent(DatabaseProblem.self, forKey: .databaseProblem)) ?? nil
         mergeQueues = container.decodeLossyList(ProjectMergeQueue.self, forKey: .mergeQueues) ?? []
+        projectClones = container.decodeLossyList(ProjectClone.self, forKey: .projectClones) ?? []
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -214,6 +220,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         try container.encodeIfPresent(vmImage, forKey: .vmImage)
         try container.encodeIfPresent(databaseProblem, forKey: .databaseProblem)
         if !mergeQueues.isEmpty { try container.encode(mergeQueues, forKey: .mergeQueues) }
+        if !projectClones.isEmpty { try container.encode(projectClones, forKey: .projectClones) }
     }
 }
 

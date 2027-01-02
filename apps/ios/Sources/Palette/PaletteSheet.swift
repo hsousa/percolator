@@ -279,7 +279,7 @@ struct PaletteBody: View {
         } else if let draft = model.newSession {
             NewSessionView(model: model, draft: draft)
         } else if let draft = model.addProject {
-            AddProjectView(draft: draft)
+            AddProjectView(draft: draft) { model.pushPage($0) }
         } else if let picker = model.location {
             LocationPickerView(model: picker) { model.chooseLocation() }
         } else {

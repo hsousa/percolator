@@ -328,21 +328,15 @@ import UIKit
     /// a group header's menu (#509) it joins that group (opened). Nil while the host isn't connected (nothing to browse).
     func addProject(on host: HostRef) -> PalettePage? { addProject(on: host, group: nil) }
 
-    func addProject(on host: HostRef, group: GroupID?) -> PalettePage? {
+    /// `clone`: the address Clone is filled in with (#1726).
+    func addProject(on host: HostRef, group: GroupID?, clone: String? = nil) -> PalettePage? {
         guard let connection = shell.connection(host), case .connected = connection.store.connection else { return nil }
         shell.showHost(host)
         let store = connection.store, shell = shell
         // The group's space, else the one the scene shows (#1582), until the person picks another (#1725).
         let placement = ProjectPlacement(store: store) { shell.scene.spaceForNewProject(in: group, layout: store.sidebar) }
-        let draft = AddProjectDraft(
-            hostName: connection.name, isLocal: false, placement: placement,
-            browse: { path, space in try await store.browseHost(path: path, space: space) },
-            add: { path, space in try await store.addProject(path: path, space: space) },
-            existing: { id in store.projects.first { $0.id == id } })
-        draft.onAdded = { project in
-            if shell.shownHost?.ref == host { shell.scene.selectedProject = project.id }
-            shell.closePalette()
-            guard let group = ClientSceneState.groupForNewProject(group, space: placement.space, layout: store.sidebar) else { return }
+        let join: @MainActor (Project, SpaceID?) -> Void = { project, space in
+            guard let group = ClientSceneState.groupForNewProject(group, space: space, layout: store.sidebar) else { return }
             let ops = MoveToGroupMenu.opsAdding(project.id, to: group, in: store.sidebar)
             guard !ops.isEmpty else { return }
             if shell.shownHost?.ref == host { shell.scene.setGroup(group, collapsed: false) }
@@ -350,6 +344,16 @@ import UIKit
                 do { _ = try await store.applySidebar(ops) } catch { shell.showError(ErrorMessage.text(for: error)) }
             }
         }
+        let draft = AddProjectDraft(
+            store: store, hostName: connection.name, isLocal: false, placement: placement, address: clone,
+            isShown: { shell.currentPalette()?.addProject === $0 },
+            added: { project, space in
+                if shell.shownHost?.ref == host { shell.scene.selectedProject = project.id }
+                shell.closePalette()
+                join(project, space)
+            },
+            // The person went on: what they look at stays.
+            clonedUnseen: join, failedUnseen: { shell.showError($0) })
         return AddProjectPage.make(draft)
     }
 

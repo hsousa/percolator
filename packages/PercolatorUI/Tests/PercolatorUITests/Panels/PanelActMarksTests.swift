@@ -79,7 +79,7 @@ import Testing
         #expect(PanelPickText.message(several, canAdd: true) == nil)
         let none = PanelProjectPick(token: "t", remote: "not a remote", projects: [], key: nil)
         #expect(PanelPickText.title(none) == "No project holds not a remote")
-        #expect(PanelPickText.message(none, canAdd: true)?.contains("Add it as a project") == true)
+        #expect(PanelPickText.message(none, canAdd: true)?.hasPrefix("Clone it or add it as a project") == true)
         #expect(PanelPickText.message(none, canAdd: false) == "Pick a project to use.")
     }
 

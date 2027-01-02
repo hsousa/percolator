@@ -88,6 +88,12 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     public private(set) var fullDiskAccess: Bool?
     /// The host's UI-test VM images (#1045): from Welcome and `vmImage.updated`; nil until the daemon knows something.
     public private(set) var vmImage: VMImageState?
+    /// The host's clones into projects (#1726), oldest first: from Welcome and `project.clones`.
+    public internal(set) var projectClones: [ProjectClone] = [] {
+        didSet { if oldValue != projectClones { tellCloneFollowers() } }
+    }
+    /// `followClone`'s callers.
+    @ObservationIgnored var cloneFollowers: [String: [@MainActor (ProjectClone?) -> Void]] = [:]
     /// Each project's merge queue (#1591): from Welcome and `mergeQueue.updated`; none for a project that never used one.
     public internal(set) var mergeQueues: [ProjectID: ProjectMergeQueue] = [:] {
         didSet { if oldValue != mergeQueues { refreshLandings() } }
@@ -765,6 +771,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         providers = welcome.snapshot.providers
         fullDiskAccess = welcome.snapshot.fullDiskAccess
         vmImage = welcome.snapshot.vmImage
+        adoptClones(welcome)
         mergeQueues = Dictionary(welcome.snapshot.mergeQueues.map { ($0.projectID, $0) }) { _, last in last }
         databaseProblem = welcome.snapshot.databaseProblem
         isUnverified = welcome.unverified == true
@@ -819,6 +826,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         case .sessionRemoved(let removed): applySessions([removed.sessionID: Session?.none])
         case .agentContext(let update): applyAgentContext(update)
         case .vmImageUpdated(let state): vmImage = state
+        case .projectClones(let clones): projectClones = clones.clones
         case .mergeQueueUpdated(let queue): noteMergeQueue(queue)
         case .usageUpdated(let usage): self.usage = usage
         case .modelCatalogUpdated(let provider, let models): modelCatalogs[provider] = models

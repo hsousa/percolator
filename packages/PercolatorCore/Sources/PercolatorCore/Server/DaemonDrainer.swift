@@ -151,8 +151,9 @@ actor DaemonDrainer {
         // A release (non-holding retarget, or a final check that found work) sends held queues on in the background.
         await manager.heldQueuesResumed()
         let blockers = await manager.drainBlockers()
+        let clones = await store.projectClones.count(where: \.isRunning)
         guard let action, !ended else { return nil }
-        return DaemonDrain(action: action, blockers: blockers, holdsNewWork: holds)
+        return DaemonDrain(action: action, blockers: blockers, holdsNewWork: holds, clones: clones)
     }
 
     /// Publishes `drain` unless a cancel or a take over came meanwhile (false).

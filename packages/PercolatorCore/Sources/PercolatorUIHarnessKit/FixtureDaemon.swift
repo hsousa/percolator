@@ -94,6 +94,8 @@ actor FixtureDaemon {
         try Data(#"{"id":"\#(hostID)"}"#.utf8).write(to: home.appending(path: "host.json"))
         // Readable = Full Disk Access granted, so the Mac's real TCC state never reaches a test.
         try Data().write(to: home.appending(path: "fda-probe"))
+        // #1726: `https://git.test/acme/<name>` clones a fixture repo (`FixtureSpec.folders`), never anything over a network.
+        try Data("[url \"file://\(home.path)/repos/\"]\n\tinsteadOf = https://git.test/acme/\n".utf8).write(to: home.appending(path: "clone.gitconfig"))
         _ = try FixtureSimulator.link(into: home, shared: FixtureSimulator.writeShared(into: simulatorBin))
         FileManager.default.createFile(atPath: home.appending(path: "daemon.log").path, contents: nil)
     }
@@ -136,6 +138,7 @@ actor FixtureDaemon {
             "PERCOLATOR_SYSTEM_STATUS": "0",
             "PERCOLATOR_GIT_STATUS": "0",
             "PERCOLATOR_FULL_DISK_ACCESS_PROBE": home.appending(path: "fda-probe").path,
+            "PERCOLATOR_CLONE_GIT_CONFIG": home.appending(path: "clone.gitconfig").path,
             "XCSLOT_HOME": home.appending(path: "xcslot", directoryHint: .isDirectory).path,
             "PERCOLATOR_SLOTS_PID_LIVENESS": "1",
             // The remote listener binds port 0 whatever port is configured (#780).

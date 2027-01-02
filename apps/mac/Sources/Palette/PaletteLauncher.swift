@@ -90,36 +90,37 @@ import SwiftUI
     }
 
     /// Opens `window`'s palette on Add Project (#916) for the shown host; nothing opens without a connected host.
-    static func openAddProject(group: GroupID?, app: AppModel, scene: SceneModel, window: NSWindow?) {
-        guard let window = paletteParent(window), let page = addProjectPage(group: group, host: app.shownScope(for: scene.selectedHost), scene: scene, window: window)
+    static func openAddProject(group: GroupID?, clone: String? = nil, app: AppModel, scene: SceneModel, window: NSWindow?) {
+        guard let window = paletteParent(window), let page = addProjectPage(group: group, clone: clone, host: app.shownScope(for: scene.selectedHost), scene: scene, window: window)
         else { return }
         open(page, app: app, scene: scene, window: window)
     }
 
     /// Add Project's step on `host` (#916), opened on its own or pushed in a palette already up: what it adds (or shows)
     /// is selected in `scene`, joins `group` when the step came from one, and closes the palette over `window`. Nil
-    /// while the host isn't connected (nothing to browse).
-    static func addProjectPage(group: GroupID?, host: HostScope, scene: SceneModel, window: NSWindow?) -> PalettePage? {
+    /// while the host isn't connected (nothing to browse). `clone`: the address Clone is filled in with (#1726).
+    static func addProjectPage(group: GroupID?, clone: String? = nil, host: HostScope, scene: SceneModel, window: NSWindow?) -> PalettePage? {
         let store = host.store
         guard case .connected = store.connection else { return nil }
         // The group's space, else the one the window shows, until the person picks another (#1725).
         let placement = ProjectPlacement(store: store) { [weak scene] in scene?.spaceForNewProject(in: group, store: store) }
+        let joined: @MainActor (SpaceID?) -> GroupID? = { ClientSceneState.groupForNewProject(group, space: $0, layout: store.sidebar) }
         let draft = AddProjectDraft(
-            hostName: host.connection.name, isLocal: host.ref == .local, placement: placement,
-            browse: { path, space in try await store.browseHost(path: path, space: space) },
-            add: { path, space in try await store.addProject(path: path, space: space) },
-            existing: { id in store.projects.first { $0.id == id } })
-        draft.onAdded = { [weak scene, weak window] project in
-            let group = ClientSceneState.groupForNewProject(group, space: placement.space, layout: store.sidebar)
-            scene?.projectAdded(project, into: group, store: store)
-            if let window, let model = PalettePresenter.shared.model(over: window) { model.close() }
-        }
+            store: store, hostName: host.connection.name, isLocal: host.ref == .local, placement: placement, address: clone,
+            isShown: { [weak window] draft in window.flatMap { PalettePresenter.shared.model(over: $0) }?.addProject === draft },
+            added: { [weak scene, weak window] project, space in
+                scene?.projectAdded(project, into: joined(space), store: store)
+                if let window, let model = PalettePresenter.shared.model(over: window) { model.close() }
+            },
+            // The person went on: what they look at stays.
+            clonedUnseen: { [weak scene] project, space in scene?.join(project, to: joined(space), store: store) },
+            failedUnseen: { [weak scene] text in scene?.errorMessage = text })
         return AddProjectPage.make(draft)
     }
 
     /// A remote link (#1411) over every connected host: one project is shown; several open the picker; none opens Add
-    /// Project (with a host choice first when several hosts could add it). No connected host: the window's alert.
-    static func openRemote(_ key: RemoteKey, app: AppModel, scene: SceneModel, window: NSWindow?) {
+    /// Project on Clone, filled in with it (with a host choice first when several hosts could). No connected host: the alert.
+    static func openRemote(_ remote: RemoteRequest, app: AppModel, scene: SceneModel, window: NSWindow?) {
         let name: (HostRef) -> String = { app.scope(for: $0)?.connection.name ?? $0.rawValue }
         let show: @MainActor @Sendable (RemoteMatch) -> Void = { [weak app, weak scene] match in
             guard let app, let scene, let store = app.scope(for: match.host)?.store else { return }
@@ -130,9 +131,9 @@ import SwiftUI
         let addPage: @MainActor @Sendable (HostRef) -> PalettePage? = { [weak app, weak scene] host in
             guard let app, let scene, let scope = app.scope(for: host) else { return nil }
             scene.selectHost(host)
-            return addProjectPage(group: nil, host: scope, scene: scene, window: paletteParent(window))
+            return addProjectPage(group: nil, clone: remote.address, host: scope, scene: scene, window: paletteParent(window))
         }
-        let page: PalettePage?
+        let page: PalettePage?, key = remote.key
         switch GitRemoteRoute.resolve(key, hosts: app.hosts.remoteRouteHosts) {
         case .one(let match):
             show(match)

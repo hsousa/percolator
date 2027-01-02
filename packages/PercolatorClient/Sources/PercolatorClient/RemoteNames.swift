@@ -12,6 +12,7 @@ enum RemoteNames {
         welcome.snapshot.sidebar = welcome.snapshot.sidebar.map(clean)
         welcome.snapshot.hostSettings = welcome.snapshot.hostSettings.map(clean)
         welcome.snapshot.vmImage = welcome.snapshot.vmImage.map(clean)
+        welcome.snapshot.projectClones = welcome.snapshot.projectClones.map(clean)
         welcome.snapshot.mergeQueues = welcome.snapshot.mergeQueues.map(clean)
         // #1515: shown in the sidebar.
         welcome.snapshot.databaseProblem = welcome.snapshot.databaseProblem?.cleaned
@@ -30,6 +31,7 @@ enum RemoteNames {
         case .browserTabState(let state): .browserTabState(BrowserTabState(sessionID: state.sessionID, tab: clean(state.tab)))
         case .hostSettingsUpdated(let settings): .hostSettingsUpdated(clean(settings))
         case .vmImageUpdated(let state): .vmImageUpdated(clean(state))
+        case .projectClones(let clones): .projectClones(ProjectClones(clones: clones.clones.map(clean)))
         case .mergeQueueUpdated(let queue): .mergeQueueUpdated(clean(queue))
         default: event
         }
@@ -38,6 +40,7 @@ enum RemoteNames {
     static func clean(_ response: Response) -> Response {
         switch response {
         case .project(let project): .project(clean(project))
+        case .projectClone(let clone): .projectClone(clean(clone))
         case .session(let session): .session(clean(session))
         case .agent(let agent): .agent(clean(agent))
         case .sessionCreated(let created): .sessionCreated(SessionCreated(session: clean(created.session), promptError: created.promptError, agentID: created.agentID))
@@ -112,6 +115,16 @@ enum RemoteNames {
         service.effect = DeviceName.cleaned(service.effect)
         service.entitlement = service.entitlement.map { .init(key: DeviceName.cleaned($0.key), file: DeviceName.cleaned($0.file)) }
         return service
+    }
+
+    /// #1726: shown while it clones, and why it failed. Try Again reads the address again (`CloneSource`).
+    static func clean(_ clone: ProjectClone) -> ProjectClone {
+        var clone = clone
+        clone.url = plain(clone.url)
+        clone.path = plain(clone.path)
+        let message = clone.failure?.message.map(plain)
+        clone.failure?.message = message
+        return clone
     }
 
     static func clean(_ state: VMImageState) -> VMImageState {

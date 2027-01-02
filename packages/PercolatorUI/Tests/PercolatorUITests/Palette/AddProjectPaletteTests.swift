@@ -8,7 +8,7 @@ import Testing
 @MainActor @Suite(.timeLimit(.minutes(1))) struct AddProjectPaletteTests {
     private nonisolated static let host = HostID(rawValue: "mac")
 
-    private func draft(added: @escaping @MainActor (String) -> Void = { _ in }) -> AddProjectDraft {
+    private func draft(clone: CloneDraft? = nil, added: @escaping @MainActor (String) -> Void = { _ in }) -> AddProjectDraft {
         let draft = AddProjectDraft(
             hostName: "This Mac", isLocal: true,
             placement: ProjectPlacement(spaces: { [] }, suggested: { nil }, defaultFolder: { _ in throw CancellationError() }),
@@ -29,8 +29,24 @@ import Testing
                 added(path)
                 return Project(id: ProjectID(host: Self.host, local: path), name: "p", path: path, isGitRepository: true)
             },
-            existing: { _ in nil })
+            existing: { _ in nil }, clone: clone)
         return draft
+    }
+
+    private func clone(address: String = "", started: @escaping @MainActor (String) -> Void = { _ in }) -> CloneDraft {
+        CloneDraft(
+            address: address, hostName: "This Mac", isLocal: true,
+            placement: ProjectPlacement(spaces: { [] }, suggested: { nil }, defaultFolder: { _ in
+                HostDirectory(path: "/h/Code", home: "/h", parent: "/h", entries: [], places: [], projectFolders: [])
+            }),
+            source: CloneDraft.Source(
+                clones: { [] },
+                start: { url, parent, _ in
+                    started(url)
+                    return ProjectClone(id: "1", url: url, path: parent)
+                },
+                cancel: { _ in }, follow: { _, _ in }, project: { _ in nil }, browse: { _ in throw CancellationError() },
+                check: { parent, _, _ in HostDestination(path: parent, parent: parent, home: "/h", state: .newFolder) }))
     }
 
     private func model(_ draft: AddProjectDraft) -> PaletteModel {
@@ -107,5 +123,30 @@ import Testing
             plugins: [], context: PaletteContext(windowHost: .local, hosts: [PaletteHost(ref: .local, name: "This Mac")]))
         #expect(!model.handle(.commandUp) && !model.handle(.commandDown))
         #expect(!model.handle(.historyBack) && !model.handle(.historyForward))
+    }
+
+    /// On Clone the folder browser isn't shown: its keys stay the field's, and ↵ clones (#1726).
+    @Test func onTheCloneTabTheKeysAreTheForms() async {
+        var started: [String] = []
+        let clone = clone(address: "acme/widgets") { started.append($0) }
+        let draft = draft(clone: clone) { _ in Issue.record("added") }
+        let model = model(draft)
+        #expect(draft.tab == .clone, "opened for an address")
+        #expect(draft.primaryTitle == "Clone")
+        #expect(!model.handle(.down) && !model.handle(.commandUp) && !model.handle(.historyBack) && !model.handle(.backspaceOnEmpty))
+        await clone.start()
+        #expect(await waitFor { clone.canClone })
+        #expect(model.handle(.enter))
+        #expect(await waitFor { started == ["https://github.com/acme/widgets"] })
+        draft.tab = .folder
+        #expect(draft.primaryTitle == "Add")
+        await draft.start()
+        #expect(model.handle(.down))
+        #expect(draft.browser.selection == "dotfiles")
+    }
+
+    @Test func withoutAnAddressItOpensOnTheFolder() {
+        #expect(draft(clone: clone()).tab == .folder)
+        #expect(draft().clone == nil)
     }
 }

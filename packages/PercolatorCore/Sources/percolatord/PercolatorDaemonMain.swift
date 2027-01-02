@@ -30,7 +30,7 @@ struct PercolatorDaemonMain {
                 systemAccountStatus: SystemStatusSwitch.isEnabled(), gitStatus: GitStatusSwitch.isEnabled(),
                 remoteAnyPort: RemoteAnyPortSwitch.isEnabled(), fullDiskAccess: .system(), simulators: SimulatorOverride.current(),
                 lowSpaceMonitor: true, trackBootedSimulators: BootedSimulatorsSwitch.isEnabled(), keepAwake: true,
-                conversationMoveHome: ConversationMoveSwitch.userHome()
+                conversationMoveHome: ConversationMoveSwitch.userHome(), cloneGitConfig: CloneTestConfig.url()
             )
         } catch {
             fail(error)

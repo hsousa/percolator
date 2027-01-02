@@ -65,6 +65,7 @@ struct PaletteView: View {
                     .accessibilityIdentifier("palette-field")
             } else {
                 Spacer()
+                if let draft = model.addProject { AddProjectTabs(draft: draft) }
             }
             if model.isSearching {
                 ProgressView().controlSize(.small)
@@ -118,7 +119,7 @@ struct PaletteView: View {
         } else if let draft = model.newSession {
             NewSessionView(model: model, draft: draft)
         } else if let draft = model.addProject {
-            AddProjectView(draft: draft, openPrivacySettings: draft.isLocal ? Self.openPrivacySettings : nil)
+            AddProjectView(draft: draft, openPrivacySettings: draft.isLocal ? Self.openPrivacySettings : nil) { model.pushPage($0) }
         } else if let picker = model.location {
             LocationPickerView(model: picker, openPrivacySettings: Self.openPrivacySettings) { model.chooseLocation() }
         } else {
@@ -136,10 +137,13 @@ struct PaletteView: View {
                 hint(String(localized: "New line"), "⇧↵")
                 hint(String(localized: "Options"), "⌘K").accessibilityIdentifier("palette-footer-actions")
             } else if model.addProject != nil || model.location != nil {
-                hint(model.location == nil ? String(localized: "Add") : String(localized: "Choose"), "↵")
-                    .accessibilityIdentifier("palette-footer-primary")
-                hint(String(localized: "Open folder"), "⌘↓")
-                hint(String(localized: "Enclosing folder"), "⌘↑")
+                if let title = model.addProject.map(\.primaryTitle) ?? String(localized: "Choose") {
+                    hint(title, "↵").accessibilityIdentifier("palette-footer-primary")
+                }
+                if model.addProject?.tab != .clone {
+                    hint(String(localized: "Open folder"), "⌘↓")
+                    hint(String(localized: "Enclosing folder"), "⌘↑")
+                }
             } else if model.form == nil {
                 if let primary = model.footer.primary {
                     hint(primary.title, "↵").accessibilityIdentifier("palette-footer-primary")

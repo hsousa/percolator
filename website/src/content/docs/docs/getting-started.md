@@ -10,6 +10,7 @@ covers:
   - apps/mac/Sources/Shell/RegionTabBar.swift
   - apps/mac/MenuBar/MenuBarContent.swift
   - packages/PercolatorClient/Sources/PercolatorClient/GitRemoteRoute.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Git/ProjectCloner.swift
 ---
 
 Percolator is a native Mac app that runs coding agents, such as Claude Code and Codex, in sessions. Each session has its own transcript, terminals, files and diff. This page takes you from download to a running agent.
@@ -50,6 +51,24 @@ Percolator warns you at the bottom of the step when you pick a folder that is ri
 - **Your home folder, or a folder that contains it.** Agents in the project could read and change everything in it, including your other projects and private files.
 - **A folder that syncs with iCloud.** This is iCloud Drive, and Desktop and Documents when they sync. Agents' edits are uploaded as they work, and syncing can cause conflicts or slow builds.
 
+### Clone a repository
+
+When the repository isn't on the Mac yet, Percolator can clone it and add it as a project in one step.
+
+1. Open Add Project, then choose Clone at the top.
+2. Type or paste a git URL, or `owner/repo` for a repository on GitHub.
+3. Check where it goes. Click or tap the location to choose another folder, or to type the path of a new one.
+4. Click or tap Clone.
+
+You see how far the clone is and can cancel it. You can also close the palette: the clone goes on, and the project appears in the sidebar when it's done. A clone that fails or is cancelled leaves nothing behind. Submodules aren't cloned.
+
+Percolator clones on the Mac you add the project to, with that Mac's own git sign-in and SSH keys. It never asks for a password, and it refuses an address that contains one. If the server doesn't accept the sign-in, Percolator tells you what to run on that Mac. For GitHub that is:
+
+```sh
+gh auth login
+gh auth setup-git
+```
+
 ### Set up the project
 
 Percolator works without any project settings. For a git repository, an agent can suggest the ones worth having: what a new worktree must run or copy before it can build, and which build output can be cleaned up.
@@ -64,7 +83,7 @@ A script or a web page can open a project by its git remote:
 percolator://open?remote=acme/widgets
 ```
 
-`remote` can be `owner/repo`, the repository's URL, or the address of a GitHub issue or pull request. Percolator opens the project that holds the repository. If several do, you pick one, and if none does, Percolator offers to add it.
+`remote` can be `owner/repo`, the repository's URL, or the address of a GitHub issue or pull request. Percolator opens the project that holds the repository. If several do, you pick one, and if none does, Percolator offers to clone it.
 
 ## Create a session
 

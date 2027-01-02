@@ -153,6 +153,7 @@ public final class Daemon: Sendable {
     let slots: SlotMonitor
     /// Nil without a bundled `xcslot`.
     private let vmImages: VMImageSetup?
+    private let cloner: ProjectCloner
     /// `host.setSetting` and `Snapshot.hostSettings` (#212); seeded at `start`.
     let hostSettings: HostSettingsService
     /// Internal for tests.
@@ -240,7 +241,7 @@ public final class Daemon: Sendable {
         protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = [], systemAccountStatus: Bool = false,
         gitStatus: Bool = false, remoteAnyPort: Bool = false, fullDiskAccess: FullDiskAccessProbe? = nil,
         simulators: SimulatorOverrides = .none, lowSpaceMonitor: Bool = false, trackBootedSimulators: Bool = false,
-        keepAwake: Bool = false, conversationMoveHome: URL? = nil
+        keepAwake: Bool = false, conversationMoveHome: URL? = nil, cloneGitConfig: URL? = nil
     ) async throws {
         try await self.init(
             paths: paths, version: version, environment: environment, terminalShell: terminalShell, registry: .shared, ledger: ledger,
@@ -250,7 +251,7 @@ public final class Daemon: Sendable {
             deviceChrome: simulators.deviceChrome(cacheRoot: paths.deviceChromeCacheRoot), lowSpaceMonitor: lowSpaceMonitor,
             trackBootedSimulators: trackBootedSimulators, powerAssertion: keepAwake ? IdleSleepAssertion() : nil,
             conversationMoveHome: conversationMoveHome,
-            simulatorAudio: trackBootedSimulators && simulators.simctl == nil ? CoreAudioSimulators() : nil
+            simulatorAudio: trackBootedSimulators && simulators.simctl == nil ? CoreAudioSimulators() : nil, cloneGitConfig: cloneGitConfig
         )
     }
 
@@ -294,7 +295,9 @@ public final class Daemon: Sendable {
         /// The person's own home for the startup conversation move (ADR 0054); nil = no move (test daemons).
         conversationMoveHome: URL? = nil,
         /// Core Audio, to mute simulators during test runs (#1612); nil = never.
-        simulatorAudio: (any SimulatorAudio)? = nil
+        simulatorAudio: (any SimulatorAudio)? = nil,
+        /// `CloneTestConfig.url()`: clones read this git config and may use `file://`; nil = the host's, network transports only.
+        cloneGitConfig: URL? = nil
     ) async throws {
         let (instanceLock, hostID) = try Self.claimHome(paths)
         let hub = EventHub()
@@ -454,6 +457,7 @@ public final class Daemon: Sendable {
         let mergeQueue = await Self.makeMergeQueue(
             manager: manager, database: database, paths: paths, registry: registry, slots: slots, keepAwake: keepAwake, notifier: notifier, panels: panels)
         await agents.setLanding { [weak mergeQueue] in await mergeQueue?.landing(of: $0) }
+        let cloner = Self.makeCloner(registry: registry, testConfig: cloneGitConfig, base: base, manager: manager, store: store, keepAwake: keepAwake)
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews, fullDiskAccess: fullDiskAccess,
@@ -466,7 +470,7 @@ public final class Daemon: Sendable {
             simulatorSamples: { [booted = pieces.booted] in await booted.samples(udid: $0) },
             simulatorShutdown: { [simulators] in try await simulators.personShutdown(udid: $0) }, simulatorKeeper: pieces.keeper,
             simulatorServices: pieces.services, simulatorMuter: muter, panels: panels, attachments: attachmentService, mergeQueue: mergeQueue,
-            browserNotes: browserNotes, simulatorNotes: simulatorNotes
+            browserNotes: browserNotes, simulatorNotes: simulatorNotes, cloner: cloner
         )
         (self.hostSettings, self.vmImages, self.browser, self.panels) = (hostSettings, vmImages, browser, panels)
         (self.browserNotes, self.simulatorNotes, self.simulators, self.simulatorLanes) = (browserNotes, simulatorNotes, simulators, lanes)
@@ -494,8 +498,7 @@ public final class Daemon: Sendable {
         self.gitStatusEnabled = gitStatus
         (self.lowSpaceMonitorEnabled, self.conversationMoveHome) = (lowSpaceMonitor, conversationMoveHome)
         self.gitStatus = gitStatusService
-        self.slots = slots
-        self.remote = remote
+        (self.slots, self.remote, self.cloner) = (slots, remote, cloner)
         self.notifier = notifier
         self.pushSender = pushSender
         (self.keepAwake, self.mergeQueue) = (keepAwake, mergeQueue)
@@ -536,6 +539,19 @@ public final class Daemon: Sendable {
             disk: SimulatorNotesStore(database: database, root: paths.simulatorNotesRoot), store: store, hub: hub, simulators: simulators,
             attach: attach, prompt: prompt)
         return (onPages, onApps)
+    }
+
+    /// Clones into new projects (#1726).
+    private static func makeCloner(
+        registry: ProcessGroupRegistry, testConfig: URL?, base: @escaping @Sendable () async -> [String: String], manager: SessionManager, store: StateStore,
+        keepAwake: KeepAwake?
+    ) -> ProjectCloner {
+        ProjectCloner(
+            options: .daemon(registry: registry, testConfig: testConfig), environment: base,
+            addProject: { try await manager.addProject(path: $0, space: $1) }, publish: { clones in
+                await store.setProjectClones(clones)
+                await keepAwake?.setCloning(clones.contains(where: \.isRunning))
+            })
     }
 
     /// The merge queue (ADR 0061), known to the session side before anything is served; it runs nothing until `start`.
@@ -1339,6 +1355,8 @@ public final class Daemon: Sendable {
         await accountService.beginShutdown()
         // Before the manager stops: a drain under way ends, its held queues stored to load running after a restart.
         await drainer.takeOver()
+        // Before the manager stops: a cloned project being added is still added.
+        await cloner.stop()
         await manager.beginShutdown()
         // While its commands' groups are still ours to end; a started push goes on by itself.
         await mergeQueue.stop()
@@ -1405,6 +1423,8 @@ public final class Daemon: Sendable {
             await manager.store.close()
             await closeDatabase()
         }
+        // Last: removing a large clone's files can outlast `ShutdownCoordinator`'s patience, and nothing else may be lost to it.
+        await cloner.cleanedUp()
         registry.observe(nil)
         if holdsLock, registry.live.isEmpty { ledger?.record([]) }
         instanceLock.release()

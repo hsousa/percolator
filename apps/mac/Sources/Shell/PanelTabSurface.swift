@@ -36,7 +36,7 @@ struct PanelTabSurface: View {
     private var hostActions: PanelHostActions {
         PanelHostActions(
             show: { [weak scene, ref = host.ref] id in scene?.show(HostSession(host: ref, session: id)) },
-            addProject: { [weak scene] in scene?.requestAddProject() },
+            addProject: { [weak scene] clone in scene?.requestAddProject(clone: clone) },
             insert: { [weak scene, store = host.store] insert, id in
                 guard let scene, let session = store.session(id) else { return }
                 scene.surfaceState(for: insert.agentID).insert(insert)

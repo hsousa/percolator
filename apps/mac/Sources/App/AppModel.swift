@@ -508,8 +508,8 @@ final class AppModel {
         case .queueSimulator(let udid):
             routes.requestQueueSimulator(udid)
             bringAppForward()
-        case .openRemote(let key):
-            routes.requestRemote(key)
+        case .openRemote(let remote):
+            routes.requestRemote(remote)
             bringAppForward()
         case .addHost(let text):
             routes.offerInvitation(text)
@@ -549,11 +549,11 @@ final class AppModel {
 
     /// A remote link waiting to resolve (#1411) and whether it may now: every host settled, or the wait ran out.
     var pendingRemote: PendingRemote? {
-        routes.remote.map { PendingRemote(key: $0, ready: routes.remoteWaitOver || hosts.hostsSettled) }
+        routes.remote.map { PendingRemote(remote: $0, ready: routes.remoteWaitOver || hosts.hostsSettled) }
     }
 
     /// One-shot: the remote once it may resolve (`PendingRoutes.takeRemote`).
-    func takePendingRemote() -> RemoteKey? { routes.takeRemote(hostsSettled: hosts.hostsSettled) }
+    func takePendingRemote() -> RemoteRequest? { routes.takeRemote(hostsSettled: hosts.hostsSettled) }
 
     /// Where a waiting session or issue link leads (#1709); nil: none waits, or its host may still answer.
     var pendingLinkTarget: AppLinkTarget? {
@@ -962,6 +962,6 @@ enum SettingsTab: Hashable, Sendable, CaseIterable {
 
 /// A remote link waiting in `AppModel.routes` (#1411) and whether a window may resolve it now.
 struct PendingRemote: Equatable {
-    let key: RemoteKey
+    let remote: RemoteRequest
     let ready: Bool
 }

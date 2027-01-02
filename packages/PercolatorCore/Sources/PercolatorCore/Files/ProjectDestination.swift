@@ -18,9 +18,9 @@ struct ProjectDestination: Sendable {
         fileprivate(set) var created: [URL] = []
 
         /// Removes the folders the claim made that are empty, and never anything in them: what was put in `url` since is
-        /// its maker's to remove first.
+        /// its maker's to remove first. One that is gone already doesn't keep the ones above it.
         func release() {
-            for folder in created.reversed() where rmdir(folder.path) != 0 { return }
+            for folder in created.reversed() where rmdir(folder.path) != 0 && errno != ENOENT { return }
         }
     }
 

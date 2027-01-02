@@ -130,7 +130,7 @@ public final class PendingRoutes {
     }
 
     /// A remote link to resolve (#1411, `<scheme>://open?remote=`). A later one replaces it.
-    public private(set) var remote: RemoteKey?
+    public private(set) var remote: RemoteRequest?
     /// The hosts had `remoteWait` to settle: the remote resolves over whichever connected by then.
     public private(set) var remoteWaitOver = false
     /// How long a remote link waits for every host to connect or fail before it resolves over those that did (a link
@@ -140,18 +140,18 @@ public final class PendingRoutes {
     public let remoteLifetime: Duration
     @ObservationIgnored private var remoteWaitTask: Task<Void, Never>?
 
-    public func requestRemote(_ key: RemoteKey) {
-        remote = key
+    public func requestRemote(_ request: RemoteRequest) {
+        remote = request
         remoteWaitOver = false
         remoteWaitTask?.cancel()
         let wait = remoteWait, rest = remoteLifetime - remoteWait
         let clock = clock
         remoteWaitTask = Task { [weak self] in
             do { try await clock.sleep(for: wait) } catch { return }
-            guard let self, remote == key else { return }
+            guard let self, remote == request else { return }
             remoteWaitOver = true
             do { try await clock.sleep(for: rest) } catch { return }
-            guard remote == key else { return }
+            guard remote == request else { return }
             remote = nil
             remoteWaitOver = false
         }
@@ -159,7 +159,7 @@ public final class PendingRoutes {
 
     /// One-shot: the remote once every host settled (`hostsSettled`: none still on its first connect) or `remoteWait`
     /// ran out; nil (kept) before.
-    public func takeRemote(hostsSettled: Bool) -> RemoteKey? {
+    public func takeRemote(hostsSettled: Bool) -> RemoteRequest? {
         guard let remote, hostsSettled || remoteWaitOver else { return nil }
         self.remote = nil
         remoteWaitOver = false

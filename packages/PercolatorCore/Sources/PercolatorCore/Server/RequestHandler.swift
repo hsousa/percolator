@@ -119,6 +119,8 @@ public struct RequestHandler: RequestHandling {
     let browserNotes: BrowserNotesService?
     /// Nil (bare test handlers): `simulator.notes.*` answers simulatorUnavailable.
     let simulatorNotes: SimulatorNotesService?
+    /// Nil (bare test handlers): `project.clone` is refused.
+    let cloner: ProjectCloner?
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
@@ -133,8 +135,9 @@ public struct RequestHandler: RequestHandling {
         simulatorShutdown: (@Sendable (String) async throws -> Void)? = nil,
         simulatorKeeper: SimulatorKeeper? = nil, simulatorServices: SimulatorServicesSync? = nil, simulatorMuter: SimulatorMuter? = nil, panels: PanelService? = nil,
         attachments: AttachmentService? = nil, mergeQueue: MergeQueue? = nil, browserNotes: BrowserNotesService? = nil,
-        simulatorNotes: SimulatorNotesService? = nil
+        simulatorNotes: SimulatorNotesService? = nil, cloner: ProjectCloner? = nil
     ) {
+        self.cloner = cloner
         self.browserNotes = browserNotes
         self.simulatorNotes = simulatorNotes
         self.mergeQueue = mergeQueue
@@ -218,7 +221,7 @@ public struct RequestHandler: RequestHandling {
                 return await welcome(hello)
             case .projectAdd, .projectTrust, .projectSetTrust, .projectTrustFile, .projectBranches, .projectRename, .projectRemove,
                 .projectOpenWorkspace, .projectResetName, .projectSetUp, .projectDismissSetup,
-                .projectUpdateSetting, .projectSetPanelSetting, .projectSetDefaultAccount, .projectSetDefault:
+                .projectUpdateSetting, .projectSetPanelSetting, .projectSetDefaultAccount, .projectSetDefault, .projectClone, .projectCancelClone:
                 return try await handleProject(request)
             case .sidebarApply(let params): return .sidebarLayout(try await manager.applySidebar(params))
             case .projectIconImage(let params): return .projectIconImage(try await iconImage(params))
@@ -934,6 +937,12 @@ public struct RequestHandler: RequestHandling {
         switch request {
         case .projectAdd(let params):
             return .project(try await manager.addProject(path: params.path, space: params.space))
+        case .projectClone(let params):
+            guard let cloner else { return .failure(ProtocolError(code: .invalidRequest, message: "Cloning isn't available")) }
+            return .projectClone(try await cloner.start(url: params.url, parent: params.parent, name: params.name, space: params.space))
+        case .projectCancelClone(let target):
+            await cloner?.cancel(target.id)
+            return .accepted
         case .projectTrust(let target):
             return .projectTrust(try await manager.projectTrust(target))
         case .projectSetTrust(let params):

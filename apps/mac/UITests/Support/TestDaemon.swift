@@ -312,6 +312,8 @@ final class TestDaemon: @unchecked Sendable {
             "PERCOLATOR_BOOTED_SIMULATORS": fakeSimulator == nil ? "0" : "1",
             // Full Disk Access reads this file's permissions, never the real TCC database.
             "PERCOLATOR_FULL_DISK_ACCESS_PROBE": fullDiskAccessProbe.path,
+            // Clones read this git config instead of the person's, and never the network (`serveClones`).
+            "PERCOLATOR_CLONE_GIT_CONFIG": home.appending(path: "clone.gitconfig").path,
             // The throwaway home too: the first terminal's login-shell capture then reads no dotfiles of the real user.
             "HOME": home.path,
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin",
@@ -841,6 +843,13 @@ final class TestDaemon: @unchecked Sendable {
         try git(["add", "README.md"], in: repo)
         try git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "initial"], in: repo)
         return repo
+    }
+
+    /// Clones of an address under a key of `remotes` come from its value instead: `repos` (where `makeRepository` puts them)
+    /// as a `file://` URL, or a server of the test's. An address under no key must never be cloned: it would reach the network.
+    func serveClones(_ remotes: [String: String]) throws {
+        let config = remotes.map { "[url \"\($0.value)\"]\n\tinsteadOf = \($0.key)\n" }.joined()
+        try config.write(to: home.appending(path: "clone.gitconfig"), atomically: true, encoding: .utf8)
     }
 
     /// Runs `sqlite3` on the home's daemon database (`ProviderStateEditing`: the state rows); its output.

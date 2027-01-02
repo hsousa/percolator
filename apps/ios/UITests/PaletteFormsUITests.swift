@@ -22,7 +22,8 @@ final class PaletteFormsUITests: PercolatorCompanionUITestCase {
     /// Replaces a form field's text with `text`.
     private func replace(_ field: XCUIElement, with text: String) {
         XCTAssertTrue(field.waitForExistence(timeout: 10))
-        field.tap()
+        // At its end, so the caret is behind all of a long text.
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
         if let current = field.value as? String, !current.isEmpty {
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
         }
@@ -200,6 +201,73 @@ final class PaletteFormsUITests: PercolatorCompanionUITestCase {
         shot.name = "add-project-risk"
         shot.lifetime = .keepAlways
         self.add(shot)
+    }
+
+    /// A repository is cloned beside the projects (#1726): its folder is taken there, so the location picker (#1725) makes
+    /// another one, and the form comes back as it was.
+    func testCloneARepositoryToAnotherLocation() async throws {
+        let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main"], folders: ["other"]))
+        let app = launchApp(pairedWith: fixture)
+        XCTAssertTrue(element(app, "session-row-demo").waitForExistence(timeout: 30))
+        openAddProject(app)
+        app.segmentedControls.firstMatch.buttons["Clone"].tap()
+        let address = element(app, "palette-clone-address")
+        replace(address, with: "https://git.test/acme/other")
+        XCTAssertTrue(waitForLabel(element(app, "palette-clone-destination"), "already exists"), app.debugDescription)
+        XCTAssertFalse(element(app, "palette-clone-start").isEnabled, "Clone is offered over a folder that isn't empty")
+
+        element(app, "palette-clone-location").tap()
+        let path = element(app, "location-picker-path")
+        XCTAssertTrue(path.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(waitForValue(path, "repos"), "the picker opened at \(path.debugDescription)")
+        XCTAssertTrue(waitForLabel(element(app, "location-picker-status"), "already exists"), app.debugDescription)
+        XCTAssertFalse(element(app, "location-picker-choose").isEnabled, "a taken folder can be chosen")
+        // Back changes nothing.
+        app.navigationBars["Choose Location"].buttons.firstMatch.tap()
+        XCTAssertTrue(path.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(address.value as? String, "https://git.test/acme/other", "the form lost its address")
+        element(app, "palette-clone-location").tap()
+        XCTAssertTrue(waitForValue(path, "repos"))
+        let parent = try XCTUnwrap(path.value as? String)
+        replace(path, with: parent + "/clones")
+        XCTAssertTrue(waitForLabel(element(app, "location-picker-status"), "will be created"), app.debugDescription)
+        element(app, "location-picker-choose").tap()
+        XCTAssertTrue(path.waitForNonExistence(timeout: 10), "the picker stayed")
+        XCTAssertTrue(waitForLabel(element(app, "palette-clone-destination"), "clones/other will be created"), app.debugDescription)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "the keyboard is back over the Clone button")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "clone-form"
+        shot.lifetime = .keepAlways
+        self.add(shot)
+        element(app, "palette-clone-start").tap()
+
+        XCTAssertTrue(element(app, "palette").waitForNonExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(element(app, "project-page").waitForExistence(timeout: 20), app.debugDescription)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(element(app, "project-header-Other").waitForExistence(timeout: 20), "the cloned project isn't listed")
+    }
+
+    /// A clone that fails says so in the form, and Back returns to it. (`repos/missing` itself would be the clone's own folder.)
+    func testAFailedCloneSaysWhy() async throws {
+        let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main"], folders: ["other"]))
+        let app = launchApp(pairedWith: fixture)
+        XCTAssertTrue(element(app, "session-row-demo").waitForExistence(timeout: 30))
+        openAddProject(app)
+        app.segmentedControls.firstMatch.buttons["Clone"].tap()
+        replace(element(app, "palette-clone-address"), with: "https://git.test/acme/nowhere/missing")
+        let start = element(app, "palette-clone-start")
+        XCTAssertTrue(waitForLabel(element(app, "palette-clone-destination"), "will be created"), app.debugDescription)
+        start.tap()
+        XCTAssertTrue(element(app, "palette-clone-failure").waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(element(app, "palette-clone-failure-leftover").label.contains("Nothing was left behind"))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "clone-failed"
+        shot.lifetime = .keepAlways
+        self.add(shot)
+        element(app, "palette-clone-dismiss").tap()
+        let address = element(app, "palette-clone-address")
+        XCTAssertTrue(address.waitForExistence(timeout: 10), "Back didn't return to the form")
+        XCTAssertEqual(address.value as? String, "https://git.test/acme/nowhere/missing")
     }
 
     /// The palette's Add Project step, in the newest project's folder, where `other` sits beside `demo`.

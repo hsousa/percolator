@@ -1,0 +1,1 @@
+NEW: Add Project can clone a repository: paste a git URL or owner/repo, choose where it goes, and the project appears when it's done. (#1726)

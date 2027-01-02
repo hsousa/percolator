@@ -461,7 +461,12 @@ public enum ProtocolVersion {
     ///      tools for their own session's project
     /// 274: where a project's name and icon come from (#1729): `Project.detected` (`ProjectDetection`, optional, malformed reads
     ///      nil; before, only in the project row) and `project.resetName` (`ProjectTarget`) -> `project`, person only
-    public static let current = 274
+    /// 275: cloning into a project (#1726): `project.clone` (`ProjectCloneParams`) -> `projectClone` (`ProjectClone`),
+    ///      `project.cancelClone` (`ProjectCloneTarget`), event `project.clones`, `Snapshot.projectClones` (omitted when
+    ///      empty), `DaemonDrain.clones` (optional)
+    public static let current = 275
+    /// The first version whose daemon clones (#1726).
+    public static let projectClone = 275
     /// The first version whose projects say where their name and icon come from, and can go back to them (#1729).
     public static let projectIdentity = 274
     /// The first version whose daemon keeps what a project needs from its cleanup rules, and says what (#1734).

@@ -20,7 +20,7 @@ public enum AppURLRoute: Equatable, Sendable {
     case simulator(SessionID, udid: String)
     /// The project(s) holding a git remote (`<scheme>://open?remote=<remote>`, #1411): a `host/owner/repo`, an `owner/repo`
     /// (github.com), a remote URL or a repository web page, read by `RemoteKey`. Resolved by `GitRemoteRoute`.
-    case openRemote(RemoteKey)
+    case openRemote(RemoteRequest)
     /// A booted simulator in This Mac's build queue (`<scheme>://build-queue?simulator=<udid>`, the helper's high-CPU
     /// notification, #1573).
     case queueSimulator(String)
@@ -102,8 +102,8 @@ public enum AppURLRoute: Equatable, Sendable {
         }
         if components.host?.lowercased() == "open" {
             guard components.scheme?.lowercased() == scheme, let items = components.queryItems, items.count == 1,
-                  items[0].name == "remote", let value = items[0].value, let key = RemoteKey(parsing: value) else { return .ignored }
-            return .openRemote(key)
+                  items[0].name == "remote", let value = items[0].value, let remote = RemoteRequest(parsing: value) else { return .ignored }
+            return .openRemote(remote)
         }
         guard components.host?.lowercased() == "session" else { return .addHost(url.absoluteString) }
         guard components.scheme?.lowercased() == scheme, let items = components.queryItems, (1...2).contains(items.count),

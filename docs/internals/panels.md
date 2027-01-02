@@ -298,8 +298,8 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   client drops the effect. Neither these nor `terminal.run` is refused as a `then`: the program printed the button's
   verb too, and its trust is the boundary.
 - `pickProject`: a `remote` matching several projects (or none) answers a token; the client's pick (`.pick(token,
-  project)`, same key) must be a candidate (any project of the host when none matched; the client offers Add Project
-  first). A token is used once and dies with the tab.
+  project)`, same key) must be a candidate (any project of the host when none matched; the client offers Clone and
+  Add Project first). A token is used once and dies with the tab.
 - Callbacks: the program runs with `{kind: callback, id, args, …}` on stdin (`rows`, `form`+`values`, `row`+`value`; a
   move `{card, from, to, index}`; a lazy detail `{kind: detail, row}`, a disabled row's too) and prints one tree,
   optionally with a top-level `then` verb (any of these clicks), run after the tree is stored and never `callback` or

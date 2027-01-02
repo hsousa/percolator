@@ -1,10 +1,12 @@
 import Foundation
+import ImageIO
 import PercolatorProtocol
 
 /// Lists the images in a repo that could be its icon (`project.iconCandidates`, #133), ranked: Xcode AppIcon sets ->
 /// Icon Composer bundles -> Android launcher icons -> web favicons -> generic files. Every flat candidate passes
 /// `ConfigLoader.checkedIconImage`, every bundle must render (`IconComposerRenderer`); a failing one is skipped. The
-/// same file (by real path) is listed once, at its best rank; at most `maxCandidates`.
+/// same file (by real path) is listed once, at its best rank; at most `maxCandidates`. Within a kind: the released app's
+/// before a development build's, the nearest to the project itself (`ProjectPathRules.partDepth`), the larger.
 struct IconCandidateFinder {
     static let skippedDirectories: Set<String> = [".build", "node_modules", "Pods", "DerivedData", ".git"]
     static let defaultMaxDepth = 6
@@ -19,6 +21,14 @@ struct IconCandidateFinder {
     static let maxHTMLBytes = 262_144
     static let webFolders: Set<String> = ["public", "static", "assets"]
     static let webPrefixes = ["favicon", "apple-touch-icon"]
+    /// Folders a site serves as its root, where a plain `icon.png` is the site's.
+    static let servedFolders: Set<String> = ["public", "static"]
+    /// Icon links read from one page.
+    static let maxIconLinks = 64
+    /// Pixels a side past which larger is no better; a vector image counts as this.
+    static let fullSide = 256
+    /// Images of a kind read for their size.
+    static let maxMeasured = 256
     /// Folders (any of the path's, lowercased) whose PNG/SVGs named like an icon are candidates.
     static let fileFolders: Set<String> = ["resources", "assets", "brand", "images", "art"]
     /// Folders whose direct PNG/SVGs named like an icon are candidates ("" = the root).
@@ -29,33 +39,44 @@ struct IconCandidateFinder {
     let maxDepth: Int
     let maxEntries: Int
     let maxCandidates: Int
-    /// Leaves out the folders that hold other projects' files (`ProjectIdentityDetector.isForeign`) and linked worktrees: detection picks with
-    /// nobody looking, the person's own search lists everything.
-    let skipsForeignFolders: Bool
+    /// Only what is surely the project's own, `maxCandidates` of each kind: detection picks with nobody looking, so it
+    /// leaves out foreign folders (`ProjectPathRules.isForeign`), linked worktrees, masks and files whose name says another
+    /// thing's icon. The person's own search lists everything.
+    let forDetection: Bool
 
     init(
         maxDepth: Int = Self.defaultMaxDepth, maxEntries: Int = Self.defaultMaxEntries, maxCandidates: Int = Self.defaultMaxCandidates,
-        skipsForeignFolders: Bool = false
+        forDetection: Bool = false
     ) {
-        self.skipsForeignFolders = skipsForeignFolders
+        self.forDetection = forDetection
         self.maxDepth = maxDepth
         self.maxEntries = maxEntries
         self.maxCandidates = maxCandidates
     }
 
+    /// A candidate and its shorter side in pixels, at most `fullSide` (0 when unknown; app icons aren't measured).
+    struct Found {
+        var candidate: IconCandidate
+        var side: Int
+    }
+
     /// `names`: more names a generic file may start with besides the root folder's (the project's name).
-    func find(root unresolved: URL, names: [String] = []) -> [IconCandidate] {
+    func find(root: URL, names: [String] = []) -> [IconCandidate] { ranked(root: root, names: names).map(\.candidate) }
+
+    func ranked(root unresolved: URL, names: [String] = []) -> [Found] {
         // Canonical, so the no-symlink-in-any-component reads below judge only what is below the root.
         let root = unresolved.canonicalized
-        let found = scan(root)
-        var list = Collector(root: root, limit: maxCandidates)
-        xcode(found.appIconSets, root: root, into: &list)
-        for bundle in found.bundles.sorted() where !list.isFull { list.add(bundle, kind: .iconComposer) }
-        android(found.mipmaps, into: &list)
-        web(root: root, files: found.files, into: &list)
-        let prefixes = Set(([root.lastPathComponent] + names).map { $0.lowercased() }.filter { !$0.isEmpty })
-        generic(found.files, prefixes: prefixes, into: &list)
-        return list.candidates
+        let projectNames = [root.lastPathComponent] + names
+        let rules = ProjectPathRules(projectNames: projectNames)
+        // Folders by the root's name alone, as `ProjectIdentityDetector.isSource` judges them.
+        let found = scan(root, rules: ProjectPathRules(projectNames: [root.lastPathComponent]))
+        var list = Collector(root: root, limit: maxCandidates, isPerKind: forDetection)
+        for set in rankedAppIcons(found.appIconSets, rules: rules) { xcode(set, root: root, into: &list) }
+        for bundle in rankedAppIcons(found.bundles, rules: rules) where !list.isFull(.iconComposer) { list.add(bundle, kind: .iconComposer) }
+        android(found.mipmaps, rules: rules, into: &list)
+        web(root: root, files: found.files, rules: rules, into: &list)
+        generic(found.files, root: root, prefixes: Set(projectNames.map { $0.lowercased() }.filter { !$0.isEmpty }), rules: rules, into: &list)
+        return list.found
     }
 
     // MARK: Collect
@@ -63,16 +84,18 @@ struct IconCandidateFinder {
     private struct Collector {
         let root: URL
         let limit: Int
-        var candidates: [IconCandidate] = []
+        /// The limit is each kind's own, so many of one don't hide another.
+        let isPerKind: Bool
+        var found: [Found] = []
         var seen: Set<String> = []
 
-        var isFull: Bool { candidates.count >= limit }
+        func isFull(_ kind: IconCandidateKind) -> Bool { (isPerKind ? found.count { $0.candidate.kind == kind } : found.count) >= limit }
 
         /// Adds `path` when valid and not listed yet; true when valid (listed now or before), so callers stop at the
         /// first valid choice of a group.
         @discardableResult
-        mutating func add(_ path: String, kind: IconCandidateKind) -> Bool {
-            guard !isFull else { return true }
+        mutating func add(_ path: String, kind: IconCandidateKind, side: Int = 0) -> Bool {
+            guard !isFull(kind) else { return true }
             let token: String
             let real: String
             if kind == .iconComposer {
@@ -85,7 +108,7 @@ struct IconCandidateFinder {
                 real = file.url.canonicalized.path
             }
             guard seen.insert(real).inserted else { return true }
-            candidates.append(IconCandidate(path: path, kind: kind, token: token))
+            found.append(Found(candidate: IconCandidate(path: path, kind: kind, token: token), side: side))
             return true
         }
     }
@@ -105,7 +128,7 @@ struct IconCandidateFinder {
     /// sets, bundles and mipmap folders aren't entered. Each folder is read lazily (`FileManager.enumerator`, no
     /// descent) and only up to the entries left, so a huge folder costs at most the budget; what was read is then taken
     /// in name order.
-    private func scan(_ root: URL) -> Scan {
+    private func scan(_ root: URL, rules: ProjectPathRules) -> Scan {
         var result = Scan()
         var queue: [(path: String, depth: Int)] = [("", 0)]
         var visited = 0
@@ -132,7 +155,7 @@ struct IconCandidateFinder {
                     if values?.isDirectory != true { result.files.append(path) }
                     continue
                 }
-                guard !Self.skippedDirectories.contains(name), !(skipsForeignFolders && (ProjectIdentityDetector.isForeign(name) || ProjectIdentityDetector.isLinkedWorktree(entry))) else { continue }
+                guard !Self.skippedDirectories.contains(name), !(forDetection && (rules.isForeign(name) || ProjectIdentityDetector.isLinkedWorktree(entry))) else { continue }
                 let lowered = name.lowercased()
                 if lowered.hasSuffix(".appiconset") {
                     result.appIconSets.append(path)
@@ -161,15 +184,48 @@ struct IconCandidateFinder {
         name.split(whereSeparator: { !$0.isASCII || !$0.isNumber }).compactMap { Int($0.prefix(9)) }.max() ?? 0
     }
 
+    /// The shorter side of the image in pixels, at most `fullSide`; 0 when it isn't a valid candidate or can't be told.
+    private static func side(_ path: String, root: URL) -> Int {
+        guard case .success(let file) = ConfigLoader.checkedIconImage(path, repositoryRoot: root) else { return 0 }
+        let type = (path as NSString).pathExtension.lowercased()
+        if ["svg", "pdf"].contains(type) { return fullSide }
+        guard let data = IconImageStore.readRegularFile(file.url.canonicalized, max: ConfigLoader.maxIconImageBytes),
+              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int else { return 0 }
+        return min(width, height, fullSide)
+    }
+
+    private static func isBefore(_ lhs: [Int], _ rhs: [Int]) -> Bool { lhs.lexicographicallyPrecedes(rhs) }
+
+    /// Sorted by `key` (less first); equals stay in the order given.
+    private static func sorted(_ paths: [String], by key: (String) -> [Int]) -> [(path: String, key: [Int])] {
+        paths.enumerated().map { (path: $1, key: key($1) + [$0]) }.sorted { isBefore($0.key, $1.key) }
+    }
+
+    /// Flat images: masks last, then the released app's, the nearest, the largest, else in the order given. `side` of each.
+    private func rankedImages(_ paths: [String], root: URL, rules: ProjectPathRules) -> [(path: String, side: Int)] {
+        let kept = forDetection ? paths.filter { !rules.isMask($0) } : paths
+        let byName = Self.sorted(kept) { [rules.isMask($0) ? 1 : 0, rules.isDevelopment($0) ? 1 : 0, rules.partDepth($0)] }
+        let measured = byName.enumerated().map { index, image in
+            (path: image.path, side: index < Self.maxMeasured ? Self.side(image.path, root: root) : 0, key: image.key)
+        }
+        return measured.sorted { Self.isBefore($0.key.dropLast() + [-$0.side, $0.key[3]], $1.key.dropLast() + [-$1.side, $1.key[3]]) }.map { ($0.path, $0.side) }
+    }
+
+    /// App icon sets and bundles: the released app's, the primary one, the nearest, by path.
+    private func rankedAppIcons(_ paths: [String], rules: ProjectPathRules) -> [String] {
+        Self.sorted(paths.sorted()) { [rules.isDevelopment($0) ? 1 : 0, rules.appIconRank($0), rules.partDepth($0)] }.map(\.path)
+    }
+
     // MARK: Xcode
 
     /// One per set: the largest PNG its `Contents.json` lists (by size * scale), else the largest PNG file in it.
-    private func xcode(_ sets: [String], root: URL, into list: inout Collector) {
-        for set in sets.sorted() where !list.isFull {
-            let listed = Self.listedImages(in: root.appending(path: set)).map { Self.join(set, $0) }
-            let bySize = Self.pngsBySize(in: root.appending(path: set)).map { Self.join(set, $0) }
-            for path in listed + bySize where list.add(path, kind: .xcodeAppIcon) { break }
-        }
+    private func xcode(_ set: String, root: URL, into list: inout Collector) {
+        guard !list.isFull(.xcodeAppIcon) else { return }
+        let listed = Self.listedImages(in: root.appending(path: set)).map { Self.join(set, $0) }
+        let bySize = Self.pngsBySize(in: root.appending(path: set)).map { Self.join(set, $0) }
+        for path in listed + bySize where list.add(path, kind: .xcodeAppIcon) { break }
     }
 
     /// `images[].filename` of the set's `Contents.json` that are PNGs, largest pixel dimension first. Empty when the
@@ -200,9 +256,9 @@ struct IconCandidateFinder {
     // MARK: Android
 
     /// One per resource folder (the mipmaps' parent): `ic_launcher.png` of the best density that has a valid one.
-    private func android(_ mipmaps: [(rank: Int, path: String)], into list: inout Collector) {
+    private func android(_ mipmaps: [(rank: Int, path: String)], rules: ProjectPathRules, into list: inout Collector) {
         let byFolder = Dictionary(grouping: mipmaps, by: { Self.parent($0.path) })
-        for folder in byFolder.keys.sorted() where !list.isFull {
+        for (folder, _) in Self.sorted(byFolder.keys.sorted(), by: { [rules.partDepth($0 + "/mipmap-hdpi")] }) where !list.isFull(.android) {
             let ranked = (byFolder[folder] ?? []).sorted { ($0.rank, $0.path) < ($1.rank, $1.path) }
             for mipmap in ranked where list.add("\(mipmap.path)/ic_launcher.png", kind: .android) { break }
         }
@@ -211,31 +267,37 @@ struct IconCandidateFinder {
     // MARK: Web
 
     /// `index.html` / `public/index.html` `<link rel=icon|apple-touch-icon>` targets in document order (`/x` tries
-    /// `public/x` then `x`), then `favicon*` / `apple-touch-icon*` PNG/SVGs in `public/`, `static/`, `assets/` folders
-    /// (largest number in the name first, then name).
-    private func web(root: URL, files: [String], into list: inout Collector) {
+    /// `public/x` then `x`), then `favicon*` / `apple-touch-icon*` PNG/SVGs in `public/`, `static/`, `assets/` folders and a
+    /// plain `icon*` in the first two (largest number in the name first, then name); ranked by `rankedImages`.
+    private func web(root: URL, files: [String], rules: ProjectPathRules, into list: inout Collector) {
+        var linked: [String] = []
         for dir in ["", "public"] {
             let index = root.appending(path: Self.join(dir, "index.html"))
             guard let data = IconImageStore.readRegularFile(index, max: Self.maxHTMLBytes),
                   let html = String(data: data, encoding: .utf8) else { continue }
-            for href in Self.iconLinks(in: html) {
+            for href in Self.iconLinks(in: html).prefix(Self.maxIconLinks) {
                 let bases = href.hasPrefix("/") ? ["public", ""] : [dir]
                 let relative = Self.stripDot(String(href.drop(while: { $0 == "/" })))
-                for base in bases where list.add(Self.join(base, relative), kind: .web) { break }
+                let valid = bases.map { Self.join($0, relative) }.first {
+                    if case .success = ConfigLoader.checkedIconImage($0, repositoryRoot: root) { true } else { false }
+                }
+                if let valid { linked.append(valid) }
             }
         }
         let matches = files.filter { path in
             let name = (path as NSString).lastPathComponent.lowercased()
-            let folder = Self.parent(path)
-            return Self.isFlatImage(name) && Self.webPrefixes.contains(where: { name.hasPrefix($0) })
-                && Self.webFolders.contains((folder as NSString).lastPathComponent.lowercased())
-                && Self.folderDepth(path) <= Self.maxFileFolderDepth
+            let folder = (Self.parent(path) as NSString).lastPathComponent.lowercased()
+            guard Self.isFlatImage(name), Self.folderDepth(path) <= Self.maxFileFolderDepth else { return false }
+            return Self.webFolders.contains(folder) && Self.webPrefixes.contains(where: { name.hasPrefix($0) })
+                || Self.servedFolders.contains(folder) && name.hasPrefix("icon") && rules.isPlainIconName(path)
         }
-        let ranked = matches.sorted { lhs, rhs in
+        let ordered = matches.sorted { lhs, rhs in
             let left = (lhs as NSString).lastPathComponent, right = (rhs as NSString).lastPathComponent
             return (-Self.largestNumber(left), left.lowercased(), lhs) < (-Self.largestNumber(right), right.lowercased(), rhs)
         }
-        for path in ranked where !list.isFull { list.add(path, kind: .web) }
+        for image in rankedImages(linked + ordered, root: root, rules: rules) where !list.isFull(.web) {
+            list.add(image.path, kind: .web, side: image.side)
+        }
     }
 
     private static func stripDot(_ path: String) -> String { path.hasPrefix("./") ? String(path.dropFirst(2)) : path }
@@ -271,23 +333,26 @@ struct IconCandidateFinder {
 
     /// PNG/SVGs whose name contains `icon` or `logo` or starts with one of `prefixes`, directly in the root, `.github/`
     /// or `docs/`, or anywhere below a `resources|assets|brand|images|art` folder at most three folders deep. Names with
-    /// a number of 1024 or more first, then by name.
-    private func generic(_ files: [String], prefixes: Set<String>, into list: inout Collector) {
+    /// a number of 1024 or more first, then by name; ranked by `rankedImages`.
+    private func generic(_ files: [String], root: URL, prefixes: Set<String>, rules: ProjectPathRules, into list: inout Collector) {
         let matches = files.filter { path in
             let name = (path as NSString).lastPathComponent.lowercased()
             guard Self.isFlatImage(name), name.contains("icon") || name.contains("logo") || prefixes.contains(where: { name.hasPrefix($0) }) else {
                 return false
             }
+            guard !forDetection || rules.isPlainIconName(path) else { return false }
             let folder = Self.parent(path)
             if Self.fileRoots.contains(folder) { return true }
             return Self.folderDepth(path) <= Self.maxFileFolderDepth
                 && folder.split(separator: "/").contains { Self.fileFolders.contains($0.lowercased()) }
         }
-        let ranked = matches.sorted { lhs, rhs in
+        let ordered = matches.sorted { lhs, rhs in
             let left = (lhs as NSString).lastPathComponent, right = (rhs as NSString).lastPathComponent
             let leftLarge = Self.largestNumber(left) >= 1024 ? 0 : 1, rightLarge = Self.largestNumber(right) >= 1024 ? 0 : 1
             return (leftLarge, left.lowercased(), lhs) < (rightLarge, right.lowercased(), rhs)
         }
-        for path in ranked where !list.isFull { list.add(path, kind: .file) }
+        for image in rankedImages(ordered, root: root, rules: rules) where !list.isFull(.file) {
+            list.add(image.path, kind: .file, side: image.side)
+        }
     }
 }

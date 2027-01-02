@@ -10,15 +10,8 @@ struct ProjectIdentityDetector: Sendable {
     /// Name sources read at most, nearest the root first.
     static let maxSources = 24
     static let maxPackageBytes = 1_048_576
-    /// Icon candidates the best is picked from.
+    /// Icon candidates of each kind the best is picked from.
     static let maxIconCandidates = 8
-    /// Folders (lowercased) whose apps aren't the project's own.
-    static let skippedFolders: Set<String> = [
-        "node_modules", "pods", "carthage", "deriveddata", "build", "dist", "out", "target", "vendor", "third_party", "thirdparty", "external",
-        "example", "examples", "sample", "samples", "demo", "demos", "test", "tests", "fixtures", "template", "templates"
-    ]
-    /// Words in an icon's path that mark a build that isn't the released app.
-    static let developmentWords: Set<String> = ["dev", "debug", "beta", "alpha", "staging", "nightly", "development", "rc", "canary", "preview"]
 
     var maxDepth = Self.defaultMaxDepth
     var maxEntries = Self.defaultMaxEntries
@@ -30,10 +23,11 @@ struct ProjectIdentityDetector: Sendable {
     func detect(root unresolved: URL, keeping current: ProjectDetection? = nil) -> ProjectDetection {
         let root = unresolved.canonicalized
         guard !isHomeOrAbove(root) else { return ProjectDetection(name: Self.folderName(root)) }
-        let sources = sources(root)
-        var name = displayName(root, sources: sources) ?? Self.folderName(root)
+        let rules = Self.rules(root.path)
+        let sources = sources(root, rules: rules)
+        var name = displayName(root, sources: sources, rules: rules) ?? Self.folderName(root)
         if let used = current?.name, used != name, Self.isBroken(used, sources: sources, root: root) { name = used }
-        return ProjectDetection(name: name, icon: icon(root, keeping: current?.icon))
+        return ProjectDetection(name: name, icon: icon(root, name: name.value, keeping: current?.icon))
     }
 
     /// Like `detect`, nil when the folder can't be read, before or after: an unmounted disk or a folder macOS guards says
@@ -45,10 +39,7 @@ struct ProjectIdentityDetector: Sendable {
         return isReadable() ? found : nil
     }
 
-    /// The folder holds dependencies, examples, tests, build output or (hidden) a tool's copies, not the project's own app.
-    static func isForeign(_ folder: String) -> Bool {
-        folder.hasPrefix(".") && folder != ".github" || skippedFolders.contains(folder.lowercased())
-    }
+    private static func rules(_ root: String) -> ProjectPathRules { ProjectPathRules(projectNames: [(root as NSString).lastPathComponent]) }
 
     /// Another branch's checkout (`git worktree add`) inside the project: a session's work, not the project's (#1729). A
     /// submodule's `.git` file points into `modules/` instead.
@@ -86,7 +77,7 @@ struct ProjectIdentityDetector: Sendable {
         if relative == ".git/HEAD" || relative == ".git/logs/HEAD" { return true }
         var folders = relative.split(separator: "/").map(String.init)
         guard let name = folders.popLast()?.lowercased(), isSourceName(name, folders: folders, root: root) else { return false }
-        return !folders.contains(where: isForeign)
+        return !folders.contains(where: rules(root).isForeign)
     }
 
     private static func isSourceName(_ name: String, folders: [String], root: String) -> Bool {
@@ -110,48 +101,68 @@ struct ProjectIdentityDetector: Sendable {
 
     // MARK: Icon
 
-    private func icon(_ root: URL, keeping current: DetectedIcon?) -> DetectedIcon? {
-        let found = IconCandidateFinder(maxCandidates: Self.maxIconCandidates, skipsForeignFolders: true).find(root: root)
-        // The finder's best kind wins; within it, the released app's icon before a development build's.
-        guard let first = found.first else { return nil }
-        let best = found.first { $0.kind == first.kind && !Self.isDevelopment($0.path) } ?? first
-        if let current, current.kind == best.kind, let kept = Self.kept(current, found: found, root: root),
-           Self.isDevelopment(best.path) || !Self.isDevelopment(kept) {
+    /// App icons before Android's, then favicons and image files together.
+    private static func tier(_ kind: IconCandidateKind) -> Int {
+        switch kind {
+        case .xcodeAppIcon, .iconComposer: 0
+        case .android: 1
+        case .web, .file: 2
+        }
+    }
+
+    private func icon(_ root: URL, name: String, keeping current: DetectedIcon?) -> DetectedIcon? {
+        // The name found ranks only: a file named after it alone isn't a candidate, `isSource` wouldn't notice it.
+        let rules = Self.rules(root.path).adding(name)
+        let found = IconCandidateFinder(maxCandidates: Self.maxIconCandidates, forDetection: true).ranked(root: root)
+        // The finder ranks within a kind; here the kinds meet. Equals keep the finder's order.
+        func rank(_ item: IconCandidateFinder.Found) -> [Int] {
+            let path = item.candidate.path, kind = item.candidate.kind
+            return [Self.tier(kind), rules.isDevelopment(path) ? 1 : 0, Self.tier(kind) == 0 ? rules.appIconRank(Self.appIcon(path, kind)) : 0,
+                    rules.partDepth(path), -item.side]
+        }
+        guard let best = found.enumerated().min(by: { (rank($0.element) + [$0.offset]).lexicographicallyPrecedes(rank($1.element) + [$1.offset]) })?
+            .element.candidate else { return nil }
+        // A set and a bundle are equally the app's: neither takes over from the other.
+        if let current, current.kind == best.kind || Self.tier(current.kind) == 0 && Self.tier(best.kind) == 0,
+           let kept = Self.kept(current, found: found.map(\.candidate), root: root),
+           rules.isDevelopment(best.path) || !rules.isDevelopment(kept) {
             return DetectedIcon(path: kept, kind: current.kind)
         }
         return DetectedIcon(path: best.path, kind: best.kind)
     }
 
-    /// Candidates of these kinds rank by name alone, so one more file in the repo (`add-icon.png`, `AppIcon-Blue`) would
-    /// take over from the icon in use: that one stays while it is there. An asset catalog's image is the one its set names
-    /// now. Nil for the kinds ranked by what they say (a page's links, sizes).
+    /// What an app icon goes by: the set of an asset catalog's image, a bundle itself.
+    private static func appIcon(_ path: String, _ kind: IconCandidateKind) -> String {
+        kind == .xcodeAppIcon ? (path as NSString).deletingLastPathComponent : path
+    }
+
+    /// Candidates of these kinds rank mostly by name, so one more file in the repo (`icon.png`, `AppIcon-Blue`) would take
+    /// over from the icon in use: that one stays while it is there and the rules still allow it. An asset catalog's image is
+    /// the one its set names now. Nil for the kinds ranked by what they say (a page's links, sizes).
     private static func kept(_ current: DetectedIcon, found: [IconCandidate], root: URL) -> String? {
         switch current.kind {
-        case .file: !isInForeignFolder(current.path, root: root) && IconResolver.image(current.path, root: root) != nil ? current.path : nil
+        case .file:
+            !isInForeignFolder(current.path, root: root) && rules(root.path).isPlainIconName(current.path) && IconResolver.image(current.path, root: root) != nil
+                ? current.path : nil
         case .iconComposer:
             if !isInForeignFolder(current.path, root: root), case .success = IconComposerRenderer().render(current.path, repositoryRoot: root) {
                 current.path
             } else { nil }
         case .xcodeAppIcon:
-            found.first {
-                $0.kind == .xcodeAppIcon && ($0.path as NSString).deletingLastPathComponent == (current.path as NSString).deletingLastPathComponent
-            }?.path
+            found.first { $0.kind == .xcodeAppIcon && appIcon($0.path, $0.kind) == appIcon(current.path, current.kind) }?.path
         case .android, .web: nil
         }
     }
 
     /// Whether a folder on the way to `path` is one the searches leave out.
     private static func isInForeignFolder(_ path: String, root: URL) -> Bool {
+        let rules = rules(root.path)
         var folder = root
         for name in path.split(separator: "/").dropLast() {
             folder.append(path: String(name))
-            if isForeign(String(name)) || isLinkedWorktree(folder) { return true }
+            if rules.isForeign(String(name)) || isLinkedWorktree(folder) { return true }
         }
         return false
-    }
-
-    private static func isDevelopment(_ path: String) -> Bool {
-        path.lowercased().split(whereSeparator: { !$0.isLetter }).contains { developmentWords.contains(String($0)) }
     }
 
     // MARK: Name
@@ -169,15 +180,26 @@ struct ProjectIdentityDetector: Sendable {
         return xcode.hasConflict(file) || sources.contains { $0.kind == .xcode && xcode.isBroken(project: $0.path) }
     }
 
-    private func displayName(_ root: URL, sources: [Source]) -> DetectedName? {
+    private func displayName(_ root: URL, sources: [Source], rules: ProjectPathRules) -> DetectedName? {
         for source in sources {
             let name = switch source.kind {
-            case .xcode: XcodeDisplayName(root: root).read(project: source.path)
+            case .xcode: XcodeDisplayName(root: root).read(project: source.path, rules: rules)
             case .package: Self.productName(root: root, path: source.path)
             }
-            if let name { return name }
+            if var name {
+                name.value = Self.withoutChannel(name.value)
+                return name
+            }
         }
         return nil
+    }
+
+    /// `Goose Alarm (Beta)` -> `Goose Alarm`. Without brackets the word may be the name's own.
+    static func withoutChannel(_ name: String) -> String {
+        guard let last = name.last, let open = name.lastIndex(of: last == ")" ? "(" : "["), last == ")" || last == "]" else { return name }
+        let words = ProjectPathRules.words(String(name[open...]))
+        guard !words.isEmpty, words.allSatisfy(ProjectPathRules.developmentWords.contains) else { return name }
+        return cleaned(String(name[..<open])) ?? name
     }
 
     /// `productName`, else electron-builder's `build.productName`. `name` is an identifier: never read.
@@ -202,14 +224,17 @@ struct ProjectIdentityDetector: Sendable {
         var kind: Kind
         var path: String
         var depth: Int
+        /// 1: a development build's.
+        var channel: Int
     }
 
-    /// Breadth-first, so nearest the root first; in one depth Xcode projects before packages, then by path.
-    private func sources(_ root: URL) -> [Source] {
+    /// Breadth-first, so nearest the root first; in one depth a development build's last, Xcode projects before packages, then by path.
+    private func sources(_ root: URL, rules: ProjectPathRules) -> [Source] {
         var found: [Source] = []
         var queue: [(path: String, depth: Int)] = [("", 0)]
         var index = 0, visited = 0
         let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey]
+        func channel(_ path: String) -> Int { rules.isDevelopment(path) ? 1 : 0 }
         while index < queue.count, visited < maxEntries {
             let (folder, depth) = queue[index]
             index += 1
@@ -225,18 +250,24 @@ struct ProjectIdentityDetector: Sendable {
                 let values = try? entry.resourceValues(forKeys: Set(keys))
                 guard values?.isSymbolicLink != true else { continue }
                 guard values?.isDirectory == true else {
-                    if name == "package.json" { found.append(Source(kind: .package, path: path, depth: depth)) }
+                    if name == "package.json" { found.append(Source(kind: .package, path: path, depth: depth, channel: channel(path))) }
                     continue
                 }
                 if name.lowercased().hasSuffix(".xcodeproj") {
-                    found.append(Source(kind: .xcode, path: path, depth: depth))
-                } else if depth < maxDepth, !Self.isForeign(name), !Self.isLinkedWorktree(entry) {
+                    found.append(Source(kind: .xcode, path: path, depth: depth, channel: channel(path)))
+                } else if depth < maxDepth, !rules.isForeign(name), !Self.isLinkedWorktree(entry) {
                     folders.append(path)
                 }
             }
             queue += folders.sorted().map { ($0, depth + 1) }
         }
-        return Array(found.sorted { ($0.depth, $0.kind.rawValue, $0.path) < ($1.depth, $1.kind.rawValue, $1.path) }.prefix(Self.maxSources))
+        // A sample's Xcode project isn't the project's own; the only one in the root folder is, unless named after the project.
+        let isAlone = found.count { $0.kind == .xcode && $0.depth == 0 } == 1
+        found.removeAll { source in
+            let name = ((source.path as NSString).lastPathComponent as NSString).deletingPathExtension
+            return source.kind == .xcode && rules.isSample(name) && !(isAlone && source.depth == 0 && !rules.extendsProjectName(name))
+        }
+        return Array(found.sorted { ($0.depth, $0.channel, $0.kind.rawValue, $0.path) < ($1.depth, $1.channel, $1.kind.rawValue, $1.path) }.prefix(Self.maxSources))
     }
 
     // MARK: Folder name

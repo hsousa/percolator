@@ -360,10 +360,10 @@ import Testing
         let f = try await fixture(); defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
         _ = try await f.update(project, .icon, user: .set(.icon(.symbol("hammer"))))
-        try FileManager.default.moveItem(at: f.repo.appending(path: "logo.png"), to: f.repo.appending(path: "new-logo.png"))
+        try FileManager.default.moveItem(at: f.repo.appending(path: "logo.png"), to: f.repo.appending(path: "logo-512.png"))
         await f.manager.followIdentity(project.id)
         #expect(try await current(f, project.id).settings?.resolvedIcon == .symbol("hammer"))
-        #expect(path(try await f.update(project, .icon, user: .remove).settings?.resolvedIcon) == "new-logo.png")
+        #expect(path(try await f.update(project, .icon, user: .remove).settings?.resolvedIcon) == "logo-512.png")
     }
 
     @Test func onlyTheProjectFolderCounts() async throws {

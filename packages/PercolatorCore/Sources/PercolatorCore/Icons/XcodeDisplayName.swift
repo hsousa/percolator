@@ -1,7 +1,7 @@
 import Foundation
 import PercolatorProtocol
 
-/// The display name of an Xcode project's first application target that has one, as its Release build would show it:
+/// The display name of an Xcode project's main application target that has one (`ordered`), as its Release build would show it:
 /// `INFOPLIST_KEY_CFBundleDisplayName`, else `CFBundleDisplayName` in its Info.plist. Reads `project.xcproj` (JSON) or
 /// `project.pbxproj`, and the xcconfig files they name. Anything unexpected is no name.
 struct XcodeDisplayName {
@@ -20,23 +20,42 @@ struct XcodeDisplayName {
         var layers: [BuildSettings.Layer]
     }
 
-    /// `project`: the repo-relative `*.xcodeproj`.
-    func read(project: String) -> DetectedName? {
+    /// `project`: the repo-relative `*.xcodeproj`. A name that says development build is taken only when no target has another.
+    func read(project: String, rules: ProjectPathRules) -> DetectedName? {
         let folder = (project as NSString).deletingLastPathComponent
         let projectName = ((project as NSString).lastPathComponent as NSString).deletingPathExtension
-        for target in targets(project: project, folder: folder).prefix(Self.maxTargets) {
-            let settings = BuildSettings(layers: target.layers + [
-                .init(values: ["PRODUCT_NAME": "$(TARGET_NAME)", "TARGET_NAME": target.name, "PROJECT_NAME": projectName,
-                               "SRCROOT": ".", "PROJECT_DIR": "."])
-            ])
-            if let found = settings.lookup(Self.setting), let name = settings.resolve(found.value).flatMap(ProjectIdentityDetector.cleaned) {
-                return DetectedName(value: name, file: found.file ?? project, key: Self.setting)
-            }
-            if let file = settings.lookup("INFOPLIST_FILE").flatMap({ settings.resolve($0.value) }).flatMap({ contained($0, in: folder) }),
-               let text = text(file), let raw = Self.plistString(Self.plistKey, in: text),
-               let name = settings.resolve(raw).flatMap(ProjectIdentityDetector.cleaned) {
-                return DetectedName(value: name, file: file, key: Self.plistKey)
-            }
+        let rules = rules.adding(projectName)
+        var fallback: DetectedName?
+        for target in Self.ordered(targets(project: project, folder: folder), rules: rules).prefix(Self.maxTargets) {
+            guard let name = name(target, project: project, folder: folder, projectName: projectName) else { continue }
+            guard rules.isDevelopment(name.value) else { return name }
+            fallback = fallback ?? name
+        }
+        return fallback
+    }
+
+    /// Main targets first: no sample or test app at all; development builds and helpers last, those named like the project
+    /// before others; else as the project lists them. `rules` knows the Xcode project's name too.
+    static func ordered(_ targets: [Target], rules: ProjectPathRules) -> [Target] {
+        targets.filter { !rules.isSample($0.name) }.enumerated().map { index, target in
+            let name = target.name
+            let isNamed = rules.isProject(name)
+            return (target: target, rank: [rules.isDevelopment(name) ? 1 : 0, !isNamed && ProjectPathRules.isSecondary(name) ? 1 : 0, isNamed ? 0 : 1, index])
+        }.sorted { $0.rank.lexicographicallyPrecedes($1.rank) }.map(\.target)
+    }
+
+    private func name(_ target: Target, project: String, folder: String, projectName: String) -> DetectedName? {
+        let settings = BuildSettings(layers: target.layers + [
+            .init(values: ["PRODUCT_NAME": "$(TARGET_NAME)", "TARGET_NAME": target.name, "PROJECT_NAME": projectName,
+                           "SRCROOT": ".", "PROJECT_DIR": "."])
+        ])
+        if let found = settings.lookup(Self.setting), let name = settings.resolve(found.value).flatMap(ProjectIdentityDetector.cleaned) {
+            return DetectedName(value: name, file: found.file ?? project, key: Self.setting)
+        }
+        if let file = settings.lookup("INFOPLIST_FILE").flatMap({ settings.resolve($0.value) }).flatMap({ contained($0, in: folder) }),
+           let text = text(file), let raw = Self.plistString(Self.plistKey, in: text),
+           let name = settings.resolve(raw).flatMap(ProjectIdentityDetector.cleaned) {
+            return DetectedName(value: name, file: file, key: Self.plistKey)
         }
         return nil
     }

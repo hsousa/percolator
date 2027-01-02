@@ -1,1 +1,1 @@
-NEW: Projects get their name and icon from the app in them. (#902)
+NEW: Projects get their name and icon from the app in them. (#902, #1735)

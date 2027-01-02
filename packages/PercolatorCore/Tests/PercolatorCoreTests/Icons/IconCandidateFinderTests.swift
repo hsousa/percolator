@@ -32,14 +32,14 @@ import Testing
         try f.write("resources/brand/background.png", data: png)
         let found = IconCandidateFinder().find(root: f.root)
         #expect(found.map(\.path) == [
-            "resources/Percolator-dev.icon", "resources/Percolator.icon",
-            "resources/brand/Percolator-1024.png", "resources/brand/Percolator-2048.png", "resources/brand/Percolator.svg"
+            "resources/Percolator.icon", "resources/Percolator-dev.icon",
+            "resources/brand/Percolator.svg", "resources/brand/Percolator-1024.png", "resources/brand/Percolator-2048.png"
         ])
         #expect(found.map(\.kind) == [.iconComposer, .iconComposer, .file, .file, .file])
         let attributes = try FileManager.default.attributesOfItem(atPath: f.root.appending(path: "resources/brand/Percolator-1024.png").path)
         let millis = Int64((try #require(attributes[.modificationDate] as? Date).timeIntervalSince1970 * 1000).rounded(.down))
-        #expect(found[2].token == "resources/brand/Percolator-1024.png:\(millis):\(png.count)")
-        #expect(found[0].token.hasPrefix("resources/Percolator-dev.icon:"))
+        #expect(found[3].token == "resources/brand/Percolator-1024.png:\(millis):\(png.count)")
+        #expect(found[1].token.hasPrefix("resources/Percolator-dev.icon:"))
     }
 
     /// snout: an Icon Composer bundle and a website's favicons.
@@ -81,7 +81,7 @@ import Testing
         #expect(found.allSatisfy { $0.kind == .android })
     }
 
-    @Test func indexHTMLReferencesComeFirstAmongWebCandidates() throws {
+    @Test func theLargerThenTheLinkedComeFirstAmongWebCandidates() throws {
         let f = try IconFixture()
         defer { f.remove() }
         try f.write("public/index.html", text: """
@@ -92,7 +92,7 @@ import Testing
         try f.write("public/img/fav.svg", text: "<svg/>")
         try f.write("static/favicon.png")
         let found = IconCandidateFinder().find(root: f.root)
-        #expect(found.map(\.path) == ["public/touch.png", "public/img/fav.svg", "static/favicon.png"])
+        #expect(found.map(\.path) == ["public/img/fav.svg", "public/touch.png", "static/favicon.png"])
         #expect(found.allSatisfy { $0.kind == .web })
     }
 
@@ -110,7 +110,7 @@ import Testing
         try f.write("AppIcon.appiconset/i.png")
         let found = IconCandidateFinder().find(root: f.root)
         #expect(found.map(\.kind) == [.xcodeAppIcon, .iconComposer, .android, .web, .file, .file, .file, .file])
-        #expect(found.suffix(4).map(\.path) == [".github/acme-banner.png", "assets/images/AppLogo.PNG", "icon.png", "docs/logo.svg"])
+        #expect(found.suffix(4).map(\.path) == ["docs/logo.svg", ".github/acme-banner.png", "assets/images/AppLogo.PNG", "icon.png"])
     }
 
     @Test func theSameFileIsListedOnce() throws {

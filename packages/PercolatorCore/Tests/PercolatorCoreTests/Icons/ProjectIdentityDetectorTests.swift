@@ -272,6 +272,214 @@ import Testing
         #expect(ProjectIdentityDetector().detect(root: f.root).icon?.path == "A/AppIcon.appiconset/a.png")
     }
 
+    // MARK: The right one (#1735)
+
+    private func icon(_ f: IconFixture, keeping path: String? = nil, _ kind: IconCandidateKind = .file) -> String? {
+        let current = path.map { ProjectDetection(icon: DetectedIcon(path: $0, kind: kind)) }
+        return ProjectIdentityDetector().detect(root: f.root, keeping: current).icon?.path
+    }
+
+    private func writeBundle(_ f: IconFixture, _ path: String) throws {
+        try f.writeBundle(path, json: IconComposerRendererTests.layers(#"{ "image-name" : "a.png" }"#), assets: ["a.png": IconFixture.png()])
+    }
+
+    @Test func aHelperAppsIconIsNotTheProjects() throws {
+        let f = try IconFixture(name: "my-app")
+        defer { f.remove() }
+        try f.write("helpers/remote/App/Assets.xcassets/AppIcon.appiconset/a.png", data: IconFixture.png())
+        #expect(icon(f) == nil)
+        try writeBundle(f, "apple/Goose/AppIcon.icon")
+        #expect(icon(f) == "apple/Goose/AppIcon.icon")
+        // Not by its folder's name: the nearer app's wins, set or bundle.
+        try f.write("apple/Goose/Remote/Assets.xcassets/AppIcon.appiconset/a.png", data: IconFixture.png())
+        #expect(icon(f) == "apple/Goose/AppIcon.icon")
+        #expect(icon(f, keeping: "apple/Goose/Remote/Assets.xcassets/AppIcon.appiconset/a.png", .xcodeAppIcon) == "apple/Goose/Remote/Assets.xcassets/AppIcon.appiconset/a.png",
+                "one in use stays")
+    }
+
+    /// Flutter calls the main app's folder and target Runner.
+    @Test func aFlutterAppIsTheProjects() throws {
+        let f = try IconFixture(name: "my-app")
+        defer { f.remove() }
+        try f.write("ios/Runner/Assets.xcassets/AppIcon.appiconset/a.png", data: IconFixture.png())
+        try f.write("ios/Runner.xcodeproj/project.pbxproj", text: pbxproj([("Runner", "application", "\(Self.displayName) = Goose;")]))
+        #expect(icon(f) == "ios/Runner/Assets.xcassets/AppIcon.appiconset/a.png")
+        #expect(name(f)?.value == "Goose")
+    }
+
+    @Test func iconsOfOtherThingsAreNotTheProjects() throws {
+        let f = try IconFixture(name: "my-app")
+        defer { f.remove() }
+        for path in ["SocialSDK/Dialog.bundle/images/sdkicon.png", "old_backup_2026-02-10/images/icon.png", "assets/chrome-logo.png", "assets/icon-error.svg", "GooseSample/assets/icon.png"] {
+            try f.write(path, data: IconFixture.png())
+        }
+        #expect(icon(f) == nil)
+        #expect(icon(f, keeping: "assets/chrome-logo.png") == nil, "one in use that no longer counts goes")
+        try f.write("plugin/assets/icon.png", data: IconFixture.png(width: 200, height: 200))
+        #expect(icon(f) == "plugin/assets/icon.png")
+        try f.write("docs/logo.png", data: IconFixture.png(width: 90, height: 90))
+        #expect(icon(f) == "docs/logo.png", "the project's own before a part's")
+        try f.write("plugin/public/favicon.svg", text: "<svg/>")
+        #expect(icon(f) == "docs/logo.png", "also before a part's favicon")
+    }
+
+    @Test func theLargerIconOfASiteWins() throws {
+        let f = try IconFixture(name: "my-app")
+        defer { f.remove() }
+        try f.write("index.html", text: #"<link rel="icon" href="/favicon-32x32.png">"#)
+        try f.write("static/favicon-32x32.png", data: IconFixture.png(width: 32, height: 32))
+        try f.write("public/favicon-32x32.png", data: IconFixture.png(width: 32, height: 32))
+        try f.write("static/apple-touch-icon.png", data: IconFixture.png(width: 180, height: 180))
+        #expect(icon(f) == "static/apple-touch-icon.png")
+        #expect(icon(f, keeping: "static/favicon-32x32.png", .web) == "static/apple-touch-icon.png")
+        // By its pixels, not by the number in its name; a wide image by its short side.
+        try f.write("static/favicon-999.png", data: IconFixture.png(width: 16, height: 16))
+        try f.write("logo.png", data: IconFixture.png(width: 400, height: 100))
+        #expect(icon(f) == "static/apple-touch-icon.png")
+        try f.write("logo.png", data: IconFixture.png(width: 400, height: 400))
+        #expect(icon(f) == "logo.png")
+    }
+
+    @Test func aMaskIsNoIcon() throws {
+        let f = try IconFixture(name: "my-app")
+        defer { f.remove() }
+        for mask in ["favicon-mask.svg", "favicon-monochrome.svg"] { try f.write("public/\(mask)", text: "<svg/>") }
+        try f.write("index.html", text: #"<link rel="icon" href="/favicon-mask.svg">"#)
+        #expect(icon(f) == nil)
+        try f.write("public/icon.png", data: IconFixture.png())
+        #expect(ProjectIdentityDetector().detect(root: f.root).icon == DetectedIcon(path: "public/icon.png", kind: .web))
+        #expect(IconCandidateFinder().find(root: f.root).map(\.path).first == "public/icon.png", "the person's search lists masks last")
+        #expect(IconCandidateFinder().find(root: f.root).count == 3)
+    }
+
+    @Test func thePrimaryAppIconWins() throws {
+        let f = try IconFixture(name: "my-app")
+        defer { f.remove() }
+        for index in 0..<10 { try f.write("App/Icons.xcassets/Black\(index)Icon.appiconset/a.png", data: IconFixture.png()) }
+        #expect(icon(f) == "App/Icons.xcassets/Black0Icon.appiconset/a.png")
+        try f.write("App/Parts/Default.xcassets/AppIconLLC.appiconset/a.png", data: IconFixture.png())
+        #expect(icon(f) == "App/Parts/Default.xcassets/AppIconLLC.appiconset/a.png")
+        try writeBundle(f, "App/Parts/My-App.icon")
+        #expect(icon(f) == "App/Parts/My-App.icon", "named like the project; many sets don't hide it")
+    }
+
+    @Test func aSampleAppsNameIsNotTheProjects() throws {
+        let f = try IconFixture(name: "GooseSDK")
+        defer { f.remove() }
+        let app = pbxproj([("iOS Sample", "application", "\(Self.displayName) = Sample;"), ("GooseTests", "application", "\(Self.displayName) = Tests;")])
+        try f.write("GooseSDKSample/A.xcodeproj/project.pbxproj", text: pbxproj([("App", "application", "\(Self.displayName) = Goose;")]))
+        try f.write("sdk/A.xcodeproj/project.pbxproj", text: app)
+        try f.write("sdk/GooseDemo.xcodeproj/project.pbxproj", text: pbxproj([("App", "application", "\(Self.displayName) = Goose;")]))
+        #expect(name(f) == DetectedName(value: "GooseSDK"))
+        // A project that is itself a sample is its own.
+        let own = try IconFixture(name: "goose-demo")
+        defer { own.remove() }
+        try own.write("GooseDemo/GooseDemo.xcodeproj/project.pbxproj", text: pbxproj([("GooseDemo", "application", "\(Self.displayName) = Honk;")]))
+        #expect(name(own)?.value == "Honk")
+    }
+
+    @Test func theMainTargetNamesTheProject() throws {
+        let f = try IconFixture(name: "my-app")
+        defer { f.remove() }
+        func write(_ targets: [(String, String)]) throws {
+            try f.write("Goose.xcodeproj/project.pbxproj", text: pbxproj(targets.map { ($0.0, "application", "\(Self.displayName) = \"\($0.1)\";") }))
+        }
+        try write([("Goose Helper", "Goose Agent"), ("Goose Watch App", "Wrist"), ("Goose Beta", "Goose B"), ("Canary", "Goose Canary"), ("Extra", "Extra"), ("Goose", "Goose Alarm")])
+        #expect(name(f)?.value == "Goose Alarm")
+        try write([("Goose Helper", "Goose Agent"), ("Goose Beta", "Goose B"), ("Extra", "Extra")])
+        #expect(name(f)?.value == "Extra")
+        try write([("Other", "Goose Nightly"), ("Goose Helper", "Goose Agent")])
+        #expect(name(f)?.value == "Goose Agent", "a released app's name before a development build's")
+        try write([("Goose", "Goose Nightly")])
+        #expect(name(f)?.value == "Goose Nightly", "the only one")
+        try f.write("Goose.xcodeproj/project.pbxproj", text: "{")
+        try f.write("apps/beta/package.json", text: #"{"productName": "Goose B"}"#)
+        try f.write("apps/desktop/package.json", text: #"{"productName": "Goose"}"#)
+        #expect(name(f)?.value == "Goose")
+    }
+
+    /// Words that mark other things are fine in the project's own name.
+    @Test(arguments: [
+        ("speedtest-ios", "SpeedTest", "SpeedTest"), ("client", "SpeedTest", "App"), ("Helper", "Helper/Helper", "Helper"),
+        ("mail", "CanaryMail", "App"), ("db-backup", "DBBackup/DBBackup", "DBBackup")
+    ])
+    func aProjectMayBeNamedLikeAnotherThing(root: String, project: String, folder: String) throws {
+        let f = try IconFixture(name: root)
+        defer { f.remove() }
+        let target = (project as NSString).lastPathComponent
+        try f.write("\(project).xcodeproj/project.pbxproj", text: pbxproj([
+            ("Mail Helper", "application", "\(Self.displayName) = Helps;"), (target, "application", "\(Self.displayName) = \"Canary Own\";")
+        ]))
+        try f.write("\(folder)/Assets.xcassets/AppIcon.appiconset/a.png", data: IconFixture.png())
+        #expect(icon(f) != nil)
+        // "Canary" is a development word unless the project's name has it.
+        #expect(name(f)?.value == (root == "mail" ? "Canary Own" : "Helps"))
+        #expect(name(f)?.file == "\(project).xcodeproj")
+    }
+
+    @Test func aLoneDemoOfTheProjectDoesNotNameIt() throws {
+        let f = try IconFixture(name: "goose")
+        defer { f.remove() }
+        try f.write("GooseDemo.xcodeproj/project.pbxproj", text: pbxproj([("GooseDemo", "application", "\(Self.displayName) = Demo;")]))
+        #expect(name(f) == DetectedName(value: "Goose"))
+    }
+
+    @Test func aProjectNamedMonoHasItsIcon() throws {
+        let f = try IconFixture(name: "mono")
+        defer { f.remove() }
+        try f.write("assets/mono-logo.png", data: IconFixture.png())
+        #expect(icon(f) == "assets/mono-logo.png")
+    }
+
+    /// A linked image counts with its real size, and a `favicon` folder isn't a part of the project.
+    @Test func linksAndFaviconFoldersCount() throws {
+        let f = try IconFixture(name: "my-app")
+        defer { f.remove() }
+        try f.write("design/big.png", data: IconFixture.png(width: 200, height: 200))
+        try f.write("public/favicon-16.png", data: IconFixture.png(width: 16, height: 16))
+        try f.link("public/apple-touch-icon.png", to: "../design/big.png")
+        #expect(icon(f) == "public/apple-touch-icon.png")
+        try FileManager.default.removeItem(at: f.root.appending(path: "public/apple-touch-icon.png"))
+        try f.write("public/favicon/touch.png", data: IconFixture.png(width: 180, height: 180))
+        try f.write("index.html", text: #"<link rel="apple-touch-icon" href="/favicon/touch.png">"#)
+        try f.write("docs/logo.png", data: IconFixture.png(width: 32, height: 32))
+        #expect(icon(f) == "public/favicon/touch.png")
+    }
+
+    /// The watcher doesn't know the display name, so detection doesn't pick a file by it.
+    @Test func aFileNamedAfterTheDisplayNameIsNoCandidate() throws {
+        let f = try IconFixture(name: "my-app")
+        defer { f.remove() }
+        try f.write("package.json", text: #"{"productName": "Goose"}"#)
+        try f.write("assets/goose.png", data: IconFixture.png())
+        #expect(icon(f) == nil)
+        try writeBundle(f, "Alt.icon")
+        try writeBundle(f, "Goose.icon")
+        #expect(icon(f) == "Goose.icon", "it ranks")
+    }
+
+    @Test(arguments: [
+        ("Goose (Beta)", "Goose"), ("Goose [Nightly]", "Goose"), ("Goose (Classic)", "Goose (Classic)"), ("Goose Beta", "Goose Beta"),
+        ("(Beta)", "(Beta)"), ("Goose ()", "Goose ()"), ("Goose)", "Goose)"), ("Goose (Beta) 2", "Goose (Beta) 2")
+    ])
+    func dropsTheChannelInBrackets(name: String, expected: String) {
+        #expect(ProjectIdentityDetector.withoutChannel(name) == expected)
+    }
+
+    @Test func wordsSplitAtCapitalsAndSeparators() {
+        #expect(ProjectPathRules.words("MEOAppIcon-dark29@2x") == ["meo", "app", "icon", "dark", "x"])
+        #expect(ProjectPathRules.words("GooseSDKSample_v2") == ["goose", "sdk", "sample", "v"])
+        #expect(ProjectPathRules.words("2048 --") == [])
+    }
+
+    @Test(arguments: [
+        ("icon.png", true), ("Icon-72@2x.png", true), ("AppIcon29x29.png", true), ("logo-dark.svg", true), ("MyApp-logo.png", true), ("my-app.png", true),
+        ("icon-dev.png", true), ("icon-iOS.png", true), ("AppIcon-macOS.png", true), ("my-app-banner.png", false), ("chrome-logo.png", false), ("command-icon.png", false), ("sdkicon.png", false), ("dark.png", false)
+    ])
+    func plainIconNames(file: String, isPlain: Bool) {
+        #expect(ProjectPathRules(projectNames: ["my-app"]).isPlainIconName("assets/\(file)") == isPlain)
+    }
+
     // MARK: Following (#1729)
 
     /// One more file in the repo doesn't take over from the icon in use; a better kind or the file going does.
@@ -281,13 +489,13 @@ import Testing
         func icon(_ current: DetectedIcon?) -> DetectedIcon? { ProjectIdentityDetector().detect(root: f.root, keeping: ProjectDetection(icon: current)).icon }
         let logo = try f.write("logo.png", data: IconFixture.png())
         let used = try #require(icon(nil))
-        try f.write("add-icon.png", data: IconFixture.png())
-        #expect(icon(nil)?.path == "add-icon.png")
+        try f.write("icon.png", data: IconFixture.png())
+        #expect(icon(nil)?.path == "icon.png")
         #expect(icon(used) == used)
         try FileManager.default.removeItem(at: logo)
-        #expect(icon(used)?.path == "add-icon.png")
+        #expect(icon(used)?.path == "icon.png")
         try f.write("public/favicon.png", data: IconFixture.png())
-        #expect(icon(DetectedIcon(path: "add-icon.png", kind: .file)) == DetectedIcon(path: "public/favicon.png", kind: .web))
+        #expect(icon(DetectedIcon(path: "icon.png", kind: .file)) == DetectedIcon(path: "public/favicon.png", kind: .web))
     }
 
     /// Of an asset catalog the set in use stays, with the image it names now; a development build's gives way.
@@ -305,7 +513,8 @@ import Testing
         try set("AppIcon-Blue", image: "b.png")
         try set("AppIcon-Beta", image: "c.png")
         #expect(icon("AppIcon.appiconset/a.png") == "AppIcon.appiconset/a.png")
-        #expect(icon("AppIcon-Beta.appiconset/c.png") == "AppIcon-Blue.appiconset/b.png")
+        #expect(icon("AppIcon-Blue.appiconset/b.png") == "AppIcon-Blue.appiconset/b.png")
+        #expect(icon("AppIcon-Beta.appiconset/c.png") == "AppIcon.appiconset/a.png")
         try set("AppIcon", image: "new.png")
         #expect(icon("AppIcon.appiconset/a.png") == "AppIcon.appiconset/new.png")
     }
@@ -333,11 +542,11 @@ import Testing
         func icon(_ path: String, _ kind: IconCandidateKind) -> String? {
             ProjectIdentityDetector().detect(root: f.root, keeping: ProjectDetection(icon: DetectedIcon(path: path, kind: kind))).icon?.path
         }
-        try f.write("my-icon.png", data: IconFixture.png())
+        try f.write("icon.png", data: IconFixture.png())
         try f.write("wt/assets/logo.png", data: IconFixture.png())
         #expect(icon("wt/assets/logo.png", .file) == "wt/assets/logo.png")
         try f.write("wt/.git", text: "gitdir: /x/.git/worktrees/wt\n")
-        #expect(icon("wt/assets/logo.png", .file) == "my-icon.png")
+        #expect(icon("wt/assets/logo.png", .file) == "icon.png")
         let layers = IconComposerRendererTests.layers(#"{ "image-name" : "a.png" }"#)
         try f.writeBundle("A.icon", json: layers, assets: ["a.png": IconFixture.png()])
         try f.writeBundle("B.icon", json: layers, assets: ["a.png": IconFixture.png()])
@@ -388,6 +597,7 @@ import Testing
         ("my-app.png", true), ("brand.svg", true), ("public/img/brand.jpg", true), ("A.xcassets/AppIcon.appiconset/64.png", true), ("A.xcassets/AppIcon.appiconset/Contents.json", true),
         ("A.icon/icon.json", true), ("A.icon", true), ("res/mipmap-xhdpi/x.png", true), (".git/logs/HEAD", true), (".git/HEAD", true),
         ("README.md", false), ("Sources/App.swift", false), ("shots/one.png", false), ("data/Contents.json", false),
+        ("static/icon.png", true), ("helpers/x/package.json", false), ("old_backup/public/icon.png", false), ("AcmeSample/package.json", false), ("my-app/package.json", true),
         ("node_modules/a/package.json", false), (".build/x/Info.plist", false), (".claude/worktrees/a/package.json", false),
         (".git/worktrees/a/logs/HEAD", false), (".git/index", false), ("", false)
     ])

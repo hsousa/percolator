@@ -609,7 +609,12 @@ struct RealBrowserHostTests {
         guard !path.contains(".."), let data = try? Data(contentsOf: file) else {
             return .body(Data("not found".utf8), status: 404)
         }
-        let type = file.pathExtension == "html" ? "text/html; charset=utf-8" : "text/plain; charset=utf-8"
+        let type = switch file.pathExtension {
+        case "html": "text/html; charset=utf-8"
+        case "mp4": "video/mp4"
+        case "webm": "video/webm"
+        default: "text/plain; charset=utf-8"
+        }
         return .body(data, status: 200, headers: ["Content-Type": type])
     }
 

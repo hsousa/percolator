@@ -27,7 +27,9 @@ public enum BrowserTools {
                 path: a local HTML file (a mockup or page you wrote) opens rendered as a file:// page. Answers once the page \
                 has loaded (up to 15 s). \
                 In such a page ES modules and fetch() don't load: bundle or inline its scripts; relative CSS, scripts and \
-                images beside it load. Reuses the session's tab already showing that address; a new tab joins the session's \
+                images beside it load. H.264, HEVC, AAC and HLS media don't play in this browser, and AAC sound can be missing \
+                without an error: that is no bug in the page (check it in Safari or a simulator, or use AV1/VP9 with Opus). \
+                Reuses the session's tab already showing that address; a new tab joins the session's \
                 other browser tabs where the person put them. To show a change to a page you opened, browser_reload its tab \
                 instead of opening a new address and closing the old tab. Shows the tab to the person (reveal) unless reveal \
                 is false; close it with workspace_close.

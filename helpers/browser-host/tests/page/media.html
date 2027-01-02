@@ -1,0 +1,32 @@
+<!doctype html>
+<!-- Failed and playing media (#1740): RealBrowserHostTests' browser_snapshot media rows. Title "media settled" once all four are. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Media Test</title>
+</head>
+<body>
+<video id="h264" muted></video>
+<video id="children" muted></video>
+<video id="vp9" muted></video>
+<audio id="missing"></audio>
+<script>
+  let left = 4;
+  const settled = () => { if (--left === 0) document.title = 'media settled'; };
+  const byID = (id) => document.getElementById(id);
+  const load = (id, event, src) => {
+    byID(id).addEventListener(event, settled, { once: true });
+    byID(id).src = src;
+  };
+  load('h264', 'error', 'h264.mp4');
+  load('vp9', 'ended', 'vp9.webm');
+  byID('vp9').play();
+  load('missing', 'error', 'missing.mp3');
+  const source = document.createElement('source');
+  source.src = 'h264.mp4?source';
+  // The element reaches NETWORK_NO_SOURCE just after its last source's error event.
+  source.addEventListener('error', () => setTimeout(settled, 100), { once: true });
+  byID('children').append(source);
+</script>
+</body>
+</html>

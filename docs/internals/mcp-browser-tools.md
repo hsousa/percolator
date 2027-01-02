@@ -19,6 +19,13 @@ Code: `packages/PercolatorCore/Sources/PercolatorMCPKit/Browser*.swift`. Invaria
 
 - `BrowserTools.tabID` checks the tabs cache (welcome + `session.upserted` + `browser.tabState`) after parsing: absent -> "isn't open in this session anymore (closed?)" with `browser_list`/`browser_open` advice, nothing sent. The cache can lag only for a tab opened elsewhere moments ago; `openBrowser` already waits for its own tab to show.
 
+## Failed media in `browser_snapshot` (#1740)
+
+- The engine (official CEF build, no `proprietary_codecs`) plays no H.264, HEVC, AAC or HLS; no switch adds them. AV1, VP9, VP8, Opus, FLAC, MP3 and WAV play. An AV1 file with AAC sound plays with no error and no sound. `browser_open`'s description, the browser guide and the troubleshooting page say so: change all three if the engine gains the codecs (`RealBrowserHostTests.snapshotSaysWhichMediaFailedAndWhy` then fails).
+- The script lists every `<video>`/`<audio>` of the document and its open shadow roots with a `MediaError`, or with `networkState` 3: when all `<source>` children fail the browser sets no `MediaError`. Hidden ones count (an `<audio>` without controls is never shown). Any error, not only codecs.
+- Not seen: media in iframes, a detached `new Audio()`, a refused MSE `addSourceBuffer` (throws in the page, no element error).
+- At most 50 lines, 2000 characters per address or message (`data:` addresses 80), then a count.
+
 ## Screenshots
 
 - Viewport: `Page.captureScreenshot {format: png}` -> `ScreenshotFitter.fit` (long edge <= 2000 past 3 MiB). Reply "reply too large" -> one `{format: jpeg, quality: 80}` retry, sent as is when <= `ScreenshotFitter.maxBytes`.

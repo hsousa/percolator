@@ -146,4 +146,23 @@ extension RealBrowserHostTests {
             await harness.finish()
         }
     }
+
+    /// #1740. If the H.264 rows stop failing, the engine gained the codecs: update `browser_open`'s note and the docs.
+    @Test func snapshotSaysWhichMediaFailedAndWhy() async throws {
+        try await withHost { host in
+            let mark = host.mark
+            try await host.client.createTab(id: "m1", url: host.url("/media.html"), width: 801, height: 601)
+            _ = try await host.event(BrowserHostEventName.title, tab: "m1", after: mark) { $0.data["title"] == "media settled" }
+            let harness = MCPHarness(context: HostToolContext(client: host.client, tabs: ["m1"]))
+            let text = try #require(await harness.callTool(
+                id: 1, "browser_snapshot", arguments: #"{"tab": "\#(HostToolContext.host.rawValue):m1"}"#).text)
+            await harness.finish()
+            let errors = text.components(separatedBy: "\n").filter { $0.hasPrefix("Media error: ") }
+            #expect(errors.count == 3, "\(text)")
+            #expect(errors.contains { $0.contains("/h264.mp4\" failed: MediaError code 4") && $0.contains("DEMUXER_ERROR_NO_SUPPORTED_STREAMS") }, "\(text)")
+            #expect(errors.contains { $0.contains("/h264.mp4?source\" failed: none of its sources") }, "\(text)")
+            #expect(errors.contains { $0.hasPrefix("Media error: audio") && $0.contains("/missing.mp3") }, "\(text)")
+            #expect(!text.contains("vp9.webm"), "\(text)")
+        }
+    }
 }

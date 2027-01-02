@@ -44,6 +44,14 @@ On the Mac, the usual shortcuts work: ⌘R reloads the page, ⇧⌘R reloads it 
 
 Web Inspector docks below the page in the same tab, so you can debug without leaving the session.
 
+### Video and sound
+
+The built-in browser plays AV1, VP9 and VP8 video, and Opus, FLAC, MP3 and WAV sound. It can't play H.264 or HEVC video, AAC sound or HLS streams, so many MP4 files and some streaming sites don't work in a browser tab. A video with AAC sound can also play silently, without an error. That is a limit of the browser, not a bug in the page.
+
+To check such a page, open it in Safari or in a simulator. For your own pages, AV1 or VP9 video with Opus sound plays in a browser tab. Agents know about the limit, and see which video or sound on a page failed and why.
+
+A video file you open in a [preview tab](#file-preview-and-files) is not affected.
+
 ### Start a session from an issue
 
 Open a GitHub, GitLab or Forejo issue in a browser tab, or an issue in the side panel of a GitHub project, and the toolbar shows a **Start Session** icon next to the address. It opens New Session on the project whose git remote is the issue's repository, with the message filled in. If none of your projects match, or several do, you pick one first. If the project the tab belongs to matches, Percolator uses that one. Nothing starts until you send the message.

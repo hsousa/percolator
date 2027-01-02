@@ -77,6 +77,12 @@ Percolator looks for `claude` and `codex` on your login shell's `PATH`. It tells
 
 If it says your login shell could not be read, or took too long to start, your shell startup files are probably slow or waiting for input. Fix that, then choose **Check Again**. Setting the binary path avoids the lookup.
 
+## A video or its sound doesn't play in a browser tab
+
+The built-in browser can't play H.264 or HEVC video, AAC sound or HLS streams. An MP4 file may not start, a streaming site may say that your browser isn't supported, or a video may play without sound. The page itself is probably fine.
+
+Open the page in Safari or in a simulator instead. If it is your own page, offer AV1 or VP9 video with Opus sound. See [Video and sound](/percolator/docs/guides/browser-and-simulator/#video-and-sound).
+
 ## Low on disk
 
 Worktrees, build products and simulators take space. When free space drops below a limit, Percolator shows a Low disk space notice and starts to free what it can, such as worktrees nobody is using and ignored files. It never deletes files git tracks. It counts the space that is free right now, so Finder, which adds what macOS could clear, may show more.

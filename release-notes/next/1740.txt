@@ -1,0 +1,1 @@
+NEW: Agents see which video or sound on a page failed and why, and know which formats the built-in browser can't play. (#1740)

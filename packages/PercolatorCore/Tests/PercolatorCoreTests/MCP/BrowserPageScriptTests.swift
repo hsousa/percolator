@@ -15,6 +15,18 @@ import PercolatorProtocol
         class DomNode {
           constructor(type) { this.nodeType = type; this.childNodes = []; this.parent = null; }
           get parentNode() { return this.parent; }
+          // Light descendants only, like the browser: never into a shadow root. Selectors: '*'.
+          querySelectorAll(selector) {
+            if (selector !== '*') throw new Error('the stub only knows *');
+            const found = [], left = [...this.childNodes].reverse();
+            while (left.length) {
+              const n = left.pop();
+              if (n.nodeType !== 1) continue;
+              found.push(n);
+              for (let i = n.childNodes.length - 1; i >= 0; i--) left.push(n.childNodes[i]);
+            }
+            return found;
+          }
           get isConnected() {
             let n = this;
             while (n.parent || n.host) n = n.parent || n.host;
@@ -225,6 +237,71 @@ import PercolatorProtocol
             ]));
             """)
         #expect(Self.lines(value) == [#"button "Real" [ref=\#(Self.r(1))]"#])
+    }
+
+    static func media(_ value: JSONValue) -> [JSONValue] { value["media"]?.arrayValue ?? [] }
+
+    @Test func failedMediaIsListedWithItsSourceCodeAndMessage() throws {
+        let value = try Self.run("""
+            const error = { code: 4, message: 'DEMUXER_ERROR_NO_SUPPORTED_STREAMS: no streams' };
+            document = page(h('body', {}, {}, [
+              h('video', {}, { currentSrc: 'https://a.test/a.mp4', error }),
+              h('audio', {}, { currentSrc: '', src: 'https://a.test/b.m4a', error: { code: 2, message: '' } }),
+              h('video', {}, { currentSrc: 'https://a.test/ok.webm', error: null, networkState: 1 }),
+              h('video', {}, { currentSrc: '', error: null, networkState: 0 }),
+            ]));
+            """)
+        #expect(Self.media(value) == [
+            .object(["tag": .string("video"), "sources": .array([.string("https://a.test/a.mp4")]), "code": .number(4),
+                     "message": .string("DEMUXER_ERROR_NO_SUPPORTED_STREAMS: no streams")]),
+            .object(["tag": .string("audio"), "sources": .array([.string("https://a.test/b.m4a")]), "code": .number(2), "message": .string("")]),
+        ])
+        #expect(value["mediaOmitted"] == .number(0))
+    }
+
+    /// With `<source>` children the browser sets no `MediaError`, only `networkState` 3 (NETWORK_NO_SOURCE).
+    @Test func mediaWhoseSourceElementsAllFailedListsThem() throws {
+        let value = try Self.run("""
+            document = page(h('body', {}, {}, [
+              h('video', {}, { currentSrc: 'https://a.test/b.mov', error: null, networkState: 3 }, [
+                'fallback', h('source', {}, { src: 'https://a.test/a.mp4' }), h('source', {}, { src: 'https://a.test/b.mov' }), h('p'),
+              ]),
+            ]));
+            """)
+        #expect(Self.media(value) == [
+            .object(["tag": .string("video"), "sources": .array([.string("https://a.test/a.mp4"), .string("https://a.test/b.mov")]),
+                     "code": .null, "message": .string("")]),
+        ])
+    }
+
+    /// An `<audio>` without controls is never visible, players live in shadow roots, and the walk stops at its node budget.
+    @Test func failedMediaIsFoundHiddenInShadowRootsAndPastTheSnapshotLimits() throws {
+        let value = try Self.run("""
+            const failed = (name) => ({ currentSrc: name, error: { code: 3, message: 'm' } });
+            const kids = [];
+            for (let i = 0; i < 21000; i++) kids.push(h('div'));
+            document = page(h('body', {}, {}, [
+              h('div', { hidden: '' }, {}, [h('x-player', {}, { shadow: [h('x-inner', {}, { shadow: [h('video', {}, failed('shadow'))] })] })]),
+              ...kids,
+              h('audio', {}, { ...failed('last'), style: { display: 'none' } }),
+            ]));
+            """)
+        #expect(Self.media(value).map { $0["sources"] } == [.array([.string("last")]), .array([.string("shadow")])])
+    }
+
+    @Test func failedMediaIsBoundedAndADataAddressIsShortened() throws {
+        let value = try Self.run("""
+            const kids = [];
+            for (let i = 0; i < 60; i++) {
+              kids.push(h('video', {}, { currentSrc: 'data:video/mp4;base64,' + 'A'.repeat(100000), error: { code: 4, message: 'm'.repeat(100000) } }));
+            }
+            document = page(h('body', {}, {}, kids));
+            """)
+        #expect(Self.media(value).count == 50)
+        #expect(value["mediaOmitted"] == .number(10))
+        let source = try #require(Self.media(value).first?["sources"]?.arrayValue?.first?.stringValue)
+        #expect(source.hasPrefix("data:video/mp4;base64,") && source.count <= 81, "\(source.count)")
+        #expect((Self.media(value).first?["message"]?.stringValue?.count ?? .max) <= 2000)
     }
 
     @Test func aHugeDocumentGivesBoundedOutputAndCountsWhatItLeftOut() throws {

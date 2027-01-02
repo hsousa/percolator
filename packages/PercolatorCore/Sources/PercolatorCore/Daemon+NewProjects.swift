@@ -44,4 +44,19 @@ extension Daemon {
             },
             addProject: { try await manager.addProject(path: $0, space: $2, named: $1) })
     }
+
+    /// What reads the conversations in every provider home (#1728). The person's own homes only for a daemon on its default
+    /// home, as with the conversation move: a fixture or test daemon must never show the person's folders.
+    static func conversationReader(
+        accounts: AccountStore, providers: AgentProviders, includesPersons: Bool
+    ) -> @Sendable () async -> (@Sendable ((URL) -> Bool) -> [ProviderID: [StoredConversation]]) {
+        {
+            let homes = await accounts.conversationHomes(includesPersons: includesPersons)
+            return { mayRead in
+                homes.reduce(into: [:]) {
+                    $0[$1.provider, default: []] += providers[$1.provider]?.storedConversations(in: $1.directory, mayRead: mayRead) ?? []
+                }
+            }
+        }
+    }
 }

@@ -27,6 +27,8 @@ public final class AddProjectDraft {
     public let browser: HostBrowserModel
     /// The repositories in the folder picked (#1727); nil on a daemon that can't list them.
     public let offer: RepositoryOffer?
+    /// The repositories already used with an agent (#1728); nil on a daemon that can't list them.
+    public let suggestions: SuggestedRepositories?
     /// The space it lands in (#1725).
     public let placement: ProjectPlacement
     /// The host's name (the breadcrumb's home) and whether it is This Mac (its privacy pane can be opened).
@@ -37,8 +39,16 @@ public final class AddProjectDraft {
     @ObservationIgnored public var onAdded: (@MainActor (Project) -> Void)?
     /// The step still shows: a folder whose lookup the person didn't wait for isn't added.
     @ObservationIgnored var isShown: @MainActor () -> Bool = { true }
-    /// Several were added to the space, or some refused, from the folder given.
-    @ObservationIgnored public var onAddedSeveral: (@MainActor (AddedProjects, SpaceID?, String) -> Void)?
+    /// What several are added from: still there, the first is shown.
+    public enum SeveralSource: Equatable, Sendable {
+        /// The repositories in a folder (#1727).
+        case folder(String)
+        /// The ones used with an agent (#1728).
+        case suggestions
+    }
+
+    /// Several were added to the space, or some refused, from the source given.
+    @ObservationIgnored public var onAddedSeveral: (@MainActor (AddedProjects, SpaceID?, SeveralSource) -> Void)?
 
     @ObservationIgnored private let requestSeveral: @MainActor @Sendable ([String], SpaceID?) async -> AddedProjects
     @ObservationIgnored private let request: @MainActor @Sendable (String, SpaceID?) async throws -> Project
@@ -50,10 +60,11 @@ public final class AddProjectDraft {
     public init(
         hostName: String, isLocal: Bool, placement: ProjectPlacement, browse: @escaping @MainActor @Sendable (String?, SpaceID?) async throws -> HostDirectory,
         add: @escaping @MainActor @Sendable (String, SpaceID?) async throws -> Project, existing: @escaping @MainActor (ProjectID) -> Project?,
-        clone: CloneDraft? = nil, create: NewProjectDraft? = nil, offer: RepositoryOffer? = nil,
+        clone: CloneDraft? = nil, create: NewProjectDraft? = nil, offer: RepositoryOffer? = nil, suggestions: SuggestedRepositories? = nil,
         addSeveral: @escaping @MainActor @Sendable ([String], SpaceID?) async -> AddedProjects = { _, _ in AddedProjects() }
     ) {
         self.offer = offer
+        self.suggestions = suggestions
         requestSeveral = addSeveral
         self.clone = clone
         self.create = create
@@ -75,6 +86,7 @@ public final class AddProjectDraft {
         started = true
         // Its own task: a push that makes the view disappear for a moment cancels the view's, and nothing would load again.
         let browser = browser
+        if let suggestions { Task { await suggestions.load() } }
         await Task { await browser.start() }.value
     }
 
@@ -88,7 +100,7 @@ public final class AddProjectDraft {
     /// ↵'s title on the shown tab, for the palette's footer; nil where ↵ does nothing.
     public var primaryTitle: String? {
         switch tab {
-        case .folder: return offersRepositories ? (canAdd ? addTitle : nil) : paletteText("Add")
+        case .folder: return showsSuggestions || offersRepositories ? (canAdd ? addTitle : nil) : paletteText("Add")
         case .new: return create?.isCreating == true ? nil : paletteText("Create")
         case .clone:
             return switch clone?.screen {
@@ -106,19 +118,34 @@ public final class AddProjectDraft {
     public var browsesFolders: Bool { shownBrowser != nil }
 
     /// The folder browser takes the palette's arrows while it shows.
-    var shownBrowser: HostBrowserModel? { tab == .folder ? browser : nil }
+    var shownBrowser: HostBrowserModel? { tab == .folder && !showsSuggestions ? browser : nil }
+
+    /// The repositories used with an agent show in place of the folders (#1728).
+    public var showsSuggestions: Bool { tab == .folder && suggestions?.isShown == true }
+
+    /// What to warn about in what Add adds: the picked folder, or the first selected suggestion with a risk.
+    var risk: FolderRisk? { showsSuggestions ? suggestions?.risk : browser.risk }
 
     public var error: String? {
+        if showsSuggestions { return suggestions?.failure }
         guard let failure, failure.target == browser.target else { return nil }
         return failure.text
     }
 
-    public var canAdd: Bool { browser.canAdd && !isAdding && (!offersRepositories || offer?.selected.isEmpty == false) }
+    public var canAdd: Bool {
+        guard !isAdding else { return false }
+        if showsSuggestions, let suggestions { return !suggestions.isLooking && !suggestions.selected.isEmpty }
+        return browser.canAdd && (!offersRepositories || offer?.selected.isEmpty == false)
+    }
 
     /// The folder picked holds repositories: Add adds the selected ones.
     public var offersRepositories: Bool { offer?.names.isEmpty == false && offer?.folder == browser.plainFolder }
 
     public var addTitle: String {
+        if showsSuggestions {
+            let count = suggestions?.selected.count ?? 0
+            return count == 0 ? paletteText("Add") : RepositoryOfferText.add(count: count)
+        }
         if let offer, offersRepositories { return RepositoryOfferText.add(count: offer.selected.count) }
         return if case .add(_, let name) = browser.target { paletteText("Add “\(name)”") } else { paletteText("Add") }
     }
@@ -127,6 +154,7 @@ public final class AddProjectDraft {
     @discardableResult public func commit() async -> Bool {
         if tab == .clone, let clone { return await clone.commit() }
         if tab == .new, let create { return await create.commit() }
+        if showsSuggestions { return await addSuggested() }
         switch browser.target {
         case .existing(let id, _):
             return show(id)
@@ -159,7 +187,18 @@ public final class AddProjectDraft {
         isAdding = true
         defer { isAdding = false }
         await offer.confirm()
-        return offersRepositories || browser.plainFolder != path || tab != .folder || !isShown()
+        return offersRepositories || browser.plainFolder != path || tab != .folder || showsSuggestions || !isShown()
+    }
+
+    private func addSuggested() async -> Bool {
+        guard canAdd, let suggestions else { return false }
+        let space = placement.space, paths = suggestions.selected.map(\.path)
+        isAdding = true
+        defer { isAdding = false }
+        let added = await requestSeveral(paths, space)
+        suggestions.added(paths: Set(paths).subtracting(added.failures.map(\.path)), failure: RepositoryOfferText.failure(added))
+        onAddedSeveral?(added, space, .suggestions)
+        return added.failures.isEmpty
     }
 
     private func addSelected(in folder: String) async -> Bool {
@@ -171,8 +210,16 @@ public final class AddProjectDraft {
         let added = await requestSeveral(paths, space)
         if offer.folder == folder { offer.remove(paths: Set(paths).subtracting(added.failures.map(\.path))) }
         failure = RepositoryOfferText.failure(added).map { (target, $0) }
-        onAddedSeveral?(added, space, folder)
+        onAddedSeveral?(added, space, .folder(folder))
         return added.failures.isEmpty
+    }
+
+    /// The person still looks at what the add started from.
+    func shows(_ source: SeveralSource) -> Bool {
+        switch source {
+        case .folder(let folder): shownBrowser != nil && browser.plainFolder == folder
+        case .suggestions: showsSuggestions
+        }
     }
 
     private func add(path: String) async -> Bool {
@@ -219,11 +266,15 @@ extension AddProjectDraft {
             add: { path, space in try await store.addProject(path: path, space: space) }, existing: { id in store.projects.first { $0.id == id } },
             clone: clone, create: create,
             offer: store.supportsRepositories ? RepositoryOffer { try await store.repositories(in: $0, opened: $1) } : nil,
+            suggestions: store.supportsUsedRepositories
+                ? SuggestedRepositories(
+                    providerName: { ProviderDisplay.name(for: store.providerInfo(for: $0)) }, find: { try await store.usedRepositories(includesGuarded: $0) })
+                : nil,
             addSeveral: { await store.addProjects(paths: $0, space: $1) })
         onAdded = { added($0, placement.space) }
         self.isShown = { [weak self] in self.map(isShown) ?? false }
-        onAddedSeveral = { [weak self] outcome, space, folder in
-            let isWatched = self.map { isShown($0) && $0.tab == .folder && $0.browser.plainFolder == folder } ?? false
+        onAddedSeveral = { [weak self] outcome, space, source in
+            let isWatched = self.map { isShown($0) && $0.shows(source) } ?? false
             var projects = outcome.projects
             // The first is selected, once all are added: with some refused the palette stays, for the rest.
             let shown = isWatched && outcome.failures.isEmpty && !projects.isEmpty ? projects.removeFirst() : nil

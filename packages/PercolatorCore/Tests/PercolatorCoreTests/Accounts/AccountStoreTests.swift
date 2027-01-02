@@ -453,6 +453,29 @@ struct AccountFixture {
         #expect(try await reloaded.create(label: "Alias").id == "alias-2")
     }
 
+    /// #1728: every account's own, System's, and the person's only when asked for.
+    @Test func conversationHomesCoverEveryAccount() async throws {
+        let f = try AccountFixture(); defer { f.cleanup() }
+        let s = f.store(); await s.load()
+        let work = try await s.create(label: "Work"), side = try await s.create(label: "Side", provider: .codex)
+        let own = [("claude", "default/config"), ("codex", "default"), ("claude", "\(work.id)/config"), ("codex", side.id)].map {
+            "\($0.0) \(f.root.path)/\($0.0)/\($0.1)"
+        }
+        func homes(_ includesPersons: Bool) async -> [String] {
+            await s.conversationHomes(includesPersons: includesPersons).map { "\($0.provider) \($0.directory.path)" }
+        }
+        #expect(await homes(false) == own)
+        #expect(await homes(true) == ["claude \(f.shared.path)", "codex \(f.sharedCodex.path)"] + own)
+
+        try ConversationStores.claude(f.shared, id: "a", folder: "/h/app")
+        try ConversationStores.claude(await s.configDirectory(work.id), id: "b", folder: "/h/app")
+        try ConversationStores.rollout(f.sharedCodex, id: "c", folder: "/h/app")
+        let all = await Daemon.conversationReader(accounts: s, providers: .default, includesPersons: true)()({ _ in true })
+        #expect(all.mapValues { Set($0.map(\.id)) } == [.claude: ["a", "b"], .codex: ["c"]])
+        let owned = await Daemon.conversationReader(accounts: s, providers: .default, includesPersons: false)()({ _ in true })
+        #expect(owned.mapValues { Set($0.map(\.id)) } == [.claude: ["b"], .codex: []])
+    }
+
     @Test func aSaveThatFailsPartwayChangesNothing() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
         let s = f.store(); await s.load()

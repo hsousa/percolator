@@ -27,6 +27,7 @@ import Testing
         case .hostBrowse: "host.browse"
         case .hostCheckDestination: "host.checkDestination"
         case .hostRepositories: "host.repositories"
+        case .hostUsedRepositories: "host.usedRepositories"
         case .projectClone: "project.clone"
         case .projectCancelClone: "project.cancelClone"
         case .projectCreate: "project.create"
@@ -320,6 +321,7 @@ import Testing
         case .hostDirectory: "hostDirectory"
         case .hostDestination: "hostDestination"
         case .hostRepositories: "hostRepositories"
+        case .hostUsedRepositories: "hostUsedRepositories"
         case .projectSetupTest: "projectSetupTest"
         case .projectClone: "projectClone"
         case .linkPreview: "linkPreview"
@@ -596,6 +598,7 @@ import Testing
             .hostBrowse(HostBrowseParams(path: "/")),
             .hostCheckDestination(HostDestinationParams(parent: "/", name: "x")),
             .hostRepositories(HostRepositoriesParams(path: "/")),
+            .hostUsedRepositories(HostUsedRepositoriesParams()),
             .projectClone(ProjectCloneParams(url: "o/r", parent: "/")), .projectCancelClone(ProjectCloneTarget(id: "c")),
             .projectCreate(ProjectCreateParams(name: "n", parent: "/")),
             .projectTrust(ProjectTrustTarget(projectID: project.id)),
@@ -867,6 +870,7 @@ import Testing
             .hostDirectory(HostDirectory(path: "/", home: "/", parent: nil, entries: [], places: [], projectFolders: [])),
             .hostDestination(HostDestination(path: "/x", parent: "/", home: "/", state: .newFolder)),
             .hostRepositories(HostRepositories(path: "/x")),
+            .hostUsedRepositories(HostUsedRepositories(home: "/h")),
             .projectSetupTest(ProjectSetupTest(passed: true)),
             .projectClone(ProjectClone(id: "c", url: "u", path: "/x")),
             .linkPreview(LinkPreview(url: "https://example.com", kind: .generic, title: "t", fetchedAt: Date(timeIntervalSince1970: 0))),
@@ -1313,6 +1317,7 @@ import Testing
         277: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         278: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         279: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        280: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1618,6 +1623,7 @@ extension WireSurfaceTests {
         277: [64, 96, 96],
         278: [64, 96, 96],
         279: [64, 96, 96],
+        280: [64, 96, 96],
     ]
 }
 

@@ -50,6 +50,39 @@ struct ProjectIdentityDetector: Sendable {
         return parts.count > 2 && parts[parts.count - 2] == "worktrees" && parts[parts.count - 3] != "modules"
     }
 
+    /// The main checkout of the repository the linked worktree `folder` belongs to, as its `.git` file says; it may be gone.
+    /// Nil for a worktree of a bare repository or of a submodule (#1728).
+    static func mainCheckout(ofWorktree folder: URL) -> URL? {
+        guard let data = IconImageStore.readRegularFile(folder.appending(path: ".git"), max: 4096), let path = gitDirectory(named: data) else { return nil }
+        // git can write it relative to the worktree (`worktree.useRelativePaths`).
+        let directory = (path.hasPrefix("/") ? URL(fileURLWithPath: path) : folder.appending(path: path)).standardizedFileURL
+        let common = directory.deletingLastPathComponent().deletingLastPathComponent()
+        return common.lastPathComponent == ".git" ? common.deletingLastPathComponent() : nil
+    }
+
+    /// `folder`'s `.git` is a bare repository (`core.bare`), so `folder` has no work tree (#1728). False when it can't tell.
+    static func isBareRepository(_ folder: URL) -> Bool {
+        // With worktrees git can move the setting to `config.worktree`, which wins.
+        ["config.worktree", "config"].lazy.compactMap { name in
+            IconImageStore.readRegularFile(folder.appending(path: ".git/\(name)"), max: 1 << 18).flatMap { bare(inConfig: String(decoding: $0, as: UTF8.self)) }
+        }.first ?? false
+    }
+
+    /// The last `bare` in `[core]`; nil without one.
+    private static func bare(inConfig text: String) -> Bool? {
+        var isCore = false, bare: Bool?
+        for line in text.split(whereSeparator: \.isNewline).map({ $0.trimmingCharacters(in: .whitespaces).lowercased() }) {
+            if line.hasPrefix("[") {
+                isCore = line.hasPrefix("[core]")
+            } else if isCore {
+                let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                // A key alone means true.
+                if parts.first == "bare" { bare = parts.count == 1 || ["true", "yes", "on", "1"].contains(parts[1]) }
+            }
+        }
+        return bare
+    }
+
     /// `folder` has a `.git` file or folder of its own.
     static func isRepository(_ folder: URL) -> Bool {
         var info = stat()

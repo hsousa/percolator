@@ -256,7 +256,10 @@ actor FixtureDaemon {
         let repo = try await makeRepo(spec.project, files: files)
         if spec.queuedSession != nil { try await addRemote(to: repo) }
         try Self.leaveChanged(spec.changedFiles, in: repo)
-        for name in spec.folders { _ = try await makeRepo(name) }
+        for name in spec.folders {
+            let folder = try await makeRepo(name)
+            if let age = spec.usedFolders.firstIndex(of: name) { try leaveConversations(in: folder, hoursAgo: age + 1) }
+        }
         if let panel = spec.panel { try Self.writePanel(panel, home: home) }
         return try await withClient { client in
             if let group = spec.group { try await self.addGroup(client, name: group.name, repos: groupRepos) }
@@ -273,6 +276,21 @@ actor FixtureDaemon {
             let existing = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
             let lines = (1 ... FixtureSpec.changedFileLines).map { "// Line \($0) of \(path), changed by the fixture." }
             try Data((existing + lines.joined(separator: "\n") + "\n").utf8).write(to: file)
+        }
+    }
+
+    /// Two made-up Claude Code conversations in `folder` (#1728), in the fixture's own account home: the person's stores are
+    /// never read by a daemon whose home isn't the default one.
+    private func leaveConversations(in folder: URL, hoursAgo: Int) throws {
+        let slug = String(folder.path.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
+        let store = home.appending(path: "accounts/claude/default/config/projects/\(slug)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+        for hours in [hoursAgo, hoursAgo + 24] {
+            let id = UUID().uuidString.lowercased()
+            let line = try JSONSerialization.data(withJSONObject: ["type": "user", "cwd": folder.path, "sessionId": id, "isSidechain": false])
+            let file = store.appending(path: "\(id).jsonl")
+            try (line + Data("\n".utf8)).write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600 * Double(hours))], ofItemAtPath: file.path)
         }
     }
 

@@ -60,6 +60,10 @@ private actor Gate {
             case .hostBrowse: .hostDirectory(HostDirectory(path: "/h/Code", home: "/h", parent: "/h", entries: [], places: [], projectFolders: []))
             case .hostRepositories(let params):
                 .hostRepositories(HostRepositories(path: params.path, names: params.path == "/h/shop" ? ["api", "docs", "web"] : []))
+            case .hostUsedRepositories:
+                .hostUsedRepositories(HostUsedRepositories(home: "/h", repositories: ["api", "docs", "web"].map {
+                    UsedRepository(path: "/h/used/\($0)", uses: [UsedRepository.Use(provider: .codex, conversations: 1, lastUsed: Date(timeIntervalSince1970: 0))])
+                }))
             case .hostCheckDestination: .hostDestination(HostDestination(path: "/h/Code/widgets", parent: "/h/Code", home: "/h", state: .newFolder))
             case .projectClone: .projectClone(AddProjectStoreTests.clone)
             case .projectCreate(let params):
@@ -213,6 +217,46 @@ private actor Gate {
         case (_, false): #expect(opened.heard == ["listed web", "listed docs", "listed api"])
         case (_, true): #expect(opened.heard == ["listed docs", "listed api", failed])
         }
+        await opened.store.stop()
+    }
+
+    /// The repositories used with an agent (#1728): there is no picked folder, so looking at them is what counts as watching.
+    @Test(arguments: ["watched", "closed", "tab", "folders"], [false, true])
+    func suggestionsReportWhereThePersonIs(meanwhile: String, refused: Bool) async throws {
+        let opened = Opened(link: Link(refusesWeb: refused))
+        let draft = await opened.open()
+        await draft.start()
+        let suggestions = try #require(draft.suggestions)
+        #expect(await waitFor { suggestions.isOffered })
+        suggestions.isShown = true
+        for repository in suggestions.repositories { suggestions.select(repository, true) }
+        #expect(draft.primaryTitle == "Add 3 Projects")
+        let commit = Task { await draft.commit() }
+        #expect(await waitFor { draft.isAdding })
+        switch meanwhile {
+        case "closed": opened.isShown = false
+        case "tab": draft.tab = .new
+        case "folders": suggestions.isShown = false
+        default: break
+        }
+        await opened.link.gate.open()
+        #expect(await commit.value == !refused)
+        let failed = "Couldn’t add “web”. \(ErrorMessage.text(for: ProtocolError(code: .invalidRequest, message: "No such folder")))"
+        switch (meanwhile, refused) {
+        case ("watched", false): #expect(opened.heard == ["listed web", "listed docs", "added api"])
+        case ("watched", true):
+            #expect(opened.heard == ["listed docs", "listed api"])
+            #expect(draft.error == failed && suggestions.selected.map(\.name) == ["web"])
+        case (_, false): #expect(opened.heard == ["listed web", "listed docs", "listed api"])
+        case (_, true): #expect(opened.heard == ["listed docs", "listed api", failed])
+        }
+        await opened.store.stop()
+    }
+
+    @Test(arguments: [279, 280]) func anOlderDaemonSuggestsNothing(version: Int) async {
+        let opened = Opened(link: Link(protocolVersion: version))
+        let draft = await opened.open()
+        #expect((draft.suggestions != nil) == (version == 280))
         await opened.store.stop()
     }
 

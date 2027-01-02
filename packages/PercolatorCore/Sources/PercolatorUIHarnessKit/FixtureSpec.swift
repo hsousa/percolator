@@ -36,6 +36,8 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
     /// #796: `fakeClaudeTurn` runs in every live session, not only the root one (a switch between two transcripts).
     public var turnInEverySession: Bool
     public var folders: [String]
+    /// #1728: those of `folders` with made-up Claude Code conversations in the fixture's own home, most recent first.
+    public var usedFolders: [String]
     /// #441: paths left changed in the project's (root session's) checkout, uncommitted (`README.md` modified, any other
     /// path added).
     public var changedFiles: [String]
@@ -202,9 +204,10 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         fakeClaudeTurn: FakeTurn? = nil, turnInEverySession: Bool = false, folders: [String] = [], slotJob: SlotJob? = nil,
         changedFiles: [String] = [], child: Child? = nil, panel: Panel? = nil,
         committedConfig: String? = nil, terminalProgram: String? = nil, queuedSession: String? = nil, demoSidebar: Bool = false,
-        failedSetup: String? = nil, projectRequest: ProjectAsk? = nil
+        failedSetup: String? = nil, projectRequest: ProjectAsk? = nil, usedFolders: [String] = []
     ) {
         self.projectRequest = projectRequest
+        self.usedFolders = usedFolders
         self.failedSetup = failedSetup
         self.queuedSession = queuedSession
         self.demoSidebar = demoSidebar
@@ -232,6 +235,7 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         fakeClaudeTurn = try container.decodeIfPresent(FakeTurn.self, forKey: .fakeClaudeTurn)
         turnInEverySession = try container.decodeIfPresent(Bool.self, forKey: .turnInEverySession) ?? false
         folders = try container.decodeIfPresent([String].self, forKey: .folders) ?? []
+        usedFolders = try container.decodeIfPresent([String].self, forKey: .usedFolders) ?? []
         changedFiles = try container.decodeIfPresent([String].self, forKey: .changedFiles) ?? []
         slotJob = try container.decodeIfPresent(SlotJob.self, forKey: .slotJob)
         child = try container.decodeIfPresent(Child.self, forKey: .child)
@@ -357,6 +361,9 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         let projects = [project] + (group?.projects ?? [])
         guard Set(folders).count == folders.count, Set(folders).isDisjoint(with: projects) else {
             return "folders: duplicate or project names"
+        }
+        guard Set(usedFolders).count == usedFolders.count, Set(usedFolders).isSubset(of: folders) else {
+            return "usedFolders: names of folders, each once"
         }
         return nil
     }

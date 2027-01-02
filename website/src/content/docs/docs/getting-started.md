@@ -14,6 +14,7 @@ covers:
   - packages/PercolatorCore/Sources/PercolatorCore/Sessions/SessionManager+ProjectRequests.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Git/ProjectCreator.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Files/HostRepositoryFinder.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Files/UsedRepositoryFinder.swift
 ---
 
 Percolator is a native Mac app that runs coding agents, such as Claude Code and Codex, in sessions. Each session has its own transcript, terminals, files and diff. This page takes you from download to a running agent.
@@ -50,6 +51,8 @@ A project is a folder, usually a git repository.
 The project appears in the sidebar, with the name and icon of the app it holds when Percolator finds them, else the name of its folder. You can change both with Edit Project… in its menu. A new project has no sessions yet.
 
 If the folder isn't a repository but holds some, Percolator lists them at the bottom of the step, all selected. Clear the ones you don't want, then click or tap Add 3 Projects (or however many are selected). Each becomes a project of its own, with its own worktrees and diffs. To keep them together, choose Add the Folder as One Project instead. Repositories that already are projects aren't listed.
+
+If you already use Claude Code or Codex on the Mac, choose **Used with agents** at the top of the places. It lists the git repositories that have conversations and aren't projects yet, with how many there are and when the last one was, most recent first. Select the ones you want, then click or tap Add. Nothing is selected for you, and the place isn't there when there is nothing to suggest. Percolator reads only where each conversation ran and when, on that Mac, never what was said. Repositories in folders macOS protects, such as Documents, are left out until you choose Look There Too, because macOS may ask for permission on that Mac.
 
 Percolator warns you at the bottom of the step when you pick a folder that is risky as a project. You can still add it.
 

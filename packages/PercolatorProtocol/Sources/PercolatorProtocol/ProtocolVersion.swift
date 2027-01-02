@@ -474,7 +474,11 @@ public enum ProtocolVersion {
     /// 279: agents ask for projects (#1732, ADR 0078): `Session.projectRequests` (`ProjectRequest`, omitted when none),
     ///      `session.requestProject` (`ProjectRequestParams`, tools only) -> `projectRequested` (`ProjectRequested`) and
     ///      `session.answerProjectRequest` (`ProjectRequestAnswerParams`) -> `accepted`, person only
-    public static let current = 279
+    /// 280: the repositories used with an agent that aren't projects yet (#1728): `host.usedRepositories`
+    ///      (`HostUsedRepositoriesParams`) -> `hostUsedRepositories` (`HostUsedRepositories`), person only
+    public static let current = 280
+    /// The first version whose daemon lists the repositories used with an agent (#1728).
+    public static let hostUsedRepositories = 280
     /// The first version whose agents ask for projects (#1732).
     public static let projectRequests = 279
     /// The first version whose daemon lists the repositories in a folder (#1727).

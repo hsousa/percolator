@@ -123,6 +123,8 @@ public struct RequestHandler: RequestHandling {
     let cloner: ProjectCloner?
     /// Nil (bare test handlers): `project.create` is refused.
     let creator: ProjectCreator?
+    /// The conversations in every provider home, for `host.usedRepositories` (#1728); bare test handlers have none.
+    let storedConversations: @Sendable () async -> (@Sendable ((URL) -> Bool) -> [ProviderID: [StoredConversation]])
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
@@ -137,10 +139,12 @@ public struct RequestHandler: RequestHandling {
         simulatorShutdown: (@Sendable (String) async throws -> Void)? = nil,
         simulatorKeeper: SimulatorKeeper? = nil, simulatorServices: SimulatorServicesSync? = nil, simulatorMuter: SimulatorMuter? = nil, panels: PanelService? = nil,
         attachments: AttachmentService? = nil, mergeQueue: MergeQueue? = nil, browserNotes: BrowserNotesService? = nil,
-        simulatorNotes: SimulatorNotesService? = nil, cloner: ProjectCloner? = nil, creator: ProjectCreator? = nil
+        simulatorNotes: SimulatorNotesService? = nil, cloner: ProjectCloner? = nil, creator: ProjectCreator? = nil,
+        storedConversations: @escaping @Sendable () async -> (@Sendable ((URL) -> Bool) -> [ProviderID: [StoredConversation]]) = { { _ in [:] } }
     ) {
         self.cloner = cloner
         self.creator = creator
+        self.storedConversations = storedConversations
         self.browserNotes = browserNotes
         self.simulatorNotes = simulatorNotes
         self.mergeQueue = mergeQueue
@@ -243,7 +247,7 @@ public struct RequestHandler: RequestHandling {
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is for agent tools"))
             case .diskUsage, .diskSkipped, .diskReclaim:
                 return try await handleDisk(request)
-            case .hostBrowse, .hostCheckDestination, .hostRepositories:
+            case .hostBrowse, .hostCheckDestination, .hostRepositories, .hostUsedRepositories:
                 return try await handleHostFolders(request)
             case .sessionCreate(let params):
                 return .sessionCreated(try await manager.createSession(params))
@@ -1286,6 +1290,7 @@ public struct RequestHandler: RequestHandling {
         case .hostBrowse(let params): .hostDirectory(try await browseHost(params))
         case .hostCheckDestination(let params): .hostDestination(try await checkDestination(params))
         case .hostRepositories(let params): .hostRepositories(try await findRepositories(params))
+        case .hostUsedRepositories(let params): .hostUsedRepositories(try await findUsedRepositories(params))
         default: .failure(ProtocolError(code: .invalidRequest, message: "Not a folder request"))
         }
     }
@@ -1331,6 +1336,21 @@ public struct RequestHandler: RequestHandling {
             }
         } catch {
             throw HostBrowser(home: home).explaining(error, path: params.path, recentProjectPath: nil)
+        }
+    }
+
+    /// `host.usedRepositories` (#1728). Full Disk Access means no folder prompts, so none waits for the person.
+    private func findUsedRepositories(_ params: HostUsedRepositoriesParams) async throws -> HostUsedRepositories {
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true), fullDiskAccess = fullDiskAccess
+        let projects = await store.projects, conversations = await storedConversations()
+        do {
+            return try await Deadline.run(seconds: UsedRepositoryFinder.timeoutSeconds, timeoutMessage: UsedRepositoryFinder.timeoutMessage) {
+                UsedRepositoryFinder(
+                    home: home, syncedHomeFolders: FolderRisks.syncedHomeFolders(), includesGuarded: params.includesGuarded || fullDiskAccess?.check() == true
+                ).find(reading: conversations, projects: projects)
+            }
+        } catch {
+            throw UsedRepositoryFinder.explaining(error, includesGuarded: params.includesGuarded)
         }
     }
 

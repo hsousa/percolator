@@ -7,6 +7,8 @@ import PercolatorProtocol
 struct ClaudeProvider: AgentProvider {
     var id: ProviderID { .claude }
 
+    func storedConversations(in home: URL, mayRead: (URL) -> Bool) -> [StoredConversation] { ClaudeStoredConversations.read(in: home, mayRead: mayRead) }
+
     /// Read, Write, Edit and MultiEdit's `file_path`; NotebookEdit's `notebook_path`; a percolator `workspace_open kind:file`
     /// call's `path` (`mcp__<server>__<tool>`, #478) (ADR 0004).
     func touchedPaths(in use: ToolUse) -> [String] {

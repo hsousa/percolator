@@ -290,6 +290,8 @@ private struct Boom: Error, CustomStringConvertible {
         // A folder is a new directory beside the projects: a valid name, once, never a project's.
         #"{"folders":["../x"]}"#, #"{"folders":["a","a"]}"#, #"{"folders":["a/b/c"]}"#, #"{"folders":["demo/a"]}"#, #"{"folders":["a","a/b"]}"#, #"{"folders":["demo"]}"#,
         #"{"group":{"name":"W","projects":["a"]},"folders":["a"]}"#, #"{"folders":["a","b","c","d","e"]}"#,
+        // #1728: a used folder is one of the folders, once.
+        #"{"usedFolders":["a"]}"#, #"{"folders":["a"],"usedFolders":["a","a"]}"#,
         // #441: a changed file is a relative path of valid names, each once, inside the checkout (never `.git`).
         #"{"changedFiles":["../x"]}"#, #"{"changedFiles":["/etc/x"]}"#, #"{"changedFiles":["a","a"]}"#,
         #"{"changedFiles":[".git/config"]}"#, #"{"changedFiles":["a//b"]}"#, #"{"changedFiles":[""]}"#,

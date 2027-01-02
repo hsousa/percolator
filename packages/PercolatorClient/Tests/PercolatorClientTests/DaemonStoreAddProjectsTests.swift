@@ -29,6 +29,19 @@ import Testing
         await store.stop()
     }
 
+    @Test func usedRepositoriesAreAskedFor() async throws {
+        let found = HostUsedRepositories(home: "/h", repositories: [UsedRepository(path: "/h/app", uses: [])], unchecked: true)
+        let link = ScriptedLink(welcome: Fixtures.welcome()) { _ in .hostUsedRepositories(found) }
+        let store = await connected(link)
+        #expect(store.supportsUsedRepositories)
+        #expect(try await store.usedRepositories(includesGuarded: true) == found)
+        #expect(link.requests.contains(.hostUsedRepositories(HostUsedRepositoriesParams(includesGuarded: true))))
+        await store.stop()
+        let other = await connected(ScriptedLink(welcome: Fixtures.welcome()) { _ in .accepted })
+        await #expect(throws: ClientError.self) { try await other.usedRepositories(includesGuarded: false) }
+        await other.stop()
+    }
+
     @Test func oneRefusedStopsNoneOfTheOthers() async {
         let space = SpaceID(host: Fixtures.host, local: "side")
         func project(_ path: String) -> Project { Project(id: ProjectID(host: Fixtures.host, local: path), name: path, path: path, isGitRepository: true) }

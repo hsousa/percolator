@@ -106,6 +106,11 @@ protocol AgentProvider: Sendable {
     /// locks a conversation to one writer.
     func outsideTurnsWatch(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) -> (any OutsideTurnsWatch)?
 
+    /// The conversations in one of the provider's homes, the person's own included, with the folder each started in (#1728);
+    /// none (the default) for a store that can't be read. A folder or file is opened only past `mayRead`: a link can lead into
+    /// a folder macOS guards. Blocking: run on `BlockingIO`.
+    func storedConversations(in home: URL, mayRead: (URL) -> Bool) -> [StoredConversation]
+
     // MARK: Catalog probe
 
     /// The token-free probe's launch of `binary`, in the agent environment with the account overlay, run in `home`.
@@ -231,6 +236,8 @@ extension AgentProvider {
     ) async throws -> ConversationFork {
         throw ProtocolError(code: .providerUnavailable, message: "This agent can't fork a conversation")
     }
+
+    func storedConversations(in home: URL, mayRead: (URL) -> Bool) -> [StoredConversation] { [] }
 
     func relocateConversation(_ conversationID: String, context: HistoryContext) async {}
 

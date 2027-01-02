@@ -43,8 +43,40 @@ struct HostRepositoryFinder: Sendable {
     /// Looking at the folders in `url` may prompt on the host's screen. macOS also guards other apps' data in home's Library
     /// (Containers, Group Containers): a look into each of its folders waits for the person to confirm that very one.
     private func mayPrompt(_ url: URL, opened: String?) throws -> Bool {
-        let isInLibrary = [home.path, home.canonicalized.path].contains { HostBrowser.insideHome(url.path, home: $0)?.first == "library" }
-        return try isInLibrary || HostBrowser.isGuarded(url.path, opened: opened, home: home)
+        try Self.isInLibrary(url, home: home) || HostBrowser.isGuarded(url.path, opened: opened, home: home)
+    }
+
+    /// As above for a folder nobody opened (#1728). Lexical.
+    static func mayPrompt(_ url: URL, home: URL) -> Bool {
+        isInLibrary(url, home: home) || [home.path, home.canonicalized.path].contains { HostBrowser.isPrivacyProtected(url.path, home: $0) }
+    }
+
+    /// Where `url` leads into a folder macOS guards, by itself or through a link, nil when it doesn't. Each link is read before
+    /// what it names is touched: resolving the whole path would already be a look inside. An endless chain leads nowhere.
+    static func guardedPlace(of url: URL, home: URL) -> URL? {
+        var rest = Array(url.standardizedFileURL.pathComponents.dropFirst().reversed()), links = 0
+        var current = URL(fileURLWithPath: "/", isDirectory: true)
+        while let name = rest.popLast() {
+            if name == ".." {
+                current = current.deletingLastPathComponent()
+                continue
+            }
+            let next = current.appending(path: name)
+            guard !mayPrompt(next, home: home) else { return rest.reversed().reduce(next) { $0.appending(path: $1) } }
+            guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: next.path) else {
+                current = next
+                continue
+            }
+            links += 1
+            guard links <= 32 else { return nil }
+            if target.hasPrefix("/") { current = URL(fileURLWithPath: "/", isDirectory: true) }
+            rest += target.split(separator: "/").map(String.init).filter { $0 != "." }.reversed()
+        }
+        return nil
+    }
+
+    private static func isInLibrary(_ url: URL, home: URL) -> Bool {
+        [home.path, home.canonicalized.path].contains { HostBrowser.insideHome(url.path, home: $0)?.first == "library" }
     }
 
     /// Photos' and its kind's: guarded wherever they are, and never a repository.

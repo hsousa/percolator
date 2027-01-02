@@ -845,6 +845,22 @@ final class TestDaemon: @unchecked Sendable {
         return repo
     }
 
+    /// Made-up Claude Code conversations in `folder` (#1728), in this daemon's own account home; the last `hoursAgo`.
+    func leaveConversations(_ count: Int = 1, in folder: URL, hoursAgo: Int) throws {
+        let path = Self.canonical(folder.path)
+        let slug = String(path.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
+        let store = home.appending(path: "accounts/claude/default/config/projects/\(slug)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+        for index in 0 ..< count {
+            let id = UUID().uuidString.lowercased()
+            let line = try JSONSerialization.data(withJSONObject: ["type": "user", "cwd": path, "sessionId": id, "isSidechain": false])
+            let file = store.appending(path: "\(id).jsonl")
+            try (line + Data("\n".utf8)).write(to: file)
+            let date = Date(timeIntervalSinceNow: -3600 * Double(hoursAgo + 24 * index))
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+        }
+    }
+
     /// Clones of an address under a key of `remotes` come from its value instead: `repos` (where `makeRepository` puts them)
     /// as a `file://` URL, or a server of the test's. An address under no key must never be cloned: it would reach the network.
     func serveClones(_ remotes: [String: String]) throws {

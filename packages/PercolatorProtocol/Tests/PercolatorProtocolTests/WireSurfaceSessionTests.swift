@@ -2489,5 +2489,5 @@ extension WireSurfaceTests {
         ],
     ].merging(Dictionary(uniqueKeysWithValues: (228...244).map { ($0, promptFirstFields228) })) { $1 }
         .merging(Dictionary(uniqueKeysWithValues: (245...278).map { ($0, promptFirstFields245) })) { $1 }
-        .merging([279: promptFirstFields279]) { $1 }
+        .merging([279: promptFirstFields279, 280: promptFirstFields279]) { $1 }
 }

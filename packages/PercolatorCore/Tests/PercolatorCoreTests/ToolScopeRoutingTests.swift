@@ -442,6 +442,7 @@ import PercolatorProtocol
             .hostBrowse(HostBrowseParams(path: "/")),
             .hostCheckDestination(HostDestinationParams(parent: "/", name: "x")),
             .hostRepositories(HostRepositoriesParams(path: "/")),
+            .hostUsedRepositories(HostUsedRepositoriesParams(includesGuarded: true)),
             .projectClone(ProjectCloneParams(url: "o/r", parent: "/")), .projectCancelClone(ProjectCloneTarget(id: "c")),
             .projectCreate(ProjectCreateParams(name: "x", parent: "/")),
             .projectTrust(ProjectTrustTarget(projectID: project)),
@@ -721,7 +722,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 263
+    static let kindCount = 264
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -791,6 +792,7 @@ import PercolatorProtocol
         case .hostBrowse: 2
         case .hostCheckDestination: 249
         case .hostRepositories: 260
+        case .hostUsedRepositories: 263
         case .projectClone: 255
         case .projectCancelClone: 256
         case .projectCreate: 259

@@ -21,6 +21,8 @@ struct CodexProvider: AgentProvider {
 
     var id: ProviderID { .codex }
 
+    func storedConversations(in home: URL, mayRead: (URL) -> Bool) -> [StoredConversation] { CodexStoredConversations.read(in: home, mayRead: mayRead) }
+
     /// A `fileChange` item's `changes[].path`; an `imageView` item's `path` and an `imageGeneration` item's saved
     /// file; a percolator `workspace_open kind:file` `mcpToolCall`'s `path` (#478) (ADR 0004).
     func touchedPaths(in use: ToolUse) -> [String] {

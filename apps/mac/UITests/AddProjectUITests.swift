@@ -128,6 +128,46 @@ final class AddProjectUITests: PercolatorUITestCase {
         waitForAddTitle(naming: "Add 3 Projects", timeout: 10)
     }
 
+    /// Repositories with agent conversations are suggested (#1728): none preselected, only the picked ones are added.
+    func testAddsTheRepositoriesPickedFromTheSuggestions() async throws {
+        _ = try await daemon.seed(projectName: "demo")
+        for (age, name) in ["api", "docs", "web"].enumerated() {
+            try daemon.leaveConversations(age + 1, in: try daemon.makeRepository(named: name), hoursAgo: age + 1)
+        }
+        try daemon.makeRepository(named: "unused")
+        launchApp()
+        openStep()
+        let place = element("palette-add-project-used")
+        XCTAssertTrue(place.waitForExistence(timeout: 20), "no suggestions in the places")
+        place.click()
+        XCTAssertTrue(element("palette-add-project-used-title").waitForExistence(timeout: 5))
+        let add = element("palette-add-project-add")
+        XCTAssertFalse(add.isEnabled, "something is preselected: \(add.label)")
+        XCTAssertTrue(suggestion("api").waitForExistence(timeout: 5), "api isn't suggested")
+        XCTAssertFalse(suggestion("unused").exists, "a repository without conversations is suggested")
+        XCTAssertFalse(suggestion("demo").exists, "a project is suggested")
+        suggestion("api").click()
+        suggestion("web").click()
+        waitForAddTitle(naming: "Add 2 Projects")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "add-project-suggestions"
+        shot.lifetime = .keepAlways
+        self.add(shot)
+        add.click()
+        waitUntilGone("palette-add-project-list")
+        waitUntilGone("palette-add-project-used-title")
+        XCTAssertTrue(element("project-header-Api").waitForExistence(timeout: 10), "api isn't in the sidebar")
+        XCTAssertTrue(element("project-header-Web").waitForExistence(timeout: 10), "web isn't in the sidebar")
+        XCTAssertFalse(element("project-header-Docs").exists, "docs was added")
+    }
+
+    /// A suggestion's checkbox (ids hold realpath-canonical paths).
+    private func suggestion(_ name: String) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'palette-add-project-used-/' AND identifier ENDSWITH %@", "/" + name))
+            .firstMatch
+    }
+
     /// A folder above home is warned about as soon as it is picked, and Add stays on offer (#544).
     func testWarnsAboutAFolderAboveHome() async throws {
         _ = try await daemon.seed(projectName: "demo")

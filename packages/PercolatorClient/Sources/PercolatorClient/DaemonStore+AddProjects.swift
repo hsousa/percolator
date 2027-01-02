@@ -35,6 +35,18 @@ extension DaemonStore {
         return found
     }
 
+    /// The daemon lists the repositories used with an agent (280); nothing is suggested otherwise.
+    public var supportsUsedRepositories: Bool { supports(method: "host.usedRepositories") }
+
+    /// The repositories used with Claude Code or Codex that aren't projects yet (#1728, `host.usedRepositories`).
+    /// `includesGuarded`: the person asked to look into folders macOS guards too. Throws `unsupported` before 280.
+    public func usedRepositories(includesGuarded: Bool) async throws -> HostUsedRepositories {
+        guard case .hostUsedRepositories(let found) = try await send(.hostUsedRepositories(HostUsedRepositoriesParams(includesGuarded: includesGuarded))) else {
+            throw ClientError.unexpectedResponse
+        }
+        return found
+    }
+
     /// Adds the folders at `paths` to `space` one after another, so they are listed in that order; one that is refused stops
     /// none of the others.
     public func addProjects(paths: [String], space: SpaceID? = nil) async -> AddedProjects {

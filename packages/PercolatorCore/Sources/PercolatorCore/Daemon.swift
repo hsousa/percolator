@@ -471,7 +471,7 @@ public final class Daemon: Sendable {
             simulatorSamples: { [booted = pieces.booted] in await booted.samples(udid: $0) },
             simulatorShutdown: { [simulators] in try await simulators.personShutdown(udid: $0) }, simulatorKeeper: pieces.keeper,
             simulatorServices: pieces.services, simulatorMuter: muter, panels: panels, attachments: attachmentService, mergeQueue: mergeQueue,
-            browserNotes: browserNotes, simulatorNotes: simulatorNotes, cloner: cloner, creator: creator
+            browserNotes: browserNotes, simulatorNotes: simulatorNotes, cloner: cloner, creator: creator, storedConversations: Self.conversationReader(accounts: accounts, providers: providers, includesPersons: conversationMoveHome != nil)
         )
         (self.hostSettings, self.vmImages, self.browser, self.panels) = (hostSettings, vmImages, browser, panels)
         (self.browserNotes, self.simulatorNotes, self.simulators, self.simulatorLanes) = (browserNotes, simulatorNotes, simulators, lanes)

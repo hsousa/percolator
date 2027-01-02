@@ -47,7 +47,8 @@ public struct AddProjectView: View {
     private var folder: some View {
         VStack(spacing: 0) {
             HostBrowserPane(
-                browser: browser, hostName: draft.hostName, idPrefix: "palette-add-project", openPrivacySettings: openPrivacySettings)
+                browser: browser, hostName: draft.hostName, idPrefix: "palette-add-project", openPrivacySettings: openPrivacySettings,
+                suggestions: draft.suggestions, isAdding: draft.isAdding)
             Divider()
             footer
         }
@@ -58,8 +59,8 @@ public struct AddProjectView: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
-            FolderRiskNote(risk: browser.risk, accessibilityID: "palette-add-project-risk")
-            if let offer = draft.offer, draft.offersRepositories, let folder = browser.plainFolder {
+            FolderRiskNote(risk: draft.risk, accessibilityID: "palette-add-project-risk")
+            if !draft.showsSuggestions, let offer = draft.offer, draft.offersRepositories, let folder = browser.plainFolder {
                 RepositoryOfferView(offer: offer, folder: (folder as NSString).lastPathComponent, isAdding: draft.isAdding) {
                     Task { await draft.addFolder() }
                 }
@@ -71,7 +72,7 @@ public struct AddProjectView: View {
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: browser.target)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: browser.containingRepository)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: draft.error)
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: browser.risk)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: draft.risk)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: draft.offer?.names)
     }
 
@@ -82,14 +83,14 @@ public struct AddProjectView: View {
             ) { space in Task { await draft.choose(space: space) } }
                 .disabled(draft.isAdding)
             // Projects are repo roots: say why Add names the repo rather than the folder picked or shown.
-            if let repository = browser.containingRepository {
+            if !draft.showsSuggestions, let repository = browser.containingRepository {
                 Text(paletteText("Inside the repository “\(repository)”."))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .accessibilityIdentifier("palette-add-project-repo-note")
                     .transition(.opacity)
             }
-            if case .existing(let id, let name) = browser.target {
+            if !draft.showsSuggestions, case .existing(let id, let name) = browser.target {
                 Group {
                     Text(paletteText("“\(name)” is already a project."))
                         .foregroundStyle(.secondary)

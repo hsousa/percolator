@@ -281,6 +281,19 @@ actor AccountStore {
         root.appending(path: provider.rawValue, directoryHint: .isDirectory).appending(path: Account.defaultID, directoryHint: .isDirectory)
     }
 
+    /// Every directory a provider keeps conversations under (#1728): each account's, System's, and with `includesPersons` the
+    /// person's own `~/.claude` and `~/.codex`. Creates nothing; some may not exist.
+    func conversationHomes(includesPersons: Bool) -> [ConversationHome] {
+        let persons = [
+            ConversationHome(provider: .claude, directory: sharedClaudeDirectory), ConversationHome(provider: .codex, directory: sharedCodexDirectory),
+        ]
+        func home(_ directory: URL, _ provider: ProviderID) -> ConversationHome {
+            ConversationHome(provider: provider, directory: provider == .codex ? directory : directory.appending(path: "config", directoryHint: .isDirectory))
+        }
+        return (includesPersons ? persons : []) + [ProviderID.claude, .codex].map { home(systemDirectory($0), $0) }
+            + accounts.map { home(credentialDirectory($0.id), ProviderID($0.provider)) }
+    }
+
     /// Lays out `provider`'s System home like a stored account's and answers its config directory (Codex: the home,
     /// Claude: `config/`). `accountUnavailable` for a provider that can't name a directory or a home that can't be made
     /// (never the person's own home instead).

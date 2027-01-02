@@ -21,6 +21,8 @@ struct FixtureSpec: Encodable {
     var turnInEverySession = false
     /// #1084: git repos made beside the project's, never added (Add Project has something to add).
     var folders: [String] = []
+    /// Those of `folders` with made-up Claude Code conversations, most recent first (#1728).
+    var usedFolders: [String] = []
     /// #708: a running job in the build/test queue, in the home session's checkout, its output `lines` (`Fixture.slotJobID`).
     var slotJob: SlotJob?
 

@@ -399,6 +399,24 @@ import PercolatorMCPKit
         #expect(await fleet.stop(info.id))
     }
 
+    /// `usedFolders` (#1728): suggested by the fixture's daemon, most recent first, and nothing of this Mac's own stores.
+    @Test func usedFoldersAreSuggested() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app", folders: ["one", "two", "three"], usedFolders: ["two", "one"]))
+        let daemon = try #require(await fleet.daemon(info.id))
+        let (client, _) = try await DaemonClient.connect(socketPath: await daemon.socket, clientKind: .test)
+        guard case .hostUsedRepositories(let used) = try await client.request(.hostUsedRepositories(HostUsedRepositoriesParams())) else {
+            Issue.record("no suggestions")
+            return
+        }
+        #expect(used.repositories.map(\.name) == ["two", "one"])
+        #expect(used.repositories.map(\.conversations) == [2, 2])
+        await client.close()
+        #expect(await fleet.stop(info.id))
+    }
+
     /// `changedFiles` (#441): left changed in the project's checkout, uncommitted: README.md (committed) modified, the
     /// others new, each long enough to fill a card.
     @Test func changedFilesAreLeftUncommittedInTheCheckout() async throws {

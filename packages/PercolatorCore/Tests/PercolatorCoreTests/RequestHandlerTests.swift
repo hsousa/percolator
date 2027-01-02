@@ -489,6 +489,35 @@ import PercolatorProtocol
         #expect(error.code == .invalidRequest)
     }
 
+    /// #1728: the repositories used with an agent, without the ones that are projects.
+    @Test func hostUsedRepositoriesLeavesOutWhatIsAProject() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let config = f.temp.url.appending(path: "config"), codex = f.temp.url.appending(path: "codex")
+        try ConversationStores.claude(config, id: "a", folder: f.repo.path)
+        try ConversationStores.rollout(codex, id: "b", folder: f.repo.path, days: 2)
+        let handler = RequestHandler(
+            manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test,
+            storedConversations: {
+                { mayRead in
+                    [
+                        .claude: ClaudeProvider().storedConversations(in: config, mayRead: mayRead),
+                        .codex: CodexProvider().storedConversations(in: codex, mayRead: mayRead),
+                    ]
+                }
+            })
+        func found() async -> HostUsedRepositories? {
+            guard case let .hostUsedRepositories(found) = await handler.handle(.hostUsedRepositories(HostUsedRepositoriesParams())) else { return nil }
+            return found
+        }
+        let before = try #require(await found())
+        #expect(before.home == URL(fileURLWithPath: NSHomeDirectory()).canonicalized.path)
+        #expect(before.repositories.map(\.path) == [f.repo.canonicalized.path])
+        #expect(before.repositories.first?.uses.map(\.provider) == [.codex, .claude])
+        _ = try await f.manager.addProject(path: f.repo.path)
+        #expect(await found()?.repositories.isEmpty == true)
+    }
+
     /// #1726: the answer, the event and the snapshot all carry the clone; the project is a real one.
     @Test func cloningIsRoutedAndSeenByEveryClient() async throws {
         let f = try await ManagerFixture.make()

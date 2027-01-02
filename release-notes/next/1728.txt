@@ -1,0 +1,1 @@
+NEW: Add Project suggests the repositories you've already used with Claude Code or Codex, so you can add several at once. (#1728)

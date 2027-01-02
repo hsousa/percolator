@@ -198,6 +198,45 @@ final class PaletteFormsUITests: PercolatorCompanionUITestCase {
         XCTAssertFalse(element(app, "project-header-Docs").exists, "docs was added")
     }
 
+    /// Repositories with agent conversations are suggested (#1728): none preselected, only the picked ones are added.
+    func testAddRepositoriesFromTheSuggestions() async throws {
+        let folders = ["api", "docs", "web", "unused"]
+        let fixture = try await startFixture(
+            FixtureSpec(project: "demo", sessions: ["main"], folders: folders, usedFolders: ["api", "docs", "web"]))
+        let app = launchApp(pairedWith: fixture)
+        XCTAssertTrue(element(app, "session-row-demo").waitForExistence(timeout: 30))
+        openAddProject(app, beside: "unused")
+        let place = element(app, "palette-add-project-used")
+        XCTAssertTrue(place.waitForExistence(timeout: 20), "no suggestions in the places")
+        place.tap()
+        XCTAssertTrue(element(app, "palette-add-project-used-title").waitForExistence(timeout: 10), app.debugDescription)
+        let add = element(app, "palette-add-project-add")
+        XCTAssertFalse(add.isEnabled, "something is preselected: \(add.label)")
+        XCTAssertTrue(suggestion(app, "api").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(suggestion(app, "unused").exists, "a repository without conversations is suggested")
+        XCTAssertFalse(suggestion(app, "demo").exists, "a project is suggested")
+        suggestion(app, "api").tap()
+        suggestion(app, "web").tap()
+        XCTAssertTrue(waitForLabel(add, "Add 2 Projects"), "Add reads \(add.label)")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "add-project-suggestions"
+        shot.lifetime = .keepAlways
+        self.add(shot)
+        add.tap()
+        XCTAssertTrue(element(app, "palette").waitForNonExistence(timeout: 30), "the palette stayed")
+        XCTAssertTrue(element(app, "project-page").waitForExistence(timeout: 20), app.debugDescription)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(element(app, "project-header-Api").waitForExistence(timeout: 20), "api isn't listed")
+        XCTAssertTrue(element(app, "project-header-Web").waitForExistence(timeout: 20), "web isn't listed")
+        XCTAssertFalse(element(app, "project-header-Docs").exists, "docs was added")
+    }
+
+    /// A suggestion's switch (ids hold canonical paths).
+    private func suggestion(_ app: XCUIApplication, _ name: String) -> XCUIElement {
+        app.switches.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'palette-add-project-used-/' AND identifier ENDSWITH %@", "/" + name)).firstMatch
+    }
+
     func testAddAllTheRepositoriesInAFolder() async throws {
         let app = try await pickAFolderOfRepositories()
         let add = element(app, "palette-add-project-add")
@@ -364,14 +403,14 @@ final class PaletteFormsUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(element(app, "project-header-moon-garden").waitForExistence(timeout: 20), "the new project isn't listed")
     }
 
-    /// The palette's Add Project step, in the newest project's folder, where `other` sits beside `demo`.
-    private func openAddProject(_ app: XCUIApplication) {
+    /// The palette's Add Project step, in the newest project's folder, where `sibling` sits beside `demo`.
+    private func openAddProject(_ app: XCUIApplication, beside sibling: String = "other") {
         openPalette(app, typing: "Add Project")
         let row = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'palette-row-' AND label BEGINSWITH 'Add Project'")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
         row.tap()
-        XCTAssertTrue(element(app, "palette-add-project-row-other").waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(element(app, "palette-add-project-row-\(sibling)").waitForExistence(timeout: 15), app.debugDescription)
     }
 
     private func waitForValue(_ element: XCUIElement, _ text: String) -> Bool {
